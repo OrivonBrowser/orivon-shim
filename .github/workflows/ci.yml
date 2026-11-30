@@ -1,0 +1,78 @@
+name: CI
+
+# Every pull request and every push to main runs the typecheck, the unit tests and the guards on Linux,
+# Windows and macOS: the shim runs from source wherever Orivon does. The packed package is installed into
+# a scratch project on Linux and Windows. The app-level end-to-end proof, which runs the Orivon browser
+# against a pinned version of this package, lives in Orivon.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# One run per pull request: a new push cancels the one before it.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npx vitest run
+
+      # A dependency that needs a compiler turns `npm install` of this package into a wall on Windows and macOS.
+      - name: No dependency requires a compiler
+        run: npm run check:natives
+
+      # A page global stands in for a platform global with the platform's own descriptor.
+      - name: No page global is locked against replacement
+        run: npm run check:page-globals
+
+      # src/contracts/ is a copy of Orivon's, and SOURCE.json holds the hash of each file.
+      - name: The contracts copy matches SOURCE.json
+        run: npm run check:contracts-copy
+
+      - name: Every relative Markdown link resolves in this repository
+        run: npm run check:links
+
+  # The package as a consumer gets it: packed, installed beside esbuild, and used to bundle examples/node-server.
+  pack-smoke:
+    name: pack-smoke (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Pack, install into a scratch project, and bundle the example
+        run: npm run smoke:pack
