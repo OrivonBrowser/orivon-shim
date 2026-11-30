@@ -40,6 +40,7 @@
     "test": "vitest run",
     "check:natives": "node scripts/check-no-native-modules.mjs",
     "check:page-globals": "node scripts/check-page-globals.mjs",
+    "check:links": "node scripts/check-links.mjs",
     "check:contracts-copy": "node scripts/sync-contracts.mjs --check"
   },
   "orivon": {
