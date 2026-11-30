@@ -1,0 +1,4 @@
+# The contracts copy is checked by content hash (scripts/sync-contracts.mjs), so its bytes must not depend on the
+# checkout's line-ending settings.
+src/contracts/** text eol=lf
+SOURCE.json text eol=lf

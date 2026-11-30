@@ -1,0 +1,92 @@
+{
+  "name": "@orivon/shim",
+  "version": "0.1.0",
+  "description": "Node's net, fs, http, tls, dns and the core modules rebuilt on orivon.*, so ordinary Node libraries run unmodified in the Orivon browser",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OrivonBrowser/orivon-shim.git"
+  },
+  "bugs": {
+    "url": "https://github.com/OrivonBrowser/orivon-shim/issues"
+  },
+  "homepage": "https://github.com/OrivonBrowser/orivon-shim#readme",
+  "exports": {
+    ".": {
+      "types": "./src/shim/bundler/index.d.ts",
+      "default": "./src/shim/bundler/index.js"
+    },
+    "./electron/*.js": "./src/shim-electron/*.ts",
+    "./*.js": "./src/shim/*.ts",
+    "./*.json": "./src/shim/*.json",
+    "./*": "./src/shim/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "!src/**/tests",
+    "src/shim/**/tests/support",
+    "docs",
+    "LICENSE",
+    "README.md",
+    "SOURCE.json"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "check:natives": "node scripts/check-no-native-modules.mjs",
+    "check:page-globals": "node scripts/check-page-globals.mjs",
+    "check:contracts-copy": "node scripts/sync-contracts.mjs --check"
+  },
+  "orivon": {
+    "shimPackages": [
+      "@emnapi/core",
+      "@emnapi/runtime",
+      "@sqlite.org/sqlite-wasm",
+      "browserify-zlib",
+      "buffer",
+      "crypto-browserify",
+      "events",
+      "os-browserify",
+      "pako",
+      "path-browserify",
+      "stream-browserify",
+      "util"
+    ]
+  },
+  "dependencies": {
+    "@emnapi/core": "^1.11.3",
+    "@emnapi/runtime": "^1.11.3",
+    "@sqlite.org/sqlite-wasm": "3.53.4-build1",
+    "browserify-zlib": "^0.2.0",
+    "buffer": "^6.0.3",
+    "crypto-browserify": "^3.12.1",
+    "events": "^3.3.0",
+    "os-browserify": "^0.3.0",
+    "pako": "^3.0.1",
+    "path-browserify": "^1.0.1",
+    "stream-browserify": "^3.0.0",
+    "util": "^0.12.5"
+  },
+  "peerDependencies": {
+    "esbuild": "*"
+  },
+  "peerDependenciesMeta": {
+    "esbuild": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "0.25.12",
+    "express": "^4.22.3",
+    "socket.io": "^4.8.4",
+    "socket.io-client": "^4.8.4",
+    "typescript": "^7.0.2",
+    "vite": "~7.3.6",
+    "vitest": "^4.1.11"
+  }
+}
