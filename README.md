@@ -19,6 +19,10 @@ npm install --save-dev github:OrivonBrowser/orivon-shim#v0.1.0 esbuild
 (From npm once it is published there.) `esbuild` 0.25 or later is the one bundler with a plugin
 here; [`esbuild@0.25.12`](package.json) is the version these tests run with.
 
+The package ships an `npm-shrinkwrap.json`, the dependency tree this repository tests. npm 11 applies
+a dependency's shrinkwrap to an install from the registry only: from a GitHub URL or a tarball it
+resolves the shim's dependencies afresh within their ranges, so the bundle can differ from the tested one.
+
 ## Bundle with esbuild
 
 ```js
@@ -122,7 +126,9 @@ npm run check:links             # every relative Markdown link resolves in this 
 
 Dependencies are JavaScript and WebAssembly only, so that `npm install` works on Windows, macOS and
 Linux without a compiler. CI runs the typecheck, the tests and the four guards on all three systems,
-and installs the packed tarball into a scratch project (`npm run smoke:pack`).
+and `npm run smoke:pack`: it serves the packed tarball to npm as a registry would, installs it into a
+scratch project, bundles the example and checks every installed dependency against `npm-shrinkwrap.json`.
+`node scripts/pack-smoke.mjs --git` runs the same check on a `git+file://` install of this checkout.
 
 Some files are generated, and a test fails when one is stale. Rewrite it with its switch, then
 review the diff; never edit it by hand:
