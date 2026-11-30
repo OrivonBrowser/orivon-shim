@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import esbuild from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -163,6 +163,77 @@ describe('orivonShimPlugin', () => {
     expect(out.inputs.some((i) => i.endsWith('fs/fs.ts'))).toBe(true)
     expect(out.inputs.some((i) => i.endsWith('net/net.ts'))).toBe(true)
   }, 60_000)
+})
+
+/** The directory of each package `orivon.shimPackages` names and the packages those depend on, found the way Node finds them. */
+function shimDependencyDirs (root: string): string[] {
+  const found = new Set<string>()
+  const find = (name: string, from: string): string | undefined => {
+    for (let at = from; ; at = dirname(at)) {
+      const candidate = join(at, 'node_modules', name)
+      if (existsSync(join(candidate, 'package.json'))) return realpathSync(candidate)
+      if (dirname(at) === at) return undefined
+    }
+  }
+  const visit = (names: readonly string[], from: string): void => {
+    for (const name of names) {
+      const at = find(name, from)
+      if (at === undefined || found.has(at)) continue
+      found.add(at)
+      visit(Object.keys((JSON.parse(readFileSync(join(at, 'package.json'), 'utf8')) as { dependencies?: object }).dependencies ?? {}), at)
+    }
+  }
+  visit((JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { orivon: { shimPackages: string[] } }).orivon.shimPackages, root)
+  return [...found]
+}
+
+describe('installed as a dependency', () => {
+  // npm puts the package at node_modules/@orivon/shim/ and hoists its dependencies up beside it, so none of them is below the package.
+  it('bundles fs, crypto and node:sqlite for a port with the shim\'s packages hoisted beside it', () => {
+    const root = fileURLToPath(new URL('../../../../', import.meta.url))
+    const consumer = join(dir, 'consumer')
+    const modules = join(consumer, 'node_modules')
+    const installed = join(modules, '@orivon', 'shim')
+    mkdirSync(installed, { recursive: true })
+    writeFileSync(join(installed, 'package.json'), readFileSync(join(root, 'package.json')))
+    cpSync(join(root, 'src'), join(installed, 'src'), { recursive: true, filter: (source) => basename(source) !== 'tests' })
+    for (const packageDir of shimDependencyDirs(root)) {
+      const relative = packageDir.slice(join(root, 'node_modules').length + 1)
+      if (relative.includes('node_modules')) continue // nested below a package that is copied whole
+      cpSync(packageDir, join(modules, relative), { recursive: true })
+    }
+    // esbuild is the port's own: the plugin only imports its types.
+    symlinkSync(dirname(dirname(esbuildMain())), join(modules, 'esbuild'), 'junction')
+
+    mkdirSync(join(consumer, 'out'))
+    writeFileSync(join(consumer, 'entry.js'), "import fs from 'fs'\nimport crypto from 'crypto'\nimport { DatabaseSync } from 'node:sqlite'\nglobalThis.probe = [fs, crypto, DatabaseSync]\n")
+    writeFileSync(join(consumer, 'hash.js'), "import crypto from 'crypto'\nconsole.log(crypto.createHash('sha1').update('abc').digest('hex'))\n")
+    writeFileSync(join(consumer, 'build.mjs'), `
+      import { writeFileSync } from 'node:fs'
+      import { build } from 'esbuild'
+      import { orivonShimPlugin, shimAssets } from '@orivon/shim'
+      const options = { bundle: true, platform: 'node', format: 'esm', write: false, metafile: true, logLevel: 'silent', plugins: [orivonShimPlugin()] }
+      const everything = await build({ ...options, entryPoints: ['entry.js'] })
+      const hash = await build({ ...options, entryPoints: ['hash.js'] })
+      writeFileSync('out/hash.mjs', hash.outputFiles[0].text)
+      console.log(JSON.stringify({ inputs: Object.keys(everything.metafile.inputs), assets: shimAssets() }))
+    `)
+    // Plain node, no flags: the "." export is plain JavaScript because Node strips no types below node_modules.
+    const build = spawnSync(process.execPath, ['build.mjs'], { encoding: 'utf8', cwd: consumer, env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined } })
+    expect(build.status, build.stderr).toBe(0)
+    const { inputs, assets } = JSON.parse(build.stdout) as { inputs: string[], assets: { name: string, path: string }[] }
+    const slashed = inputs.map((input) => input.replaceAll('\\', '/'))
+    expect(slashed.filter((input) => input.startsWith('../')), 'files outside the consumer').toEqual([])
+    for (const expected of ['node_modules/@orivon/shim/src/shim/fs/fs.ts', 'node_modules/@orivon/shim/src/shim/sqlite/index.ts', 'node_modules/@sqlite.org/sqlite-wasm/dist/index.mjs', 'node_modules/crypto-browserify/index.js']) {
+      expect(slashed, expected).toContain(expected)
+    }
+    expect(assets.map((asset) => asset.name)).toEqual(['sqlite3.wasm'])
+    expect(realpathSync(assets[0]?.path ?? '')).toBe(realpathSync(join(modules, '@sqlite.org', 'sqlite-wasm', 'dist', 'sqlite3.wasm')))
+    // The shim's crypto answers, so crypto-browserify kept its browser field: the packages it stands on were found beside the shim.
+    const hashed = spawnNode(join(consumer, 'out', 'hash.mjs'))
+    expect(hashed.status, hashed.stderr).toBe(0)
+    expect(hashed.stdout.trim()).toBe('a9993e364706816aba3e25717850c26c9cd0d89d')
+  }, 120_000)
 })
 
 function esbuildMain (): string {
