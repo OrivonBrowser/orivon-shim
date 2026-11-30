@@ -8,10 +8,16 @@ const SHIM_DIR = fileURLToPath(new URL("../", import.meta.url));
 const PACKAGE_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const TABLE = JSON.parse(readFileSync(`${HERE}alias-table.generated.json`, "utf8"));
 const virtualRoot = TABLE.virtualRoot;
+const shimTsconfigRaw = {
+  compilerOptions: { strict: true, target: "ES2023", verbatimModuleSyntax: true }
+};
 const NODE_BUILTINS = new Set(builtinModules);
 const EMPTY_MODULE = `${HERE}empty.cjs`;
 const PACKAGE_RESOLVE_MARK = "orivon-shim-package-resolve";
 const REQUIRE_NAMESPACE = "orivon-shim-require";
+const PLUGIN_RESOLVED = "orivon-shim-plugin-resolved";
+const IS_CHECKOUT = existsSync(join(PACKAGE_ROOT, "tsconfig.json"));
+const PACKAGE_SOURCES = `${join(realpathSync(PACKAGE_ROOT), "src")}${sep}`;
 const PROBE = "orivon-shim-lookup";
 const lookups = /* @__PURE__ */ new Map();
 function lookupPaths(fromDir) {
@@ -203,11 +209,11 @@ function orivonShimPlugin() {
       const packageRows = {};
       build.onResolve({ filter: /^(orivon-node-shim\/sqlite-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
         const shimPath = SHIM_SUBPATHS[args.path];
-        return { path: shimPath ?? sqliteEngine() };
+        return { path: shimPath ?? sqliteEngine(), pluginData: PLUGIN_RESOLVED };
       });
       build.onResolve({ filter: /^better-sqlite3$/ }, (args) => {
         const path = PACKAGE_REPLACEMENTS[args.path];
-        return args.kind === "require-call" ? { path, namespace: REQUIRE_NAMESPACE } : { path };
+        return args.kind === "require-call" ? { path, namespace: REQUIRE_NAMESPACE, pluginData: PLUGIN_RESOLVED } : { path, pluginData: PLUGIN_RESOLVED };
       });
       build.onResolve({ filter: /.*/ }, async (args) => {
         if (args.pluginData === PACKAGE_RESOLVE_MARK || !isShimTree(args.importer)) return void 0;
@@ -219,11 +225,25 @@ function orivonShimPlugin() {
           if (args.pluginData === PACKAGE_RESOLVE_MARK) return void 0;
           if (entry.kind === "local") {
             const path = join(SHIM_DIR, entry.implementation.replace(/\.js$/, ".ts"));
-            return args.kind === "require-call" ? { path, namespace: REQUIRE_NAMESPACE } : { path };
+            return args.kind === "require-call" ? { path, namespace: REQUIRE_NAMESPACE, pluginData: PLUGIN_RESOLVED } : { path, pluginData: PLUGIN_RESOLVED };
           }
           packageRows[entry.specifier] ??= build.resolve(packageRequest(entry.implementation), { kind: args.kind, resolveDir: shimPackageDir(entry.implementation), pluginData: PACKAGE_RESOLVE_MARK });
           const resolved = await packageRows[entry.specifier];
           return resolved.errors.length > 0 ? { errors: resolved.errors } : { path: resolved.path };
+        });
+      }
+      if (!IS_CHECKOUT) {
+        const sourcemap = build.initialOptions.sourcemap === void 0 || build.initialOptions.sourcemap === false ? false : "inline";
+        build.onLoad({ filter: /\.ts$/, namespace: "file" }, async (args) => {
+          if (args.pluginData === PLUGIN_RESOLVED || !realpathSync(args.path).startsWith(PACKAGE_SOURCES)) return void 0;
+          try {
+            const { code } = await build.esbuild.transform(readFileSync(args.path, "utf8"), { loader: "ts", tsconfigRaw: shimTsconfigRaw, sourcefile: args.path, sourcemap });
+            return { contents: code, loader: "js" };
+          } catch (failure) {
+            const errors = failure.errors;
+            if (errors === void 0) throw failure;
+            return { errors };
+          }
         });
       }
       build.onLoad({ filter: /.*/, namespace: REQUIRE_NAMESPACE }, (args) => ({
@@ -252,5 +272,6 @@ export {
   orivonShimPlugin,
   packageOf,
   shimAssets,
+  shimTsconfigRaw,
   virtualRoot
 };

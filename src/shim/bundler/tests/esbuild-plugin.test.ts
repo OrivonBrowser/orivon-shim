@@ -1,13 +1,14 @@
 import { spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import esbuild from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { buildAliasEntries } from '../../module-map.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
 import { browserRule, orivonShimPlugin, packageOf, shimAssets, virtualRoot } from '../esbuild-plugin.js'
+import { installShim } from './installed-layout.js'
 
 const PLUGIN_PATH = fileURLToPath(new URL('../esbuild-plugin.ts', import.meta.url))
 let dir = ''
@@ -82,7 +83,7 @@ describe('orivonShimPlugin', () => {
     expect(texts.some((t) => t.includes("'node:sea'"))).toBe(true)
   })
 
-  it('registers no onLoad, so a port can add its own', async () => {
+  it('registers no onLoad for a file outside the package, so a port can add its own', async () => {
     const seen: string[] = []
     await esbuild.build({
       entryPoints: [join(dir, 'sub.js')], bundle: true, write: false, logLevel: 'silent',
@@ -165,47 +166,23 @@ describe('orivonShimPlugin', () => {
   }, 60_000)
 })
 
-/** The directory of each package `orivon.shimPackages` names and the packages those depend on, found the way Node finds them. */
-function shimDependencyDirs (root: string): string[] {
-  const found = new Set<string>()
-  const find = (name: string, from: string): string | undefined => {
-    for (let at = from; ; at = dirname(at)) {
-      const candidate = join(at, 'node_modules', name)
-      if (existsSync(join(candidate, 'package.json'))) return realpathSync(candidate)
-      if (dirname(at) === at) return undefined
-    }
+/** The package as npm lays it out in a consumer (installed-layout.ts). Built once. */
+let installed: string | undefined
+function installedConsumer (): string {
+  if (installed === undefined) {
+    const consumer = join(dir, 'consumer')
+    installShim(consumer, dirname(dirname(esbuildMain())))
+    installed = consumer
   }
-  const visit = (names: readonly string[], from: string): void => {
-    for (const name of names) {
-      const at = find(name, from)
-      if (at === undefined || found.has(at)) continue
-      found.add(at)
-      visit(Object.keys((JSON.parse(readFileSync(join(at, 'package.json'), 'utf8')) as { dependencies?: object }).dependencies ?? {}), at)
-    }
-  }
-  visit((JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { orivon: { shimPackages: string[] } }).orivon.shimPackages, root)
-  return [...found]
+  return installed
 }
 
 describe('installed as a dependency', () => {
   // npm puts the package at node_modules/@orivon/shim/ and hoists its dependencies up beside it, so none of them is below the package.
   it('bundles fs, crypto and node:sqlite for a port with the shim\'s packages hoisted beside it', () => {
-    const root = fileURLToPath(new URL('../../../../', import.meta.url))
-    const consumer = join(dir, 'consumer')
+    const consumer = installedConsumer()
     const modules = join(consumer, 'node_modules')
-    const installed = join(modules, '@orivon', 'shim')
-    mkdirSync(installed, { recursive: true })
-    writeFileSync(join(installed, 'package.json'), readFileSync(join(root, 'package.json')))
-    cpSync(join(root, 'src'), join(installed, 'src'), { recursive: true, filter: (source) => basename(source) !== 'tests' })
-    for (const packageDir of shimDependencyDirs(root)) {
-      const relative = packageDir.slice(join(root, 'node_modules').length + 1)
-      if (relative.includes('node_modules')) continue // nested below a package that is copied whole
-      cpSync(packageDir, join(modules, relative), { recursive: true })
-    }
-    // esbuild is the port's own: the plugin only imports its types.
-    symlinkSync(dirname(dirname(esbuildMain())), join(modules, 'esbuild'), 'junction')
-
-    mkdirSync(join(consumer, 'out'))
+    mkdirSync(join(consumer, 'out'), { recursive: true })
     writeFileSync(join(consumer, 'entry.js'), "import fs from 'fs'\nimport crypto from 'crypto'\nimport { DatabaseSync } from 'node:sqlite'\nglobalThis.probe = [fs, crypto, DatabaseSync]\n")
     writeFileSync(join(consumer, 'hash.js'), "import crypto from 'crypto'\nconsole.log(crypto.createHash('sha1').update('abc').digest('hex'))\n")
     writeFileSync(join(consumer, 'build.mjs'), `

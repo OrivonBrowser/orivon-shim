@@ -2,6 +2,21 @@
 import type { Plugin } from 'esbuild';
 /** The directory every Node-shaped path in an app agrees on (virtual-root.ts). */
 export declare const virtualRoot: string;
+/**
+ * The options of this package's tsconfig.json that change the code esbuild writes: `strict` (so `alwaysStrict`,
+ * the `"use strict"` directive), `target` (which sets the default of `useDefineForClassFields`) and
+ * `verbatimModuleSyntax` (an import is kept unless it is `import type`). Typechecking-only options are left out.
+ * esbuild reads a tsconfig.json only for files outside `node_modules`, so the plugin hands these to
+ * `esbuild.transform` for this package's own TypeScript when it is installed; another build tool applies them to
+ * the `.ts` files below the package's `src/` itself. tests/tsconfig-options.test.ts holds them equal to tsconfig.json.
+ */
+export declare const shimTsconfigRaw: {
+    readonly compilerOptions: {
+        readonly strict: true;
+        readonly target: 'ES2023';
+        readonly verbatimModuleSyntax: true;
+    };
+};
 /** Files a port copies next to its bundle: the engine fetches `sqlite3.wasm` relative to the module that holds its code. */
 export declare function shimAssets(): readonly {
     readonly name: string;

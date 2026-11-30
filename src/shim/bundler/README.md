@@ -86,7 +86,11 @@ it is the `Database` function itself, as the package's `module.exports = Databas
 - An unmapped builtin's error reads exactly `'<name>' is a Node builtin the Orivon shim has no
   module for (imported from <file>); see src/shim/module-map.ts`; a port parses it, so the wording
   is stable.
-- It registers `onResolve` only: a port adds its own `onLoad`.
+- Installed under `node_modules`, it registers one `onLoad`, for this package's own `.ts` files and no other (see
+  "An installed package is compiled as a checkout is" below). A checkout registers none, and the port's own files, in
+  a folder named `src` or not, are never touched: a port adds its own `onLoad` for them. For one of the package's own
+  files a port's `onLoad` wins only when its plugin is listed before `orivonShimPlugin()`: esbuild runs the `onLoad`
+  callbacks in plugin order and the first to return contents takes the file.
 
 ## Design notes
 
@@ -114,6 +118,35 @@ reports: pnpm keeps each package and its own dependencies under `node_modules/.p
 may be a link, so the names under `node_modules/` alone miss them and `createHash` is undefined again. Installed as
 `node_modules/@orivon/shim/`, the shim's dependencies sit beside it, not below it, so nothing is looked up under the
 package's own directory alone (`tests/esbuild-plugin.test.ts`, "installed as a dependency").
+
+**An installed package is compiled as a checkout is.** esbuild reads a `tsconfig.json` for no file below
+`node_modules`, so the package's own TypeScript would lose what this repository's `tsconfig.json` gives it:
+the `"use strict"` directive (`strict`), define semantics for class fields (`target` ES2023) and kept imports
+(`verbatimModuleSyntax`). The plugin's `onLoad` hands each of those files, read from disk, to `esbuild.transform`
+with `shimTsconfigRaw` (exported, and held equal to `tsconfig.json` by `tests/tsconfig-options.test.ts`) and returns
+JavaScript, with an inline source map when the build writes maps, so a map still names the original `.ts`. It
+applies where esbuild itself would, which is not everywhere:
+
+- esbuild adds `"use strict"` to a file's directives when its `tsconfig.json` has `alwaysStrict` or `strict`,
+  whether the file is TypeScript or JavaScript, has ES module syntax or not, and already begins with the directive
+  or not (a repeated directive is dropped). It writes the directive only inside the wrapper (`__esm`,
+  `__commonJS`) of a module it wraps, the ones a `require()` or a CommonJS importer reaches; the rest of a bundle has
+  none, and ES module output is strict as a whole.
+- esbuild attaches the `tsconfig.json` to a file only when its own resolver found the file. A path a plugin
+  returned from `onResolve` carries none, even in a checkout: the modules this plugin points a builtin at (the
+  `local` rows of the alias table, `sqlite-ready`, `better-sqlite3`) stay without it when the table is how esbuild
+  first reached them, and the plugin marks those resolves (`pluginData`) so the installed package leaves them
+  the same.
+- Left to differ from a checkout: the number esbuild adds to a local name that clashes with a top-level one
+  (`decode3` against `decode22`, since the file is compiled twice), and, for targets below ES2022 that lower class
+  fields, the order of a constructor's parameter properties against the lowered field initialisers. Neither changes
+  what typechecked code does: `useDefineForClassFields` already forbids a field initialiser that reads a
+  parameter property. `tests/installed-compile.test.ts` holds everything else equal.
+
+Another build tool applies `shimTsconfigRaw`, the object esbuild takes as `tsconfigRaw`, to the `.ts` files below
+`node_modules/@orivon/shim/src/` and to no other. In Vite, `transformWithEsbuild(code, id, { tsconfigRaw: shimTsconfigRaw })`
+gives such a file the directive and define-semantics class fields; Vite's own call, with no tsconfig below
+`node_modules`, gives it neither.
 
 **A package row named like a builtin is asked for with a trailing slash** (`events/`). Under
 `platform: 'node'`, esbuild otherwise answers `events` with the builtin.
