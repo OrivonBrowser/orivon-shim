@@ -11,6 +11,8 @@
  * copy never names work that was not merged. Files the commit no longer has are
  * removed.
  *
+ * It runs `git` and `tar`, which Windows 10 and later ship.
+ *
  * `--check` needs no checkout. It hashes what is on disk and fails on any
  * difference from `SOURCE.json`: an edited file, an extra one, a missing one. A
  * hand edit of the copy is an edit that the next sync would erase.

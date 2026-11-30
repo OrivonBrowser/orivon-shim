@@ -1,4 +1,4 @@
-# The contracts copy is checked by content hash (scripts/sync-contracts.mjs), so its bytes must not depend on the
-# checkout's line-ending settings.
-src/contracts/** text eol=lf
-SOURCE.json text eol=lf
+# Text is LF in every checkout. Generated files (the plugin's index.js, the alias table, the Worker runtime) are
+# compared byte for byte by their freshness tests, and the contracts copy by content hash
+# (scripts/sync-contracts.mjs), so none of them may pick up a platform's line endings.
+* text=auto eol=lf
