@@ -1,10 +1,9 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import esbuild from 'esbuild'
-import { existsSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { buildAliasEntries } from '../../module-map.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
@@ -103,7 +102,7 @@ describe('orivonShimPlugin', () => {
     expect(JSON.parse(child.stdout)).toEqual(['a9993e364706816aba3e25717850c26c9cd0d89d', 64, 8])
   }, 60_000)
 
-  it('leaves a devDependency of this checkout on Node semantics', async () => {
+  it('leaves a package outside the shim\'s dependencies on Node semantics', async () => {
     const { inputs } = await bundle("import iconv from 'iconv-lite'\nglobalThis.x = iconv")
     expect(inputs.some((input) => input.endsWith('iconv-lite/lib/extend-node.js'))).toBe(true)
   })
@@ -176,7 +175,7 @@ function spawnNode (script: string): { status: number | null, stdout: string, st
 }
 
 describe('a package\'s browser field', () => {
-  // packageOf stops at the checkout's node_modules, so the fixture packages live there, apart from the real ones.
+  // The fixture packages live in node_modules, as the packages packageOf is asked about do, apart from the real ones.
   const fixtures = join(fileURLToPath(new URL('../../../../node_modules', import.meta.url)), `.orivon-plugin-fixtures-${Math.random().toString(36).slice(2)}`)
   const write = (path: string, contents: string): void => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, contents) }
   const info = (name: string, file: string): NonNullable<ReturnType<typeof packageOf>> => {

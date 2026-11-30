@@ -1,10 +1,11 @@
 // The esbuild plugin a port bundles its app with, so `import 'fs'` or
 // `require('net')` resolves to this shim. Loaded from another repository
-// under Node's type stripping: erasable TypeScript only, node: imports only,
-// and the alias table read as JSON beside this file (README.md).
+// under Node's type stripping, or as index.js, its generated plain-JavaScript
+// form: erasable TypeScript only, node: imports only, and the alias table read
+// as JSON beside this file (README.md).
 
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { builtinModules } from 'node:module'
+import { builtinModules, createRequire } from 'node:module'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OnResolveArgs, OnResolveResult, Plugin, PluginBuild } from 'esbuild'
@@ -16,29 +17,57 @@ interface AliasTable {
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
 const SHIM_DIR = fileURLToPath(new URL('../', import.meta.url))
-const CHECKOUT_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
+/** The package's own directory: this repository, a checkout of Orivon, or `node_modules/@orivon/shim/`. Its package.json names the shim's packages. */
+const PACKAGE_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 const TABLE: AliasTable = JSON.parse(readFileSync(`${HERE}alias-table.generated.json`, 'utf8'))
 
 /** The directory every Node-shaped path in an app agrees on (virtual-root.ts). */
 export const virtualRoot: string = TABLE.virtualRoot
 
 const NODE_BUILTINS = new Set(builtinModules)
-const NODE_MODULES_DIR = `${CHECKOUT_ROOT}node_modules${sep}`
-// Where node_modules really is. esbuild reports real paths, and they differ from the ones above
-// when node_modules is itself a link (a worktree's) or a package is one (pnpm's `.pnpm/` store).
-const REAL_NODE_MODULES_DIR = existsSync(NODE_MODULES_DIR) ? `${realpathSync(NODE_MODULES_DIR)}${sep}` : NODE_MODULES_DIR
-const REAL_CHECKOUT_ROOT = `${dirname(REAL_NODE_MODULES_DIR)}${sep}`
-
-function insideCheckout (dir: string): boolean {
-  return `${dir}${sep}`.startsWith(CHECKOUT_ROOT) || `${dir}${sep}`.startsWith(REAL_CHECKOUT_ROOT)
-}
 const EMPTY_MODULE = `${HERE}empty.cjs`
 const PACKAGE_RESOLVE_MARK = 'orivon-shim-package-resolve'
 const REQUIRE_NAMESPACE = 'orivon-shim-require'
 
+// Where the shim's packages are. Installed as a dependency, the shim sits at `node_modules/@orivon/shim/` and
+// npm hoists its dependencies up beside it, so none of them is below the package root; and esbuild reports real
+// paths, which differ from the names under node_modules when a package is a link (pnpm's `.pnpm/` store, a
+// worktree's node_modules). So every package is found the way Node finds it, from the directory that asks, and
+// kept by its real directory.
+const PROBE = 'orivon-shim-lookup'
+const lookups = new Map<string, readonly string[]>()
+
+/** The node_modules directories Node searches for a package imported from `fromDir`, nearest first. */
+function lookupPaths (fromDir: string): readonly string[] {
+  let found = lookups.get(fromDir)
+  if (found === undefined) {
+    // `resolve.paths` answers null for the name of a builtin, and the shim's packages (`events`, `util`) are named like builtins.
+    found = createRequire(join(fromDir, 'orivon-shim-lookup.js')).resolve.paths(PROBE) ?? []
+    lookups.set(fromDir, found)
+  }
+  return found
+}
+
+/** The real directory of `name` as a package installed for `fromDir`. Real, so the next walk starts where pnpm keeps the package's own dependencies. */
+function installedAt (name: string, fromDir: string): string | undefined {
+  for (const base of lookupPaths(fromDir)) {
+    const candidate = join(base, name)
+    if (existsSync(join(candidate, 'package.json'))) return realpathSync(candidate)
+  }
+  return undefined
+}
+
+/** A package of the shim, as the plugin's own directory sees it. */
+function shimPackageDir (name: string): string {
+  const dir = installedAt(name, HERE)
+  if (dir === undefined) throw new Error(`'${name}', a dependency of the Orivon shim, is not installed where Node finds packages from ${HERE}`)
+  return dir
+}
+
 /** The SQLite engine's browser build: the package's `node` export condition names a build that reads the disk with Node's own `fs`. */
-const SQLITE_ENGINE = `${NODE_MODULES_DIR}@sqlite.org${sep}sqlite-wasm${sep}dist${sep}index.mjs`
-const SQLITE_WASM = `${NODE_MODULES_DIR}@sqlite.org${sep}sqlite-wasm${sep}dist${sep}sqlite3.wasm`
+function sqliteEngine (): string {
+  return join(shimPackageDir('@sqlite.org/sqlite-wasm'), 'dist', 'index.mjs')
+}
 
 /** Specifiers a port imports by a name of the shim's own choosing. */
 const SHIM_SUBPATHS: Readonly<Record<string, string>> = {
@@ -52,7 +81,7 @@ const PACKAGE_REPLACEMENTS: Readonly<Record<string, string>> = {
 
 /** Files a port copies next to its bundle: the engine fetches `sqlite3.wasm` relative to the module that holds its code. */
 export function shimAssets (): readonly { readonly name: string, readonly path: string }[] {
-  return [{ name: 'sqlite3.wasm', path: SQLITE_WASM }]
+  return [{ name: 'sqlite3.wasm', path: join(shimPackageDir('@sqlite.org/sqlite-wasm'), 'dist', 'sqlite3.wasm') }]
 }
 
 /** Node's own escape for an npm package named like a builtin: `events/` is the package. */
@@ -65,9 +94,9 @@ export interface PackageInfo { readonly dir: string, readonly main: string, read
 const packages = new Map<string, PackageInfo | undefined>()
 
 /**
- * The package a file belongs to: its nearest package.json that names a package, below the
- * checkout's node_modules. A nested package.json that only sets `type` (uuid's `dist/cjs/`) is
- * part of the package above it. Exported for the plugin's own tests.
+ * The package a file belongs to: its nearest package.json that names a package. A nested
+ * package.json that only sets `type` (uuid's `dist/cjs/`) is part of the package above it.
+ * Exported for the plugin's own tests.
  */
 export function packageOf (file: string): PackageInfo | undefined {
   let dir = dirname(file)
@@ -88,7 +117,7 @@ export function packageOf (file: string): PackageInfo | undefined {
       }
     }
     const parent = dirname(dir)
-    if (parent === dir || !insideCheckout(dir)) {
+    if (parent === dir) {
       for (const seen of visited) packages.set(seen, undefined)
       return undefined
     }
@@ -136,22 +165,9 @@ export function browserRule (info: PackageInfo, wanted: string): string | false 
 let shimPackageDirs: Set<string> | undefined
 
 /**
- * The real directory of `name` as a package installed for `fromDir`, found the way Node walks
- * node_modules. Real, so the next walk starts where pnpm keeps the package's own dependencies.
- */
-function installedAt (name: string, fromDir: string): string | undefined {
-  for (let dir = fromDir; insideCheckout(dir); dir = dirname(dir)) {
-    const candidate = join(dir, 'node_modules', name)
-    if (existsSync(join(candidate, 'package.json'))) return realpathSync(candidate)
-    if (dirname(dir) === dir) break
-  }
-  return undefined
-}
-
-/**
- * Every package `orivon.shimPackages` in this checkout's package.json names, and the packages
- * each depends on, transitively: what the shim stands on. Every other package of this checkout's
- * node_modules (its build tools, the libraries the browser's own process bundles) is outside it.
+ * Every package `orivon.shimPackages` in the package's own package.json names, and the packages
+ * each depends on, transitively: what the shim stands on. Every other package of the same
+ * node_modules (its build tools, the port's own packages) is outside it.
  */
 function shimPackages (): Set<string> {
   if (shimPackageDirs !== undefined) return shimPackageDirs
@@ -164,8 +180,8 @@ function shimPackages (): Set<string> {
       visit(Object.keys(JSON.parse(readFileSync(join(found, 'package.json'), 'utf8')).dependencies ?? {}), found)
     }
   }
-  const root: { orivon?: { shimPackages?: readonly string[] } } = JSON.parse(readFileSync(join(CHECKOUT_ROOT, 'package.json'), 'utf8'))
-  visit(root.orivon?.shimPackages ?? [], CHECKOUT_ROOT)
+  const root: { orivon?: { shimPackages?: readonly string[] } } = JSON.parse(readFileSync(join(PACKAGE_ROOT, 'package.json'), 'utf8'))
+  visit(root.orivon?.shimPackages ?? [], HERE)
   shimPackageDirs = seen
   return seen
 }
@@ -176,9 +192,11 @@ function shimPackages (): Set<string> {
  */
 function isShimTree (file: string): boolean {
   if (file.startsWith(SHIM_DIR)) return true
-  if (!file.startsWith(NODE_MODULES_DIR) && !file.startsWith(REAL_NODE_MODULES_DIR)) return false
+  const dirs = shimPackages()
+  // Cheap first: most files a build asks about are the port's own, and none of those is below a shim package.
+  if (!Array.from(dirs).some((dir) => file.startsWith(`${dir}${sep}`))) return false
   const owner = packageOf(file)
-  return owner !== undefined && shimPackages().has(owner.dir)
+  return owner !== undefined && dirs.has(owner.dir)
 }
 
 /** The package name in a bare specifier: `name`, `name/sub`, `@scope/name` or `@scope/name/sub`. */
@@ -275,7 +293,7 @@ export function orivonShimPlugin (): Plugin {
       const packageRows: Record<string, Promise<Awaited<ReturnType<PluginBuild['resolve']>>>> = {}
       build.onResolve({ filter: /^(orivon-node-shim\/sqlite-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
         const shimPath = SHIM_SUBPATHS[args.path]
-        return { path: shimPath ?? SQLITE_ENGINE }
+        return { path: shimPath ?? sqliteEngine() }
       })
       build.onResolve({ filter: /^better-sqlite3$/ }, (args) => {
         const path = PACKAGE_REPLACEMENTS[args.path] as string
@@ -296,7 +314,8 @@ export function orivonShimPlugin (): Plugin {
             // A CommonJS `require('assert')` is the module object itself in Node, and `require('process')` is the global: esbuild would hand it a copy of the ES module's namespace.
             return args.kind === 'require-call' ? { path, namespace: REQUIRE_NAMESPACE } : { path }
           }
-          packageRows[entry.specifier] ??= build.resolve(packageRequest(entry.implementation), { kind: args.kind, resolveDir: CHECKOUT_ROOT, pluginData: PACKAGE_RESOLVE_MARK })
+          // Asked from inside the package, so esbuild finds the copy Node finds for the shim, wherever npm put it.
+          packageRows[entry.specifier] ??= build.resolve(packageRequest(entry.implementation), { kind: args.kind, resolveDir: shimPackageDir(entry.implementation), pluginData: PACKAGE_RESOLVE_MARK })
           const resolved = await packageRows[entry.specifier]!
           return resolved.errors.length > 0 ? { errors: resolved.errors } : { path: resolved.path }
         })

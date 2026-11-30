@@ -9,16 +9,16 @@ tied to no Electron API: it runs in the build tool's Node, never in a page.
 
 ```js
 import { build } from 'esbuild'
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
-
-const plugin = join(process.env.ORIVON_MVP_ROOT, 'src/shim/bundler/esbuild-plugin.ts')
-const { orivonShimPlugin, virtualRoot } = await import(pathToFileURL(plugin).href)
+import { orivonShimPlugin, virtualRoot } from '@orivon/shim'
 ```
 
-Run the build with Node 22.18 or later (type stripping is on by default), or pass
-`--experimental-strip-types`. [`package.json`](package.json) beside the plugin marks this directory
-an ES module, so Node loads it without a module-type warning. Then:
+The package's main export is [`index.js`](index.js): [`esbuild-plugin.ts`](esbuild-plugin.ts) with its types removed, and
+`index.d.ts` beside it, because Node strips no types from a file below `node_modules`, where an installed package
+lives. `tests/plugin-js.test.ts` fails when either is stale; `ORIVON_WRITE_PLUGIN_JS=1` rewrites them. A checkout of
+this repository, or of Orivon, serves the same plugin by path (`src/shim/bundler/index.js`), or the `.ts` itself under
+Node 22.18 or later (type stripping is on by default) or `--experimental-strip-types`.
+[`package.json`](package.json) beside the plugin marks this directory an ES module, so Node loads it without a
+module-type warning. Then:
 
 ```js
 await build({
@@ -31,9 +31,6 @@ await build({
 ```
 
 `virtualRoot` is `/orivon/app`, the one directory every Node-shaped path in an app agrees on.
-
-**A port locates this checkout through the `ORIVON_MVP_ROOT` environment variable.** Provisional:
-it needs a checkout beside the port, and a published package would settle it.
 
 ### `node:sqlite`
 
@@ -75,8 +72,9 @@ it is the `Database` function itself, as the package's `module.exports = Databas
 
 - Every `ready` row of `module-map.ts` matches its specifier whole, bare and `node:`-prefixed; a
   `prefixOnly` row (`sqlite`) matches `node:sqlite` alone, since the bare name is another npm package.
-  A `local` row resolves to the `.ts` file in this checkout, a `package` row to the package in
-  this checkout's `node_modules`, whatever directory the port builds from.
+  A `local` row resolves to the `.ts` file of this package, a `package` row to the copy of the package that Node
+  finds from the plugin's own directory (beside the shim in the port's `node_modules`, where npm hoists it, or below
+  the shim), whatever directory the port builds from.
 - The package `better-sqlite3` resolves to the adapter in `sqlite/`, apart from the table: a row of
   `module-map.ts` is a Node builtin.
 - Any other Node builtin (`cluster`, `v8`, `inspector`, ...) fails the build with
@@ -101,15 +99,17 @@ temporary directory. `tests/alias-table.test.ts` fails when the JSON is stale;
 each ship a Node entry point that requires the very builtin they implement; through this plugin
 that is the shim's `crypto` again, and the cycle leaves `createHash` undefined. esbuild applies a
 `browser` field only for `platform: 'browser'`, so the plugin applies it, for the files of the shim
-and of the packages `orivon.shimPackages` in this checkout's `package.json` names and those reach, and for those only: the port's own
-packages, and this checkout's other packages, resolve as a Node bundle does. Provisional: it
+and of the packages `orivon.shimPackages` in this package's `package.json` names and those reach, and for those only: the port's own
+packages, and every other package in the same `node_modules`, resolve as a Node bundle does. Provisional: it
 reimplements the part of esbuild's `browser` handling the shim's tree needs (a string that replaces
 `main`, whether `main` is written `lib/index.js` or `./lib`; `"./file": "./other"` and `"lib/file": "lib/other"`,
 with or without an extension; `"name": false`), and a nested `package.json` with no `name` (only a `type`)
 belongs to the package above it. A published package would ship this tree already bundled.
-Those packages are found by their real paths, the ones esbuild reports: pnpm keeps each package and
-its own dependencies under `node_modules/.pnpm/`, and a worktree's `node_modules` may be a link, so
-the names under `node_modules/` alone miss them and `createHash` is undefined again.
+Those packages are found the way Node finds them from the plugin's directory, by their real paths, the ones esbuild
+reports: pnpm keeps each package and its own dependencies under `node_modules/.pnpm/`, and a worktree's `node_modules`
+may be a link, so the names under `node_modules/` alone miss them and `createHash` is undefined again. Installed as
+`node_modules/@orivon/shim/`, the shim's dependencies sit beside it, not below it, so nothing is looked up under the
+package's own directory alone (`tests/esbuild-plugin.test.ts`, "installed as a dependency").
 
 **A package row named like a builtin is asked for with a trailing slash** (`events/`). Under
 `platform: 'node'`, esbuild otherwise answers `events` with the builtin.
