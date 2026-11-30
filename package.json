@@ -33,7 +33,8 @@
     "docs",
     "LICENSE",
     "README.md",
-    "SOURCE.json"
+    "SOURCE.json",
+    "npm-shrinkwrap.json"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
