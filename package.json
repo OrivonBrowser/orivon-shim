@@ -27,8 +27,9 @@
   },
   "files": [
     "src",
-    "!src/**/tests",
-    "src/shim/**/tests/support",
+    "!src/**/tests/**",
+    "src/shim/**/tests/support/**",
+    "src/shim/**/tests/fixtures/**",
     "docs",
     "LICENSE",
     "README.md",
