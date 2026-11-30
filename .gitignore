@@ -3,3 +3,4 @@ node_modules
 *.tsbuildinfo
 *.tgz
 coverage/
+examples/*/dist/
