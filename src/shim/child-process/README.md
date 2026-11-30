@@ -3,7 +3,7 @@
 **What lives here.** The `child_process` module target ([`../module-map.ts`](../module-map.ts)). A
 child is WebAssembly or JavaScript in a Web Worker ([`../worker/`](../worker/)), never an
 operating-system process
-([`ADR-0040`](../../../docs/decisions/ADR-0040-native-shaped-node-features-run-as-webassembly.md)):
+([`ADR-0040`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0040-native-shaped-node-features-run-as-webassembly.md)):
 `spawn`, `execFile` and `exec` run a WASI program from the app's bundle over [`../wasi/`](../wasi/),
 or a WASI 0.2 component over [`../wasi-p2/`](../wasi-p2/), which can open sockets; `fork` runs an
 app module with `process.send` and an IPC channel. Durable: no Electron API.
@@ -12,7 +12,7 @@ Also `thread.ts`'s `Worker`, `worker_threads`' target (`../polyfills/worker-thre
 `child_process`'s: it lives beside `fork` because it wraps the same `ChildProcess` and reuses
 `spawn.ts`'s `launchChild()`, minus IPC and plus its own `parentPort` `MessageChannel`.
 
-`host-client.ts` is [ADR-0046](../../../docs/decisions/ADR-0046-an-app-s-children-live-until-its-last-page-closes.md)'s
+`host-client.ts` is [ADR-0046](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0046-an-app-s-children-live-until-its-last-page-closes.md)'s
 page-side half: the connection handshake to the app's own child host, and the remote-Worker
 adapter `launchChild()` (`spawn.ts`) routes a spawn or a fork through alike, whenever a host
 answers. Where none does (a page outside Orivon, a Worker's own nested children, a unit test),
@@ -32,10 +32,8 @@ the app's own code holds them at, so a program given a path in either form finds
 `../orivon-global.ts`, `../warn-once.ts`, `../polyfills/module-proxy.ts`, and the `buffer`,
 `events` and `stream` polyfills.
 
-**What it must never import.** `electron`, or [`../../broker/`](../../broker/): see the parent
+**What it must never import.** `electron`, or [`../../broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker): see the parent
 README.
-
-**Owner stream.** `shim`.
 
 **How a command resolves** (`program.ts`): a path on the app's own origin, tried as given and with
 `.wasm` added. A preview1 program runs; a WASI 0.2 component runs from the jco output the port
@@ -46,7 +44,7 @@ answer, so "is the tool installed" checks take their ordinary branch. A port who
 computed path ships the WebAssembly build at that path, or its bridge rewrites the path.
 
 **`spawnSync`/`execSync`/`execFileSync` work only in a Worker of a cross-origin isolated app**
-([`ADR-0016`](../../../docs/decisions/ADR-0016-synchronous-file-reads-are-permitted.md)'s
+([`ADR-0016`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0016-synchronous-file-reads-are-permitted.md)'s
 amendment), over a request kind of their own on the Worker's synchronous channel
 (`spawn-sync.ts`'s `runSpawnSync`, served where a Worker's `orivon.*` already is, `spawn.ts`'s
 `launch()`) -- the grandchild runs on the SERVING side (the page, or a forked child serving its
@@ -76,7 +74,7 @@ operating system reaps the child; code that calls `kill()` and then listens for 
 `kill(0)` answers whether the child still runs. A Worker the page cannot create (a CSP without
 `blob:` workers, no `window.orivon`) is a spawn failure: `'error'`, then `'close'`.
 
-**A spawned or forked child's lifetime is its app's, not its page's** ([`ADR-0046`](../../../docs/decisions/ADR-0046-an-app-s-children-live-until-its-last-page-closes.md)).
+**A spawned or forked child's lifetime is its app's, not its page's** ([`ADR-0046`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0046-an-app-s-children-live-until-its-last-page-closes.md)).
 Routed through a child host, it outlives the page that started it, for as long as another page of
 the same app is open, and ends only with the app's last page -- `detached` and `unref()` do not
 extend it further. The page that started it stops hearing from it the moment its own connection

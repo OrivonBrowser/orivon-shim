@@ -15,7 +15,7 @@ import { orivonShimPlugin, virtualRoot } from '@orivon/shim'
 The package's main export is [`index.js`](index.js): [`esbuild-plugin.ts`](esbuild-plugin.ts) with its types removed, and
 `index.d.ts` beside it, because Node strips no types from a file below `node_modules`, where an installed package
 lives. `tests/plugin-js.test.ts` fails when either is stale; `ORIVON_WRITE_PLUGIN_JS=1` rewrites them. A checkout of
-this repository, or of Orivon, serves the same plugin by path (`src/shim/bundler/index.js`), or the `.ts` itself under
+this repository serves the same plugin by path (`src/shim/bundler/index.js`), or the `.ts` itself under
 Node 22.18 or later (type stripping is on by default) or `--experimental-strip-types`.
 [`package.json`](package.json) beside the plugin marks this directory an ES module, so Node loads it without a
 module-type warning. Then:
@@ -52,7 +52,10 @@ module that holds its code, which is the bundle file itself**, whether a page or
 loads it. Copy each file `shimAssets()` lists into the bundle's directory, with the name it gives:
 
 ```js
-const { shimAssets } = await import(pathToFileURL(plugin).href)
+import { copyFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { shimAssets } from '@orivon/shim'
+
 for (const { name, path } of shimAssets()) copyFileSync(path, join(outDir, name))
 ```
 
@@ -104,7 +107,8 @@ packages, and every other package in the same `node_modules`, resolve as a Node 
 reimplements the part of esbuild's `browser` handling the shim's tree needs (a string that replaces
 `main`, whether `main` is written `lib/index.js` or `./lib`; `"./file": "./other"` and `"lib/file": "lib/other"`,
 with or without an extension; `"name": false`), and a nested `package.json` with no `name` (only a `type`)
-belongs to the package above it. A published package would ship this tree already bundled.
+belongs to the package above it. The package ships the shim as source, so every consumer's build does this work; shipping the tree
+already bundled would end it.
 Those packages are found the way Node finds them from the plugin's directory, by their real paths, the ones esbuild
 reports: pnpm keeps each package and its own dependencies under `node_modules/.pnpm/`, and a worktree's `node_modules`
 may be a link, so the names under `node_modules/` alone miss them and `createHash` is undefined again. Installed as
@@ -122,6 +126,6 @@ wrapper (the `orivon-shim-require` namespace) that exports the default when it i
 object, and a copy of the namespace only when a module has no default.
 
 **What it may depend on.** Node's own modules, and `import type` from `esbuild`.
-**What it must never import.** Any other file of this repository, [`src/broker/`](../../broker/)
+**What it must never import.** Any other file of this repository, Orivon's [`src/broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker)
 or `electron`. `is-shim-source.ts` treats this directory as build tooling: a module here resolves
 `node:fs` to Node's own.

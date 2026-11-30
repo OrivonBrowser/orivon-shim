@@ -4,7 +4,7 @@
 of calling JavaScript (`wasm32-wasip1`), and `node-wasi.ts`, Node's `WASI` class over it, the
 `wasi` row of [`../module-map.ts`](../module-map.ts). Every file call a program makes is an
 `orivon.fs` call under its app's grants: the host adds errno translation and a descriptor table,
-never authority ([`ADR-0040`](../../../docs/decisions/ADR-0040-native-shaped-node-features-run-as-webassembly.md)).
+never authority ([`ADR-0040`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0040-native-shaped-node-features-run-as-webassembly.md)).
 Durable: it depends on no Electron API, only on JSPI, which Chromium ships from version 137.
 
 **What it depends on.** [`../../contracts/`](../../contracts/), and within the shim
@@ -12,10 +12,8 @@ Durable: it depends on no Electron API, only on JSPI, which Chromium ships from 
 files), `orivon-global.ts`, `node-errors.ts`, `errors.ts`, `warn-once.ts` and
 `polyfills/module-proxy.ts`.
 
-**What it must never import.** `electron`, or [`../../broker/`](../../broker/): see the parent
+**What it must never import.** `electron`, or [`../../broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker): see the parent
 README. The host reaches files only through the `WasiFs` it is handed.
-
-**Owner stream.** `shim`.
 
 **Not served:** links and file times (`orivon.fs` has neither), sockets (preview1 cannot dial),
 and listing the app root itself, which the broker refuses as it does for `fs/`. Against the

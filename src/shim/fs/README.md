@@ -13,10 +13,8 @@ implicit file position, which `orivon.fs` deliberately lacks.
 (`sync-orivon.ts`, the one thing every `*Sync` export needs from `worker/` -- the reverse never
 happens, `worker/` does not import `fs/`).
 
-**What it must never import.** `electron`, or [`../../broker/`](../../broker/): see the parent
+**What it must never import.** `electron`, or [`../../broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker): see the parent
 README's "What it must never import".
-
-**Owner stream.** `shim`, build step 3.
 
 ## Design notes
 
@@ -64,7 +62,7 @@ the first call past the bucket. `existsSync`'s own probe asks again the same way
 as a missing file.
 
 **Every path-based `fs` `*Sync` export, including `realpathSync`, works on the page and in a Worker of a
-cross-origin isolated app** ([`ADR-0016`](../../../docs/decisions/ADR-0016-synchronous-file-reads-are-permitted.md)'s
+cross-origin isolated app** ([`ADR-0016`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0016-synchronous-file-reads-are-permitted.md)'s
 amendments), over a synchronous twin: the Worker's (`../worker/README.md`'s own note), or the page's, which the
 preload serves over a blocking IPC call and which has no `open`. A call that holds a file handle (`openSync` and what
 rides it, a non-`'w'` flag on `writeFileSync`, `appendFileSync`) works in a Worker only and refuses by name on the

@@ -5,17 +5,15 @@ shim's `process` when this module loads) and the `module` target's `createRequir
 ([`../polyfills/module.ts`](../polyfills/module.ts)) take a `.node` path and load that addon's
 WebAssembly build through emnapi, Node-API for WebAssembly, over the WASI host's synchronous
 imports. The `.node` file itself is never fetched: machine code does not run here
-([`ADR-0040`](../../../docs/decisions/ADR-0040-native-shaped-node-features-run-as-webassembly.md)).
+([`ADR-0040`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0040-native-shaped-node-features-run-as-webassembly.md)).
 Durable: no Electron API.
 
 **What it depends on.** `@emnapi/core` and `@emnapi/runtime`, [`../wasi/`](../wasi/),
 `../worker/sync-channel.ts` (the symbol a Worker's synchronous `orivon` sits under),
 `../errors.ts` and `../virtual-root.ts`.
 
-**What it must never import.** `electron`, or [`../../broker/`](../../broker/): see the parent
+**What it must never import.** `electron`, or [`../../broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker): see the parent
 README.
-
-**Owner stream.** `shim`.
 
 **A napi-rs build loads as napi-rs's own loaders load it** (`load.ts`'s `napiRsConventions`):
 Node-API is offered from `env` as well as its own namespaces, an imported `env.memory` is supplied at
@@ -38,7 +36,7 @@ child.
 `not-built`), or open sockets. A napi-rs package's published WebAssembly build is threaded, and
 runs without this loader: its package's own browser loader, which the parent package's `browser`
 field selects, runs it in an app whose manifest sets `crossOriginIsolated: true`
-([`e2e-napi-rs-package.test.ts`](../../../test/node-runtime/e2e-napi-rs-package.test.ts), opt-in). A command
+([`e2e-napi-rs-package.test.ts`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/test/node-runtime/e2e-napi-rs-package.test.ts), opt-in). A command
 build, one exporting `_start`, refuses too: emnapi starts one through Node's own WASI internals,
 so an addon is built as a reactor, as napi-rs builds it.
 Its stdout and stderr go to `process.stdout` and `process.stderr`, as Node's do: the page console,

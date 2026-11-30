@@ -19,10 +19,8 @@ serve pages or an API to themselves, and a ported one cannot run without `http.c
 [`../node-errors.ts`](../node-errors.ts), [`../unimplemented.ts`](../unimplemented.ts),
 [`../stream-bytes.ts`](../stream-bytes.ts) and [`../net/`](../net/).
 
-**What it must never import.** `electron`, or [`../../broker/`](../../broker/): see the parent
+**What it must never import.** `electron`, or [`../../broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker): see the parent
 README's "What it must never import".
-
-**Owner stream.** `shim`, build step 3.
 
 ## What the server does, and what it only stores
 

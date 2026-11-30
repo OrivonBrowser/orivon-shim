@@ -4,7 +4,7 @@
 `prefixOnly` row: only `node:sqlite` resolves here, the bare name is another npm package):
 `DatabaseSync` and `StatementSync` over the SQLite WebAssembly build,
 [`@sqlite.org/sqlite-wasm`](https://www.npmjs.com/package/@sqlite.org/sqlite-wasm), pinned to one
-exact version ([`shim-dependency-review.md`](../../../docs/planning/shim-dependency-review.md) section Later
+exact version ([`shim-dependency-review.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/planning/shim-dependency-review.md) section Later
 additions says why this package). Durable: WebAssembly and the synchronous file calls, no Electron API.
 
 | File | Holds |
@@ -21,9 +21,7 @@ additions says why this package). Durable: WebAssembly and the synchronous file 
 [`../fs/paths.ts`](../fs/paths.ts) and [`../fs/sync-orivon.ts`](../fs/sync-orivon.ts) (the same
 confinement and synchronous channel `fs.openSync` uses), [`../virtual-root.ts`](../virtual-root.ts),
 [`../polyfills/module-proxy.ts`](../polyfills/module-proxy.ts), and `buffer` (what `serialize` returns). **What it must never import.**
-`electron`, or [`../../broker/`](../../broker/).
-
-**Owner stream.** `shim`.
+`electron`, or [`../../broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker).
 
 ## What an app must do
 
@@ -92,7 +90,7 @@ statement used while an iterator is open is not refused; the limits of section W
 
 **`:memory:` (and an empty name) work everywhere**, on the page too, and make no file call: the engine's
 own in-memory storage. **A database file works only in a forked child or `worker_threads.Worker` of a
-cross-origin isolated app**, over the synchronous file calls ([`ADR-0016`](../../../docs/decisions/ADR-0016-synchronous-file-reads-are-permitted.md)'s
+cross-origin isolated app**, over the synchronous file calls ([`ADR-0016`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0016-synchronous-file-reads-are-permitted.md)'s
 amendment); anywhere else `new DatabaseSync('<path>')` throws a named `OrivonShimError` saying so. A path is
 one of the app's files, relative or under `/orivon/app`. As in Node, the directory must exist.
 

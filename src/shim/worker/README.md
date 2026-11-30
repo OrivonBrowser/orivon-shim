@@ -11,7 +11,7 @@ page-side server and Worker-side client that carry the Worker's `orivon.*` calls
 [`../child-process/`](../child-process/) is the one user today: `child.ts`'s `ChildProcess` and
 `spawn.ts`'s launch routing back `fork` and `thread.ts`'s `Worker` alike. A Worker reaches exactly
 what its page could, since it is the app's own code
-([`ADR-0040`](../../../docs/decisions/ADR-0040-native-shaped-node-features-run-as-webassembly.md)).
+([`ADR-0040`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0040-native-shaped-node-features-run-as-webassembly.md)).
 Durable: it uses Web Workers, `MessagePort` and JSPI, no Electron API.
 
 **`host.ts`/`host-protocol.ts`: the child host's own relay** (ADR-0046). A spawn or a fork runs in
@@ -34,19 +34,17 @@ connection at all.
 `stream` polyfills. Loading a program reaches a bare `import ... from 'path'`
 (`../fs/paths.ts`, `../wasi/fds.ts`), which `host.ts` bundles into a real preload script, not
 through the app bundler's own aliasing -- the preload build's own resolve plugin
-(`electron.vite.config.ts`'s `shimNodeSpecifiers`) resolves it the same way, for any importer
+(Orivon's `electron.vite.config.ts`, `shimNodeSpecifiers`) resolves it the same way, for any importer
 under `src/shim/`, and for a package the shim brings in (readable-stream asks for `buffer` and
 `util`) whenever the builtin is one a sandboxed preload cannot `require` (all but `events`,
 `timers` and `url`).
 
-**What it must never import.** `electron`, or [`../../broker/`](../../broker/): see the parent
+**What it must never import.** `electron`, or [`../../broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker): see the parent
 README.
-
-**Owner stream.** `shim`.
 
 ## Design notes
 
-**`electron.vite.config.ts`'s `shimNodeSpecifiers` needs a `config` hook, not only `resolveId`.**
+**Orivon's `electron.vite.config.ts` `shimNodeSpecifiers` needs a `config` hook, not only `resolveId`.**
 A plugin's `resolveId` alone cannot resolve a shim's bare Node specifier for the preload build:
 electron-vite's own preset puts every Node builtin into `rollupOptions.external` as a plain array,
 and Rollup's module loader checks THAT before calling any plugin's `resolveId` at all (measured: a
@@ -93,13 +91,13 @@ The Worker posts the call as usual and waits in `Atomics.wait`; the page makes i
 isolated app has `SharedArrayBuffer`: elsewhere a Worker's `readFileSync` refuses by name, and an
 addon's file calls refuse with `NOSYS`. The synchronous twin sits under
 `Symbol.for('orivon.synchronous')` on the Worker's `orivon`, a registered symbol so each bundle's
-shim finds the same one. It is not part of the contract. `window.orivon` has a twin of its own with the path-based `fs` members only and no `open` (the preload serves it over a blocking IPC call, `../../broker/transport/sync-fs.ts`). A reply
+shim finds the same one. It is not part of the contract. `window.orivon` has a twin of its own with the path-based `fs` members only and no `open` (the preload serves it over a blocking IPC call, Orivon's `src/broker/transport/sync-fs.ts`). A reply
 carries no stream, so a call returning one refuses, and the page closes what that call opened. **Never make a synchronous call from the
 thread that serves it**: it waits forever, which is why `tests/sync-channel.test.ts` runs the
 Worker end in a `worker_threads` thread. Every path-based `fs` `*Sync` call ([`../fs/`](../fs/))
 rides this same twin, one `orivon.fs` member at a time; on the page the same path-based calls run over the page's own
 twin, and `readFileSync`/`existsSync` also work with no twin at all, over the runtime's own synchronous channel
-([`ADR-0016`](../../../docs/decisions/ADR-0016-synchronous-file-reads-are-permitted.md)).
+([`ADR-0016`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0016-synchronous-file-reads-are-permitted.md)).
 
 **`child_process.spawnSync`/`execSync`/`execFileSync` are not an `orivon.*` call, so they carry
 their own request kind over the same channel** (`orivon-server.ts`'s `CallBody`'s `spawnSync`

@@ -3,7 +3,7 @@
 **What lives here.** Electron's `app`, `dialog`, `safeStorage`, `desktopCapturer`, `clipboard`, `shell`, `powerSaveBlocker`,
 `ipcRenderer`/`ipcMain`, `BrowserWindow`, `Menu` and `Tray`, rebuilt (or refused by name) on `orivon.*`, so a ported app's
 `require('electron')` resolves instead of failing to load. What each API maps to, and which
-refuse, is [`compatibility-matrix.md`](../../docs/planning/compatibility-matrix.md) Table 2's
+refuse, is [`compatibility-matrix.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/planning/compatibility-matrix.md) Table 2's
 `electron` table; any other top-level name refuses as `'unimplemented'` (`index.ts`).
 
 It is the second of the matrix's adapter families, a sibling of [`src/shim/`](../shim/README.md)
@@ -15,11 +15,10 @@ It is the second of the matrix's adapter families, a sibling of [`src/shim/`](..
 global the preload installs before app code runs.
 
 **What it must never import.** `electron`: this package *is* its replacement, and must never load
-a native Electron binding (Rule 8). `src/broker/`: it runs entirely in the sandbox. `src/shim/`
-or `src/preload/`: nothing here needs either; if something does, raise it as a design question.
+a native Electron binding (`npm run check:natives`). Orivon's `src/broker/`: it runs entirely in the sandbox. `src/shim/`
+or Orivon's `src/preload/`: nothing here needs either; if something does, raise it as a design question.
 
-**Owner stream.** No row in [`parallel-work.md`](../../docs/development/parallel-work.md)'s
-ownership map yet. The `electron` alias entry lives in `src/shim/module-map.ts`, owned by `shim`.
+**The alias.** The `electron` alias entry lives in [`src/shim/module-map.ts`](../shim/module-map.ts).
 
 ## Design notes
 
@@ -31,7 +30,7 @@ calling it `'desktop-shell'` says it is impossible.
 
 **`safeStorage`: `isEncryptionAvailable()` answers `false` on purpose.** The async trio is backed
 by `orivon.secrets`
-([`ADR-0033`](../../docs/decisions/ADR-0033-an-app-may-hold-an-origin-bound-secret-in-the-os-keyring.md));
+([`ADR-0033`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0033-an-app-may-hold-an-origin-bound-secret-in-the-os-keyring.md));
 the sync trio cannot be (`safe-storage.ts` says why), and `false` is the signal Element Desktop's
 and AirGap Vault's documented non-keyring fallbacks check for.
 
@@ -43,7 +42,7 @@ read is the state at `whenReady()` plus the app's own requests since, and a chan
 `removeAsDefaultProtocolClient` answers `false`. `app.on('open-url', (event, url))` subscribes to `onOpenUrl` only while a
 listener exists, works before `whenReady()` and keeps the page's links held until then; every other event name throws
 `unimplemented` by name, because an accepted listener that can never fire would look like a working one
-([`ADR-0072`](../../docs/decisions/ADR-0072-a-link-scheme-an-app-declares-opens-in-the-app-the-person-chooses.md)).
+([`ADR-0072`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0072-a-link-scheme-an-app-declares-opens-in-the-app-the-person-chooses.md)).
 
 **`desktop-shell.ts` uses three small classes, not a `Proxy`.** Apps call statics
 (`Menu.setApplicationMenu`, `BrowserWindow.getAllWindows`) before constructing one, and a few

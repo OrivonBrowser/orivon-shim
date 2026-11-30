@@ -18,10 +18,8 @@ loads: `tty`, `readline`, `http2`, `diagnostics_channel`, `async_hooks`, `perf_h
 `MessagePort`) and `runtime-thread.ts` (the registered symbol a thread's own copy of this module
 reads).
 
-**What it must never import.** `electron`, or [`../../broker/`](../../broker/): see the parent
+**What it must never import.** `electron`, or [`../../broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker): see the parent
 README's "What it must never import".
-
-**Owner stream.** `shim`, build step 3.
 
 ## Design notes
 
@@ -33,10 +31,10 @@ back to itself. `stream` and `events` stay unwrapped: apps subclass them and com
 identity, and a `Proxy` default would make `EventEmitter` differ from `EventEmitter.EventEmitter`.
 
 **`crypto` is polyfill-grade, not Orivon-grade**, and an app cannot tell which it is using:
-T26 in [`security-model.md`](../../../docs/architecture/security-model.md) (A132). Closing that
+T26 in [`security-model.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/architecture/security-model.md) (A132). Closing that
 would be a `src/contracts/` change, not one here.
 
-**[`util.ts`](util.ts) stands on the `util` package, and corrects it** (`d-0074`, Rule 6):
+**[`util.ts`](util.ts) stands on the `util` package, and corrects it** (`d-0074`, Orivon's Rule 6, prefer mature components):
 `format`, `inspect` and the `types` predicates are costly to get right by hand. The cost is about
 thirty small pure-JS packages in any bundle importing `util`, which is every bundle using
 `stream`. The package reads `process.env.NODE_DEBUG` at load, so it needs the `process` global

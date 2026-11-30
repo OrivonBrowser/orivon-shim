@@ -4,12 +4,12 @@
 
 1. Node's `net`, `dgram`, `fs`, `tls`, `dns` and `http` APIs rebuilt on `orivon.*`, so ordinary
    Node libraries run unmodified in a renderer. Without it no Node.js app can be a URL-delivered
-   app ([`ADR-0005`](../../docs/decisions/ADR-0005-apps-are-url-addressed-not-bundled.md)).
+   app ([`ADR-0005`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0005-apps-are-url-addressed-not-bundled.md)).
 2. **Core polyfills**: the modules a dependency graph needs just to *evaluate* (`Buffer`,
    `stream`, `events`, `path`, `os`, `crypto`, `zlib`, `util`, plus hand-written `url`,
    `querystring`, `string_decoder`, `timers`, `assert`, and the modules a server's dependencies load: `tty`,
    `readline`, `http2`, `diagnostics_channel`, `async_hooks`, `perf_hooks`, `console`, `process`), the `dup` rows of
-   [`compatibility-matrix.md`](../../docs/planning/compatibility-matrix.md) Table 3.
+   [`compatibility-matrix.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/planning/compatibility-matrix.md) Table 3.
 
 | Folder | Holds |
 |---|---|
@@ -28,8 +28,9 @@
 
 **A bundler must alias each specifier exactly** (`module-map.ts`'s `aliasPattern`). A prefix
 alias also captures subpaths and sends the shim's own imports back into the shim
-(`polyfills/util.ts` imports `util/util.js`). A port bundling against `src/shim/` with its own
-bundler needs one exact entry per specifier, `node:` forms included (webpack: `util$`). A row marked
+(`polyfills/util.ts` imports `util/util.js`). A port bundling with its own bundler instead of the
+esbuild plugin needs one exact entry per specifier, `node:` forms included (webpack: `util$`);
+[`bundler/alias-table.generated.json`](bundler/alias-table.generated.json) lists them. A row marked
 `prefixOnly` (`sqlite`) is only the `node:` form: the bare name is another npm package.
 
 **Tests run against the page's polyfills** (`vitest.config.ts`), not Node's builtins. Test files
@@ -41,30 +42,29 @@ test the page's own classes.
 `path` is the platform's own (backslashes on Windows). `tests/guest-paths-posix.test.ts` fails a shim source that imports the bare form.
 
 **`zlib` is gzip/deflate only**: `browserify-zlib` predates brotli. Why each polyfill package was
-chosen: [`shim-dependency-review.md`](../../docs/planning/shim-dependency-review.md) section Status.
+chosen: [`shim-dependency-review.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/planning/shim-dependency-review.md) section Status.
 
-**Breaking an app.** What a working app relies on is a row of
-[`test/app-behaviours/catalogue.md`](../../test/app-behaviours/catalogue.md), proven by an end-to-end spec, so a
-change here that breaks one fails a test that names it. A new or changed capability needs its rows and specs
-([README](../../test/app-behaviours/README.md)); CI fails a capability kind that has no line in the catalogue's coverage table.
+**Breaking an app.** What a working app relies on is a row of Orivon's
+[`test/app-behaviours/catalogue.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/test/app-behaviours/catalogue.md),
+proven there by an end-to-end spec that runs against the `@orivon/shim` version Orivon pins. The catalogue and the specs live
+in Orivon, not here. A change of behaviour reaches Orivon through a pull request there that bumps the pin, with its
+catalogue row and spec ([how they are written](https://github.com/OrivonBrowser/orivon-mvp/blob/main/test/app-behaviours/README.md));
+the specs of the new pin are what show whether it breaks an app.
 
 **What it depends on.** [`src/contracts/`](../contracts/), and two files of
 [`src/shim-electron/`](../shim-electron/), the only imports across the two sibling packages:
-`unimplemented.ts`'s `refusingProxy` (`unimplemented.ts` says why not `src/shared/`; provisional until the
-owner confirms it, A160) and `picked-paths.ts`, the table of stand-in paths that `fs/` reads
+`unimplemented.ts`'s `refusingProxy` (`unimplemented.ts` says why it is a direct import and not a shared
+module; provisional, settled by Orivon's open question A160) and `picked-paths.ts`, the table of stand-in paths that `fs/` reads
 ([`fs/README.md`](fs/README.md)'s Design notes, "Picked paths"). Its npm dependencies are the polyfill packages,
 `@emnapi/core` and `@emnapi/runtime`, which `addon/` loads native addons' WebAssembly builds
 through (`d-0163`), and `@sqlite.org/sqlite-wasm`, which `sqlite/` runs.
 
-**What it must never import.** `electron`, or [`src/broker/`](../broker/). The shim runs in the
+**What it must never import.** `electron`, or Orivon's [`src/broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker). The shim runs in the
 renderer and reaches the broker only through `orivon.*`; importing the broker would hand it
 main-process authority.
 
-**Owner stream.** `shim`, build step 3. It also owns the renderer alias map, generated from
-`module-map.ts`.
-
 **Binding requirements.** Read
-[`handle-contracts.md`](../../docs/architecture/handle-contracts.md) section What the shim must do
+[`handle-contracts.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/architecture/handle-contracts.md) section What the shim must do
 before writing a line here; code cites its rules by number:
 
 1. Completeness is measured against a dependency's real call graph (`net.isIP()`, which
@@ -75,15 +75,15 @@ before writing a line here; code cites its rules by number:
 5. Synchronous accessors are served from values captured at acquisition.
 6. The raw `MessagePortMain` never enters the main world.
 
-Also read [`.claude/skills/orivon-electron/SKILL.md`](../../.claude/skills/orivon-electron/SKILL.md), and its `references/webtorrent-and-node-deps.md` and `references/main-process-apis.md`.
+In Orivon, also read [`.claude/skills/orivon-electron/SKILL.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/.claude/skills/orivon-electron/SKILL.md), and its `references/webtorrent-and-node-deps.md` and `references/main-process-apis.md`.
 
 ## Design notes
 
 **`globals.ts` writes its globals by plain assignment**, never a locked `defineProperty`:
-[`ADR-0021`](../../docs/decisions/ADR-0021-page-globals-carry-the-platform-descriptor.md).
+[`ADR-0021`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0021-page-globals-carry-the-platform-descriptor.md).
 `npm run check:page-globals` and `tests/globals.test.ts` guard it.
 
-**`process` and `os` answer as Node does, on Linux.** Provisional ([`ADR-0073`](../../docs/decisions/ADR-0073-apps-see-a-node-process-on-linux-x64.md)): `process.version` and
+**`process` and `os` answer as Node does, on Linux.** Provisional ([`ADR-0073`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0073-apps-see-a-node-process-on-linux-x64.md)): `process.version` and
 `versions.node` are the Node release `node-builtin-exports.generated.json` is measured against, there is no
 `process.browser`, and `platform`, `arch`, `os.platform()`, `os.type()` and `os.arch()` are `linux` and `x64` on
 every host, because the files an app sees follow Linux rules ([`node-identity.ts`](node-identity.ts) is the one
@@ -122,7 +122,7 @@ which local targets this covers, and why the subpath rows (`fs/promises` and the
 yet have one.
 
 **Why a second error class.** A Node-stdlib gap and an Electron desktop-shell gap are different
-situations for a porting developer (code-guidelines Rule 3), so this package has its own
+situations for a porting developer ([Orivon's code guidelines](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/development/code-guidelines.md) Rule 3), so this package has its own
 `OrivonShimError`; `errors.ts` documents its four reasons.
 
 **Every stream here passes `autoDestroy` and `emitClose` explicitly.** The page's `stream` is
