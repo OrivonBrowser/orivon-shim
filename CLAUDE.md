@@ -44,6 +44,7 @@ read it before editing there.
 - **In Orivon:** what an app relies on is a row of its app-behaviour catalogue, proven by an
   end-to-end spec that runs the browser against a pinned `@orivon/shim`. A change of behaviour here
   is done when the Orivon pull request that bumps the pin, with its row and spec, passes.
-- **CI here** runs the typecheck, the tests and the guards on Linux, Windows and macOS, and
-  `smoke:pack` on Linux and Windows. Only Linux runs locally: a path or line-ending assumption shows
-  up on the other two (guest paths are POSIX, so a shim module imports `path/posix`; text is LF).
+- **CI here** runs the typecheck, the tests and the guards on Linux, Windows and macOS with Node 24 (the
+  tests need its JSPI), and `smoke:pack` on Linux and Windows with Node 22. Only Linux runs locally: a path
+  or line-ending assumption shows up on the other two (guest paths are POSIX, so a shim module imports
+  `path/posix`; text is LF).

@@ -126,7 +126,8 @@ npm run check:links             # every relative Markdown link resolves in this 
 ```
 
 Dependencies are JavaScript and WebAssembly only, so that `npm install` works on Windows, macOS and
-Linux without a compiler. CI runs the typecheck, the tests and the four guards on all three systems,
+Linux without a compiler. The unit tests need Node 24 (its JSPI runs the `child_process` and Worker tests);
+bundling with the package needs only 22.13. CI runs the typecheck, the tests and the four guards on all three systems,
 and `npm run smoke:pack`: it serves the packed tarball to npm as a registry would, installs it into a
 scratch project, bundles the example and checks every installed dependency against `npm-shrinkwrap.json`.
 `node scripts/pack-smoke.mjs --git` runs the same check on a `git+file://` install of this checkout.
