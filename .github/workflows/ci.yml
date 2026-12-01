@@ -3,12 +3,13 @@ name: CI
 # Every pull request and every push to main runs the typecheck, the unit tests and the guards on Linux,
 # Windows and macOS: the shim runs from source wherever Orivon does. The packed package is installed into
 # a scratch project on Linux and Windows. The app-level end-to-end proof, which runs the Orivon browser
-# against a pinned version of this package, lives in Orivon.
+# against a pinned version of this package, lives in Orivon. release.yml calls this workflow before it publishes.
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 # One run per pull request: a new push cancels the one before it.
 concurrency:

@@ -1,0 +1,73 @@
+name: Release
+
+# A GitHub release published for a tag publishes that tag to npm, with provenance. The publish job proves to npm which
+# repository and workflow it is, with an OIDC token (npm's trusted publishing), so no npm token is stored anywhere.
+# The first version of a package cannot be published this way: RELEASING.md has the one-off steps and the routine.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  # The tag names the version: v + package.json's `version`, so a tag cannot publish another version than it says.
+  tag:
+    name: tag is v + the version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ github.event.release.tag_name }}
+
+      - name: The release tag equals v + the version in package.json
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::The release tag is '$TAG' but package.json says version '$version'. Tag the release v$version."
+            exit 1
+          fi
+
+  # What a pull request runs: the typecheck, the tests, the guards on three systems, and the pack smoke.
+  ci:
+    needs: tag
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    name: npm publish
+    needs: [tag, ci]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # the OIDC token npm exchanges for a publish: trusted publishing, and the provenance statement
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ github.event.release.tag_name }}
+
+      # registry-url points npm at the public registry. Trusted publishing needs Node 22.14 or later.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          registry-url: https://registry.npmjs.org
+
+      # Node 22 ships npm 10; trusted publishing needs npm 11.5.1 or later.
+      - name: npm 11
+        run: |
+          npm install --global npm@^11.5.1
+          npm --version
+
+      # A prerelease version (1.2.0-rc.1) goes to the `next` dist-tag, so `npm install @orivon/shim` never gets it.
+      - name: Publish with provenance
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          case "$TAG" in
+            *-*) dist_tag=next ;;
+            *) dist_tag=latest ;;
+          esac
+          npm publish --provenance --access public --tag "$dist_tag"

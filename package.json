@@ -14,6 +14,9 @@
     "url": "https://github.com/OrivonBrowser/orivon-shim/issues"
   },
   "homepage": "https://github.com/OrivonBrowser/orivon-shim#readme",
+  "publishConfig": {
+    "access": "public"
+  },
   "exports": {
     ".": {
       "types": "./src/shim/bundler/index.d.ts",
