@@ -1,8 +1,9 @@
-// An installed package is compiled as a checkout is. esbuild reads a tsconfig.json for no file below node_modules, so
-// the shim's TypeScript, which this repository compiles with `strict` (the "use strict" directive), a 2023 target
-// (define semantics for class fields) and `verbatimModuleSyntax`, would lose all three once npm puts it in a port's
-// node_modules. The plugin compiles the package's own files with those options (`shimTsconfigRaw`), and these tests
-// bundle the same modules from the checkout and from an installed layout and hold the two outputs alike.
+// The package's TypeScript is compiled one way, wherever it lives and whatever route esbuild reached a file by. esbuild
+// reads a tsconfig.json for no file below node_modules and attaches one only to a file its own resolver found, so it would
+// compile the same file with `strict` (the "use strict" directive), a 2023 target (define semantics for class fields) and
+// `verbatimModuleSyntax` in one build and without them in the next. The plugin compiles every `.ts` file of the package
+// with those options (`shimTsconfigRaw`). These tests bundle the same modules from the checkout and from an installed
+// layout and hold the two outputs equal, and bundle one file reached by two routes in both orders and hold those equal.
 
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -14,7 +15,7 @@ import { INSTALL_TIMEOUT, installShim, REPOSITORY_ROOT } from './installed-layou
 
 const ESBUILD = fileURLToPath(import.meta.resolve('esbuild'))
 const CHECKOUT_PLUGIN = join(REPOSITORY_ROOT, 'src', 'shim', 'bundler', 'index.js')
-/** Modules that esbuild wraps (a `require()` of a module, or an `import` from a CommonJS one), where a directive is written; the checkout leaves some of them without one. */
+/** Modules that esbuild wraps (a `require()` of a module, or an `import` from a CommonJS one), where a directive is written. */
 const MODULES = [
   "import * as buffer from 'buffer'",
   "import * as util from 'util'",
@@ -92,7 +93,7 @@ function neutral (text: string): string {
   return text.replaceAll('\\\\', '/').replaceAll('node_modules/@orivon/shim/', '').replace(/(?:(?:\.\.\/)+|[A-Za-z]:\/)[^\s"]*?compile-entry-\w+\.js/g, 'ENTRY').replace(/compile-entry-\w+\.js/g, 'ENTRY')
 }
 
-/** Each module esbuild wrapped, with whether its wrapper opens with the "use strict" directive. */
+/** Each module esbuild wrapped, with whether its wrapper opens with the "use strict" directive. The `orivon-shim-require:` ones are the plugin's generated CommonJS wrappers, which are no compile of a file. */
 function strictPlacement (text: string): string[] {
   const lines = text.split('\n')
   const found: string[] = []
@@ -101,11 +102,6 @@ function strictPlacement (text: string): string[] {
     if (wrapper !== null) found.push(`${wrapper[1] ?? ''}: ${lines[at + 1]?.trim() === '"use strict";' ? 'strict' : 'sloppy'}`)
   })
   return found
-}
-
-/** Local names carry a number esbuild picks to dodge a clash, and compiling in two steps picks another: leave the number out. */
-function withoutNumbering (text: string): string[] {
-  return text.replace(/(?<=[A-Za-z_$])\d+\b/g, '').split('\n')
 }
 
 /** A path as it can be spelled in a bundle: as written, with forward slashes, and with backslashes escaped as a string holds them. */
@@ -126,24 +122,46 @@ describe('an installed package compiles as the checkout does', () => {
     expect(installed).toContain('orivon-shim-require:src/shim/polyfills/assert.ts')
   }, 120_000)
 
-  it.each(['iife', 'cjs', 'esm'] as const)('puts "use strict" on the same modules in %s output', (format) => {
+  it.each(['iife', 'cjs', 'esm'] as const)('puts "use strict" on every module of the package it wraps, as the checkout does, in %s output', (format) => {
     const installed = strictPlacement(compile('installed', MODULES, format, 'esnext').text)
     const checkout = strictPlacement(compile('checkout', MODULES, format, 'esnext').text)
     expect(installed.filter((placement) => placement.endsWith('strict')).length, 'the check has strict modules to compare').toBeGreaterThan(0)
     expect(installed).toEqual(checkout)
+    // The modules the alias table reaches (buffer, util) are among them, as are the ones a `require()` reaches (assert, vm, string_decoder).
+    const wrapped = installed.filter((placement) => !placement.startsWith('orivon-shim-require:'))
+    for (const module of ['buffer', 'util', 'assert', 'vm', 'string-decoder']) expect(wrapped, module).toContain(`src/shim/polyfills/${module}.ts: strict`)
+    expect(wrapped.filter((placement) => placement.endsWith('sloppy'))).toEqual([])
   }, 180_000)
 
-  it('writes the same code, apart from the numbers esbuild puts after a local name', () => {
-    for (const format of ['iife', 'cjs', 'esm'] as const) {
-      expect(withoutNumbering(compile('installed', MODULES, format, 'esnext').text), format).toEqual(withoutNumbering(compile('checkout', MODULES, format, 'esnext').text))
+  it.each(['iife', 'esm'] as const)('compiles a file of the package one way, whichever of its two routes esbuild reaches first (%s)', (format) => {
+    // `import 'util'` reaches polyfills/util.ts through the alias table, where the plugin resolves it; an import of its path reaches the
+    // same file through esbuild's own resolver. esbuild loads a file once, with what the route that came first gave it, and meets the
+    // import statements of one file in the order they are written. The `require()` of it wraps the module, so a directive is readable.
+    const bundle = (layout: 'checkout' | 'installed', order: 'table first' | 'path first'): { text: string, util: string } => {
+      const file = JSON.stringify(join(layout === 'checkout' ? REPOSITORY_ROOT : shim, 'src', 'shim', 'polyfills', 'util.ts'))
+      const byTable = "import 'util'"
+      const byPath = `import * as util from ${file}`
+      const { raw, text, errors } = compile(layout, [...order === 'table first' ? [byTable, byPath] : [byPath, byTable], `globalThis.probe = [util, require(${file})]`].join('\n'), format, 'esnext')
+      expect(errors, `${layout}, ${order}`).toBeUndefined()
+      return { text: raw, util: strictPlacement(text).find((placement) => placement.includes('polyfills/util.ts')) ?? 'not wrapped' }
+    }
+    for (const layout of ['checkout', 'installed'] as const) {
+      const tableFirst = bundle(layout, 'table first')
+      const pathFirst = bundle(layout, 'path first')
+      expect(tableFirst.util, `${layout}: the file is a wrapped module the check can read`).toMatch(/: (?:strict|sloppy)$/)
+      expect(pathFirst.text, `${layout}: the order of the two imports changed the bundle`).toBe(tableFirst.text)
+      expect(tableFirst.util, `${layout}: compiled with shimTsconfigRaw`).toMatch(/: strict$/)
     }
   }, 180_000)
 
-  it('writes the same code below ES2022, where a class\'s fields are lowered, up to the order of parameter properties', () => {
-    // A TypeScript constructor parameter property (`constructor (private cb: F)`) is assigned before esbuild's lowered field initialisers in one compile and after them in two.
-    const installed = withoutNumbering(compile('installed', MODULES, 'cjs', 'es2020').text).sort()
-    const checkout = withoutNumbering(compile('checkout', MODULES, 'cjs', 'es2020').text).sort()
-    expect(installed).toEqual(checkout)
+  it('writes the same code', () => {
+    for (const format of ['iife', 'cjs', 'esm'] as const) {
+      expect(compile('installed', MODULES, format, 'esnext').text, format).toEqual(compile('checkout', MODULES, format, 'esnext').text)
+    }
+  }, 180_000)
+
+  it('writes the same code below ES2022, where a class\'s fields are lowered', () => {
+    expect(compile('installed', MODULES, 'cjs', 'es2020').text).toEqual(compile('checkout', MODULES, 'cjs', 'es2020').text)
   }, 120_000)
 
   it('gives a class field define semantics and a plain call no `this`, whatever tsconfigRaw the port builds with', () => {
