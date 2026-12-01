@@ -36,6 +36,19 @@ export const shimTsconfigRaw = {
   compilerOptions: { strict: true, target: 'ES2023', verbatimModuleSyntax: true }
 } as const
 
+/**
+ * The notice every bundle holding a file of this package carries: the MIT License asks for the copyright and permission
+ * notice in every copy or substantial portion. It is a legal comment, which esbuild keeps wherever `legalComments` says
+ * (the end of each bundle by default, a `.LEGAL.txt` beside it with `external`) and writes once however many files carry
+ * it. tests/license-notice.test.ts holds its copyright line equal to LICENSE's.
+ */
+const NOTICE = '/*! @orivon/shim, MIT License. Copyright (c) 2026 Davide Martinico. The full licence text: https://github.com/OrivonBrowser/orivon-shim/blob/main/LICENSE */'
+
+/** A file's contents followed by the notice, on a line of its own so no line of the file moves. */
+function withNotice (contents: string): string {
+  return `${contents}\n${NOTICE}\n`
+}
+
 const NODE_BUILTINS = new Set(builtinModules)
 const EMPTY_MODULE = `${HERE}empty.cjs`
 const PACKAGE_RESOLVE_MARK = 'orivon-shim-package-resolve'
@@ -337,23 +350,25 @@ export function orivonShimPlugin (): Plugin {
           return resolved.errors.length > 0 ? { errors: resolved.errors } : { path: resolved.path }
         })
       }
-      if (!IS_CHECKOUT) {
-        // esbuild reads no tsconfig.json for a file under node_modules, so the installed package's TypeScript would
-        // lose `"use strict"` and the class-field semantics a checkout gets. Only this package's own files, and only
-        // those esbuild itself resolved: it gives a path a plugin resolved no tsconfig.json even in a checkout.
-        const sourcemap = build.initialOptions.sourcemap === undefined || build.initialOptions.sourcemap === false ? false : 'inline'
-        build.onLoad({ filter: /\.ts$/, namespace: 'file' }, async (args) => {
-          if (args.pluginData === PLUGIN_RESOLVED || !realpathSync(args.path).startsWith(PACKAGE_SOURCES)) return undefined
-          try {
-            const { code } = await build.esbuild.transform(readFileSync(args.path, 'utf8'), { loader: 'ts', tsconfigRaw: shimTsconfigRaw, sourcefile: args.path, sourcemap })
-            return { contents: code, loader: 'js' }
-          } catch (failure) {
-            const errors = (failure as Partial<TransformFailure>).errors
-            if (errors === undefined) throw failure
-            return { errors }
-          }
-        })
-      }
+      // One onLoad, for this package's own TypeScript and no other file: it appends the MIT notice to each, and compiles
+      // an installed package's. esbuild reads no tsconfig.json for a file under node_modules, so that code would lose
+      // `"use strict"` and the class-field semantics a checkout gets. The compile covers only the files esbuild itself
+      // resolved: it gives a path a plugin resolved no tsconfig.json even in a checkout, and in a checkout it compiles
+      // the rest with the package's own tsconfig.json.
+      const sourcemap = build.initialOptions.sourcemap === undefined || build.initialOptions.sourcemap === false ? false : 'inline'
+      build.onLoad({ filter: /\.[cm]?ts$/, namespace: 'file' }, async (args) => {
+        if (!realpathSync(args.path).startsWith(PACKAGE_SOURCES)) return undefined
+        const source = readFileSync(args.path, 'utf8')
+        if (IS_CHECKOUT || args.pluginData === PLUGIN_RESOLVED) return { contents: withNotice(source), loader: 'ts' }
+        try {
+          const { code } = await build.esbuild.transform(source, { loader: 'ts', tsconfigRaw: shimTsconfigRaw, sourcefile: args.path, sourcemap })
+          return { contents: withNotice(code), loader: 'js' }
+        } catch (failure) {
+          const errors = (failure as Partial<TransformFailure>).errors
+          if (errors === undefined) throw failure
+          return { errors }
+        }
+      })
       build.onLoad({ filter: /.*/, namespace: REQUIRE_NAMESPACE }, (args) => ({
         contents: `import * as namespace from ${JSON.stringify(args.path)}\nconst shaped = namespace.default\nmodule.exports = (typeof shaped === 'function' || (typeof shaped === 'object' && shaped !== null)) ? shaped : Object.assign({ __esModule: true }, namespace)\n`,
         loader: 'js',

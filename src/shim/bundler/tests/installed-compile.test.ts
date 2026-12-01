@@ -44,10 +44,12 @@ beforeAll(() => {
     const { entry, format, target, sourcemap, tsconfigRaw, port, esbuild, plugin, cwd } = JSON.parse(process.argv[2])
     const { build } = await import(esbuild)
     const { orivonShimPlugin } = await import(plugin)
+    // No legal comments: esbuild lays them out by where a file lives (listed by package below node_modules), so the layouts differ there
+    // whatever the compile does. The notice the plugin adds is the subject of license-notice.test.ts.
     // A port's own load, which reads the file as TypeScript and marks what it loaded.
     const mine = port === undefined ? [] : [{ name: 'port', setup (b) { b.onLoad({ filter: new RegExp(port.filter), namespace: 'file' }, (args) => ({ contents: readFileSync(args.path, 'utf8') + port.append, loader: 'ts' })) } }]
     try {
-      const built = await build({ entryPoints: [entry], absWorkingDir: cwd, outfile: entry.replace(/\\.js$/, '.out.js'), bundle: true, platform: 'node', format, target, sourcemap, tsconfigRaw, write: false, logLevel: 'silent', plugins: port?.first === false ? [orivonShimPlugin(), ...mine] : [...mine, orivonShimPlugin()] })
+      const built = await build({ entryPoints: [entry], absWorkingDir: cwd, outfile: entry.replace(/\\.js$/, '.out.js'), bundle: true, platform: 'node', format, target, sourcemap, tsconfigRaw, write: false, logLevel: 'silent', legalComments: 'none', plugins: port?.first === false ? [orivonShimPlugin(), ...mine] : [...mine, orivonShimPlugin()] })
       const text = (suffix) => built.outputFiles.find((file) => file.path.endsWith(suffix))?.text
       process.stdout.write(JSON.stringify({ text: text('.out.js'), map: text('.map') }))
     } catch (failure) {

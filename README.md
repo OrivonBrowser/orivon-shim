@@ -146,4 +146,6 @@ never import.
 
 ## Licence
 
-MIT, see [`LICENSE`](LICENSE).
+MIT, see [`LICENSE`](LICENSE). The plugin adds the MIT notice to every bundle that holds the shim's code, as an esbuild
+legal comment: keep esbuild's default `legalComments`, or `external` and ship the `.LEGAL.txt` it writes
+([the details](src/shim/bundler/README.md)).

@@ -86,11 +86,12 @@ it is the `Database` function itself, as the package's `module.exports = Databas
 - An unmapped builtin's error reads exactly `'<name>' is a Node builtin the Orivon shim has no
   module for (imported from <file>); see src/shim/module-map.ts`; a port parses it, so the wording
   is stable.
-- Installed under `node_modules`, it registers one `onLoad`, for this package's own `.ts` files and no other (see
-  "An installed package is compiled as a checkout is" below). A checkout registers none, and the port's own files, in
-  a folder named `src` or not, are never touched: a port adds its own `onLoad` for them. For one of the package's own
-  files a port's `onLoad` wins only when its plugin is listed before `orivonShimPlugin()`: esbuild runs the `onLoad`
-  callbacks in plugin order and the first to return contents takes the file.
+- It registers one `onLoad`, for this package's own `.ts` files and no other. It adds the MIT notice to each (see "The
+  MIT notice travels with every bundle" below) and, installed under `node_modules`, compiles each (see "An installed
+  package is compiled as a checkout is" below). The port's own files, in a folder named `src` or not, are never touched:
+  a port adds its own `onLoad` for them. For one of the package's own files a port's `onLoad` wins only when its plugin
+  is listed before `orivonShimPlugin()`: esbuild runs the `onLoad` callbacks in plugin order and the first to return
+  contents takes the file, and with it the notice.
 
 ## Design notes
 
@@ -118,6 +119,25 @@ reports: pnpm keeps each package and its own dependencies under `node_modules/.p
 may be a link, so the names under `node_modules/` alone miss them and `createHash` is undefined again. Installed as
 `node_modules/@orivon/shim/`, the shim's dependencies sit beside it, not below it, so nothing is looked up under the
 package's own directory alone (`tests/esbuild-plugin.test.ts`, "installed as a dependency").
+
+**The MIT notice travels with every bundle.** A port bundles this package's code into its app, and the MIT License asks
+for its copyright and permission notice in every copy or substantial portion of it. The plugin appends one legal comment
+to each of the package's own `.ts` files, in a checkout and installed alike, whether esbuild resolved the file or the
+plugin did: `@orivon/shim`, `MIT License`, the copyright line of [`LICENSE`](../../../LICENSE) and the URL of its full
+text. esbuild keeps a legal comment where the build's `legalComments` says and writes identical ones once, so a bundle
+holds the notice once however many of the package's files are in it: at the end of the bundle by default, in a
+`.LEGAL.txt` beside it with `legalComments: 'external'`. Below `node_modules` esbuild lists it in its "Bundled license
+information" block, with `*/` written `*)`. A bundle with none of the package's code carries none. What it does not
+reach:
+
+- `legalComments: 'none'` drops it, as it drops every other package's notice: a port that ships the bundle keeps the
+  default, or ships the `.LEGAL.txt` that `external` writes. `inline` keeps it at the top of each file instead of once.
+- A port's own `onLoad` that takes a file of the package replaces its contents, and the notice with them.
+- A JSON table of the package takes no comment, so the notice rides on the module that imports it; the plugin's `index.js`
+  and the empty stand-in module `empty.cjs` take none.
+
+`tests/license-notice.test.ts` builds both layouts and holds the notice's copyright line equal to `LICENSE`'s;
+`scripts/pack-smoke.mjs` asserts it in the bundle of the packed package.
 
 **An installed package is compiled as a checkout is.** esbuild reads a `tsconfig.json` for no file below
 `node_modules`, so the package's own TypeScript would lose what this repository's `tsconfig.json` gives it:

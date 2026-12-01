@@ -11,6 +11,12 @@ const virtualRoot = TABLE.virtualRoot;
 const shimTsconfigRaw = {
   compilerOptions: { strict: true, target: "ES2023", verbatimModuleSyntax: true }
 };
+const NOTICE = "/*! @orivon/shim, MIT License. Copyright (c) 2026 Davide Martinico. The full licence text: https://github.com/OrivonBrowser/orivon-shim/blob/main/LICENSE */";
+function withNotice(contents) {
+  return `${contents}
+${NOTICE}
+`;
+}
 const NODE_BUILTINS = new Set(builtinModules);
 const EMPTY_MODULE = `${HERE}empty.cjs`;
 const PACKAGE_RESOLVE_MARK = "orivon-shim-package-resolve";
@@ -232,20 +238,20 @@ function orivonShimPlugin() {
           return resolved.errors.length > 0 ? { errors: resolved.errors } : { path: resolved.path };
         });
       }
-      if (!IS_CHECKOUT) {
-        const sourcemap = build.initialOptions.sourcemap === void 0 || build.initialOptions.sourcemap === false ? false : "inline";
-        build.onLoad({ filter: /\.ts$/, namespace: "file" }, async (args) => {
-          if (args.pluginData === PLUGIN_RESOLVED || !realpathSync(args.path).startsWith(PACKAGE_SOURCES)) return void 0;
-          try {
-            const { code } = await build.esbuild.transform(readFileSync(args.path, "utf8"), { loader: "ts", tsconfigRaw: shimTsconfigRaw, sourcefile: args.path, sourcemap });
-            return { contents: code, loader: "js" };
-          } catch (failure) {
-            const errors = failure.errors;
-            if (errors === void 0) throw failure;
-            return { errors };
-          }
-        });
-      }
+      const sourcemap = build.initialOptions.sourcemap === void 0 || build.initialOptions.sourcemap === false ? false : "inline";
+      build.onLoad({ filter: /\.[cm]?ts$/, namespace: "file" }, async (args) => {
+        if (!realpathSync(args.path).startsWith(PACKAGE_SOURCES)) return void 0;
+        const source = readFileSync(args.path, "utf8");
+        if (IS_CHECKOUT || args.pluginData === PLUGIN_RESOLVED) return { contents: withNotice(source), loader: "ts" };
+        try {
+          const { code } = await build.esbuild.transform(source, { loader: "ts", tsconfigRaw: shimTsconfigRaw, sourcefile: args.path, sourcemap });
+          return { contents: withNotice(code), loader: "js" };
+        } catch (failure) {
+          const errors = failure.errors;
+          if (errors === void 0) throw failure;
+          return { errors };
+        }
+      });
       build.onLoad({ filter: /.*/, namespace: REQUIRE_NAMESPACE }, (args) => ({
         contents: `import * as namespace from ${JSON.stringify(args.path)}
 const shaped = namespace.default
