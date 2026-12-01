@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { shrinkwrapMismatches, unresolvedBuiltins } from '../pack-smoke.mjs'
+import { noticeProblem, shrinkwrapMismatches, unresolvedBuiltins } from '../pack-smoke.mjs'
 
 describe('unresolvedBuiltins', () => {
   it('finds a static import, with or without the node: prefix, and a side-effect import', () => {
@@ -30,6 +30,29 @@ describe('unresolvedBuiltins', () => {
 
   it('finds nothing in a bundle with no import at all', () => {
     expect(unresolvedBuiltins('var x = 1;\nconsole.log(x)\n')).toEqual([])
+  })
+})
+
+describe('noticeProblem', () => {
+  const license = 'MIT License\n\nCopyright (c) 2026 Someone\n\nPermission is hereby granted'
+  const notice = '@orivon/shim, MIT License. Copyright (c) 2026 Someone. The full licence text: https://example.test/LICENSE'
+
+  it('accepts a bundle that carries the notice once, as a comment or as a line of esbuild\'s license block', () => {
+    expect(noticeProblem(`var x = 1;\n/*! ${notice} */\n`, license)).toBeUndefined()
+    expect(noticeProblem(`/*! Bundled license information:\n\n  (*! ${notice} *)\n*/\n`, license)).toBeUndefined()
+  })
+
+  it('names a bundle with no notice, and one that repeats it', () => {
+    expect(noticeProblem('var x = 1;\n', license)).toBe('the bundle carries the MIT notice 0 times, not once')
+    expect(noticeProblem(`/*! ${notice} */\n/*! ${notice} */\n`, license)).toBe('the bundle carries the MIT notice 2 times, not once')
+  })
+
+  it('names a notice whose copyright line is not the licence\'s', () => {
+    expect(noticeProblem(`/*! ${notice.replace('Someone', 'Another')} */\n`, license)).toBe('the bundle carries the MIT notice 0 times, not once')
+  })
+
+  it('refuses a licence with no copyright line, rather than looking for nothing', () => {
+    expect(noticeProblem(`/*! ${notice} */\n`, 'MIT License\n')).toBe('the installed LICENSE has no copyright line')
   })
 })
 

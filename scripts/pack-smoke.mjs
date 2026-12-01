@@ -2,8 +2,8 @@
  * Proves the package as a consumer gets it: `npm pack` makes the tarball, a local registry
  * serves it as npm's would a published package, a scratch project installs it beside
  * esbuild, and the example server (examples/node-server/) is bundled there. The bundle
- * must exist, hold no Node builtin import the shim did not take over, and have
- * `sqlite3.wasm` beside it. Every package the shim reaches must be installed at the version
+ * must exist, hold no Node builtin import the shim did not take over, carry the MIT notice
+ * once, and have `sqlite3.wasm` beside it. Every package the shim reaches must be installed at the version
  * npm-shrinkwrap.json names, so a consumer bundles the tree this repository tests.
  *
  *   node scripts/pack-smoke.mjs
@@ -43,6 +43,22 @@ export function unresolvedBuiltins (code) {
   for (const match of code.matchAll(STATIC_IMPORT)) found.add(match[2] ?? match[4])
   for (const match of code.matchAll(CALLED_IMPORT)) found.add(match[2])
   return [...found].filter((specifier) => BUILTINS.has(specifier)).sort()
+}
+
+/**
+ * What is wrong with the MIT notice in a bundle of the shim, or undefined when it is there once. The notice is a legal comment
+ * the plugin adds, so that a bundle holding the shim's code carries the copyright and permission notice the licence asks for.
+ * Its copyright line must be the one in the LICENSE of the package the bundle was built with.
+ *
+ * @param {string} code the bundle's text, with any `.LEGAL.txt` esbuild wrote beside it
+ * @param {string} license the LICENSE of the installed package
+ * @returns {string | undefined}
+ */
+export function noticeProblem (code, license) {
+  const copyright = /^Copyright .+$/m.exec(license)?.[0]
+  if (copyright === undefined) return 'the installed LICENSE has no copyright line'
+  const found = code.split(`@orivon/shim, MIT License. ${copyright}.`).length - 1
+  return found === 1 ? undefined : `the bundle carries the MIT notice ${found} times, not once`
 }
 
 /** The directories Node searches for a package asked for from `fromDir`, nearest first. `resolve.paths` answers null for the name of a builtin, so the probe is not one. */
@@ -199,6 +215,8 @@ export async function packSmoke (options = {}) {
     else {
       const left = unresolvedBuiltins(readFileSync(bundle, 'utf8'))
       if (left.length > 0) problems.push(`the bundle still imports Node builtins: ${left.join(', ')}`)
+      const notice = noticeProblem(readFileSync(bundle, 'utf8'), readFileSync(join(installed, 'LICENSE'), 'utf8'))
+      if (notice !== undefined) problems.push(notice)
     }
     if (!existsSync(join(example, 'dist', 'sqlite3.wasm'))) problems.push('sqlite3.wasm is not beside the bundle')
     return problems
@@ -217,5 +235,5 @@ if (isInvokedDirectly(import.meta.url)) {
     console.error(`\n${form} does not build the example as the repository tests it:\n\n${problems.map((p) => `  ${p}`).join('\n')}\n`)
     process.exit(1)
   }
-  console.log(`${form} builds examples/node-server (a bundle with no Node builtin import, sqlite3.wasm beside it) from the tree npm-shrinkwrap.json names.`)
+  console.log(`${form} builds examples/node-server (a bundle with no Node builtin import and the MIT notice once, sqlite3.wasm beside it) from the tree npm-shrinkwrap.json names.`)
 }
