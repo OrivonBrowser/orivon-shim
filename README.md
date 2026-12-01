@@ -13,15 +13,16 @@ The package is the shim's source, a hash-checked copy of Orivon's `src/contracts
 ## Install
 
 ```sh
-npm install --save-dev github:OrivonBrowser/orivon-shim#v0.1.0 esbuild
+npm install --save-dev @orivon/shim esbuild
 ```
 
-(From npm once it is published there.) `esbuild` 0.25 or later is the one bundler with a plugin
-here; [`esbuild@0.25.12`](package.json) is the version these tests run with.
+`esbuild` 0.25 or later is the one bundler with a plugin here; [`esbuild@0.25.12`](package.json) is the
+version these tests run with.
 
 The package ships an `npm-shrinkwrap.json`, the dependency tree this repository tests. npm 11 applies
-a dependency's shrinkwrap to an install from the registry only: from a GitHub URL or a tarball it
-resolves the shim's dependencies afresh within their ranges, so the bundle can differ from the tested one.
+a dependency's shrinkwrap to an install from the registry only: from a GitHub URL
+(`github:OrivonBrowser/orivon-shim#<commit>`) or a tarball it resolves the shim's dependencies afresh
+within their ranges, so the bundle can differ from the tested one.
 
 ## Bundle with esbuild
 
@@ -129,6 +130,7 @@ Linux without a compiler. CI runs the typecheck, the tests and the four guards o
 and `npm run smoke:pack`: it serves the packed tarball to npm as a registry would, installs it into a
 scratch project, bundles the example and checks every installed dependency against `npm-shrinkwrap.json`.
 `node scripts/pack-smoke.mjs --git` runs the same check on a `git+file://` install of this checkout.
+[`RELEASING.md`](RELEASING.md) says how a version reaches npm.
 
 Some files are generated, and a test fails when one is stale. Rewrite it with its switch, then
 review the diff; never edit it by hand:
