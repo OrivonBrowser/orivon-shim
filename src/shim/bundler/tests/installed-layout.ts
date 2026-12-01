@@ -5,6 +5,9 @@ import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync,
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+/** What a hook that calls `installShim` may take: it copies the shim and its packages, thousands of small files, which a Windows runner under load writes in tens of seconds. */
+export const INSTALL_TIMEOUT = 120_000
+
 /** This repository's root. */
 export const REPOSITORY_ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
 

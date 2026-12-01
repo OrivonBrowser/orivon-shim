@@ -5,12 +5,12 @@
 // bundle the same modules from the checkout and from an installed layout and hold the two outputs alike.
 
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { installShim, REPOSITORY_ROOT } from './installed-layout.js'
+import { INSTALL_TIMEOUT, installShim, REPOSITORY_ROOT } from './installed-layout.js'
 
 const ESBUILD = fileURLToPath(import.meta.resolve('esbuild'))
 const CHECKOUT_PLUGIN = join(REPOSITORY_ROOT, 'src', 'shim', 'bundler', 'index.js')
@@ -30,12 +30,17 @@ const MODULES = [
 type Format = 'iife' | 'cjs' | 'esm'
 interface Probe { entry: string, format: Format, target: string, sourcemap?: boolean, tsconfigRaw?: object, port?: { filter: string, append: string, first: boolean } }
 
+/** Where the files are. */
+let real = ''
+/** A link to `real`, which every path in these tests goes through: the project is reached by a name that is not its real directory, as a macOS temp dir (`/var` is `/private/var`) and a pnpm store are. esbuild reports the real path of every file it resolved. */
 let dir = ''
 let consumer = ''
 let shim = ''
 
 beforeAll(() => {
-  dir = mkdtempSync(join(tmpdir(), 'orivon-compile-'))
+  real = mkdtempSync(join(tmpdir(), 'orivon-compile-'))
+  dir = `${real}-link`
+  symlinkSync(real, dir, 'junction')
   consumer = join(dir, 'consumer')
   shim = installShim(consumer, dirname(dirname(ESBUILD)))
   mkdirSync(join(dir, 'checkout'))
@@ -56,11 +61,14 @@ beforeAll(() => {
       process.stdout.write(JSON.stringify({ errors: failure.errors.map((error) => error.text + ' @ ' + error.location?.file) }))
     }
   `)
+}, INSTALL_TIMEOUT)
+afterAll(() => {
+  rmSync(dir, { recursive: true, force: true })
+  rmSync(real, { recursive: true, force: true })
 })
-afterAll(() => { rmSync(dir, { recursive: true, force: true }) })
 
-/** Bundles `source` as the entry of the checkout or of the installed layout, and answers the bundle as text with its paths made layout-neutral. */
-function compile (layout: 'checkout' | 'installed', source: string, format: Format, target: string, extra: Partial<Probe> = {}): { text: string, map?: string, errors?: string[] } {
+/** Bundles `source` as the entry of the checkout or of the installed layout, and answers the bundle as text with its paths made layout-neutral (`text`) and as esbuild wrote it (`raw`). */
+function compile (layout: 'checkout' | 'installed', source: string, format: Format, target: string, extra: Partial<Probe> = {}): { text: string, raw: string, map?: string, errors?: string[] } {
   const root = layout === 'checkout' ? REPOSITORY_ROOT : consumer
   const entry = join(layout === 'checkout' ? join(dir, 'checkout') : consumer, `compile-entry-${format}.js`)
   writeFileSync(entry, source)
@@ -73,13 +81,15 @@ function compile (layout: 'checkout' | 'installed', source: string, format: Form
   const run = spawnSync(process.execPath, [join(dir, 'probe.mjs'), JSON.stringify(probe)], { encoding: 'utf8', cwd: root, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined } })
   expect(run.status, run.stderr).toBe(0)
   const out = JSON.parse(run.stdout) as { text?: string, map?: string, errors?: string[] }
-  return { text: neutral(out.text ?? '', layout), ...(out.map === undefined ? {} : { map: out.map }), ...(out.errors === undefined ? {} : { errors: out.errors }) }
+  return { text: neutral(out.text ?? ''), raw: out.text ?? '', ...(out.map === undefined ? {} : { map: out.map }), ...(out.errors === undefined ? {} : { errors: out.errors }) }
 }
 
-/** The same text for either layout: no absolute path, no `node_modules/@orivon/shim/` prefix, forward slashes. */
-function neutral (text: string, layout: 'checkout' | 'installed'): string {
-  const root = (layout === 'checkout' ? REPOSITORY_ROOT : consumer).replaceAll('\\', '/').replace(/\/$/, '')
-  return text.replaceAll('\\\\', '/').replaceAll(`${root}/`, '').replaceAll('node_modules/@orivon/shim/', '').replace(/(?:\.\.\/)+[^\s"]*?compile-entry-\w+\.js/g, 'ENTRY').replace(/compile-entry-\w+\.js/g, 'ENTRY')
+/**
+ * The same text for either layout: no `node_modules/@orivon/shim/` prefix, forward slashes, and the entry under a placeholder wherever esbuild put it
+ * (relative to the project, or absolute when it is on another drive). A path of the machine is not stripped here: the first test below holds the bundle free of one.
+ */
+function neutral (text: string): string {
+  return text.replaceAll('\\\\', '/').replaceAll('node_modules/@orivon/shim/', '').replace(/(?:(?:\.\.\/)+|[A-Za-z]:\/)[^\s"]*?compile-entry-\w+\.js/g, 'ENTRY').replace(/compile-entry-\w+\.js/g, 'ENTRY')
 }
 
 /** Each module esbuild wrapped, with whether its wrapper opens with the "use strict" directive. */
@@ -98,7 +108,24 @@ function withoutNumbering (text: string): string[] {
   return text.replace(/(?<=[A-Za-z_$])\d+\b/g, '').split('\n')
 }
 
+/** A path as it can be spelled in a bundle: as written, with forward slashes, and with backslashes escaped as a string holds them. */
+function spellings (path: string): string[] {
+  const bare = path.replace(/[\\/]$/, '')
+  return [bare, bare.replaceAll('\\', '/'), bare.replaceAll('\\', '\\\\')]
+}
+
 describe('an installed package compiles as the checkout does', () => {
+  it('puts no path of the machine that built it in the bundle, however the project is reached', () => {
+    // A module of the plugin's own namespace (the wrapper of a require() of a local module) is named by the path it was given, and esbuild writes that name
+    // in the module's key and in a comment above it: the home directory of whoever built the bundle, and a path that differs between two builds of one source.
+    const installed = compile('installed', MODULES, 'iife', 'esnext').raw
+    const checkout = compile('checkout', MODULES, 'iife', 'esnext').raw
+    const own = [dir, real, consumer, realpathSync(consumer), realpathSync.native(consumer), realpathSync.native(real)]
+    for (const place of own) for (const spelling of spellings(place)) expect(installed, `the installed bundle carries ${spelling}`).not.toContain(spelling)
+    for (const spelling of [...spellings(REPOSITORY_ROOT), ...spellings(realpathSync.native(REPOSITORY_ROOT))]) expect(checkout, `the checkout bundle carries ${spelling}`).not.toContain(spelling)
+    expect(installed).toContain('orivon-shim-require:src/shim/polyfills/assert.ts')
+  }, 120_000)
+
   it.each(['iife', 'cjs', 'esm'] as const)('puts "use strict" on the same modules in %s output', (format) => {
     const installed = strictPlacement(compile('installed', MODULES, format, 'esnext').text)
     const checkout = strictPlacement(compile('checkout', MODULES, format, 'esnext').text)

@@ -4,6 +4,12 @@ name: CI
 # Windows and macOS: the shim runs from source wherever Orivon does. The packed package is installed into
 # a scratch project on Linux and Windows. The app-level end-to-end proof, which runs the Orivon browser
 # against the package of this commit, is orivon-e2e.yml. release.yml calls this workflow before it publishes.
+#
+# Two Node versions, each for what it proves. `check` runs on Node 24, the Node Orivon's own tests run on: the unit
+# tests of child_process and Worker need the JSPI of Node 24's V8 (Node 22's has none), and the tests that compare the
+# shim with Node's own `node:sqlite` constants and `tls.checkServerIdentity` expect Node 24's answers. `pack-smoke`
+# stays on Node 22, the older major the package's `engines` (>=22.13.0) allows: it proves a port can install and bundle
+# on it.
 on:
   push:
     branches: [main]
@@ -33,7 +39,7 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
 
       - run: npm ci

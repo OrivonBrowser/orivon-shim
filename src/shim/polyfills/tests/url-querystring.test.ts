@@ -16,7 +16,8 @@ describe('url', () => {
   })
 
   it.each(['/orivon/app/a b.txt', '/x/%/y#?'])('fileURLToPath/pathToFileURL round-trip %s as Node does', (path) => {
-    expect(pathToFileURL(path).href).toBe(nodeUrl.pathToFileURL(path).href)
+    // The shim's paths are POSIX whatever runs the tests, so Node answers as it does on POSIX: on Windows it would put the drive in front.
+    expect(pathToFileURL(path).href).toBe(nodeUrl.pathToFileURL(path, { windows: false }).href)
     expect(fileURLToPath(pathToFileURL(path))).toBe(path)
     expect(fileURLToPath(pathToFileURL(path).href)).toBe(path)
   })

@@ -46,6 +46,7 @@ read it before editing there.
   Orivon selects for a new version of this package against each pull request here, so a change that
   breaks an app fails before it merges. A new behaviour is done when the Orivon pull request that
   bumps the pin, with its row and spec, passes.
-- **CI here** runs the typecheck, the tests and the guards on Linux, Windows and macOS, and
-  `smoke:pack` on Linux and Windows. Only Linux runs locally: a path or line-ending assumption shows
-  up on the other two (guest paths are POSIX, so a shim module imports `path/posix`; text is LF).
+- **CI here** runs the typecheck, the tests and the guards on Linux, Windows and macOS with Node 24 (the
+  tests need its JSPI), and `smoke:pack` on Linux and Windows with Node 22. Only Linux runs locally: a path
+  or line-ending assumption shows up on the other two (guest paths are POSIX, so a shim module imports
+  `path/posix`; text is LF).
