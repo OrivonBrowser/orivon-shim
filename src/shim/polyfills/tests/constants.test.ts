@@ -6,11 +6,15 @@ import constants from '../constants.js'
 
 const real = createRequire(import.meta.url)('node:constants') as Record<string, string | number>
 
-/** Node's own `constants` are the oracle only where Node is what the shim presents: Linux. macOS and Windows number the same flags, errnos and signals differently (`O_CREAT` is 512 on macOS and Windows, 64 on Linux). */
-const HOST_IS_LINUX = process.platform === 'linux'
+/**
+ * Node's own `constants` are the oracle only where Node is what the shim presents: Linux on x86-64. macOS and Windows
+ * number the same flags, errnos and signals differently (`O_CREAT` is 512 on macOS and Windows, 64 on Linux), and Linux
+ * on arm64 numbers `O_DIRECTORY` and `O_NOFOLLOW` differently.
+ */
+const HOST_IS_LINUX_X64 = process.platform === 'linux' && process.arch === 'x64'
 
 describe('constants', () => {
-  it.skipIf(!HOST_IS_LINUX)('carries the names and values of Node\'s module, which graceful-fs and random-access-file read their open flags from', () => {
+  it.skipIf(!HOST_IS_LINUX_X64)('carries the names and values of Node\'s module, which graceful-fs and random-access-file read their open flags from', () => {
     // The UV_* and crypto names, and the OpenSSL version, vary with the build (a Node patch release);
     // every open flag, mode, errno and signal name must be here with Node's value.
     const fsFlags = Object.fromEntries(Object.entries(nodeFs.constants).filter(([name]) => /^(O_|S_|[FRWX]_OK$)/.test(name)))
@@ -20,8 +24,8 @@ describe('constants', () => {
     for (const name of ['RSA_PKCS1_PADDING', 'RSA_PKCS1_OAEP_PADDING']) if (name in real) expect(constants[name], name).toBe(real[name])
   })
 
-  it('numbers its flags, errnos and signals as Linux does, whatever host runs the tests', () => {
-    // Linux x86-64 and arm64 values, written out: the host's Node cannot vouch for them off Linux.
+  it('numbers its flags, errnos and signals as Linux on x86-64 does, whatever host runs the tests', () => {
+    // Linux x86-64 values, written out: the host's Node cannot vouch for them anywhere else.
     expect({
       O_RDONLY: constants.O_RDONLY, O_WRONLY: constants.O_WRONLY, O_RDWR: constants.O_RDWR, O_CREAT: constants.O_CREAT, O_EXCL: constants.O_EXCL,
       O_TRUNC: constants.O_TRUNC, O_APPEND: constants.O_APPEND, O_NONBLOCK: constants.O_NONBLOCK, O_DIRECTORY: constants.O_DIRECTORY, O_NOFOLLOW: constants.O_NOFOLLOW,
