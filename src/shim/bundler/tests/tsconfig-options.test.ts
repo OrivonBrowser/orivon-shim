@@ -1,6 +1,7 @@
-// The plugin compiles the installed package's TypeScript with `shimTsconfigRaw`, because esbuild reads no tsconfig.json
-// below node_modules. A checkout is compiled by esbuild with this repository's tsconfig.json, so the two must say the same
-// thing: this fails when tsconfig.json gains, loses or changes an option esbuild acts on and the object does not follow.
+// The plugin compiles every `.ts` file of the package with `shimTsconfigRaw`, because esbuild reads no tsconfig.json
+// below node_modules and attaches one only to a file its own resolver found. The typechecker reads this repository's
+// tsconfig.json, so the two must say the same thing: this fails when tsconfig.json gains, loses or changes an option
+// esbuild acts on and the object does not follow.
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'

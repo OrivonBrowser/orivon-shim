@@ -93,7 +93,7 @@ describe.each(['checkout', 'installed'] as const)('the MIT notice in a bundle, %
     const direct = layout === 'checkout' ? join(REPOSITORY_ROOT, 'src', 'shim', 'virtual-root.ts') : '@orivon/shim/virtual-root.js'
     writeFileSync(join(base, 'own.js'), "import { answer } from './src/app.ts'\nglobalThis.answer = answer\n")
     table = noticeTable(layout, {
-      // Files the plugin resolves from its table, from its own sqlite names, and an electron module: no tsconfig.json compile for these.
+      // Files the plugin resolves from its table, from its own sqlite names, and an electron module.
       table: entryFor(base, 'table', 'node:fs'),
       sqlite: entryFor(base, 'sqlite', 'orivon-node-shim/sqlite-ready'),
       electron: entryFor(base, 'electron', 'electron'),
