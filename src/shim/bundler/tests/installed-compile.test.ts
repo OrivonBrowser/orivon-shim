@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { installShim, REPOSITORY_ROOT } from './installed-layout.js'
+import { INSTALL_TIMEOUT, installShim, REPOSITORY_ROOT } from './installed-layout.js'
 
 const ESBUILD = fileURLToPath(import.meta.resolve('esbuild'))
 const CHECKOUT_PLUGIN = join(REPOSITORY_ROOT, 'src', 'shim', 'bundler', 'index.js')
@@ -61,7 +61,7 @@ beforeAll(() => {
       process.stdout.write(JSON.stringify({ errors: failure.errors.map((error) => error.text + ' @ ' + error.location?.file) }))
     }
   `)
-})
+}, INSTALL_TIMEOUT)
 afterAll(() => {
   rmSync(dir, { recursive: true, force: true })
   rmSync(real, { recursive: true, force: true })
