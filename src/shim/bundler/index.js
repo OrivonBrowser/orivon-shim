@@ -1,7 +1,7 @@
 // Generated from esbuild-plugin.ts, which holds the comments, by tests/plugin-js.test.ts (ORIVON_WRITE_PLUGIN_JS=1). Do not edit.
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { builtinModules, createRequire } from "node:module";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const SHIM_DIR = fileURLToPath(new URL("../", import.meta.url));
@@ -48,6 +48,12 @@ function shimPackageDir(name) {
 }
 function sqliteEngine() {
   return join(shimPackageDir("@sqlite.org/sqlite-wasm"), "dist", "index.mjs");
+}
+function wrapperName(file) {
+  return relative(PACKAGE_ROOT, file).split(sep).join("/");
+}
+function requireWrapper(file) {
+  return { path: wrapperName(file), namespace: REQUIRE_NAMESPACE, pluginData: file };
 }
 const SHIM_SUBPATHS = {
   "orivon-node-shim/sqlite-ready": join(SHIM_DIR, "sqlite", "ready.ts")
@@ -219,7 +225,7 @@ function orivonShimPlugin() {
       });
       build.onResolve({ filter: /^better-sqlite3$/ }, (args) => {
         const path = PACKAGE_REPLACEMENTS[args.path];
-        return args.kind === "require-call" ? { path, namespace: REQUIRE_NAMESPACE, pluginData: PLUGIN_RESOLVED } : { path, pluginData: PLUGIN_RESOLVED };
+        return args.kind === "require-call" ? requireWrapper(path) : { path, pluginData: PLUGIN_RESOLVED };
       });
       build.onResolve({ filter: /.*/ }, async (args) => {
         if (args.pluginData === PACKAGE_RESOLVE_MARK || !isShimTree(args.importer)) return void 0;
@@ -231,7 +237,7 @@ function orivonShimPlugin() {
           if (args.pluginData === PACKAGE_RESOLVE_MARK) return void 0;
           if (entry.kind === "local") {
             const path = join(SHIM_DIR, entry.implementation.replace(/\.js$/, ".ts"));
-            return args.kind === "require-call" ? { path, namespace: REQUIRE_NAMESPACE, pluginData: PLUGIN_RESOLVED } : { path, pluginData: PLUGIN_RESOLVED };
+            return args.kind === "require-call" ? requireWrapper(path) : { path, pluginData: PLUGIN_RESOLVED };
           }
           packageRows[entry.specifier] ??= build.resolve(packageRequest(entry.implementation), { kind: args.kind, resolveDir: shimPackageDir(entry.implementation), pluginData: PACKAGE_RESOLVE_MARK });
           const resolved = await packageRows[entry.specifier];
@@ -253,7 +259,7 @@ function orivonShimPlugin() {
         }
       });
       build.onLoad({ filter: /.*/, namespace: REQUIRE_NAMESPACE }, (args) => ({
-        contents: `import * as namespace from ${JSON.stringify(args.path)}
+        contents: `import * as namespace from ${JSON.stringify(args.pluginData)}
 const shaped = namespace.default
 module.exports = (typeof shaped === 'function' || (typeof shaped === 'object' && shaped !== null)) ? shaped : Object.assign({ __esModule: true }, namespace)
 `,

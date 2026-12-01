@@ -6,7 +6,7 @@
 
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { builtinModules, createRequire } from 'node:module'
-import { dirname, join, resolve, sep } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OnResolveArgs, OnResolveResult, Plugin, PluginBuild, TransformFailure } from 'esbuild'
 
@@ -97,6 +97,21 @@ function shimPackageDir (name: string): string {
 /** The SQLite engine's browser build: the package's `node` export condition names a build that reads the disk with Node's own `fs`. */
 function sqliteEngine (): string {
   return join(shimPackageDir('@sqlite.org/sqlite-wasm'), 'dist', 'index.mjs')
+}
+
+/**
+ * What the bundle calls the wrapper of `file`: the file's place in the package (`src/shim/polyfills/assert.ts`), never
+ * the machine's path to it. esbuild writes the path of a module in a namespace of its own as given, in the module's key
+ * and in the comment above it, so an absolute path would put the builder's home directory in an unminified bundle and
+ * give one source two different bundles. The wrapper's loader finds the file again through `pluginData`.
+ */
+function wrapperName (file: string): string {
+  return relative(PACKAGE_ROOT, file).split(sep).join('/')
+}
+
+/** A resolved path of this package, answered as `require()` gets it: through a wrapper that exports the module's default. */
+function requireWrapper (file: string): OnResolveResult {
+  return { path: wrapperName(file), namespace: REQUIRE_NAMESPACE, pluginData: file }
 }
 
 /** Specifiers a port imports by a name of the shim's own choosing. */
@@ -328,7 +343,7 @@ export function orivonShimPlugin (): Plugin {
       build.onResolve({ filter: /^better-sqlite3$/ }, (args) => {
         const path = PACKAGE_REPLACEMENTS[args.path] as string
         // The package is `module.exports = Database`: a require() gets the default export, not a namespace copy.
-        return args.kind === 'require-call' ? { path, namespace: REQUIRE_NAMESPACE, pluginData: PLUGIN_RESOLVED } : { path, pluginData: PLUGIN_RESOLVED }
+        return args.kind === 'require-call' ? requireWrapper(path) : { path, pluginData: PLUGIN_RESOLVED }
       })
       build.onResolve({ filter: /.*/ }, async (args) => {
         if (args.pluginData === PACKAGE_RESOLVE_MARK || !isShimTree(args.importer)) return undefined
@@ -342,7 +357,7 @@ export function orivonShimPlugin (): Plugin {
           if (entry.kind === 'local') {
             const path = join(SHIM_DIR, entry.implementation.replace(/\.js$/, '.ts'))
             // A CommonJS `require('assert')` is the module object itself in Node, and `require('process')` is the global: esbuild would hand it a copy of the ES module's namespace.
-            return args.kind === 'require-call' ? { path, namespace: REQUIRE_NAMESPACE, pluginData: PLUGIN_RESOLVED } : { path, pluginData: PLUGIN_RESOLVED }
+            return args.kind === 'require-call' ? requireWrapper(path) : { path, pluginData: PLUGIN_RESOLVED }
           }
           // Asked from inside the package, so esbuild finds the copy Node finds for the shim, wherever npm put it.
           packageRows[entry.specifier] ??= build.resolve(packageRequest(entry.implementation), { kind: args.kind, resolveDir: shimPackageDir(entry.implementation), pluginData: PACKAGE_RESOLVE_MARK })
@@ -370,7 +385,7 @@ export function orivonShimPlugin (): Plugin {
         }
       })
       build.onLoad({ filter: /.*/, namespace: REQUIRE_NAMESPACE }, (args) => ({
-        contents: `import * as namespace from ${JSON.stringify(args.path)}\nconst shaped = namespace.default\nmodule.exports = (typeof shaped === 'function' || (typeof shaped === 'object' && shaped !== null)) ? shaped : Object.assign({ __esModule: true }, namespace)\n`,
+        contents: `import * as namespace from ${JSON.stringify(args.pluginData)}\nconst shaped = namespace.default\nmodule.exports = (typeof shaped === 'function' || (typeof shaped === 'object' && shaped !== null)) ? shaped : Object.assign({ __esModule: true }, namespace)\n`,
         loader: 'js',
         resolveDir: SHIM_DIR
       }))
