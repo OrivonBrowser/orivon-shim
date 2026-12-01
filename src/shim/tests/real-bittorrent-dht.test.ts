@@ -5,24 +5,39 @@
 // ping/pong round trip: real transaction-ID tracking, real timeout timers,
 // real net.isIP()-based routing, real send/receive.
 //
-// SKIPPED, NOT FAILED, WHEN THE VENDORED PACKAGE ISN'T PRESENT. k-rpc-socket
-// lives in spike/app/node_modules/, which is .gitignore'd (a local install
-// artifact, never committed) -- so a clean checkout or CI runner will not
-// have it. This file proves the shim's completeness in an environment that
-// does, without making the gate depend on an uncommitted directory existing.
-// See this lane's PR body for what was actually run and where.
+// Both packages are devDependencies of this repository, so a checkout after
+// `npm install` runs every test here. They are SKIPPED, NOT FAILED, only when
+// one of them cannot be resolved (an install that left devDependencies out).
 
-import { existsSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { Socket as ShimDgramSocket } from '../net/dgram-socket.js'
 import { isIP as shimIsIP } from '../net/isip.js'
 import { bindViaRealUdp } from './support/real-udp-bridge.js'
 
-const repoRoot = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..')
-const kRpcSocketPath = resolve(repoRoot, 'spike/app/node_modules/k-rpc-socket/index.js')
-const vendored = existsSync(kRpcSocketPath)
+const packageRequire = createRequire(import.meta.url)
+
+/** k-rpc-socket is CommonJS: Node's own resolver finds its entry file. */
+function resolveCommonJs (name: string): string | undefined {
+  try {
+    return packageRequire.resolve(name)
+  } catch {
+    return undefined
+  }
+}
+
+/** bittorrent-dht is ESM only (its `exports` has an `import` condition and no `require`), which `require.resolve` refuses. */
+function resolveEsm (name: string): string | undefined {
+  try {
+    return fileURLToPath(import.meta.resolve(name))
+  } catch {
+    return undefined
+  }
+}
+
+const kRpcSocketPath = resolveCommonJs('k-rpc-socket')
+const available = kRpcSocketPath !== undefined
 
 interface KRpcSocketPeer { host: string, port: number, id?: Buffer }
 interface KRpcSocketMessage { t: Buffer, y: string, q?: string, a?: object, r?: object }
@@ -49,9 +64,9 @@ async function createNode (RPC: new (opts: object) => KRpcSocket): Promise<{ rpc
   return { rpc, port }
 }
 
-describe.skipIf(!vendored)('a real k-rpc-socket instance against this shim\'s dgram.Socket', () => {
+describe.skipIf(!available)('a real k-rpc-socket instance against this shim\'s dgram.Socket', () => {
   it('completes a real ping/pong: bencode wire bytes, transaction IDs and net.isIP-based routing all real', async () => {
-    const { default: RPC } = await import(pathToFileURL(kRpcSocketPath).href) as { default: new (opts: object) => KRpcSocket }
+    const { default: RPC } = await import(pathToFileURL(kRpcSocketPath as string).href) as { default: new (opts: object) => KRpcSocket }
 
     const a = await createNode(RPC)
     const b = await createNode(RPC)
@@ -82,7 +97,7 @@ describe.skipIf(!vendored)('a real k-rpc-socket instance against this shim\'s dg
   })
 
   it('a query to a real closed port times out through k-rpc-socket\'s own real timer, not a shim shortcut', async () => {
-    const { default: RPC } = await import(pathToFileURL(kRpcSocketPath).href) as { default: new (opts: object) => KRpcSocket }
+    const { default: RPC } = await import(pathToFileURL(kRpcSocketPath as string).href) as { default: new (opts: object) => KRpcSocket }
     const a = await createNode(RPC)
 
     const error = await new Promise<Error>((resolvePong) => {
@@ -95,8 +110,8 @@ describe.skipIf(!vendored)('a real k-rpc-socket instance against this shim\'s dg
   }, 10_000)
 })
 
-const bittorrentDhtPath = resolve(repoRoot, 'spike/app/node_modules/bittorrent-dht/index.js')
-const dhtVendored = existsSync(bittorrentDhtPath) && vendored
+const bittorrentDhtPath = resolveEsm('bittorrent-dht')
+const dhtAvailable = bittorrentDhtPath !== undefined && available
 
 interface DhtNode { id?: Buffer, host: string, port: number }
 interface DhtClient {
@@ -106,10 +121,10 @@ interface DhtClient {
   _sendPing: (node: DhtNode, cb: (error: Error | null, pong?: { id: Buffer }) => void) => void
 }
 
-describe.skipIf(!dhtVendored)('a real, unmodified bittorrent-dht Client against this shim', () => {
+describe.skipIf(!dhtAvailable)('a real, unmodified bittorrent-dht Client against this shim', () => {
   it('pings a second real DHT node and gets back its real node ID -- no source in bittorrent-dht itself was touched', async () => {
-    const { default: RPC } = await import(pathToFileURL(kRpcSocketPath).href) as { default: new (opts: object) => KRpcSocket }
-    const { default: DHT } = await import(pathToFileURL(bittorrentDhtPath).href) as { default: new (opts: object) => DhtClient }
+    const { default: RPC } = await import(pathToFileURL(kRpcSocketPath as string).href) as { default: new (opts: object) => KRpcSocket }
+    const { default: DHT } = await import(pathToFileURL(bittorrentDhtPath as string).href) as { default: new (opts: object) => DhtClient }
 
     function krpcSocket (): KRpcSocket {
       return new RPC({ socket: new ShimDgramSocket(bindViaRealUdp()), isIP: shimIsIP })
@@ -138,8 +153,11 @@ describe.skipIf(!dhtVendored)('a real, unmodified bittorrent-dht Client against 
   })
 })
 
-describe.skipIf(vendored)('real-bittorrent-dht.test.ts', () => {
-  it('is skipped: spike/app/node_modules/k-rpc-socket is not present in this checkout', () => {
-    expect(vendored).toBe(false)
+// Present only when a package is missing, so the report says why the suites above were skipped.
+if (!available || !dhtAvailable) {
+  describe('real-bittorrent-dht.test.ts', () => {
+    it('is skipped: bittorrent-dht and k-rpc-socket (devDependencies) cannot both be resolved from this checkout', () => {
+      expect(available && dhtAvailable).toBe(false)
+    })
   })
-})
+}
