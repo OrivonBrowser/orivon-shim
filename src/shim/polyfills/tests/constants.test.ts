@@ -6,19 +6,37 @@ import constants from '../constants.js'
 
 const real = createRequire(import.meta.url)('node:constants') as Record<string, string | number>
 
+/** Node's own `constants` are the oracle only where Node is what the shim presents: Linux. macOS and Windows number the same flags, errnos and signals differently (`O_CREAT` is 512 on macOS and Windows, 64 on Linux). */
+const HOST_IS_LINUX = process.platform === 'linux'
+
 describe('constants', () => {
-  it('carries the names and values of Node\'s module, which graceful-fs and random-access-file read their open flags from', () => {
-    // The UV_* and crypto names, and the OpenSSL version, vary with the build (a Node patch release, Windows);
+  it.skipIf(!HOST_IS_LINUX)('carries the names and values of Node\'s module, which graceful-fs and random-access-file read their open flags from', () => {
+    // The UV_* and crypto names, and the OpenSSL version, vary with the build (a Node patch release);
     // every open flag, mode, errno and signal name must be here with Node's value.
     const fsFlags = Object.fromEntries(Object.entries(nodeFs.constants).filter(([name]) => /^(O_|S_|[FRWX]_OK$)/.test(name)))
     const required = { ...fsFlags, ...nodeOs.constants.errno, ...nodeOs.constants.signals }
     for (const [name, value] of Object.entries(required)) expect(constants[name], name).toBe(value)
     // Names a build may add or drop are not asserted, but a value that is not a build detail must agree.
     for (const name of ['RSA_PKCS1_PADDING', 'RSA_PKCS1_OAEP_PADDING']) if (name in real) expect(constants[name], name).toBe(real[name])
-    expect(constants.O_RDWR).toBe(2)
-    expect(constants.O_CREAT).toBe(64)
-    expect(constants.ENOENT).toBe(2)
-    expect(constants.SIGINT).toBe(2)
+  })
+
+  it('numbers its flags, errnos and signals as Linux does, whatever host runs the tests', () => {
+    // Linux x86-64 and arm64 values, written out: the host's Node cannot vouch for them off Linux.
+    expect({
+      O_RDONLY: constants.O_RDONLY, O_WRONLY: constants.O_WRONLY, O_RDWR: constants.O_RDWR, O_CREAT: constants.O_CREAT, O_EXCL: constants.O_EXCL,
+      O_TRUNC: constants.O_TRUNC, O_APPEND: constants.O_APPEND, O_NONBLOCK: constants.O_NONBLOCK, O_DIRECTORY: constants.O_DIRECTORY, O_NOFOLLOW: constants.O_NOFOLLOW,
+      S_IFMT: constants.S_IFMT, S_IFREG: constants.S_IFREG, S_IFDIR: constants.S_IFDIR, S_IFLNK: constants.S_IFLNK,
+      F_OK: constants.F_OK, R_OK: constants.R_OK, W_OK: constants.W_OK, X_OK: constants.X_OK,
+      ENOENT: constants.ENOENT, EACCES: constants.EACCES, EEXIST: constants.EEXIST, EAGAIN: constants.EAGAIN, EADDRINUSE: constants.EADDRINUSE, ECONNREFUSED: constants.ECONNREFUSED,
+      SIGINT: constants.SIGINT, SIGKILL: constants.SIGKILL, SIGUSR1: constants.SIGUSR1, SIGCHLD: constants.SIGCHLD, SIGTERM: constants.SIGTERM
+    }).toEqual({
+      O_RDONLY: 0, O_WRONLY: 1, O_RDWR: 2, O_CREAT: 64, O_EXCL: 128,
+      O_TRUNC: 512, O_APPEND: 1024, O_NONBLOCK: 2048, O_DIRECTORY: 65536, O_NOFOLLOW: 131072,
+      S_IFMT: 61440, S_IFREG: 32768, S_IFDIR: 16384, S_IFLNK: 40960,
+      F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1,
+      ENOENT: 2, EACCES: 13, EEXIST: 17, EAGAIN: 11, EADDRINUSE: 98, ECONNREFUSED: 111,
+      SIGINT: 2, SIGKILL: 9, SIGUSR1: 10, SIGCHLD: 17, SIGTERM: 15
+    })
   })
 
   it('is data, frozen like the rest of the shim\'s constant tables', () => {

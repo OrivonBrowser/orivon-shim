@@ -195,7 +195,17 @@ describe('reporting', () => {
     expect(result.unreadable.map((u) => u.file)).toEqual(['src/shim/gone.ts'])
   })
 
-  it('reports a file the permissions deny', () => {
+  it('reports a tracked file that is a directory now, as every system fails to read it', () => {
+    const root = repo({ 'src/shim/dir.ts': install(PLATFORM) })
+    rmSync(join(root, 'src/shim/dir.ts'))
+    mkdirSync(join(root, 'src/shim/dir.ts'))
+    const result = checkPageGlobals(root)
+    expect(result.ok).toBe(false)
+    expect(result.unreadable).toEqual([{ file: 'src/shim/dir.ts', error: 'EISDIR' }])
+  })
+
+  // Windows has no mode that denies a read to the file's owner: chmod only sets or clears the read-only attribute, which a read ignores.
+  it.skipIf(process.platform === 'win32')('reports a file the permissions deny', () => {
     const root = repo({ 'src/shim/shut.ts': install(PLATFORM) })
     chmodSync(join(root, 'src/shim/shut.ts'), 0o000)
     const result = checkPageGlobals(root)

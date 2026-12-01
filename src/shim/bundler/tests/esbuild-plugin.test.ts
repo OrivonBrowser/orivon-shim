@@ -112,7 +112,8 @@ describe('orivonShimPlugin', () => {
     const entry = join(dir, 'exact-wording.js')
     writeFileSync(entry, "import 'cluster'\n")
     const error = await esbuild.build({ entryPoints: [entry], bundle: true, platform: 'node', write: false, logLevel: 'silent', plugins: [orivonShimPlugin()] }).then(() => undefined, (e: esbuild.BuildFailure) => e)
-    expect(error?.errors[0]?.text).toBe(`'cluster' is a Node builtin the Orivon shim has no module for (imported from ${entry}); see src/shim/module-map.ts`)
+    // esbuild names the importer by its real path: a temp dir that is a link (macOS: /var is /private/var) is not the spelling the test wrote.
+    expect(error?.errors[0]?.text).toBe(`'cluster' is a Node builtin the Orivon shim has no module for (imported from ${realpathSync(entry)}); see src/shim/module-map.ts`)
   })
 
   it('maps node:sqlite and never the bare npm package of that name', async () => {
