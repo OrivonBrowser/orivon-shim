@@ -31,7 +31,7 @@ read it before editing there.
 | Command | When |
 |---|---|
 | `npm run typecheck` | After any `.ts` or `.mjs` change |
-| `npx vitest run <folder>` | The tests of what you changed, by folder (`src/shim/net`, `scripts`); the whole suite is CI's |
+| `npx vitest run <folder>` | The tests of what you changed, by folder (`src/shim/net`, `scripts`); the whole suite is CI's. A change in `src/shim/bundler/` also runs `src/shim/worker`: the Worker runtime is built with the plugin, and its freshness test is there |
 | `npm run check:natives`, `check:page-globals`, `check:contracts-copy`, `check:links` | The guards; CI runs each |
 | `npm pack --dry-run` | What ships: sources and docs, no tests, no `scripts/` or `examples/` |
 | `npm run smoke:pack` | Packs, installs into a scratch project and bundles `examples/node-server`; needs the network |
