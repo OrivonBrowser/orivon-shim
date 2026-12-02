@@ -6,8 +6,8 @@
   request runs over its own real `net.Socket` (a `TLSSocket` for `https`) and is never pooled.
 - **Server** ([`server.ts`](server.ts), [`server-connection.ts`](server-connection.ts),
   [`server-response.ts`](server-response.ts), [`outgoing-message.ts`](outgoing-message.ts)):
-  `http.createServer` over `net.Server`, hence over `orivon.net.listen`. `https.createServer` refuses
-  by name: `orivon.net` has no TLS listener to run a server over.
+  `http.createServer` over `net.Server`, hence over `orivon.net.listen`. [`https-server.ts`](https-server.ts)
+  is the same server over `../net/tls.ts`'s secure listener, hence over `orivon.net.listenSecure`.
 - **Shared** ([`parser.ts`](parser.ts) the message framing, [`request-parser.ts`](request-parser.ts)
   the request head, [`message.ts`](message.ts) `IncomingMessage`, [`headers.ts`](headers.ts),
   [`header-validation.ts`](header-validation.ts), [`status-codes.ts`](status-codes.ts)).
@@ -33,7 +33,8 @@ README's "What it must never import".
 | Options `IncomingMessage`, `ServerResponse`, `keepAliveTimeout`, `headersTimeout`, `requestTimeout`, `timeout`, `requireHostHeader`, `maxHeaderSize`, `noDelay`, `keepAlive` | Applied. |
 | `http.STATUS_CODES`, `METHODS`, `maxHeaderSize`, `validateHeaderName`, `validateHeaderValue` | |
 | **Stored only:** `maxHeadersCount`, `maxRequestsPerSocket`, `connectionsCheckingInterval`, `insecureHTTPParser`, `joinDuplicateHeaders`, `highWaterMark` and the other options Node lists | No behaviour hangs on them: no header count or per-connection request cap is applied, and the timeouts below run on their own timers instead of a periodic sweep. |
-| **Not built:** `https.createServer`, `http.setMaxIdleHTTPParsers`, `Server[Symbol.asyncDispose]` | They refuse by name or are absent. |
+| `https.createServer([options][, listener])`, `new https.Server()` | The same server over `orivon.net.listenSecure`: its sockets are `TLSSocket`s, so `req.socket.encrypted` is `true`. The TLS options, and those it refuses by name, are in [`../net/README.md`](../net/README.md). |
+| **Not built:** `http.setMaxIdleHTTPParsers`, `Server[Symbol.asyncDispose]` | They refuse by name or are absent. |
 
 ## Design notes
 
@@ -78,6 +79,12 @@ when repeated, and `cookie` joins with `; `, as a Node server's `req.headers` do
 **A throwing request listener is reported as an uncaught error, off the parse loop.** The socket
 callback that fed the parser would otherwise turn it into an unhandled rejection and leave the
 connection half-parsed.
+
+**`https.Server` is an `http.Server` with a secure listener, and not a `tls.Server`.** Node layers it the
+other way, as a `tls.Server` that runs the http connection handling on `'secureConnection'`. Here the
+http server attaches to a connection on `'connection'`, which the secure listener emits just before
+`'secureConnection'` with the same socket, so a connection is served once, and `instanceof tls.Server`
+is false.
 
 **`listen` takes the hosts `net.Server` takes.** A loopback host binds loopback only, under the
 local grant; no host asks for every interface and falls back to loopback when only the local

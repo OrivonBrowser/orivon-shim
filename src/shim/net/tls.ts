@@ -6,8 +6,15 @@
 // TLS-shaped members libraries read. ./tls-options.ts translates the
 // options and finishes verification when the app brings its own
 // checkServerIdentity; what cannot cross to the broker refuses by name.
+//
+// tls.Server is the other direction, over orivon.net.listenSecure: the broker
+// terminates TLS with the app's own certificate and key, and each connection
+// arrives after its handshake, already plaintext, with what the handshake
+// established. A server-side TLSSocket is that connection. ./tls-server-options.ts
+// translates the options and refuses by name what the listener cannot honour.
 
-import { Socket, kDial, socketOptionsFrom, type NetDialFn } from './socket.js'
+import { Socket, kDial, socketOptionsFrom, type NetDialFn, type SocketOptions } from './socket.js'
+import { Server as NetServer, kSecureAccept, type NetListenFn, type SecureAcceptFn, type ServerOptions } from './server.js'
 import { normalizeConnectArgs, type ConnectTarget } from './args.js'
 import { getOrivon } from '../orivon-global.js'
 import { isIP } from './isip.js'
@@ -16,8 +23,10 @@ import { refusingProxy } from '../unimplemented.js'
 import { checkServerIdentity } from './tls-identity.js'
 import { nodePeerCertificate, planTls, verdictFor, type TlsPlan, type TlsVerdict } from './tls-options.js'
 import { isVerificationCode, verificationError } from './tls-verify-errors.js'
+import { planSecureListen, refuseServerMethod } from './tls-server-options.js'
 import type { SecureConnectOptions } from '../../contracts/capability-api.js'
 import type { SecureHandshake, TcpSocket } from '../../contracts/handles.js'
+import type { AcceptedSecureSocket } from '../../contracts/secure-listen.js'
 
 export type TlsConnectOptions = ConnectTarget & { [kDial]?: NetDialFn }
 
@@ -94,6 +103,23 @@ export class TLSSocket extends Socket {
     return super.connect(...args)
   }
 
+  /**
+   * A connection a secure listener accepted: the broker finished the handshake
+   * before it reached the app, so the socket is connected and secure at once,
+   * and 'connect' and 'secureConnect' never fire, as on a Node server.
+   * `getPeerCertificate()` is the CLIENT's, `{}` when it presented none.
+   */
+  static fromAcceptedSecure (handle: AcceptedSecureSocket, options: SocketOptions = {}): TLSSocket {
+    const socket = new TLSSocket(undefined, { ...options })
+    socket.state.handle = handle
+    socket.authorized = handle.authorized
+    socket.authorizationError = handle.authorizationError ?? null
+    socket.alpnProtocol = handle.alpnProtocol
+    socket.servername = handle.servername
+    socket.attachHandle(handle)
+    return socket
+  }
+
   protected override onConnected (): void {
     this.authorized = this.state.verdict?.authorized ?? true
     this.authorizationError = this.state.verdict?.authorizationError ?? null
@@ -112,7 +138,8 @@ export class TLSSocket extends Socket {
   }
 
   /**
-   * The server's certificate as the broker reported it, in Node's shape
+   * The peer's certificate (the server's on a dialled socket, the client's on
+   * an accepted one) as the broker reported it, in Node's shape
    * (`raw`/`pubkey` as Buffers); `{}` before the handshake or when none was
    * presented, null once destroyed. No chain: `detailed` adds no
    * `issuerCertificate`, which the broker does not report.
@@ -154,15 +181,77 @@ export function connect (...args: readonly unknown[]): TLSSocket {
   return connectTls(options, callback)
 }
 
+/** What a TLS listener asks the broker for, and how it wraps what it accepts. */
+export interface SecureListener {
+  readonly listen: NetListenFn
+  readonly accept: SecureAcceptFn
+}
+
+/**
+ * The listener behind `tls.createServer` and `https.createServer`: throws the
+ * named refusal for an option the broker cannot honour, now and not at
+ * `listen()`. `orivon.net.listenSecure` is looked up when `listen()` runs.
+ */
+export function secureListener (options: Record<string, unknown>, api: string): SecureListener {
+  const broker = planSecureListen(options, api)
+  return {
+    listen: async ({ port, scope }) => await getOrivon().net.listenSecure({ ...broker, port, scope }),
+    accept: (handle, socketOptions) => TLSSocket.fromAcceptedSecure(handle as AcceptedSecureSocket, socketOptions)
+  }
+}
+
+/** The options of `net.createServer` that reach an accepted socket, as `net.Server` passes them. */
+export function acceptedSocketOptions (options: Record<string, unknown>): SocketOptions {
+  const picked: SocketOptions = {}
+  if (typeof options.allowHalfOpen === 'boolean') picked.allowHalfOpen = options.allowHalfOpen
+  if (options.noDelay === true) picked.noDelay = true
+  if (options.keepAlive === true) picked.keepAlive = true
+  if (typeof options.keepAliveInitialDelay === 'number') picked.keepAliveInitialDelay = options.keepAliveInitialDelay
+  return picked
+}
+
+export type SecureConnectionListener = (socket: TLSSocket) => void
+
+/**
+ * `new tls.Server([options][, secureConnectionListener])`: a `net.Server` that
+ * listens through `orivon.net.listenSecure`. Every connection reaches the app
+ * after its handshake: 'connection' is emitted with the secure socket, then
+ * 'secureConnection' with the same one. (In Node 'connection' carries the
+ * socket before the handshake; a handler that tracks sockets for shutdown
+ * works as it does there.) 'tlsClientError' is never emitted: the broker
+ * resets a failed handshake and counts it, and the app never sees it.
+ */
+export class Server extends NetServer {
+  constructor (optionsOrListener?: Record<string, unknown> | SecureConnectionListener, maybeListener?: SecureConnectionListener) {
+    const options = typeof optionsOrListener === 'function' ? {} : optionsOrListener ?? {}
+    const listener = typeof optionsOrListener === 'function' ? optionsOrListener : maybeListener
+    const secure = secureListener(options, 'tls.createServer')
+    const serverOptions: ServerOptions = { ...acceptedSocketOptions(options), [kSecureAccept]: secure.accept }
+    super(secure.listen, serverOptions)
+    if (typeof listener === 'function') this.on('secureConnection', listener)
+  }
+
+  addContext (): never { throw refuseServerMethod('tls.Server', 'addContext') }
+  setSecureContext (): never { throw refuseServerMethod('tls.Server', 'setSecureContext') }
+  setTicketKeys (): never { throw refuseServerMethod('tls.Server', 'setTicketKeys') }
+  getTicketKeys (): never { throw refuseServerMethod('tls.Server', 'getTicketKeys') }
+}
+
+/** `tls.createServer([options][, secureConnectionListener])`. */
+export function createServer (optionsOrListener?: Record<string, unknown> | SecureConnectionListener, listener?: SecureConnectionListener): Server {
+  return new Server(optionsOrListener, listener)
+}
+
 export { checkServerIdentity }
 
 export function otherTlsMember (prop: string): OrivonShimError {
   return refuseShim(`tls.${prop}`, 'unimplemented',
     `tls.${prop} is real Node tls surface this shim has not implemented; tls.connect, TLSSocket and ` +
-    'checkServerIdentity are built, over orivon.net.connectSecure. See docs/planning/compatibility-matrix.md Table 3.')
+    'checkServerIdentity are built over orivon.net.connectSecure, and tls.createServer and tls.Server over ' +
+    'orivon.net.listenSecure. See docs/planning/compatibility-matrix.md Table 3.')
 }
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/tls.js'
 
-export default refusingProxy({ connect, TLSSocket, checkServerIdentity }, otherTlsMember)
+export default refusingProxy({ connect, TLSSocket, Server, createServer, checkServerIdentity }, otherTlsMember)

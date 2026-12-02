@@ -3,11 +3,13 @@
 // the broker terminates TLS and hands back a plaintext TcpSocket (ADR-0017).
 // TLS options come from the request and its agent's options, merged as Node
 // merges them, and go to net/tls.ts, which honours them or refuses by name
-// as the request's 'error'.
+// as the request's 'error'. The server half is ./https-server.ts, over
+// `orivon.net.listenSecure`.
 
 import { getOrivon } from '../orivon-global.js'
 import { createHttpModule, type RequestSocket } from './client.js'
-import { createHttpsServer as createServer, otherHttpMember } from './unsupported.js'
+import { otherHttpMember } from './unsupported.js'
+import { Server, createServer } from './https-server.js'
 import { STATUS_CODES, METHODS } from './status-codes.js'
 import { HttpsAgent as Agent, httpsGlobalAgent as globalAgent } from './agent.js'
 import { connectTls } from '../net/tls.js'
@@ -18,7 +20,7 @@ import { isIP } from '../net/isip.js'
 
 export { ClientRequest } from './client.js'
 export { IncomingMessage } from './message.js'
-export { STATUS_CODES, METHODS, createServer, Agent, globalAgent }
+export { STATUS_CODES, METHODS, Server, createServer, Agent, globalAgent }
 
 /**
  * Node's https agent sends the Host header's name as SNI when the caller set
@@ -55,6 +57,6 @@ export { request, get }
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/https.js'
 
-// A135: anything else read off this default export (Server, ...) names the
-// gap instead of reading `undefined` -- see http/unsupported.ts.
-export default refusingProxy({ request, get, createServer, STATUS_CODES, METHODS, Agent, globalAgent }, otherHttpMember('https'))
+// A135: anything else read off this default export names the gap instead of
+// reading `undefined` -- see http/unsupported.ts.
+export default refusingProxy({ request, get, Server, createServer, STATUS_CODES, METHODS, Agent, globalAgent }, otherHttpMember('https'))

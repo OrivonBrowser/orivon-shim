@@ -32,19 +32,19 @@ export interface TlsVerdict {
 const decoder = new TextDecoder()
 
 /** A PEM value as Node accepts it (string or Buffer), as a string; undefined for anything else. */
-function pemText (value: unknown): string | undefined {
+export function pemText (value: unknown): string | undefined {
   if (typeof value === 'string') return value
   if (value instanceof Uint8Array) return decoder.decode(value)
   return undefined
 }
 
 /** Node's `cert`/`key`/`pfx` may be a one-element array, or objects carrying their own passphrase; the broker takes one of each. */
-function single (value: unknown): unknown {
+export function single (value: unknown): unknown {
   return Array.isArray(value) && value.length === 1 ? value[0] : value
 }
 
 /** ALPNProtocols as Node takes it: an array of strings or buffers, or one buffer in wire format (length-prefixed). */
-function alpnList (value: unknown): string[] | undefined {
+export function alpnList (value: unknown): string[] | undefined {
   if (Array.isArray(value)) return value.map(pemText).filter((entry): entry is string => entry !== undefined)
   if (!(value instanceof Uint8Array)) return undefined
   const names: string[] = []
@@ -56,7 +56,7 @@ function alpnList (value: unknown): string[] | undefined {
   return names
 }
 
-function unsupported (api: string, what: string, why: string): OrivonShimError {
+export function unsupported (api: string, what: string, why: string): OrivonShimError {
   return refuseShim(api, 'unimplemented', `${api}: ${what} is not available -- ${why}`)
 }
 

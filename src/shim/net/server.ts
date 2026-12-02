@@ -21,7 +21,20 @@ import type { BindScope } from '../../contracts/index.js'
 
 export type NetListenFn = (opts: { port: number, scope: BindScope }) => Promise<TcpServer>
 
-export interface ServerOptions extends SocketOptions {}
+/**
+ * How a SECURE listener turns an accepted handle into the socket 'connection'
+ * delivers (tls.ts supplies it: a `TLSSocket` carrying the handshake). Its
+ * presence marks the listener as secure, and each accepted socket is then
+ * announced as 'secureConnection' as well, right after 'connection': the
+ * broker finished the handshake before the connection reached the app.
+ */
+export const kSecureAccept: unique symbol = Symbol('orivon-node-shim.secure-accept')
+
+export type SecureAcceptFn = (handle: TcpSocket, options: SocketOptions) => Socket
+
+export interface ServerOptions extends SocketOptions {
+  [kSecureAccept]?: SecureAcceptFn
+}
 
 interface ParsedListen {
   readonly port: number
@@ -147,7 +160,8 @@ export class Server extends EventEmitter {
   }
 
   private accept (handle: TcpSocket): void {
-    const socket = Socket.fromAccepted(handle, this.socketOptions)
+    const secure = this.socketOptions[kSecureAccept]
+    const socket = secure !== undefined ? secure(handle, this.socketOptions) : Socket.fromAccepted(handle, this.socketOptions)
     if (this.maxConnections !== undefined && this.connections.size >= this.maxConnections) {
       socket.destroy()
       this.emit('drop', { localAddress: handle.localAddress, localPort: handle.localPort, remoteAddress: handle.remoteAddress, remotePort: handle.remotePort })
@@ -156,6 +170,7 @@ export class Server extends EventEmitter {
     this.connections.add(socket)
     socket.once('close', () => this.connections.delete(socket))
     this.emit('connection', socket)
+    if (secure !== undefined) this.emit('secureConnection', socket)
   }
 
   private emitCloseOnce (): void {

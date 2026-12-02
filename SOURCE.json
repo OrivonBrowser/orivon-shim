@@ -1,19 +1,20 @@
 {
   "repository": "https://github.com/OrivonBrowser/orivon-mvp",
-  "commit": "5023a36ef1b08c1c9aca2ca2c1821f28ea1a2420",
-  "syncedAt": "2026-11-30T21:02:21.625Z",
+  "commit": "a8a4c34a92d17105e72af070faffa78919782bdb",
+  "syncedAt": "2026-12-02T13:00:16.856Z",
   "files": {
-    "src/contracts/README.md": "sha256:8fcb4371e303057614c13c61cce3a629fd246a22f70e55d112005e719ebbcbf7",
+    "src/contracts/README.md": "sha256:a03fc8909b0d3a6dce8977de19c78d8ccaad5fd829bcf00e99361a9bb91818a0",
     "src/contracts/app.ts": "sha256:2333fa7da082dcf4fa9904be898fdb6bdd81fdffbbeefce01303fda98db176f7",
-    "src/contracts/capability-api.ts": "sha256:d807f158f8e1943cca6e98fde8ec569cc33136c2822d4f61cd2718fec506c909",
+    "src/contracts/capability-api.ts": "sha256:6b5dd7a160cc87a5b8f4c56172d5690d8f19a4c6b526943ad78f5c1827515d24",
     "src/contracts/devices.ts": "sha256:8f1b640cd540f530f8ab3853f54ce7f791dfae86ad45b36f5a8fddeca602b021",
     "src/contracts/errors.ts": "sha256:064d7f81bf81529c3bb21bed5b0b77ef6d7556aeef2bf1dfb6f513d20e648ba7",
-    "src/contracts/handles.ts": "sha256:6ac8e5619f913c7e8aa04f27ad2054419151c35d746a5a5a45262cbd2e72dff0",
-    "src/contracts/index.ts": "sha256:320a616a14670881dbdfd705caa985c84f0bc1eb0497ac9632f1424a58691bc4",
-    "src/contracts/ipc.ts": "sha256:a5c68550cef2216e59c7f2c0e2a61021c1bb45272c09d1edadbd271bbfc1d6d6",
-    "src/contracts/limits.ts": "sha256:18a440ad835b48ab37afeee4c661568184ef7f19185bda2ab88a2188688c3711",
-    "src/contracts/manifest.ts": "sha256:064d9162531592a620494252be10565f4f8bca180439ece755b1e2d9e13fabda",
-    "src/contracts/net-options.ts": "sha256:f2f5f7edf6cbc6113429577b7587b5310660fe04b5b7ee124e0cb32fbec8bc4f",
+    "src/contracts/handles.ts": "sha256:7c65dc245600a3c8e99b0307ae2e33cefa335de5497967e7331bc4f6a2e9370c",
+    "src/contracts/index.ts": "sha256:4537e968d71d1529ef6d0c3073cd9b75d03d891e921372f5a948ec397e55ba95",
+    "src/contracts/ipc.ts": "sha256:6595803f334a221743bf1c2e8d7215c063d174dea21f2e1d6e9e6b8b82236020",
+    "src/contracts/limits.ts": "sha256:8ae33c04eb955a80870484104b63a57da03ba8d5ddba99b77b9f69e1222850b3",
+    "src/contracts/manifest.ts": "sha256:7a711bb496ae94885ac8fc0a4dd532a6feec2bdbd95eb617029d04af099fd62d",
+    "src/contracts/net-options.ts": "sha256:404754fd3519b804420ff2c64ccf20fdb4e3bf35a660ee6fcf42373616bc997e",
+    "src/contracts/secure-listen.ts": "sha256:71e31436601b934b2c8c8e257ebe973330f3a220a0d76e5456c085a59a2f1318",
     "src/contracts/trust.ts": "sha256:e44904fe5ddcf74256db257fa56671f3a5d4fa575676f583a0247902f5e1c6d4"
   }
 }
