@@ -1,0 +1,203 @@
+name: Orivon e2e
+
+# A pull request here merges only when the end-to-end specs of Orivon that run this package's code pass against this
+# commit. Orivon's main is installed as it is, the package of this commit is installed over the copy Orivon pins
+# (without saving it), and Orivon's e2e build runs the specs on Linux, as Orivon's own CI does.
+#
+# The specs are those Orivon's own selector (scripts/ci/select-e2e.mjs) picks for a pull request that moves its pin of
+# @orivon/shim and nothing else: the `core` entry of its test/impact-map.json, which holds the folders whose specs run
+# the shim and every spec that proves a row of its app-behaviour catalogue. This commit is held to the bar its bump in
+# Orivon would be, and the set follows Orivon as it adds specs, without a list here. ci.yml runs the checks that need
+# no Orivon.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One run per pull request: a new push cancels the one before it.
+concurrency:
+  group: orivon-e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Which specs, and how they split. Orivon's selector imports node:* only, so this job installs nothing. It fixes the
+  # commit of Orivon's main that every shard checks out: the spec list and the checkout the shards run must agree.
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      orivon: ${{ steps.main.outputs.sha }}
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: OrivonBrowser/orivon-mvp
+          ref: main
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+
+      - name: Pin the commit of Orivon's main
+        id: main
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # Orivon's weights (test/spec-weights.json, seconds of a spec on a CI runner) pack the specs into shards of about
+      # 450 s each, at most 6: four shards today. A spec the weights lack counts as their median. An empty selection
+      # fails here: a run that checks nothing must not pass.
+      - name: Select the specs and split them across shards
+        id: select
+        env:
+          ORIVON_SHA: ${{ steps.main.outputs.sha }}
+        run: |
+          node --input-type=module <<'EOF'
+          import { appendFileSync, readFileSync } from 'node:fs'
+          import { pathToFileURL } from 'node:url'
+
+          const root = process.cwd()
+          const select = await import(pathToFileURL(`${root}/scripts/ci/select-e2e.mjs`).href)
+          const read = (path) => JSON.parse(readFileSync(`${root}/${path}`, 'utf8'))
+
+          const picked = select.selectImpacted({
+            map: read(select.IMPACT_MAP),
+            changed: ['package.json', 'package-lock.json'],
+            specs: select.listSpecs(root),
+            catalogue: select.catalogueSpecs(root),
+            shimMovedOnly: true
+          })
+          if (picked.files.length === 0) {
+            console.error("::error::Orivon's selector picked no spec for a new version of @orivon/shim, so nothing would be checked.")
+            process.exit(1)
+          }
+          const shards = select.packShards(picked.files, read(select.WEIGHTS), { targetSeconds: 450, maxShards: 6 })
+          const seconds = Math.round(shards.reduce((sum, shard) => sum + shard.seconds, 0))
+          const summary = `Orivon ${process.env.ORIVON_SHA}: ${picked.files.length} spec files (${picked.mode}), about ${seconds} s, ${shards.length} shard(s); areas: ${picked.areas.join(', ')}.`
+          console.log(summary)
+          const matrix = { include: shards.map((shard) => ({ shard: shard.shard, files: shard.files.join(' ') })) }
+          appendFileSync(process.env.GITHUB_OUTPUT, `matrix=${JSON.stringify(matrix)}\n`)
+          if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`)
+          EOF
+
+  # One shard of the selected specs. Each shard is its own runner, so the fixed fixture ports of Orivon's specs cannot
+  # clash.
+  e2e-shard:
+    name: e2e-shard-${{ matrix.shard }}
+    needs: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.scope.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: shim
+          persist-credentials: false
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: OrivonBrowser/orivon-mvp
+          ref: ${{ needs.scope.outputs.orivon }}
+          path: orivon
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: orivon/package-lock.json
+
+      # Runs Orivon's guard against native modules and fetches Electron's binary. Keep ELECTRON_SKIP_BINARY_DOWNLOAD
+      # unset: the specs launch Electron.
+      - name: Install Orivon
+        working-directory: orivon
+        run: npm ci
+
+      - name: Pack this commit
+        id: pack
+        run: |
+          npm pack ./shim --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/pack.json"
+          echo "tarball=$RUNNER_TEMP/$(node -p 'require(process.argv[1])[0].filename' "$RUNNER_TEMP/pack.json")" >> "$GITHUB_OUTPUT"
+
+      # --no-save leaves Orivon's package.json and lockfile as they are: the pinned copy is replaced for this run only.
+      - name: Install the package of this commit over the copy Orivon pins
+        working-directory: orivon
+        env:
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+        run: npm install --no-save "$TARBALL"
+
+      # A spec that ran against the pinned copy would prove nothing about this commit.
+      - name: Orivon runs the package of this commit, and its package.json and lockfile are untouched
+        run: |
+          git -C orivon diff --exit-code -- package.json package-lock.json
+          jq -r '.[0].files[].path' "$RUNNER_TEMP/pack.json" | while IFS= read -r file; do
+            cmp -s "shim/$file" "orivon/node_modules/@orivon/shim/$file" || { echo "::error::$file of this commit is not what Orivon installed"; exit 1; }
+          done
+
+      # ubuntu-latest has no display server, and Electron's window needs one.
+      - name: Install a virtual display and the desktop proxy schema (the system-proxy specs write GNOME's settings)
+        run: sudo apt-get update && sudo apt-get install -y xvfb gsettings-desktop-schemas
+
+      # The specs launch with the Chromium sandbox, since Electron runs no service-worker preload without it. The runner
+      # restricts user namespaces, so Chromium needs its setuid helper, as a .deb install sets up.
+      - name: Enable Chromium's setuid sandbox helper
+        run: |
+          sudo chown root:root orivon/node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 orivon/node_modules/electron/dist/chrome-sandbox
+
+      # The device-backed WebHID spec makes a virtual device through /dev/uhid; the hosted image ships the uhid module
+      # only in its extra modules. A runner whose kernel has no such package yet cannot load it: the spec then skips
+      # with a warning on the run, instead of every pull request failing on the runner image.
+      - name: Load the uhid kernel module
+        id: uhid
+        if: ${{ contains(matrix.files, 'e2e-app-hid-device') }}
+        run: |
+          if sudo modprobe uhid 2>/dev/null \
+            || { sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" && sudo modprobe uhid; }; then
+            echo "require=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=uhid::kernel $(uname -r) has no uhid module in the archive: the device-backed WebHID spec skips on this run."
+          fi
+
+      - name: Build Orivon with the developer-only hooks the specs need
+        working-directory: orivon
+        run: node scripts/build-e2e.mjs
+
+      - name: Specs of this shard
+        working-directory: orivon
+        env:
+          FILES: ${{ matrix.files }}
+          # A missing device fails the spec here instead of skipping it, unless the runner could not load uhid.
+          ORIVON_REQUIRE_VIRTUAL_HID: ${{ steps.uhid.outputs.require }}
+        run: xvfb-run -a node scripts/run-headless.mjs npx vitest run --config test/vitest.e2e.config.ts $FILES
+
+      # Screenshots, console logs and the main-process log of every failed spec; absent when the shard passes.
+      - name: Upload failure evidence
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: qa-artifacts-orivon-e2e-${{ matrix.shard }}
+          path: orivon/qa-artifacts/latest/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The one status to require: it passes when the scope was selected and every shard passed. It keeps its name when
+  # the number of shards changes.
+  orivon-e2e:
+    needs: [scope, e2e-shard]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every shard passed
+        env:
+          SCOPE: ${{ needs.scope.result }}
+          SHARDS: ${{ needs.e2e-shard.result }}
+        run: |
+          echo "scope: $SCOPE; shards: $SHARDS"
+          [ "$SCOPE" = "success" ] && [ "$SHARDS" = "success" ]

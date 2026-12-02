@@ -131,7 +131,9 @@ and `npm run smoke:pack`: it serves the packed tarball to npm as a registry woul
 scratch project, bundles the example, and checks that the package holds no `npm-shrinkwrap.json` and that
 none of its `devDependencies` is installed beneath it. `node scripts/pack-smoke.mjs --git` runs the same
 check on a `git+file://` install of this checkout. `package-lock.json` is this repository's lockfile, for
-`npm ci`; npm never publishes it.
+`npm ci`; npm never publishes it. [`orivon-e2e.yml`](.github/workflows/orivon-e2e.yml) installs the package of the
+pull request into Orivon's `main` and runs the end-to-end specs Orivon selects for a new version of this package; its
+`orivon-e2e` job is the status to require before a merge.
 [`RELEASING.md`](RELEASING.md) says how a version reaches npm.
 
 Some files are generated, and a test fails when one is stale. Rewrite it with its switch, then
