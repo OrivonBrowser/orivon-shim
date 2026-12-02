@@ -7,7 +7,7 @@ workflow it is with an OIDC token, so no npm token is stored in this repository 
 ## A new version
 
 1. Set the version: `npm version <x.y.z> --no-git-tag-version` rewrites `version` in `package.json` and
-   `npm-shrinkwrap.json` together. Commit it and merge it to `main` once CI is green.
+   `package-lock.json` together. Commit it and merge it to `main` once CI is green.
 2. On GitHub, create a release for the tag `v<x.y.z>` (create the tag on publish, target `main`) and publish it.
 3. `release.yml` then:
    - fails unless the tag is `v` followed by the `version` in `package.json`;
