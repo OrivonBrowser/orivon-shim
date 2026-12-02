@@ -8,7 +8,7 @@
 // gone: closing the net.Server at once would take every accepted socket down
 // with it (net/server.ts). Idle connections are closed straight away.
 
-import { Server as NetServer, type NetListenFn } from '../net/server.js'
+import { Server as NetServer, kSecureAccept, type NetListenFn, type SecureAcceptFn } from '../net/server.js'
 import { getOrivon } from '../orivon-global.js'
 import { HttpConnection, type HttpServerHost } from './server-connection.js'
 import { IncomingMessage } from './message.js'
@@ -36,10 +36,12 @@ export interface HttpServerOptions {
   keepAlive?: boolean
   keepAliveInitialDelay?: number
   [kListen]?: NetListenFn
+  /** Set by https.Server: the listener is a secure one, and an accepted connection is a TLSSocket. */
+  [kSecureAccept]?: SecureAcceptFn
   [option: string]: unknown
 }
 
-type RequestListener = (req: IncomingMessage, res: ServerResponse) => void
+export type RequestListener = (req: IncomingMessage, res: ServerResponse) => void
 
 export class Server extends NetServer implements HttpServerHost {
   timeout: number
@@ -67,7 +69,8 @@ export class Server extends NetServer implements HttpServerHost {
       allowHalfOpen: true,
       noDelay: options.noDelay ?? true,
       ...(options.keepAlive === true ? { keepAlive: true } : {}),
-      ...(typeof options.keepAliveInitialDelay === 'number' ? { keepAliveInitialDelay: options.keepAliveInitialDelay } : {})
+      ...(typeof options.keepAliveInitialDelay === 'number' ? { keepAliveInitialDelay: options.keepAliveInitialDelay } : {}),
+      ...(options[kSecureAccept] === undefined ? {} : { [kSecureAccept]: options[kSecureAccept] })
     })
     this.timeout = options.timeout ?? 0
     this.keepAliveTimeout = options.keepAliveTimeout ?? 5000

@@ -160,7 +160,7 @@ export class Socket extends Duplex {
   }
 
   /** The one place a resolved TcpSocket becomes this instance's live handle, for connect() and fromAccepted() alike. */
-  private attachHandle (handle: TcpSocket): void {
+  protected attachHandle (handle: TcpSocket): void {
     this.handle = handle
     this.remoteAddress = handle.remoteAddress
     this.remotePort = handle.remotePort

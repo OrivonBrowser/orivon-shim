@@ -158,13 +158,13 @@ describe('http/https.ts', () => {
     expect(connectCalls).toHaveLength(0)
   })
 
-  it('createServer refuses by name: there is no TLS listener to run a server over', async () => {
+  it('createServer builds an https server over orivon.net.listenSecure instead of refusing', async () => {
     installFakeOrivon()
     const https = await import('../https.js')
-    expect(() => https.createServer()).toThrow(/no TLS server/)
-    expect(() => https.default.createServer()).toThrow(/no TLS server/)
-    const { OrivonShimError } = await import('../../errors.js')
-    expect(() => https.createServer()).toThrow(OrivonShimError)
+    const server = https.createServer({ cert: 'CERT', key: 'KEY' })
+    expect(server).toBeInstanceOf(https.Server)
+    expect(https.default.createServer).toBe(https.createServer)
+    expect(https.default.Server).toBe(https.Server)
   })
 
   it('https.Agent extends http.Agent with https defaults', async () => {

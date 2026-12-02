@@ -63,6 +63,22 @@ describe('net.Server -- the accept-demand property this lane exists to preserve'
   })
 })
 
+describe('net.Server -- a plain listener is not a secure one', () => {
+  it('announces an accepted connection as \'connection\' only, never as \'secureConnection\'', async () => {
+    const fake = createFakeTcpServer()
+    const server = new Server(async () => fake.server)
+    const secure = vi.fn()
+    server.on('secureConnection', secure)
+    const receivedOnce = new Promise<Socket>((resolve) => server.once('connection', resolve))
+    server.listen(6881)
+    await vi.waitFor(() => expect(fake.pullCount()).toBe(1))
+    fake.deliver(createFakeTcpSocket().socket)
+    await receivedOnce
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(secure).not.toHaveBeenCalled()
+  })
+})
+
 describe('net.Server -- listening/error/address/close', () => {
   it('emits \'listening\' and fires the listen callback once bound', async () => {
     const fake = createFakeTcpServer({ localPort: 6881 })

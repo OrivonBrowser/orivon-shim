@@ -12,10 +12,8 @@ import { otherTlsMember } from '../tls.js'
 const classify = otherTlsMember
 
 export const SecureContext = refusingExport('SecureContext', classify)
-export const Server = refusingExport('Server', classify)
 export const convertALPNProtocols = refusingExport('convertALPNProtocols', classify)
 export const createSecureContext = refusingExport('createSecureContext', classify)
-export const createServer = refusingExport('createServer', classify)
 export const getCACertificates = refusingExport('getCACertificates', classify)
 export const getCiphers = refusingExport('getCiphers', classify)
 export const setDefaultCACertificates = refusingExport('setDefaultCACertificates', classify)
