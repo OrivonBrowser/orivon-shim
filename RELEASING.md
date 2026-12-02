@@ -20,9 +20,11 @@ npm refuses a version it already holds: a release that failed after npm accepted
 
 A publish that fails with `E404` on the `PUT`, after the line saying the provenance statement was published, is npm
 refusing the job's OIDC token: the trusted publisher on the package does not match the workflow, or does not allow
-`npm publish`. `npm trust list @orivon/shim` (npm 11.21 or later, with the second factor) prints the setting and its
-permissions. Once it is right, rerun only the failed job (`gh run rerun <run id> --failed`): npm accepted nothing, so
-the version is still free.
+`npm publish`. npm compares the repository with GitHub's case-sensitively, so `orivonbrowser/orivon-shim` refuses a job
+of `OrivonBrowser/orivon-shim`. `npm trust list @orivon/shim` (npm 11.21 or later, with the second factor) prints the
+setting and its permissions. npm writes its own reason only to its verbose log, as `OIDC token exchange error - ...`;
+`package not found` there means no setting matched the job. Once the setting is right, rerun only the failed job
+(`gh run rerun <run id> --failed`): npm accepted nothing, so the version is still free.
 
 ## The first publish, by hand and once
 
@@ -47,7 +49,7 @@ starts nothing.
    npm asks for the one-time code of the second factor (`--otp=<code>` passes it). A publish from a laptop carries no
    provenance. `npm view @orivon/shim` shows the package once it is up.
 5. On npmjs.com open the package `@orivon/shim`, Settings, Trusted Publisher, and choose GitHub Actions:
-   - Organization or user: `OrivonBrowser`
+   - Organization or user: `OrivonBrowser`, in that case
    - Repository: `orivon-shim`
    - Workflow filename: `release.yml`
    - Environment: empty
