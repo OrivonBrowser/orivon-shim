@@ -28,9 +28,10 @@ export const virtualRoot: string = TABLE.virtualRoot
  * The options of this package's tsconfig.json that change the code esbuild writes: `strict` (so `alwaysStrict`,
  * the `"use strict"` directive), `target` (which sets the default of `useDefineForClassFields`) and
  * `verbatimModuleSyntax` (an import is kept unless it is `import type`). Typechecking-only options are left out.
- * esbuild reads a tsconfig.json only for files outside `node_modules`, so the plugin hands these to
- * `esbuild.transform` for this package's own TypeScript when it is installed; another build tool applies them to
- * the `.ts` files below the package's `src/` itself. tests/tsconfig-options.test.ts holds them equal to tsconfig.json.
+ * esbuild reads a tsconfig.json only for files outside `node_modules`, and attaches it only to a file its own resolver
+ * found, so the plugin hands these to `esbuild.transform` for every `.ts` file of this package, in a checkout and installed
+ * alike; another build tool applies them to the `.ts` files below the package's `src/` itself. tests/tsconfig-options.test.ts
+ * holds them equal to tsconfig.json, which the typechecker reads.
  */
 export const shimTsconfigRaw = {
   compilerOptions: { strict: true, target: 'ES2023', verbatimModuleSyntax: true }
@@ -53,10 +54,6 @@ const NODE_BUILTINS = new Set(builtinModules)
 const EMPTY_MODULE = `${HERE}empty.cjs`
 const PACKAGE_RESOLVE_MARK = 'orivon-shim-package-resolve'
 const REQUIRE_NAMESPACE = 'orivon-shim-require'
-/** `pluginData` of a path this plugin resolved itself: esbuild gives such a file no tsconfig.json, wherever it lives, so it is compiled as it is. */
-const PLUGIN_RESOLVED = 'orivon-shim-plugin-resolved'
-/** A checkout of this repository holds its tsconfig.json at the package root, and esbuild compiles the shim with it; the published package does not carry the file. */
-const IS_CHECKOUT = existsSync(join(PACKAGE_ROOT, 'tsconfig.json'))
 const PACKAGE_SOURCES = `${join(realpathSync(PACKAGE_ROOT), 'src')}${sep}`
 
 // Where the shim's packages are. Installed as a dependency, the shim sits at `node_modules/@orivon/shim/` and
@@ -338,12 +335,12 @@ export function orivonShimPlugin (): Plugin {
       const packageRows: Record<string, Promise<Awaited<ReturnType<PluginBuild['resolve']>>>> = {}
       build.onResolve({ filter: /^(orivon-node-shim\/sqlite-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
         const shimPath = SHIM_SUBPATHS[args.path]
-        return { path: shimPath ?? sqliteEngine(), pluginData: PLUGIN_RESOLVED }
+        return { path: shimPath ?? sqliteEngine() }
       })
       build.onResolve({ filter: /^better-sqlite3$/ }, (args) => {
         const path = PACKAGE_REPLACEMENTS[args.path] as string
         // The package is `module.exports = Database`: a require() gets the default export, not a namespace copy.
-        return args.kind === 'require-call' ? requireWrapper(path) : { path, pluginData: PLUGIN_RESOLVED }
+        return args.kind === 'require-call' ? requireWrapper(path) : { path }
       })
       build.onResolve({ filter: /.*/ }, async (args) => {
         if (args.pluginData === PACKAGE_RESOLVE_MARK || !isShimTree(args.importer)) return undefined
@@ -357,7 +354,7 @@ export function orivonShimPlugin (): Plugin {
           if (entry.kind === 'local') {
             const path = join(SHIM_DIR, entry.implementation.replace(/\.js$/, '.ts'))
             // A CommonJS `require('assert')` is the module object itself in Node, and `require('process')` is the global: esbuild would hand it a copy of the ES module's namespace.
-            return args.kind === 'require-call' ? requireWrapper(path) : { path, pluginData: PLUGIN_RESOLVED }
+            return args.kind === 'require-call' ? requireWrapper(path) : { path }
           }
           // Asked from inside the package, so esbuild finds the copy Node finds for the shim, wherever npm put it.
           packageRows[entry.specifier] ??= build.resolve(packageRequest(entry.implementation), { kind: args.kind, resolveDir: shimPackageDir(entry.implementation), pluginData: PACKAGE_RESOLVE_MARK })
@@ -365,16 +362,14 @@ export function orivonShimPlugin (): Plugin {
           return resolved.errors.length > 0 ? { errors: resolved.errors } : { path: resolved.path }
         })
       }
-      // One onLoad, for this package's own TypeScript and no other file: it appends the MIT notice to each, and compiles
-      // an installed package's. esbuild reads no tsconfig.json for a file under node_modules, so that code would lose
-      // `"use strict"` and the class-field semantics a checkout gets. The compile covers only the files esbuild itself
-      // resolved: it gives a path a plugin resolved no tsconfig.json even in a checkout, and in a checkout it compiles
-      // the rest with the package's own tsconfig.json.
+      // One onLoad, for this package's own TypeScript and no other file: it compiles each with `shimTsconfigRaw` and
+      // appends the MIT notice. The compile is the plugin's, never esbuild's own: esbuild loads a module once, with the
+      // tsconfig.json of the route that reached it first (none for a path a plugin resolved, or below node_modules), so a
+      // file reached by two routes would be compiled by whichever came first.
       const sourcemap = build.initialOptions.sourcemap === undefined || build.initialOptions.sourcemap === false ? false : 'inline'
       build.onLoad({ filter: /\.[cm]?ts$/, namespace: 'file' }, async (args) => {
         if (!realpathSync(args.path).startsWith(PACKAGE_SOURCES)) return undefined
         const source = readFileSync(args.path, 'utf8')
-        if (IS_CHECKOUT || args.pluginData === PLUGIN_RESOLVED) return { contents: withNotice(source), loader: 'ts' }
         try {
           const { code } = await build.esbuild.transform(source, { loader: 'ts', tsconfigRaw: shimTsconfigRaw, sourcefile: args.path, sourcemap })
           return { contents: withNotice(code), loader: 'js' }

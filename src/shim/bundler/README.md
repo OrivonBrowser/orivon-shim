@@ -86,9 +86,9 @@ it is the `Database` function itself, as the package's `module.exports = Databas
 - An unmapped builtin's error reads exactly `'<name>' is a Node builtin the Orivon shim has no
   module for (imported from <file>); see src/shim/module-map.ts`; a port parses it, so the wording
   is stable.
-- It registers one `onLoad`, for this package's own `.ts` files and no other. It adds the MIT notice to each (see "The
-  MIT notice travels with every bundle" below) and, installed under `node_modules`, compiles each (see "An installed
-  package is compiled as a checkout is" below). The port's own files, in a folder named `src` or not, are never touched:
+- It registers one `onLoad`, for this package's own `.ts` files and no other. It compiles each (see "A file of the
+  package is compiled one way" below) and adds the MIT notice to it (see "The MIT notice travels with every bundle"
+  below). The port's own files, in a folder named `src` or not, are never touched:
   a port adds its own `onLoad` for them. For one of the package's own files a port's `onLoad` wins only when its plugin
   is listed before `orivonShimPlugin()`: esbuild runs the `onLoad` callbacks in plugin order and the first to return
   contents takes the file, and with it the notice.
@@ -139,29 +139,22 @@ reach:
 `tests/license-notice.test.ts` builds both layouts and holds the notice's copyright line equal to `LICENSE`'s;
 `scripts/pack-smoke.mjs` asserts it in the bundle of the packed package.
 
-**An installed package is compiled as a checkout is.** esbuild reads a `tsconfig.json` for no file below
-`node_modules`, so the package's own TypeScript would lose what this repository's `tsconfig.json` gives it:
-the `"use strict"` directive (`strict`), define semantics for class fields (`target` ES2023) and kept imports
-(`verbatimModuleSyntax`). The plugin's `onLoad` hands each of those files, read from disk, to `esbuild.transform`
-with `shimTsconfigRaw` (exported, and held equal to `tsconfig.json` by `tests/tsconfig-options.test.ts`) and returns
-JavaScript, with an inline source map when the build writes maps, so a map still names the original `.ts`. It
-applies where esbuild itself would, which is not everywhere:
+**A file of the package is compiled one way.** esbuild reads a `tsconfig.json` for no file below `node_modules`, and
+attaches one only to a file its own resolver found, never to a path a plugin returned from `onResolve`. It also loads a
+module once, with what the route that reached it first gave it. A file the alias table and a relative import both reach
+would therefore be compiled by whichever came first, and that order is not fixed from one build to the next. The plugin's
+`onLoad` takes the decision away from esbuild: it hands every `.ts` file of the package, read from disk, to
+`esbuild.transform` with `shimTsconfigRaw` (exported, and held equal to `tsconfig.json` by
+`tests/tsconfig-options.test.ts`) and returns JavaScript, with an inline source map when the build writes maps, so a map
+still names the original `.ts`. A checkout and an installed package compile alike, whatever route reached a file:
 
-- esbuild adds `"use strict"` to a file's directives when its `tsconfig.json` has `alwaysStrict` or `strict`,
-  whether the file is TypeScript or JavaScript, has ES module syntax or not, and already begins with the directive
-  or not (a repeated directive is dropped). It writes the directive only inside the wrapper (`__esm`,
-  `__commonJS`) of a module it wraps, the ones a `require()` or a CommonJS importer reaches; the rest of a bundle has
-  none, and ES module output is strict as a whole.
-- esbuild attaches the `tsconfig.json` to a file only when its own resolver found the file. A path a plugin
-  returned from `onResolve` carries none, even in a checkout: the modules this plugin points a builtin at (the
-  `local` rows of the alias table, `sqlite-ready`, `better-sqlite3`) stay without it when the table is how esbuild
-  first reached them, and the plugin marks those resolves (`pluginData`) so the installed package leaves them
-  the same.
-- Left to differ from a checkout: the number esbuild adds to a local name that clashes with a top-level one
-  (`decode3` against `decode22`, since the file is compiled twice), and, for targets below ES2022 that lower class
-  fields, the order of a constructor's parameter properties against the lowered field initialisers. Neither changes
-  what typechecked code does: `useDefineForClassFields` already forbids a field initialiser that reads a
-  parameter property. `tests/installed-compile.test.ts` holds everything else equal.
+- `shimTsconfigRaw` carries `strict`, `target` ES2023 and `verbatimModuleSyntax`: the `"use strict"` directive, define
+  semantics for class fields, and an import kept unless it is `import type`.
+- esbuild writes the directive only inside the wrapper (`__esm`, `__commonJS`) of a module it wraps, the ones a
+  `require()` or a CommonJS importer reaches; the rest of a bundle has none, and ES module output is strict as a whole.
+- The compile is two steps, `esbuild.transform` and then the build's own, so esbuild numbers a local name that clashes
+  with a top-level one (`decode22`) the same way in both layouts. `tests/installed-compile.test.ts` holds the checkout's
+  bundle and the installed one equal, and the bundles of one file reached by two routes in either order equal.
 
 Another build tool applies `shimTsconfigRaw`, the object esbuild takes as `tsconfigRaw`, to the `.ts` files below
 `node_modules/@orivon/shim/src/` and to no other. In Vite, `transformWithEsbuild(code, id, { tsconfigRaw: shimTsconfigRaw })`

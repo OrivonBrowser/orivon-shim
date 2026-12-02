@@ -19,10 +19,9 @@ npm install --save-dev @orivon/shim esbuild
 `esbuild` 0.25 or later is the one bundler with a plugin here; [`esbuild@0.25.12`](package.json) is the
 version these tests run with.
 
-The package ships an `npm-shrinkwrap.json`, the dependency tree this repository tests. npm 11 applies
-a dependency's shrinkwrap to an install from the registry only: from a GitHub URL
-(`github:OrivonBrowser/orivon-shim#<commit>`) or a tarball it resolves the shim's dependencies afresh
-within their ranges, so the bundle can differ from the tested one.
+The package ships no lockfile and no `npm-shrinkwrap.json`: the project's own `package-lock.json` pins the
+versions of the shim's dependencies, and an install brings the shim's `dependencies` and none of its
+`devDependencies`.
 
 ## Bundle with esbuild
 
@@ -129,11 +128,12 @@ Dependencies are JavaScript and WebAssembly only, so that `npm install` works on
 Linux without a compiler. The unit tests need Node 24 (its JSPI runs the `child_process` and Worker tests);
 bundling with the package needs only 22.13. CI runs the typecheck, the tests and the four guards on all three systems,
 and `npm run smoke:pack`: it serves the packed tarball to npm as a registry would, installs it into a
-scratch project, bundles the example and checks every installed dependency against `npm-shrinkwrap.json`.
-`node scripts/pack-smoke.mjs --git` runs the same check on a `git+file://` install of this checkout.
-[`orivon-e2e.yml`](.github/workflows/orivon-e2e.yml) installs the package of the pull request into Orivon's `main` and
-runs the end-to-end specs Orivon selects for a new version of this package; its `orivon-e2e` job is the status to
-require before a merge.
+scratch project, bundles the example, and checks that the package holds no `npm-shrinkwrap.json` and that
+none of its `devDependencies` is installed beneath it. `node scripts/pack-smoke.mjs --git` runs the same
+check on a `git+file://` install of this checkout. `package-lock.json` is this repository's lockfile, for
+`npm ci`; npm never publishes it. [`orivon-e2e.yml`](.github/workflows/orivon-e2e.yml) installs the package of the
+pull request into Orivon's `main` and runs the end-to-end specs Orivon selects for a new version of this package; its
+`orivon-e2e` job is the status to require before a merge.
 [`RELEASING.md`](RELEASING.md) says how a version reaches npm.
 
 Some files are generated, and a test fails when one is stale. Rewrite it with its switch, then

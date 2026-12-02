@@ -1,6 +1,6 @@
 {
   "name": "@orivon/shim",
-  "version": "0.1.0",
+  "version": "0.1.3",
   "description": "Node's net, fs, http, tls, dns and the core modules rebuilt on orivon.*, so ordinary Node libraries run unmodified in the Orivon browser",
   "license": "MIT",
   "engines": {
@@ -36,8 +36,7 @@
     "docs",
     "LICENSE",
     "README.md",
-    "SOURCE.json",
-    "npm-shrinkwrap.json"
+    "SOURCE.json"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
