@@ -5,14 +5,27 @@
 //   node scripts/build-support.ts            write the file
 //   node scripts/build-support.ts --check    exit 1 when the file is not what a write would produce
 //
-// `missing.electron` is the list of Electron exports the package has nothing for. No source lists them yet, so
-// the script keeps what the file holds.
+// `missing.electron` is the list of Electron exports the package has nothing for: the names of
+// src/shim-electron/generated/electron-exports.json that no row names, neither the export nor a member of it.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { SUPPORT_ROWS, levelOf, type SupportRow } from '../src/shim-electron/support-rows.ts'
+import { MODULE_ABOUT, SUPPORT_ROWS, levelOf, type SupportRow } from '../src/shim-electron/support-rows.ts'
 import type { SupportModule, SupportTable, SupportTableRow } from '../src/shim/support-table.ts'
 
 export const SUPPORT_FILE = fileURLToPath(new URL('../src/shim/support.json', import.meta.url))
+const EXPORTS_FILE = fileURLToPath(new URL('../src/shim-electron/generated/electron-exports.json', import.meta.url))
+
+/** Every export name of Electron, in the order the generated list has them. */
+function electronExports (): string[] {
+  const { exports } = JSON.parse(readFileSync(EXPORTS_FILE, 'utf8')) as { exports: Array<{ name: string }> }
+  return exports.map((each) => each.name)
+}
+
+/** The exports no row names: each can be imported, and throws by name when it is used. */
+export function missingExports (rows: readonly SupportRow[], exports: readonly string[] = electronExports()): string[] {
+  const named = new Set(rows.map((row) => row.api.split('.')[0]))
+  return exports.filter((name) => !named.has(name))
+}
 
 /** The module of `support.json` a row belongs to, and the member's name there. */
 function placeOf (api: string): { module: string, member: string } {
@@ -46,22 +59,20 @@ export function electronModules (rows: readonly SupportRow[]): SupportModule[] {
     list.push(tableRow(row, member))
     modules.set(module, list)
   }
-  return [...modules].map(([name, tableRows]) => ({
-    runtime: 'electron',
-    name,
-    about: name === 'electron' ? 'The exports of electron themselves' : `Electron's ${name.slice('electron.'.length)}`,
-    rows: tableRows
-  }))
+  return [...modules].map(([name, tableRows]) => {
+    const owner = name === 'electron' ? name : name.slice('electron.'.length)
+    return { runtime: 'electron', name, about: MODULE_ABOUT[owner] ?? `Electron's ${owner}`, rows: tableRows }
+  })
 }
 
-/** The table a write produces: the file's Node modules, then the Electron modules the rows give. */
+/** The table a write produces: the file's Node modules, then the Electron modules the rows give, and the exports they leave out. */
 export function buildTable (current: SupportTable, rows: readonly SupportRow[]): SupportTable {
   return {
     schema: 1,
     node: current.node,
     electron: current.electron,
     modules: [...current.modules.filter((module) => module.runtime === 'node'), ...electronModules(rows)],
-    missing: { node: current.missing.node, electron: current.missing.electron }
+    missing: { node: current.missing.node, electron: missingExports(rows) }
   }
 }
 

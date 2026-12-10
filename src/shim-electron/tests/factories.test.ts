@@ -24,10 +24,11 @@ const CONFIG: BootConfig = {
   mainDirname: APP
 }
 
-/** The exports the real parts and modules give; every other export of Electron is still a stand-in. */
+/** The exports the real parts, the modules and the support rows give; every other export of Electron is still a stand-in. */
 const BUILT = [
   'app', 'ipcMain', 'ipcRenderer', 'BrowserWindow', 'MessageChannelMain', 'contextBridge', 'dialog', 'safeStorage', 'clipboard',
-  'shell', 'powerSaveBlocker', 'desktopCapturer', 'Menu', 'Tray', 'webContents'
+  'shell', 'powerSaveBlocker', 'desktopCapturer', 'Menu', 'MenuItem', 'Tray', 'webContents', 'session', 'protocol', 'nativeTheme',
+  'webFrame', 'net', 'screen', 'powerMonitor', 'crashReporter', 'globalShortcut', 'autoUpdater', 'nativeImage'
 ]
 
 function thrown (run: () => unknown): { name?: string, reason?: string, api?: string } {
@@ -88,11 +89,35 @@ describe('REAL_FACTORIES', () => {
     }
   })
 
-  it('Menu and Tray refuse by name, as the desktop shell they are', () => {
+  it('a Menu is built and kept, a Tray is constructed, and neither shows anything', () => {
     const { electron } = realPage()
-    expect(thrown(() => new electron.Menu())).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'Menu' })
-    expect(thrown(() => electron.Menu.setApplicationMenu(null))).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell' })
-    expect(thrown(() => new electron.Tray())).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'Tray' })
+    const menu = electron.Menu.buildFromTemplate([{ label: 'File', submenu: [new electron.MenuItem({ label: 'Close', role: 'close' })] }])
+    electron.Menu.setApplicationMenu(menu)
+    expect(electron.Menu.getApplicationMenu().items[0].submenu.items[0].label).toBe('Close')
+    expect([menu.popup(), menu.closePopup()]).toEqual([undefined, undefined])
+    const tray = new electron.Tray('/orivon/app/icon.png')
+    expect([tray.setContextMenu(menu), tray.setToolTip('Example'), tray.isDestroyed(), tray.destroy()]).toEqual([undefined, undefined, false, undefined])
+    expect(realPage().electron.Menu.getApplicationMenu()).toBeNull()
+  })
+
+  it('an export no file builds is made from its rows: its listed members answer, any other throws by name', () => {
+    const { electron } = realPage()
+    expect([electron.crashReporter.start({ submitURL: 'https://example.com/' }), electron.globalShortcut.register('CmdOrCtrl+P', () => {})]).toEqual([undefined, false])
+    expect(electron.powerMonitor.on('suspend', () => {})).toBe(electron.powerMonitor)
+    expect(thrown(() => electron.nativeImage.createFromPath('/orivon/app/icon.png'))).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'nativeImage.createFromPath' })
+    expect(thrown(() => electron.powerMonitor.somethingElse())).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'powerMonitor.somethingElse' })
+  })
+
+  it('a member of app, a window or a webContents that no row names throws by name, or rejects by name where Electron answers a promise', async () => {
+    const { electron } = realPage()
+    const window = new electron.BrowserWindow()
+    expect(thrown(() => electron.app.showEmojiPanel())).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'app.showEmojiPanel' })
+    expect(thrown(() => window.previewFile('/x'))).toMatchObject({ reason: 'unimplemented', api: 'BrowserWindow.previewFile' })
+    expect(thrown(() => window.webContents.print())).toMatchObject({ reason: 'unimplemented', api: 'webContents.print' })
+    await expect(window.capturePage()).rejects.toMatchObject({ reason: 'unimplemented', api: 'BrowserWindow.capturePage' })
+    await expect(window.webContents.printToPDF({})).rejects.toMatchObject({ reason: 'unimplemented', api: 'webContents.printToPDF' })
+    await expect(electron.session.defaultSession.loadExtension('/x')).rejects.toMatchObject({ reason: 'unimplemented', api: 'session.loadExtension' })
+    expect([window.neverAMemberOfElectron, electron.app.neverAMemberOfElectron]).toEqual([undefined, undefined])
   })
 
   it('installs the rewrite of the app\'s own file: addresses in the realm', () => {
@@ -165,6 +190,37 @@ describe('electron.webContents', () => {
   })
 })
 
+describe('the modules a tab backs, over the real parts', () => {
+  it('session.fetch and net.fetch are the page\'s fetch, and the session\'s protocol is the protocol module', async () => {
+    const asked: unknown[] = []
+    const { electron } = realPage({ fetch: async (input: unknown) => { asked.push(input); return 'answer' } })
+    await expect(electron.net.fetch('https://example.com/a')).resolves.toBe('answer')
+    await expect(electron.session.defaultSession.fetch('file:///orivon/app/static/data.json')).resolves.toBe('answer')
+    expect(asked).toEqual(['https://example.com/a', '/orivon/app/static/data.json'])
+    expect(electron.session.defaultSession.protocol).toBe(electron.protocol)
+    expect(electron.session.fromPartition('persist:other')).toBe(electron.session.defaultSession)
+  })
+
+  it('a webContents is in the default session, and its zoom is webFrame\'s', () => {
+    const { electron, realm } = booted()
+    const { webContents } = new electron.BrowserWindow()
+    expect(webContents.session).toBe(electron.session.defaultSession)
+    expect(webContents.session.getUserAgent()).toBe('FakeBrowser/1.0')
+    webContents.setZoomFactor(1.25)
+    expect([electron.webFrame.getZoomFactor(), realm.rootStyle.zoom]).toEqual([1.25, '1.25'])
+    electron.webFrame.setZoomLevel(0)
+    expect([webContents.getZoomFactor(), realm.rootStyle.zoom]).toEqual([1, '1'])
+  })
+
+  it('what a row says of a session holds on the composed one: setProxy and cookies.set reject by name, a handler and a webRequest listener are taken', async () => {
+    const { electron } = realPage()
+    const { defaultSession } = electron.session
+    await expect(defaultSession.setProxy({ proxyRules: 'socks5://127.0.0.1:9050' })).rejects.toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'session.setProxy' })
+    await expect(defaultSession.cookies.set({ url: 'https://example.com', name: 'a', value: 'b' })).rejects.toMatchObject({ api: 'session.cookies.set' })
+    expect([defaultSession.setPermissionRequestHandler(() => {}), defaultSession.webRequest.onBeforeSendHeaders({ urls: [] }, () => {})]).toEqual([undefined, undefined])
+  })
+})
+
 describe('@electron/remote', () => {
   it('getCurrentWindow is the first window, getCurrentWebContents its webContents, getGlobal a global of the realm', () => {
     const tasks = manualTasks()
@@ -199,6 +255,24 @@ describe('@electron/remote', () => {
 })
 
 describe('a page with no boot, over the real parts', () => {
+  it('answers its own address from getURL and senderFrame.url until a window loads another', async () => {
+    const realm = pageWindow()
+    const electron = startPageRuntime(REAL_FACTORIES, createPageHost, { ...realm, orivon: pageOrivon(), setImmediate: (run: () => void) => setImmediate(run) }).require('electron') as ElectronModule
+    const contents = electron.remote.getCurrentWebContents()
+    expect([contents.getURL(), contents.mainFrame.url, electron.remote.getCurrentWindow().getURL()])
+      .toEqual(['https://app.example/index.html', 'https://app.example/index.html', 'https://app.example/index.html'])
+    realm.go('#/settings')
+    expect(contents.getURL()).toBe('https://app.example/index.html#/settings')
+    // The address a window is loaded with replaces it; the page's live hash stays, as after any load.
+    void contents.loadURL('app://bundle/index.html')
+    expect(contents.getURL()).toBe('app://bundle/index.html#/settings')
+  })
+
+  it('a built app\'s webContents answers an empty address until its window is loaded', () => {
+    const { electron } = booted()
+    expect(electron.webContents.getAllWebContents()[0].getURL()).toBe('')
+  })
+
   it('main and the page are one realm: a send, its reply, an invoke and a sendSync all arrive', async () => {
     const { electron, reported } = realPage()
     const { ipcMain, ipcRenderer } = electron

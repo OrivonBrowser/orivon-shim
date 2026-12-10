@@ -1,13 +1,13 @@
 // The script that writes the Electron modules of support.json and keeps the file in one layout. Its rows come
-// from src/shim-electron/support-rows.ts, which is empty until the Electron runtime is built, so these tests
-// give it rows of their own.
+// from src/shim-electron/support-rows.ts; the tests that write give it a few rows of their own.
 import { execFileSync, spawnSync } from 'node:child_process'
 import { copyFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { buildTable, electronModules, expectedText, formatTable, main, SUPPORT_FILE } from '../build-support.ts'
+import { buildTable, electronModules, expectedText, formatTable, main, missingExports, SUPPORT_FILE } from '../build-support.ts'
+import { MODULE_ABOUT, SUPPORT_ROWS } from '../../src/shim-electron/support-rows.ts'
 import type { SupportRow } from '../../src/shim-electron/support-rows.ts'
 import type { SupportTable } from '../../src/shim/support-table.ts'
 
@@ -48,6 +48,24 @@ describe('the Electron modules the rows give', () => {
     })
     expect(Object.keys(modules[0]?.rows[0] ?? {})).not.toContain('returns')
   })
+
+  it('say one line about each export, the rule for an unlisted member with the exports themselves', () => {
+    expect(modules.map((module) => module.about)).toEqual([MODULE_ABOUT.app, MODULE_ABOUT.BrowserWindow, MODULE_ABOUT.electron])
+    expect(electronModules([{ ...ROWS[0] as SupportRow, api: 'somethingNew.call' }])[0]?.about).toBe('Electron\'s somethingNew')
+  })
+})
+
+describe('the exports the package has nothing for', () => {
+  it('are the exports of Electron no row names, neither the export nor a member of it', () => {
+    expect(missingExports(ROWS, ['app', 'BrowserWindow', 'ipcMain', 'net', 'View'])).toEqual(['net', 'View'])
+    expect(missingExports([], ['app', 'net'])).toEqual(['app', 'net'])
+  })
+
+  it('for the rows of the package, are stand-ins and none of the specifiers that answer the module', () => {
+    const missing = missingExports(SUPPORT_ROWS)
+    expect(missing).toEqual(expect.arrayContaining(['systemPreferences', 'contentTracing', 'WebContentsView', 'BaseWindow']))
+    expect(missing.filter((name) => ['app', 'BrowserWindow', 'session', 'Menu', 'Tray', 'net', 'nativeImage'].includes(name) || name.includes('/'))).toEqual([])
+  })
 })
 
 describe('the table a write produces', () => {
@@ -58,7 +76,10 @@ describe('the table a write produces', () => {
     const built = buildTable(stale, ROWS)
     expect(built.modules.filter((module) => module.runtime === 'node')).toEqual(current.modules.filter((module) => module.runtime === 'node'))
     expect(built.modules.filter((module) => module.runtime === 'electron').map((module) => module.name)).toEqual(['electron.app', 'electron.BrowserWindow', 'electron'])
-    expect(built.missing).toEqual(current.missing)
+    expect(built.missing.node).toEqual(current.missing.node)
+    expect(built.missing.electron).toEqual(missingExports(ROWS))
+    expect(built.missing.electron).not.toContain('app')
+    expect(built.missing.electron).toContain('session')
   })
 
   it('is written the same way every time, and reads back as the same table', () => {
@@ -76,11 +97,11 @@ describe('the file in the package', () => {
 
   it('is checked by `--check`, which fails for a file that is not', () => {
     const file = copyOfFile()
-    expect(main(['--check'], file, [])).toBe(0)
+    expect(main(['--check'], file)).toBe(0)
     writeFileSync(file, readFileSync(file, 'utf8').replace('"electron": "44"', '"electron":   "44"'))
-    expect(main(['--check'], file, [])).toBe(1)
-    expect(main([], file, [])).toBe(0)
-    expect(main(['--check'], file, [])).toBe(0)
+    expect(main(['--check'], file)).toBe(1)
+    expect(main([], file)).toBe(0)
+    expect(main(['--check'], file)).toBe(0)
   })
 
   it('goes stale when a row is added, and a write brings in the module', () => {

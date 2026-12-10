@@ -1,0 +1,80 @@
+// `webFrame`: the page's zoom, its styles and its `eval`, as a preload reaches them.
+//
+// The zoom is a CSS `zoom` on the document's root, apart from the zoom the person set for the tab; a level is the
+// factor 1.2 raised to it, as in Electron. This object is the one keeper of that zoom: `webContents.setZoomFactor`
+// goes through it. `executeJavaScript` runs code with the page's own `eval`. There is one world, so the code sees what
+// the preload and the page defined, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the
+// world id. `insertCSS` adds a `style` element. Any other member throws by name when called.
+
+import { refuse } from './errors.js'
+import type { RealmGlobal } from './seams.js'
+import { notConsidered, refusingProxy } from './unimplemented.js'
+
+type Callback = (result: unknown, error?: unknown) => void
+
+export interface ElectronWebFrame {
+  setZoomFactor: (factor: number) => void
+  getZoomFactor: () => number
+  setZoomLevel: (level: number) => void
+  getZoomLevel: () => number
+  /** Resolves with the code's value, awaited if a promise; rejects with what it throws. The user-gesture flag is not applied. */
+  executeJavaScript: (code: string, userGesture?: boolean, callback?: Callback) => Promise<unknown>
+  /** Runs each script in order and resolves with the value of the last. */
+  executeJavaScriptInIsolatedWorld: (worldId: number, scripts: ReadonlyArray<{ readonly code: string }>, userGesture?: boolean, callback?: Callback) => Promise<unknown>
+  /** Adds `css` as a style element at the end of the page's head, and answers the key that removes it. */
+  insertCSS: (css: string, options?: unknown) => string
+  /** Removes what `insertCSS` added under `key`. A key it never answered removes nothing. */
+  removeInsertedCSS: (key: string) => void
+}
+
+/** A level is a power of this factor, as Chromium's zoom levels are. */
+const LEVEL_STEP = 1.2
+
+export function createWebFrame (page: RealmGlobal): ElectronWebFrame {
+  const styles = new Map<string, { remove: () => void }>()
+  let inserted = 0
+  let zoom = 1
+
+  const evaluate = async (api: string, code: string): Promise<unknown> => {
+    const own = (page as { eval?: (code: string) => unknown }).eval
+    if (typeof own !== 'function') throw refuse(api, 'invalid-usage', 'this realm has no eval to run the code with.')
+    // Called as the page's own `eval` reference is: the code runs in the page's global scope.
+    return await own.call(page, String(code))
+  }
+  const answered = (running: Promise<unknown>, callback?: Callback): Promise<unknown> => {
+    if (typeof callback !== 'function') return running
+    return running.then((result) => { callback(result); return result }, (error: unknown) => { callback(undefined, error); throw error })
+  }
+
+  const known: ElectronWebFrame = {
+    setZoomFactor: (factor) => {
+      if (typeof factor !== 'number' || !(factor > 0)) throw refuse('webFrame.setZoomFactor', 'invalid-usage', "'zoomFactor' must be a double greater than 0.0")
+      zoom = factor
+      page.document?.documentElement?.style.setProperty('zoom', String(factor))
+    },
+    getZoomFactor: () => zoom,
+    setZoomLevel: (level) => { known.setZoomFactor(LEVEL_STEP ** Number(level)) },
+    getZoomLevel: () => Math.log(zoom) / Math.log(LEVEL_STEP),
+    executeJavaScript: (code, _userGesture, callback) => answered(evaluate('webFrame.executeJavaScript', code), callback),
+    executeJavaScriptInIsolatedWorld: (_worldId, scripts, _userGesture, callback) => answered((async () => {
+      let last: unknown
+      for (const script of scripts) last = await evaluate('webFrame.executeJavaScriptInIsolatedWorld', script.code)
+      return last
+    })(), callback),
+    insertCSS: (css) => {
+      const document = page.document
+      if (document === undefined) throw refuse('webFrame.insertCSS', 'invalid-usage', 'this realm has no document to add the style to.')
+      const style = document.createElement('style')
+      style.textContent = String(css)
+      ;(document.head ?? document.documentElement).appendChild(style)
+      const key = `orivon-frame-css-${String(++inserted)}`
+      styles.set(key, style)
+      return key
+    },
+    removeInsertedCSS: (key) => {
+      styles.get(key)?.remove()
+      styles.delete(key)
+    }
+  }
+  return refusingProxy(known, (member) => notConsidered(`webFrame.${member}`))
+}

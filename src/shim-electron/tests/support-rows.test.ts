@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { LEVEL_OF_BEHAVIOUR, SUPPORT_ROWS, levelOf, type SupportRow } from '../support-rows.js'
+import EXPORT_DATA from '../generated/electron-exports.json'
+import { LEVEL_OF_BEHAVIOUR, MODULE_ABOUT, SUPPORT_ROWS, levelOf, type SupportRow } from '../support-rows.js'
 
 const row = (fields: Partial<SupportRow>): SupportRow => ({
   api: 'app.dock', kind: 'static', behaviour: 'inert', note: 'There is no dock.', report: 'does nothing', side: 'main', ...fields
@@ -21,6 +22,32 @@ describe('the Electron support rows', () => {
 
   it('names every row once', () => {
     const names = SUPPORT_ROWS.map((each) => `${each.kind} ${each.api}`)
-    expect(new Set(names).size).toBe(names.length)
+    expect(names.length).toBeGreaterThan(400)
+    expect(names.filter((name, at) => names.indexOf(name) !== at)).toEqual([])
+  })
+
+  it('names an export of Electron or a member of one in every row, or `remote`', () => {
+    const exports = new Set([...EXPORT_DATA.exports.map((each) => each.name), 'remote'])
+    expect(SUPPORT_ROWS.map((each) => each.api).filter((api) => !exports.has(api.split('.')[0] ?? '') || /[^\w.]/.test(api))).toEqual([])
+  })
+
+  it('writes every note and report line as support.json takes them', () => {
+    const isAscii = (text: string): boolean => /^[\x20-\x7e]*$/.test(text)
+    const wrong: string[] = []
+    for (const each of SUPPORT_ROWS) {
+      const silent = levelOf(each) === 'full'
+      if (!isAscii(each.note) || (!silent && each.note === '')) wrong.push(`${each.api}: note`)
+      if (!isAscii(each.report) || (!silent && each.report === '')) wrong.push(`${each.api}: report`)
+      if (each.report.length >= 60 || /^[A-Z]/.test(each.report) || each.report.endsWith('.')) wrong.push(`${each.api}: report line`)
+      if (each.returns !== undefined && each.behaviour !== 'inert') wrong.push(`${each.api}: returns on a row that is not inert`)
+    }
+    expect(wrong).toEqual([])
+  })
+
+  it('says one line about every export a row names, and about the exports themselves', () => {
+    const owners = new Set(SUPPORT_ROWS.filter((each) => each.api.includes('.')).map((each) => each.api.split('.')[0] ?? ''))
+    expect([...owners].filter((owner) => !Object.hasOwn(MODULE_ABOUT, owner))).toEqual([])
+    expect(Object.keys(MODULE_ABOUT).filter((owner) => owner !== 'electron' && !owners.has(owner))).toEqual([])
+    expect(Object.values(MODULE_ABOUT).filter((about) => about === '' || !/^[\x20-\x7e]*$/.test(about))).toEqual([])
   })
 })

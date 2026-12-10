@@ -1,0 +1,202 @@
+// The layer that makes the support rows true where no file built the member.
+//
+// `withRows` wraps the module factories `factories.ts` lists. It calls each, then reads `SUPPORT_ROWS`: a row that
+// says a member does nothing, rejects or throws is given that member, on the object its `api` and `kind` name. The
+// export itself for a static row; for an instance row the prototype of the class, the prototype of a `webContents`,
+// or the one session. A member a file built always wins, so a row never changes what works, and a row that says
+// `works`, `partial` or `different` installs nothing: it describes what a file built. An export no file builds, and a
+// row names a member of, is made here: an object, an emitter when a row names its `on`, whose other members throw by
+// name. A row of an export itself (`BrowserWindow`, `Tray`) installs nothing either.
+//
+// Then the rule of `UNLISTED` in `support-rows.ts`, for the members no row names. An object that refuses unknown
+// names itself (`refusingProxy`) already throws by name for them; a class does not, and neither knows which of
+// Electron's functions answer a promise. `ELECTRON_FUNCTIONS` lists those names, and each one still missing is given
+// a function that throws by name, or rejects by name for a name marked `*`.
+
+import { EventEmitter } from './emitter.js'
+import { refuse } from './errors.js'
+import type { ElectronExports, ModuleFactory } from './seams.js'
+import { SUPPORT_ROWS, type SupportRow, type SupportValue } from './support-rows.js'
+import { notConsidered, refusingProxy } from './unimplemented.js'
+
+/** Functions of Electron by the export that has them: `names` separated by spaces, one that answers a promise marked `*`. */
+export type ElectronFunctions = ReadonlyArray<{ readonly owner: string, readonly kind: SupportRow['kind'], readonly names: string }>
+
+/**
+ * The functions of Electron 44 on the objects that do not refuse unknown names themselves (`app`, a window, a
+ * `webContents`), and the ones that answer a promise on the session, which does.
+ */
+export const ELECTRON_FUNCTIONS: ElectronFunctions = [
+  {
+    owner: 'app',
+    kind: 'static',
+    names: 'addRecentDocument clearRecentDocuments configureHostResolver configureWebAuthn disableDomainBlockingFor3DAPIs disableHardwareAcceleration ' +
+      'enableSandbox exit focus getAccessibilitySupportFeatures getApplicationInfoForProtocol* getApplicationNameForProtocol getAppMetrics getAppPath ' +
+      'getBadgeCount getCurrentActivityType getFileIcon* getGPUFeatureStatus getGPUInfo* getJumpListSettings getLocale getLocaleCountryCode ' +
+      'getLoginItemSettings getName getPath getPreferredSystemLanguages getRecentDocuments getSystemLocale getVersion hasSingleInstanceLock hide ' +
+      'importCertificate invalidateCurrentActivity isAccessibilitySupportEnabled isActive isDefaultProtocolClient isEmojiPanelSupported ' +
+      'isHardwareAccelerationEnabled isHidden isInApplicationsFolder isReady isSecureKeyboardEntryEnabled moveToApplicationsFolder quit relaunch ' +
+      'releaseSingleInstanceLock removeAsDefaultProtocolClient requestSingleInstanceLock resignCurrentActivity resolveProxy* setAboutPanelOptions ' +
+      'setAccessibilitySupportEnabled setAccessibilitySupportFeatures setActivationPolicy setAppLogsPath setAppUserModelId setAsDefaultProtocolClient ' +
+      'setBadgeCount setClientCertRequestPasswordHandler setDesktopName setJumpList setLoginItemSettings setName setPath setProxy* ' +
+      'setSecureKeyboardEntryEnabled setToastActivatorCLSID setUserActivity setUserTasks show showAboutPanel showEmojiPanel ' +
+      'startAccessingSecurityScopedResource startAppShimServer stopAppShimServer updateCurrentActivity whenReady*'
+  },
+  { owner: 'BrowserWindow', kind: 'static', names: 'fromBrowserView fromId fromWebContents getAllWindows getFocusedWindow' },
+  {
+    owner: 'BrowserWindow',
+    kind: 'instance',
+    names: 'addBrowserView addTabbedWindow blur blurWebView capturePage* center close closeFilePreview destroy flashFrame focus focusOnWebView getAccentColor ' +
+      'getBackgroundColor getBounds getBrowserView getBrowserViews getChildWindows getContentBounds getContentSize getMaximumSize getMediaSourceId ' +
+      'getMinimumSize getNativeWindowHandle getNormalBounds getOpacity getParentWindow getPosition getRepresentedFilename getSize getTitle ' +
+      'getWindowButtonPosition hasShadow hide hookWindowMessage invalidateShadow isAlwaysOnTop isClosable isContentProtected isDestroyed isDocumentEdited ' +
+      'isEnabled isFocusable isFocused isFullScreen isFullScreenable isHiddenInMissionControl isKiosk isMaximizable isMaximized isMenuBarAutoHide ' +
+      'isMenuBarVisible isMinimizable isMinimized isModal isMovable isNormal isResizable isSimpleFullScreen isSnapped isTabletMode isVisible ' +
+      'isVisibleOnAllWorkspaces isWindowMessageHooked loadFile* loadURL* maximize mergeAllWindows minimize moveAbove moveTabToNewWindow moveTop ' +
+      'previewFile reload removeBrowserView removeMenu restore selectNextTab selectPreviousTab setAccentColor setAlwaysOnTop setAppDetails setAspectRatio ' +
+      'setAutoHideCursor setAutoHideMenuBar setBackgroundColor setBackgroundMaterial setBounds setBrowserView setClosable setContentBounds ' +
+      'setContentProtection setContentSize setDocumentEdited setEnabled setFocusable setFullScreen setFullScreenable setHasShadow ' +
+      'setHiddenInMissionControl setIcon setIgnoreMouseEvents setKiosk setMaximizable setMaximumSize setMenu setMenuBarVisibility setMinimizable ' +
+      'setMinimumSize setMovable setOpacity setOverlayIcon setParentWindow setPosition setProgressBar setRepresentedFilename setResizable setShape ' +
+      'setSheetOffset setSimpleFullScreen setSize setSkipTaskbar setThumbarButtons setThumbnailClip setThumbnailToolTip setTitle setTitleBarOverlay ' +
+      'setTopBrowserView setTouchBar setVibrancy setVisibleOnAllWorkspaces setWindowButtonPosition setWindowButtonVisibility show showAllTabs ' +
+      'showDefinitionForSelection showInactive toggleTabBar unhookAllWindowMessages unhookWindowMessage unmaximize'
+  },
+  {
+    owner: 'webContents',
+    kind: 'instance',
+    names: 'addWorkSpace adjustSelection beginFrameSubscription canGoBack canGoForward canGoToOffset capturePage* centerSelection clearHistory clone close ' +
+      'closeDevTools copy copyImageAt copyVideoFrameAt cut delete disableDeviceEmulation downloadURL enableDeviceEmulation endFrameSubscription ' +
+      'executeJavaScript* executeJavaScriptInIsolatedWorld* findInPage focus forcefullyCrashRenderer getAllSharedWorkers getBackgroundThrottling ' +
+      'getDevToolsTitle getFrameRate getMediaSourceId getOrCreateDevToolsTargetId getOSProcessId getPrintersAsync* getProcessId getTitle getType getURL ' +
+      'getUserAgent getWebRTCIPHandlingPolicy getWebRTCUDPPortRange getZoomFactor getZoomLevel getZoomMode goBack goForward goToIndex goToOffset ' +
+      'insertCSS* insertText* inspectElement inspectServiceWorker inspectSharedWorker inspectSharedWorkerById invalidate isAudioMuted isBeingCaptured ' +
+      'isCaretBrowsingEnabled isCrashed isCurrentlyAudible isDestroyed isDevToolsFocused isDevToolsOpened isFocused isLoading isLoadingMainFrame ' +
+      'isOffscreen isPainting isWaitingForResponse loadFile* loadURL* openDevTools paste pasteAndMatchStyle postMessage print printToPDF* redo reload ' +
+      'reloadIgnoringCache removeInsertedCSS* removeWorkSpace replace replaceMisspelling savePage* saveVideoFrameAs scrollToBottom scrollToTop selectAll ' +
+      'send sendInputEvent sendToFrame setAudioMuted setBackgroundThrottling setCaretBrowsingEnabled setDevToolsTitle setDevToolsWebContents setFrameRate ' +
+      'setIgnoreMenuShortcuts setImageAnimationPolicy setUserAgent setVisualZoomLevelLimits* setWebRTCIPHandlingPolicy setWebRTCUDPPortRange ' +
+      'setWindowOpenHandler setZoomFactor setZoomLevel setZoomMode showDefinitionForSelection startDrag startPainting stop stopFindInPage stopPainting ' +
+      'takeHeapSnapshot* toggleDevTools undo unselect'
+  },
+  {
+    owner: 'session',
+    kind: 'instance',
+    names: 'clearAuthCache* clearCache* clearCodeCaches* clearData* clearHostResolverCache* clearSharedDictionaryCache* ' +
+      'clearSharedDictionaryCacheForIsolationKey* clearStorageData* closeAllConnections* fetch* forceReloadProxyConfig* getBlobData* getCacheSize* ' +
+      'getSharedDictionaryInfo* getSharedDictionaryUsageInfo* listWordsInSpellCheckerDictionary* loadExtension* resolveHost* resolveProxy* setProxy*'
+  }
+]
+
+type Holder = Record<string, unknown>
+
+const isHolder = (value: unknown): value is Holder => (typeof value === 'object' && value !== null) || typeof value === 'function'
+
+/** A function that reads as the member it stands for. */
+function named<F extends (...args: never[]) => unknown> (name: string, member: F): F {
+  Object.defineProperty(member, 'name', { value: name, configurable: true })
+  return member
+}
+
+/** A copy of what an inert member answers, so no caller changes what the next one gets. */
+const copyOf = (value: SupportValue | undefined): unknown => typeof value === 'object' && value !== null ? JSON.parse(JSON.stringify(value)) : value
+
+/** The error of a member whose row says it rejects or throws: it names the member and says why, in the row's own words. */
+function refuseByRow ({ api, note }: SupportRow): Error {
+  const why = note.replace(/^(?:Throws?|Rejects?) [^:.]*[:.]\s*/, '')
+  return refuse(api, 'desktop-shell', `${api} is not supported in an Orivon tab${why === '' ? '.' : `: ${why}`}`)
+}
+
+/** The error of a function of Electron no row names. */
+const refuseUnlisted = (api: string): Error => notConsidered(api)
+
+/** The member a row describes, for a row that says it does nothing, rejects or throws. */
+function memberOf (row: SupportRow, name: string): unknown {
+  if (row.behaviour === 'inert') return named(name, () => copyOf(row.returns))
+  if (row.behaviour === 'rejects') return named(name, async () => { throw refuseByRow(row) })
+  return named(name, () => { throw refuseByRow(row) })
+}
+
+/**
+ * Whether `standIn`, which an object that refuses unknown names answered for a name it lacks, refuses with a reason
+ * of its own. A row that says the member throws leaves such a refusal in place, and replaces one that only says
+ * nobody has considered the member.
+ */
+function refusesForAReason (standIn: unknown): boolean {
+  if (typeof standIn !== 'function') return false
+  try {
+    (standIn as () => unknown)()
+  } catch (error) {
+    return (error as { reason?: unknown } | null)?.reason !== 'unimplemented'
+  }
+  return true
+}
+
+/** Gives `holder` the member. On a prototype or an instance it is not enumerable, as a method of a class is not. */
+function give (holder: Holder, name: string, member: unknown, kind: SupportRow['kind']): void {
+  if (kind === 'static') holder[name] = member
+  else Object.defineProperty(holder, name, { value: member, writable: true, configurable: true, enumerable: false })
+}
+
+/**
+ * One factory over `modules`: what they give, in order, a later one replacing an earlier one of the same name, with
+ * every row of `rows` and every name of `functions` made true of it as the comment at the top of this file says.
+ */
+export function withRows (modules: readonly ModuleFactory[], rows: readonly SupportRow[] = SUPPORT_ROWS, functions: ElectronFunctions = ELECTRON_FUNCTIONS): ModuleFactory {
+  return (parts): ElectronExports => {
+    const given: Holder = {}
+    for (const module of modules) Object.assign(given, module(parts))
+    const built: Holder = { app: parts.app.app, ipcMain: parts.ipc.ipcMain, ipcRenderer: parts.windows.ipcRenderer, BrowserWindow: parts.windows.BrowserWindow, ...given }
+
+    // The exports no file builds that a row names a member of. Each is wrapped once its rows are in, so the rows' members are its own.
+    const made: Holder = {}
+    for (const { api, kind } of rows) {
+      const [owner = '', member] = api.split('.')
+      if (member === undefined || kind !== 'static' || owner in built) continue
+      made[owner] = rows.some((row) => row.api === `${owner}.on`) ? new EventEmitter() : {}
+      built[owner] = made[owner]
+    }
+
+    /** The object the members of `owner` are read off. */
+    const holderOf = (owner: string, kind: SupportRow['kind']): Holder | undefined => {
+      const value = built[owner]
+      if (kind === 'static') return isHolder(value) ? value : undefined
+      if (owner === 'webContents') return Object.getPrototypeOf(parts.windows.tab) as Holder
+      const instance = owner === 'session' ? (isHolder(value) ? value.defaultSession : undefined) : (typeof value === 'function' ? value.prototype as unknown : undefined)
+      return isHolder(instance) ? instance : undefined
+    }
+
+    for (const row of rows) {
+      if (row.behaviour !== 'inert' && row.behaviour !== 'rejects' && row.behaviour !== 'throws') continue
+      const [owner = '', ...path] = row.api.split('.')
+      const name = path.pop()
+      let holder = holderOf(owner, row.kind)
+      // A member of a member (`session.cookies.set`): each object on the way is made where nothing built it.
+      for (const segment of path) {
+        if (holder === undefined) break
+        if (!(segment in holder)) give(holder, segment, {}, row.kind)
+        const next = holder[segment]
+        holder = isHolder(next) ? next : undefined
+      }
+      if (holder === undefined || name === undefined || name in holder) continue
+      if (row.behaviour === 'throws' && refusesForAReason(holder[name])) continue
+      give(holder, name, memberOf(row, name), row.kind)
+    }
+
+    for (const { owner, kind, names } of functions) {
+      const holder = holderOf(owner, kind)
+      if (holder === undefined) continue
+      for (const entry of names.split(' ')) {
+        const promise = entry.endsWith('*')
+        const name = promise ? entry.slice(0, -1) : entry
+        // A holder that refuses unknown names itself already throws by name; only a promise is missing from its answer.
+        if (name in holder || (!promise && typeof holder[name] === 'function')) continue
+        const api = `${owner}.${name}`
+        give(holder, name, named(name, promise ? async () => { throw refuseUnlisted(api) } : () => { throw refuseUnlisted(api) }), kind)
+      }
+    }
+
+    for (const [name, module] of Object.entries(made)) given[name] = refusingProxy(module as object, (member) => notConsidered(`${name}.${member}`))
+    return given
+  }
+}

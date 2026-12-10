@@ -4,22 +4,32 @@
 //
 // A module file knows nothing of the runtime: it exports a function of what it needs (`createDialog(orivon)`,
 // `createClipboard(deps)`). Each wrapper below is that file's `ModuleFactory`: it hands the file its share of the
-// composed parts, read off the realm the runtime is composed in, and names the export.
+// composed parts, read off the realm the runtime is composed in, and names the export. The wrappers are listed in
+// `MODULES`, and `REAL_FACTORIES` gives the runtime one factory over them, `withRows` of `inert.ts`, which adds to
+// what they built the members the support rows say do nothing, reject or throw.
 
 import { createAppCore } from './app.js'
 import { createWindowModel } from './browser-window.js'
 import { createClipboard } from './clipboard.js'
 import { contextBridgeModule } from './context-bridge.js'
 import { createDesktopCapturer, type LegacyNavigator } from './desktop-capturer.js'
-import { Menu, Tray } from './desktop-shell.js'
 import { createDialog } from './dialog.js'
 import { installFileUrlRewrite, type FileUrlScope } from './file-urls.js'
+import { withRows } from './inert.js'
 import { createIpcBus, ipcModule } from './ipc.js'
+import { createMenus } from './menu.js'
+import { createNativeTheme, type ThemeRealm } from './native-theme.js'
+import { createNet, type ElectronNet, type NetRealm } from './net.js'
 import { createPowerSaveBlocker } from './power-save-blocker.js'
+import { createProtocol } from './protocol.js'
 import { createSafeStorage } from './safe-storage.js'
+import { createScreen, type ScreenRealm } from './screen.js'
 import type { ModuleFactory, RuntimeFactories } from './seams.js'
+import { createSession } from './session.js'
 import { createShell } from './shell.js'
+import { Tray } from './tray.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
+import { createWebFrame } from './web-frame.js'
 
 export { createPageHost } from './page-hold.js'
 
@@ -77,8 +87,41 @@ const desktopCapturerModule: ModuleFactory = ({ global }) => ({
   }), (member) => notConsidered(`desktopCapturer.${member}`))
 })
 
-/** `Menu` and `Tray` of `desktop-shell.ts`: each refuses by name. */
-const desktopShellModule: ModuleFactory = () => ({ Menu, Tray })
+/** `Menu` and `MenuItem`: the application menu a runtime keeps is its own. */
+const menuModule: ModuleFactory = () => ({ ...createMenus() })
+
+const trayModule: ModuleFactory = () => ({ Tray })
+
+/** The session's `fetch` is `net.fetch`, and its `protocol` the `protocol` module: each is read off the realm's `electron` when used. */
+const sessionModule: ModuleFactory = ({ global, electron }) => ({
+  session: createSession({
+    userAgent: () => global.navigator?.userAgent ?? '',
+    fetch: (...args: [unknown, ...unknown[]]) => (electron().net as ElectronNet).fetch(...args),
+    protocol: () => electron().protocol
+  })
+})
+
+const protocolModule: ModuleFactory = () => ({ protocol: createProtocol() })
+
+const nativeThemeModule: ModuleFactory = ({ global }) => ({ nativeTheme: createNativeTheme(global as ThemeRealm) })
+
+const webFrameModule: ModuleFactory = ({ global }) => ({ webFrame: createWebFrame(global) })
+
+const netModule: ModuleFactory = ({ global }) => ({ net: createNet(global as NetRealm) })
+
+const screenModule: ModuleFactory = ({ global }) => ({ screen: createScreen(global as ScreenRealm) })
+
+/**
+ * A page with no boot is open before any window loads it. Its `webContents` answers the page's own address from
+ * `getURL()`, and `event.senderFrame.url` with it, until a window is loaded with another. It adds nothing to `electron`.
+ */
+const ownAddressModule: ModuleFactory = ({ config, windows, global }) => {
+  if (config !== null) return {}
+  const { tab } = windows
+  const loaded = tab.getURL.bind(tab)
+  tab.getURL = () => loaded() || (global.location?.href ?? '')
+  return {}
+}
 
 /**
  * `electron.webContents`, the module: every `webContents` there is, the tab's first, which exists whether or not a
@@ -108,13 +151,17 @@ const remoteModule: ModuleFactory = ({ windows, global }) => ({
   getGlobal: (name: string) => global[String(name)]
 })
 
+/** Every file's share of `electron`, in the order composed: a later one replaces an earlier one's export of the same name. */
+const MODULES: readonly ModuleFactory[] = [
+  ipcModule, contextBridgeModule, fileUrlsModule, dialogModule, safeStorageModule, clipboardModule, shellModule,
+  powerSaveBlockerModule, desktopCapturerModule, webContentsModule, remoteModule,
+  menuModule, trayModule, sessionModule, protocolModule, nativeThemeModule, webFrameModule, netModule, screenModule, ownAddressModule
+]
+
 /** What `runtime.ts` composes the runtime of a realm from. */
 export const REAL_FACTORIES: RuntimeFactories = {
   ipc: createIpcBus,
   app: createAppCore,
   windows: createWindowModel,
-  modules: [
-    ipcModule, contextBridgeModule, fileUrlsModule, dialogModule, safeStorageModule, clipboardModule, shellModule,
-    powerSaveBlockerModule, desktopCapturerModule, desktopShellModule, webContentsModule, remoteModule
-  ]
+  modules: [withRows(MODULES)]
 }
