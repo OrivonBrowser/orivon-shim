@@ -93,7 +93,7 @@ export interface RealmGlobal {
   /** In a hidden frame, the tab's realm. */
   readonly parent?: RealmGlobal
   readonly setImmediate?: (run: () => void) => unknown
-  readonly structuredClone?: <T>(value: T) => T
+  readonly structuredClone?: <T>(value: T, options?: { transfer?: unknown[] }) => T
   readonly reportError?: (error: unknown) => void
   [name: string]: unknown
 }
@@ -232,13 +232,18 @@ export interface IpcMainEvent {
   readonly frameId: number
   readonly processId: number
   reply (channel: string, ...args: unknown[]): void
-  /** What `sendSync` answers: a listener sets it before it returns. On a `send` it is kept and read by no one. */
+  /**
+   * What `sendSync` answers: the first value a listener sets before it returns. On a `sendSync` it reads back
+   * `undefined`, as Electron's does; on a `send` it is kept and read by no one.
+   */
   returnValue: unknown
+  /** The ports an `ipcRenderer.postMessage` moved, as main holds them (`MessagePortMain`); empty otherwise. */
+  readonly ports: readonly unknown[]
 }
 /** What a `handle` handler gets first. */
-export type IpcInvokeEvent = Omit<IpcMainEvent, 'reply' | 'returnValue'>
-/** What an `ipcRenderer` listener gets first. `sender` is the `ipcRenderer` it listens on. */
-export interface IpcRendererEvent { readonly sender: IpcRendererLike }
+export type IpcInvokeEvent = Omit<IpcMainEvent, 'reply' | 'returnValue' | 'ports'>
+/** What an `ipcRenderer` listener gets first. `sender` is the `ipcRenderer` it listens on; `ports` holds the page ports a `webContents.postMessage` moved, and is empty otherwise. */
+export interface IpcRendererEvent { readonly sender: IpcRendererLike, readonly ports: readonly unknown[] }
 
 export type IpcMainListener = (event: IpcMainEvent, ...args: any[]) => void
 export type IpcHandler = (event: IpcInvokeEvent, ...args: any[]) => unknown
@@ -265,7 +270,9 @@ export interface IpcRendererLike extends Emitter {
   /**
    * Waits its turn behind the messages this side sent earlier, then calls the channel's handler: the sender's
    * `webContents.ipc` handler when it has one, otherwise `ipcMain`'s. Resolves with what the handler returns or
-   * resolves; rejects with what it throws or rejects, and when the channel has no handler.
+   * resolves. When the handler throws or rejects, and when the channel has no handler, it rejects as Electron's
+   * does: with a new plain `Error` whose message is `Error invoking remote method '<channel>': <the error as a
+   * string>`, never with the handler's own error object.
    */
   invoke (channel: string, ...args: unknown[]): Promise<unknown>
   /**
@@ -274,6 +281,10 @@ export interface IpcRendererLike extends Emitter {
    * `invalid-usage`.
    */
   sendSync (channel: string, ...args: unknown[]): unknown
+  /** As `send`, with one message and the page `MessagePort`s it moves; main reads them off `event.ports`. */
+  postMessage (channel: string, message: unknown, transfer?: readonly unknown[]): void
+  /** Does nothing: only the host of a `<webview>` guest hears it, and no page here is one. */
+  sendToHost (channel: string, ...args: unknown[]): void
 }
 
 /** One `webContents`'s end of the bus. */
@@ -284,6 +295,8 @@ export interface IpcSide {
   readonly ipc: IpcMainLike
   /** `webContents.send`, and `event.reply`: reaches this side's `ipcRenderer` listeners and no main-side one. Queued before `open()`; after it, delivered in a later task. */
   send (channel: string, ...args: unknown[]): void
+  /** `webContents.postMessage`: as `send`, with one message and the `MessagePortMain`s it moves, which the page reads off `event.ports` as its own ports. */
+  postMessage (channel: string, message: unknown, transfer?: readonly unknown[]): void
   /**
    * Called once by the window model as its page reaches `dom-ready`, before it emits the event. The queued
    * messages are scheduled in the order sent, ahead of anything sent later; nothing is queued from here on.
