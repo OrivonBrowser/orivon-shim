@@ -122,7 +122,7 @@ export const fakeIpcBus: CreateIpcBus = (env) => {
         env.task(() => { const at = waiting.indexOf(run); if (at !== -1) { waiting.splice(at, 1); run() } })
       }
       const toRenderer = (channel: string, args: unknown[]): void => {
-        const event: IpcRendererEvent = { sender: ipcRenderer }
+        const event: IpcRendererEvent = { sender: ipcRenderer, ports: [] }
         const deliver = (): void => { env.task(() => { emit(ipcRenderer, channel, event, ...args.map(toPage)) }) }
         if (opened) deliver()
         else queued.push(deliver)
@@ -133,7 +133,8 @@ export const fakeIpcBus: CreateIpcBus = (env) => {
         frameId: sender.mainFrame.routingId,
         processId: sender.mainFrame.processId,
         reply: (channel, ...args) => { toRenderer(channel, args) },
-        returnValue: undefined
+        returnValue: undefined,
+        ports: []
       })
       const ipcRenderer: IpcRendererLike = Object.assign(new EventEmitter(), {
         send: (channel: string, ...args: unknown[]): void => {
@@ -165,12 +166,15 @@ export const fakeIpcBus: CreateIpcBus = (env) => {
           emit(ipcMain, channel, event, ...copies)
           if (!answered) throw refuse(`ipcRenderer.sendSync('${channel}')`, 'invalid-usage', `no listener on '${channel}' set event.returnValue`)
           return toPage(answer)
-        }
+        },
+        postMessage: (channel: string, message: unknown): void => { ipcRenderer.send(channel, message) },
+        sendToHost: (): void => {}
       })
       const side: IpcSide = {
         ipcRenderer,
         ipc,
         send: (channel, ...args) => { toRenderer(channel, args) },
+        postMessage: (channel, message) => { toRenderer(channel, [message]) },
         open: () => {
           opened = true
           for (const deliver of queued.splice(0)) deliver()
