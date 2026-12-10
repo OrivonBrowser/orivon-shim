@@ -35,7 +35,7 @@ export interface BootConfig {
 }
 
 /**
- * The tag of the identity script (`@orivon/shim/electron/identity`), which a build places in place of the boot in a
+ * The tag of the identity script (`@orivon/shim/electron/identity`), which a build places instead of the boot in a
  * page that imports `electron` and has no main, unless the app turns the identity off. It sets what
  * `BootConfig.identity` describes, with `identify` on, from these attributes of its own tag. The tag is the first
  * script of the page, ahead of every script of the page's own; a classic script by its `src`, with no `type`,
