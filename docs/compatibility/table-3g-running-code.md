@@ -1,5 +1,7 @@
 # Table 3g: running code (processes, threads, `vm`, WebAssembly, native addons)
 
+The level of each member -- full, partial, different, security or unsupported -- is held in [`src/shim/support.json`](../../src/shim/support.json), the one table a test holds to the real modules. This page keeps the reasons and the measurements behind a row.
+
 One part of the [compatibility matrix](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/planning/compatibility-matrix.md). The matrix page has this
 table in readable form, one row per topic; this page lists every item one by one, for looking up a
 single name. It says what works today and nothing else.

@@ -2,9 +2,1935 @@
   "schema": 1,
   "node": "24.11.1",
   "electron": "44",
-  "modules": [],
+  "modules": [
+    {
+      "runtime": "node",
+      "name": "fs",
+      "about": "Files in the site's private folder",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["close", "fsync", "ftruncate", "rename", "unlink"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["readFile", "appendFile"],
+          "note": "Ignore `signal` and `mode`, and `readFile` ignores `flag`. A numeric descriptor or a `FileHandle` is refused, and so is `encoding: 'buffer'` in `readFile`.",
+          "report": "flag, mode and signal are ignored",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["mkdir", "rm", "rmdir"],
+          "note": "`recursive` works. `mkdir` answers `undefined` where Node answers the first folder it made, and ignores `mode`. `rm` takes `maxRetries` and `retryDelay` and uses neither.",
+          "report": "mode and retry options are ignored",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["copyFile", "cp"],
+          "note": "A file is read whole and then written, so a copy is not atomic and a file larger than memory fails. `cp` ignores `dereference`, `preserveTimestamps` and `verbatimSymlinks`.",
+          "report": "a copy is not atomic and reads the whole file",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["mkdtemp"],
+          "note": "The folder name ends in 12 random characters, where Node adds 6.",
+          "report": "the folder name ends in 12 random characters",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["open", "write"],
+          "note": "Descriptors start at 4 and belong to the callback functions only: one from `openSync` fails `EBADF` here. `open` ignores `mode`, and `write` has no options-object form.",
+          "report": "descriptors are not shared with openSync",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["read"],
+          "note": "Only the five-argument form works; the others never call back.",
+          "report": "only the five-argument form works",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": [
+            "accessSync", "copyFileSync", "existsSync", "mkdirSync", "mkdtempSync", "readFileSync",
+            "readdirSync", "readlinkSync", "realpathSync", "renameSync", "rmSync", "rmdirSync", "unlinkSync",
+            "writeFileSync"
+          ],
+          "note": "Works on the page, where a single read or write over 2 MiB is refused. In a Worker it needs `crossOriginIsolated`. `writeFileSync` with a `flag` other than `w` needs a Worker. The limits of the callback form apply too.",
+          "report": "a read or write over 2 MiB is refused",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": [
+            "appendFileSync", "openSync", "closeSync", "readSync", "writeSync", "fstatSync", "fchmodSync"
+          ],
+          "note": "Works only in a Worker of a site whose manifest sets `crossOriginIsolated`.",
+          "report": "works only in a cross-origin isolated Worker",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["stat", "lstat", "fstat"],
+          "note": "Only `size`, `mtime`, `isFile` and `isDirectory` are real. Every other field is a fixed value.",
+          "report": "most Stats fields are fixed answers",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["statSync", "lstatSync"],
+          "note": "Only `size`, `mtime`, `isFile` and `isDirectory` are real. Every other field is a fixed value. In a Worker it needs `crossOriginIsolated`.",
+          "report": "most Stats fields are fixed answers",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["access", "realpath"],
+          "note": "`access` only checks that the path exists, whatever the mode. `realpath` answers the confined path and never resolves a link.",
+          "report": "only checks that the path exists",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["writeFile"],
+          "note": "Creates every missing parent folder, where Node fails `ENOENT`. `mode`, `flush` and `signal` are ignored, and the data must be a string, `TypedArray` or `DataView`.",
+          "report": "missing folders above {0} are created",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["readdir"],
+          "note": "Ignores `recursive`, and `withFileTypes` can report the wrong kind under heavy use.",
+          "report": "recursive is ignored: only one level is listed",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["watch"],
+          "note": "Sees only the writes your own site made.",
+          "report": "writes made outside this site are missed",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["chmod", "fchmod", "lchmod", "chmodSync", "lchmodSync"],
+          "note": "Check their arguments and that the path exists, then do nothing: no mode is stored. `lchmod` exists here, though Node on Linux has none.",
+          "report": "the mode is checked, never set",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["readlink"],
+          "note": "Always answers as a disk with no links would.",
+          "report": "no link is ever read",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["createReadStream", "createWriteStream"],
+          "note": "Ignore `highWaterMark` and `autoClose`, and the stream is not an `fs.ReadStream` or `fs.WriteStream`.",
+          "report": "stream options such as highWaterMark are ignored",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["constants"],
+          "note": "Holds `F_OK`, `R_OK`, `W_OK`, `X_OK` and the open flags `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_CREAT`, `O_EXCL`, `O_TRUNC`, `O_APPEND`, `O_NONBLOCK` and `O_NOFOLLOW`. The `COPYFILE_*` and `S_*` names read `undefined`.",
+          "report": "only the common flags are defined",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["promises"],
+          "note": "The same object as `fs/promises`. Members it lacks refuse by name.",
+          "report": "fs.promises lacks some members",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["chown", "fchown", "lchown", "chownSync", "fchownSync", "lchownSync"],
+          "note": "Ownership.",
+          "report": "no user or group exists to set",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["link", "symlink", "linkSync", "symlinkSync"],
+          "note": "Links.",
+          "report": "links cannot be made",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["utimes", "futimes", "lutimes", "utimesSync", "futimesSync", "lutimesSync"],
+          "note": "File times.",
+          "report": "file times cannot be set",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "truncate", "truncateSync", "ftruncateSync", "fsyncSync", "fdatasync", "fdatasyncSync", "cpSync",
+            "exists", "glob", "globSync", "opendir", "opendirSync", "readv", "readvSync", "writev",
+            "writevSync", "statfs", "statfsSync", "watchFile", "unwatchFile", "openAsBlob",
+            "mkdtempDisposableSync", "_toUnixTimestamp"
+          ],
+          "note": "The last one is a Node internal.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "Dir", "Dirent", "Stats", "ReadStream", "WriteStream", "FileReadStream", "FileWriteStream",
+            "Utf8Stream"
+          ],
+          "note": "Classes. A `Stats` or `Dirent` a function returns is a plain object, so `instanceof` fails.",
+          "report": "the class is not built",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "fs/promises",
+      "about": "The promise forms of fs",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["rename", "unlink"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["readFile", "appendFile"],
+          "note": "Ignore `signal` and `mode`, and `readFile` ignores `flag`. A `FileHandle` is refused, and so is `encoding: 'buffer'` in `readFile`.",
+          "report": "flag, mode and signal are ignored",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["mkdir", "rm", "rmdir"],
+          "note": "`recursive` works. `mkdir` answers `undefined` where Node answers the first folder it made, and ignores `mode`. `rm` takes `maxRetries` and `retryDelay` and uses neither.",
+          "report": "mode and retry options are ignored",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["copyFile", "cp"],
+          "note": "A file is read whole and then written, so a copy is not atomic and a file larger than memory fails. `cp` ignores `dereference`, `preserveTimestamps` and `verbatimSymlinks`.",
+          "report": "a copy is not atomic and reads the whole file",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["mkdtemp"],
+          "note": "The folder name ends in 12 random characters, where Node adds 6.",
+          "report": "the folder name ends in 12 random characters",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["open"],
+          "note": "The `FileHandle` lacks `readLines`, `readv`, `writev`, `utimes`, `chown`, `getAsyncId` and `readableWebStream`, and refuses `createReadStream` and `createWriteStream`.",
+          "report": "the FileHandle lacks readLines and other methods",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["stat", "lstat"],
+          "note": "Only `size`, `mtime`, `isFile` and `isDirectory` are real. Every other field is a fixed value.",
+          "report": "most Stats fields are fixed answers",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["access", "realpath"],
+          "note": "`access` only checks that the path exists, whatever the mode. `realpath` answers the confined path and never resolves a link.",
+          "report": "only checks that the path exists",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["writeFile"],
+          "note": "Creates every missing parent folder, where Node fails `ENOENT`. `mode`, `flush` and `signal` are ignored, and the data must be a string, `TypedArray` or `DataView`.",
+          "report": "missing folders above {0} are created",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["readdir"],
+          "note": "Ignores `recursive`, and `withFileTypes` can report the wrong kind under heavy use.",
+          "report": "recursive is ignored: only one level is listed",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["watch"],
+          "note": "Sees only the writes your own site made.",
+          "report": "writes made outside this site are missed",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["chmod", "lchmod"],
+          "note": "Check their arguments and that the path exists, then do nothing: no mode is stored.",
+          "report": "the mode is checked, never set",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["readlink"],
+          "note": "Always answers as a disk with no links would.",
+          "report": "no link is ever read",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["constants"],
+          "note": "The same object as `fs.constants`: only the common flags are defined.",
+          "report": "only the common flags are defined",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "chown", "lchown", "link", "symlink", "utimes", "lutimes", "truncate", "glob", "opendir",
+            "statfs", "mkdtempDisposable"
+          ],
+          "note": "Called through `fs.promises` each refuses by name. A named import of one of these fails the build.",
+          "report": "not built: a named import fails the build",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "path",
+      "about": "The POSIX flavour of path",
+      "rows": [
+        {
+          "level": "full",
+          "members": [
+            "basename", "dirname", "extname", "isAbsolute", "join", "normalize", "parse", "relative",
+            "resolve", "toNamespacedPath", "delimiter", "sep", "posix"
+          ],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["format"],
+          "note": "Drops the dot when `ext` has none.",
+          "report": "an extension without a dot loses its dot",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["matchesGlob", "_makeLong"],
+          "note": "Refuse by name.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["win32"],
+          "note": "Every `path.win32` function is missing: `win32` reads as a function with no members, so `path.win32.join` throws a bare `TypeError`.",
+          "report": "the Windows flavour is not built",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "path/posix",
+      "about": "The same module as path",
+      "rows": [
+        {
+          "level": "full",
+          "members": [
+            "basename", "dirname", "extname", "isAbsolute", "join", "normalize", "parse", "relative",
+            "resolve", "toNamespacedPath", "delimiter", "sep", "posix"
+          ],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["format"],
+          "note": "Drops the dot when `ext` has none.",
+          "report": "an extension without a dot loses its dot",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["matchesGlob", "_makeLong"],
+          "note": "Refuse by name.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["win32"],
+          "note": "Reads as a function with no members.",
+          "report": "the Windows flavour is not built",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "os",
+      "about": "Answers a page can give",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["availableParallelism", "endianness", "homedir", "tmpdir", "EOL"],
+          "note": "`homedir` and `tmpdir` answer folders inside the site's private folder.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": [
+            "platform", "type", "arch", "release", "hostname", "cpus", "uptime", "freemem", "totalmem",
+            "loadavg", "networkInterfaces"
+          ],
+          "note": "Answer fixed placeholders: platform `'linux'`, arch `'x64'`, memory `Number.MAX_VALUE`, `loadavg` `[]`, `networkInterfaces` `{}`. Only the count of `cpus` is real.",
+          "report": "answers a fixed placeholder, not this device",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["userInfo", "version", "machine", "getPriority", "setPriority"],
+          "note": "Refuse by name.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["constants", "devNull"],
+          "note": "The default export holds a function that refuses by name, so `os.constants.signals` is `undefined`; a named import is `undefined`.",
+          "report": "reads a function, not the value",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "net",
+      "about": "TCP sockets and servers",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["isIPv4", "isIPv6"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["connect", "createConnection", "Socket", "Stream"],
+          "note": "IPv4 only. The source-address, `family` and `lookup` options are ignored, there are no Unix sockets, and the stream members Node 24 added, such as `map`, `toArray`, `closed` and `writableEnded`, are `undefined`.",
+          "report": "only IPv4 works, and no Unix sockets",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["createServer", "Server"],
+          "note": "The port must be 1024 or higher and declared in the manifest. Binds only loopback or every interface, and IPv4 only. `close()` frees the port at once and closes every accepted socket, where Node only stops accepting.",
+          "report": "binds IPv4 only; the port must be declared",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["isIP"],
+          "note": "Differs from Node on a few unusual inputs.",
+          "report": "a few unusual inputs answer differently",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "BlockList", "SocketAddress", "getDefaultAutoSelectFamily", "setDefaultAutoSelectFamily",
+            "getDefaultAutoSelectFamilyAttemptTimeout", "setDefaultAutoSelectFamilyAttemptTimeout",
+            "_createServerHandle", "_normalizeArgs"
+          ],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "dgram",
+      "about": "UDP sockets",
+      "rows": [
+        {
+          "level": "different",
+          "members": ["createSocket", "Socket"],
+          "note": "`udp6` gives an IPv4 socket, and a send your permissions refuse is dropped silently. No multicast or broadcast, and `connect` and `setTTL` are missing.",
+          "report": "udp6 is IPv4, and a refused send is dropped",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["_createSocketHandle"],
+          "note": "A Node internal.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "dns",
+      "about": "Name lookup",
+      "rows": [
+        {
+          "level": "different",
+          "members": ["lookup"],
+          "note": "The host must be in a permission you hold. Private and loopback answers are filtered out.",
+          "report": "{0} must be covered by a permission you hold",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["promises"],
+          "note": "Holds `lookup` only: every other member of it refuses by name.",
+          "report": "dns.promises holds only lookup",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "Resolver", "resolve", "reverse", "lookupService", "resolve4", "resolve6", "resolveAny",
+            "resolveCaa", "resolveCname", "resolveMx", "resolveNaptr", "resolveNs", "resolvePtr",
+            "resolveSoa", "resolveSrv", "resolveTlsa", "resolveTxt", "getServers", "setServers",
+            "getDefaultResultOrder", "setDefaultResultOrder"
+          ],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "ADDRCONFIG", "ADDRGETNETWORKPARAMS", "ALL", "BADFAMILY", "BADFLAGS", "BADHINTS", "BADNAME",
+            "BADQUERY", "BADRESP", "BADSTR", "CANCELLED", "CONNREFUSED", "DESTRUCTION", "EOF", "FILE",
+            "FORMERR", "LOADIPHLPAPI", "NODATA", "NOMEM", "NONAME", "NOTFOUND", "NOTIMP", "NOTINITIALIZED",
+            "REFUSED", "SERVFAIL", "TIMEOUT", "V4MAPPED"
+          ],
+          "note": "Each reads as a function that refuses when called, so a comparison with the value never matches.",
+          "report": "reads a function, not the code",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "dns/promises",
+      "about": "The promise forms of dns",
+      "rows": [
+        {
+          "level": "different",
+          "members": ["lookup"],
+          "note": "The host must be in a permission you hold. Private and loopback answers are filtered out.",
+          "report": "{0} must be covered by a permission you hold",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "Resolver", "resolve", "reverse", "lookupService", "resolve4", "resolve6", "resolveAny",
+            "resolveCaa", "resolveCname", "resolveMx", "resolveNaptr", "resolveNs", "resolvePtr",
+            "resolveSoa", "resolveSrv", "resolveTlsa", "resolveTxt", "getServers", "setServers",
+            "getDefaultResultOrder", "setDefaultResultOrder"
+          ],
+          "note": "Through `dns.promises` each refuses by name. A named import of one of these fails the build.",
+          "report": "not built: a named import fails the build",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "ADDRGETNETWORKPARAMS", "BADFAMILY", "BADFLAGS", "BADHINTS", "BADNAME", "BADQUERY", "BADRESP",
+            "BADSTR", "CANCELLED", "CONNREFUSED", "DESTRUCTION", "EOF", "FILE", "FORMERR", "LOADIPHLPAPI",
+            "NODATA", "NOMEM", "NONAME", "NOTFOUND", "NOTIMP", "NOTINITIALIZED", "REFUSED", "SERVFAIL",
+            "TIMEOUT"
+          ],
+          "note": "Each reads as a function that refuses when called, so a comparison with the value never matches.",
+          "report": "reads a function, not the code",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "http",
+      "about": "An HTTP client and a server",
+      "rows": [
+        {
+          "level": "full",
+          "members": [
+            "IncomingMessage", "OutgoingMessage", "ServerResponse", "validateHeaderName",
+            "validateHeaderValue", "METHODS", "STATUS_CODES", "maxHeaderSize"
+          ],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["request", "get", "Agent", "ClientRequest", "globalAgent"],
+          "note": "Proxy agents have no effect: a request you meant to send through a proxy goes straight out. Also one connection per request, no pooling, and trailers come back empty.",
+          "report": "a proxy agent is ignored: the request goes straight out",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["createServer", "Server"],
+          "note": "Pipelined requests wait. `close()` waits for requests in flight and closes idle connections at once; the port is freed when the last one ends, and until then it keeps accepting connections and then drops them.",
+          "report": "close() frees the port only after requests end",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "WebSocket", "CloseEvent", "MessageEvent", "setMaxIdleHTTPParsers", "_connectionListener"
+          ],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "https",
+      "about": "The HTTP client over TLS",
+      "rows": [
+        {
+          "level": "security",
+          "members": ["request", "get", "Agent", "globalAgent"],
+          "note": "The browser makes the TLS connection, not your code: see `tls.connect`. The `http` client's limits apply too.",
+          "report": "the browser checks the certificate, not your code",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["createServer", "Server"],
+          "note": "Serves the site's own certificate and key over a listener it holds a grant for. It is an `http.Server`, not a `tls.Server`, and refuses `SNICallback`, `secureContext`, session-ticket options and a second certificate.",
+          "report": "one certificate only; no SNICallback",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "tls",
+      "about": "TLS connections",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["checkServerIdentity"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["connect", "TLSSocket"],
+          "note": "The browser runs the handshake and checks the certificate, not your code. `minVersion` and `ciphers` are dropped silently, so a pin such as `minVersion: 'TLSv1.3'` is not enforced. STARTTLS does not work, and `getCipher`, `exportKeyingMaterial` and other members read `undefined`.",
+          "report": "minVersion and ciphers are dropped, not enforced",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["createServer", "Server"],
+          "note": "Serves the site's own certificate and key over a listener it holds a grant for. One certificate only: `SNICallback`, `secureContext` and session-ticket options refuse. `minVersion` and `ciphers` are dropped.",
+          "report": "one certificate only; version pins are dropped",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "createSecureContext", "SecureContext", "convertALPNProtocols", "getCACertificates",
+            "setDefaultCACertificates", "getCiphers"
+          ],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "rootCertificates", "DEFAULT_CIPHERS", "DEFAULT_ECDH_CURVE", "DEFAULT_MIN_VERSION",
+            "DEFAULT_MAX_VERSION", "CLIENT_RENEG_LIMIT", "CLIENT_RENEG_WINDOW"
+          ],
+          "note": "Each reads as a function that refuses when called, so a comparison with the value never matches.",
+          "report": "reads a function, not the value",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "http2",
+      "about": "Loads, so constants can be read",
+      "rows": [
+        {
+          "level": "unsupported",
+          "members": [
+            "connect", "createServer", "createSecureServer", "Http2ServerRequest", "Http2ServerResponse",
+            "getDefaultSettings", "getPackedSettings", "getUnpackedSettings", "performServerHandshake"
+          ],
+          "note": "The module itself loads, so a library that only reads its constants still works.",
+          "report": "no HTTP/2 session exists: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["constants", "sensitiveHeaders"],
+          "note": "Node's names, copied from one Node version.",
+          "report": "",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "crypto",
+      "about": "Hashes, ciphers, keys and random values",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["randomBytes", "randomUUID", "getRandomValues"],
+          "note": "The platform's own random source.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["randomFill", "randomFillSync"],
+          "note": "The platform's own random source. Only a `Buffer` or `Uint8Array` can be filled: a `Uint32Array` or an `ArrayBuffer` throws.",
+          "report": "only a Buffer or Uint8Array can be filled",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["randomInt", "pbkdf2", "getCiphers"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["getHashes"],
+          "note": "Names algorithms the page build of `createHash` refuses: `DSA` is one.",
+          "report": "lists algorithms that createHash refuses",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["Hash", "Hmac", "createHash", "createHmac"],
+          "note": "JavaScript, 10 to 55 times slower than Node. Works for md5, sha1, sha224, sha256, sha384, sha512 and ripemd160; the digests match Node's.",
+          "report": "{0} is computed in JavaScript, slower than Node",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["pbkdf2Sync"],
+          "note": "JavaScript, about 40 times slower than Node. The callback form, `pbkdf2`, runs natively.",
+          "report": "about 40 times slower than Node",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["Cipheriv", "Decipheriv", "createCipheriv", "createDecipheriv"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. Only the common ciphers work (AES in CBC, CTR, CFB, OFB and GCM, and triple DES), and single DES is accepted although Node refuses it.",
+          "report": "not constant-time: {0} runs as JavaScript",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["Sign", "Verify", "createSign", "createVerify"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. ECDSA signatures are deterministic, so their bytes differ from Node's. RSA-PSS and the `ieee-p1363` encoding are not supported.",
+          "report": "not constant-time: signing runs as JavaScript",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": [
+            "DiffieHellman", "DiffieHellmanGroup", "createDiffieHellman", "createDiffieHellmanGroup",
+            "getDiffieHellman", "createECDH"
+          ],
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. `createECDH` has 6 curves, secp256k1 and P-256 among them.",
+          "report": "not constant-time: key exchange runs as JavaScript",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["publicEncrypt", "publicDecrypt", "privateEncrypt", "privateDecrypt"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key.",
+          "report": "not constant-time: runs as JavaScript",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["constants", "subtle", "webcrypto"],
+          "note": "`webcrypto` and `subtle` are the platform's own. `constants` holds the DH, RSA and point-conversion names only.",
+          "report": "crypto.constants holds only some names",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["timingSafeEqual"],
+          "note": "Bring your own constant-time comparison.",
+          "report": "bring your own constant-time compare",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "KeyObject", "createPrivateKey", "createPublicKey", "createSecretKey", "generateKey",
+            "generateKeySync", "generateKeyPair", "generateKeyPairSync"
+          ],
+          "note": "Keys.",
+          "report": "key objects and key generation are not built",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["scrypt", "scryptSync", "hkdf", "hkdfSync", "argon2", "argon2Sync"],
+          "note": "Key derivation.",
+          "report": "this key derivation is not built",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["generatePrime", "generatePrimeSync", "checkPrime", "checkPrimeSync"],
+          "note": "Primes.",
+          "report": "prime generation is not built",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["hash", "sign", "verify", "diffieHellman"],
+          "note": "One-shot calls.",
+          "report": "the one-shot call is not built",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "ECDH", "X509Certificate", "Certificate", "encapsulate", "decapsulate", "getCipherInfo",
+            "getCurves", "getFips", "setFips", "setEngine", "secureHeapUsed"
+          ],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "zlib",
+      "about": "gzip and deflate",
+      "rows": [
+        {
+          "level": "full",
+          "members": [
+            "Deflate", "DeflateRaw", "Gunzip", "Gzip", "Inflate", "InflateRaw", "Unzip", "createDeflate",
+            "createDeflateRaw", "createGunzip", "createGzip", "createInflate", "createInflateRaw",
+            "createUnzip", "deflate", "deflateRaw", "gunzip", "gzip", "inflate", "inflateRaw", "unzip",
+            "deflateSync", "deflateRawSync", "gunzipSync", "gzipSync", "inflateSync", "inflateRawSync",
+            "unzipSync"
+          ],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["codes"],
+          "note": "Present on the default export only. It has no `-4` or `-6` entry, and a key named `undefined` stands in for them.",
+          "report": "missing from named imports",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["constants"],
+          "note": "On the default export it is a function that refuses when called, so `zlib.constants.Z_BEST_COMPRESSION` reads `undefined`.",
+          "report": "zlib.constants is not built",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["crc32"],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "BrotliCompress", "BrotliDecompress", "createBrotliCompress", "createBrotliDecompress",
+            "brotliCompress", "brotliDecompress", "brotliCompressSync", "brotliDecompressSync"
+          ],
+          "note": "Brotli.",
+          "report": "brotli is not built",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "ZstdCompress", "ZstdDecompress", "createZstdCompress", "createZstdDecompress", "zstdCompress",
+            "zstdDecompress", "zstdCompressSync", "zstdDecompressSync"
+          ],
+          "note": "Zstd.",
+          "report": "zstd is not built",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "buffer",
+      "about": "Binary data",
+      "rows": [
+        {
+          "level": "full",
+          "members": [
+            "Blob", "File", "SlowBuffer", "atob", "btoa", "isAscii", "isUtf8", "INSPECT_MAX_BYTES"
+          ],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["Buffer"],
+          "note": "Lacks `copyBytesFrom`, a few prototype methods and the `base64url` encoding.",
+          "report": "no base64url encoding",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["kMaxLength"],
+          "note": "Reads 2147483647, where Node 24 reports 9007199254740991.",
+          "report": "the size limit is lower than Node's",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["transcode", "resolveObjectURL"],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["constants", "kStringMaxLength"],
+          "note": "Read as functions that refuse when called, and are missing from named imports.",
+          "report": "reads a function, not the value",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "stream",
+      "about": "Streams, from an older stream package",
+      "rows": [
+        {
+          "level": "partial",
+          "members": ["finished", "pipeline"],
+          "note": "Callback forms take streams only: a generator or async-function stage, or an options object such as `{ signal }`, throws. `finished` never calls back for a stream that has already ended.",
+          "report": "generator stages and options are refused",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["Readable", "Writable", "Duplex", "Transform", "PassThrough", "Stream"],
+          "note": "From an older stream package: no `map`, `toArray` or `closed`, and the default buffer is 16 KiB where Node's is 64 KiB.",
+          "report": "no map or toArray; a smaller default buffer",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "compose", "addAbortSignal", "destroy", "duplexPair", "isReadable", "isWritable", "isErrored",
+            "isDestroyed", "isDisturbed", "getDefaultHighWaterMark", "setDefaultHighWaterMark",
+            "_isArrayBufferView", "_isUint8Array", "_uint8ArrayToBuffer"
+          ],
+          "note": "These read `undefined`.",
+          "report": "reads undefined, so a call is a TypeError",
+          "absent": true
+        },
+        {
+          "level": "unsupported",
+          "members": ["promises"],
+          "note": "Reads `undefined`: use `stream/promises`.",
+          "report": "reads undefined: import stream/promises",
+          "absent": true
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "stream/promises",
+      "about": "The promise forms of pipeline and finished",
+      "rows": [
+        {
+          "level": "partial",
+          "members": ["pipeline", "finished"],
+          "note": "Reject generator stages and `{ signal }`.",
+          "report": "generator stages and signal are rejected",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "events",
+      "about": "Event emitters",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["init", "defaultMaxListeners"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["EventEmitter", "once", "listenerCount"],
+          "note": "`once` ignores `{ signal }`, the `captureRejections` option is ignored, an unhandled `'error'` has no `code`, and `listenerCount(event, listener)` ignores its second argument.",
+          "report": "once ignores signal; captureRejections is ignored",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "on", "getEventListeners", "getMaxListeners", "setMaxListeners", "addAbortListener",
+            "EventEmitterAsyncResource", "errorMonitor", "captureRejections", "captureRejectionSymbol",
+            "usingDomains"
+          ],
+          "note": "These read `undefined`.",
+          "report": "reads undefined, so a call is a TypeError",
+          "absent": true
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "util",
+      "about": "Helpers from the npm util package, with some replaced",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["TextDecoder", "TextEncoder", "inherits", "isArray", "promisify", "_extend"],
+          "note": "`TextEncoder` and `TextDecoder` are the platform's classes.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["callbackify", "deprecate", "debuglog", "isDeepStrictEqual"],
+          "note": "`callbackify` passes a falsy rejection as `null`. `deprecate` warns once through `console.error`, never `process.emitWarning`. `debuglog` is active only if `NODE_DEBUG` matched when the module loaded. `isDeepStrictEqual` returns `true` for two different `URL`s and two `WeakSet`s.",
+          "report": "small differences in warnings and deep equality",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["format"],
+          "note": "Predates Node 12: `%s` of a plain object prints `[object Object]` and of an array `1,2`, and `%i`, `%f`, `%o`, `%O` and `%c` print literally.",
+          "report": "format specifiers differ from Node",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["inspect"],
+          "note": "Misprints `Map`, `Set` and class names. `inspect.custom` and `inspect.defaultOptions` read `undefined`.",
+          "report": "objects print differently from Node",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["types"],
+          "note": "The same object as `util/types`.",
+          "report": "see util/types",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "formatWithOptions", "stripVTControlCharacters", "styleText", "toUSVString", "parseArgs",
+            "parseEnv", "getSystemErrorName", "getSystemErrorMap", "getSystemErrorMessage", "getCallSites",
+            "diff", "setTraceSigInt", "MIMEType", "MIMEParams", "aborted", "transferableAbortController",
+            "transferableAbortSignal", "debug", "_errnoException", "_exceptionWithHostPort"
+          ],
+          "note": "Each reads as a function that refuses when called, so a test such as `if (util.styleText)` is true and the call then refuses.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "util/types",
+      "about": "Type checks",
+      "rows": [
+        {
+          "level": "full",
+          "members": [
+            "isAnyArrayBuffer", "isArgumentsObject", "isArrayBuffer", "isArrayBufferView", "isBigInt64Array",
+            "isBigIntObject", "isBigUint64Array", "isBooleanObject", "isBoxedPrimitive", "isDataView",
+            "isDate", "isFloat32Array", "isFloat64Array", "isGeneratorObject", "isInt16Array", "isInt32Array",
+            "isInt8Array", "isMap", "isMapIterator", "isNumberObject", "isPromise", "isRegExp", "isSet",
+            "isSetIterator", "isSharedArrayBuffer", "isStringObject", "isSymbolObject", "isTypedArray",
+            "isUint16Array", "isUint32Array", "isUint8Array", "isUint8ClampedArray", "isWeakMap", "isWeakSet"
+          ],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["isAsyncFunction", "isGeneratorFunction", "isNativeError"],
+          "note": "`isAsyncFunction` and `isGeneratorFunction` are `false` for an `async function*`, and `isNativeError` is `true` for `Object.create(Error.prototype)`.",
+          "report": "wrong for async generators and look-alike errors",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["isExternal", "isModuleNamespaceObject", "isProxy"],
+          "note": "`isExternal` and `isProxy` always answer `false`, and `isModuleNamespaceObject` reads the string tag.",
+          "report": "a Proxy cannot be told from its target",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["isCryptoKey", "isFloat16Array", "isKeyObject"],
+          "note": "Refuse by name.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "url",
+      "about": "URLs, legacy and WHATWG",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["URL", "URLSearchParams", "Url"],
+          "note": "`URL` and `URLSearchParams` are the platform's own.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["fileURLToPath", "pathToFileURL"],
+          "note": "POSIX forms only: `{ windows: true }` is ignored, and `pathToFileURL` drops a trailing slash.",
+          "report": "only POSIX paths are handled",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["parse", "format", "resolve"],
+          "note": "Plain HTTP URLs match Node. `parse` keeps the brackets of an IPv6 host and does not punycode an IDN host, and `format` ignores its options object.",
+          "report": "legacy parsing differs for IPv6 and IDN hosts",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "URLPattern", "domainToASCII", "domainToUnicode", "fileURLToPathBuffer", "resolveObject",
+            "urlToHttpOptions"
+          ],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "querystring",
+      "about": "Query strings",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["decode", "encode", "escape", "parse", "stringify", "unescape"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["unescapeBuffer"],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "string_decoder",
+      "about": "Decoding bytes into strings",
+      "rows": [
+        {
+          "level": "different",
+          "members": ["StringDecoder"],
+          "note": "A UTF-8 or UTF-16LE byte order mark is stripped, where Node keeps it. `encoding` is not normalised, so `ucs2` stays `ucs2`, and `lastChar`, `lastNeed` and `lastTotal` read `undefined`.",
+          "report": "a byte order mark is stripped",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "assert",
+      "about": "Assertions",
+      "rows": [
+        {
+          "level": "full",
+          "members": [
+            "AssertionError", "ok", "equal", "notEqual", "strictEqual", "notStrictEqual", "deepEqual",
+            "notDeepEqual", "notDeepStrictEqual", "doesNotThrow", "doesNotReject", "fail", "strict"
+          ],
+          "note": "Pass and fail decisions match Node. The message has no source expression and no diff.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["throws", "rejects", "match", "deepStrictEqual"],
+          "note": "Each passes in a case where Node fails: `throws(fn, new Error('abc'))` when `fn` throws `Error('abd')`, `match(5, /5/)`, `rejects(() => { throw new Error('sync') })`, and `deepStrictEqual` of two different `URL`s, `WeakSet`s or functions.",
+          "report": "some checks pass that Node fails",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["Assert", "CallTracker", "doesNotMatch", "ifError", "partialDeepStrictEqual"],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "console",
+      "about": "The page's console",
+      "rows": [
+        {
+          "level": "full",
+          "members": [
+            "log", "info", "debug", "warn", "error", "trace", "dir", "dirxml", "table", "assert", "clear",
+            "count", "countReset", "group", "groupCollapsed", "groupEnd", "time", "timeEnd", "timeLog"
+          ],
+          "note": "Output goes to the page's DevTools console, never a terminal.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["Console"],
+          "note": "Exists only as a named import.",
+          "report": "only a named import has it",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["profile", "profileEnd", "timeStamp", "context", "createTask"],
+          "note": "Refuse by name as named imports.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "constants",
+      "about": "The deprecated flat constants module",
+      "rows": [
+        {
+          "level": "full",
+          "members": [
+            "COPYFILE_EXCL", "COPYFILE_FICLONE", "COPYFILE_FICLONE_FORCE", "DH_CHECK_P_NOT_PRIME",
+            "DH_CHECK_P_NOT_SAFE_PRIME", "DH_NOT_SUITABLE_GENERATOR", "DH_UNABLE_TO_CHECK_GENERATOR", "E2BIG",
+            "EACCES", "EADDRINUSE", "EADDRNOTAVAIL", "EAFNOSUPPORT", "EAGAIN", "EALREADY", "EBADF", "EBADMSG",
+            "EBUSY", "ECANCELED", "ECHILD", "ECONNABORTED", "ECONNREFUSED", "ECONNRESET", "EDEADLK",
+            "EDESTADDRREQ", "EDOM", "EDQUOT", "EEXIST", "EFAULT", "EFBIG", "EHOSTUNREACH", "EIDRM", "EILSEQ",
+            "EINPROGRESS", "EINTR", "EINVAL", "EIO", "EISCONN", "EISDIR", "ELOOP", "EMFILE", "EMLINK",
+            "EMSGSIZE", "EMULTIHOP", "ENAMETOOLONG", "ENETDOWN", "ENETRESET", "ENETUNREACH", "ENFILE",
+            "ENGINE_METHOD_ALL", "ENGINE_METHOD_CIPHERS", "ENGINE_METHOD_DH", "ENGINE_METHOD_DIGESTS",
+            "ENGINE_METHOD_DSA", "ENGINE_METHOD_EC", "ENGINE_METHOD_NONE", "ENGINE_METHOD_PKEY_ASN1_METHS",
+            "ENGINE_METHOD_PKEY_METHS", "ENGINE_METHOD_RAND", "ENGINE_METHOD_RSA", "ENOBUFS", "ENODATA",
+            "ENODEV", "ENOENT", "ENOEXEC", "ENOLCK", "ENOLINK", "ENOMEM", "ENOMSG", "ENOPROTOOPT", "ENOSPC",
+            "ENOSR", "ENOSTR", "ENOSYS", "ENOTCONN", "ENOTDIR", "ENOTEMPTY", "ENOTSOCK", "ENOTSUP", "ENOTTY",
+            "ENXIO", "EOPNOTSUPP", "EOVERFLOW", "EPERM", "EPIPE", "EPROTO", "EPROTONOSUPPORT", "EPROTOTYPE",
+            "ERANGE", "EROFS", "ESPIPE", "ESRCH", "ESTALE", "ETIME", "ETIMEDOUT", "ETXTBSY", "EWOULDBLOCK",
+            "EXDEV", "F_OK", "OPENSSL_VERSION_NUMBER", "O_APPEND", "O_CREAT", "O_DIRECT", "O_DIRECTORY",
+            "O_DSYNC", "O_EXCL", "O_NOATIME", "O_NOCTTY", "O_NOFOLLOW", "O_NONBLOCK", "O_RDONLY", "O_RDWR",
+            "O_SYNC", "O_TRUNC", "O_WRONLY", "POINT_CONVERSION_COMPRESSED", "POINT_CONVERSION_HYBRID",
+            "POINT_CONVERSION_UNCOMPRESSED", "PRIORITY_ABOVE_NORMAL", "PRIORITY_BELOW_NORMAL",
+            "PRIORITY_HIGH", "PRIORITY_HIGHEST", "PRIORITY_LOW", "PRIORITY_NORMAL", "RSA_NO_PADDING",
+            "RSA_PKCS1_OAEP_PADDING", "RSA_PKCS1_PADDING", "RSA_PKCS1_PSS_PADDING", "RSA_PSS_SALTLEN_AUTO",
+            "RSA_PSS_SALTLEN_DIGEST", "RSA_PSS_SALTLEN_MAX_SIGN", "RSA_X931_PADDING", "RTLD_DEEPBIND",
+            "RTLD_GLOBAL", "RTLD_LAZY", "RTLD_LOCAL", "RTLD_NOW", "R_OK", "SIGABRT", "SIGALRM", "SIGBUS",
+            "SIGCHLD", "SIGCONT", "SIGFPE", "SIGHUP", "SIGILL", "SIGINT", "SIGIO", "SIGIOT", "SIGKILL",
+            "SIGPIPE", "SIGPOLL", "SIGPROF", "SIGPWR", "SIGQUIT", "SIGSEGV", "SIGSTKFLT", "SIGSTOP", "SIGSYS",
+            "SIGTERM", "SIGTRAP", "SIGTSTP", "SIGTTIN", "SIGTTOU", "SIGURG", "SIGUSR1", "SIGUSR2",
+            "SIGVTALRM", "SIGWINCH", "SIGXCPU", "SIGXFSZ", "SSL_OP_ALL", "SSL_OP_ALLOW_NO_DHE_KEX",
+            "SSL_OP_ALLOW_UNSAFE_LEGACY_RENEGOTIATION", "SSL_OP_CIPHER_SERVER_PREFERENCE",
+            "SSL_OP_CISCO_ANYCONNECT", "SSL_OP_COOKIE_EXCHANGE", "SSL_OP_CRYPTOPRO_TLSEXT_BUG",
+            "SSL_OP_DONT_INSERT_EMPTY_FRAGMENTS", "SSL_OP_LEGACY_SERVER_CONNECT", "SSL_OP_NO_COMPRESSION",
+            "SSL_OP_NO_ENCRYPT_THEN_MAC", "SSL_OP_NO_QUERY_MTU", "SSL_OP_NO_RENEGOTIATION",
+            "SSL_OP_NO_SESSION_RESUMPTION_ON_RENEGOTIATION", "SSL_OP_NO_SSLv2", "SSL_OP_NO_SSLv3",
+            "SSL_OP_NO_TICKET", "SSL_OP_NO_TLSv1", "SSL_OP_NO_TLSv1_1", "SSL_OP_NO_TLSv1_2",
+            "SSL_OP_NO_TLSv1_3", "SSL_OP_PRIORITIZE_CHACHA", "SSL_OP_TLS_ROLLBACK_BUG", "S_IFBLK", "S_IFCHR",
+            "S_IFDIR", "S_IFIFO", "S_IFLNK", "S_IFMT", "S_IFREG", "S_IFSOCK", "S_IRGRP", "S_IROTH", "S_IRUSR",
+            "S_IRWXG", "S_IRWXO", "S_IRWXU", "S_IWGRP", "S_IWOTH", "S_IWUSR", "S_IXGRP", "S_IXOTH", "S_IXUSR",
+            "TLS1_1_VERSION", "TLS1_2_VERSION", "TLS1_3_VERSION", "TLS1_VERSION", "UV_DIRENT_BLOCK",
+            "UV_DIRENT_CHAR", "UV_DIRENT_DIR", "UV_DIRENT_FIFO", "UV_DIRENT_FILE", "UV_DIRENT_LINK",
+            "UV_DIRENT_SOCKET", "UV_DIRENT_UNKNOWN", "UV_FS_COPYFILE_EXCL", "UV_FS_COPYFILE_FICLONE",
+            "UV_FS_COPYFILE_FICLONE_FORCE", "UV_FS_O_FILEMAP", "UV_FS_SYMLINK_DIR", "UV_FS_SYMLINK_JUNCTION",
+            "W_OK", "X_OK", "defaultCoreCipherList"
+          ],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["defaultCipherList"],
+          "note": "Reads `undefined`.",
+          "report": "reads undefined",
+          "absent": true
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "timers",
+      "about": "Timers",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["clearTimeout", "clearInterval", "clearImmediate"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["setTimeout", "setInterval", "setImmediate"],
+          "note": "Return numbers as handles, so `.unref()` throws.",
+          "report": "handles are numbers: unref() throws",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["promises"],
+          "note": "The same object as `timers/promises`.",
+          "report": "see timers/promises",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "timers/promises",
+      "about": "Timers that return promises",
+      "rows": [
+        {
+          "level": "partial",
+          "members": ["setTimeout", "setImmediate"],
+          "note": "The abort error is a plain `Error` named `AbortError`, and a delay that is not a number is not refused.",
+          "report": "a delay that is not a number is accepted",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["setInterval", "scheduler"],
+          "note": "Refuse by name. `scheduler` reads as a function, where Node has an object.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "process",
+      "about": "The page's process object",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["cwd", "emit"],
+          "note": "`cwd` returns the site's private folder, `/orivon/app`.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["nextTick"],
+          "note": "Runs as a microtask, in order with promise continuations. `nextTick(nonFunction)` reports its `TypeError` later, where Node throws at once.",
+          "report": "runs as a microtask, in order with promises",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["emitWarning"],
+          "note": "Emits `'warning'`, else `console.warn`: not Node's `(node:PID) Warning:` line, and with no once-per-code deduplication.",
+          "report": "warnings print through console.warn",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["hrtime", "uptime"],
+          "note": "Read `performance.now()`: the origin is the page's navigation start, and `uptime()` counts from document start.",
+          "report": "timing counts from page load",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["exit"],
+          "note": "Ends a forked child. On a page it emits `'exit'` and then throws.",
+          "report": "throws after emitting exit",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["memoryUsage"],
+          "note": "Reports the page heap only.",
+          "report": "reports the page heap only",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["umask"],
+          "note": "Stores the value, and nothing uses it.",
+          "report": "the mask is stored, never used",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["dlopen"],
+          "note": "Loads an addon's WebAssembly build. It exists only in a bundle that includes the addon loader.",
+          "report": "only where the addon loader is bundled",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["platform", "arch", "title", "version"],
+          "note": "`'linux'`, `'x64'`, `'node'` and `'v24.11.1'` on every host.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["release", "versions"],
+          "note": "`release` is `{ name: 'node' }` and `versions` holds `node` alone.",
+          "report": "only the node entry is filled",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["pid", "ppid", "argv", "execArgv", "execPath", "env"],
+          "note": "Fixed values: `pid` 1, `ppid` 0, `argv` and `execArgv` empty, `execPath` an empty string, and `env` holding only `HOME`, `USERPROFILE`, `APPDATA`, `TMPDIR`, `TMP` and `TEMP`.",
+          "report": "answers a fixed value, not this device",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["stdout", "stderr"],
+          "note": "An object with `fd`, `isTTY: false` and `write` only. Each `write` is one console call.",
+          "report": "writes go to the page console",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["exitCode"],
+          "note": "A plain data property, initially `undefined`, read back by `process.exit()`.",
+          "report": "a plain property that nothing enforces",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["send", "disconnect", "connected", "stdin"],
+          "note": "Only in a forked child. On a page they read `undefined`.",
+          "report": "only in a forked child",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["abort", "chdir", "kill", "execve", "reallyExit", "ref", "unref"],
+          "note": "Ending or moving the process. Each reads `undefined`.",
+          "report": "reads undefined, so a call is a TypeError",
+          "absent": true
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "cpuUsage", "threadCpuUsage", "resourceUsage", "availableMemory", "constrainedMemory"
+          ],
+          "note": "Usage and memory. Each reads `undefined`.",
+          "report": "reads undefined, so a call is a TypeError",
+          "absent": true
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "getuid", "geteuid", "getgid", "getegid", "getgroups", "setuid", "seteuid", "setgid", "setegid",
+            "setgroups", "initgroups"
+          ],
+          "note": "Users and groups. Each reads `undefined`.",
+          "report": "reads undefined, so a call is a TypeError",
+          "absent": true
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "binding", "getBuiltinModule", "loadEnvFile", "openStdin", "getActiveResourcesInfo",
+            "setUncaughtExceptionCaptureCallback", "hasUncaughtExceptionCaptureCallback",
+            "setSourceMapsEnabled"
+          ],
+          "note": "Each reads `undefined`.",
+          "report": "reads undefined, so a call is a TypeError",
+          "absent": true
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "_debugEnd", "_debugProcess", "_disconnect", "_fatalException", "_getActiveHandles",
+            "_getActiveRequests", "_kill", "_linkedBinding", "_rawDebug", "_send",
+            "_startProfilerIdleNotifier", "_stopProfilerIdleNotifier", "_tickCallback"
+          ],
+          "note": "Node internals. Each reads `undefined`.",
+          "report": "reads undefined, so a call is a TypeError",
+          "absent": true
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "_events", "_eventsCount", "_exiting", "_handleQueue", "_maxListeners", "_pendingMessage",
+            "_preload_modules", "allowedNodeEnvironmentFlags", "argv0", "channel", "config", "debugPort",
+            "domain", "features", "finalization", "moduleLoadList", "report", "sourceMapsEnabled"
+          ],
+          "note": "Each reads `undefined`.",
+          "report": "reads undefined",
+          "absent": true
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "child_process",
+      "about": "Children run as Web Workers and WebAssembly",
+      "rows": [
+        {
+          "level": "partial",
+          "members": ["fork"],
+          "note": "The module runs in a Web Worker with a Node-shaped `process`. It must be an ES module already bundled for the browser, served at its path on the site and listed in the manifest's assets.",
+          "report": "the module must be bundled and listed in the manifest",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["ChildProcess"],
+          "note": "The type `spawn` returns, so `instanceof` works, but `new ChildProcess()` throws and there is no `spawn()` method.",
+          "report": "new ChildProcess() throws",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["spawn", "execFile", "exec"],
+          "note": "Run only WASI programs and JavaScript. A system binary fails with `ENOENT`, and `exec` has no shell, pipes or redirects.",
+          "report": "only WASI programs and JavaScript run",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["spawnSync", "execSync", "execFileSync"],
+          "note": "Works only in a Worker of a site whose manifest sets `crossOriginIsolated`.",
+          "report": "works only in a cross-origin isolated Worker",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["_forkChild"],
+          "note": "A Node internal.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "worker_threads",
+      "about": "Threads as Web Workers",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["MessageChannel", "MessagePort", "BroadcastChannel"],
+          "note": "The platform's own.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["getEnvironmentData", "setEnvironmentData"],
+          "note": "The data is a per-realm `Map`: a value set on the page is not delivered to threads started later.",
+          "report": "environment data is not passed to later threads",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["markAsUntransferable", "isMarkedAsUntransferable"],
+          "note": "The mark is recorded and `postMessage` never consults it, so a marked `ArrayBuffer` in a `transferList` is transferred anyway.",
+          "report": "a marked buffer is still transferred",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["Worker"],
+          "note": "No `eval: true` and no nested threads.",
+          "report": "no eval and no nested threads",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["isMainThread", "parentPort", "threadId", "workerData", "resourceLimits"],
+          "note": "On the page or in a forked child they read `true`, `null`, `0`, `null` and `{}`. In a thread they read what the runtime set, and `resourceLimits` stays `{}`.",
+          "report": "resourceLimits is never filled in",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["SHARE_ENV"],
+          "note": "Gives the thread a copy of the environment.",
+          "report": "the environment is copied, not shared",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "receiveMessageOnPort", "moveMessagePortToContext", "markAsUncloneable", "postMessageToThread"
+          ],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["isInternalThread", "locks", "threadName"],
+          "note": "Data in Node, but each reads as a function that refuses when called.",
+          "report": "reads a function, not the value",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "vm",
+      "about": "Running code",
+      "rows": [
+        {
+          "level": "security",
+          "members": ["runInThisContext", "Script"],
+          "note": "Run only if your site allows `'unsafe-eval'`, which weakens its own content security policy. `Script` supports only `runInThisContext`.",
+          "report": "needs 'unsafe-eval', which weakens the site's policy",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["compileFunction"],
+          "note": "Takes no contexts.",
+          "report": "no contexts",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["isContext"],
+          "note": "Always returns false.",
+          "report": "always answers false",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "createContext", "runInContext", "runInNewContext", "createScript", "measureMemory"
+          ],
+          "note": "There is no separate context to run code in.",
+          "report": "there is no separate context to run code in",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["constants"],
+          "note": "Data in Node, but it reads as a function that refuses when called.",
+          "report": "reads a function, not the value",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "module",
+      "about": "Loading modules",
+      "rows": [
+        {
+          "level": "different",
+          "members": ["isBuiltin", "builtinModules"],
+          "note": "Both read the modules this package maps. `builtinModules` lists `electron` and `node:sqlite`, and leaves out the Node modules that have no row.",
+          "report": "lists what is mapped, not all of Node",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["createRequire"],
+          "note": "Loads the site's own CommonJS files, Node's modules and `.node` addons, as their WebAssembly builds. A bare package name throws `MODULE_NOT_FOUND`.",
+          "report": "bare package names are not found",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "Module", "runMain", "register", "registerHooks", "findPackageJSON", "findSourceMap", "SourceMap",
+            "getSourceMapsSupport", "setSourceMapsSupport", "enableCompileCache", "flushCompileCache",
+            "getCompileCacheDir", "stripTypeScriptTypes", "syncBuiltinESMExports"
+          ],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "_debug", "_findPath", "_initPaths", "_load", "_nodeModulePaths", "_preloadModules",
+            "_resolveFilename", "_resolveLookupPaths"
+          ],
+          "note": "Node internals: assigning over one succeeds and nothing ever calls it.",
+          "report": "a patched hook is never called",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["_cache", "_extensions", "_pathCache", "constants", "globalPaths"],
+          "note": "Objects and arrays in Node, but each reads as a function that refuses when called.",
+          "report": "reads a function, not the value",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "node:sqlite",
+      "about": "SQLite's WebAssembly build",
+      "rows": [
+        {
+          "level": "partial",
+          "members": ["DatabaseSync", "StatementSync"],
+          "note": "Open a database file only in a forked child or an isolated Worker, without WAL. `aggregate` throws.",
+          "report": "a file database needs a forked child or Worker",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["constants"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["backup", "Session"],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "wasi",
+      "about": "WASI programs",
+      "rows": [
+        {
+          "level": "different",
+          "members": ["WASI"],
+          "note": "Runs preview1 programs, and its `start()` returns a promise.",
+          "report": "start() returns a promise",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "async_hooks",
+      "about": "Async context",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["AsyncResource"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": [
+            "AsyncLocalStorage", "executionAsyncId", "executionAsyncResource", "triggerAsyncId"
+          ],
+          "note": "The stored value is lost, silently, after an `await` or in a timer that was not bound.",
+          "report": "the stored value is lost after an await",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["createHook"],
+          "note": "Returns a hook that never fires.",
+          "report": "the hook never fires",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["asyncWrapProviders"],
+          "note": "Data in Node, but it reads as a function that refuses when called.",
+          "report": "reads a function, not the value",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "diagnostics_channel",
+      "about": "Named channels",
+      "rows": [
+        {
+          "level": "full",
+          "members": [
+            "Channel", "channel", "hasSubscribers", "subscribe", "unsubscribe", "tracingChannel"
+          ],
+          "note": "",
+          "report": "",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "perf_hooks",
+      "about": "Performance timing",
+      "rows": [
+        {
+          "level": "full",
+          "members": [
+            "PerformanceEntry", "PerformanceMark", "PerformanceMeasure", "PerformanceObserver"
+          ],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["performance"],
+          "note": "The page's own `performance`: Node-only members such as `timerify`, `eventLoopUtilization` and `nodeTiming` read `undefined`.",
+          "report": "the page's own performance object",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "monitorEventLoopDelay", "createHistogram", "Performance", "PerformanceObserverEntryList",
+            "PerformanceResourceTiming"
+          ],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["constants"],
+          "note": "Data in Node, but it reads as a function that refuses when called.",
+          "report": "reads a function, not the value",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "tty",
+      "about": "Terminals",
+      "rows": [
+        {
+          "level": "different",
+          "members": ["isatty"],
+          "note": "Always returns false.",
+          "report": "always answers false",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["ReadStream", "WriteStream"],
+          "note": "An app has no terminal.",
+          "report": "an app has no terminal",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "readline",
+      "about": "Reading lines",
+      "rows": [
+        {
+          "level": "unsupported",
+          "members": [
+            "createInterface", "Interface", "clearLine", "clearScreenDown", "cursorTo", "moveCursor",
+            "emitKeypressEvents"
+          ],
+          "note": "The module itself loads.",
+          "report": "an app has no terminal to read lines from",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["promises"],
+          "note": "Data in Node, but it reads as a function that refuses when called.",
+          "report": "reads a function, not the value",
+          "absent": false
+        }
+      ]
+    }
+  ],
   "missing": {
-    "node": [],
+    "node": [
+      "_http_agent", "_http_client", "_http_common", "_http_incoming", "_http_outgoing", "_http_server",
+      "_stream_duplex", "_stream_passthrough", "_stream_readable", "_stream_transform", "_stream_wrap",
+      "_stream_writable", "_tls_common", "_tls_wrap", "assert/strict", "cluster", "domain", "inspector",
+      "inspector/promises", "node:sea", "node:test", "node:test/reporters", "path/win32", "punycode",
+      "readline/promises", "repl", "stream/consumers", "stream/web", "sys", "trace_events", "v8"
+    ],
     "electron": []
   }
 }
