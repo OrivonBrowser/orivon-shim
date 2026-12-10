@@ -1,87 +1,471 @@
-// Electron's `app` is synchronous everywhere (`getVersion()`, `getPath()`
-// read package.json at process start); ours sits on top of an async
-// `orivon.app.manifest()` broker round-trip. `whenReady()` is the mechanism
-// that makes that honest -- real Electron code already gates its own startup
-// on it, so requiring it here asks nothing new of a ported app.
+// Electron's `app`, and the app core of the runtime (`seams.ts`'s `AppCore`): the three calls by which the boot and
+// the window model drive it. A real main calls `app` at module top, long before `ready`, so every member here answers
+// at once and none throws for being early: the paths are fixed folders under the app's private folder, the name and
+// the version come from what `load()` fetched before main ran, and a listener for any event is kept.
 //
-// handle-contracts.md's binding requirement 5: a synchronous accessor is
-// served from a value captured at acquisition, never a cache an event fills
-// in later. Acquisition here is `whenReady()`'s own manifest fetch -- once it
-// resolves, `manifest` is a plain captured value, never re-read from a
-// pending promise.
+// Of the events, `will-finish-launching` and `ready` fire when the boot says main has been evaluated,
+// `web-contents-created` and `browser-window-created` as the window model makes a window, and `open-url` as the
+// person sends the app a link (`app-links.ts`). The others (`window-all-closed`, `before-quit`, `will-quit`, `quit`,
+// `activate`, `second-instance`, `open-file` and the rest) never fire: a tab closes without telling the page, and
+// has no second instance, dock or file association. An app's own event names work as on any emitter.
+//
+// handle-contracts.md's binding requirement 5: a synchronous member answers from a value captured at acquisition,
+// never from a cache an event fills in later. Acquisition is `load()`, which the boot awaits before main runs.
 
-import { createAppLinks, currentDefaults, type ElectronAppLinks } from './app-links.js'
+import { createAppLinks, currentDefaults, feedOpenUrl, type ElectronAppLinks } from './app-links.js'
+import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
+import type { AppCore, AppLike, EventName, Listener, PageHost, RealmGlobal, RuntimeEnv } from './seams.js'
 import type { Manifest } from '../contracts/manifest.js'
 import type { Orivon } from '../contracts/capability-api.js'
 
-export interface ElectronApp extends ElectronAppLinks {
-  whenReady(): Promise<void>
-  isReady(): boolean
-  getVersion(): string
-  /**
-   * Only `'userData'` has an Orivon equivalent -- the app's own confined `fs`
-   * root. Every other Electron path name (`'home'`, `'exe'`, `'temp'`, ...)
-   * names a real host directory, which is the ambient-filesystem row Table 3
-   * excludes by design, so it throws rather than fabricating a path nothing
-   * backs.
-   */
-  getPath(name: string): string
-}
-
 /**
- * The value `getPath('userData')` returns: the virtual root that
- * process.cwd(), os.homedir() and $HOME also name, which the `fs` shim maps
- * onto the app's own confined files. A second copy of src/shim/virtual-root.ts's
- * VIRTUAL_ROOT, since this package may not import src/shim/;
+ * The app's private folder: the virtual root that process.cwd(), os.homedir() and $HOME also name, which the `fs`
+ * shim maps onto the app's own confined files. `getPath('userData')` answers it. A second copy of
+ * src/shim/virtual-root.ts's VIRTUAL_ROOT, since this package may not import src/shim/;
  * src/shim/tests/virtual-root.test.ts fails if the two drift apart.
  */
 export const USER_DATA_PATH = '/orivon/app'
 
-export function createApp (orivon: Pick<Orivon, 'app'>): ElectronApp {
+/** What an `app` listener gets first, as Electron's `Event`: the default action is the system's, and there is none to stop. */
+export interface AppEvent {
+  readonly defaultPrevented: boolean
+  preventDefault (): void
+}
+
+/** `app.commandLine`: Chromium's command line. Here a list the app writes and reads back, and nothing else reads. */
+export interface AppCommandLine {
+  appendSwitch (name: string, value?: string): void
+  /** Kept nowhere: no switch it holds is read. */
+  appendArgument (value: string): void
+  /** `true` once appended, until removed. */
+  hasSwitch (name: string): boolean
+  /** The value it was appended with; `''` for a switch not appended, or appended with none. */
+  getSwitchValue (name: string): string
+  removeSwitch (name: string): void
+}
+
+export interface LoginItemSettings {
+  openAtLogin: boolean
+  wasOpenedAtLogin: boolean
+  status: 'not-registered'
+  executableWillLaunchAtLogin: boolean
+  launchItems: never[]
+}
+
+export interface ProcessMetric {
+  pid: number
+  type: 'Browser'
+  creationTime: number
+  cpu: { percentCPUUsage: number, idleWakeupsPerSecond: number }
+  memory: { workingSetSize: number, peakWorkingSetSize: number }
+}
+
+/** `electron.app`: an `EventEmitter` of `emitter.ts`. Every member answers before `ready`, unless it says otherwise. */
+export interface ElectronApp extends EventEmitter, AppLike, ElectronAppLinks {
+  /** `true`, in `build` and `start` alike: the app runs from its built files. */
+  readonly isPackaged: boolean
+  readonly commandLine: AppCommandLine
+  /** `undefined`, as on Linux: there is no dock. */
+  readonly dock: undefined
+  /** `getName()` and `setName()` as a property. */
+  name: string
+  /** The page's `navigator.userAgent` until assigned; then what was assigned. No request reads it: the browser sets the header. */
+  userAgentFallback: string
+  /** `0`, and assigning it changes nothing, as `setBadgeCount` does. */
+  badgeCount: number
+  /** `productName`, else `name`, of `<appPath>/package.json` (read once by `load()`), else the manifest's `name`; or what `setName` gave. */
+  getName (): string
+  setName (name: string): void
+  /** The manifest's `version`. */
+  getVersion (): string
+  /** The boot config's `appPath`, where the app's files are installed; the private folder in a page with no boot. */
+  getAppPath (): string
+  /**
+   * Every name Electron answers on Linux. `home`, `appData`, `userData` and `sessionData` are the private folder,
+   * `temp` its `tmp` (os.tmpdir()), `desktop`, `documents`, `downloads`, `music`, `pictures` and `videos` the folders
+   * of those names in it, `logs` and `crashDumps` its `logs` and `Crashpad` (under `userData` as it is then).
+   * `exe` and `module` are `process.execPath`; `assets` is the folder above the app's resources. A folder is made
+   * the first time its default is answered (in the background, best effort), as a desktop has it or Electron makes
+   * it. Any other name, `recent` included, throws as Electron on Linux does: `Failed to get '<name>' path`.
+   */
+  getPath (name: string): string
+  /** Keeps `path` for `name`, as given; nothing is made. Throws, as Electron does, for a relative path or a name `getPath` does not answer. */
+  setPath (name: string, path: string): void
+  /** Sets the `logs` folder (by default `<userData>/logs`) and makes it. */
+  setAppLogsPath (path?: string): void
+  /** The page's `navigator.language` (`en-US` where there is none). */
+  getLocale (): string
+  getSystemLocale (): string
+  /** The page's `navigator.languages`, a fresh array on every call. */
+  getPreferredSystemLanguages (): string[]
+  /** The region of `getLocale()`, upper case; `''` for a language with none. */
+  getLocaleCountryCode (): string
+  /** `true`: a tab is the one instance as far as the app can tell. `second-instance` never fires. */
+  requestSingleInstanceLock (additionalData?: Record<string, unknown>): boolean
+  /** Whether the app asked for the lock and has not released it. */
+  hasSingleInstanceLock (): boolean
+  releaseSingleInstanceLock (): void
+  /** Does nothing. */
+  setAppUserModelId (id: string): void
+  /** Does nothing: nothing starts the app at login. */
+  setLoginItemSettings (settings: object): void
+  /** Not registered to open at login, on every call. */
+  getLoginItemSettings (options?: object): LoginItemSettings
+  /** Does nothing: the browser decides how the tab is drawn. After `ready` it throws, as Electron does. */
+  disableHardwareAcceleration (): void
+  /** Does nothing: the tab is already sandboxed. After `ready` it throws, as Electron does. */
+  enableSandbox (): void
+  /** Does nothing: there is no About panel. */
+  setAboutPanelOptions (options: object): void
+  /** `false`, and nothing is kept: a tab shows no badge, as a Linux desktop without a launcher that draws one. */
+  setBadgeCount (count?: number): boolean
+  getBadgeCount (): number
+  /** Every feature Electron names, `'enabled'`: the browser draws the tab and does not say how. */
+  getGPUFeatureStatus (): Record<string, string>
+  /** One process, the tab's, with no usage measured. */
+  getAppMetrics (): ProcessMetric[]
+  /** `focus`, `hide` and `show` do nothing: the tab is the window, and the person places it. */
+  focus (options?: object): void
+  hide (): void
+  show (): void
+  /**
+   * `quit`, `exit` and `relaunch` cannot close or restart a tab, and fire no event (`before-quit`, `will-quit` and
+   * `quit` never fire). While the page is held, before the first window has loaded, each hands an `ElectronShimError`
+   * naming the call (`desktop-shell`) to the runtime's error path, and the boot shows it over the page; the app's
+   * code goes on running, and a window that loads later still shows the page. Afterwards each does nothing.
+   */
+  quit (): void
+  exit (exitCode?: number): void
+  relaunch (options?: object): void
+}
+
+const ROOT = USER_DATA_PATH
+
+/** The names whose default folder `getPath` makes on first use: a desktop has the home folders, Electron makes the rest. `logs` is made by `setAppLogsPath`. */
+const MADE_ON_USE = new Set(['temp', 'desktop', 'documents', 'downloads', 'music', 'pictures', 'videos', 'crashDumps'])
+
+/** The keys of Electron's `GPUFeatureStatus`. */
+const GPU_FEATURES = [
+  '2d_canvas', 'flash_3d', 'flash_stage3d', 'flash_stage3d_baseline', 'gpu_compositing', 'multiple_raster_threads',
+  'native_gpu_memory_buffers', 'rasterization', 'video_decode', 'video_encode', 'vpx_decode', 'webgl', 'webgl2'
+]
+
+function parent (path: string): string { return path.slice(0, Math.max(path.lastIndexOf('/'), 1)) }
+
+function newEvent (): AppEvent {
+  let prevented = false
+  return { get defaultPrevented () { return prevented }, preventDefault: () => { prevented = true } }
+}
+
+/** Each name of `getPath` to its default, given the resolver of the other names. */
+type PathDefaults = Readonly<Record<string, (resolve: (name: string) => string) => string>>
+
+function pathDefaults (env: RuntimeEnv): PathDefaults {
+  const execPath = (): string => env.global.process?.execPath ?? ''
+  // Electron's assets folder holds the executable, beside the resources folder that holds the app.
+  const assets = env.config === null ? ROOT : parent(parent(env.config.appPath))
+  return {
+    home: () => ROOT,
+    appData: () => ROOT,
+    userData: () => ROOT,
+    sessionData: (resolve) => resolve('userData'),
+    temp: () => `${ROOT}/tmp`,
+    desktop: () => `${ROOT}/Desktop`,
+    documents: () => `${ROOT}/Documents`,
+    downloads: () => `${ROOT}/Downloads`,
+    music: () => `${ROOT}/Music`,
+    pictures: () => `${ROOT}/Pictures`,
+    videos: () => `${ROOT}/Videos`,
+    logs: (resolve) => `${resolve('userData')}/logs`,
+    crashDumps: (resolve) => `${resolve('userData')}/Crashpad`,
+    exe: execPath,
+    module: execPath,
+    assets: () => assets
+  }
+}
+
+interface Paths {
+  get (name: string): string
+  set (name: string, path: string): void
+  setLogs (path?: string): void
+}
+
+function createPaths (env: RuntimeEnv): Paths {
+  const defaults = pathDefaults(env)
+  const given = new Map<string, string>()
+  const made = new Set<string>()
+  const known = (name: string): boolean => Object.hasOwn(defaults, name)
+  const resolve = (name: string): string => given.get(name) ?? (defaults[name] as (resolve: (name: string) => string) => string)(resolve)
+  // `orivon.fs` takes paths relative to the private folder. A failure is left to the call that needed the folder,
+  // and the next answer tries again.
+  const make = (path: string): void => {
+    if (made.has(path) || !path.startsWith(`${ROOT}/`)) return
+    made.add(path)
+    try {
+      void env.orivon.fs.mkdir(path.slice(ROOT.length + 1), { recursive: true }).catch(() => { made.delete(path) })
+    } catch {
+      made.delete(path)
+    }
+  }
+  const absolute = (api: string, path: string): string => {
+    const text = String(path)
+    if (!text.startsWith('/')) throw refuse(api, 'invalid-usage', 'Path must be absolute')
+    return text
+  }
+  const setLogs = (path?: string): void => {
+    const text = path === undefined ? `${resolve('userData')}/logs` : absolute('app.setAppLogsPath', path)
+    given.set('logs', text)
+    make(text)
+  }
+  return {
+    get: (name) => {
+      if (!known(name)) throw refuse('app.getPath', 'invalid-usage', `Failed to get '${name}' path`)
+      // Electron: asking for `logs` before `setAppLogsPath` is that call with no path.
+      if (name === 'logs' && !given.has(name)) setLogs()
+      const path = resolve(name)
+      if (MADE_ON_USE.has(name) && !given.has(name)) make(path)
+      return path
+    },
+    set: (name, path) => {
+      const text = absolute('app.setPath', path)
+      if (!known(name)) throw refuse('app.setPath', 'invalid-usage', 'Failed to set path')
+      given.set(name, text)
+    },
+    setLogs
+  }
+}
+
+function languagesOf (global: RealmGlobal): string[] {
+  const navigator = global.navigator
+  const list = [...(navigator?.languages ?? [])].filter((tag) => typeof tag === 'string' && tag !== '')
+  if (list.length === 0 && typeof navigator?.language === 'string' && navigator.language !== '') list.push(navigator.language)
+  return list.length > 0 ? list : ['en-US']
+}
+
+function localeOf (global: RealmGlobal): string {
+  const language = global.navigator?.language
+  return typeof language === 'string' && language !== '' ? language : languagesOf(global)[0] ?? 'en-US'
+}
+
+function countryOf (tag: string): string {
+  try {
+    return new Intl.Locale(tag).region ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function createCommandLine (): AppCommandLine {
+  const switches = new Map<string, string>()
+  return {
+    appendSwitch: (name, value) => { switches.set(String(name), value === undefined ? '' : String(value)) },
+    appendArgument: () => {},
+    hasSwitch: (name) => switches.has(String(name)),
+    getSwitchValue: (name) => switches.get(String(name)) ?? '',
+    removeSwitch: (name) => { switches.delete(String(name)) }
+  }
+}
+
+/** `productName`, else `name`, of `<appPath>/package.json`, as Electron names an app; `undefined` where there is no such file or neither is a string. */
+async function packageName (env: RuntimeEnv): Promise<string | undefined> {
+  if (env.config === null || !env.config.appPath.startsWith(`${ROOT}/`)) return undefined
+  try {
+    const bytes = await env.orivon.fs.readFile(`${env.config.appPath.slice(ROOT.length + 1)}/package.json`)
+    const json = JSON.parse(new TextDecoder().decode(bytes)) as { productName?: unknown, name?: unknown } | null
+    for (const value of [json?.productName, json?.name]) {
+      if (typeof value === 'string' && value.trim() !== '') return value.trim()
+    }
+  } catch {
+    // No package.json among the app's files: the manifest names the app.
+  }
+  return undefined
+}
+
+/** `app.ts`'s part: `electron.app`, and the calls by which the boot (`load`, `ready`) and the window model (`windowCreated`) drive it. */
+export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: ElectronApp } {
+  const paths = createPaths(env)
+  const commandLine = createCommandLine()
+  const defaults = new Set<string>()
+  const seen = new WeakSet<object>()
   let manifest: Manifest | undefined
-  let pending: Promise<void> | undefined
-  let defaults = new Set<string>()
+  let fromPackage: string | undefined
+  let renamed: string | undefined
+  let agent: string | undefined
+  let locked = false
+  let isReady = false
+  let loading: Promise<void> | undefined
+  let markReady = (): void => {}
+  const whenReady = new Promise<void>((resolve) => { markReady = resolve })
 
-  function whenReady (): Promise<void> {
-    if (pending === undefined) {
-      pending = orivon.app.manifest().then(async (result) => {
-        defaults = await currentDefaults(orivon, result.capabilities.protocols ?? [])
-        manifest = result
-      })
-    }
-    return pending
+  // Only a page with no boot runs app code before `load()` has resolved.
+  const fetched = (api: string): Manifest => {
+    if (manifest !== undefined) return manifest
+    throw refuse(api, 'not-ready', `${api} was called before the app's manifest arrived. In a page with no main the app fetches it as the ` +
+      'page starts: await app.whenReady() first.')
+  }
+  const beforeReady = (api: string): void => {
+    if (isReady) throw refuse(`app.${api}`, 'invalid-usage', `app.${api}() can only be called before app is ready`)
+  }
+  const cannotClose = (api: string, call: string, what: string): void => {
+    if (!env.page.held) return
+    env.report(refuse(api, 'desktop-shell', `${call} was called before the app's first window loaded. ${what}`))
   }
 
-  function acquired (api: string): Manifest {
-    if (manifest === undefined) {
-      throw refuse(api, 'not-ready',
-        `${api} was called before app.whenReady() resolved. Orivon fetches app metadata over ` +
-        'the broker asynchronously, unlike real Electron\'s synchronous package.json read -- ' +
-        'await app.whenReady() first.')
+  const links = createAppLinks({ orivon: env.orivon, declared: () => manifest?.capabilities.protocols ?? [], defaults, isReady: () => isReady })
+  const feed = feedOpenUrl(env.orivon, () => app.listenerCount('open-url') > 0, (url) => {
+    try {
+      app.emit('open-url', newEvent(), url)
+    } catch (error) {
+      env.report(error)
     }
-    return manifest
+  })
+  /** Every change to the listeners passes here, so the page listens for links exactly while `open-url` has one. */
+  const synced = <T>(result: T): T => { feed.sync(); return result }
+
+  class App extends EventEmitter implements ElectronApp {
+    readonly commandLine = commandLine
+    get isPackaged (): boolean { return true }
+    get dock (): undefined { return undefined }
+    get name (): string { return app.getName() }
+    set name (value: string) { renamed = String(value) }
+    get userAgentFallback (): string { return agent ?? env.global.navigator?.userAgent ?? '' }
+    set userAgentFallback (value: string) { agent = String(value) }
+    get badgeCount (): number { return 0 }
+    set badgeCount (_count: number) {}
+
+    override on (event: EventName, listener: Listener): this { return synced(super.on(event, listener)) }
+    override addListener (event: EventName, listener: Listener): this { return synced(super.addListener(event, listener)) }
+    override once (event: EventName, listener: Listener): this { return synced(super.once(event, listener)) }
+    override prependListener (event: EventName, listener: Listener): this { return synced(super.prependListener(event, listener)) }
+    override prependOnceListener (event: EventName, listener: Listener): this { return synced(super.prependOnceListener(event, listener)) }
+    override removeListener (event: EventName, listener: Listener): this { return synced(super.removeListener(event, listener)) }
+    override removeAllListeners (...which: [event?: EventName]): this { return synced(super.removeAllListeners(...which)) }
+    // An `open-url` emit removes the `once` listeners it ran.
+    override emit (event: EventName, ...args: unknown[]): boolean {
+      try {
+        return super.emit(event, ...args)
+      } finally {
+        if (event === 'open-url') feed.sync()
+      }
+    }
+
+    isReady (): boolean { return isReady }
+    whenReady (): Promise<void> { return whenReady }
+    getName (): string { return renamed ?? fromPackage ?? fetched('app.getName').name }
+    setName (name: string): void { renamed = String(name) }
+    getVersion (): string { return fetched('app.getVersion').version }
+    getAppPath (): string { return env.config?.appPath ?? ROOT }
+    getPath (name: string): string { return paths.get(String(name)) }
+    setPath (name: string, path: string): void { paths.set(String(name), path) }
+    setAppLogsPath (path?: string): void { paths.setLogs(path) }
+    getLocale (): string { return localeOf(env.global) }
+    getSystemLocale (): string { return localeOf(env.global) }
+    getPreferredSystemLanguages (): string[] { return languagesOf(env.global) }
+    getLocaleCountryCode (): string { return countryOf(localeOf(env.global)) }
+    requestSingleInstanceLock (): boolean { locked = true; return true }
+    hasSingleInstanceLock (): boolean { return locked }
+    releaseSingleInstanceLock (): void { locked = false }
+    setAsDefaultProtocolClient (protocol: string): boolean { return links.setAsDefaultProtocolClient(protocol) }
+    removeAsDefaultProtocolClient (protocol: string): boolean { return links.removeAsDefaultProtocolClient(protocol) }
+    isDefaultProtocolClient (protocol: string): boolean { return links.isDefaultProtocolClient(protocol) }
+    setAppUserModelId (): void {}
+    setLoginItemSettings (): void {}
+    getLoginItemSettings (): LoginItemSettings {
+      return { openAtLogin: false, wasOpenedAtLogin: false, status: 'not-registered', executableWillLaunchAtLogin: false, launchItems: [] }
+    }
+
+    disableHardwareAcceleration (): void { beforeReady('disableHardwareAcceleration') }
+    enableSandbox (): void { beforeReady('enableSandbox') }
+    setAboutPanelOptions (): void {}
+    setBadgeCount (): boolean { return false }
+    getBadgeCount (): number { return 0 }
+    getGPUFeatureStatus (): Record<string, string> { return Object.fromEntries(GPU_FEATURES.map((feature) => [feature, 'enabled'])) }
+    getAppMetrics (): ProcessMetric[] {
+      const pid = (env.global.process as { pid?: unknown } | undefined)?.pid
+      const timing = env.global.performance as { timeOrigin?: number } | undefined
+      return [{
+        pid: typeof pid === 'number' ? pid : 1,
+        type: 'Browser',
+        creationTime: timing?.timeOrigin ?? 0,
+        cpu: { percentCPUUsage: 0, idleWakeupsPerSecond: 0 },
+        memory: { workingSetSize: 0, peakWorkingSetSize: 0 }
+      }]
+    }
+
+    focus (): void {}
+    hide (): void {}
+    show (): void {}
+    quit (): void { cannotClose('app.quit', 'app.quit()', 'A tab cannot close itself: nothing quits, and the app goes on running.') }
+    exit (exitCode = 0): void { cannotClose('app.exit', `app.exit(${String(exitCode)})`, 'A tab cannot close itself: nothing exits, and the app goes on running.') }
+    relaunch (): void { cannotClose('app.relaunch', 'app.relaunch()', 'A tab cannot restart the app; reloading the tab starts it again.') }
   }
+  const app = new App()
 
-  const links = createAppLinks({
-    orivon,
-    declared: (api) => acquired(api).capabilities.protocols ?? [],
-    warn: (message, error) => { console.warn(message, error) }
-  }, () => defaults, () => api)
-
-  const api: ElectronApp = {
-    ...links,
-    whenReady,
-    isReady: () => manifest !== undefined,
-    getVersion: () => acquired('app.getVersion').version,
-    getPath: (name) => {
-      acquired('app.getPath')
-      if (name === 'userData') return USER_DATA_PATH
-      throw refuse('app.getPath', 'ambient-fs',
-        `app.getPath('${name}') has no Orivon equivalent -- only 'userData' does (the app's own ` +
-        'confined fs root). Every other name points at a real host directory, which is the ' +
-        'ambient-filesystem row compatibility-matrix.md Table 3 excludes by design.')
+  return {
+    app,
+    load: () => {
+      loading ??= (async () => {
+        const arrived = await env.orivon.app.manifest()
+        const [held, named] = await Promise.all([currentDefaults(env.orivon, arrived.capabilities.protocols ?? []), packageName(env)])
+        for (const scheme of held) defaults.add(scheme)
+        fromPackage = named
+        manifest = arrived
+      })()
+      return loading
+    },
+    ready: () => {
+      if (isReady) return
+      isReady = true
+      markReady()
+      // As on Linux, `will-finish-launching` comes just before `ready`. A throw does not stop the other event.
+      const errors: unknown[] = []
+      for (const [event, args] of [['will-finish-launching', []], ['ready', [newEvent(), {}]]] as const) {
+        try {
+          app.emit(event, ...args)
+        } catch (error) {
+          errors.push(error)
+        }
+      }
+      for (const error of errors.slice(1)) env.report(error)
+      if (errors.length > 0) throw errors[0]
+    },
+    windowCreated: (window) => {
+      // A window's `webContents` is made inside its constructor, before the window is complete.
+      if (!seen.has(window.webContents)) {
+        seen.add(window.webContents)
+        app.emit('web-contents-created', newEvent(), window.webContents)
+      }
+      app.emit('browser-window-created', newEvent(), window)
     }
   }
-  return api
+}
+
+/** Only `held` is read by the app core. In a page with no boot nothing is held, and an error goes to the console. */
+const NOTHING_HELD: PageHost = {
+  held: false,
+  release: () => {},
+  whenDomReady: async () => {},
+  whenPainted: async () => {},
+  whenLoaded: async () => {},
+  paint: () => {},
+  showError: (error) => { console.error(error) }
+}
+
+/**
+ * `electron.app` in a page that imports `electron` and has no main: the app core over this realm, started at once
+ * as the runtime starts it where there is no main (`load()`, then `ready()`). `whenReady()` resolves once the
+ * manifest has arrived; until then the members that answer from it throw `not-ready`, and a failed fetch goes to the
+ * realm's `reportError`. `index.ts` builds `app` with it until the runtime composes the parts.
+ */
+export function createApp (orivon: Pick<Orivon, 'app'>): ElectronApp {
+  const global = globalThis as unknown as RealmGlobal
+  const report = (error: unknown): void => {
+    if (typeof global.reportError === 'function') global.reportError(error)
+    else console.error(error)
+  }
+  const env: RuntimeEnv = { orivon: orivon as Orivon, config: null, global, page: NOTHING_HELD, task: (run) => { setTimeout(run, 0) }, report }
+  const core = createAppCore(env)
+  void core.load().then(() => { core.ready() }).catch(report)
+  return core.app
 }
