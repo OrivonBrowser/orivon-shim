@@ -14,6 +14,9 @@ const BEHAVIOURS = ['works', 'partial', 'different', 'inert', 'rejects', 'throws
 const ROW_KEYS = ['level', 'members', 'note', 'report', 'absent', 'behaviour', 'kind', 'returns', 'events', 'side', 'permission']
 
 const isText = (value: unknown): boolean => typeof value === 'string' && value !== ''
+const isAscii = (value: unknown): boolean => typeof value === 'string' && /^[\x20-\x7e]*$/.test(value)
+/** The short line a build prints beside a use: lower case at the start, no full stop, under 60 characters. */
+const isReportLine = (value: string): boolean => value.length < 60 && !/^[A-Z]/.test(value) && !value.endsWith('.')
 const isNames = (value: unknown): boolean => Array.isArray(value) && value.every(isText)
 
 /** What is wrong with a row, as sentences; empty for a row the type describes. */
@@ -23,9 +26,13 @@ function rowProblems (where: string, runtime: string, row: SupportTableRow): str
   for (const key of Object.keys(row)) if (!ROW_KEYS.includes(key)) wrong(`unknown key ${key}`)
   if (!LEVELS.includes(row.level)) wrong(`level ${String(row.level)}`)
   if (!isNames(row.members) || row.members.length === 0) wrong('members')
-  if (!isText(row.note)) wrong('note')
-  if (!isText(row.report)) wrong('report')
+  // A `full` row has nothing to say beside a use, and a note only where the docs table needs one.
+  const silent = row.level === 'full'
+  if (!(silent ? typeof row.note === 'string' : isText(row.note)) || !isAscii(row.note)) wrong('note')
+  if (!(silent ? typeof row.report === 'string' : isText(row.report)) || !isAscii(row.report)) wrong('report')
+  else if (row.report !== '' && !isReportLine(row.report)) wrong('report line')
   if (typeof row.absent !== 'boolean') wrong('absent')
+  else if (row.absent && row.level !== 'unsupported') wrong('absent on a row that is not unsupported')
   if (runtime === 'node') {
     for (const key of ['behaviour', 'kind', 'returns', 'events', 'side', 'permission']) if (key in row) wrong(`${key} on a node row`)
     return problems
@@ -47,7 +54,7 @@ function tableProblems (value: SupportTable): string[] {
   for (const module of Array.isArray(value.modules) ? value.modules : []) {
     const where = `${module.runtime} ${module.name}`
     if (module.runtime !== 'node' && module.runtime !== 'electron') problems.push(`${where}: runtime`)
-    if (!isText(module.name) || !isText(module.about)) problems.push(`${where}: name and about`)
+    if (!isText(module.name) || !isText(module.about) || !isAscii(module.about)) problems.push(`${where}: name and about`)
     if (module.runtime === 'electron' && module.name !== 'electron' && !module.name.startsWith('electron.')) problems.push(`${where}: an electron module is electron or electron.<export>`)
     if (seen.has(where)) problems.push(`${where}: listed twice`)
     seen.add(where)
@@ -83,7 +90,7 @@ describe('support.json', () => {
       node: '24.11.1',
       electron: '44',
       modules: [
-        { runtime: 'node', name: 'fs', about: 'Files in the site\'s private folder', rows: [{ level: 'partial', members: ['readFileSync'], note: 'A read over 2 MiB is refused.', report: 'a read over 2 MiB is refused', absent: false }] },
+        { runtime: 'node', name: 'fs', about: 'Files in the site\'s private folder', rows: [{ level: 'partial', members: ['readFileSync'], note: 'A read over 2 MiB is refused.', report: 'a read over 2 MiB is refused', absent: false }, { level: 'full', members: ['close'], note: '', report: '', absent: false }] },
         { runtime: 'electron', name: 'electron.app', about: 'The app', rows: [{ level: 'different', members: ['dock'], note: 'There is no dock.', report: 'does nothing', absent: false, behaviour: 'inert', kind: 'static', returns: null, events: ['ready'], side: 'main', permission: 'secrets' }] }
       ],
       missing: { node: ['cluster'], electron: [] }
@@ -92,12 +99,17 @@ describe('support.json', () => {
     const wrong = JSON.parse(JSON.stringify(right)) as { modules: Array<{ name: string, rows: Array<Record<string, unknown>> }> }
     wrong.modules[0]!.rows[0]!.behaviour = 'inert'
     wrong.modules[0]!.rows.push({ level: 'nearly', members: ['readFileSync'], note: '', report: 'x', absent: false })
+    wrong.modules[0]!.rows.push({ level: 'partial', members: ['statSync'], note: 'Fixed values.', report: 'Fixed values.', absent: true })
+    wrong.modules[0]!.rows.push({ level: 'full', members: ['open'], note: '', report: 'a full row with a line.', absent: false })
     wrong.modules[1]!.name = 'app'
     expect(tableProblems(wrong as unknown as SupportTable)).toEqual([
       'node fs: behaviour on a node row',
       'node fs: level nearly',
       'node fs: note',
       'node fs: readFileSync is in two rows',
+      'node fs: report line',
+      'node fs: absent on a row that is not unsupported',
+      'node fs: report line',
       'electron app: an electron module is electron or electron.<export>'
     ])
   })
