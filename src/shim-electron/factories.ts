@@ -20,6 +20,7 @@ import { createSafeStorage } from './safe-storage.js'
 import type { ModuleFactory, RuntimeFactories } from './seams.js'
 import { createShell } from './shell.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
+import { utilityProcessModule } from './utility-process.js'
 
 export { createPageHost } from './page-hold.js'
 
@@ -115,6 +116,7 @@ export const REAL_FACTORIES: RuntimeFactories = {
   windows: createWindowModel,
   modules: [
     ipcModule, contextBridgeModule, fileUrlsModule, dialogModule, safeStorageModule, clipboardModule, shellModule,
-    powerSaveBlockerModule, desktopCapturerModule, desktopShellModule, webContentsModule, remoteModule
+    powerSaveBlockerModule, desktopCapturerModule, desktopShellModule, webContentsModule, remoteModule,
+    utilityProcessModule
   ]
 }

@@ -17,8 +17,18 @@ export interface BootConfig {
   preload: BundleRef | null
   /** The first is the tab. `require`: the page's scripts call `require`, so the boot installs `window.require`. */
   pages: { path: string, hidden: boolean, require: boolean }[]
-  /** Source path as `orivon.json` lists it, to its bundle. */
+  /**
+   * Source path as `orivon.json` lists it, to its bundle: every file the app starts with `utilityProcess.fork`, and
+   * every file a process loads by path with `require` or `import()`. The app names one by the absolute path it has
+   * at run time; `listedProcesses` in `utility-process.ts` is the rule by which that path finds its key here. The
+   * bundle of the forked file decides its Worker: a classic one for `iife`, a module one for `esm`.
+   */
   processes: Record<string, BundleRef>
+  /**
+   * The script the Worker of every utility process starts from, a classic script that also runs as a module:
+   * `@orivon/shim/electron/utility-process`. A build that lists no process leaves it out.
+   */
+  processRuntime?: string
   /** `true` while the developer's `start` serves the page: a main that opens no window is then shown in the page, not only warned of in the console. */
   dev: boolean
   files: { index: string, stamp: string } | null
