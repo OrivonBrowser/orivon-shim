@@ -26,6 +26,7 @@
 // frame whose page calls `require` is given the `require` of the runtime it joined.
 
 import { drawNotice } from './error-overlay.js'
+import { identityStep } from './identity.js'
 import { createPageHost, loadBundle } from './page-hold.js'
 import { installPageRequire } from './require.js'
 import {
@@ -55,7 +56,9 @@ export const WAITING = 'This site is waiting for its permissions.'
 export const NO_WINDOW_MS = 10_000
 const NO_WINDOW = 'Ten seconds after `ready`, main has loaded no window, so this page is still held. It starts when a BrowserWindow loads it.'
 
-const STEPS: BootSteps = {}
+const STEPS: BootSteps = {
+  identity: identityStep
+}
 const booted = new WeakMap<object, Booted>()
 
 /** What the gate finds missing, or `undefined` when the app can start. */

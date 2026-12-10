@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runInNewContext, Script } from 'node:vm'
+import { Window as DomWindow } from 'happy-dom'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { aliasesFor, buildDist, type DistResult } from '../build-dist.js'
 import { installFakeOrivon } from './support/fake-orivon.js'
@@ -202,6 +203,36 @@ describe('the Electron files', () => {
     runInNewContext(code, realm)
     expect(typeof realm.__orivonElectronBoot).toBe('function')
     expect(code).toContain('@orivon/shim, MIT License.')
+  })
+
+  it('writes the identity script as a classic script with no import, which a tag runs with the versions of its attributes', async () => {
+    const code = readFileSync(join(out, 'electron', 'identity.js'), 'utf8')
+    // A script compiles only where the file has no import and no export.
+    expect(() => new Script(code)).not.toThrow()
+    expect(code).toContain('@orivon/shim, MIT License.')
+    const agent = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.7680.31 Safari/537.36'
+    const window = new DomWindow({
+      url: 'http://site.test/index.html',
+      settings: {
+        enableJavaScriptEvaluation: true,
+        suppressCodeGenerationFromStringsWarning: true,
+        navigator: { userAgent: agent },
+        fetch: { virtualServers: [{ url: 'http://site.test/orivon-electron/', directory: join(out, 'electron') }] }
+      }
+    })
+    const process = { versions: { node: '24.11.1' } as Record<string, string>, type: undefined as string | undefined }
+    Object.assign(window, { process })
+    window.document.write('<!doctype html><html><head><script src="/orivon-electron/identity.js" data-orivon-electron="44.9.3" data-orivon-chrome="146.0.1.2"></script></head><body></body></html>')
+    await window.happyDOM.waitUntilComplete()
+    expect(process).toEqual({ versions: { node: '24.11.1', electron: '44.9.3', chrome: '146.0.1.2' }, type: 'renderer' })
+    expect(window.navigator.userAgent).toBe(agent.replace(' Safari/', ' Electron/44.9.3 Safari/'))
+    expect(typeof (window as unknown as Record<string, unknown>).__orivonElectronIdentity).toBe('function')
+    await window.happyDOM.close()
+
+    // The boot sets the identity from its config, and defines no function of the identity script's.
+    const realm: Record<string, unknown> = {}
+    runInNewContext(readFileSync(join(out, 'electron', 'boot.js'), 'utf8'), realm)
+    expect(realm.__orivonElectronIdentity).toBeUndefined()
   })
 
   it('writes the shared runtime as one classic script, which holds the built-ins itself', () => {
