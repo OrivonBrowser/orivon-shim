@@ -1,6 +1,7 @@
 // Runs bundles the way a page whose build placed a boot runs them: in a fresh Node, a stand-in for the one shared
 // runtime is left at the runtime's global, then each bundle is evaluated in order, a classic script as a script and
-// an ES module by `import()`. The plugin's tests read back what the bundles left at `globalThis.out`.
+// an ES module by `import()`. The plugin's tests read back what the bundles left at `globalThis.out`, and what the
+// stand-in was asked for and given.
 
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -16,7 +17,8 @@ export const MAIN_DIRNAME = `${APP_PATH}/dist`
  * A `RuntimeGlobal` as `seams.ts` types it, as much of it as a bundle reads: `env.config`, and a `runtime` whose
  * `require` answers from a table that `define` fills, and whose `process` answers one object per role. `electron`
  * and its aliases are one object. With `nodeBuiltins`, the table starts with Node's own `fs`, `path` and `events`,
- * for a test with no runtime script to define them. `asked` is every specifier `require` was called with.
+ * for a test with no runtime script to define them. `asked` is every specifier `require` was called with, and
+ * `defined` every one `define` was.
  */
 function runtimeStandIn (nodeBuiltins: boolean): string {
   return `{
@@ -28,16 +30,18 @@ function runtimeStandIn (nodeBuiltins: boolean): string {
     const main = Object.assign(Object.create(own), { type: 'browser', resourcesPath: '/orivon/app/.orivon/install', argv: [process.execPath] })
     const utility = Object.assign(Object.create(own), { type: 'utility' })
     const asked = []
+    const defined = []
     globalThis.__orivonElectron = {
       env: { config: { appPath: ${JSON.stringify(APP_PATH)}, mainDirname: ${JSON.stringify(MAIN_DIRNAME)} } },
       runtime: {
         asked,
+        defined,
         require (specifier) {
           asked.push(specifier)
           if (!table.has(specifier)) throw Object.assign(new Error("Cannot find module '" + specifier + "'"), { code: 'MODULE_NOT_FOUND' })
           return table.get(specifier)
         },
-        define (specifier, exports) { table.set(specifier, exports) },
+        define (specifier, exports) { defined.push(specifier); table.set(specifier, exports) },
         process (role) { return role === 'main' ? main : role === 'process' ? utility : own }
       }
     }
@@ -59,17 +63,28 @@ const RUNNER = `
   }
   // What a bundle started and did not wait for (a dynamic import) has settled by the next task.
   await new Promise((resolve) => { setImmediate(resolve) })
-  process.stdout.write(JSON.stringify({ out: globalThis.out, asked: globalThis.__orivonElectron?.runtime?.asked }))
+  const runtime = globalThis.__orivonElectron?.runtime
+  process.stdout.write(JSON.stringify({ out: globalThis.out, asked: runtime?.asked, defined: runtime?.defined }))
 `
 
 let runs = 0
 
+export interface Ran {
+  /** What the bundles left at `globalThis.out`. */
+  readonly out: unknown
+  readonly asked: string[] | undefined
+  readonly defined: string[] | undefined
+  /** Not 0 when a bundle threw as it loaded; `stderr` then says what. */
+  readonly status: number | null
+  readonly stderr: string
+}
+
 /**
- * Evaluates `bundles` in order in one fresh Node and answers `globalThis.out` and what the runtime was asked for.
+ * Evaluates `bundles` in order in one fresh Node and answers what they left and what the runtime was asked for.
  * `runtime` says what stands at the runtime's global before the first bundle: `'with-node-builtins'` and `'empty'`
  * are the stand-in above, with and without Node's `fs`, `path` and `events` in its table; `'none'` leaves no global.
  */
-export function runBundles (dir: string, bundles: readonly Bundle[], runtime: 'with-node-builtins' | 'empty' | 'none' = 'with-node-builtins'): { out: unknown, asked: string[] | undefined, status: number | null, stderr: string } {
+export function runBundles (dir: string, bundles: readonly Bundle[], runtime: 'with-node-builtins' | 'empty' | 'none' = 'with-node-builtins'): Ran {
   const work = join(dir, `run-${String(runs++)}`)
   mkdirSync(work, { recursive: true })
   writeFileSync(join(work, 'runner.mjs'), RUNNER)
@@ -82,6 +97,6 @@ export function runBundles (dir: string, bundles: readonly Bundle[], runtime: 'w
   const ran = spawnSync(process.execPath, [join(work, 'runner.mjs'), JSON.stringify({ prelude, bundles: files })], {
     encoding: 'utf8', cwd: work, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined }
   })
-  const parsed = ran.status === 0 ? JSON.parse(ran.stdout) as { out: unknown, asked?: string[] } : { out: undefined }
-  return { out: parsed.out, asked: parsed.asked, status: ran.status, stderr: ran.stderr }
+  const parsed = ran.status === 0 ? JSON.parse(ran.stdout) as { out: unknown, asked?: string[], defined?: string[] } : { out: undefined }
+  return { out: parsed.out, asked: parsed.asked, defined: parsed.defined, status: ran.status, stderr: ran.stderr }
 }
