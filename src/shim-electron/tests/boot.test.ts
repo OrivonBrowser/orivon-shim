@@ -249,11 +249,16 @@ describe('the gate', () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {})
     const { held, log } = await site(options)
     const steps = { install: vi.fn(), identity: vi.fn() }
+    // What listened before the boot goes on hearing the document load: the browser learns of the site from it.
+    const early: string[] = []
+    held.document.addEventListener('DOMContentLoaded', () => { early.push('DOMContentLoaded') })
+    held.view.addEventListener('load', () => { early.push('load') })
     const booted = startBoot(held.global, { ...CONFIG, files: { index: 'orivon-electron/files.json', stamp: 'a1' } }, steps)
     held.parsed()
     held.loaded()
     await booted.done
 
+    expect(early).toEqual(['DOMContentLoaded', 'load'])
     expect(overlayText(held)).toBe(WAITING)
     expect(held.document.querySelector('[data-orivon-electron-overlay]')?.getAttribute('data-orivon-electron-overlay')).toBe('notice')
     expect(booted.env.page.held).toBe(true)

@@ -4,8 +4,9 @@
 // together.
 //
 // In the order it happens:
-// 1. The hold, at once: the page host is made (`page-hold.ts`), so no script of the page runs and none of the
-//    document's load events is heard until a window loads the page.
+// 1. The hold, at once: the page host is made (`page-hold.ts`), so no script of the page runs, and nothing that
+//    listens from here on hears the document load, until a window loads the page. What listened before the boot,
+//    as the browser's own code does, goes on hearing it.
 // 2. The gate: with no `orivon`, no `process` or no grant of the app's files, nothing more runs. The page stays held
 //    under one line that says so, and the reload that follows the grant starts over.
 // 3. The steps other files own, when they are there: the files the app packed, then the Electron identity.

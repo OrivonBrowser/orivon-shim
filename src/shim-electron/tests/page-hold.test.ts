@@ -140,8 +140,14 @@ describe('a held page, released', () => {
   it('gives the same order when the document finishes loading only after the scripts are out, and hides the real events', async () => {
     const held = await page({ html: PAGE, files: FILES })
     const early: string[] = []
-    // Added at the window's capture phase before the host exists, as the browser's own code is: it hears both.
-    for (const type of ['DOMContentLoaded', 'load']) held.view.addEventListener(type, (event) => { early.push(`${type}:${event.isTrusted ? 'real' : 'replayed'}`) }, true)
+    const plain: string[] = []
+    const late: string[] = []
+    const kind = (event: Event): string => `${event.type}:${event.isTrusted ? 'real' : 'replayed'}`
+    // Added at the window's capture phase before the host exists: it hears both, whenever the real one comes.
+    for (const type of ['DOMContentLoaded', 'load']) held.view.addEventListener(type, (event) => { early.push(kind(event)) }, true)
+    // Added before the host where the event is dispatched: once the page is being released it hears the replay only.
+    held.document.addEventListener('DOMContentLoaded', (event) => { plain.push(kind(event)) })
+    held.view.addEventListener('load', (event) => { plain.push(kind(event)) })
     const host = createPageHost(envOf(held))
     const loaded = logPromises(host, held.log)
 
@@ -156,7 +162,10 @@ describe('a held page, released', () => {
     await new Promise((resolve) => { setTimeout(resolve, 30) })
     expect(held.log).toEqual(ORDER.slice(0, 14))
     expect(held.document.readyState).toBe('interactive')
-    // The page's listeners exist by now, and the real load must pass them by.
+    // The page's listeners exist by now, and the real load must pass them by: also one at the capture phase, which
+    // an event reaches first.
+    held.view.addEventListener('load', (event) => { late.push(kind(event)) }, true)
+    held.document.addEventListener('readystatechange', (event) => { late.push(kind(event)) }, true)
     held.loaded()
     expect(held.document.readyState).toBe('interactive')
     expect(held.log).toEqual(ORDER.slice(0, 14))
@@ -164,6 +173,43 @@ describe('a held page, released', () => {
 
     expect(held.log).toEqual(ORDER)
     expect(early).toEqual(['DOMContentLoaded:real', 'DOMContentLoaded:replayed', 'load:real', 'load:replayed'])
+    expect(plain).toEqual(['DOMContentLoaded:replayed', 'load:replayed'])
+    expect(late).toEqual(['readystatechange:replayed', 'load:replayed'])
+  })
+
+  it("while it holds, the browser's own events reach the listeners that were there before it and no later one", async () => {
+    const held = await page({ html: '<html><head></head><body></body></html>' })
+    const { document, view } = held
+    const heard: string[] = []
+    const listen = (who: string): void => {
+      const note = (event: Event): void => { heard.push(`${who}: ${event.type} ${event.isTrusted ? 'real' : 'replayed'}`) }
+      for (const type of ['readystatechange', 'DOMContentLoaded']) document.addEventListener(type, note)
+      for (const type of ['load', 'pageshow']) view.addEventListener(type, note)
+    }
+    // As the browser's own code and a build's early file listen, before the boot.
+    listen('before')
+    const host = createPageHost(envOf(held, { ...CONFIG, preload: null }))
+    // What runs behind a held page may listen too, and the parser sets the handler of a `<body onload>` after the boot.
+    listen('after')
+    view.onload = () => { heard.push('after: onload') }
+    document.onreadystatechange = () => { heard.push('after: onreadystatechange') }
+    held.parsed()
+    held.loaded()
+    expect(heard).toEqual([
+      'before: readystatechange real', 'before: DOMContentLoaded real', 'before: readystatechange real', 'before: load real', 'before: pageshow real'
+    ])
+    expect(document.readyState).toBe('loading')
+
+    heard.length = 0
+    host.release()
+    await host.whenLoaded()
+    expect(heard).toEqual([
+      'before: readystatechange replayed', 'after: readystatechange replayed', 'after: onreadystatechange',
+      'before: DOMContentLoaded replayed', 'after: DOMContentLoaded replayed',
+      'before: readystatechange replayed', 'after: readystatechange replayed', 'after: onreadystatechange',
+      'before: load replayed', 'after: load replayed', 'after: onload',
+      'before: pageshow replayed', 'after: pageshow replayed'
+    ])
   })
 
   it('leaves the document as the page wrote it, and lets the browser answer again', async () => {

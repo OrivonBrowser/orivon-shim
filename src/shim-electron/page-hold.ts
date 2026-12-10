@@ -2,13 +2,21 @@
 // go, in the order a parser would have run them, when a window loads the page. `seams.ts` states what a neighbour
 // may rely on (`PageHost`); this file is how a tab does it.
 //
-// Holding. A build gave every script of the page a type no browser runs, so the scripts hold themselves. The load
-// events are held at the window: a capture listener there is the first stop of every event the browser dispatches
-// into the document, and it stops the browser's own `readystatechange`, `DOMContentLoaded`, `load` and `pageshow`
-// before any listener of the preload or the page. A listener added at the window's capture phase before the host
-// was made has run by then, and hears the real events; every other listener hears the replayed ones only. An event
-// a script dispatches is not the browser's (its `isTrusted` is `false`) and passes. `document.readyState` is an own
-// getter on the document, over the browser's, that answers how far the page has been shown to have come.
+// Holding. A build gave every script of the page a type no browser runs, so the scripts hold themselves. The
+// browser's own `readystatechange`, `DOMContentLoaded`, `load` and `pageshow` are stopped by a listener, in one of
+// two places:
+// - While the page is held, none of its code has run, and the listener sits where each event is dispatched: on the
+//   document for the first two, on the window for the last two. It runs after every listener that was there before
+//   the host, so the browser's own code and a build's early file go on hearing the document load, and before every
+//   later one: a handler the parser sets from `<body onload>`, a listener main adds. A later listener at the capture
+//   phase would run first, and none of the page's can exist yet. `DOMContentLoaded` is stopped at the document, so
+//   it does not go on to the window.
+// - From the release on, the page's code listens, and may do so at the capture phase. The events are then stopped
+//   at the window's capture phase as well, which is the first stop of every event dispatched into the document: a
+//   real event still to come reaches no listener but one added at that same place before the host.
+// Every listener hears the replayed events, whichever real ones it heard. An event a script dispatches is not the
+// browser's (its `isTrusted` is `false`) and passes. `document.readyState` is an own getter on the document, over
+// the browser's, that answers how far the page has been shown to have come.
 //
 // Releasing. A browser runs a script element once, when it is first connected, so a held element can never run: it
 // is replaced, in its place, by a fresh element with its real type and every other attribute. The fresh elements
@@ -181,14 +189,23 @@ function holdingHost (env: HostEnv & { readonly config: BootConfig }, document: 
     if (event.type === 'load') realLoad.open()
     if (real() !== 'loading') parsed.open()
   }
+  /** Where the browser dispatches an event of a load. */
+  const targetOf = (type: typeof LOAD_EVENT_TYPES[number]): EventTarget => type === 'load' || type === 'pageshow' ? view : document
   Object.defineProperty(document, 'readyState', { configurable: true, enumerable: true, get: readShown })
-  for (const type of LOAD_EVENT_TYPES) view.addEventListener(type, stopReal, true)
+  for (const type of LOAD_EVENT_TYPES) targetOf(type).addEventListener(type, stopReal)
   if (real() !== 'loading') parsed.open()
   if (real() === 'complete') realLoad.open()
 
+  /** Stops the events ahead of every listener the page's code can add, wherever it adds it. */
+  const stopFirst = (): void => {
+    for (const type of LOAD_EVENT_TYPES) view.addEventListener(type, stopReal, true)
+  }
   /** Ends the hold: the browser's `readyState` answers again, and its events pass. */
   const letGo = (): void => {
-    for (const type of LOAD_EVENT_TYPES) view.removeEventListener(type, stopReal, true)
+    for (const type of LOAD_EVENT_TYPES) {
+      targetOf(type).removeEventListener(type, stopReal)
+      view.removeEventListener(type, stopReal, true)
+    }
     if (Object.getOwnPropertyDescriptor(document, 'readyState')?.get === readShown) delete (document as { readyState?: unknown }).readyState
   }
 
@@ -298,6 +315,7 @@ function holdingHost (env: HostEnv & { readonly config: BootConfig }, document: 
     release: () => {
       if (!held) return
       held = false
+      stopFirst()
       void run()
     },
     whenDomReady: () => dom.promise,
