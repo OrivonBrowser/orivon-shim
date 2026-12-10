@@ -46,6 +46,15 @@ pages share, `src/shim/bundler/shared-runtime.ts`, composes the runtime from the
 (`start-page-runtime.ts`) over a page host that holds nothing, loads the app and makes it ready, there being no main to
 wait for. Both start from `REAL_FACTORIES`, so the two hold the same `electron`.
 
+**The Electron identity (`identity.ts`)** is what an app reads at module top to know it runs in Electron:
+`process.versions.electron` and `.chrome`, `process.type`, an `Electron/` token in `navigator.userAgent`. In a page
+with a boot, the boot sets them from `BootConfig.identity` before the runtime script; main's own `process` inherits
+the versions and answers `type` `'browser'` (`runtime.ts`). A page that only imports `electron` starts with the
+identity script instead (`identity-script.ts`, `@orivon/shim/electron/identity`), which reads its versions off its
+own tag (`IdentityScriptAttributes` of `boot-contract.ts`). Only what the page reads changes: the `User-Agent` header
+a server receives is the browser's own. A tab with no `process` yet (its site not granted its permissions) gets the
+user agent token alone.
+
 **An Electron object that has events is an `EventEmitter` of `emitter.ts`**, this folder's own, which behaves as
 Node's does: listeners run at once and in order, and one that throws stops the rest and the error leaves `emit`.
 
