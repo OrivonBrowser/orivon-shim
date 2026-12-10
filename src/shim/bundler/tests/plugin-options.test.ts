@@ -1,0 +1,330 @@
+// The options of the plugin, each with a fixture app: `modules: 'shared'` (stubs over the one runtime of a built
+// Electron app), `role` (which `process` a bundle sees), `dirname` (what `__dirname` and `__filename` answer) and
+// `standIns` (a package's unmapped built-in or native addon throws when required, and is listed). Every one is off
+// until it is given: the first tests hold a bundle built with no option to the bytes it had without them.
+
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import esbuild from 'esbuild'
+import type { BuildOptions, Plugin, PluginBuild } from 'esbuild'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { RUNTIME_GLOBAL } from '../../../shim-electron/seams.js'
+import { orivonShimPlugin } from '../esbuild-plugin.js'
+import type { ShimPluginOptions, StandIn } from '../esbuild-plugin.js'
+import { REPOSITORY_ROOT } from './installed-layout.js'
+import { APP_PATH, MAIN_DIRNAME, runBundles } from './run-bundles.js'
+
+type Format = 'iife' | 'esm'
+const FORMATS: readonly Format[] = ['iife', 'esm']
+const EXAMPLE = fileURLToPath(new URL('../../../../examples/node-server/server.mjs', import.meta.url))
+
+let dir = ''
+beforeAll(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), 'orivon-options-'))) })
+afterAll(() => { rmSync(dir, { recursive: true, force: true }) })
+
+/** Writes a fixture app's files below a folder of its own and answers that folder. */
+function app (name: string, files: Record<string, string>): string {
+  const root = join(dir, name)
+  for (const [path, contents] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true })
+    writeFileSync(join(root, path), contents)
+  }
+  return root
+}
+
+/** Bundles `entry` of the app at `root` with the plugin given `options`, or with no argument at all for `undefined`. */
+async function bundle (root: string, entry: string, options: ShimPluginOptions | undefined, format: Format = 'iife', more: BuildOptions = {}): Promise<{ text: string, inputs: string[] }> {
+  const built = await esbuild.build({
+    entryPoints: [join(root, entry)], absWorkingDir: root, bundle: true, platform: 'node', format, write: false, metafile: true, logLevel: 'silent',
+    plugins: [options === undefined ? orivonShimPlugin() : orivonShimPlugin(options)], ...more
+  })
+  return { text: built.outputFiles?.[0]?.text ?? '', inputs: Object.keys(built.metafile?.inputs ?? {}) }
+}
+
+async function failure (root: string, entry: string, options: ShimPluginOptions | undefined): Promise<string[]> {
+  const error = await bundle(root, entry, options).then(() => undefined, (thrown: esbuild.BuildFailure) => thrown)
+  return error?.errors.map((each) => each.text) ?? []
+}
+
+/** How many times `needle` is in `text`. */
+function count (text: string, needle: string): number {
+  return text.split(needle).length - 1
+}
+
+/** What a plugin registers and what it does to the options it was handed, read without running a build. */
+function registrations (plugin: Plugin): { hooks: string[], options: BuildOptions } {
+  const hooks: string[] = []
+  const options: BuildOptions = {}
+  const record = (kind: string) => (given: { filter: RegExp, namespace?: string }): void => { hooks.push(`${kind} ${given.namespace ?? 'any'} ${given.filter.source}`) }
+  void plugin.setup({
+    initialOptions: options,
+    onResolve: record('onResolve'),
+    onLoad: record('onLoad'),
+    onStart: () => { hooks.push('onStart') },
+    onEnd: () => { hooks.push('onEnd') }
+  } as unknown as PluginBuild)
+  return { hooks, options }
+}
+
+describe('with no option', () => {
+  it('writes the example app\'s bundle as it does with every option at its default', async () => {
+    const options: BuildOptions = { entryPoints: [EXAMPLE], absWorkingDir: REPOSITORY_ROOT, bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent' }
+    const none = await esbuild.build({ ...options, plugins: [orivonShimPlugin()] })
+    const defaults = await esbuild.build({ ...options, plugins: [orivonShimPlugin({ modules: 'bundled' })] })
+    expect(none.outputFiles?.[0]?.text).toContain('src/shim/fs/fs.ts')
+    expect(defaults.outputFiles?.[0]?.text).toBe(none.outputFiles?.[0]?.text)
+  }, 60_000)
+
+  it('leaves a bundle that names process, __dirname and no built-in as esbuild alone writes it, and so does role without shared modules', async () => {
+    const root = app('neutral', {
+      'main.js': "import { where } from './lib/where.js'\nglobalThis.out = [typeof process, process.type, __dirname, __filename, where]\n",
+      'lib/where.js': 'export const where = __dirname\n'
+    })
+    const build: BuildOptions = { entryPoints: [join(root, 'main.js')], absWorkingDir: root, bundle: true, platform: 'node', format: 'iife', write: false, logLevel: 'silent' }
+    const alone = (await esbuild.build(build)).outputFiles?.[0]?.text
+    expect(alone).toContain('__dirname')
+    expect((await bundle(root, 'main.js', undefined)).text).toBe(alone)
+    expect((await bundle(root, 'main.js', { role: 'main' })).text).toBe(alone)
+  })
+
+  it('registers no hook of an option and leaves the build\'s options as they were given', () => {
+    const optional = /orivon-shim-(?:shared|stand-in|free)|\\\.node|onStart|onEnd|\[jt\]s/
+    const none = registrations(orivonShimPlugin())
+    expect(none.options).toEqual({})
+    expect(none.hooks.filter((hook) => optional.test(hook))).toEqual([])
+    const all = registrations(orivonShimPlugin({ modules: 'shared', role: 'main', dirname: 'main-folder', standIns: [] }))
+    expect(all.options.inject).toHaveLength(1)
+    expect(all.hooks.filter((hook) => optional.test(hook)).length).toBeGreaterThanOrEqual(6)
+    expect(all.hooks.filter((hook) => !optional.test(hook))).toEqual(none.hooks)
+  })
+})
+
+describe('modules: shared', () => {
+  const SOURCE = [
+    "import { readFileSync } from 'fs'",
+    "import path from 'node:path'",
+    "import * as events from 'events'",
+    "const { app } = require('electron')",
+    "const again = require('node:fs')",
+    "globalThis.out = { read: typeof readFileSync, joined: path.join('a', 'b'), emitter: typeof events.EventEmitter, app: app.name, one: again.readFileSync === readFileSync }"
+  ].join('\n')
+
+  it.each(FORMATS)('holds no built-in and no electron, each a stub over the runtime\'s require (%s)', async (format) => {
+    const root = app(`shared-${format}`, { 'main.js': SOURCE })
+    const { text, inputs } = await bundle(root, 'main.js', { modules: 'shared' }, format)
+    // The module behind the free name `process` is an input of every such build, and in no bundle that never names it.
+    expect(inputs.sort()).toEqual(['main.js', 'orivon-shim-free:process', 'orivon-shim-shared:electron', 'orivon-shim-shared:events', 'orivon-shim-shared:fs', 'orivon-shim-shared:path'])
+    expect(text).not.toContain('runtime.process')
+    // One stub a module, whichever of its two names an import wrote, and its body is the seam's.
+    expect(count(text, `module.exports = globalThis.${RUNTIME_GLOBAL}.runtime.require("fs");`)).toBe(1)
+    expect(text).not.toContain('node:fs')
+    const ran = runBundles(dir, [{ text, format }])
+    expect(ran.status, ran.stderr).toBe(0)
+    expect(ran.out).toEqual({ read: 'function', joined: 'a/b', emitter: 'function', app: 'stand-in app', one: true })
+    expect([...ran.asked ?? []].sort()).toEqual(['electron', 'events', 'fs', 'path'])
+  })
+
+  it('asks the runtime for a module when the bundle first needs it, not as the bundle loads', async () => {
+    const root = app('shared-lazy', { 'main.js': "globalThis.out = { later: () => require('fs') }\n" })
+    const { text } = await bundle(root, 'main.js', { modules: 'shared' })
+    expect(runBundles(dir, [{ text, format: 'iife' }]).asked).toEqual([])
+  })
+
+  it('keeps node:sqlite and its engine in the bundle that opens a database', async () => {
+    const root = app('shared-sqlite', { 'main.js': "import 'orivon-node-shim/sqlite-ready'\nimport { DatabaseSync } from 'node:sqlite'\nimport { join } from 'node:path'\nglobalThis.out = [DatabaseSync, join]\n" })
+    const { text, inputs } = await bundle(root, 'main.js', { modules: 'shared' }, 'esm', { nodePaths: [join(REPOSITORY_ROOT, 'node_modules')] })
+    expect(inputs.some((input) => input.endsWith('src/shim/sqlite/index.ts'))).toBe(true)
+    expect(inputs.some((input) => input.endsWith('@sqlite.org/sqlite-wasm/dist/index.mjs'))).toBe(true)
+    expect(inputs).toContain('orivon-shim-shared:path')
+    expect(text).not.toMatch(/runtime\.require\("(?:node:)?sqlite"\)/)
+  }, 60_000)
+
+  it('fails on an unmapped built-in of the app\'s own, in the words it has without the option', async () => {
+    const root = app('shared-unmapped', { 'main.js': "import 'cluster'\n" })
+    expect(await failure(root, 'main.js', { modules: 'shared' })).toEqual([`'cluster' is a Node builtin the Orivon shim has no module for (imported from ${join(root, 'main.js')}); see src/shim/module-map.ts`])
+  })
+})
+
+describe('role', () => {
+  const SOURCE = [
+    "import fromModule from 'node:process'",
+    "const required = require('process')",
+    'function shadowed (process) { return process.type }',
+    'globalThis.out = {',
+    '  type: process.type, kind: typeof process, argv: process.argv.length, resources: process.resourcesPath ?? null,',
+    "  same: fromModule === process && required === process, shadowed: shadowed({ type: 'mine' }), realm: globalThis.process.type ?? null",
+    '}'
+  ].join('\n')
+  const SEEN = { kind: 'object', same: true, shadowed: 'mine', realm: null }
+
+  it.each(FORMATS)('gives main a process of its own: the free name and the process module, read from the runtime once (%s)', async (format) => {
+    const root = app(`role-main-${format}`, { 'main.js': SOURCE })
+    const { text } = await bundle(root, 'main.js', { modules: 'shared', role: 'main' }, format)
+    expect(count(text, `globalThis.${RUNTIME_GLOBAL}.runtime.process("main")`)).toBe(1)
+    const ran = runBundles(dir, [{ text, format }])
+    expect(ran.status, ran.stderr).toBe(0)
+    expect(ran.out).toEqual({ ...SEEN, type: 'browser', argv: 1, resources: '/orivon/app/.orivon/install' })
+    expect(ran.asked).toEqual([])
+  })
+
+  it.each([['preload', 'renderer'], ['page', 'renderer'], ['process', 'utility']] as const)('gives %s the process the runtime answers for it, whose type is %s', async (role, type) => {
+    const root = app(`role-${role}`, { 'main.js': SOURCE })
+    const { text } = await bundle(root, 'main.js', { modules: 'shared', role })
+    expect(count(text, `runtime.process("${role}")`)).toBe(1)
+    expect(runBundles(dir, [{ text, format: 'iife' }]).out).toMatchObject({ ...SEEN, type, resources: null })
+  })
+
+  it('is page where none is given', async () => {
+    const root = app('role-default', { 'main.js': 'globalThis.out = process.type\n' })
+    expect((await bundle(root, 'main.js', { modules: 'shared' })).text).toContain('runtime.process("page")')
+  })
+
+  it('leaves a bundle that never names process without one', async () => {
+    const root = app('role-unused', { 'main.js': 'globalThis.out = 1\n' })
+    expect((await bundle(root, 'main.js', { modules: 'shared', role: 'main' })).text).not.toContain('runtime.process')
+  })
+})
+
+describe('dirname', () => {
+  const FILES = {
+    'src/main/index.js': "import './lib/deep.js'\nimport '../../root.js'\nimport 'packaged'\nimport '../../../outside/shared.js'\nglobalThis.out.index = [__dirname, __filename]\n",
+    'src/main/lib/deep.js': 'globalThis.out = { deep: [__dirname, __filename] }\n',
+    'root.js': 'globalThis.out.root = [__dirname, __filename]\n',
+    'node_modules/packaged/index.js': 'globalThis.out.packaged = [__dirname, __filename]\n',
+    '../outside/shared.js': 'globalThis.out.outside = [__dirname, __filename]\n'
+  }
+
+  it.each(FORMATS)('main-folder gives every module the built main\'s folder, read from the boot config as the bundle runs (%s)', async (format) => {
+    const root = app(`dirname-main-${format}/app`, FILES)
+    const { text } = await bundle(root, 'src/main/index.js', { dirname: 'main-folder' }, format)
+    expect(text).not.toContain(MAIN_DIRNAME)
+    expect(runBundles(dir, [{ text, format }]).out).toEqual({
+      deep: [MAIN_DIRNAME, `${MAIN_DIRNAME}/deep.js`],
+      root: [MAIN_DIRNAME, `${MAIN_DIRNAME}/root.js`],
+      packaged: [MAIN_DIRNAME, `${MAIN_DIRNAME}/index.js`],
+      outside: [MAIN_DIRNAME, `${MAIN_DIRNAME}/shared.js`],
+      index: [MAIN_DIRNAME, `${MAIN_DIRNAME}/index.js`]
+    })
+  })
+
+  it.each(FORMATS)('source-folder gives each module its own folder, mirrored under the app path (%s)', async (format) => {
+    const root = app(`dirname-source-${format}/app`, FILES)
+    const { text } = await bundle(root, 'src/main/index.js', { dirname: 'source-folder', appRoot: root }, format)
+    expect(text).not.toContain(APP_PATH)
+    expect(text).not.toContain(dir)
+    expect(runBundles(dir, [{ text, format }]).out).toEqual({
+      deep: [`${APP_PATH}/src/main/lib`, `${APP_PATH}/src/main/lib/deep.js`],
+      root: [APP_PATH, `${APP_PATH}/root.js`],
+      packaged: [`${APP_PATH}/node_modules/packaged`, `${APP_PATH}/node_modules/packaged/index.js`],
+      // A file above the app's folder is mirrored as if its path started there.
+      outside: [`${APP_PATH}/outside`, `${APP_PATH}/outside/shared.js`],
+      index: [`${APP_PATH}/src/main`, `${APP_PATH}/src/main/index.js`]
+    })
+  })
+
+  it('takes the build\'s working folder for the app\'s folder where appRoot is not given', async () => {
+    const root = app('dirname-cwd', { 'src/main.js': 'globalThis.out = __dirname\n' })
+    const { text } = await bundle(root, 'src/main.js', { dirname: 'source-folder' })
+    expect(runBundles(dir, [{ text, format: 'iife' }]).out).toBe(`${APP_PATH}/src`)
+  })
+
+  it('binds only a name the module leaves free, after its hashbang and its directive, in JavaScript and TypeScript', async () => {
+    const root = app('dirname-careful', {
+      'main.js': [
+        "import { pair } from './own.js'", "import strict from './strict.cjs'", "import { dir } from './bin.js'", "import { inner } from './param.js'", "import { typed } from './typed.ts'",
+        "globalThis.out = { pair, strict, dir, inner: inner('given'), typed }"
+      ].join('\n'),
+      // The module's own declaration stands; the other name is still bound.
+      'own.js': "const __dirname = '/mine'\nexport const pair = [__dirname, __filename]\n",
+      // A function called plainly has no `this` only while the directive is one.
+      'strict.cjs': "// a header\n'use strict'\nmodule.exports = [(function () { return this === undefined })(), __dirname]\n",
+      'bin.js': '#!/usr/bin/env node\n/* a header */\nexport const dir = __dirname\n',
+      'param.js': 'export function inner (__dirname) { return __dirname }\n',
+      'typed.ts': 'export const typed: string = __filename\n'
+    })
+    const { text } = await bundle(root, 'main.js', { dirname: 'source-folder', appRoot: root })
+    expect(runBundles(dir, [{ text, format: 'iife' }]).out).toEqual({
+      pair: ['/mine', `${APP_PATH}/own.js`], strict: [true, APP_PATH], dir: APP_PATH, inner: 'given', typed: `${APP_PATH}/typed.ts`
+    })
+    // own.js, strict.cjs, bin.js and typed.ts each bind one name; param.js binds none.
+    expect(count(text, `globalThis.${RUNTIME_GLOBAL}.env.config.appPath`)).toBe(4)
+  })
+
+  it('leaves a module that names neither to the build, so another plugin\'s onLoad still gets it', async () => {
+    const root = app('dirname-untouched', { 'main.js': "import './plain.js'\nglobalThis.out = __dirname\n", 'plain.js': 'globalThis.plain = 1\n' })
+    const seen: string[] = []
+    const mine: Plugin = { name: 'mine', setup (build) { build.onLoad({ filter: /\.js$/ }, (args) => { seen.push(args.path.slice(root.length + 1)); return undefined }) } }
+    await esbuild.build({ entryPoints: [join(root, 'main.js')], bundle: true, write: false, logLevel: 'silent', plugins: [orivonShimPlugin({ dirname: 'main-folder' }), mine] })
+    expect(seen).toEqual(['plain.js'])
+  })
+})
+
+describe('standIns', () => {
+  const PACKAGE = {
+    'node_modules/clustered/index.js': "exports.load = () => require('cluster')\nexports.native = () => require('./build/Release/addon.node')\nexports.sea = () => require(\"node:sea\")\n",
+    'node_modules/clustered/build/Release/addon.node': '\u007fELF'
+  }
+  const CAUGHT = "const caught = (run) => { try { run(); return 'no throw' } catch (error) { return [error.code, error.message] } }\n"
+
+  it.each(FORMATS)('makes a package\'s unmapped built-in or native addon a module that throws by name when required, and lists each (%s)', async (format) => {
+    const root = app(`stand-ins-${format}`, { ...PACKAGE, 'main.js': `import pkg from 'clustered'\n${CAUGHT}globalThis.out = { load: caught(pkg.load), native: caught(pkg.native), sea: caught(pkg.sea) }\n` })
+    const standIns: StandIn[] = []
+    const { text } = await bundle(root, 'main.js', { standIns }, format)
+    const file = join(root, 'node_modules', 'clustered', 'index.js')
+    expect(standIns).toEqual([
+      { kind: 'builtin', name: 'cluster', file, line: 1 },
+      { kind: 'addon', name: './build/Release/addon.node', file, line: 2 },
+      { kind: 'builtin', name: 'node:sea', file, line: 3 }
+    ])
+    expect(text).not.toContain(dir)
+    const ran = runBundles(dir, [{ text, format }])
+    expect(ran.status, ran.stderr).toBe(0)
+    expect(ran.out).toEqual({
+      load: ['MODULE_NOT_FOUND', "'cluster' is a Node builtin the Orivon shim has no module for"],
+      native: ['MODULE_NOT_FOUND', "'clustered/build/Release/addon.node' is a native addon, which a bundle does not hold"],
+      sea: ['MODULE_NOT_FOUND', "'node:sea' is a Node builtin the Orivon shim has no module for"]
+    })
+  })
+
+  it('throws as the importing module loads when a package imports one, whatever names it asks for', async () => {
+    const root = app('stand-ins-import', {
+      'node_modules/imports/package.json': '{ "name": "imports", "main": "index.mjs" }',
+      'node_modules/imports/index.mjs': "import { isPrimary } from 'node:cluster'\nexport const primary = isPrimary\n",
+      'main.js': "globalThis.out = 'before'\nimport('imports').then(() => { globalThis.out = 'loaded' }, (error) => { globalThis.out = error.message })\n"
+    })
+    const standIns: StandIn[] = []
+    const { text } = await bundle(root, 'main.js', { standIns }, 'esm')
+    expect(standIns).toEqual([{ kind: 'builtin', name: 'node:cluster', file: join(root, 'node_modules', 'imports', 'index.mjs'), line: 1 }])
+    expect(runBundles(dir, [{ text, format: 'esm' }]).out).toBe("'node:cluster' is a Node builtin the Orivon shim has no module for")
+  })
+
+  it('leaves the app\'s own unmapped built-in the build error it is, in the same words, and its own .node file esbuild\'s error', async () => {
+    const root = app('stand-ins-own', { 'builtin.js': "import 'cluster'\n", 'native.js': "require('./addon.node')\n", 'addon.node': '\u007fELF' })
+    const standIns: StandIn[] = []
+    expect(await failure(root, 'builtin.js', { standIns })).toEqual([`'cluster' is a Node builtin the Orivon shim has no module for (imported from ${join(root, 'builtin.js')}); see src/shim/module-map.ts`])
+    const native = await failure(root, 'native.js', { standIns })
+    expect(native).toEqual(await failure(root, 'native.js', undefined))
+    expect(native[0]).toContain('No loader is configured for ".node" files')
+    expect(standIns).toEqual([])
+  })
+
+  it('fails on a package\'s unmapped built-in where the option is not given, as before', async () => {
+    const root = app('stand-ins-off', { ...PACKAGE, 'main.js': "import pkg from 'clustered'\nglobalThis.out = pkg\n" })
+    const errors = await failure(root, 'main.js', undefined)
+    expect(errors).toContain(`'cluster' is a Node builtin the Orivon shim has no module for (imported from ${join(root, 'node_modules', 'clustered', 'index.js')}); see src/shim/module-map.ts`)
+  })
+
+  it('holds the stand-ins of the build that ran last', async () => {
+    const root = app('stand-ins-again', { ...PACKAGE, 'main.js': "import pkg from 'clustered'\nglobalThis.out = pkg\n", 'plain.js': 'globalThis.out = 1\n' })
+    const standIns: StandIn[] = []
+    const plugin = orivonShimPlugin({ standIns })
+    const build = async (entry: string): Promise<unknown> => await esbuild.build({ entryPoints: [join(root, entry)], bundle: true, platform: 'node', write: false, logLevel: 'silent', plugins: [plugin] })
+    await build('main.js')
+    await build('main.js')
+    expect(standIns).toHaveLength(3)
+    await build('plain.js')
+    expect(standIns).toEqual([])
+  })
+})

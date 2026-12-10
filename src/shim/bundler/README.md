@@ -1,9 +1,12 @@
 # `src/shim/bundler/`: the esbuild plugin a port bundles with
 
 **What lives here.** [`esbuild-plugin.ts`](esbuild-plugin.ts), an esbuild plugin that points a
-bundle's Node builtins (`fs`, `net`, `http`, `child_process`, `events`, ...) at this shim, and
-[`alias-table.generated.json`](alias-table.generated.json), the table it reads. It is
-tied to no Electron API: it runs in the build tool's Node, never in a page.
+bundle's Node builtins (`fs`, `net`, `http`, `child_process`, `events`, ...) at this shim;
+[`plugin-options.ts`](plugin-options.ts), what its options add for the bundles of a built Electron app;
+[`alias-table.generated.json`](alias-table.generated.json), the table it reads; and
+[`shared-runtime.ts`](shared-runtime.ts), the entry of the script those bundles share their modules through. The
+plugin is tied to no Electron API: it runs in the build tool's Node, never in a page. Three files here are what it
+puts in a page: `shared-runtime.ts`, and the stand-in modules `empty.cjs` and `remote-main.cjs`.
 
 ## Using it from a port
 
@@ -12,8 +15,9 @@ import { build } from 'esbuild'
 import { orivonShimPlugin, virtualRoot } from '@orivon/shim'
 ```
 
-The package's main export is [`index.js`](index.js): [`esbuild-plugin.ts`](esbuild-plugin.ts) with its types removed, and
-`index.d.ts` beside it, because Node strips no types from a file below `node_modules`, where an installed package
+The package's main export is [`index.js`](index.js): [`esbuild-plugin.ts`](esbuild-plugin.ts) and
+[`plugin-options.ts`](plugin-options.ts) as one file with their types removed, and `index.d.ts`, the plugin's
+declarations, beside it, because Node strips no types from a file below `node_modules`, where an installed package
 lives. `tests/plugin-js.test.ts` fails when either is stale; `ORIVON_WRITE_PLUGIN_JS=1` rewrites them. A checkout of
 this repository serves the same plugin by path (`src/shim/bundler/index.js`), or the `.ts` itself under
 Node 22.18 or later (type stripping is on by default) or `--experimental-strip-types`.
@@ -79,7 +83,12 @@ it is the `Database` function itself, as the package's `module.exports = Databas
   finds from the plugin's own directory (beside the shim in the port's `node_modules`, where npm hoists it, or below
   the shim), whatever directory the port builds from.
 - The package `better-sqlite3` resolves to the adapter in `sqlite/`, apart from the table: a row of
-  `module-map.ts` is a Node builtin.
+  `module-map.ts` is a Node builtin, or a name of `electron`.
+- `electron` has seven names, each a row that names one file: `electron`, `electron/main`, `electron/renderer`,
+  `electron/common`, `electron/utility`, `@electron/remote` and `@electron/remote/renderer`. A bundle holds the
+  Electron module once, however many of them it imports. `@electron/remote/main` is not that module and is no row: it
+  resolves to [`remote-main.cjs`](remote-main.cjs), whatever package of that name the port has installed. Main and
+  the page share a realm, so its `initialize` and `enable` do nothing.
 - Any other Node builtin (`cluster`, `v8`, `inspector`, ...) fails the build with
   an error naming the specifier and the file that imported it. Left to esbuild, `platform: 'node'`
   would keep it as an external `import`, and the bundle would fail only when run.
@@ -93,10 +102,103 @@ it is the `Database` function itself, as the package's `module.exports = Databas
   is listed before `orivonShimPlugin()`: esbuild runs the `onLoad` callbacks in plugin order and the first to return
   contents takes the file, and with it the notice.
 
+## Options
+
+`orivonShimPlugin()` with no argument does what the list above says and nothing more: it registers no other hook and
+writes the bytes it wrote before it took options (`tests/plugin-options.test.ts`). Each option adds one thing for a
+build that turns an Electron app into a page, where the app's main process, its preload and its page's own scripts are
+bundles of one page, started by a boot script ([`src/shim-electron/`](../../shim-electron/README.md)):
+
+```js
+const standIns = []
+await build({
+  entryPoints: ['src/main/index.js'],
+  bundle: true,
+  platform: 'node',
+  format: 'iife',
+  plugins: [orivonShimPlugin({ modules: 'shared', role: 'main', dirname: 'source-folder', appRoot: projectDir, standIns })]
+})
+for (const { kind, name, file, line } of standIns) console.warn(`${file}:${line}: ${name} (${kind}) throws when required`)
+```
+
+| Option | Values | Left out |
+|---|---|---|
+| `modules` | `'bundled'`, `'shared'` | `'bundled'`: the shim's modules are in the bundle |
+| `role` | `'page'`, `'main'`, `'preload'`, `'process'` | `'page'`; read only with `modules: 'shared'` |
+| `dirname` | `'main-folder'`, `'source-folder'` | `__dirname` and `__filename` stay the free names esbuild leaves |
+| `appRoot` | a folder | the build's working folder; read only with `dirname: 'source-folder'` |
+| `standIns` | an array the plugin fills | a package's unmapped builtin fails the build |
+
+**`modules: 'shared'`: the bundle holds no builtin and no `electron`.** Every row of the table, and
+`@electron/remote/main`, resolves to a stub whose whole body is
+`module.exports = globalThis.__orivonElectron.runtime.require('<specifier>')`, one stub a row
+whichever of its two names (`fs`, `node:fs`) an import wrote. `globalThis.__orivonElectron` is the one global of the
+Electron runtime ([`seams.ts`](../../shim-electron/seams.ts)), and its `runtime` is the script the page's boot loads
+before main: so main, the preload and the page get the same `fs`, the same `events` and the same `electron`. The stub
+is CommonJS. A `require()` therefore gets the module object itself, and esbuild reads each name of
+`import { readFileSync } from 'fs'` off that object where the code uses it, so the plugin needs no list of a module's
+exports and the bundle is the same in `iife` and `esm` output. A stub asks the runtime when the first module that
+needs it starts, never as the bundle loads. It asks by the name the runtime holds a module under: the bare one, which
+answers the `node:` form too. One row stays in the bundle: `node:sqlite`, with its engine,
+`orivon-node-shim/sqlite-ready` and the `better-sqlite3` adapter, because the engine starts asynchronously and fetches
+`sqlite3.wasm` beside the module that holds it, and a classic script can do neither. An unmapped builtin fails the
+build as it does without the option.
+
+**`role`: whose `process` the bundle sees.** With shared modules the free name `process`, in every file of the
+bundle, and the modules `process` and `node:process`, are `globalThis.__orivonElectron.runtime.process('<role>')`. The
+runtime answers main an object that inherits from the page's `process` and carries its own `type`, `argv` and
+`resourcesPath`, and every other role the `process` of the realm it runs in; the values are the runtime's, set as the
+page boots, never the build's. The bundle asks once, as it starts, and a bundle that never names `process` does not
+ask. It is esbuild's `inject`: the plugin adds one entry to the build's `inject` list, so a `define` of
+`process.env.NODE_ENV` still wins, and `globalThis.process` written out in full is the page's own.
+
+**`dirname`: what `__dirname` and `__filename` answer.** Under `platform: 'node'` esbuild leaves both as free
+names, which a page does not have. With the option, each module that reads one starts with a declaration of it, placed
+after a hashbang and a `'use strict'` so the directive stays one, and on the line the module's code starts on so no
+line moves. The values are expressions over `globalThis.__orivonElectron.env.config`, the config the page's boot was
+given, evaluated when the module starts: the bundle holds no app path.
+
+- `'main-folder'`: `config.mainDirname` in every module, and that folder with the module's own file name for
+  `__filename`. It is for an app whose own build writes main as one file: every module of it saw that file's folder.
+- `'source-folder'`: `config.appPath` with the module's folder as it lies below `appRoot`, so `src/main/lib/x.js`
+  reads `<appPath>/src/main/lib`, and a package's module `<appPath>/node_modules/<package>/...`. A file above
+  `appRoot` is placed as if its path started there.
+
+Which names a module reads is esbuild's own answer (a `transform` of the file with a `define` for each name, which
+replaces a name only where nothing binds it): a module that declares `__dirname` itself keeps its own, and a
+parameter of that name is left alone. This is the plugin's one `onLoad` for files outside the package, registered only
+with this option. It takes a file only when the file reads one of the two names, hands it on with the loader the
+build gives its extension, and leaves every other file to the build, so a port's own `onLoad` listed after the plugin
+still gets those.
+
+**`standIns`: a package's missing module throws when required, and is listed.** An unmapped builtin, or a `.node`
+file, that a file below a `node_modules` folder imports resolves to a module that throws by name:
+`'cluster' is a Node builtin the Orivon shim has no module for`, or
+`'<package>/build/Release/addon.node' is a native addon, which a bundle does not hold`. The error's `code` is
+`MODULE_NOT_FOUND`, Node's for a module that is not installed, so a package that requires an optional module inside
+`try` takes its other path. A `require()` throws where it is called; an `import` throws as the importing module
+starts. Each is added to the array once per importing file, as `{ kind: 'builtin' | 'addon', name, file, line }`:
+the specifier as written, the importing file's absolute path, and the line that first names it (0 where it was not
+found). The array is emptied when a build starts and sorted by file and line when it ends, so it always holds the
+stand-ins of the build that ran last. In the port's own files nothing changes: an unmapped builtin is the error
+above, in the same words, and a `.node` file is esbuild's own error. An addon a package finds by a computed path
+(`bindings`, `node-gyp-build`) is never seen by a build, and is not listed.
+
+### The shared runtime
+
+[`shared-runtime.ts`](shared-runtime.ts) is the entry of the script that `modules: 'shared'` stubs read. Bundled with
+`orivonShimPlugin()`, with no option, as a classic script (`format: 'iife'`), it gives the runtime at
+`globalThis.__orivonElectron.runtime` every builtin of the table but `node:sqlite`, each under its bare name, with
+one `runtime.define('<name>', require('<name>'))` a row: the plugin resolves each `require()`, so the runtime holds
+what `require()` answers in Node. `electron`, under each of its names, is the runtime's own to answer. Every builtin
+is evaluated as the script loads. `tests/shared-runtime.test.ts` holds the list equal to the table, and runs a main
+and a preload built with shared modules against the script.
+
 ## Design notes
 
 **The plugin loads without this repository's TypeScript setup.** It is erasable TypeScript, imports
-only `node:` modules and `import type` from esbuild, and reads its alias table as JSON, because a
+only `node:` modules, `import type` from esbuild and [`plugin-options.ts`](plugin-options.ts) by the name the file
+has, and reads its alias table as JSON, because a
 port loads it by absolute path under Node's type stripping: no `.js` specifier that names a `.ts`
 file, no tsconfig paths, no `enum`. `tests/esbuild-plugin.test.ts` loads it that way from a
 temporary directory. `tests/alias-table.test.ts` fails when the JSON is stale;
@@ -174,4 +276,6 @@ object, and a copy of the namespace only when a module has no default.
 **What it may depend on.** Node's own modules, and `import type` from `esbuild`.
 **What it must never import.** Any other file of this repository, Orivon's [`src/broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker)
 or `electron`. `is-shim-source.ts` treats this directory as build tooling: a module here resolves
-`node:fs` to Node's own.
+`node:fs` to Node's own. [`shared-runtime.ts`](shared-runtime.ts) is the one file here that is not build tooling: it
+runs in the page, imports the runtime's global name and types from [`seams.ts`](../../shim-electron/seams.ts), and
+reaches every builtin by a `require()` that the plugin resolves. No test imports it; it is only ever bundled.
