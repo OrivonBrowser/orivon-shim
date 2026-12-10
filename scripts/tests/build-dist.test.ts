@@ -1,0 +1,205 @@
+// dist/ as a bundler other than esbuild gets it: every Node module compiled, at the path the alias table names, with
+// the exports of its source; `require()` answered with the module itself; the Electron module, its server stub and its
+// classic scripts; the types. Built once, into a folder of its own.
+
+import { execFileSync } from 'node:child_process'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { runInNewContext } from 'node:vm'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { aliasesFor, buildDist, type DistResult } from '../build-dist.js'
+import { installFakeOrivon } from './support/fake-orivon.js'
+
+const ROOT = fileURLToPath(new URL('../../', import.meta.url))
+const TABLE = JSON.parse(readFileSync(join(ROOT, 'src/shim/bundler/alias-table.generated.json'), 'utf8')) as { entries: { specifier: string, kind: 'local' | 'package', implementation: string, prefixOnly?: boolean }[] }
+const NODE_EXPORTS = JSON.parse(readFileSync(join(ROOT, 'src/shim/node-builtin-exports.generated.json'), 'utf8')) as { modules: Record<string, { functions: string[], data: string[] }> }
+const nodeRows = TABLE.entries.filter((row) => !row.implementation.startsWith('../shim-electron/'))
+
+let scratch: string
+let out: string
+let result: DistResult
+
+beforeAll(async () => {
+  scratch = mkdtempSync(join(tmpdir(), 'orivon-dist-'))
+  out = join(scratch, 'dist')
+  result = await buildDist(out)
+}, 120_000)
+
+afterAll(() => {
+  vi.unstubAllGlobals()
+  rmSync(scratch, { recursive: true, force: true })
+})
+
+/** Imports a file by its path, as the test environment loads any module. */
+async function load (file: string): Promise<Record<string, unknown>> {
+  return await import(pathToFileURL(file).href) as Record<string, unknown>
+}
+
+/** Every file under `dir`, relative, with `/`. */
+function filesUnder (dir: string): string[] {
+  return readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name).slice(dir.length + 1).split('\\').join('/')).sort()
+}
+
+describe('the Node modules', () => {
+  it('writes an ES entry, a CommonJS twin and types for every Node row of the alias table, and no other entry', () => {
+    const files = filesUnder(out)
+    for (const row of nodeRows) {
+      expect(files).toContain(`node/${row.specifier}.js`)
+      expect(files).toContain(`types/${row.specifier}.d.ts`)
+      expect(files).toContain(`cjs/${row.specifier}.cjs`)
+    }
+    const entries = files.filter((file) => file.startsWith('node/') && file.endsWith('.js'))
+    expect(entries).toHaveLength(nodeRows.length)
+    expect(files).not.toContain('node/electron.js')
+  })
+
+  it('gives each entry the exports its source has', async () => {
+    installFakeOrivon()
+    for (const row of nodeRows) {
+      const built = Object.keys(await load(join(out, 'node', `${row.specifier}.js`))).sort()
+      if (row.kind === 'local') {
+        const source = Object.keys(await load(join(ROOT, 'src/shim', row.implementation.replace(/\.js$/, '.ts')))).sort()
+        expect(built, row.specifier).toEqual(source)
+      } else {
+        // A package row is CommonJS: the entry reads each of Node's names for the module off it.
+        const node = NODE_EXPORTS.modules[row.specifier]!
+        expect(built, row.specifier).toEqual(['default', ...node.functions, ...node.data].sort())
+      }
+    }
+  }, 60_000)
+
+  it('shares a module two entries import: one file holds it, and both entries load it from there', () => {
+    const holding = filesUnder(out).filter((file) => file.endsWith('.js') && readFileSync(join(out, file), 'utf8').includes('// src/shim/orivon-global.ts'))
+    expect(holding).toHaveLength(1)
+    expect(holding[0]).toMatch(/^chunks\//)
+    const chunk = holding[0]!.slice('chunks/'.length)
+    for (const entry of ['node/fs.js', 'node/http.js']) expect(readFileSync(join(out, entry), 'utf8')).toContain(`/chunks/${chunk}`)
+  })
+
+  it('answers require() with the module itself, the one instance the ES entry holds', () => {
+    const require = createRequire(join(out, 'cjs', 'x.cjs'))
+    const events = require(join(out, 'cjs', 'events.cjs')) as { (): void, EventEmitter: unknown }
+    expect(typeof events).toBe('function')
+    expect(events.EventEmitter).toBe(events)
+    expect((require(join(out, 'cjs', 'path.cjs')) as { join: (...parts: string[]) => string }).join('a', 'b')).toBe('a/b')
+    expect(require(join(out, 'cjs', 'path', 'posix.cjs'))).toBe(require(join(out, 'cjs', 'path.cjs')))
+    expect(require(join(out, 'cjs', 'events.cjs'))).toBe((require(join(out, 'node', 'events.js')) as { default: unknown }).default)
+  })
+
+  it('keeps the MIT notice in every file that holds code of the package\'s own sources', () => {
+    for (const file of filesUnder(out).filter((name) => name.endsWith('.js'))) {
+      const code = readFileSync(join(out, file), 'utf8')
+      // esbuild names each module it bundles in a comment above its code; a `require()` wrapper the plugin writes is not one of the package's files.
+      if (/^\/\/ src\/shim(?:-electron)?\/\S+\.ts$/m.test(code)) expect(code, file).toContain('@orivon/shim, MIT License.')
+    }
+  })
+
+  it('puts sqlite3.wasm beside the file that holds the engine, and leaves no worker script for a bundler to look for', () => {
+    const engine = filesUnder(out).filter((file) => file.endsWith('.js') && readFileSync(join(out, file), 'utf8').includes('new URL("sqlite3.wasm", import.meta.url)'))
+    expect(engine).toHaveLength(1)
+    expect(existsSync(join(out, dirname(engine[0]!), 'sqlite3.wasm'))).toBe(true)
+    expect(readFileSync(join(out, engine[0]!), 'utf8')).not.toMatch(/new URL\("sqlite3-(worker1|opfs-async-proxy)[^"]*", import\.meta\.url\)/)
+  })
+
+  it('marks the ES files as ES modules for Node and every bundler, and the types as CommonJS declarations', () => {
+    expect(JSON.parse(readFileSync(join(out, 'package.json'), 'utf8'))).toEqual({ type: 'module', private: true })
+    expect(JSON.parse(readFileSync(join(out, 'types', 'package.json'), 'utf8'))).toEqual({ type: 'commonjs', private: true })
+  })
+})
+
+describe('the types', () => {
+  it('typecheck a project that imports every entry by default and by name, under bundler and NodeNext resolution', () => {
+    const project = join(scratch, 'types')
+    const shim = join(project, 'node_modules', '@orivon', 'shim')
+    mkdirSync(shim, { recursive: true })
+    writeFileSync(join(shim, 'package.json'), readFileSync(join(ROOT, 'package.json')))
+    cpSync(out, join(shim, 'dist'), { recursive: true })
+    mkdirSync(join(project, 'node_modules', '@types'), { recursive: true })
+    symlinkSync(join(ROOT, 'node_modules', '@types', 'node'), join(project, 'node_modules', '@types', 'node'), 'junction')
+    writeFileSync(join(project, 'package.json'), '{ "type": "module" }\n')
+    const lines = nodeRows.flatMap((row, at) => [
+      `import d${String(at)} from '@orivon/shim/node/${row.specifier}'`,
+      `import * as n${String(at)} from '@orivon/shim/node/${row.specifier}'`,
+      `export const x${String(at)} = [d${String(at)}, n${String(at)}]`
+    ])
+    lines.push(
+      "import { EventEmitter, once } from '@orivon/shim/node/events'",
+      "import { join } from '@orivon/shim/node/path'",
+      "import { readFileSync } from '@orivon/shim/node/fs'",
+      "import { Readable } from '@orivon/shim/node/stream'",
+      'const emitter: EventEmitter = new EventEmitter()',
+      'const readable: Readable = Readable.from([])',
+      "export const named = [emitter, readable, once, join('a'), readFileSync]"
+    )
+    writeFileSync(join(project, 'index.ts'), `${lines.join('\n')}\n`)
+    const tsc = join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc')
+    for (const [module, resolution] of [['ESNext', 'bundler'], ['NodeNext', 'NodeNext']] as const) {
+      const run = (): string => execFileSync(process.execPath, [
+        tsc, '--ignoreConfig', '--noEmit', '--strict', '--target', 'ES2023', '--module', module, '--moduleResolution', resolution,
+        '--types', 'node', '--esModuleInterop', 'index.ts'
+      ], { cwd: project, encoding: 'utf8', stdio: 'pipe' })
+      expect(run, resolution).not.toThrow()
+    }
+  }, 120_000)
+})
+
+describe('aliases.json', () => {
+  it('maps each Node row bare and node:-prefixed, a prefix-only row by its node: form alone, and electron to the Electron module', () => {
+    const aliases = JSON.parse(readFileSync(join(out, 'aliases.json'), 'utf8')) as ReturnType<typeof aliasesFor>
+    expect(aliases.schema).toBe(1)
+    expect(aliases.modules.fs).toBe('@orivon/shim/node/fs')
+    expect(aliases.modules['node:fs']).toBe('@orivon/shim/node/fs')
+    expect(aliases.modules['fs/promises']).toBe('@orivon/shim/node/fs/promises')
+    expect(aliases.modules['node:fs/promises']).toBe('@orivon/shim/node/fs/promises')
+    expect(aliases.modules['node:sqlite']).toBe('@orivon/shim/node/sqlite')
+    expect(aliases.modules.sqlite).toBeUndefined()
+    expect(aliases.modules.electron).toBe('@orivon/shim/electron')
+    expect(aliases.modules['node:electron']).toBeUndefined()
+    for (const row of nodeRows) expect(existsSync(join(out, 'node', `${row.specifier}.js`)), row.specifier).toBe(true)
+  })
+
+  it('lists every builtin with no module here, as Node names it, and none that has one', () => {
+    const { modules, unmapped } = aliasesFor(TABLE.entries, ['fs', 'cluster', 'node:sea', 'node:sqlite', 'stream/web', 'path/posix'])
+    expect(unmapped).toEqual(['cluster', 'node:sea', 'stream/web'])
+    expect(Object.keys(modules)).toContain('path/posix')
+  })
+
+  it('points an alias of electron (a row whose module is in src/shim-electron/) at the Electron module', () => {
+    const { modules } = aliasesFor([{ specifier: '@electron/remote', kind: 'local', implementation: '../shim-electron/index.js' }], [])
+    expect(modules).toEqual({ '@electron/remote': '@orivon/shim/electron' })
+  })
+})
+
+describe('the Electron files', () => {
+  it('builds the Electron module with the exports of its source, sharing the code it has in common with the Node modules', async () => {
+    installFakeOrivon()
+    const built = Object.keys(await load(join(out, 'electron', 'index.js'))).sort()
+    expect(built).toEqual(Object.keys(await load(join(ROOT, 'src/shim-electron/index.ts'))).sort())
+    expect(result.exports['electron/index']).toEqual(built)
+  }, 60_000)
+
+  it('stubs electron for a server render: it loads, and each member, read off it or off another, throws a named error when called', () => {
+    vi.stubGlobal('orivon', undefined)
+    const require = createRequire(join(out, 'ssr', 'x.cjs'))
+    const electron = require(join(out, 'ssr', 'electron.cjs')) as Record<string, unknown> & { app: { whenReady: () => unknown }, BrowserWindow: new () => unknown, somethingNew: () => unknown }
+    for (const name of result.exports['electron/index']!.filter((name) => name !== 'default')) expect(typeof electron[name], name).toBe('function')
+    expect(() => electron.app.whenReady()).toThrow(expect.objectContaining({ name: 'ElectronShimError', api: 'electron.app.whenReady', reason: 'unimplemented' }))
+    expect(() => new electron.BrowserWindow()).toThrow(expect.objectContaining({ name: 'ElectronShimError', api: 'electron.BrowserWindow' }))
+    expect(() => electron.somethingNew()).toThrow(expect.objectContaining({ api: 'electron.somethingNew' }))
+    expect(electron.__esModule).toBeUndefined()
+    expect(electron.then).toBeUndefined()
+    vi.unstubAllGlobals()
+  })
+
+  it('writes the boot as a classic script that defines its global', () => {
+    const code = readFileSync(join(out, 'electron', 'boot.js'), 'utf8')
+    expect(code).not.toMatch(/^\s*(import|export)\b/m)
+    const realm: Record<string, unknown> = {}
+    runInNewContext(code, realm)
+    expect(typeof realm.__orivonElectronBoot).toBe('function')
+    expect(code).toContain('@orivon/shim, MIT License.')
+  })
+})
