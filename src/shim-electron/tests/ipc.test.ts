@@ -1,6 +1,12 @@
+// `createIpc`, the bus `index.ts` builds for a page with no window model: the page is its own `webContents`, and a
+// task is the realm's own `setImmediate`.
+
 import { describe, expect, it, vi } from 'vitest'
-import { createIpc } from '../ipc.js'
+import { createIpc, type IpcEvent } from '../ipc.js'
 import { ElectronShimError } from '../errors.js'
+
+/** Waits for the realm's next task: a message sent before it has been delivered. */
+const nextTask = async (): Promise<void> => { await new Promise<void>((resolve) => { setImmediate(resolve) }) }
 
 describe('createIpc', () => {
   it('resolves ipcRenderer.invoke with the value ipcMain.handle\'s handler returns', async () => {
@@ -9,50 +15,57 @@ describe('createIpc', () => {
     await expect(ipcRenderer.invoke('ping', 'a')).resolves.toBe('pong a')
   })
 
-  it('rejects ipcRenderer.invoke with a named error when no handler is registered', async () => {
+  it('rejects ipcRenderer.invoke with Electron\'s message when no handler is registered', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { ipcRenderer } = createIpc()
-    await expect(ipcRenderer.invoke('missing')).rejects.toThrow(ElectronShimError)
+    await expect(ipcRenderer.invoke('missing')).rejects.toThrow("Error invoking remote method 'missing': Error: No handler registered for 'missing'")
+    errors.mockRestore()
   })
 
   it('throws a named error registering a second handler for the same channel', () => {
     const { ipcMain } = createIpc()
     ipcMain.handle('x', () => 1)
-    expect(() => ipcMain.handle('x', () => 2)).toThrow(ElectronShimError)
+    expect(() => { ipcMain.handle('x', () => 2) }).toThrow(ElectronShimError)
   })
 
   it('lets removeHandler free the channel for a fresh handle', () => {
     const { ipcMain } = createIpc()
     ipcMain.handle('x', () => 1)
     ipcMain.removeHandler('x')
-    expect(() => ipcMain.handle('x', () => 2)).not.toThrow()
+    expect(() => { ipcMain.handle('x', () => 2) }).not.toThrow()
   })
 
   it('handleOnce answers exactly one invoke, then behaves as unregistered', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { ipcRenderer, ipcMain } = createIpc()
     ipcMain.handleOnce('once', () => 'first')
     await expect(ipcRenderer.invoke('once')).resolves.toBe('first')
-    await expect(ipcRenderer.invoke('once')).rejects.toThrow(ElectronShimError)
+    await expect(ipcRenderer.invoke('once')).rejects.toThrow(/No handler registered for 'once'/)
+    errors.mockRestore()
   })
 
-  it('delivers ipcRenderer.send to every ipcMain.on listener on that channel', () => {
+  it('delivers ipcRenderer.send to every ipcMain.on listener on that channel, in a later task', async () => {
     const { ipcRenderer, ipcMain } = createIpc()
     const listener = vi.fn()
     ipcMain.on('event', listener)
     ipcRenderer.send('event', 1, 2)
+    expect(listener).not.toHaveBeenCalled()
+    await nextTask()
     expect(listener).toHaveBeenCalledTimes(1)
     expect(listener.mock.calls[0]?.slice(1)).toEqual([1, 2])
   })
 
-  it('once() fires a listener exactly one time', () => {
+  it('once() fires a listener exactly one time', async () => {
     const { ipcRenderer, ipcMain } = createIpc()
     const listener = vi.fn()
     ipcMain.once('event', listener)
     ipcRenderer.send('event')
     ipcRenderer.send('event')
+    await nextTask()
     expect(listener).toHaveBeenCalledTimes(1)
   })
 
-  it('removeListener stops a specific listener without touching others', () => {
+  it('removeListener stops a specific listener without touching others', async () => {
     const { ipcRenderer, ipcMain } = createIpc()
     const a = vi.fn()
     const b = vi.fn()
@@ -60,30 +73,56 @@ describe('createIpc', () => {
     ipcMain.on('event', b)
     ipcMain.removeListener('event', a)
     ipcRenderer.send('event')
+    await nextTask()
     expect(a).not.toHaveBeenCalled()
     expect(b).toHaveBeenCalledTimes(1)
   })
 
-  it('removeAllListeners clears every listener on a channel', () => {
+  it('removeAllListeners clears every listener on a channel', async () => {
     const { ipcRenderer, ipcMain } = createIpc()
     const listener = vi.fn()
     ipcMain.on('event', listener)
     ipcMain.removeAllListeners('event')
     ipcRenderer.send('event')
+    await nextTask()
     expect(listener).not.toHaveBeenCalled()
+  })
+
+  it('a page\'s send never reaches its own ipcRenderer; event.reply and event.sender.send do, in later tasks', async () => {
+    const { ipcRenderer, ipcMain } = createIpc()
+    const heard: string[] = []
+    ipcRenderer.on('event', () => { heard.push('ipcRenderer heard its own send') })
+    ipcRenderer.on('answer', (_event: unknown, how: string) => { heard.push(how) })
+    ipcMain.on('event', (event: IpcEvent) => {
+      event.reply('answer', 'reply')
+      ;(event.sender as { send: (channel: string, ...args: unknown[]) => void }).send('answer', 'sender.send')
+    })
+    ipcRenderer.send('event')
+    await nextTask()
+    await nextTask()
+    expect(heard).toEqual(['reply', 'sender.send'])
+  })
+
+  it('the page is the sender: frame ids 1, and the page\'s own address', async () => {
+    const { ipcRenderer, ipcMain } = createIpc()
+    const heard = new Promise<IpcEvent>((resolve) => { ipcMain.on('who', (event: IpcEvent) => { resolve(event) }) })
+    ipcRenderer.send('who')
+    const event = await heard
+    expect([event.sender.id, event.frameId, event.processId, event.senderFrame.url]).toEqual([1, 1, 1, ''])
+    await expect(event.sender.loadURL('app://bundle/other.html')).rejects.toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell' })
   })
 })
 
 describe('ipcRenderer.sendSync', () => {
   it('answers with the returnValue a listener set while it ran', () => {
     const { ipcRenderer, ipcMain } = createIpc()
-    ipcMain.on('store-get', (event, key: unknown) => { event.returnValue = { key, value: 7 } })
+    ipcMain.on('store-get', (event: IpcEvent, key: unknown) => { event.returnValue = { key, value: 7 } })
     expect(ipcRenderer.sendSync('store-get', 'a')).toEqual({ key: 'a', value: 7 })
   })
 
   it('treats a returnValue explicitly set to undefined as an answer', () => {
     const { ipcRenderer, ipcMain } = createIpc()
-    ipcMain.on('nothing', (event) => { event.returnValue = undefined })
+    ipcMain.on('nothing', (event: IpcEvent) => { event.returnValue = undefined })
     expect(ipcRenderer.sendSync('nothing')).toBeUndefined()
   })
 
@@ -113,14 +152,14 @@ describe('ipcRenderer.sendSync', () => {
   it('gives every call a fresh event, so one call\'s returnValue never answers the next', () => {
     const { ipcRenderer, ipcMain } = createIpc()
     let first = true
-    ipcMain.on('once-set', (event) => { if (first) { first = false; event.returnValue = 1 } })
+    ipcMain.on('once-set', (event: IpcEvent) => { if (first) { first = false; event.returnValue = 1 } })
     expect(ipcRenderer.sendSync('once-set')).toBe(1)
     expect(() => ipcRenderer.sendSync('once-set')).toThrow(ElectronShimError)
   })
 
   it('runs a once() listener a single time', () => {
     const { ipcRenderer, ipcMain } = createIpc()
-    ipcMain.once('one', (event) => { event.returnValue = 'x' })
+    ipcMain.once('one', (event: IpcEvent) => { event.returnValue = 'x' })
     expect(ipcRenderer.sendSync('one')).toBe('x')
     expect(() => ipcRenderer.sendSync('one')).toThrow(ElectronShimError)
   })
@@ -140,11 +179,12 @@ describe('listener registration returns the emitter, as Electron\'s do', () => {
     }
   })
 
-  it('off removes the listener addListener added', () => {
+  it('off removes the listener addListener added', async () => {
     const { ipcRenderer, ipcMain } = createIpc()
     const fn = vi.fn()
     ipcMain.addListener('c', fn).off('c', fn)
     ipcRenderer.send('c')
+    await nextTask()
     expect(fn).not.toHaveBeenCalled()
   })
 })
