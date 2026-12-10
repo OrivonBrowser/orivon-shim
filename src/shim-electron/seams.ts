@@ -184,8 +184,13 @@ export const HELD_KIND_ATTRIBUTE = 'data-orivon-type'
  * While held (from the boot's first statement, which is the host's construction):
  * - `document.readyState` reads `'loading'`.
  * - The real `readystatechange`, `DOMContentLoaded`, `load` and `pageshow` reach no listener registered after the
- *   host. Listeners registered before it (the browser's own, the build's early file) hear them.
+ *   host, bar one at the capture phase, which only main or the runtime could add. A listener registered before it
+ *   at the event's own target (the browser's own, the build's early file) hears them, and the replay as well. One
+ *   registered before it for `DOMContentLoaded` at the window hears only the replay.
  * - No held script has run. Main runs in this state.
+ *
+ * A real event that arrives after `release()` reaches only a listener registered before the host at the window's
+ * capture phase; every other earlier listener hears the replay in its place.
  *
  * In a page with nothing held (no boot ran) `held` is `false` from the start, `release()` does nothing, and the
  * three promises follow the document's own events.
@@ -478,8 +483,8 @@ export interface WindowModel {
 export const BOOT_GLOBAL = '__orivonElectronBoot'
 /**
  * Holds the page from its first statement (`CreatePageHost`), then returns. The rest happens in later tasks and ends
- * with the page released by a window, or held under `PageHost.showError`, or held with nothing drawn where the gate
- * found no `orivon`, no `process` or no grant of the app's files.
+ * with the page released by a window, or held under `PageHost.showError`, or held under one line of notice where the
+ * gate found no `orivon`, no `process` or no grant of the app's files.
  */
 export type BootFunction = (config: BootConfig) => void
 
