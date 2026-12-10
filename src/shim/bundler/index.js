@@ -140,6 +140,7 @@ ${NOTICE}
 }
 var NODE_BUILTINS = new Set(builtinModules);
 var EMPTY_MODULE = `${HERE}empty.cjs`;
+var REMOTE_MAIN_MODULE = `${HERE}remote-main.cjs`;
 var PACKAGE_RESOLVE_MARK = "orivon-shim-package-resolve";
 var REQUIRE_NAMESPACE = "orivon-shim-require";
 var PACKAGE_SOURCES = `${join(realpathSync2(PACKAGE_ROOT), "src")}${sep}`;
@@ -347,6 +348,7 @@ function orivonShimPlugin(options = {}) {
         const path = PACKAGE_REPLACEMENTS[args.path];
         return args.kind === "require-call" ? requireWrapper(path) : { path };
       });
+      build.onResolve({ filter: /^@electron\/remote\/main$/ }, () => ({ path: REMOTE_MAIN_MODULE }));
       build.onResolve({ filter: /.*/ }, async (args) => {
         if (args.pluginData === PACKAGE_RESOLVE_MARK || !isShimTree(args.importer)) return void 0;
         return await resolveBrowserField(build, args);

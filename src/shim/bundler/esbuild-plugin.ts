@@ -54,6 +54,8 @@ function withNotice (contents: string): string {
 
 const NODE_BUILTINS = new Set(builtinModules)
 const EMPTY_MODULE = `${HERE}empty.cjs`
+/** `@electron/remote/main`: in Electron it sets up the bridge a renderer reaches main's objects over. Main and the page share one realm here, so its `initialize` and `enable` do nothing. */
+const REMOTE_MAIN_MODULE = `${HERE}remote-main.cjs`
 const PACKAGE_RESOLVE_MARK = 'orivon-shim-package-resolve'
 const REQUIRE_NAMESPACE = 'orivon-shim-require'
 const PACKAGE_SOURCES = `${join(realpathSync(PACKAGE_ROOT), 'src')}${sep}`
@@ -387,6 +389,7 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
         // The package is `module.exports = Database`: a require() gets the default export, not a namespace copy.
         return args.kind === 'require-call' ? requireWrapper(path) : { path }
       })
+      build.onResolve({ filter: /^@electron\/remote\/main$/ }, () => ({ path: REMOTE_MAIN_MODULE }))
       build.onResolve({ filter: /.*/ }, async (args) => {
         if (args.pluginData === PACKAGE_RESOLVE_MARK || !isShimTree(args.importer)) return undefined
         return await resolveBrowserField(build, args)

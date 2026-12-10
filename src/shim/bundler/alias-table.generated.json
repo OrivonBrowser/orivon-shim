@@ -12,6 +12,31 @@
       "implementation": "../shim-electron/index.js"
     },
     {
+      "specifier": "electron/main",
+      "kind": "local",
+      "implementation": "../shim-electron/index.js"
+    },
+    {
+      "specifier": "electron/renderer",
+      "kind": "local",
+      "implementation": "../shim-electron/index.js"
+    },
+    {
+      "specifier": "electron/common",
+      "kind": "local",
+      "implementation": "../shim-electron/index.js"
+    },
+    {
+      "specifier": "electron/utility",
+      "kind": "local",
+      "implementation": "../shim-electron/index.js"
+    },
+    {
+      "specifier": "@electron/remote",
+      "kind": "local",
+      "implementation": "../shim-electron/index.js"
+    },
+    {
       "specifier": "http",
       "kind": "local",
       "implementation": "./http/http.js"
