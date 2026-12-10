@@ -1,0 +1,232 @@
+// `REAL_FACTORIES`: the real parts and every module of today, composed by `runtime.ts` into one `electron` module.
+
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import EXPORT_DATA from '../generated/electron-exports.json'
+import { REAL_FACTORIES, createPageHost } from '../factories.js'
+import { createElectronRuntime, startPageRuntime, type ElectronModule } from '../runtime.js'
+import type { BootConfig, BootEnv, IpcMainEvent } from '../seams.js'
+import { fakeEnv, manualTasks } from './support/seam-fakes.js'
+import { fakeWindow, type FakeWindow } from './support/fake-window.js'
+import { nextTask, pageOrivon, realPage } from './support/real-page.js'
+
+const APP = '/orivon/app/.orivon/install/app'
+const CONFIG: BootConfig = {
+  schema: 1,
+  runtime: 'orivon-electron/runtime.1a2b.js',
+  main: { url: 'orivon-electron/main.3c4d.js', format: 'iife' },
+  preload: { url: 'orivon-electron/preload.5e6f.js', format: 'iife' },
+  pages: [{ path: 'index.html', hidden: false, require: false }],
+  processes: {},
+  dev: false,
+  files: null,
+  identity: { electron: '44.0.0', chrome: '146.0.0.0', identify: true },
+  appPath: APP,
+  mainDirname: APP
+}
+
+/** The exports the real parts and modules give; every other export of Electron is still a stand-in. */
+const BUILT = [
+  'app', 'ipcMain', 'ipcRenderer', 'BrowserWindow', 'MessageChannelMain', 'contextBridge', 'dialog', 'safeStorage', 'clipboard',
+  'shell', 'powerSaveBlocker', 'desktopCapturer', 'Menu', 'Tray', 'webContents'
+]
+
+function thrown (run: () => unknown): { name?: string, reason?: string, api?: string } {
+  try { run() } catch (error) { return error as Record<string, string> }
+  throw new Error('nothing was thrown')
+}
+
+/**
+ * A fake window whose document also takes listeners, as the modules that hear the page's events ask of it, and which
+ * has a window's timers, as the page host does. No timer ever fires: no test here waits for a paint.
+ */
+function pageWindow (): FakeWindow {
+  const made = fakeWindow()
+  Object.assign(made.document as object, { addEventListener: () => {}, removeEventListener: () => {} })
+  Object.assign(made, { setTimeout: () => 0, clearTimeout: () => {} })
+  return made
+}
+
+/** The runtime of a built app over the real parts, in a fake window whose page is held. */
+function booted (): { electron: ElectronModule, realm: FakeWindow, tasks: ReturnType<typeof manualTasks>, log: string[] } {
+  const tasks = manualTasks()
+  const log: string[] = []
+  const realm = pageWindow()
+  const seed = fakeEnv(tasks, log, { orivon: pageOrivon(), config: CONFIG, global: realm }) as BootEnv
+  const runtime = createElectronRuntime(seed, REAL_FACTORIES)
+  return { electron: runtime.require('electron') as ElectronModule, realm, tasks, log }
+}
+
+afterEach(() => { vi.restoreAllMocks() })
+
+describe('REAL_FACTORIES', () => {
+  it('composes the real parts: one app, one bus, and the window model as BrowserWindow', async () => {
+    const { electron, global } = realPage()
+    expect([typeof electron.app.whenReady, typeof electron.ipcMain.handle, typeof electron.ipcRenderer.invoke]).toEqual(['function', 'function', 'function'])
+    await electron.app.whenReady()
+    expect(electron.app.getVersion()).toBe('1.2.3')
+    const window = new electron.BrowserWindow({ show: false })
+    expect(electron.BrowserWindow.getAllWindows()).toEqual([window])
+    expect(thrown(() => new electron.BrowserWindow())).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'BrowserWindow' })
+    expect(global.__orivonElectron).toBeUndefined()
+  })
+
+  it('gives every module of today, and leaves every other export of Electron a stand-in', () => {
+    const { electron } = realPage()
+    for (const name of BUILT) expect(Object.hasOwn(electron, name), name).toBe(true)
+    expect(typeof electron.dialog.showOpenDialog).toBe('function')
+    expect(electron.safeStorage.isEncryptionAvailable()).toBe(false)
+    expect(electron.clipboard.readText()).toBe('')
+    expect(electron.powerSaveBlocker.isStarted(1)).toBe(false)
+    expect(typeof electron.desktopCapturer.getSources).toBe('function')
+    expect(typeof electron.MessageChannelMain).toBe('function')
+    expect(thrown(() => electron.desktopCapturer.somethingElse())).toMatchObject({ name: 'ElectronShimError', api: 'desktopCapturer.somethingElse' })
+    for (const { name, type } of EXPORT_DATA.exports) {
+      if (BUILT.includes(name)) continue
+      const standIn = electron[name]
+      const call = type === 'module' ? () => standIn.anyMember() : () => standIn()
+      expect(thrown(call), name).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented' })
+    }
+  })
+
+  it('Menu and Tray refuse by name, as the desktop shell they are', () => {
+    const { electron } = realPage()
+    expect(thrown(() => new electron.Menu())).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'Menu' })
+    expect(thrown(() => electron.Menu.setApplicationMenu(null))).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell' })
+    expect(thrown(() => new electron.Tray())).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'Tray' })
+  })
+
+  it('installs the rewrite of the app\'s own file: addresses in the realm', () => {
+    const set = vi.fn()
+    class HTMLImageElement { set src (value: string) { set(value) } }
+    realPage({ HTMLImageElement })
+    new HTMLImageElement().src = 'file:///orivon/app/cover.png'
+    expect(set).toHaveBeenCalledWith('/orivon/app/cover.png')
+  })
+
+  it('contextBridge exposes on the realm, and ipcRenderer reaches ipcMain there', async () => {
+    const { electron, global } = realPage()
+    electron.ipcMain.handle('add', (_event: unknown, a: number, b: number) => a + b)
+    electron.contextBridge.exposeInMainWorld('api', { add: (a: number, b: number) => electron.ipcRenderer.invoke('add', a, b) })
+    await expect((global.api as { add: (a: number, b: number) => Promise<number> }).add(2, 3)).resolves.toBe(5)
+  })
+})
+
+describe('shell.openExternal', () => {
+  it('opens through the open the page had as the runtime was composed, whatever a window-open handler answers', async () => {
+    const { electron, realm, tasks } = booted()
+    const window = new electron.BrowserWindow()
+    const asked: string[] = []
+    window.webContents.setWindowOpenHandler(({ url }: { url: string }) => { asked.push(url); return { action: 'deny' } })
+    // The page's own call is put to the handler, and denied.
+    expect((realm.open as (...args: unknown[]) => unknown)('https://example.com/from-the-page')).toBeNull()
+    expect([asked, realm.opened]).toEqual([['https://example.com/from-the-page'], []])
+
+    await electron.shell.openExternal('https://example.com/external')
+    expect(asked).toHaveLength(1)
+    expect(realm.opened).toEqual([['https://example.com/external', '_blank', 'noopener,noreferrer']])
+    await tasks.drain()
+  })
+
+  it('does not ask a handler that itself opens the address after an await', async () => {
+    const { electron, realm, tasks } = booted()
+    const window = new electron.BrowserWindow()
+    let asked = 0
+    window.webContents.setWindowOpenHandler(({ url }: { url: string }) => {
+      asked++
+      void Promise.resolve().then(async () => { await electron.shell.openExternal(url) })
+      return { action: 'deny' }
+    })
+    ;(realm.open as (...args: unknown[]) => unknown)('https://example.com/link')
+    await tasks.drain()
+    expect(asked).toBe(1)
+    expect(realm.opened).toEqual([['https://example.com/link', '_blank', 'noopener,noreferrer']])
+  })
+
+  it('rejects by name in a realm that has no open', async () => {
+    const { electron } = realPage()
+    await expect(electron.shell.openExternal('https://example.com/')).rejects.toMatchObject({ name: 'ElectronShimError', api: 'shell.openExternal', reason: 'invalid-usage' })
+  })
+})
+
+describe('electron.webContents', () => {
+  it('lists the tab\'s webContents from the start, finds one by id, and answers the focused one', () => {
+    const { electron, realm } = booted()
+    const { webContents } = electron
+    const [tab] = webContents.getAllWebContents()
+    expect(webContents.getAllWebContents()).toHaveLength(1)
+    expect(tab.id).toBe(1)
+    const window = new electron.BrowserWindow()
+    expect(webContents.getAllWebContents()).toEqual([window.webContents])
+    expect([webContents.fromId(1), webContents.fromId(7)]).toEqual([tab, undefined])
+    expect(webContents.getFocusedWebContents()).toBe(tab)
+    realm.page.focused = false
+    expect(webContents.getFocusedWebContents()).toBeNull()
+    expect(thrown(() => webContents.fromFrame({}))).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'webContents.fromFrame' })
+  })
+})
+
+describe('@electron/remote', () => {
+  it('getCurrentWindow is the first window, getCurrentWebContents its webContents, getGlobal a global of the realm', () => {
+    const tasks = manualTasks()
+    const realm = pageWindow()
+    const runtime = createElectronRuntime(fakeEnv(tasks, [], { orivon: pageOrivon(), config: CONFIG, global: realm }) as BootEnv, REAL_FACTORIES)
+    const remote = runtime.require('@electron/remote') as ElectronModule
+    const electron = runtime.require('electron') as ElectronModule
+    expect(remote).toBe(electron)
+    expect(runtime.require('@electron/remote/renderer')).toBe(electron)
+    const main = runtime.require('@electron/remote/main') as { initialize: () => void, enable: (contents: unknown) => void }
+    expect([main.initialize(), main.enable({})]).toEqual([undefined, undefined])
+
+    const window = new electron.BrowserWindow({ title: 'main' })
+    expect(remote.getCurrentWindow()).toBe(window)
+    expect(remote.getCurrentWebContents()).toBe(window.webContents)
+    realm.sharedState = { theme: 'dark' }
+    expect(remote.getGlobal('sharedState')).toBe(realm.sharedState)
+    expect(remote.getGlobal('nothingByThisName')).toBeUndefined()
+    expect(electron.remote.getCurrentWindow()).toBe(window)
+  })
+
+  it('in a page whose main constructed no window, getCurrentWindow answers the tab as its first window', () => {
+    const { electron } = realPage()
+    const created: unknown[] = []
+    electron.app.on('browser-window-created', (_event: unknown, window: unknown) => { created.push(window) })
+    const window = electron.remote.getCurrentWindow()
+    expect(window.webContents).toBe(electron.remote.getCurrentWebContents())
+    expect(electron.remote.getCurrentWindow()).toBe(window)
+    expect(electron.BrowserWindow.getAllWindows()).toEqual([window])
+    expect(created).toEqual([window])
+  })
+})
+
+describe('a page with no boot, over the real parts', () => {
+  it('main and the page are one realm: a send, its reply, an invoke and a sendSync all arrive', async () => {
+    const { electron, reported } = realPage()
+    const { ipcMain, ipcRenderer } = electron
+    const heard: string[] = []
+    ipcMain.on('ping', (event: IpcMainEvent, n: number) => { event.reply('pong', n + 1) })
+    ipcMain.on('now', (event: IpcMainEvent) => { event.returnValue = 'at once' })
+    ipcMain.handle('double', (_event: unknown, n: number) => n * 2)
+    ipcRenderer.on('pong', (_event: unknown, n: number) => { heard.push(`pong ${String(n)}`) })
+    ipcRenderer.send('ping', 1)
+    expect(ipcRenderer.sendSync('now')).toBe('at once')
+    await expect(ipcRenderer.invoke('double', 21)).resolves.toBe(42)
+    await nextTask()
+    await nextTask()
+    expect(heard).toEqual(['pong 2'])
+    expect(reported).toEqual([])
+  })
+
+  it('webContents.session and zoom read what other files add to the realm\'s electron module, with no boot as with one', () => {
+    const defaultSession = { name: 'default' }
+    let factor = 1
+    const webFrame = { getZoomFactor: () => factor, setZoomFactor: (value: number) => { factor = value } }
+    const factories = { ...REAL_FACTORIES, modules: [...REAL_FACTORIES.modules, () => ({ session: { defaultSession }, webFrame })] }
+    const realm = pageWindow()
+    const global = { ...realm, orivon: pageOrivon() }
+    const electron = startPageRuntime(factories, createPageHost, global).require('electron') as ElectronModule
+    const contents = electron.remote.getCurrentWebContents()
+    expect(contents.session).toBe(defaultSession)
+    contents.setZoomFactor(1.25)
+    expect([factor, contents.getZoomFactor(), realm.rootStyle.zoom]).toEqual([1.25, 1.25, undefined])
+  })
+})

@@ -4,12 +4,15 @@
 `ipcRenderer`/`ipcMain`, `BrowserWindow`, `Menu` and `Tray`, rebuilt (or refused by name) on `orivon.*`, so a ported app's
 `require('electron')` resolves instead of failing to load. What each API maps to, and which
 refuse, is [`compatibility-matrix.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/planning/compatibility-matrix.md) Table 2's
-`electron` table; any other top-level name refuses as `'unimplemented'` (`index.ts`).
+`electron` table. The module has every export name of Electron: one no file here builds can be imported and passed
+around, and refuses as `'unimplemented'` when it is used (`runtime.ts`).
 
 It is the second of the matrix's adapter families, a sibling of [`src/shim/`](../shim/README.md)
-(the Node stdlib family), not part of it. Two exceptions: `src/shim/` imports this package's
+(the Node stdlib family), not part of it. Three exceptions: `src/shim/` imports this package's
 `unimplemented.ts` (`refusingProxy`, A135, A160) and `picked-paths.ts` (the table of stand-in paths
-`dialog` fills and `src/shim/fs/` reads) directly. The reverse must not happen.
+`dialog` fills and `src/shim/fs/` reads) directly, and its `bundler/shared-runtime.ts`, the one script a built
+Electron app's pages share, imports `runtime.ts` and `factories.ts` to compose the runtime and hand it the Node
+built-ins. The reverse must not happen.
 
 **What it depends on.** [`src/contracts/`](../contracts/) (types only) and the `window.orivon`
 global the preload installs before app code runs.
@@ -30,10 +33,18 @@ is queued and until when. A fake written from those comments behaves as the real
 
 **One file per part, and no part imports another part's file.** A part imports `seams.ts`, the leaves every part shares
 (`emitter.ts`, `errors.ts`, `unimplemented.ts`, `boot-contract.ts`) and `src/contracts/`; what it needs from a neighbour
-it takes through its factory's argument. Two files import the parts and wire them: `boot.ts`, the script a built page
-starts with (it defines `globalThis.__orivonElectronBoot`, and `boot-contract.ts` is the config a build hands it), and
-the runtime behind `index.ts`. A file that only adds exports to `electron` (a `Menu`, a `session`) exports one function
-of the composed parts, `seams.ts`'s `ModuleFactory`.
+it takes through its factory's argument. `factories.ts` is the one file that imports the parts: it lists the real
+ones, and every file that adds exports to `electron`, as `REAL_FACTORIES`. `runtime.ts` composes a realm's runtime from
+the factories it is passed, so a test passes fakes. A file that only adds exports to `electron` (a `Menu`, a `dialog`)
+exports one function: a `ModuleFactory` of `seams.ts`, or a function of what it needs, which `factories.ts` wraps into
+one.
+
+**A realm gets its runtime one of two ways.** In a built Electron app every page starts with `boot.ts` (it defines
+`globalThis.__orivonElectronBoot`, and `boot-contract.ts` is the config a build hands it), and the script the app's
+pages share, `src/shim/bundler/shared-runtime.ts`, composes the runtime from the env the boot leaves at
+`globalThis.__orivonElectron`. A page that only imports `electron` has no boot: `index.ts` starts the runtime itself
+(`start-page-runtime.ts`) over a page host that holds nothing, loads the app and makes it ready, there being no main to
+wait for. Both start from `REAL_FACTORIES`, so the two hold the same `electron`.
 
 **An Electron object that has events is an `EventEmitter` of `emitter.ts`**, this folder's own, which behaves as
 Node's does: listeners run at once and in order, and one that throws stops the rest and the error leaves `emit`.
@@ -43,7 +54,8 @@ The rows are the source of the `electron.*` modules of [`support.json`](../shim/
 
 **Tests.** `tests/support/seam-fakes.ts` holds a fake of each part; a part's own test passes its neighbours' fakes where
 the real ones would go. `tests/seams.test.ts` composes the fakes and runs one app start through them, so the order
-`seams.ts` states is the order a test sees.
+`seams.ts` states is the order a test sees. `tests/support/real-page.ts` starts the runtime of a page with no boot over
+the real parts, in a realm the test builds; a test of what `electron` answers as a whole goes through it.
 
 ## Design notes
 
@@ -63,33 +75,31 @@ and AirGap Vault's documented non-keyring fallbacks check for.
 decides.** `setAsDefaultProtocolClient(scheme)` returns at once, as Electron's does, but the answer is `true` only when the
 app already is the default: otherwise it asks `requestSchemeHandler` (which needs a click or key press, and a scheme the
 manifest lists) and answers `false` while the question is open, so `isDefaultProtocolClient` is what reads the result. That
-read is the state at `whenReady()` plus the app's own requests since, and a change made in Settings shows at the next start;
+read is the state as the app loaded plus the app's own requests since, and a change made in Settings shows at the next start;
 `removeAsDefaultProtocolClient` answers `false`. `app.on('open-url', (event, url))` subscribes to `onOpenUrl` only while a
-listener exists, works before `whenReady()` and keeps the page's links held until then; every other event name throws
-`unimplemented` by name, because an accepted listener that can never fire would look like a working one
+listener exists, works before `whenReady()` and keeps the page's links held until then
 ([`ADR-0072`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0072-a-link-scheme-an-app-declares-opens-in-the-app-the-person-chooses.md)).
 
-**`desktop-shell.ts` uses three small classes, not a `Proxy`.** Apps call statics
-(`Menu.setApplicationMenu`, `BrowserWindow.getAllWindows`) before constructing one, and a few
+**`desktop-shell.ts` uses two small classes, `Menu` and `Tray`, not a `Proxy`.** Apps call statics
+(`Menu.setApplicationMenu`, `Menu.buildFromTemplate`) before constructing one, and a few
 named entry points read more plainly than `construct`/`get` traps.
 
-**One refusal mechanism, `unimplemented.ts`'s `refusingProxy`**, reused for a whole missing module
-(`session`, `protocol`, the rest of `index.ts`'s list), for one extra method (`dialog`'s others), and
-for the default export (`withUnimplementedFallback`). `src/shim/` reuses it with its own error type.
+**One refusal mechanism, `unimplemented.ts`'s `refusingProxy`**, reused for an export of Electron no file here
+builds (`session`, `protocol` and the rest: `runtime.ts`'s stand-ins), for one extra method (`dialog`'s others), and
+for a name Electron does not have, read off the module. `src/shim/` reuses it with its own error type.
 
-**Why "total" stops at the default export.** An ES module namespace (`import * as electron`,
-`await import('electron')`) cannot be intercepted: a name never declared as an export reads
-`undefined`, by spec. Verified with a throwaway script: a `Proxy` exported as a named binding
-leaves an undeclared name `undefined`; the same `Proxy` as `default` throws correctly. So
-`import electron from 'electron'` refuses every unknown name, while `import { someNewApi }` fails
-at bundle time, outside `ElectronShimError`. `index.ts`'s curated list closes this for the names
-ported apps use most; naming every real Electron export is not this package's job.
+**Every export name of Electron is a named export (`generated/exports.ts`).** An ES module namespace
+(`import * as electron`, `await import('electron')`) cannot be intercepted: a name never declared as an export reads
+`undefined`, by spec, and `import { thatName }` fails at bundle time, outside `ElectronShimError`. So the named
+exports are generated from Electron's own type file, one per export of the Electron the file names, each the member of
+the realm's one module. A name Electron does not have is refused only where it can be: read off the default export
+(or off `require('electron')`), it is a function that throws by that name when called.
 
 **`file-urls.ts` rewrites `file:///orivon/app/<path>` where a page sets a media or image address.** An Electron
 app builds `'file://' + path` for its own files, and Chromium refuses a `file:` URL on an http(s) page before a
 request leaves. The rewrite turns that address into `/orivon/app/<path>`, which the app's origin answers from its
 files (ADR-0070), through `src` on `<audio>`, `<video>`, `<img>` and `<source>`, `setAttribute('src', ...)` on them
-and `new Audio(url)`. It installs when the `electron` shim loads, because only an Electron port builds such
+and `new Audio(url)`. It installs as a realm's Electron runtime is composed, because only an Electron port builds such
 URLs; the Node shim has no use for it. Any other `file:` URL is left alone. Markup an app parses and CSS
 `url(file://...)` are not covered: an app that needs them uses the root-absolute path.
 
@@ -113,7 +123,7 @@ scaled to fit, empty at 0 by 0) with `toDataURL`, `toPNG`, `toJPEG`, `isEmpty` a
 
 **`clipboard.readText()` answers the text being pasted, and `''` otherwise.** Electron reads the system clipboard
 synchronously; a page can neither read it synchronously nor read it at all without a grant, so the shim answers from
-what it can honestly know: a capture-phase `paste` listener on the document, installed when the module loads, keeps
+what it can honestly know: a capture-phase `paste` listener on the document, installed as the runtime is composed, keeps
 that event's `clipboardData` text until the next task. Capture phase, so an app listener that stops propagation cannot
 hide it. A task and not a microtask, because the browser runs microtasks between one listener's callback and the next,
 which would clear the text before the app's own listener read it. Outside a paste (a modal that prefills a field from
@@ -129,18 +139,17 @@ declined, so the returned window says nothing and the promise resolves once the 
 absolute URL rejects with `invalid-usage` before any window is asked for. Electron's `options` are ignored. `openPath`,
 `showItemInFolder`, `trashItem` and `beep` refuse as `desktop-shell`; every other member as `unimplemented`.
 
-**`ipcRenderer.sendSync` runs the channel's listeners on the spot and answers with the `returnValue` one set.** Main and
-renderer share one realm, so there is no process to block on: `sendSync` calls every `ipcMain.on` (and `ipcRenderer.on`)
-listener of the channel in order, each with a fresh event whose `returnValue` is an accessor, and returns what was set.
-An accessor and not a field because `undefined` is a legitimate answer, and `event.returnValue = undefined` has to
-count. Electron's documentation recommends always setting `returnValue` and gives an unanswered call no meaning, so that
-case throws an `ElectronShimError` (`invalid-usage`) naming the channel: a port's bridge that forgot to register the
-listener would otherwise let an `undefined` run into app code, far from its cause. Three cases are told apart in the message: no listener at all, a
-listener that never set `returnValue`, and a listener that returned a promise without setting it. The last one cannot
-work by construction: the answer has to be set before the listener's first `await`, and an app that needs a late answer
-calls `invoke`. The event is `{ senderId: null, returnValue }`; the rest of `IpcMainEvent` does not exist. `on`, `once`,
-`addListener`, `off`, `removeListener` and `removeAllListeners` return the emitter as Electron's do, and
-`removeAllListeners()` with no channel clears every channel.
+**IPC is two-sided, as in Electron (`ipc.ts`).** A page's `send`, `invoke`, `sendSync` and `postMessage` reach its
+`webContents`, `webContents.ipc`, then `ipcMain` (through `ipcMain.emit` as it stands at delivery), never the page's own
+listeners; `webContents.send` and `event.reply` reach that page's `ipcRenderer` only, queued until its `dom-ready`.
+`send` is delivered in a later task. `sendSync` has no process to block on, so it delivers what is still waiting, runs
+the channel's main-side listeners on the spot and answers the first `returnValue` set. Electron's documentation
+recommends always setting `returnValue` and gives an unanswered call no meaning, so that case throws an
+`ElectronShimError` (`invalid-usage`) naming the channel, telling no listener, a silent one and an async one apart: the
+answer has to be set before the listener's first `await`, and an app that needs a late answer calls `invoke`. `invoke`
+asks `webContents.ipc`'s handler first and rejects with Electron's `Error invoking remote method` message. In one realm
+arguments are the same objects; a hidden frame's are copied with `structuredClone`. `on`, `once`, `addListener`, `off`,
+`removeListener` and `removeAllListeners` return the emitter as Electron's do.
 
 **`powerSaveBlocker` is a counter over one `navigator.wakeLock` screen lock (`power-save-blocker.ts`).** The web offers
 only a `'screen'` lock, so both types map to it: `prevent-display-sleep` is exactly that, and `prevent-app-suspension`

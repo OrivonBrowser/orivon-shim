@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createApp, createAppCore, USER_DATA_PATH, type ElectronApp } from '../app.js'
+import { createAppCore, USER_DATA_PATH, type ElectronApp } from '../app.js'
 import { ElectronShimError } from '../errors.js'
 import { LOAD_EVENTS, type BootConfig, type IpcMainEvent, type RealmGlobal, type RuntimeEnv } from '../seams.js'
+import { realPage } from './support/real-page.js'
 import { composeParts, fakeEnv, fakeIpcBus, fakeWindowModel, manualTasks, type ManualTasks } from './support/seam-fakes.js'
 import type { Manifest } from '../../contracts/manifest.js'
 import type { Orivon } from '../../contracts/capability-api.js'
@@ -21,7 +22,7 @@ const CONFIG: BootConfig = {
   runtime: 'orivon-electron/runtime.1a2b.js',
   main: { url: 'orivon-electron/main.3c4d.js', format: 'iife' },
   preload: { url: 'orivon-electron/preload.5e6f.js', format: 'iife' },
-  pages: [{ path: 'index.html', hidden: false }],
+  pages: [{ path: 'index.html', hidden: false, require: false }],
   processes: {},
   dev: false,
   files: null,
@@ -470,10 +471,12 @@ describe('app among the parts', () => {
   })
 })
 
-describe('createApp, the app of a page with no main', () => {
+describe('the app of a page with no main, as the runtime starts it over the real parts', () => {
   function legacyOrivon (manifest: Manifest = MANIFEST): Pick<Orivon, 'app'> {
     return { app: { manifest: vi.fn(async () => manifest), grants: vi.fn(async () => []), requestGrant: vi.fn(async () => false), onOpenUrl: vi.fn(() => () => {}), requestSchemeHandler: vi.fn(async () => false), isSchemeHandler: vi.fn(async () => false) } }
   }
+  /** `electron.app` of a page with no boot: the runtime loads the app and makes it ready by itself. */
+  const createApp = (orivon: Pick<Orivon, 'app'>): ElectronApp => realPage({ orivon: orivon as Orivon }).electron.app as ElectronApp
 
   it('throws a named error if getVersion is called before the manifest has arrived', () => {
     const app = createApp(legacyOrivon())

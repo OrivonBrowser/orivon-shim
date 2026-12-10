@@ -100,7 +100,7 @@ export interface RealmGlobal {
 
 // ---- What a part is given, and what the parts add up to
 
-/** What every part's factory is given. In a page with a boot, the boot builds it and leaves it at `globalThis.__orivonElectron.env`; in a page with none, the `electron` module builds its own. */
+/** What every part's factory is given: a `RuntimeSeed`, and the realm's `electron` module, which the runtime adds as it composes the parts. */
 export interface RuntimeEnv {
   readonly orivon: Orivon
   /** What the build told the boot. `null` where no boot ran: a page that imports `electron` and has no main. */
@@ -120,7 +120,20 @@ export interface RuntimeEnv {
    * `reportError`, so the app's own `error` handlers and the console see it as uncaught. Never throws.
    */
   report (error: unknown): void
+  /**
+   * The realm's `electron` module: what `require('electron')` answers there. A part reads what another file adds to
+   * the module off it (`session`, `webFrame`), at each use, so no part imports another file's exports. The runtime
+   * fills it once the parts and the modules are composed; a call made before that, while a factory runs, throws by name.
+   */
+  electron (): Record<string, unknown>
 }
+
+/**
+ * What a realm's runtime is composed from: every member of the env but the one the runtime itself adds. In a page
+ * with a boot, the boot builds it and leaves it at `globalThis.__orivonElectron.env`; in a page with none, the
+ * `electron` module builds its own.
+ */
+export type RuntimeSeed = Omit<RuntimeEnv, 'electron'>
 
 /** The one object the runtime is composed of: the env, and the three parts built from it in this order. */
 export interface RuntimeParts extends RuntimeEnv {
@@ -130,7 +143,7 @@ export interface RuntimeParts extends RuntimeEnv {
 }
 
 /** `page-hold.ts` exports `createPageHost`. The boot calls it first, before anything else exists. With a `config` of `null` it holds nothing. */
-export type CreatePageHost = (env: Omit<RuntimeEnv, 'page'>) => PageHost
+export type CreatePageHost = (env: Omit<RuntimeSeed, 'page'>) => PageHost
 /** `ipc.ts` exports `createIpcBus`. */
 export type CreateIpcBus = (env: RuntimeEnv) => IpcBus
 /** `app.ts` exports `createAppCore`. */
@@ -152,8 +165,8 @@ export interface RuntimeFactories {
   readonly modules: readonly ModuleFactory[]
 }
 
-/** The env of a realm a boot started: there is a config. */
-export type BootEnv = RuntimeEnv & { readonly config: BootConfig }
+/** What the boot of a realm builds its runtime from: a seed that has a config. */
+export type BootEnv = RuntimeSeed & { readonly config: BootConfig }
 /** One step the boot runs between the gate and the runtime script (`install-files.ts`, then `identity.ts`). A rejection stops the boot, which shows it with `page.showError`. */
 export type BootStep = (env: BootEnv) => void | Promise<void>
 
@@ -171,8 +184,13 @@ export const HELD_KIND_ATTRIBUTE = 'data-orivon-type'
  * While held (from the boot's first statement, which is the host's construction):
  * - `document.readyState` reads `'loading'`.
  * - The real `readystatechange`, `DOMContentLoaded`, `load` and `pageshow` reach no listener registered after the
- *   host. Listeners registered before it (the browser's own, the build's early file) hear them.
+ *   host, bar one at the capture phase, which only main or the runtime could add. A listener registered before it
+ *   at the event's own target (the browser's own, the build's early file) hears them, and the replay as well. One
+ *   registered before it for `DOMContentLoaded` at the window hears only the replay.
  * - No held script has run. Main runs in this state.
+ *
+ * A real event that arrives after `release()` reaches only a listener registered before the host at the window's
+ * capture phase; every other earlier listener hears the replay in its place.
  *
  * In a page with nothing held (no boot ran) `held` is `false` from the start, `release()` does nothing, and the
  * three promises follow the document's own events.
@@ -333,6 +351,8 @@ export interface IpcBus {
 
 /** What the other parts read of `electron.app`. */
 export interface AppLike extends Emitter {
+  /** Where the app's files are installed: the boot config's `appPath`, and the app's private folder in a page with no boot. `loadFile` resolves under it, and main's `process.resourcesPath` is the folder above it. */
+  getAppPath (): string
   isReady (): boolean
   /** The same promise on every call; it resolves as `AppCore.ready()` is called. */
   whenReady (): Promise<void>
@@ -463,8 +483,8 @@ export interface WindowModel {
 export const BOOT_GLOBAL = '__orivonElectronBoot'
 /**
  * Holds the page from its first statement (`CreatePageHost`), then returns. The rest happens in later tasks and ends
- * with the page released by a window, or held under `PageHost.showError`, or held with nothing drawn where the gate
- * found no `orivon`, no `process` or no grant of the app's files.
+ * with the page released by a window, or held under `PageHost.showError`, or held under one line of notice where the
+ * gate found no `orivon`, no `process` or no grant of the app's files.
  */
 export type BootFunction = (config: BootConfig) => void
 

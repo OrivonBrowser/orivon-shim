@@ -34,6 +34,7 @@
       "default": "./dist/electron/index.js"
     },
     "./electron/boot": "./dist/electron/boot.js",
+    "./electron/runtime": "./dist/electron/runtime.js",
     "./aliases": "./dist/aliases.json",
     "./electron/*.js": "./src/shim-electron/*.ts",
     "./*.js": "./src/shim/*.ts",

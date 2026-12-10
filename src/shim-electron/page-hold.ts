@@ -36,9 +36,9 @@
 
 import type { BootConfig, BundleRef } from './boot-contract.js'
 import { clearDrawing, drawBackground, drawError } from './error-overlay.js'
-import { HELD_KIND_ATTRIBUTE, HELD_SCRIPT_TYPE, type CreatePageHost, type PageHost, type RealmGlobal, type RuntimeEnv } from './seams.js'
+import { HELD_KIND_ATTRIBUTE, HELD_SCRIPT_TYPE, type CreatePageHost, type PageHost, type RealmGlobal, type RuntimeSeed } from './seams.js'
 
-type HostEnv = Omit<RuntimeEnv, 'page'>
+type HostEnv = Omit<RuntimeSeed, 'page'>
 /** The realm's `globalThis` as the window it is: where the load events are dispatched, and whose classes make them. */
 type View = Window & typeof globalThis
 

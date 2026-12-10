@@ -5,7 +5,7 @@ import { createWindowModel } from '../browser-window.js'
 import { contextBridgeModule } from '../context-bridge.js'
 import { createIpcBus } from '../ipc.js'
 import { createElectronRuntime, type ElectronModule } from '../runtime.js'
-import { LOAD_EVENTS, RUNTIME_GLOBAL, type BootConfig, type BootEnv, type IpcMainEvent, type PageHost } from '../seams.js'
+import { LOAD_EVENTS, type BootConfig, type BootEnv, type IpcMainEvent, type PageHost } from '../seams.js'
 import { FAKE_FACTORIES, composeParts, fakeAppCore, fakeEnv, fakeIpcBus, fakePageHost, manualTasks } from './support/seam-fakes.js'
 import { fakeWindow } from './support/fake-window.js'
 
@@ -15,7 +15,7 @@ const ONE_PAGE: BootConfig = {
   runtime: 'orivon-electron/runtime.1a2b.js',
   main: { url: 'orivon-electron/main.3c4d.js', format: 'iife' },
   preload: { url: 'orivon-electron/preload.5e6f.js', format: 'iife' },
-  pages: [{ path: 'index.html', hidden: false }],
+  pages: [{ path: 'index.html', hidden: false, require: false }],
   processes: {},
   dev: false,
   files: null,
@@ -23,7 +23,7 @@ const ONE_PAGE: BootConfig = {
   appPath: APP,
   mainDirname: `${APP}/dist`
 }
-const THREE_PAGES: BootConfig = { ...ONE_PAGE, pages: [...ONE_PAGE.pages, { path: 'static/worker.html', hidden: true }, { path: 'about.html', hidden: true }] }
+const THREE_PAGES: BootConfig = { ...ONE_PAGE, pages: [...ONE_PAGE.pages, { path: 'static/worker.html', hidden: true, require: false }, { path: 'about.html', hidden: true, require: false }] }
 
 function make (given: { config?: BootConfig | null, page?: PageHost } = {}) {
   const tasks = manualTasks()
@@ -105,9 +105,7 @@ describe('the window model in the reference run of tests/seams.test.ts', () => {
     const window = new electron.BrowserWindow({ show: false })
     expect([window.webContents, electron.BrowserWindow.getAllWindows()]).toEqual([runtime.parts.windows.tab, [window]])
 
-    // Until the boot has written the runtime beside the env, the page has no session to answer.
-    expect(() => window.webContents.session.clearCache()).toThrow(expect.objectContaining({ name: 'ElectronShimError', api: 'webContents.session.clearCache' }))
-    realm[RUNTIME_GLOBAL] = { env, runtime }
+    // The session another file adds to `electron` reaches the page's webContents through the env, with no global.
     expect(window.webContents.session).toBe(defaultSession)
     window.webContents.setZoomFactor(1.25)
     expect(realm.rootStyle.zoom).toBe('1.25')

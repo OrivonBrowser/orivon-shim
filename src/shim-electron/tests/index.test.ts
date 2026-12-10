@@ -1,6 +1,15 @@
+// `index.ts`, the `electron` module of a page: importing it starts the runtime of a page with no boot over the real
+// parts, and every export name of Electron is then a named export and a member of the default export.
+
+import esbuild from 'esbuild'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import EXPORT_DATA from '../generated/electron-exports.json'
+import { orivonShimPlugin } from '../../shim/bundler/esbuild-plugin.js'
 import type { Manifest } from '../../contracts/manifest.js'
 import type { Orivon } from '../../contracts/capability-api.js'
+
+const FIXTURE = fileURLToPath(new URL('./fixtures/no-boot-page.js', import.meta.url))
 
 const MANIFEST: Manifest = {
   orivonApiVersion: 0,
@@ -11,7 +20,7 @@ const MANIFEST: Manifest = {
   capabilities: {}
 }
 
-/** A full Orivon fake -- index.ts wires the real global, so this test exercises that wiring, not a Pick<>. */
+/** A full Orivon fake: `index.ts` reads the real global, so these tests exercise that wiring. */
 function fakeOrivon (): Orivon {
   const unused = async (): Promise<never> => { throw new Error('unused in this test') }
   const unusedSync = (): never => { throw new Error('unused in this test') }
@@ -38,9 +47,13 @@ function fakeOrivon (): Orivon {
   }
 }
 
+type Scope = typeof globalThis & { noBootPage?: { electron: Record<string, any>, named: Record<string, any>, answer: Promise<string>, version: Promise<string> } }
+
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.resetModules()
+  vi.restoreAllMocks()
+  delete (globalThis as Scope).noBootPage
 })
 
 describe('the electron module entry point', () => {
@@ -65,48 +78,43 @@ describe('the electron module entry point', () => {
     expect(mod.app.getVersion()).toBe('0.0.1')
   })
 
-  it('BrowserWindow still refuses when reached through the composed module', async () => {
+  it('every export name of Electron is a named export, and the same member of the default export', async () => {
     vi.stubGlobal('orivon', fakeOrivon())
-    const mod = await import('../index.js')
-    expect(() => new mod.BrowserWindow()).toThrow(mod.ElectronShimError)
-  })
-})
-
-/**
- * A realistic slice of real `electron`'s top-level export surface -- the
- * names real ported apps reach for most, and that this package left simply
- * absent before this file. Every one of them must now either work (the four
- * rows above) or throw a named, non-generic error; none may resolve to
- * `undefined` and then blow up with a bare `TypeError` at the caller's own
- * call site, which is the defect this whole file exists to close.
- */
-const NOT_YET_CONSIDERED = [
-  'session', 'protocol', 'webContents', 'nativeImage',
-  'screen', 'contextBridge', 'crashReporter', 'powerMonitor',
-  'systemPreferences', 'globalShortcut', 'nativeTheme', 'webFrame', 'desktopCapturer'
-] as const
-
-describe('electron exports this package has not yet considered', () => {
-  it.each(NOT_YET_CONSIDERED)('%s exists as a real export, not undefined', async (name) => {
-    vi.stubGlobal('orivon', fakeOrivon())
-    const mod = await import('../index.js') as unknown as Record<string, unknown>
-    expect(mod[name]).toBeDefined()
-  })
-
-  it.each(NOT_YET_CONSIDERED)('%s.someMethod: reading it is safe (A169); calling it throws a named error, never a bare TypeError', async (name) => {
-    vi.stubGlobal('orivon', fakeOrivon())
-    const mod = await import('../index.js')
-    const member = (mod as unknown as Record<string, Record<string, () => unknown>>)[name]!
-    expect(() => member.someMethod).not.toThrow()
-    expect(() => member.someMethod!()).toThrow(mod.ElectronShimError)
-    try {
-      member.someMethod!()
-    } catch (error) {
-      expect((error as Error).name).not.toBe('TypeError')
-      expect((error as Error).name).toBe('ElectronShimError')
-      expect((error as { reason?: string }).reason).toBe('unimplemented')
-      expect((error as { api?: string }).api).toBe(`${name}.someMethod`)
+    const mod = await import('../index.js') as unknown as Record<string, unknown> & { default: Record<string, unknown> }
+    for (const { name } of EXPORT_DATA.exports) {
+      expect(Object.hasOwn(mod, name), name).toBe(true)
+      expect(mod[name], name).toBeDefined()
+      expect(mod[name], name).toBe(mod.default[name])
     }
+    expect(mod.remote).toBe(mod.default)
+  })
+
+  it('BrowserWindow is the window model\'s: the first one constructed is the tab, and a second has no page to show', async () => {
+    vi.stubGlobal('orivon', fakeOrivon())
+    const mod = await import('../index.js')
+    const window = new mod.BrowserWindow({ show: false })
+    expect(mod.BrowserWindow.getAllWindows()).toEqual([window])
+    expect(mod.webContents.getAllWebContents()).toEqual([window.webContents])
+    expect(() => new mod.BrowserWindow()).toThrow(mod.ElectronShimError)
+    try {
+      // eslint-disable-next-line no-new
+      new mod.BrowserWindow({ title: 'second' })
+    } catch (error) {
+      expect((error as { reason?: string }).reason).toBe('desktop-shell')
+    }
+  })
+
+  it('Menu and Tray refuse by name when reached through the composed module', async () => {
+    vi.stubGlobal('orivon', fakeOrivon())
+    const mod = await import('../index.js')
+    expect(() => new mod.Menu()).toThrow(mod.ElectronShimError)
+    expect(() => new mod.Tray()).toThrow(mod.ElectronShimError)
+  })
+
+  it('leaves no global of the runtime: a page with no boot has none', async () => {
+    vi.stubGlobal('orivon', fakeOrivon())
+    await import('../index.js')
+    expect((globalThis as Record<string, unknown>).__orivonElectron).toBeUndefined()
   })
 })
 
@@ -118,7 +126,7 @@ describe('powerSaveBlocker and ipcRenderer.sendSync', () => {
     expect(mod.default.powerSaveBlocker).toBe(mod.powerSaveBlocker)
     const id = mod.powerSaveBlocker.start('prevent-display-sleep')
     expect(mod.powerSaveBlocker.isStarted(id)).toBe(true)
-    mod.ipcMain.on('probe', (event) => { event.returnValue = 'yes' })
+    mod.ipcMain.on('probe', (event: { returnValue: unknown }) => { event.returnValue = 'yes' })
     expect(mod.ipcRenderer.sendSync('probe')).toBe('yes')
   })
 })
@@ -153,17 +161,45 @@ describe('the default export', () => {
     expect(mod.default.shell).toBe(mod.shell)
   })
 
-  it('reading a name this package has never even listed is safe (A169); calling it throws -- genuinely total, not curated', async () => {
+  it('an export of Electron no file implements is a stand-in on the namespace too: reading it is safe, using it throws by name', async () => {
+    vi.stubGlobal('orivon', fakeOrivon())
+    const mod = await import('../index.js')
+    expect(typeof mod.autoUpdater).toBe('object')
+    expect(mod.default.autoUpdater).toBe(mod.autoUpdater)
+    expect(() => mod.autoUpdater.checkForUpdates).not.toThrow()
+    try {
+      mod.autoUpdater.checkForUpdates()
+      throw new Error('expected a throw')
+    } catch (error) {
+      expect(error).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'autoUpdater.checkForUpdates' })
+    }
+    expect(() => new mod.WebContentsView()).toThrow(mod.ElectronShimError)
+  })
+
+  it('a name Electron does not have throws by name when called off the default export, and reads undefined off the namespace', async () => {
     vi.stubGlobal('orivon', fakeOrivon())
     const mod = await import('../index.js')
     const asAny = mod.default as unknown as Record<string, () => unknown>
-    expect(() => asAny.autoUpdater).not.toThrow()
-    expect(() => asAny.autoUpdater!()).toThrow(mod.ElectronShimError)
+    expect(() => asAny.notAnElectronExport).not.toThrow()
+    expect(() => asAny.notAnElectronExport!()).toThrow(mod.ElectronShimError)
+    expect((mod as unknown as Record<string, unknown>).notAnElectronExport).toBeUndefined()
   })
+})
 
-  it('the same unlisted name read off the plain namespace stays undefined -- a real ESM limit, not an oversight (see README)', async () => {
+describe('a page with no boot, bundled with the package\'s plugin', () => {
+  it('imports ipcRenderer, app and dialog from electron, and they work: main and the page are one script', async () => {
+    const built = await esbuild.build({
+      entryPoints: [FIXTURE], bundle: true, format: 'iife', platform: 'browser', write: false, logLevel: 'silent',
+      plugins: [orivonShimPlugin()]
+    })
     vi.stubGlobal('orivon', fakeOrivon())
-    const mod = await import('../index.js') as unknown as Record<string, unknown>
-    expect(mod.autoUpdater).toBeUndefined()
-  })
+    new Function(built.outputFiles[0]?.text ?? '')()
+    const page = (globalThis as Scope).noBootPage
+    if (page === undefined) throw new Error('the fixture did not run')
+    for (const [name, value] of Object.entries(page.named)) expect(page.electron[name], name).toBe(value)
+    expect(typeof page.named.dialog.showOpenDialog).toBe('function')
+    await expect(page.answer).resolves.toBe('pong page from webContents 1')
+    await expect(page.version).resolves.toBe('0.0.1')
+    expect((globalThis as Record<string, unknown>).__orivonElectron).toBeUndefined()
+  }, 60_000)
 })

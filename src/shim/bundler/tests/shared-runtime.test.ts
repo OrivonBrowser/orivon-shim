@@ -1,7 +1,7 @@
 // shared-runtime.ts is the entry of the one runtime a built Electron app loads before its main: bundled with the
-// plugin into a classic script, it gives the runtime every built-in of the module map. These tests bundle it that
-// way, run it over a stand-in for the runtime the script is composed into, and then run bundles built with
-// `modules: 'shared'` against what it left.
+// plugin into a classic script, it composes the runtime from the env the page's boot left and gives it every
+// built-in of the module map. These tests bundle it that way, run it where a boot's env stands at the runtime's
+// global, and then run bundles built with `modules: 'shared'` against the runtime it left.
 
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import esbuild from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { RUNTIME_GLOBAL } from '../../../shim-electron/seams.js'
+import { APP_PATH } from './run-bundles.js'
 import { buildAliasEntries } from '../../module-map.js'
 import { orivonShimPlugin } from '../esbuild-plugin.js'
 import type { BundleRole } from '../esbuild-plugin.js'
@@ -62,17 +63,27 @@ describe('the shared-runtime entry', () => {
     expect(script).not.toContain('import.meta')
   })
 
-  it('gives the runtime every built-in as it loads, and nothing under another name', () => {
+  it("composes the runtime from the boot's env as it loads, and gives it every built-in and nothing under another name", () => {
+    const probe = "globalThis.out = { electron: typeof globalThis.__orivonElectron.runtime.parts.electron().app.whenReady, path: typeof globalThis.__orivonElectron.runtime.require('node:path').join }"
+    const ran = runBundles(dir, [{ text: script, format: 'iife' }, { text: probe, format: 'iife' }], 'env')
+    expect(ran.status, ran.stderr).toBe(0)
+    expect([...ran.defined ?? []].sort()).toEqual(CARRIED)
+    expect(ran.asked).toEqual(['node:path'])
+    expect(ran.out).toEqual({ electron: 'function', path: 'function' })
+  })
+
+  it('gives its built-ins to the runtime a page already has, and composes no second one', () => {
     const ran = runBundles(dir, [{ text: script, format: 'iife' }], 'empty')
     expect(ran.status, ran.stderr).toBe(0)
     expect([...ran.defined ?? []].sort()).toEqual(CARRIED)
     expect(ran.asked).toEqual([])
   })
 
-  it('throws by name where no runtime was composed before it', () => {
+  it('throws by name in a page where no boot left an env', () => {
     const ran = runBundles(dir, [{ text: script, format: 'iife' }], 'none')
     expect(ran.status).not.toBe(0)
-    expect(ran.stderr).toContain(`globalThis.${RUNTIME_GLOBAL}.runtime`)
+    expect(ran.stderr).toContain('ElectronShimError')
+    expect(ran.stderr).toContain(`globalThis.${RUNTIME_GLOBAL}.env`)
   })
 
   it('answers the bundles of an app the same modules: a main and a preload built with shared modules run against it', async () => {
@@ -86,7 +97,7 @@ describe('the shared-runtime entry', () => {
       'globalThis.out = {',
       "  read: typeof readFileSync, promises: require('fs').promises === require('fs/promises'), joined: path.join('/a', '..', 'b'), posix: require('path/posix') === path,",
       "  emitter: typeof new EventEmitter().on, once: typeof once, hex: Buffer.from('hi').toString('hex'), assert: typeof require('assert'),",
-      "  query: require('querystring').stringify({ a: 1 }), formatted: require('util').format('%s!', 'ok'), app: app.name, type: process.type",
+      "  query: require('querystring').stringify({ a: 1 }), formatted: require('util').format('%s!', 'ok'), app: app.getAppPath(), type: process.type, resources: process.resourcesPath",
       '}'
     ].join('\n'), 'main')
     const preload = await shared('preload', [
@@ -94,11 +105,11 @@ describe('the shared-runtime entry', () => {
       "import { EventEmitter } from 'node:events'",
       "globalThis.out.preload = { fs: fs === globalThis.mainSaw.fs, events: EventEmitter === globalThis.mainSaw.events, electron: require('electron/renderer') === require('@electron/remote'), type: process.type }"
     ].join('\n'), 'preload')
-    const ran = runBundles(dir, [{ text: script, format: 'iife' }, { text: main, format: 'iife' }, { text: preload, format: 'iife' }], 'empty')
+    const ran = runBundles(dir, [{ text: script, format: 'iife' }, { text: main, format: 'iife' }, { text: preload, format: 'iife' }], 'env')
     expect(ran.status, ran.stderr).toBe(0)
     expect(ran.out).toEqual({
       read: 'function', promises: true, joined: '/b', posix: true, emitter: 'function', once: 'function', hex: '6869', assert: 'function',
-      query: 'a=1', formatted: 'ok!', app: 'stand-in app', type: 'browser',
+      query: 'a=1', formatted: 'ok!', app: APP_PATH, type: 'browser', resources: APP_PATH.slice(0, APP_PATH.lastIndexOf('/')),
       preload: { fs: true, events: true, electron: true, type: 'renderer' }
     })
   }, 60_000)

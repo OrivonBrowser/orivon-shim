@@ -86,17 +86,3 @@ export function notConsidered (api: string): ElectronShimError {
 export function unimplementedMember (api: string): object {
   return refusingProxy({}, (prop) => notConsidered(`${api}.${prop}`))
 }
-
-/**
- * Wraps the package's own exported surface for `import electron from
- * 'electron'` / default-style consumption, so a name outside it -- anything
- * this package has never even listed, not just the curated members built
- * with `unimplementedMember` -- refuses the same way when called off the
- * default export, instead of resolving to `undefined`. This is the one
- * consumption shape where the refusal is genuinely total rather than
- * limited to a curated list: see README.md for why named exports cannot
- * offer the same guarantee.
- */
-export function withUnimplementedFallback<T extends Record<string, unknown>> (known: T): T {
-  return refusingProxy(known, notConsidered)
-}

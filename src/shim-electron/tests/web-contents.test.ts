@@ -3,14 +3,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createAppCore } from '../app.js'
 import { EventEmitter } from '../emitter.js'
-import { RUNTIME_GLOBAL, type BootConfig, type IpcMainEvent, type PageHost, type RealmGlobal, type RuntimeApi, type RuntimeGlobal } from '../seams.js'
+import type { BootConfig, IpcMainEvent, PageHost, RealmGlobal } from '../seams.js'
 import { WebContents, sideOf } from '../web-contents.js'
 import type { PageSeat } from '../window-load.js'
 import { fakeAppCore, fakeEnv, fakeIpcBus, manualTasks } from './support/seam-fakes.js'
 import { fakeWindow } from './support/fake-window.js'
 
 const APP = '/orivon/app/.orivon/install/app'
-const CONFIG = { appPath: APP, pages: [{ path: 'index.html', hidden: false }] } as BootConfig
+const CONFIG = { appPath: APP, pages: [{ path: 'index.html', hidden: false, require: false }] } as BootConfig
 
 /** A page nothing holds, whose DOM is ready when the test says. */
 function openPage (): { host: PageHost, domReady: () => void } {
@@ -32,13 +32,15 @@ function make (given: { page?: PageHost, config?: BootConfig | null } = {}) {
   const tasks = manualTasks()
   const log: string[] = []
   const realm = fakeWindow()
-  const env = fakeEnv(tasks, log, { global: realm, config: given.config ?? null, ...(given.page === undefined ? {} : { page: given.page }) })
+  /** The realm's `electron` module, as the env answers it: a test gives it the members another file would add. */
+  const electron: Record<string, unknown> = {}
+  const env = fakeEnv(tasks, log, { global: realm, config: given.config ?? null, electron: () => electron, ...(given.page === undefined ? {} : { page: given.page }) })
   const parts = { ...env, ipc: fakeIpcBus(env), app: fakeAppCore(env) }
   const window = new EventEmitter()
   const seat: PageSeat = { foreign: false, realm: () => realm, host: () => env.page, whenHost: async () => env.page, window: () => window, accept: () => {} }
   const contents = new WebContents(parts, 1, seat)
   const loaded = async (address = 'app://bundle/index.html'): Promise<void> => { await Promise.all([contents.loadURL(address), tasks.drain()]) }
-  return { tasks, log, realm, env, parts, contents, window, loaded, ipcRenderer: sideOf(contents).ipcRenderer }
+  return { tasks, log, realm, electron, env, parts, contents, window, loaded, ipcRenderer: sideOf(contents).ipcRenderer }
 }
 
 afterEach(() => { vi.restoreAllMocks() })
@@ -113,7 +115,7 @@ describe('webContents.getURL', () => {
     const seat: PageSeat = { foreign: false, realm: () => env.global, host: () => env.page, whenHost: async () => env.page, window: () => undefined, accept: () => {} }
     const contents = new WebContents({ ...env, ipc: fakeIpcBus(env), app }, 1, seat)
     void contents.loadFile('index.html')
-    const appPath = (app.app as unknown as { getAppPath: () => string }).getAppPath()
+    const appPath = app.app.getAppPath()
     expect(appPath).not.toBe('')
     expect(contents.getURL()).toBe(`file://${appPath}/index.html`)
   })
@@ -229,40 +231,45 @@ describe('webContents: the page it shows', () => {
   })
 })
 
-describe('webContents: zoom and session, through the runtime where it has them', () => {
-  /** A runtime global whose `electron` is `electron`. */
-  const runtimeWith = (electron: Record<string, unknown>): RuntimeGlobal => ({ runtime: { require: (specifier: string) => specifier === 'electron' ? electron : undefined } as unknown as RuntimeApi } as unknown as RuntimeGlobal)
-
-  it('zooms the document with CSS where the runtime has no webFrame', () => {
+describe('webContents: zoom and session, through the realm\'s electron module where it has them', () => {
+  it('zooms the document with CSS where the module has no webFrame, and while the runtime is still composing it', () => {
     const { realm, contents } = make()
     expect(contents.getZoomFactor()).toBe(1)
     contents.setZoomFactor(1.5)
     expect([realm.rootStyle.zoom, contents.getZoomFactor()]).toEqual(['1.5', 1.5])
     expect(() => { contents.setZoomFactor(0) }).toThrow(expect.objectContaining({ name: 'ElectronShimError', reason: 'invalid-usage' }))
+
+    const tasks = manualTasks()
+    const early = fakeEnv(tasks, [], { global: fakeWindow(), electron: () => { throw new Error('not composed yet') } })
+    const seat: PageSeat = { foreign: false, realm: () => early.global, host: () => early.page, whenHost: async () => early.page, window: () => undefined, accept: () => {} }
+    const before = new WebContents({ ...early, ipc: fakeIpcBus(early), app: fakeAppCore(early) }, 1, seat)
+    before.setZoomFactor(2)
+    expect(before.getZoomFactor()).toBe(2)
+    expect(() => { (before.session as { clearCache: () => void }).clearCache() }).toThrow(expect.objectContaining({ name: 'ElectronShimError', api: 'webContents.session.clearCache' }))
   })
 
-  it('zooms through the runtime\'s webFrame where there is one, and falls back where that one refuses', () => {
-    const { realm, contents } = make()
+  it('zooms through the module\'s webFrame where there is one, and falls back where that one refuses', () => {
+    const { realm, electron, contents } = make()
     let factor = 1
-    realm[RUNTIME_GLOBAL] = runtimeWith({ webFrame: { setZoomFactor: (value: number) => { factor = value }, getZoomFactor: () => factor } })
+    electron.webFrame = { setZoomFactor: (value: number) => { factor = value }, getZoomFactor: () => factor }
     contents.setZoomFactor(2)
     expect([factor, contents.getZoomFactor(), realm.rootStyle.zoom]).toEqual([2, 2, undefined])
     const refusing = (): never => { throw Object.assign(new Error('not implemented'), { name: 'ElectronShimError' }) }
-    realm[RUNTIME_GLOBAL] = runtimeWith({ webFrame: { setZoomFactor: refusing, getZoomFactor: refusing } })
+    electron.webFrame = { setZoomFactor: refusing, getZoomFactor: refusing }
     contents.setZoomFactor(0.5)
     expect([realm.rootStyle.zoom, contents.getZoomFactor()]).toEqual(['0.5', 0.5])
   })
 
-  it('session is the runtime\'s default session, read at each access; where there is none, its members throw by name', () => {
-    const { realm, contents } = make()
+  it('session is the module\'s default session, read at each access; where there is none, its members throw by name', () => {
+    const { electron, contents } = make()
     const missing = contents.session as { setProxy: () => void }
     expect(contents.session).toBe(missing)
     expect(() => { missing.setProxy() }).toThrow(expect.objectContaining({ name: 'ElectronShimError', api: 'webContents.session.setProxy' }))
-    // A runtime whose `session` is only a stand-in answers a function for any member read off it: that is no session.
-    realm[RUNTIME_GLOBAL] = runtimeWith({ session: { defaultSession: () => {} } })
+    // A module whose `session` is only a stand-in answers a function for any member read off it: that is no session.
+    electron.session = { defaultSession: () => {} }
     expect(contents.session).toBe(missing)
     const defaultSession = { name: 'default' }
-    realm[RUNTIME_GLOBAL] = runtimeWith({ session: { defaultSession } })
+    electron.session = { defaultSession }
     expect(contents.session).toBe(defaultSession)
   })
 })
