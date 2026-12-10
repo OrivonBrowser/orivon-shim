@@ -13,7 +13,7 @@
 
 | Folder | Holds |
 |---|---|
-| (top level) | `globals.ts`, `virtual-root.ts`, `module-map.ts` (the alias table), `node-errors.ts`, `errors.ts`, `unimplemented.ts`, `orivon-global.ts`, `bind-scope.ts`, `stream-bytes.ts`, `encoding.ts`, `warn-once.ts` |
+| (top level) | `globals.ts`, `virtual-root.ts`, `module-map.ts` (the alias table), `node-errors.ts`, `errors.ts`, `unimplemented.ts`, `orivon-global.ts`, `bind-scope.ts`, `stream-bytes.ts`, `encoding.ts`, `warn-once.ts`, `support.json` (the table of what works, member by member, served as `@orivon/shim/support.json`; `support-table.ts` is its type) |
 | [`fs/`](fs/) | Node's `fs` over `orivon.fs` |
 | [`net/`](net/) | `net`, `tls`, `dgram` and `dns` over `orivon.net` |
 | [`http/`](http/) | `http` and `https`: the client, and `http.createServer` and `https.createServer`, over `net/`'s real socket and listeners |

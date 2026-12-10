@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "node": "24.11.1",
+  "electron": "44",
+  "modules": [],
+  "missing": {
+    "node": [],
+    "electron": []
+  }
+}
