@@ -5,14 +5,15 @@
 // comes from the document: its size is the page's, its title the document's, and it is focused when the document
 // is. It cannot be closed: `close` and `closed` never fire.
 //
-// A later window needs a page of its own, one of the pages listed after the first in the boot config. With no such
-// page its constructor throws. With some, the window is matched to its page when it loads, by the path its address
-// ends with, and waits for the hidden frame that holds that page: the frame's boot joins through `adopt`, and the
-// window's load then runs on the frame's page as the first window's runs on the tab's. Such a window is never
-// visible.
+// A later window needs a page of its own, one of the pages the boot config lists hidden after the first. With no
+// such page its constructor throws. With some, the window is matched to its page when it loads, by the path its
+// address ends with. The page is then given a hidden frame in the tab's document (`hidden-frame.ts`), and the window
+// waits for it: the frame's boot joins through `adopt`, and the window's load then runs on the frame's page as the
+// first window's runs on the tab's. Such a window is never visible.
 
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
+import { openHiddenFrame } from './hidden-frame.js'
 import type { BrowserWindowLike, CreateWindowModel, FrameJoin, FrameSeat, PageHost } from './seams.js'
 import { WebContents, sideOf, type WindowEnv } from './web-contents.js'
 import { electronEvent, matchPage, type PageSeat, type PageWindow } from './window-load.js'
@@ -25,6 +26,9 @@ interface WindowOptions {
   readonly show?: unknown
   /** Named in the error of a window that cannot open. The title shown is the document's. */
   readonly title?: unknown
+  /** The size of a later window's hidden frame. The first window's size is the tab's. */
+  readonly width?: unknown
+  readonly height?: unknown
   readonly webPreferences?: { readonly preload?: unknown } | null
 }
 
@@ -43,11 +47,11 @@ const STATE = Symbol('orivon.electron.browserWindow')
 const whole = (value: unknown): number => typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : 0
 
 export const createWindowModel = ((env: WindowEnv) => {
-  /** The pages a later window can be given: every listed page but the first, which is the tab's. */
-  const spare = (env.config?.pages ?? []).slice(1)
+  /** The pages a later window can be given: those listed hidden after the first, which is the tab's. */
+  const spare = (env.config?.pages ?? []).slice(1).filter((page) => page.hidden)
   const windows: BrowserWindow[] = []
-  /** The later windows that have loaded a listed page and wait for its frame, oldest first. */
-  const waiting: Array<{ readonly window: BrowserWindow, readonly path: string, readonly join: (frame: FrameJoin) => void }> = []
+  /** The later windows that have loaded a listed page and wait for its frame, oldest first, each with the frame's element. */
+  const waiting: Array<{ readonly window: BrowserWindow, readonly path: string, readonly element: unknown, readonly join: (frame: FrameJoin) => void }> = []
   let contentsMade = 1
 
   const tabHost = Promise.resolve(env.page)
@@ -61,8 +65,11 @@ export const createWindowModel = ((env: WindowEnv) => {
   }
   const tab = new WebContents(env, 1, tabSeat)
 
-  /** The seat of a later window's page: empty until the frame that holds the page joins. */
-  const frameSeat = (window: BrowserWindow): PageSeat => {
+  /**
+   * The seat of a later window's page: empty until the frame that holds the page joins. The frame is made as the
+   * window's first address is accepted, at the size of the window's options.
+   */
+  const frameSeat = (window: BrowserWindow, size: Pick<WindowOptions, 'width' | 'height'>): PageSeat => {
     let frame: FrameJoin | undefined
     let join = (_frame: FrameJoin): void => {}
     const joined = new Promise<PageHost>((resolve) => { join = (given) => { frame = given; resolve(given.page) } })
@@ -80,9 +87,33 @@ export const createWindowModel = ((env: WindowEnv) => {
             `(${spare.map((listed) => listed.path).join(', ')}). The first window is the tab and has the first listed page; ` +
             'a later one runs hidden, in a listed page of its own.')
         }
-        waiting.push({ window, path: page.path, join })
+        const element = openHiddenFrame(env.global, { id: window.id, path: page.path, width: size.width, height: size.height })
+        waiting.push({ window, path: page.path, element, join })
+        watchFrame(element, window.id, page.path, () => frame !== undefined)
       }
     }
+  }
+
+  /**
+   * Reports a frame whose document has loaded with no boot in it having joined: the page is not a file of the site,
+   * or is not one the build fitted. A boot joins as it is evaluated, before its document can have loaded, so a
+   * document that has loaded unjoined never joins, and its window goes on waiting. The empty document a frame
+   * begins with is not its page yet.
+   */
+  const watchFrame = (element: HTMLIFrameElement, id: number, path: string, joined: () => boolean): void => {
+    let told = false
+    element.addEventListener('load', () => {
+      if (told || joined()) return
+      try {
+        if (element.contentWindow?.location.href === 'about:blank') return
+      } catch {
+        // A document of another origin stands where the page should be: it is not the app's, and cannot join.
+      }
+      told = true
+      env.report(refuse('BrowserWindow.loadURL', 'desktop-shell',
+        `window ${String(id)} loaded '${path}' in its hidden frame, and the page did not join the app, so the window never finishes loading. ` +
+        'The page of a later window is a file of the site that a build listed and fitted: it starts with the boot, which joins the app from the frame.'))
+    })
   }
 
   class BrowserWindow extends EventEmitter implements BrowserWindowLike {
@@ -109,7 +140,7 @@ export const createWindowModel = ((env: WindowEnv) => {
           'A later window needs a page of its own, listed for it when the app was built, and then runs hidden; no such page is listed.')
       }
       const preload = given.webPreferences?.preload
-      const seat = ordinal === 1 ? tabSeat : frameSeat(this)
+      const seat = ordinal === 1 ? tabSeat : frameSeat(this, given)
       this.id = ordinal
       this.webContents = ordinal === 1 ? tab : new WebContents(env, ++contentsMade, seat)
       this[STATE] = { seat, preload: typeof preload === 'string' ? preload : undefined, shown: given.show !== false }
@@ -200,10 +231,14 @@ export const createWindowModel = ((env: WindowEnv) => {
     destroy (): void {}
   }
 
-  /** The frame's page is matched as a window's address is: by the listed path its own address ends with. */
+  /**
+   * The frame is the window's whose element it says it is in (`frameElement`). A realm that names no element is
+   * matched by its page, as a window's address is: by the listed path its own address ends with, oldest first.
+   */
   const adopt = (frame: FrameJoin): FrameSeat => {
     const { href, pathname } = frame.global.location ?? { href: '', pathname: '' }
-    const at = waiting.findIndex((entry) => matchPage(href, [entry]) !== undefined)
+    const element = frame.global.frameElement
+    const at = waiting.findIndex((entry) => element == null ? matchPage(href, [entry]) !== undefined : entry.element === element)
     const entry = waiting[at]
     if (entry === undefined) {
       throw refuse('BrowserWindow', 'invalid-usage',

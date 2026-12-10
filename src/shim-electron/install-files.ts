@@ -77,7 +77,11 @@ export function unpackingLine (written: number, total: number): string {
   return `Unpacking this app's files: ${String(written)} of ${String(total)}.`
 }
 
-const reasonOf = (error: unknown): string => error instanceof Error ? error.message : String(error)
+/** What an error says, read off its `message`: an error of another realm is no instance of this realm's `Error`. */
+const reasonOf = (error: unknown): string => {
+  const message = (error as { message?: unknown } | null | undefined)?.message
+  return typeof message === 'string' ? message : String(error)
+}
 
 /** The record at `path`, or `undefined` where there is none or it is not one this file wrote. */
 async function readRecord (fs: InstallFs, path: string): Promise<InstallRecord | undefined> {
@@ -165,7 +169,7 @@ interface Target {
   readonly folderOf: (file: string) => Promise<unknown>
 }
 
-/** Step 4: fetches the parts that hold a byte of a file in `toWrite` and writes each such file under the app path. */
+/** Fetches the parts that hold a byte of a file in `toWrite` and writes each such file under the app path: 4 in the order above. */
 async function writeFiles ({ deps, appPath, folderOf }: Target, index: FilesIndex, toWrite: readonly PackedFile[]): Promise<void> {
   const flight = createFlight(WRITES_IN_FLIGHT)
   let written = 0
@@ -246,7 +250,7 @@ async function writeFiles ({ deps, appPath, folderOf }: Target, index: FilesInde
         } catch (error) {
           // A write that failed is told as it is; anything else is the part's own failure to arrive.
           flight.check()
-          if (error instanceof Error && error.message.startsWith(what)) throw error
+          if (reasonOf(error).startsWith(what)) throw error
           throw new Error(`${what} at ${part.url} stopped arriving after ${String(read)} of ${String(part.size)} bytes: ${reasonOf(error)}`, { cause: error })
         }
         if (read < part.size) throw new Error(`${what} at ${part.url} ended after ${String(read)} of the ${String(part.size)} bytes its index gives it.`)
@@ -259,7 +263,7 @@ async function writeFiles ({ deps, appPath, folderOf }: Target, index: FilesInde
   flight.check()
 }
 
-/** Step 5: removes the files at `stale`, then each folder that held one and holds no file of `index`, deepest first, where it is left empty. */
+/** Removes the files at `stale`, then each folder that held one and holds no file of `index`, deepest first, where it is left empty: 5 in the order above. */
 async function removeStale ({ deps, appPath }: Target, index: FilesIndex, stale: readonly string[]): Promise<void> {
   const flight = createFlight(WRITES_IN_FLIGHT)
   try {

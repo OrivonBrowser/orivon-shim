@@ -6,7 +6,7 @@ import EXPORT_DATA from '../generated/electron-exports.json'
 import { createElectronRuntime, realmElectron, startPageRuntime, startSharedRuntime, type ElectronModule } from '../runtime.js'
 import {
   LOAD_EVENTS, RUNTIME_GLOBAL,
-  type BootConfig, type BootEnv, type CreatePageHost, type IpcMainEvent, type ModuleFactory, type PageHost, type ProcessLike,
+  type BootConfig, type BootEnv, type BrowserWindowLike, type CreatePageHost, type IpcMainEvent, type ModuleFactory, type PageHost, type ProcessLike,
   type RealmGlobal, type RuntimeEnv, type RuntimeFactories, type RuntimeGlobal, type WindowModel
 } from '../seams.js'
 import { FAKE_FACTORIES, fakeAppCore, fakeEnv, fakeIpcBus, fakePageHost, fakeWindowModel, manualTasks } from './support/seam-fakes.js'
@@ -182,22 +182,26 @@ describe('createElectronRuntime', () => {
     expect(thrown(() => bare.process('page'))).toMatchObject({ name: 'ElectronShimError', api: 'process' })
   })
 
-  it("adopts a hidden frame: the frame's env and page, the same modules, and the frame's own ipcRenderer", () => {
+  it("adopts a hidden frame: the frame's env and page, the same modules, and the frame's own ipcRenderer and current window", () => {
     const { env, tasks } = boot()
     const frameGlobal: RealmGlobal = { process: realmProcess() }
     const framePage = fakePageHost(tasks)
     let seatIpc: unknown
+    /** The hidden window the frame is the page of. */
+    const hidden = { id: 2, webContents: { id: 2 } } as unknown as BrowserWindowLike
     const windows: RuntimeFactories['windows'] = (given) => {
       const model = fakeWindowModel(given)
       const adopt: WindowModel['adopt'] = (frame) => {
         expect(frame).toEqual({ global: frameGlobal, page: framePage })
         const side = given.ipc.join(model.tab, () => frame.global)
         seatIpc = side.ipcRenderer
-        return { window: model.all()[0] ?? new model.BrowserWindow(), ipcRenderer: side.ipcRenderer }
+        return { window: hidden, ipcRenderer: side.ipcRenderer }
       }
       return { ...model, adopt }
     }
-    const runtime = createElectronRuntime(env, { ...FAKE_FACTORIES, windows })
+    /** What the remote module adds to `electron`, answering for the tab as it does in the tab's realm. */
+    const current: ModuleFactory = () => ({ getCurrentWindow: () => 'the first window', getCurrentWebContents: () => "the tab's webContents", getGlobal: () => "main's global" })
+    const runtime = createElectronRuntime(env, { ...FAKE_FACTORIES, windows, modules: [current] })
     const fs = {}
     runtime.define('fs', fs)
     const joined: RuntimeGlobal = runtime.adopt({ global: frameGlobal, page: framePage })
@@ -213,6 +217,12 @@ describe('createElectronRuntime', () => {
     expect(own.net).toBe(tab.net)
     expect(own.remote).toBe(own)
     expect(frame.parts.electron()).toBe(own)
+    // In the frame the current window is the frame's own; in the tab it stays the first one.
+    expect([own.getCurrentWindow(), own.getCurrentWebContents()]).toEqual([hidden, hidden.webContents])
+    expect([own.remote.getCurrentWindow(), own.remote.getCurrentWebContents()]).toEqual([hidden, hidden.webContents])
+    expect([tab.getCurrentWindow(), tab.getCurrentWebContents()]).toEqual(['the first window', "the tab's webContents"])
+    // Main's globals are the tab's realm's, from a frame as from the tab.
+    expect(own.getGlobal).toBe(tab.getGlobal)
     // What a frame's preload exposes lands on the frame's window, never on the tab's.
     const api = { ping: () => 'pong' }
     own.contextBridge.exposeInMainWorld('api', api)

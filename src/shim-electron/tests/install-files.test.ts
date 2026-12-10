@@ -10,7 +10,7 @@ const RECORD = installRecordPath(APP)
 
 const FIRST = {
   'package.json': '{"name":"toy","main":"index.js"}',
-  'static/first.torrent': 'd8:announce35:udp://tracker.example.test:1337e',
+  'static/first.sample': 'a sample file the app opens at its first start',
   'static/sound/done.wav': new Uint8Array(Array.from({ length: 70 }, (_value, at) => (at * 37) % 251)),
   'static/empty.txt': '',
   'static/poster.jpg': 'not really a picture'
