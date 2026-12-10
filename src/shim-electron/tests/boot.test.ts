@@ -10,6 +10,7 @@ import type { BootConfig } from '../boot-contract.js'
 import { createWindowModel } from '../browser-window.js'
 import { contextBridgeModule } from '../context-bridge.js'
 import { STOPPED } from '../error-overlay.js'
+import { installRecordPath, unpackingLine } from '../install-files.js'
 import { createIpcBus } from '../ipc.js'
 import { startSharedRuntime } from '../runtime.js'
 import {
@@ -18,6 +19,7 @@ import {
 } from '../seams.js'
 import type { Orivon } from '../../contracts/capability-api.js'
 import { openPage, until, type HeldPage, type PageOptions } from './support/held-page.js'
+import { fakeSite, memoryFs, packFiles, type MemoryFs, type Packed } from './support/packed-files.js'
 import { fakeWindowModel } from './support/seam-fakes.js'
 import { TOY_CLASSIC, TOY_MAIN, TOY_MODULE, TOY_ORDER, TOY_PAGE, TOY_PRELOAD, asBundle } from './support/toy-app.js'
 
@@ -147,11 +149,11 @@ afterEach(async () => {
 })
 
 describe('a start', () => {
-  it.each(MODELS)('runs in one order: the hold, the steps, the runtime, the app, main, ready, then the preload, the scripts and the events of a load (%s)', async (_name, factories) => {
+  it.each(MODELS)('runs in one order: the hold, the identity, the runtime, the packed files, the app, main, ready, then the preload, the scripts and the events of a load (%s)', async (_name, factories) => {
     const { held, log } = await site({ factories })
     const steps: BootSteps = {
-      install: (env) => { log.push(`install: stamp=${env.config.files?.stamp ?? ''} held=${String(env.page.held)} runtime=${typeof env.global[RUNTIME_GLOBAL]}`) },
-      identity: (env) => { log.push(`identity: electron=${env.config.identity.electron}`) }
+      install: (env) => { log.push(`install: stamp=${env.config.files?.stamp ?? ''} held=${String(env.page.held)} require=${typeof env.global[RUNTIME_GLOBAL]?.runtime?.require}`) },
+      identity: (env) => { log.push(`identity: electron=${env.config.identity.electron} runtime=${typeof env.global[RUNTIME_GLOBAL]}`) }
     }
     const booted = startBoot(held.global, { ...CONFIG, files: { index: 'orivon-electron/files.json', stamp: 'a1' } }, steps)
     // The hold is in place as the boot returns, and nothing else has happened.
@@ -163,9 +165,9 @@ describe('a start', () => {
     await until('the load', () => log.includes('main: loadURL resolved'))
 
     expect(log).toEqual([
-      'install: stamp=a1 held=true runtime=undefined',
-      'identity: electron=44.0.0',
+      'identity: electron=44.0.0 runtime=undefined',
       'runtime: env=object readyState=loading',
+      'install: stamp=a1 held=true require=function',
       'app: manifest fetched',
       'main: evaluated readyState=loading type=browser',
       'main: ready',
@@ -363,6 +365,17 @@ describe('an app that stops before its first window', () => {
     expect(overlayText(second.held)).toContain('Error: a ready listener failed')
     expect(second.runtime().parts.app.app.isReady()).toBe(true)
   })
+
+  it('a files step that rejects stops the boot after the runtime and before main', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { held, log, runtime } = await site()
+    const booted = startBoot(held.global, { ...CONFIG, files: { index: 'orivon-electron/files.json', stamp: 'a1' } }, { install: async () => { throw new Error('a file could not be written') } })
+    await booted.done
+    expect(overlayText(held)).toContain('Error: a file could not be written')
+    expect(log).toEqual(['runtime: env=object readyState=loading'])
+    expect(runtime().parts.app.app.isReady()).toBe(false)
+    expect(booted.env.page.held).toBe(true)
+  })
 })
 
 describe('a main that opens no window', () => {
@@ -421,6 +434,95 @@ describe('a main that opens no window', () => {
     expect(overlayText(held)).toBeUndefined()
     expect(warn).not.toHaveBeenCalled()
     expect(error).not.toHaveBeenCalled()
+  })
+})
+
+describe("the app's packed files", () => {
+  const APP = CONFIG.appPath
+  const PACKED = { 'static/hello.txt': 'hello from a packed file', 'static/sound/done.wav': 'RIFF and so on', 'package.json': '{"name":"toy"}' }
+  /** A main that reads one of its own files as it is evaluated, and opens no window. */
+  const READS = `
+    const fs = __orivonElectron.runtime.require('fs')
+    log('main: hello.txt=' + fs.readFileSync('${APP}/static/hello.txt'))`
+
+  /** A built page whose runtime carries an `fs` over `disk`, on a site that serves `packed`. */
+  async function unpacking (packed: Packed, disk: MemoryFs, options: Parameters<typeof site>[0] = {}): Promise<Site & { served: ReturnType<typeof fakeSite>, config: BootConfig }> {
+    const started = await site({ ...options, files: { 'orivon-electron/runtime.js': `${RUNTIME}; carryFs()`, 'orivon-electron/main.js': READS, ...options.files } })
+    const served = fakeSite()
+    served.serve(packed)
+    Object.assign(started.held.view, {
+      // The step asks for the address of a file of the site: the origin's root, then the URL the config or the index gives.
+      fetch: async (url: string) => await served.fetch(new URL(url).pathname.slice(1)),
+      carryFs: () => { started.runtime().define('fs', { promises: disk.promises, readFileSync: (path: string) => disk.text(path) }) }
+    })
+    return { ...started, served, config: { ...CONFIG, files: { index: packed.indexUrl, stamp: packed.index.stamp } } }
+  }
+
+  it('are written under the app path after the runtime and before main, under one line that counts them', async () => {
+    const disk = memoryFs()
+    const packed = packFiles(PACKED, 's1', 16)
+    const { held, log, served, config } = await unpacking(packed, disk)
+    // The first part waits, so the page can be read while the step runs.
+    let arrive = (): void => {}
+    const fetch = served.fetch
+    const slow = async (url: string): ReturnType<typeof fetch> => {
+      if (url === packed.index.parts[0]?.url) await new Promise<void>((resolve) => { arrive = resolve })
+      return await fetch(url)
+    }
+    Object.assign(held.view, { fetch: async (url: string) => await slow(new URL(url).pathname.slice(1)) })
+
+    const booted = startBoot(held.global, config)
+    await until('the first part', () => served.requested.length === 1 && overlayText(held) !== undefined)
+    expect(overlayText(held)).toBe(unpackingLine(0, 3))
+    expect(held.document.querySelector('[data-orivon-electron-overlay]')?.getAttribute('data-orivon-electron-overlay')).toBe('notice')
+    expect(log).toEqual(['runtime: env=object readyState=loading'])
+    arrive()
+    await booted.done
+
+    expect(log).toEqual(['runtime: env=object readyState=loading', 'app: manifest fetched', 'main: hello.txt=hello from a packed file'])
+    expect(disk.text(`${APP}/static/sound/done.wav`)).toBe('RIFF and so on')
+    expect(JSON.parse(disk.text(installRecordPath(APP)) ?? '')).toMatchObject({ stamp: 's1' })
+    expect(served.requested).toEqual([packed.indexUrl, ...packed.index.parts.map((part) => part.url)])
+    // The line went with the last file: the page is held, and shows nothing of the step.
+    expect(overlayText(held)).toBeUndefined()
+    expect(booted.env.page.held).toBe(true)
+
+    // The next start of the same build finds its stamp and fetches nothing.
+    const again = await unpacking(packed, disk)
+    await startBoot(again.held.global, again.config).done
+    expect(again.served.requested).toEqual([])
+    expect(again.log.at(-1)).toBe('main: hello.txt=hello from a packed file')
+    expect(overlayText(again.held)).toBeUndefined()
+  })
+
+  it.each([
+    ['a file that cannot be written', (disk: MemoryFs, _packed: Packed) => { disk.breakWrite(`${APP}/static/sound/done.wav`, new Error('ENOSPC: no space left on device, write')) }, "The file 'static/sound/done.wav' of this app could not be written"],
+    ['a part the site does not have', (_disk: MemoryFs, packed: Packed) => { (packed.site as Map<string, Uint8Array>).delete(packed.index.parts[1]?.url ?? '') }, 'files-1.s1.bin could not be fetched: the site answered 404']
+  ] as const)('%s is shown over the held page by name, and main does not run', async (_name, spoil, said) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const disk = memoryFs()
+    const packed = packFiles(PACKED, 's1', 16)
+    spoil(disk, packed)
+    const { held, log, runtime, config } = await unpacking(packed, disk)
+    const booted = startBoot(held.global, config)
+    await booted.done
+
+    expect(overlayText(held)).toContain(STOPPED)
+    expect(overlayText(held)).toContain(said)
+    expect(held.document.querySelectorAll('[data-orivon-electron-overlay]')).toHaveLength(1)
+    expect(log).toEqual(['runtime: env=object readyState=loading'])
+    expect(runtime().parts.app.app.isReady()).toBe(false)
+    expect(booted.env.page.held).toBe(true)
+    expect(JSON.parse(disk.text(installRecordPath(APP)) ?? '')).toMatchObject({ stamp: null })
+  })
+
+  it('are not asked for in a hidden frame, nor by an app that packs none', async () => {
+    const disk = memoryFs()
+    const { held, log, served } = await unpacking(packFiles(PACKED, 's1'), disk, { files: { 'orivon-electron/main.js': "log('main: evaluated')" } })
+    await startBoot(held.global, CONFIG).done
+    expect(log.at(-1)).toBe('main: evaluated')
+    expect(served.requested).toEqual([])
+    expect(disk.calls).toEqual([])
   })
 })
 
