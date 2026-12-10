@@ -1,12 +1,14 @@
 // The boot, in a document: the order of a start across main, the preload and the page's scripts; the gate; what is
 // shown when an app stops before its first window; a main that opens none; a hidden frame; and the smallest whole
-// app. The runtime script of each page is the real composition (`runtime.ts`) over the real IPC bus and app core and
-// the fake window model. `support/held-page.ts` is the page and the browser around it.
+// app. The runtime script of each page is the real composition (`runtime.ts`) over the real IPC bus and app core, and
+// over the fake window model or the real one. `support/held-page.ts` is the page and the browser around it.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createAppCore } from '../app.js'
 import { NO_WINDOW_MS, WAITING, startBoot, type BootSteps } from '../boot.js'
 import type { BootConfig } from '../boot-contract.js'
+import { createWindowModel } from '../browser-window.js'
+import { contextBridgeModule } from '../context-bridge.js'
 import { STOPPED } from '../error-overlay.js'
 import { createIpcBus } from '../ipc.js'
 import { startSharedRuntime } from '../runtime.js'
@@ -38,6 +40,9 @@ const bridge: ModuleFactory = (parts) => ({
   contextBridge: { exposeInMainWorld: (key: string, api: unknown) => { parts.global[key] = api } }
 })
 const FACTORIES: RuntimeFactories = { ipc: createIpcBus, app: createAppCore, windows: fakeWindowModel, modules: [bridge] }
+/** Every part as the package ships it. */
+const REAL: RuntimeFactories = { ipc: createIpcBus, app: createAppCore, windows: createWindowModel, modules: [contextBridgeModule] }
+const MODELS = [['the fake window model', FACTORIES], ['the window model and contextBridge of the package', REAL]] as const
 
 /** The runtime script of a build: it composes the env the boot left and writes the runtime beside it. */
 const RUNTIME = "log('runtime: env=' + (typeof __orivonElectron.env) + ' readyState=' + document.readyState); startRuntime()"
@@ -121,14 +126,14 @@ interface Site {
 }
 
 /** A built page in an app tab: `orivon` with the grants given, `process`, and a runtime script that starts the real composition. */
-async function site (options: Partial<PageOptions> & { grants?: readonly string[], orivon?: false, process?: false, without?: readonly string[] } = {}): Promise<Site> {
+async function site (options: Partial<PageOptions> & { grants?: readonly string[], orivon?: false, process?: false, without?: readonly string[], factories?: RuntimeFactories } = {}): Promise<Site> {
   const log: string[] = []
   const files = Object.fromEntries(Object.entries({ ...SITE, ...options.files }).filter(([path]) => options.without?.includes(path) !== true))
   const held = await openPage({ html: options.html ?? PAGE, ...options, files, log })
   pages.push(held)
   if (options.orivon !== false) held.global.orivon = fakeOrivon(log, options.grants ?? ['fs'])
   if (options.process !== false) held.global.process = realmProcess()
-  Object.assign(held.view, { startRuntime: () => { startSharedRuntime(FACTORIES, held.global) } })
+  Object.assign(held.view, { startRuntime: () => { startSharedRuntime(options.factories ?? FACTORIES, held.global) } })
   return { held, log, runtime: () => held.global[RUNTIME_GLOBAL]?.runtime as RuntimeApi }
 }
 
@@ -142,8 +147,8 @@ afterEach(async () => {
 })
 
 describe('a start', () => {
-  it('runs in one order: the hold, the steps, the runtime, the app, main, ready, then the preload, the scripts and the events of a load', async () => {
-    const { held, log } = await site()
+  it.each(MODELS)('runs in one order: the hold, the steps, the runtime, the app, main, ready, then the preload, the scripts and the events of a load (%s)', async (_name, factories) => {
+    const { held, log } = await site({ factories })
     const steps: BootSteps = {
       install: (env) => { log.push(`install: stamp=${env.config.files?.stamp ?? ''} held=${String(env.page.held)} runtime=${typeof env.global[RUNTIME_GLOBAL]}`) },
       identity: (env) => { log.push(`identity: electron=${env.config.identity.electron}`) }
@@ -469,7 +474,7 @@ describe('the boot in a hidden frame', () => {
 })
 
 describe('the smallest whole app', () => {
-  it('records the order it records in Electron, and shows what it shows there', async () => {
+  it.each(MODELS)('records the order it records in Electron, and shows what it shows there (%s)', async (_name, factories) => {
     const disk = new Map<string, string>()
     const files = {
       'orivon-electron/runtime.js': 'startRuntime()',
@@ -481,7 +486,7 @@ describe('the smallest whole app', () => {
     const { held } = await site({ html: TOY_PAGE, files })
     Object.assign(held.view, {
       startRuntime: () => {
-        const runtime = startSharedRuntime(FACTORIES, held.global)
+        const runtime = startSharedRuntime(factories, held.global)
         // The two built-ins main requires, as the shared runtime defines the ones it carries.
         runtime.define('fs', {
           mkdirSync: () => undefined,
