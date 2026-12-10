@@ -3,6 +3,10 @@
 // holds no built-in and no `electron`: each is a stub that asks `globalThis.__orivonElectron.runtime.require` for it,
 // so main, the preload and the page share one instance of every module, and this script is where those instances are.
 //
+// As it is evaluated the script composes the runtime from the env the boot left at `globalThis.__orivonElectron.env`,
+// over the real parts, and writes it beside that env; then it gives the runtime its built-ins. In a page where no
+// boot left an env it throws by name.
+//
 // `electron`, under each of its names, is the runtime's own to answer. The built-ins are this script's: every row of
 // the module map but `node:sqlite`, whose engine stays in the bundle that opens a database (plugin-options.ts says
 // why). Each `require()` below is resolved by the plugin, so the runtime is given what `require()` answers in Node:
@@ -11,7 +15,9 @@
 //
 // Unlike the plugin beside it, this file runs in the page.
 
-import { RUNTIME_GLOBAL, type RealmGlobal, type RuntimeApi } from '../../shim-electron/seams.js'
+import { REAL_FACTORIES } from '../../shim-electron/factories.js'
+import { startSharedRuntime } from '../../shim-electron/runtime.js'
+import type { RuntimeApi } from '../../shim-electron/seams.js'
 
 /** Gives `runtime` every built-in this script carries. Each is evaluated here, as the script loads. */
 function carry (runtime: RuntimeApi): void {
@@ -57,8 +63,4 @@ function carry (runtime: RuntimeApi): void {
   runtime.define('zlib', require('zlib'))
 }
 
-const runtime = (globalThis as unknown as RealmGlobal)[RUNTIME_GLOBAL]?.runtime
-if (runtime == null) {
-  throw new Error(`The shared runtime script gives its built-ins to the runtime at globalThis.${RUNTIME_GLOBAL}.runtime, and this page has none: the runtime is composed from the env a page's boot leaves there, and the boot loads this script.`)
-}
-carry(runtime)
+carry(startSharedRuntime(REAL_FACTORIES))

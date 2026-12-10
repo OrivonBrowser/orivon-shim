@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createApp, createAppCore, type ElectronApp } from '../app.js'
+import { createAppCore, type ElectronApp } from '../app.js'
+import { realPage } from './support/real-page.js'
 import { fakeEnv, manualTasks } from './support/seam-fakes.js'
 import type { Manifest } from '../../contracts/manifest.js'
 import type { Orivon } from '../../contracts/capability-api.js'
@@ -104,9 +105,9 @@ describe('app.setAsDefaultProtocolClient', () => {
     expect(app.isDefaultProtocolClient('magnet')).toBe(true)
   })
 
-  it('works the same through createApp, the app of a page with no main', async () => {
+  it('works the same in a page with no main, whose runtime starts the app itself', async () => {
     const { orivon, requestSchemeHandler } = fakeOrivon(['magnet'], {})
-    const app = createApp(orivon)
+    const app = realPage({ orivon: orivon as Orivon }).electron.app as ElectronApp
     expect(app.setAsDefaultProtocolClient('magnet')).toBe(false)
     expect(requestSchemeHandler).not.toHaveBeenCalled()
     await app.whenReady()

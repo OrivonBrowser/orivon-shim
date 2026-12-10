@@ -1,7 +1,8 @@
 // Runs bundles the way a page whose build placed a boot runs them: in a fresh Node, a stand-in for the one shared
-// runtime is left at the runtime's global, then each bundle is evaluated in order, a classic script as a script and
-// an ES module by `import()`. The plugin's tests read back what the bundles left at `globalThis.out`, and what the
-// stand-in was asked for and given.
+// runtime is left at the runtime's global (or, for the script that composes the runtime itself, the env a boot
+// leaves there), then each bundle is evaluated in order, a classic script as a script and an ES module by
+// `import()`. The plugin's tests read back what the bundles left at `globalThis.out`, and what the runtime was asked
+// for and given.
 
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -50,6 +51,40 @@ function runtimeStandIn (nodeBuiltins: boolean): string {
   }`
 }
 
+/**
+ * What a boot leaves before it loads the runtime script: a `RuntimeGlobal` whose `env` is a boot's, over a page that
+ * stays held, and whose `runtime` is `null`. The script that composes the runtime writes it there; from then on
+ * `asked` is every specifier its `require` was called with, and `defined` every one its `define` was. The realm's
+ * `process` reads `'renderer'`, as the identity step leaves it.
+ */
+function bootEnv (): string {
+  return `{
+    const asked = []
+    const defined = []
+    const never = new Promise(() => {})
+    const config = {
+      schema: 1, runtime: 'orivon-electron/runtime.js', main: { url: 'orivon-electron/main.js', format: 'iife' }, preload: null,
+      pages: [{ path: 'index.html', hidden: false, require: false }], processes: {}, dev: false, files: null,
+      identity: { electron: '44.0.0', chrome: '146.0.0.0', identify: true },
+      appPath: ${JSON.stringify(APP_PATH)}, mainDirname: ${JSON.stringify(MAIN_DIRNAME)}
+    }
+    const orivon = { version: 0, app: { manifest: async () => ({ name: 'Env app', version: '1.0.0', capabilities: {} }), grants: async () => [], requestGrant: async () => false, onOpenUrl: () => () => {}, requestSchemeHandler: async () => false, isSchemeHandler: async () => false } }
+    const page = { held: true, release () {}, whenDomReady: () => never, whenPainted: () => never, whenLoaded: () => never, paint () {}, showError (error) { throw error } }
+    process.type = 'renderer'
+    let runtime = null
+    globalThis.__orivonElectron = {
+      env: { orivon, config, global: globalThis, page, task: (run) => { setImmediate(run) }, report: (error) => { throw error } },
+      get runtime () { return runtime },
+      set runtime (composed) {
+        const { require, define } = composed
+        composed.require = (specifier) => { asked.push(specifier); return require(specifier) }
+        composed.define = (specifier, exports) => { defined.push(specifier); define(specifier, exports) }
+        runtime = Object.assign(composed, { asked, defined })
+      }
+    }
+  }`
+}
+
 const RUNNER = `
   import { readFileSync } from 'node:fs'
   import { createRequire } from 'node:module'
@@ -84,9 +119,10 @@ export interface Ran {
 /**
  * Evaluates `bundles` in order in one fresh Node and answers what they left and what the runtime was asked for.
  * `runtime` says what stands at the runtime's global before the first bundle: `'with-node-builtins'` and `'empty'`
- * are the stand-in above, with and without Node's `fs`, `path` and `events` in its table; `'none'` leaves no global.
+ * are the stand-in above, with and without Node's `fs`, `path` and `events` in its table; `'env'` is a boot's env
+ * and no runtime, for a first bundle that composes one; `'none'` leaves no global.
  */
-export function runBundles (dir: string, bundles: readonly Bundle[], runtime: 'with-node-builtins' | 'empty' | 'none' = 'with-node-builtins'): Ran {
+export function runBundles (dir: string, bundles: readonly Bundle[], runtime: 'with-node-builtins' | 'empty' | 'env' | 'none' = 'with-node-builtins'): Ran {
   const work = join(dir, `run-${String(runs++)}`)
   mkdirSync(work, { recursive: true })
   writeFileSync(join(work, 'runner.mjs'), RUNNER)
@@ -95,7 +131,7 @@ export function runBundles (dir: string, bundles: readonly Bundle[], runtime: 'w
     writeFileSync(file, bundle.text)
     return { file, format: bundle.format }
   })
-  const prelude = runtime === 'none' ? '' : runtimeStandIn(runtime === 'with-node-builtins')
+  const prelude = runtime === 'none' ? '' : runtime === 'env' ? bootEnv() : runtimeStandIn(runtime === 'with-node-builtins')
   const ran = spawnSync(process.execPath, [join(work, 'runner.mjs'), JSON.stringify({ prelude, bundles: files })], {
     encoding: 'utf8', cwd: work, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined }
   })

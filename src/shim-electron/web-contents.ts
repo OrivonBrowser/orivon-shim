@@ -5,14 +5,12 @@
 // later window lives in a hidden frame, a realm that exists only once the frame's boot has joined; until then such a
 // `webContents` has no document, and answers as an empty page would.
 //
-// What other files add to `electron` (`session`, `webFrame`) is read off the runtime a boot left in the realm, at
-// each use: a part imports no other file's exports.
+// What other files add to `electron` (`session`, `webFrame`) is read off the realm's `electron` module, which the
+// env answers, at each use: a part imports no other file's exports.
 
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
-import {
-  RUNTIME_GLOBAL, type CreateWindowModel, type IpcMainLike, type IpcSide, type RealmGlobal, type SenderFrame, type WebContentsLike
-} from './seams.js'
+import type { CreateWindowModel, IpcMainLike, IpcSide, RealmGlobal, SenderFrame, WebContentsLike } from './seams.js'
 import { unimplementedMember } from './unimplemented.js'
 import { createPageLoad, fileAddress, type LoadFileOptions, type PageLoad, type PageSeat, type PageWindow } from './window-load.js'
 
@@ -47,11 +45,10 @@ const STATE = Symbol('orivon.electron.webContents')
 
 let inserted = 0
 
-/** The `electron` module of the runtime a boot left in `global`, where there is one. */
-function electronOf (global: RealmGlobal): Record<string, unknown> | undefined {
+/** The realm's `electron` module, once the runtime has composed it. */
+function electronOf (env: WindowEnv): Record<string, unknown> | undefined {
   try {
-    const electron = global[RUNTIME_GLOBAL]?.runtime?.require('electron')
-    return typeof electron === 'object' && electron !== null ? electron as Record<string, unknown> : undefined
+    return env.electron()
   } catch {
     return undefined
   }
@@ -69,7 +66,7 @@ interface WebFrameLike {
  */
 function throughWebFrame<T> (state: State, use: (webFrame: WebFrameLike) => T): T | undefined {
   if (state.seat.foreign) return undefined
-  const webFrame = electronOf(state.env.global)?.webFrame as Partial<WebFrameLike> | null | undefined
+  const webFrame = electronOf(state.env)?.webFrame as Partial<WebFrameLike> | null | undefined
   if (typeof webFrame?.getZoomFactor !== 'function' || typeof webFrame.setZoomFactor !== 'function') return undefined
   try {
     return use(webFrame as WebFrameLike)
@@ -234,15 +231,11 @@ export class WebContents extends EventEmitter implements WebContentsLike {
 
   /**
    * `loadURL` of the `file:` address of `path` under the app path, with the `query`, `search` and `hash` of `options`.
-   * The app path is what `app.getAppPath()` answers, so the address agrees with one the app builds from it itself;
-   * an `app` with no such member leaves the boot config's.
+   * The app path is what `app.getAppPath()` answers, so the address agrees with one the app builds from it itself.
    */
   loadFile (path: string, options?: unknown): Promise<void> {
     const { env, load } = this[STATE]
-    const { getAppPath } = env.app.app as { getAppPath?: unknown }
-    const answered: unknown = typeof getAppPath === 'function' ? getAppPath.call(env.app.app) : undefined
-    const appPath = typeof answered === 'string' ? answered : env.config?.appPath ?? ''
-    return load.load(fileAddress(appPath, String(path), (options ?? {}) as LoadFileOptions))
+    return load.load(fileAddress(env.app.app.getAppPath(), String(path), (options ?? {}) as LoadFileOptions))
   }
 
   /** `true` from the call of `loadURL` until `did-stop-loading`. */
@@ -321,12 +314,12 @@ export class WebContents extends EventEmitter implements WebContentsLike {
   }
 
   /**
-   * The default session of the realm's runtime, read at each access: every window is in the one session a tab has.
-   * Where the runtime has none, an object whose every member throws by name.
+   * The default session of the realm's `electron` module, read at each access: every window is in the one session a
+   * tab has. Where the module has none, an object whose every member throws by name.
    */
   get session (): unknown {
     const state = this[STATE]
-    const found = (electronOf(state.env.global)?.session as { defaultSession?: unknown } | null | undefined)?.defaultSession
+    const found = (electronOf(state.env)?.session as { defaultSession?: unknown } | null | undefined)?.defaultSession
     if (typeof found === 'object' && found !== null) return found
     state.noSession ??= unimplementedMember('webContents.session')
     return state.noSession

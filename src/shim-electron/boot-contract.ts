@@ -15,8 +15,8 @@ export interface BootConfig {
   /** The main process's bundle. A page with no main has no boot. */
   main: BundleRef
   preload: BundleRef | null
-  /** The first is the tab. */
-  pages: { path: string, hidden: boolean }[]
+  /** The first is the tab. `require`: the page's scripts call `require`, so the boot installs `window.require`. */
+  pages: { path: string, hidden: boolean, require: boolean }[]
   /** Source path as `orivon.json` lists it, to its bundle. */
   processes: Record<string, BundleRef>
   /** `true` while the developer's `start` serves the page: a main that opens no window is then shown in the page, not only warned of in the console. */

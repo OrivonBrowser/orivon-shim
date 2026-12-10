@@ -8,7 +8,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { runInNewContext } from 'node:vm'
+import { runInNewContext, Script } from 'node:vm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { aliasesFor, buildDist, type DistResult } from '../build-dist.js'
 import { installFakeOrivon } from './support/fake-orivon.js'
@@ -72,7 +72,8 @@ describe('the Node modules', () => {
   }, 60_000)
 
   it('shares a module two entries import: one file holds it, and both entries load it from there', () => {
-    const holding = filesUnder(out).filter((file) => file.endsWith('.js') && readFileSync(join(out, file), 'utf8').includes('// src/shim/orivon-global.ts'))
+    // The shared runtime is no entry of that build: a classic script, it holds every module it gives out itself.
+    const holding = filesUnder(out).filter((file) => file.endsWith('.js') && file !== 'electron/runtime.js' && readFileSync(join(out, file), 'utf8').includes('// src/shim/orivon-global.ts'))
     expect(holding).toHaveLength(1)
     expect(holding[0]).toMatch(/^chunks\//)
     const chunk = holding[0]!.slice('chunks/'.length)
@@ -200,6 +201,15 @@ describe('the Electron files', () => {
     const realm: Record<string, unknown> = {}
     runInNewContext(code, realm)
     expect(typeof realm.__orivonElectronBoot).toBe('function')
+    expect(code).toContain('@orivon/shim, MIT License.')
+  })
+
+  it('writes the shared runtime as one classic script, which holds the built-ins itself', () => {
+    const code = readFileSync(join(out, 'electron', 'runtime.js'), 'utf8')
+    // A script compiles only where the file has no import and no export.
+    expect(() => new Script(code)).not.toThrow()
+    expect(code).toContain('// src/shim/orivon-global.ts')
+    expect(code).toContain('// src/shim-electron/factories.ts')
     expect(code).toContain('@orivon/shim, MIT License.')
   })
 })

@@ -14,6 +14,7 @@
 // throws a named `ElectronShimError` when it is called or constructed or a member of it is called. A name Electron
 // does not have reads as a function that throws by that name when called.
 
+import { createContextBridge } from './context-bridge.js'
 import EXPORT_DATA from './generated/electron-exports.json'
 import { refuse } from './errors.js'
 import { addRemote, createRemoteMain, REMOTE_MAIN_SPECIFIER, REMOTE_SPECIFIERS } from './remote.js'
@@ -21,8 +22,8 @@ import { createModuleTable, type ModuleTable } from './require.js'
 import { notConsidered, refusingProxy, unimplementedMember } from './unimplemented.js'
 import {
   RUNTIME_GLOBAL,
-  type BootConfig, type BootEnv, type CreatePageHost, type FrameJoin, type PageHost, type ProcessLike, type RealmGlobal,
-  type RuntimeApi, type RuntimeEnv, type RuntimeFactories, type RuntimeGlobal, type RuntimeParts
+  type BootEnv, type CreatePageHost, type FrameJoin, type PageHost, type ProcessLike, type RealmGlobal, type RuntimeApi,
+  type RuntimeEnv, type RuntimeFactories, type RuntimeGlobal, type RuntimeParts, type RuntimeSeed
 } from './seams.js'
 
 /** The `electron` module: one object per realm, which every export name of Electron is a member of. */
@@ -43,17 +44,28 @@ export const ELECTRON_SPECIFIERS: readonly string[] = [
   'electron', 'electron/main', 'electron/renderer', 'electron/common', 'electron/utility', ...REMOTE_SPECIFIERS
 ]
 
-/** `app.getAppPath()` in a page with no boot, which has no config to read it from. */
-const APP_PATH = '/orivon/app/.orivon/install/app'
+/** `RuntimeEnv.electron` over the module `read` answers once it is composed. Until then a call throws by name. */
+function electronOf (read: () => ElectronModule | undefined): RuntimeEnv['electron'] {
+  return () => {
+    const electron = read()
+    if (electron === undefined) {
+      throw refuse('electron', 'invalid-usage',
+        'The electron module was read while the runtime was still composing it: a part or a module reads it when one of its own members is called, never as its factory runs.')
+    }
+    return electron
+  }
+}
 
 /**
- * Builds the IPC bus, the app core and the window model from `env`, in that order, each from what came before it;
+ * Builds the IPC bus, the app core and the window model from `seed`, in that order, each from what came before it;
  * calls each module factory once with the parts, in order; and answers the runtime over the `electron` module they
  * make. The module's members, a later one replacing an earlier one of the same name: a stand-in for every export of
  * Electron; `app`, `ipcMain`, `ipcRenderer` and `BrowserWindow` from the parts; what each module factory gives;
- * `remote`, which is the module itself.
+ * `remote`, which is the module itself. Every part is given the seed and `electron()`, which answers that module.
  */
-export function createElectronRuntime (env: RuntimeEnv, factories: RuntimeFactories): RuntimeApi {
+export function createElectronRuntime (seed: RuntimeSeed, factories: RuntimeFactories): RuntimeApi {
+  let electron: ElectronModule | undefined
+  const env: RuntimeEnv = { ...seed, electron: electronOf(() => electron) }
   const ipc = factories.ipc(env)
   const app = factories.app(env)
   const windows = factories.windows({ ...env, ipc, app })
@@ -68,15 +80,16 @@ export function createElectronRuntime (env: RuntimeEnv, factories: RuntimeFactor
   for (const module of factories.modules) Object.assign(members, module(parts))
 
   const table = createModuleTable()
-  const electron = electronModule(members)
-  for (const specifier of ELECTRON_SPECIFIERS) table.define(specifier, electron)
+  const composed = electronModule(members)
+  electron = composed
+  for (const specifier of ELECTRON_SPECIFIERS) table.define(specifier, composed)
   table.define(REMOTE_MAIN_SPECIFIER, createRemoteMain())
 
   const api: RuntimeApi = {
     parts,
     require: table.require,
     define: table.define,
-    process: roleProcesses(env),
+    process: roleProcesses(parts),
     adopt: (frame) => adoptFrame(api, members, table, frame)
   }
   return api
@@ -109,12 +122,12 @@ function refusingCallable (name: string): unknown {
 }
 
 /** `RuntimeApi.process`: the realm's own `process` for every role but main, whose own object inherits from it. */
-function roleProcesses (env: RuntimeEnv): RuntimeApi['process'] {
+function roleProcesses (parts: RuntimeParts): RuntimeApi['process'] {
   let main: ProcessLike | undefined
   return (role) => {
-    const own = realmProcess(env.global)
+    const own = realmProcess(parts.global)
     if (role !== 'main') return own
-    main ??= mainProcess(own, env.config)
+    main ??= mainProcess(own, parts)
     return main
   }
 }
@@ -129,22 +142,23 @@ function realmProcess (global: RealmGlobal): ProcessLike {
 
 /**
  * Main's `process`: it inherits every member of the realm's, so a change made there shows here, and carries its own
- * `argv` (`[execPath]`: the app was started with no arguments), `resourcesPath` (the folder above the app path) and,
- * with identity on, `type` `'browser'`.
+ * `argv` (`[execPath]`: the app was started with no arguments), `resourcesPath` (the folder above the path
+ * `app.getAppPath()` answers) and, with identity on, `type` `'browser'`.
  */
-function mainProcess (own: ProcessLike, config: BootConfig | null): ProcessLike {
-  const appPath = (config?.appPath ?? APP_PATH).replace(/\/+$/, '')
+function mainProcess (own: ProcessLike, parts: RuntimeParts): ProcessLike {
+  const appPath = parts.app.app.getAppPath().replace(/\/+$/, '')
   const main = Object.create(own) as ProcessLike
   main.argv = [own.execPath]
   main.resourcesPath = appPath.slice(0, appPath.lastIndexOf('/'))
-  if (config?.identity.identify !== false) main.type = 'browser'
+  if (parts.config?.identity.identify !== false) main.type = 'browser'
   return main
 }
 
 /**
  * `RuntimeApi.adopt`. The window model finds the hidden window the frame belongs to and seats it; the frame's
- * runtime answers the same modules, from the same table, but for an `electron` whose `ipcRenderer` is the frame's
- * own. Its `process` for main is main's, and for the other roles the frame's own, else the tab's.
+ * runtime answers the same modules, from the same table, but for an `electron` of its own, whose `ipcRenderer` is
+ * the frame's and whose `contextBridge` exposes on the frame's `window`. Every other member is the tab's. Its
+ * `process` for main is main's, and for the other roles the frame's own, else the tab's.
  */
 function adoptFrame (tab: RuntimeApi, members: Readonly<Record<string, unknown>>, table: ModuleTable, frame: FrameJoin): RuntimeGlobal {
   const { parts } = tab
@@ -159,9 +173,9 @@ function adoptFrame (tab: RuntimeApi, members: Readonly<Record<string, unknown>>
     task: parts.task,
     report: reporter(frame.global, () => frame.page)
   }
-  const electron = electronModule({ ...members, ipcRenderer: seat.ipcRenderer })
+  const electron = electronModule({ ...members, ipcRenderer: seat.ipcRenderer, contextBridge: createContextBridge(frame.global) })
   const runtime: RuntimeApi = {
-    parts: { ...env, ipc: parts.ipc, app: parts.app, windows: parts.windows },
+    parts: { ...env, electron: electronOf(() => electron), ipc: parts.ipc, app: parts.app, windows: parts.windows },
     require: (specifier) => ELECTRON_SPECIFIERS.includes(specifier) ? electron : table.require(specifier),
     define: table.define,
     process: (role) => role === 'main' ? tab.process('main') : frame.global.process ?? tab.process('page'),

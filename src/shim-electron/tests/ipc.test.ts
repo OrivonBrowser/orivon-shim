@@ -1,14 +1,19 @@
-// `createIpc`, the bus `index.ts` builds for a page with no window model: the page is its own `webContents`, and a
-// task is the realm's own `setImmediate`.
+// `ipcMain` and `ipcRenderer` of a page that imports `electron` and has no boot, through the runtime `index.ts`
+// starts over the real parts: main's side and the page's are code of one realm, the tab's `webContents` is the
+// sender, and a task is the realm's own `setImmediate`.
 
 import { describe, expect, it, vi } from 'vitest'
-import { createIpc, type IpcEvent } from '../ipc.js'
+import type { ElectronIpcMain, ElectronIpcRenderer, IpcEvent } from '../ipc.js'
 import { ElectronShimError } from '../errors.js'
+import { nextTask, realPage } from './support/real-page.js'
 
-/** Waits for the realm's next task: a message sent before it has been delivered. */
-const nextTask = async (): Promise<void> => { await new Promise<void>((resolve) => { setImmediate(resolve) }) }
+/** The two ends of the bus in a fresh page with no boot. */
+function createIpc (): { ipcRenderer: ElectronIpcRenderer, ipcMain: ElectronIpcMain } {
+  const { ipcRenderer, ipcMain } = realPage().electron
+  return { ipcRenderer, ipcMain }
+}
 
-describe('createIpc', () => {
+describe('ipcMain and ipcRenderer in a page with no boot', () => {
   it('resolves ipcRenderer.invoke with the value ipcMain.handle\'s handler returns', async () => {
     const { ipcRenderer, ipcMain } = createIpc()
     ipcMain.handle('ping', async (_event, name: unknown) => `pong ${String(name)}`)
@@ -103,13 +108,15 @@ describe('createIpc', () => {
     expect(heard).toEqual(['reply', 'sender.send'])
   })
 
-  it('the page is the sender: frame ids 1, and the page\'s own address', async () => {
+  it('the tab\'s webContents is the sender: frame ids 1, and the address a load gave it, none before one', async () => {
     const { ipcRenderer, ipcMain } = createIpc()
     const heard = new Promise<IpcEvent>((resolve) => { ipcMain.on('who', (event: IpcEvent) => { resolve(event) }) })
     ipcRenderer.send('who')
     const event = await heard
     expect([event.sender.id, event.frameId, event.processId, event.senderFrame.url]).toEqual([1, 1, 1, ''])
-    await expect(event.sender.loadURL('app://bundle/other.html')).rejects.toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell' })
+    await event.sender.loadURL('app://bundle/index.html')
+    expect(event.senderFrame.url).toBe('app://bundle/index.html')
+    await expect(event.sender.loadURL('https://elsewhere.example/')).rejects.toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell' })
   })
 })
 

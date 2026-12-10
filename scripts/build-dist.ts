@@ -47,9 +47,9 @@ interface ClassicEntry { readonly out: string, readonly source: string }
 /** The scripts a build of an Electron app places in its pages. A row whose source is not in this tree is not built. */
 const CLASSIC_ENTRIES: readonly ClassicEntry[] = [
   { out: 'electron/boot.js', source: 'src/shim-electron/boot.ts' },
-  { out: 'electron/identity.js', source: 'src/shim-electron/identity.ts' }
-  // The one shared runtime (every built-in and `electron`) that the boot loads; its entry is not in this tree yet:
-  // { out: 'electron/runtime.js', source: 'src/shim/bundler/<the shared-runtime entry>.ts' }
+  { out: 'electron/identity.js', source: 'src/shim-electron/identity.ts' },
+  // The one shared runtime the boot loads: `electron`, and every built-in but `node:sqlite`.
+  { out: 'electron/runtime.js', source: 'src/shim/bundler/shared-runtime.ts' }
 ]
 
 /** What one build wrote. */

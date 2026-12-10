@@ -8,7 +8,7 @@ import {
   BOOT_GLOBAL, HELD_KIND_ATTRIBUTE, HELD_SCRIPT_TYPE, LOAD_EVENTS, RUNTIME_GLOBAL,
   type BootConfig, type BootEnv, type BootStep, type BundleRole, type ElectronExports, type FrameJoin, type IpcMainEvent,
   type ModuleFactory, type ProcessLike, type RealmGlobal, type RuntimeApi, type RuntimeFactories, type RuntimeGlobal,
-  type RuntimeParts
+  type RuntimeEnv, type RuntimeParts
 } from '../seams.js'
 import {
   FAKE_FACTORIES, composeParts, createFakePageHost, fakeEnv, fakeIpcBus, fakePageHost, manualTasks
@@ -19,7 +19,7 @@ const CONFIG: BootConfig = {
   runtime: 'orivon-electron/runtime.1a2b.js',
   main: { url: 'orivon-electron/main.3c4d.js', format: 'iife' },
   preload: { url: 'orivon-electron/preload.5e6f.js', format: 'iife' },
-  pages: [{ path: 'index.html', hidden: false }],
+  pages: [{ path: 'index.html', hidden: false, require: false }],
   processes: {},
   dev: false,
   files: null,
@@ -213,7 +213,7 @@ describe('the seams of the Electron runtime', () => {
   it('a runtime over the parts answers one electron to every bundle and each role its process', () => {
     const tasks = manualTasks()
     const own: ProcessLike = { type: 'renderer', versions: { node: '24.11.1', electron: '44.0.0' }, argv: [], execPath: '', env: {}, platform: 'linux' }
-    const env = fakeEnv(tasks, [], { config: CONFIG, global: { process: own } }) as BootEnv & { reported: unknown[] }
+    const env = fakeEnv(tasks, [], { config: CONFIG, global: { process: own } }) as RuntimeEnv & BootEnv
     const parts = composeParts(env)
     const menu: ModuleFactory = (given) => ({ Menu: class Menu {}, windows: () => given.windows.all().length })
     const identity: BootStep = (given) => { (given.global.process as ProcessLike).versions.chrome = given.config.identity.chrome }

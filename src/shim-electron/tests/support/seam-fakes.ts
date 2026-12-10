@@ -33,15 +33,17 @@ export function manualTasks (): ManualTasks {
   }
 }
 
-/** An env over fakes: no boot config unless one is given, a page that is held, errors kept in `reported`. */
+/** An env over fakes: no boot config unless one is given, a page that is held, an `electron` module with no member, errors kept in `reported`. */
 export function fakeEnv (tasks: ManualTasks, log: string[] = [], given: Partial<RuntimeEnv> = {}): RuntimeEnv & { reported: unknown[] } {
   const reported: unknown[] = []
+  const electron = {}
   const base = {
     orivon: {} as Orivon,
     config: null,
     global: {} as RealmGlobal,
     task: tasks.task,
     report: (error: unknown) => { reported.push(error) },
+    electron: () => electron,
     ...given
   }
   return { ...base, page: given.page ?? fakePageHost(base, log), reported }
@@ -186,12 +188,16 @@ export const fakeIpcBus: CreateIpcBus = (env) => {
   return bus
 }
 
-/** `app` with nothing to fetch: `load()` resolves at once. */
-export const fakeAppCore: CreateAppCore = () => {
+/** `app` with nothing to fetch: `load()` resolves at once. Its app path is the boot config's, and the private folder where there is none. */
+export const fakeAppCore: CreateAppCore = (env) => {
   let ready = false
   let resolveReady = (): void => {}
   const whenReady = new Promise<void>((resolve) => { resolveReady = resolve })
-  const app: AppLike = Object.assign(new EventEmitter(), { isReady: () => ready, whenReady: async () => { await whenReady } })
+  const app: AppLike = Object.assign(new EventEmitter(), {
+    getAppPath: () => env.config?.appPath ?? '/orivon/app',
+    isReady: () => ready,
+    whenReady: async () => { await whenReady }
+  })
   const core: AppCore = {
     app,
     load: async () => {},

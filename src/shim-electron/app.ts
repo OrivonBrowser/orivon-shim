@@ -15,9 +15,8 @@
 import { createAppLinks, currentDefaults, feedOpenUrl, type ElectronAppLinks } from './app-links.js'
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
-import type { AppCore, AppLike, EventName, Listener, PageHost, RealmGlobal, RuntimeEnv } from './seams.js'
+import type { AppCore, AppLike, EventName, Listener, RealmGlobal, RuntimeEnv } from './seams.js'
 import type { Manifest } from '../contracts/manifest.js'
-import type { Orivon } from '../contracts/capability-api.js'
 
 /**
  * The app's private folder: the virtual root that process.cwd(), os.homedir() and $HOME also name, which the `fs`
@@ -439,33 +438,4 @@ export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: Elect
       app.emit('browser-window-created', newEvent(), window)
     }
   }
-}
-
-/** Only `held` is read by the app core. In a page with no boot nothing is held, and an error goes to the console. */
-const NOTHING_HELD: PageHost = {
-  held: false,
-  release: () => {},
-  whenDomReady: async () => {},
-  whenPainted: async () => {},
-  whenLoaded: async () => {},
-  paint: () => {},
-  showError: (error) => { console.error(error) }
-}
-
-/**
- * `electron.app` in a page that imports `electron` and has no main: the app core over this realm, started at once
- * as the runtime starts it where there is no main (`load()`, then `ready()`). `whenReady()` resolves once the
- * manifest has arrived; until then the members that answer from it throw `not-ready`, and a failed fetch goes to the
- * realm's `reportError`. `index.ts` builds `app` with it until the runtime composes the parts.
- */
-export function createApp (orivon: Pick<Orivon, 'app'>): ElectronApp {
-  const global = globalThis as unknown as RealmGlobal
-  const report = (error: unknown): void => {
-    if (typeof global.reportError === 'function') global.reportError(error)
-    else console.error(error)
-  }
-  const env: RuntimeEnv = { orivon: orivon as Orivon, config: null, global, page: NOTHING_HELD, task: (run) => { setTimeout(run, 0) }, report }
-  const core = createAppCore(env)
-  void core.load().then(() => { core.ready() }).catch(report)
-  return core.app
 }

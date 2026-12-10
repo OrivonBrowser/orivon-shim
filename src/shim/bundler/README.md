@@ -277,5 +277,6 @@ object, and a copy of the namespace only when a module has no default.
 **What it must never import.** Any other file of this repository, Orivon's [`src/broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker)
 or `electron`. `is-shim-source.ts` treats this directory as build tooling: a module here resolves
 `node:fs` to Node's own. [`shared-runtime.ts`](shared-runtime.ts) is the one file here that is not build tooling: it
-runs in the page, imports the runtime's global name and types from [`seams.ts`](../../shim-electron/seams.ts), and
-reaches every builtin by a `require()` that the plugin resolves. No test imports it; it is only ever bundled.
+runs in the page, composes the Electron runtime with [`runtime.ts`](../../shim-electron/runtime.ts) over the real
+parts ([`factories.ts`](../../shim-electron/factories.ts)), and reaches every builtin by a `require()` that the plugin
+resolves. No test imports it; it is only ever bundled.

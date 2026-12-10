@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ElectronShimError } from '../errors.js'
-import { notConsidered, refusingProxy, unimplementedMember, withUnimplementedFallback } from '../unimplemented.js'
+import { notConsidered, refusingProxy, unimplementedMember } from '../unimplemented.js'
 
 describe('notConsidered', () => {
   it('names the api, reasons it unimplemented, and says plainly that nothing has decided', () => {
@@ -81,17 +81,4 @@ describe('unimplementedMember', () => {
       }
     }
   )
-})
-
-describe('withUnimplementedFallback', () => {
-  it('serves a known property unchanged', () => {
-    const wrapped = withUnimplementedFallback({ app: 'real' })
-    expect(wrapped.app).toBe('real')
-  })
-
-  it('reading a name entirely outside the known surface is safe; calling it throws, not just outside a curated list', () => {
-    const wrapped = withUnimplementedFallback({ app: 'real' }) as unknown as Record<string, () => unknown>
-    expect(() => wrapped.somethingThisPackageHasNeverHeardOf).not.toThrow()
-    expect(() => wrapped.somethingThisPackageHasNeverHeardOf!()).toThrow(ElectronShimError)
-  })
 })

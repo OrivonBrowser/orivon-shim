@@ -51,11 +51,12 @@ in Orivon, not here. A change of behaviour reaches Orivon through a pull request
 catalogue row and spec ([how they are written](https://github.com/OrivonBrowser/orivon-mvp/blob/main/test/app-behaviours/README.md));
 the specs of the new pin are what show whether it breaks an app.
 
-**What it depends on.** [`src/contracts/`](../contracts/), and two files of
-[`src/shim-electron/`](../shim-electron/), the only imports across the two sibling packages:
+**What it depends on.** [`src/contracts/`](../contracts/), and
+[`src/shim-electron/`](../shim-electron/) in three places, the only imports across the two sibling packages:
 `unimplemented.ts`'s `refusingProxy` (`unimplemented.ts` says why it is a direct import and not a shared
-module; provisional, settled by Orivon's open question A160) and `picked-paths.ts`, the table of stand-in paths that `fs/` reads
-([`fs/README.md`](fs/README.md)'s Design notes, "Picked paths"). Its npm dependencies are the polyfill packages,
+module; provisional, settled by Orivon's open question A160), `picked-paths.ts`, the table of stand-in paths that `fs/` reads
+([`fs/README.md`](fs/README.md)'s Design notes, "Picked paths"), and the Electron runtime, which
+[`bundler/shared-runtime.ts`](bundler/README.md) composes and hands the built-ins. Its npm dependencies are the polyfill packages,
 `@emnapi/core` and `@emnapi/runtime`, which `addon/` loads native addons' WebAssembly builds
 through (`d-0163`), and `@sqlite.org/sqlite-wasm`, which `sqlite/` runs.
 

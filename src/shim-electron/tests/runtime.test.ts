@@ -17,7 +17,7 @@ const CONFIG: BootConfig = {
   runtime: 'orivon-electron/runtime.1a2b.js',
   main: { url: 'orivon-electron/main.3c4d.js', format: 'iife' },
   preload: { url: 'orivon-electron/preload.5e6f.js', format: 'iife' },
-  pages: [{ path: 'index.html', hidden: false }],
+  pages: [{ path: 'index.html', hidden: false, require: false }],
   processes: {},
   dev: false,
   files: null,
@@ -76,6 +76,28 @@ describe('createElectronRuntime', () => {
     expect(electron.ipcMain).toBe(runtime.parts.ipc.ipcMain)
     expect(electron.ipcRenderer).toBe(runtime.parts.windows.ipcRenderer)
     expect(electron.BrowserWindow).toBe(runtime.parts.windows.BrowserWindow)
+  })
+
+  it("gives every part and module the realm's electron module through the env: a throw while they are composed, the module from then on", () => {
+    const { env } = boot()
+    const early: unknown[] = []
+    const reads: Array<() => Record<string, unknown>> = []
+    const tooEarly = (given: RuntimeEnv): void => {
+      reads.push(given.electron)
+      early.push(thrown(() => given.electron()))
+    }
+    const runtime = createElectronRuntime(env, {
+      ipc: (given) => { tooEarly(given); return fakeIpcBus(given) },
+      app: (given) => { tooEarly(given); return fakeAppCore(given) },
+      windows: (given) => { tooEarly(given); return fakeWindowModel(given) },
+      modules: [(parts) => { tooEarly(parts); return { session: { defaultSession: 'the one session' } } }]
+    })
+    expect(early).toHaveLength(4)
+    for (const error of early) expect(error).toMatchObject({ name: 'ElectronShimError', reason: 'invalid-usage', api: 'electron' })
+    const electron = runtime.require('electron')
+    for (const read of reads) expect(read()).toBe(electron)
+    expect(runtime.parts.electron()).toBe(electron)
+    expect(runtime.parts.electron().session).toEqual({ defaultSession: 'the one session' })
   })
 
   it('a module factory replaces a part of the same name', () => {
@@ -139,6 +161,18 @@ describe('createElectronRuntime', () => {
     expect(main.versions.chrome).toBe('146.0.0.0')
   })
 
+  it("main's resourcesPath is the folder above the path app.getAppPath() answers, with no boot as with one", () => {
+    const moved: RuntimeFactories['app'] = (env) => {
+      const core = fakeAppCore(env)
+      Object.assign(core.app, { getAppPath: () => '/orivon/app/elsewhere/app/' })
+      return core
+    }
+    expect(createElectronRuntime(boot().env, { ...FAKE_FACTORIES, app: moved }).process('main').resourcesPath).toBe('/orivon/app/elsewhere')
+    const page = startPageRuntime(FAKE_FACTORIES, openPageHost([]), { orivon: {} as Orivon, process: realmProcess() })
+    expect(page.parts.app.app.getAppPath()).toBe('/orivon/app')
+    expect(page.process('main').resourcesPath).toBe('/orivon')
+  })
+
   it('leaves main without a type where identity is off, and names a realm with no process', () => {
     const { type: _type, ...untyped } = realmProcess()
     const quiet = createElectronRuntime(boot({ config: { ...CONFIG, identity: { ...CONFIG.identity, identify: false } }, global: { process: untyped } }).env, FAKE_FACTORIES)
@@ -178,6 +212,11 @@ describe('createElectronRuntime', () => {
     expect(own.app).toBe(tab.app)
     expect(own.net).toBe(tab.net)
     expect(own.remote).toBe(own)
+    expect(frame.parts.electron()).toBe(own)
+    // What a frame's preload exposes lands on the frame's window, never on the tab's.
+    const api = { ping: () => 'pong' }
+    own.contextBridge.exposeInMainWorld('api', api)
+    expect([frameGlobal.api, env.global.api]).toEqual([api, undefined])
     expect(frame.require('node:fs')).toBe(fs)
     expect(frame.process('page')).toBe(frameGlobal.process)
     expect(frame.process('main')).toBe(runtime.process('main'))
