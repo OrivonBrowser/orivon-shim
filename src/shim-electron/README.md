@@ -46,6 +46,9 @@ pages share, `src/shim/bundler/shared-runtime.ts`, composes the runtime from the
 (`start-page-runtime.ts`) over a page host that holds nothing, loads the app and makes it ready, there being no main to
 wait for. Both start from `REAL_FACTORIES`, so the two hold the same `electron`.
 
+**An Electron object that has events is an `EventEmitter` of `emitter.ts`**, this folder's own, which behaves as
+Node's does: listeners run at once and in order, and one that throws stops the rest and the error leaves `emit`.
+
 **The files an app reads from its own folder are packed by the build and written by the boot.** `boot-contract.ts`
 declares the format, an index and parts of at most 32 MiB, and holds the index's parser, so a build tool and the boot
 read one declaration. `install-files.ts` is the boot's step for them. After the runtime script and before main, it
@@ -60,9 +63,6 @@ The boot in the frame's page takes `orivon` and `process` from the tab and joins
 (`RuntimeApi.adopt`). The frame gets an `electron` of its own over the same app: its `ipcRenderer`, its
 `contextBridge`, `getCurrentWindow()` and `getCurrentWebContents()` are the frame's, and every other member is the
 tab's. A message between the two realms is structured-cloned.
-
-**An Electron object that has events is an `EventEmitter` of `emitter.ts`**, this folder's own, which behaves as
-Node's does: listeners run at once and in order, and one that throws stops the rest and the error leaves `emit`.
 
 **`support-rows.ts` holds, as rows, what a member of `electron` does here** where that is not simply the real thing.
 The rows are the source of the `electron.*` modules of [`support.json`](../shim/support.json).
