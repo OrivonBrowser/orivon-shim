@@ -1,0 +1,116 @@
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+import { nodeVersion } from '../node-builtin-exports.generated.json'
+import type { SupportRow } from '../../shim-electron/support-rows.js'
+import type { SupportLevel, SupportTable, SupportTableRow } from '../support-table.js'
+
+const FILE = fileURLToPath(new URL('../support.json', import.meta.url))
+const table = JSON.parse(readFileSync(FILE, 'utf8')) as SupportTable
+
+const LEVELS: readonly SupportLevel[] = ['full', 'partial', 'different', 'security', 'unsupported']
+const BEHAVIOURS = ['works', 'partial', 'different', 'inert', 'rejects', 'throws']
+const ROW_KEYS = ['level', 'members', 'note', 'report', 'absent', 'behaviour', 'kind', 'returns', 'events', 'side', 'permission']
+
+const isText = (value: unknown): boolean => typeof value === 'string' && value !== ''
+const isNames = (value: unknown): boolean => Array.isArray(value) && value.every(isText)
+
+/** What is wrong with a row, as sentences; empty for a row the type describes. */
+function rowProblems (where: string, runtime: string, row: SupportTableRow): string[] {
+  const problems: string[] = []
+  const wrong = (what: string): void => { problems.push(`${where}: ${what}`) }
+  for (const key of Object.keys(row)) if (!ROW_KEYS.includes(key)) wrong(`unknown key ${key}`)
+  if (!LEVELS.includes(row.level)) wrong(`level ${String(row.level)}`)
+  if (!isNames(row.members) || row.members.length === 0) wrong('members')
+  if (!isText(row.note)) wrong('note')
+  if (!isText(row.report)) wrong('report')
+  if (typeof row.absent !== 'boolean') wrong('absent')
+  if (runtime === 'node') {
+    for (const key of ['behaviour', 'kind', 'returns', 'events', 'side', 'permission']) if (key in row) wrong(`${key} on a node row`)
+    return problems
+  }
+  if (row.behaviour !== undefined && !BEHAVIOURS.includes(row.behaviour)) wrong(`behaviour ${String(row.behaviour)}`)
+  if (row.kind !== undefined && row.kind !== 'static' && row.kind !== 'instance') wrong(`kind ${String(row.kind)}`)
+  if (row.events !== undefined && !isNames(row.events)) wrong('events')
+  if (row.side !== undefined && !['main', 'renderer', 'both'].includes(row.side)) wrong(`side ${String(row.side)}`)
+  if (row.permission !== undefined && !isText(row.permission)) wrong('permission')
+  return problems
+}
+
+function tableProblems (value: SupportTable): string[] {
+  const problems: string[] = []
+  if (value.schema !== 1) problems.push(`schema ${String(value.schema)}`)
+  if (!isText(value.node) || !isText(value.electron)) problems.push('node and electron are version strings')
+  if (!isNames(value.missing?.node) || !isNames(value.missing?.electron)) problems.push('missing.node and missing.electron are lists of names')
+  const seen = new Set<string>()
+  for (const module of Array.isArray(value.modules) ? value.modules : []) {
+    const where = `${module.runtime} ${module.name}`
+    if (module.runtime !== 'node' && module.runtime !== 'electron') problems.push(`${where}: runtime`)
+    if (!isText(module.name) || !isText(module.about)) problems.push(`${where}: name and about`)
+    if (module.runtime === 'electron' && module.name !== 'electron' && !module.name.startsWith('electron.')) problems.push(`${where}: an electron module is electron or electron.<export>`)
+    if (seen.has(where)) problems.push(`${where}: listed twice`)
+    seen.add(where)
+    const members = new Set<string>()
+    for (const row of Array.isArray(module.rows) ? module.rows : []) {
+      problems.push(...rowProblems(where, module.runtime, row))
+      for (const member of Array.isArray(row.members) ? row.members : []) {
+        if (members.has(member)) problems.push(`${where}: ${member} is in two rows`)
+        members.add(member)
+      }
+    }
+  }
+  if (!Array.isArray(value.modules)) problems.push('modules is a list')
+  return problems
+}
+
+describe('support.json', () => {
+  it('is the table support-table.ts describes', () => {
+    expect(tableProblems(table)).toEqual([])
+  })
+
+  it('names the Node version the export tables were measured against', () => {
+    expect(table.node).toBe(nodeVersion)
+  })
+
+  it('is served as @orivon/shim/support.json', () => {
+    expect(createRequire(import.meta.url).resolve('@orivon/shim/support.json')).toBe(FILE)
+  })
+
+  it('the check itself tells a wrong table from a right one', () => {
+    const right: SupportTable = {
+      schema: 1,
+      node: '24.11.1',
+      electron: '44',
+      modules: [
+        { runtime: 'node', name: 'fs', about: 'Files in the site\'s private folder', rows: [{ level: 'partial', members: ['readFileSync'], note: 'A read over 2 MiB is refused.', report: 'a read over 2 MiB is refused', absent: false }] },
+        { runtime: 'electron', name: 'electron.app', about: 'The app', rows: [{ level: 'different', members: ['dock'], note: 'There is no dock.', report: 'does nothing', absent: false, behaviour: 'inert', kind: 'static', returns: null, events: ['ready'], side: 'main', permission: 'secrets' }] }
+      ],
+      missing: { node: ['cluster'], electron: [] }
+    }
+    expect(tableProblems(right)).toEqual([])
+    const wrong = JSON.parse(JSON.stringify(right)) as { modules: Array<{ name: string, rows: Array<Record<string, unknown>> }> }
+    wrong.modules[0]!.rows[0]!.behaviour = 'inert'
+    wrong.modules[0]!.rows.push({ level: 'nearly', members: ['readFileSync'], note: '', report: 'x', absent: false })
+    wrong.modules[1]!.name = 'app'
+    expect(tableProblems(wrong as unknown as SupportTable)).toEqual([
+      'node fs: behaviour on a node row',
+      'node fs: level nearly',
+      'node fs: note',
+      'node fs: readFileSync is in two rows',
+      'electron app: an electron module is electron or electron.<export>'
+    ])
+  })
+})
+
+describe('a row of src/shim-electron/support-rows.ts', () => {
+  it('holds every Electron field of a table row under the same name and type', () => {
+    // Checked by the compiler: the script that writes the `electron.*` modules copies these fields as they are.
+    type Shared = 'behaviour' | 'kind' | 'returns' | 'events' | 'side' | 'permission' | 'note' | 'report'
+    const fromRow = (row: SupportRow): Pick<SupportTableRow, Shared> => row
+    const level = (row: SupportRow): SupportTableRow['level'] | undefined => row.level
+    const row: SupportRow = { api: 'app.dock', kind: 'static', behaviour: 'inert', note: 'There is no dock.', report: 'does nothing', side: 'main' }
+    expect(fromRow(row)).toBe(row)
+    expect(level(row)).toBeUndefined()
+  })
+})
