@@ -1,6 +1,7 @@
 // A `webContents` over a fake page: what it answers about the page, and what it does to it.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createAppCore } from '../app.js'
 import { EventEmitter } from '../emitter.js'
 import { RUNTIME_GLOBAL, type BootConfig, type IpcMainEvent, type PageHost, type RealmGlobal, type RuntimeApi, type RuntimeGlobal } from '../seams.js'
 import { WebContents, sideOf } from '../web-contents.js'
@@ -96,6 +97,25 @@ describe('webContents.getURL', () => {
     await tasks.drain()
     await done
     expect(contents.getURL()).toBe(`file://${APP}/index.html#start`)
+  })
+
+  it('resolves loadFile against app.getAppPath() where the app answers one, as Electron does', () => {
+    const { parts, contents } = make({ config: CONFIG })
+    Object.assign(parts.app.app, { getAppPath: () => '/orivon/app/elsewhere' })
+    void contents.loadFile('views/index.html')
+    expect(contents.getURL()).toBe('file:///orivon/app/elsewhere/views/index.html')
+  })
+
+  it('agrees with the app core about the app path in a page with no boot', () => {
+    const tasks = manualTasks()
+    const env = fakeEnv(tasks, [], { global: fakeWindow(), config: null })
+    const app = createAppCore(env)
+    const seat: PageSeat = { foreign: false, realm: () => env.global, host: () => env.page, whenHost: async () => env.page, window: () => undefined, accept: () => {} }
+    const contents = new WebContents({ ...env, ipc: fakeIpcBus(env), app }, 1, seat)
+    void contents.loadFile('index.html')
+    const appPath = (app.app as unknown as { getAppPath: () => string }).getAppPath()
+    expect(appPath).not.toBe('')
+    expect(contents.getURL()).toBe(`file://${appPath}/index.html`)
   })
 })
 

@@ -232,10 +232,17 @@ export class WebContents extends EventEmitter implements WebContentsLike {
   /** Loads the window's page under `url`, in the order `LOAD_EVENTS` states. The options are not read: nothing is fetched. */
   loadURL (url: string, _options?: unknown): Promise<void> { return this[STATE].load.load(String(url)) }
 
-  /** `loadURL` of the `file:` address of `path` under the app path, with the `query`, `search` and `hash` of `options`. */
+  /**
+   * `loadURL` of the `file:` address of `path` under the app path, with the `query`, `search` and `hash` of `options`.
+   * The app path is what `app.getAppPath()` answers, so the address agrees with one the app builds from it itself;
+   * an `app` with no such member leaves the boot config's.
+   */
   loadFile (path: string, options?: unknown): Promise<void> {
     const { env, load } = this[STATE]
-    return load.load(fileAddress(env.config?.appPath ?? '', String(path), (options ?? {}) as LoadFileOptions))
+    const { getAppPath } = env.app.app as { getAppPath?: unknown }
+    const answered: unknown = typeof getAppPath === 'function' ? getAppPath.call(env.app.app) : undefined
+    const appPath = typeof answered === 'string' ? answered : env.config?.appPath ?? ''
+    return load.load(fileAddress(appPath, String(path), (options ?? {}) as LoadFileOptions))
   }
 
   /** `true` from the call of `loadURL` until `did-stop-loading`. */
