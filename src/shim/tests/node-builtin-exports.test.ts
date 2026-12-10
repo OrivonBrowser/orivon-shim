@@ -12,8 +12,8 @@ import { SHIM_MODULE_MAP } from '../module-map.js'
 
 const GENERATED = fileURLToPath(new URL('../node-builtin-exports.generated.json', import.meta.url))
 
-/** Every module-map.ts specifier with a real Node builtin behind it -- 'electron' is the one row naming a different package entirely. */
-const NODE_SPECIFIERS = SHIM_MODULE_MAP.map((entry) => entry.specifier).filter((specifier) => specifier !== 'electron')
+/** Every module-map.ts specifier with a real Node builtin behind it: a row the Electron module answers ('electron' and its other names) names a different package entirely. */
+const NODE_SPECIFIERS = SHIM_MODULE_MAP.filter((entry) => entry.implementation?.startsWith('../shim-electron/') !== true).map((entry) => entry.specifier)
 
 interface RawExports { nodeVersion: string, modules: Record<string, { functions: string[], data: string[] }> }
 

@@ -1,0 +1,64 @@
+// The one shared runtime of a built Electron app, as a script. A build bundles this file with the plugin into one
+// classic script, and the boot of a page loads it before the app's main. A bundle built with `modules: 'shared'`
+// holds no built-in and no `electron`: each is a stub that asks `globalThis.__orivonElectron.runtime.require` for it,
+// so main, the preload and the page share one instance of every module, and this script is where those instances are.
+//
+// `electron`, under each of its names, is the runtime's own to answer. The built-ins are this script's: every row of
+// the module map but `node:sqlite`, whose engine stays in the bundle that opens a database (plugin-options.ts says
+// why). Each `require()` below is resolved by the plugin, so the runtime is given what `require()` answers in Node:
+// the module object itself, a function for `assert` and `events`. A built-in goes under its bare name, which the
+// runtime answers for the `node:` form too, and which is the name a stub asks for.
+//
+// Unlike the plugin beside it, this file runs in the page.
+
+import { RUNTIME_GLOBAL, type RealmGlobal, type RuntimeApi } from '../../shim-electron/seams.js'
+
+/** Gives `runtime` every built-in this script carries. Each is evaluated here, as the script loads. */
+function carry (runtime: RuntimeApi): void {
+  runtime.define('assert', require('assert'))
+  runtime.define('async_hooks', require('async_hooks'))
+  runtime.define('buffer', require('buffer'))
+  runtime.define('child_process', require('child_process'))
+  runtime.define('console', require('console'))
+  runtime.define('constants', require('constants'))
+  runtime.define('crypto', require('crypto'))
+  runtime.define('dgram', require('dgram'))
+  runtime.define('diagnostics_channel', require('diagnostics_channel'))
+  runtime.define('dns', require('dns'))
+  runtime.define('dns/promises', require('dns/promises'))
+  runtime.define('events', require('events'))
+  runtime.define('fs', require('fs'))
+  runtime.define('fs/promises', require('fs/promises'))
+  runtime.define('http', require('http'))
+  runtime.define('http2', require('http2'))
+  runtime.define('https', require('https'))
+  runtime.define('module', require('module'))
+  runtime.define('net', require('net'))
+  runtime.define('os', require('os'))
+  runtime.define('path', require('path'))
+  runtime.define('path/posix', require('path/posix'))
+  runtime.define('perf_hooks', require('perf_hooks'))
+  runtime.define('process', require('process'))
+  runtime.define('querystring', require('querystring'))
+  runtime.define('readline', require('readline'))
+  runtime.define('stream', require('stream'))
+  runtime.define('stream/promises', require('stream/promises'))
+  runtime.define('string_decoder', require('string_decoder'))
+  runtime.define('timers', require('timers'))
+  runtime.define('timers/promises', require('timers/promises'))
+  runtime.define('tls', require('tls'))
+  runtime.define('tty', require('tty'))
+  runtime.define('url', require('url'))
+  runtime.define('util', require('util'))
+  runtime.define('util/types', require('util/types'))
+  runtime.define('vm', require('vm'))
+  runtime.define('wasi', require('wasi'))
+  runtime.define('worker_threads', require('worker_threads'))
+  runtime.define('zlib', require('zlib'))
+}
+
+const runtime = (globalThis as unknown as RealmGlobal)[RUNTIME_GLOBAL]?.runtime
+if (runtime == null) {
+  throw new Error(`The shared runtime script gives its built-ins to the runtime at globalThis.${RUNTIME_GLOBAL}.runtime, and this page has none: the runtime is composed from the env a page's boot leaves there, and the boot loads this script.`)
+}
+carry(runtime)
