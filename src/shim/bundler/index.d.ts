@@ -1,4 +1,4 @@
-// Generated from esbuild-plugin.ts, which holds the comments, by tests/plugin-js.test.ts (ORIVON_WRITE_PLUGIN_JS=1). Do not edit.
+// Generated from esbuild-plugin.ts and the files it imports, which hold the comments, by tests/plugin-js.test.ts (ORIVON_WRITE_PLUGIN_JS=1). Do not edit.
 import type { Plugin } from 'esbuild';
 /** The directory every Node-shaped path in an app agrees on (virtual-root.ts). */
 export declare const virtualRoot: string;
@@ -37,5 +37,44 @@ export interface PackageInfo {
 export declare function packageOf(file: string): PackageInfo | undefined;
 /** What a package's `browser` field says about `wanted`: another file, `false` for empty, or undefined. Exported for the plugin's own tests. */
 export declare function browserRule(info: PackageInfo, wanted: string): string | false | undefined;
-export declare function orivonShimPlugin(): Plugin;
+/** Which code of a built Electron app a bundle holds: the page's own scripts, the main process, the preload, or a utility process. */
+export type BundleRole = 'page' | 'main' | 'preload' | 'process';
+/** One import of a package that `standIns` answered with a module that throws when required. */
+export interface StandIn {
+    /** `builtin`: a Node built-in the shim has no module for. `addon`: a native addon, a `.node` file. */
+    readonly kind: 'builtin' | 'addon';
+    /** The specifier as the package wrote it: `cluster`, `node:sea`, `./build/Release/addon.node`. */
+    readonly name: string;
+    /** The file that imports it, as esbuild names it: an absolute path. */
+    readonly file: string;
+    /** The line of `file` that first names it, from 1; 0 where it was not found. */
+    readonly line: number;
+}
+/** Every option is off where it is left out: the plugin made with none resolves and loads exactly what it did before it had any (README.md, "Options"). */
+export interface ShimPluginOptions {
+    /**
+     * `'bundled'`, the default: the shim's modules are in the bundle. `'shared'`: the bundle holds none of them. Each
+     * built-in and `electron` is a stub that reads the module from the one runtime a built Electron app loads first
+     * (`globalThis.__orivonElectron.runtime.require`), so main, the preload and the page share one instance of each,
+     * and the free name `process` is the runtime's `process(role)`. `node:sqlite` alone stays in the bundle.
+     */
+    readonly modules?: 'bundled' | 'shared';
+    /** Under `modules: 'shared'`, whose `process` the bundle sees; `'page'` where left out. Not read otherwise. */
+    readonly role?: BundleRole;
+    /**
+     * What `__dirname` and `__filename` answer in each module that reads one, from the config of the page's boot as
+     * the bundle runs. `'main-folder'`: the built main's folder, for every module. `'source-folder'`: each module's own
+     * folder, as it lies below `appRoot`, under the app path. Left out, the two names are the free names esbuild leaves.
+     */
+    readonly dirname?: 'main-folder' | 'source-folder';
+    /** For `'source-folder'`: the folder the app path stands for. The build's working folder where left out. */
+    readonly appRoot?: string;
+    /**
+     * Given a list, an unmapped built-in or a `.node` file that a package in `node_modules` imports no longer fails the
+     * build: it becomes a module that throws by name when required, and is added to the list. The list holds the
+     * stand-ins of the build that ran last, in order of file and line. In the app's own files both stay build errors.
+     */
+    readonly standIns?: StandIn[];
+}
+export declare function orivonShimPlugin(options?: ShimPluginOptions): Plugin;
 export {};

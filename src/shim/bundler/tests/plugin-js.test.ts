@@ -1,7 +1,8 @@
-// index.js is esbuild-plugin.ts with its types removed, and index.d.ts its declarations. A port loads the
-// plugin from an installed package, and Node refuses to strip types from a file below node_modules, so the
-// package's "." export is plain JavaScript. Both are generated: this fails when either is stale. Run with
-// ORIVON_WRITE_PLUGIN_JS=1 to rewrite them after editing esbuild-plugin.ts.
+// index.js is esbuild-plugin.ts and the files it imports from this folder, bundled into one file with their types
+// removed, and index.d.ts is the declarations of esbuild-plugin.ts. A port loads the plugin from an installed package,
+// and Node refuses to strip types from a file below node_modules, so the package's "." export is plain JavaScript.
+// Both are generated: this fails when either is stale. Run with ORIVON_WRITE_PLUGIN_JS=1 to rewrite them after
+// editing esbuild-plugin.ts or a file it imports.
 //
 // esbuild writes the JavaScript, and its version is pinned exactly in package.json, so the same source gives
 // the same file on every machine.
@@ -19,12 +20,15 @@ import * as plugin from '../esbuild-plugin.js'
 const SOURCE = fileURLToPath(new URL('../esbuild-plugin.ts', import.meta.url))
 const GENERATED_JS = fileURLToPath(new URL('../index.js', import.meta.url))
 const GENERATED_DTS = fileURLToPath(new URL('../index.d.ts', import.meta.url))
-const HEADER = '// Generated from esbuild-plugin.ts, which holds the comments, by tests/plugin-js.test.ts (ORIVON_WRITE_PLUGIN_JS=1). Do not edit.\n'
+const HEADER = '// Generated from esbuild-plugin.ts and the files it imports, which hold the comments, by tests/plugin-js.test.ts (ORIVON_WRITE_PLUGIN_JS=1). Do not edit.\n'
 const WRITE = process.env.ORIVON_WRITE_PLUGIN_JS === '1'
 
+/** One file: the plugin's own imports are inside it, and Node's modules stay imports. A file is named by its place in this folder, never by the machine's path to it. */
 function generatedJs (): string {
-  const { code } = esbuild.transformSync(readFileSync(SOURCE, 'utf8'), { loader: 'ts', format: 'esm', target: 'node22', charset: 'utf8', sourcefile: 'esbuild-plugin.ts' })
-  return `${HEADER}${code}`
+  const built = esbuild.buildSync({
+    entryPoints: [SOURCE], absWorkingDir: dirname(SOURCE), bundle: true, packages: 'external', platform: 'node', format: 'esm', target: 'node22', charset: 'utf8', write: false, logLevel: 'silent'
+  })
+  return `${HEADER}${built.outputFiles[0]?.text ?? ''}`
 }
 
 function generatedDts (): string {
@@ -52,7 +56,15 @@ it('index.d.ts is the current declarations of esbuild-plugin.ts', () => {
   const fresh = generatedDts()
   if (WRITE) writeFileSync(GENERATED_DTS, fresh)
   expect(readFileSync(GENERATED_DTS, 'utf8'), 'stale: rerun with ORIVON_WRITE_PLUGIN_JS=1').toBe(fresh)
+  // It is the one declaration file the package ships for the plugin: a type declared in another file of this folder would not be found.
+  expect(fresh).not.toMatch(/from '\.{1,2}\//)
 }, 60_000)
+
+it('index.js imports nothing but Node\'s own modules', () => {
+  const imported = [...generatedJs().matchAll(/^import .* from "([^"]+)";$/gm)].map((match) => match[1])
+  expect(imported.length).toBeGreaterThan(0)
+  expect(imported.filter((specifier) => specifier?.startsWith('node:') !== true)).toEqual([])
+})
 
 it('index.js exports what esbuild-plugin.ts exports', async () => {
   const generated = await import('../index.js') as Record<string, unknown>

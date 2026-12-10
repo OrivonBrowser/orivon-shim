@@ -1,0 +1,170 @@
+// What each option of the plugin adds to a build (esbuild-plugin.ts declares them, and README.md says what each is
+// for). Nothing here runs for a plugin made with no option. Like the plugin, this file is erasable TypeScript that
+// imports only `node:` modules: index.js is the two files bundled into one.
+
+import { readFileSync, realpathSync } from 'node:fs'
+import { basename, dirname, extname, relative, resolve } from 'node:path'
+import type { Loader, OnLoadResult, OnResolveArgs, OnResolveResult, PluginBuild } from 'esbuild'
+import type { BundleRole, ShimPluginOptions, StandIn } from './esbuild-plugin.ts'
+
+/** The one global of the Electron runtime: `{ env, runtime }`, as `src/shim-electron/seams.ts` declares it. */
+const RUNTIME_GLOBAL = 'globalThis.__orivonElectron'
+
+const SHARED_NAMESPACE = 'orivon-shim-shared'
+const FREE_NAMESPACE = 'orivon-shim-free'
+const FREE_PROCESS = 'orivon-shim-free-process'
+const STAND_IN_NAMESPACE = 'orivon-shim-stand-in'
+
+/**
+ * Rows that stay in the bundle under `modules: 'shared'`. The SQLite engine starts asynchronously and fetches its
+ * WebAssembly file beside the module that holds its code; the runtime is a classic script, which can neither wait
+ * for the one nor name the other, so the engine lives in the bundle that opens a database.
+ */
+const NEVER_SHARED: ReadonlySet<string> = new Set(['sqlite'])
+
+export interface OptionHooks {
+  /** Under `modules: 'shared'`, what a row of the alias table resolves to: its stub, or undefined for a row that stays in the bundle. */
+  readonly shared: ((specifier: string) => OnResolveResult | undefined) | undefined
+  /** With `standIns`, what an unmapped built-in resolves to when a package imports it; undefined for the app's own file. */
+  readonly standIn: ((args: OnResolveArgs) => OnResolveResult | undefined) | undefined
+}
+
+/** Registers what `options` asks for on `build`. `packageSources` is the real path of this package's `src/`, with a trailing separator. */
+export function registerOptions (build: PluginBuild, options: ShimPluginOptions, packageSources: string): OptionHooks {
+  if (options.dirname !== undefined) registerDirname(build, options.dirname, options.appRoot, packageSources)
+  return {
+    shared: options.modules === 'shared' ? registerShared(build, options.role ?? 'page') : undefined,
+    standIn: options.standIns === undefined ? undefined : registerStandIns(build, options.standIns)
+  }
+}
+
+// ---- modules: 'shared', and role
+
+/**
+ * A module of the runtime, in place of the module itself: `require()` gets the very object the runtime holds, and an
+ * `import` reads each name off that object when it is used, so no list of a module's exports is needed here. It is
+ * CommonJS, which esbuild evaluates at the first `require()` or at the importing module's start, not when the bundle
+ * loads. The `process` module is the bundle's own `process`: the free name below.
+ */
+function stubSource (specifier: string): string {
+  return specifier === 'process' ? 'module.exports = process\n' : `module.exports = ${RUNTIME_GLOBAL}.runtime.require(${JSON.stringify(specifier)})\n`
+}
+
+function registerShared (build: PluginBuild, role: BundleRole): NonNullable<OptionHooks['shared']> {
+  // The free name `process`, in every file of the bundle: esbuild's `inject` binds it to this module's export. The
+  // call is marked pure and the module free of side effects, so a bundle that never names `process` asks the runtime
+  // for none. The build's options are the caller's own object, kept as it was but for this one entry.
+  const inject = build.initialOptions.inject ?? []
+  if (!inject.includes(FREE_PROCESS)) build.initialOptions.inject = [...inject, FREE_PROCESS]
+  build.onResolve({ filter: new RegExp(`(?:^|[\\\\/])${FREE_PROCESS}$`) }, () => ({ path: 'process', namespace: FREE_NAMESPACE, sideEffects: false }))
+  build.onLoad({ filter: /.*/, namespace: FREE_NAMESPACE }, () => ({ contents: `export const process = /* @__PURE__ */ ${RUNTIME_GLOBAL}.runtime.process(${JSON.stringify(role)})\n`, loader: 'js' }))
+  build.onLoad({ filter: /.*/, namespace: SHARED_NAMESPACE }, (args) => ({ contents: stubSource(args.path), loader: 'js' }))
+  return (specifier) => NEVER_SHARED.has(specifier) ? undefined : { path: specifier, namespace: SHARED_NAMESPACE }
+}
+
+// ---- dirname
+
+const SCOPED = ['__dirname', '__filename'] as const
+type Scoped = typeof SCOPED[number]
+const PROBES: Readonly<Record<Scoped, string>> = { __dirname: '__orivon_shim_free_dirname', __filename: '__orivon_shim_free_filename' }
+const SOURCE_LOADERS: Readonly<Record<string, Loader>> = { '.js': 'js', '.cjs': 'js', '.mjs': 'js', '.jsx': 'jsx', '.ts': 'ts', '.cts': 'ts', '.mts': 'ts', '.tsx': 'tsx' }
+/** A hashbang, then comments and blank space, then a `'use strict'` directive: what a declaration must come after for the directive to stay one. */
+const PROLOGUE = /^(?:#![^\n]*\n)?(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*(?:(['"])use strict\1;?)?/
+
+/**
+ * The names of `SCOPED` that `source` reads without declaring. esbuild's own parser says so: `define` replaces a
+ * name only where nothing in the file binds it. A file esbuild cannot parse alone (it needs a setting of the build
+ * that a lone transform lacks) falls back to the text: a name the file mentions and never declares.
+ */
+async function freeNames (build: PluginBuild, source: string, loader: Loader): Promise<Scoped[]> {
+  const mentioned = SCOPED.filter((name) => source.includes(name))
+  if (mentioned.length === 0) return mentioned
+  try {
+    const { code } = await build.esbuild.transform(source, { loader, define: PROBES, logLevel: 'silent' })
+    return mentioned.filter((name) => code.includes(PROBES[name]))
+  } catch {
+    return mentioned.filter((name) => !new RegExp(`\\b(?:const|let|var|class|function|import)\\b[^;\\n]*\\b${name}\\b`).test(source))
+  }
+}
+
+/** `file` as a path below the app's folder, with forward slashes. A file above that folder is placed as if its path started there. */
+function mirrored (appRoot: string, file: string): string {
+  return relative(appRoot, file).split(/[\\/]/).filter((part) => part !== '..').join('/')
+}
+
+function registerDirname (build: PluginBuild, mode: NonNullable<ShimPluginOptions['dirname']>, appRoot: string | undefined, packageSources: string): void {
+  const given = resolve(appRoot ?? build.initialOptions.absWorkingDir ?? process.cwd())
+  let root = given
+  // esbuild names a file by its real path, so the folder is compared by its own.
+  try { root = realpathSync(given) } catch {}
+  const config = `${RUNTIME_GLOBAL}.env.config`
+  /** The two values as expressions the bundle evaluates when the module starts: the paths come from the boot's config, never from the build. */
+  const values = (file: string): Record<Scoped, string> => {
+    if (mode === 'main-folder') return { __dirname: `${config}.mainDirname`, __filename: `${config}.mainDirname + ${JSON.stringify(`/${basename(file)}`)}` }
+    const path = mirrored(root, file)
+    const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
+    return { __dirname: folder === '' ? `${config}.appPath` : `${config}.appPath + ${JSON.stringify(`/${folder}`)}`, __filename: `${config}.appPath + ${JSON.stringify(`/${path}`)}` }
+  }
+  build.onLoad({ filter: /\.(?:[cm]?[jt]s|[jt]sx)$/, namespace: 'file' }, async (args): Promise<OnLoadResult | undefined> => {
+    const extension = extname(args.path)
+    const loader = build.initialOptions.loader?.[extension] ?? SOURCE_LOADERS[extension]
+    if (loader === undefined || !Object.values(SOURCE_LOADERS).includes(loader)) return undefined
+    const source = readFileSync(args.path, 'utf8')
+    // Most files name neither and are left to the build; so is every file of this package, which has an onLoad of its own.
+    if (!SCOPED.some((name) => source.includes(name)) || realpathSync(args.path).startsWith(packageSources)) return undefined
+    const free = await freeNames(build, source, loader)
+    if (free.length === 0) return undefined
+    const scope = values(args.path)
+    const declaration = `var ${free.map((name) => `${name} = ${scope[name]}`).join(', ')};`
+    const prologue = PROLOGUE.exec(source)?.[0] ?? ''
+    // On the line the module's code starts on, so no line of the file moves.
+    return { contents: `${prologue}${/['"]$/.test(prologue) ? ';' : ''}${declaration}${source.slice(prologue.length)}`, loader, watchFiles: [args.path] }
+  })
+}
+
+// ---- standIns
+
+/** True for a file of an installed package, false for one of the app's own. */
+function insidePackage (file: string): boolean {
+  return /[\\/]node_modules[\\/]/.test(file)
+}
+
+/** The line of `file` that first writes `specifier` as a string, from 1; 0 where it cannot be read or is not found. */
+function lineOf (file: string, specifier: string): number {
+  let text: string
+  try { text = readFileSync(file, 'utf8') } catch { return 0 }
+  const at = text.search(new RegExp(`(['"\`])${specifier.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}\\1`))
+  return at === -1 ? 0 : text.slice(0, at).split('\n').length
+}
+
+function registerStandIns (build: PluginBuild, list: StandIn[]): NonNullable<OptionHooks['standIn']> {
+  const seen = new Set<string>()
+  /** Lists the import once and answers the module that stands in for it: `what` is its name in the bundle, never a path of this machine. */
+  const standIn = (kind: StandIn['kind'], what: string, args: OnResolveArgs): OnResolveResult => {
+    const id = `${kind}\0${args.path}\0${args.importer}`
+    if (!seen.has(id)) {
+      seen.add(id)
+      list.push({ kind, name: args.path, file: args.importer, line: lineOf(args.importer, args.path) })
+    }
+    return { path: what, namespace: STAND_IN_NAMESPACE, pluginData: kind }
+  }
+  build.onStart(() => {
+    seen.clear()
+    list.length = 0
+  })
+  build.onEnd(() => {
+    list.sort((a, b) => a.file === b.file ? (a.line - b.line || a.name.localeCompare(b.name)) : (a.file < b.file ? -1 : 1))
+  })
+  build.onResolve({ filter: /\.node$/ }, (args) => {
+    if (args.namespace !== 'file' || !insidePackage(args.importer)) return undefined
+    const file = /^\.{1,2}[\\/]/.test(args.path) ? resolve(dirname(args.importer), args.path) : args.path
+    const parts = file.split(/[\\/]/)
+    return standIn('addon', parts.slice(parts.lastIndexOf('node_modules') + 1).join('/'), args)
+  })
+  // The code Node gives a module that is not installed: a package that requires an optional one inside `try` takes its other path.
+  build.onLoad({ filter: /.*/, namespace: STAND_IN_NAMESPACE }, (args) => {
+    const message = args.pluginData === 'addon' ? `'${args.path}' is a native addon, which a bundle does not hold` : `'${args.path}' is a Node builtin the Orivon shim has no module for`
+    return { contents: `throw Object.assign(new Error(${JSON.stringify(message)}), { code: 'MODULE_NOT_FOUND' })\n`, loader: 'js' }
+  })
+  return (args) => insidePackage(args.importer) ? standIn('builtin', args.path, args) : undefined
+}

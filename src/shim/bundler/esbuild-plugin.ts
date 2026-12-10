@@ -1,14 +1,16 @@
 // The esbuild plugin a port bundles its app with, so `import 'fs'` or
 // `require('net')` resolves to this shim. Loaded from another repository
 // under Node's type stripping, or as index.js, its generated plain-JavaScript
-// form: erasable TypeScript only, node: imports only, and the alias table read
-// as JSON beside this file (README.md).
+// form: erasable TypeScript only, node: imports only but for plugin-options.ts
+// beside it (named with its `.ts`, as type stripping needs), and the alias
+// table read as JSON beside this file (README.md).
 
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { builtinModules, createRequire } from 'node:module'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OnResolveArgs, OnResolveResult, Plugin, PluginBuild, TransformFailure } from 'esbuild'
+import { registerOptions } from './plugin-options.ts'
 
 interface AliasTable {
   readonly virtualRoot: string
@@ -327,11 +329,54 @@ async function viaEsbuild (build: PluginBuild, args: OnResolveArgs): Promise<OnR
   return await nestedResolve(build, args.path, args)
 }
 
-export function orivonShimPlugin (): Plugin {
+/** Which code of a built Electron app a bundle holds: the page's own scripts, the main process, the preload, or a utility process. */
+export type BundleRole = 'page' | 'main' | 'preload' | 'process'
+
+/** One import of a package that `standIns` answered with a module that throws when required. */
+export interface StandIn {
+  /** `builtin`: a Node built-in the shim has no module for. `addon`: a native addon, a `.node` file. */
+  readonly kind: 'builtin' | 'addon'
+  /** The specifier as the package wrote it: `cluster`, `node:sea`, `./build/Release/addon.node`. */
+  readonly name: string
+  /** The file that imports it, as esbuild names it: an absolute path. */
+  readonly file: string
+  /** The line of `file` that first names it, from 1; 0 where it was not found. */
+  readonly line: number
+}
+
+/** Every option is off where it is left out: the plugin made with none resolves and loads exactly what it did before it had any (README.md, "Options"). */
+export interface ShimPluginOptions {
+  /**
+   * `'bundled'`, the default: the shim's modules are in the bundle. `'shared'`: the bundle holds none of them. Each
+   * built-in and `electron` is a stub that reads the module from the one runtime a built Electron app loads first
+   * (`globalThis.__orivonElectron.runtime.require`), so main, the preload and the page share one instance of each,
+   * and the free name `process` is the runtime's `process(role)`. `node:sqlite` alone stays in the bundle.
+   */
+  readonly modules?: 'bundled' | 'shared'
+  /** Under `modules: 'shared'`, whose `process` the bundle sees; `'page'` where left out. Not read otherwise. */
+  readonly role?: BundleRole
+  /**
+   * What `__dirname` and `__filename` answer in each module that reads one, from the config of the page's boot as
+   * the bundle runs. `'main-folder'`: the built main's folder, for every module. `'source-folder'`: each module's own
+   * folder, as it lies below `appRoot`, under the app path. Left out, the two names are the free names esbuild leaves.
+   */
+  readonly dirname?: 'main-folder' | 'source-folder'
+  /** For `'source-folder'`: the folder the app path stands for. The build's working folder where left out. */
+  readonly appRoot?: string
+  /**
+   * Given a list, an unmapped built-in or a `.node` file that a package in `node_modules` imports no longer fails the
+   * build: it becomes a module that throws by name when required, and is added to the list. The list holds the
+   * stand-ins of the build that ran last, in order of file and line. In the app's own files both stay build errors.
+   */
+  readonly standIns?: StandIn[]
+}
+
+export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
   return {
     name: 'orivon-shim',
     setup (build) {
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier))
+      const optional = registerOptions(build, options, PACKAGE_SOURCES)
       const packageRows: Record<string, Promise<Awaited<ReturnType<PluginBuild['resolve']>>>> = {}
       build.onResolve({ filter: /^(orivon-node-shim\/sqlite-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
         const shimPath = SHIM_SUBPATHS[args.path]
@@ -351,6 +396,8 @@ export function orivonShimPlugin (): Plugin {
         build.onResolve({ filter: new RegExp(entry.prefixOnly === true ? `^node:${escaped}$` : `^(?:node:)?${escaped}$`) }, async (args) => {
           // A package row's own inner resolve passes back through here.
           if (args.pluginData === PACKAGE_RESOLVE_MARK) return undefined
+          const stub = optional.shared?.(entry.specifier)
+          if (stub !== undefined) return stub
           if (entry.kind === 'local') {
             const path = join(SHIM_DIR, entry.implementation.replace(/\.js$/, '.ts'))
             // A CommonJS `require('assert')` is the module object itself in Node, and `require('process')` is the global: esbuild would hand it a copy of the ES module's namespace.
@@ -388,7 +435,7 @@ export function orivonShimPlugin (): Plugin {
         if (args.pluginData === PACKAGE_RESOLVE_MARK) return undefined
         const bare = args.path.replace(/^node:/, '')
         if (specifiers.has(bare) || !(args.path.startsWith('node:') || NODE_BUILTINS.has(args.path))) return undefined
-        return {
+        return optional.standIn?.(args) ?? {
           errors: [{
             text: `'${args.path}' is a Node builtin the Orivon shim has no module for (imported from ${args.importer === '' ? 'the entry point' : args.importer}); see src/shim/module-map.ts`
           }]
