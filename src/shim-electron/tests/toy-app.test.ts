@@ -126,7 +126,7 @@ function toyOrivon (): Orivon {
 /** `process` as far as a start reads it, and as far as the packages the built-ins are made of read it while they are evaluated. */
 function toyProcess (): ProcessLike {
   const nextTick = (run: (...args: unknown[]) => void, ...args: unknown[]): void => { queueMicrotask(() => { run(...args) }) }
-  return { type: 'renderer', version: 'v24.11.1', versions: { node: '24.11.1' }, argv: [], execPath: '/orivon/app/.orivon/toy', env: {}, platform: 'linux', nextTick } as ProcessLike
+  return { version: 'v24.11.1', versions: { node: '24.11.1' }, argv: [], execPath: '/orivon/app/.orivon/toy', env: {}, platform: 'linux', nextTick } as ProcessLike
 }
 
 interface Start {
@@ -205,8 +205,12 @@ describe('the smallest whole app, as a build starts it', () => {
     expect(held.document.documentElement.dataset.preload).toBe('dom-content-loaded')
     expect(disk.get('/orivon/app/note.txt')).toBe('note kept by main')
 
+    // The boot gave the app Electron's identity: main's `process` (what its bundle reads as `process`) and the page's.
+    const started = held.global[RUNTIME_GLOBAL]?.runtime as RuntimeApi
+    expect([started.process('main').versions.electron, started.process('main').type, held.global.process?.type]).toEqual(['44.0.0', 'browser', 'renderer'])
+
     // The app has no synchronous message of its own: one sent from the page is answered by main on the spot.
-    const electron = (held.global[RUNTIME_GLOBAL]?.runtime as RuntimeApi).require('electron') as ElectronModule
+    const electron = started.require('electron') as ElectronModule
     electron.ipcMain.on('sum', (event: { returnValue: unknown }, a: number, b: number) => { event.returnValue = a + b })
     expect(electron.ipcRenderer.sendSync('sum', 2, 3)).toBe(5)
     // The page was given no `require`: its config does not say its scripts call it.
