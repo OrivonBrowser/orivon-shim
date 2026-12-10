@@ -20,6 +20,31 @@ or Orivon's `src/preload/`: nothing here needs either; if something does, raise 
 
 **The alias.** The `electron` alias entry lives in [`src/shim/module-map.ts`](../shim/module-map.ts).
 
+## How the parts fit
+
+[`seams.ts`](seams.ts) declares the parts the runtime behind `electron` is made of: the page host (what holds the page
+of a built Electron app until its first window loads), the IPC bus, the app core and the window model. For each it
+holds the type of the part and of the single argument its factory takes, names the file the part lives in, and says
+in the comment on each member what the part does and in which order: what runs at once and what in a later task, what
+is queued and until when. A fake written from those comments behaves as the real part does.
+
+**One file per part, and no part imports another part's file.** A part imports `seams.ts`, the leaves every part shares
+(`emitter.ts`, `errors.ts`, `unimplemented.ts`, `boot-contract.ts`) and `src/contracts/`; what it needs from a neighbour
+it takes through its factory's argument. Two files import the parts and wire them: `boot.ts`, the script a built page
+starts with (it defines `globalThis.__orivonElectronBoot`, and `boot-contract.ts` is the config a build hands it), and
+the runtime behind `index.ts`. A file that only adds exports to `electron` (a `Menu`, a `session`) exports one function
+of the composed parts, `seams.ts`'s `ModuleFactory`.
+
+**An Electron object that has events is an `EventEmitter` of `emitter.ts`**, this folder's own, which behaves as
+Node's does: listeners run at once and in order, and one that throws stops the rest and the error leaves `emit`.
+
+**`support-rows.ts` holds, as rows, what a member of `electron` does here** where that is not simply the real thing.
+The rows are the source of the `electron.*` modules of [`support.json`](../shim/support.json).
+
+**Tests.** `tests/support/seam-fakes.ts` holds a fake of each part; a part's own test passes its neighbours' fakes where
+the real ones would go. `tests/seams.test.ts` composes the fakes and runs one app start through them, so the order
+`seams.ts` states is the order a test sees.
+
 ## Design notes
 
 **One `ElectronShimError` with a closed `reason` union** (`errors.ts`), not a class per refusal:
