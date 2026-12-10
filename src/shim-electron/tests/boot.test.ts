@@ -1,0 +1,516 @@
+// The boot, in a document: the order of a start across main, the preload and the page's scripts; the gate; what is
+// shown when an app stops before its first window; a main that opens none; a hidden frame; and the smallest whole
+// app. The runtime script of each page is the real composition (`runtime.ts`) over the real IPC bus and app core and
+// the fake window model. `support/held-page.ts` is the page and the browser around it.
+
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createAppCore } from '../app.js'
+import { NO_WINDOW_MS, WAITING, startBoot, type BootSteps } from '../boot.js'
+import type { BootConfig } from '../boot-contract.js'
+import { STOPPED } from '../error-overlay.js'
+import { createIpcBus } from '../ipc.js'
+import { startSharedRuntime } from '../runtime.js'
+import {
+  BOOT_GLOBAL, RUNTIME_GLOBAL, type BootEnv, type FrameJoin, type ModuleFactory, type ProcessLike, type RealmGlobal,
+  type RuntimeApi, type RuntimeFactories, type RuntimeGlobal
+} from '../seams.js'
+import type { Orivon } from '../../contracts/capability-api.js'
+import { openPage, until, type HeldPage, type PageOptions } from './support/held-page.js'
+import { fakeWindowModel } from './support/seam-fakes.js'
+import { TOY_CLASSIC, TOY_MAIN, TOY_MODULE, TOY_ORDER, TOY_PAGE, TOY_PRELOAD, asBundle } from './support/toy-app.js'
+
+const CONFIG: BootConfig = {
+  schema: 1,
+  runtime: 'orivon-electron/runtime.js',
+  main: { url: 'orivon-electron/main.js', format: 'iife' },
+  preload: { url: 'orivon-electron/preload.js', format: 'iife' },
+  pages: [{ path: 'index.html', hidden: false }],
+  processes: {},
+  dev: false,
+  files: null,
+  identity: { electron: '44.0.0', chrome: '146.0.0.0', identify: true },
+  appPath: '/orivon/app/.orivon/install/app',
+  mainDirname: '/orivon/app/.orivon/install/app'
+}
+
+/** `contextBridge` as far as a preload needs it here: the page and the preload share one world. */
+const bridge: ModuleFactory = (parts) => ({
+  contextBridge: { exposeInMainWorld: (key: string, api: unknown) => { parts.global[key] = api } }
+})
+const FACTORIES: RuntimeFactories = { ipc: createIpcBus, app: createAppCore, windows: fakeWindowModel, modules: [bridge] }
+
+/** The runtime script of a build: it composes the env the boot left and writes the runtime beside it. */
+const RUNTIME = "log('runtime: env=' + (typeof __orivonElectron.env) + ' readyState=' + document.readyState); startRuntime()"
+
+/** A main that opens one window, loads the page and writes down every event of the load. */
+const MAIN = `
+const { app, BrowserWindow } = __orivonElectron.runtime.require('electron')
+log('main: evaluated readyState=' + document.readyState + ' type=' + __orivonElectron.runtime.process('main').type)
+app.on('ready', () => { log('main: ready') })
+app.whenReady().then(() => {
+  log('main: whenReady')
+  const win = new BrowserWindow({ backgroundColor: '#101010' })
+  win.loadURL('app://bundle/index.html').then(() => { log('main: loadURL resolved') })
+  for (const event of ['did-start-loading', 'dom-ready', 'did-frame-finish-load', 'did-finish-load', 'did-stop-loading']) win.webContents.once(event, () => { log('webContents: ' + event) })
+  win.once('ready-to-show', () => { log('window: ready-to-show') })
+})`
+
+const PRELOAD = `
+log('preload: readyState=' + document.readyState)
+document.addEventListener('DOMContentLoaded', () => { log('preload: DOMContentLoaded') })`
+
+const PAGE = `<!doctype html>
+<html>
+<head>
+  <script type="orivon/held" data-orivon-type="classic" src="async.js" async></script>
+  <script type="orivon/held" data-orivon-type="classic" src="classic.js"></script>
+  <script type="orivon/held" data-orivon-type="classic">log('inline: readyState=' + document.readyState)</script>
+  <script type="orivon/held" data-orivon-type="classic" src="deferred.js" defer></script>
+  <script type="orivon/held" data-orivon-type="module" src="module.js"></script>
+</head>
+<body></body>
+</html>`
+
+const SITE: NonNullable<PageOptions['files']> = {
+  'orivon-electron/runtime.js': RUNTIME,
+  'orivon-electron/main.js': MAIN,
+  'orivon-electron/preload.js': PRELOAD,
+  'async.js': "log('async: readyState=' + document.readyState)",
+  'classic.js': {
+    after: 15,
+    source: `
+    log('classic: readyState=' + document.readyState)
+    document.addEventListener('readystatechange', () => { log('page: readystatechange ' + document.readyState) })
+    document.addEventListener('DOMContentLoaded', () => { log('page: DOMContentLoaded') })
+    window.addEventListener('load', () => { log('page: load') })
+    window.addEventListener('pageshow', () => { log('page: pageshow') })`
+  },
+  'deferred.js': { after: 15, source: "log('deferred: readyState=' + document.readyState)" },
+  'module.js': "log('module: readyState=' + document.readyState)"
+}
+
+const pages: HeldPage[] = []
+
+function realmProcess (): ProcessLike {
+  return { type: 'renderer', versions: { node: '24.11.1' }, argv: [], execPath: '/orivon/app/.orivon/toy', env: {}, platform: 'linux' }
+}
+
+/** The slice of `orivon` a start reads: the grants for the gate, the manifest and the app's folder for the app core. */
+function fakeOrivon (log: string[], grants: readonly string[]): Orivon {
+  const app = {
+    manifest: async () => {
+      await new Promise((resolve) => { setTimeout(resolve, 10) })
+      log.push('app: manifest fetched')
+      return { orivonApiVersion: 0, id: 'com.example.toy', name: 'Toy', version: '1.0.0', entry: 'index.html', capabilities: {} }
+    },
+    grants: async () => grants.map((capability, at) => ({ id: String(at), origin: 'http://site.test', capability, patterns: [], grantedAt: 0 })),
+    requestGrant: async () => false,
+    onOpenUrl: () => () => {},
+    requestSchemeHandler: async () => false,
+    isSchemeHandler: async () => false
+  }
+  const fs = { mkdir: async () => {}, readFile: async (path: string) => { throw new Error(`no file at ${path}`) } }
+  return { app, fs } as unknown as Orivon
+}
+
+interface Site {
+  readonly held: HeldPage
+  readonly log: string[]
+  /** The runtime the page's runtime script started. */
+  readonly runtime: () => RuntimeApi
+}
+
+/** A built page in an app tab: `orivon` with the grants given, `process`, and a runtime script that starts the real composition. */
+async function site (options: Partial<PageOptions> & { grants?: readonly string[], orivon?: false, process?: false, without?: readonly string[] } = {}): Promise<Site> {
+  const log: string[] = []
+  const files = Object.fromEntries(Object.entries({ ...SITE, ...options.files }).filter(([path]) => options.without?.includes(path) !== true))
+  const held = await openPage({ html: options.html ?? PAGE, ...options, files, log })
+  pages.push(held)
+  if (options.orivon !== false) held.global.orivon = fakeOrivon(log, options.grants ?? ['fs'])
+  if (options.process !== false) held.global.process = realmProcess()
+  Object.assign(held.view, { startRuntime: () => { startSharedRuntime(FACTORIES, held.global) } })
+  return { held, log, runtime: () => held.global[RUNTIME_GLOBAL]?.runtime as RuntimeApi }
+}
+
+function overlayText (held: HeldPage): string | undefined {
+  return held.document.querySelector('[data-orivon-electron-overlay]')?.textContent ?? undefined
+}
+
+afterEach(async () => {
+  vi.restoreAllMocks()
+  for (const opened of pages.splice(0)) await opened.close()
+})
+
+describe('a start', () => {
+  it('runs in one order: the hold, the steps, the runtime, the app, main, ready, then the preload, the scripts and the events of a load', async () => {
+    const { held, log } = await site()
+    const steps: BootSteps = {
+      install: (env) => { log.push(`install: stamp=${env.config.files?.stamp ?? ''} held=${String(env.page.held)} runtime=${typeof env.global[RUNTIME_GLOBAL]}`) },
+      identity: (env) => { log.push(`identity: electron=${env.config.identity.electron}`) }
+    }
+    const booted = startBoot(held.global, { ...CONFIG, files: { index: 'orivon-electron/files.json', stamp: 'a1' } }, steps)
+    // The hold is in place as the boot returns, and nothing else has happened.
+    expect(held.document.readyState).toBe('loading')
+    expect(booted.env.page.held).toBe(true)
+    expect(log).toEqual([])
+    held.parsed()
+    held.loaded()
+    await until('the load', () => log.includes('main: loadURL resolved'))
+
+    expect(log).toEqual([
+      'install: stamp=a1 held=true runtime=undefined',
+      'identity: electron=44.0.0',
+      'runtime: env=object readyState=loading',
+      'app: manifest fetched',
+      'main: evaluated readyState=loading type=browser',
+      'main: ready',
+      'main: whenReady',
+      'webContents: did-start-loading',
+      'preload: readyState=loading',
+      'async: readyState=loading',
+      'classic: readyState=loading',
+      'inline: readyState=loading',
+      'page: readystatechange interactive',
+      'deferred: readyState=interactive',
+      'module: readyState=interactive',
+      'preload: DOMContentLoaded',
+      'page: DOMContentLoaded',
+      'webContents: dom-ready',
+      'window: ready-to-show',
+      'page: readystatechange complete',
+      'page: load',
+      'page: pageshow',
+      'webContents: did-frame-finish-load',
+      'webContents: did-finish-load',
+      'webContents: did-stop-loading',
+      'main: loadURL resolved'
+    ])
+    expect(held.requested.slice(0, 3)).toEqual(['orivon-electron/runtime.js', 'orivon-electron/main.js', 'orivon-electron/preload.js'])
+    expect(held.global[RUNTIME_GLOBAL]?.env).toBe(booted.env)
+    expect(booted.env.page.held).toBe(false)
+    // The bundles the boot ran left no element, and the window's colour went with the hold.
+    expect(held.document.querySelectorAll('script')).toHaveLength(5)
+    expect(held.document.querySelector('[data-orivon-electron-background]')).toBeNull()
+
+    // An error with no caller left goes to the realm once the page is released, as an uncaught one does.
+    const reportError = vi.fn()
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    Object.assign(held.view, { reportError })
+    const late = new Error('a listener failed in a task')
+    booted.env.report(late)
+    expect(reportError).toHaveBeenCalledWith(late)
+    expect(error).not.toHaveBeenCalled()
+    expect(overlayText(held)).toBeUndefined()
+  })
+
+  it('skips the files step when the config lists none, and starts once for a realm', async () => {
+    const { held, log } = await site()
+    const install = vi.fn()
+    const first = startBoot(held.global, CONFIG, { install })
+    expect(startBoot(held.global, CONFIG, { install })).toBe(first)
+    held.parsed()
+    held.loaded()
+    await until('the load', () => log.includes('main: loadURL resolved'))
+    expect(install).not.toHaveBeenCalled()
+    expect(log.filter((line) => line.startsWith('runtime:') || line.startsWith('main: evaluated'))).toHaveLength(2)
+  })
+
+  it('imports an esm main and waits for it before ready', async () => {
+    const realm = globalThis as { esmMain?: string[] }
+    realm.esmMain = []
+    const source = "globalThis.esmMain.push('main: start'); await new Promise((resolve) => setTimeout(resolve, 20)); globalThis.esmMain.push('main: end')"
+    const { held } = await site({ files: { 'orivon-electron/runtime.js': 'startRuntime()' } })
+    Object.assign(held.view, {
+      startRuntime: () => { startSharedRuntime(FACTORIES, held.global).parts.app.app.on('ready', () => { realm.esmMain?.push('ready') }) }
+    })
+    await startBoot(held.global, { ...CONFIG, main: { url: `data:text/javascript,${encodeURIComponent(source)}`, format: 'esm' } }).done
+    expect(realm.esmMain).toEqual(['main: start', 'main: end', 'ready'])
+    delete realm.esmMain
+  })
+
+  it('defines the boot global, a plain function that takes the config', async () => {
+    const realm = globalThis as unknown as RealmGlobal
+    expect(typeof realm[BOOT_GLOBAL]).toBe('function')
+    expect(Object.getOwnPropertyDescriptor(realm, BOOT_GLOBAL)).toMatchObject({ writable: true, configurable: true })
+  })
+})
+
+describe('the gate', () => {
+  it.each([
+    ['no orivon', { orivon: false }, 'window.orivon'],
+    ['no process', { process: false }, 'process'],
+    ['no grant of the app\'s files', { grants: ['tcp.connect'] }, 'the fs permission']
+  ] as const)('with %s nothing runs, and the page stays held under one line', async (_name, options, lacking) => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    const { held, log } = await site(options)
+    const steps = { install: vi.fn(), identity: vi.fn() }
+    const booted = startBoot(held.global, { ...CONFIG, files: { index: 'orivon-electron/files.json', stamp: 'a1' } }, steps)
+    held.parsed()
+    held.loaded()
+    await booted.done
+
+    expect(overlayText(held)).toBe(WAITING)
+    expect(held.document.querySelector('[data-orivon-electron-overlay]')?.getAttribute('data-orivon-electron-overlay')).toBe('notice')
+    expect(booted.env.page.held).toBe(true)
+    expect(held.document.readyState).toBe('loading')
+    expect(held.requested).toEqual([])
+    expect(log).toEqual([])
+    expect(steps.install).not.toHaveBeenCalled()
+    expect(steps.identity).not.toHaveBeenCalled()
+    expect(held.global[RUNTIME_GLOBAL]).toBeUndefined()
+    expect(held.document.querySelectorAll('script[type="orivon/held"]')).toHaveLength(5)
+    expect(String(info.mock.calls[0]?.[0])).toContain(lacking)
+  })
+})
+
+describe('an app that stops before its first window', () => {
+  it('main that throws is shown over the held page with its stack, and ready does not fire', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const main = `
+      const { app } = __orivonElectron.runtime.require('electron')
+      app.on('ready', () => { log('main: ready') })
+      function openDatabase () { throw new TypeError('the database is not there') }
+      openDatabase()
+      log('main: after the throw')`
+    const { held, log } = await site({ files: { 'orivon-electron/main.js': main } })
+    const booted = startBoot(held.global, CONFIG)
+    held.parsed()
+    held.loaded()
+    await booted.done
+
+    const shown = overlayText(held) ?? ''
+    expect(shown).toContain(STOPPED)
+    expect(shown).toContain('TypeError: the database is not there')
+    expect(shown).toContain('at openDatabase')
+    expect(held.document.querySelector('[data-orivon-electron-overlay]')?.getAttribute('data-orivon-electron-overlay')).toBe('error')
+    expect(log).toEqual(['runtime: env=object readyState=loading', 'app: manifest fetched'])
+    expect(booted.env.page.held).toBe(true)
+    expect(held.document.readyState).toBe('loading')
+    expect(held.document.querySelectorAll('script[type="orivon/held"]')).toHaveLength(5)
+    expect(error).toHaveBeenCalledTimes(1)
+  })
+
+  it('a rejection main leaves unhandled and app.quit() are shown, and a window that loads later starts the page', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const main = `
+      const { app, BrowserWindow } = __orivonElectron.runtime.require('electron')
+      app.whenReady().then(() => { app.quit() })
+      window.openLate = () => new BrowserWindow({}).loadURL('app://bundle/index.html')`
+    const { held, log } = await site({ files: { 'orivon-electron/main.js': main } })
+    const booted = startBoot(held.global, CONFIG)
+    held.parsed()
+    held.loaded()
+    await booted.done
+    await until('app.quit()', () => overlayText(held) !== undefined)
+    held.view.dispatchEvent(Object.assign(new held.view.Event('unhandledrejection'), { reason: new RangeError('the settings file is too long') }))
+
+    const shown = overlayText(held) ?? ''
+    expect(shown).toContain('ElectronShimError: app.quit() was called before the app\'s first window loaded.')
+    expect(shown).toContain('RangeError: the settings file is too long')
+    expect(booted.env.page.held).toBe(true)
+
+    await (held.view as unknown as { openLate: () => Promise<void> }).openLate()
+    expect(overlayText(held)).toBeUndefined()
+    expect(log.slice(-2)).toEqual(['page: load', 'page: pageshow'])
+    // Past the first window an error is the app's own to hear.
+    held.view.dispatchEvent(Object.assign(new held.view.Event('unhandledrejection'), { reason: new Error('later') }))
+    expect(overlayText(held)).toBeUndefined()
+  })
+
+  it.each([
+    ['a runtime script that is not there', { without: ['orivon-electron/runtime.js'] }, {}, 'http://site.test/orivon-electron/runtime.js did not load'],
+    ['a runtime script that leaves no runtime', { files: { 'orivon-electron/runtime.js': "log('runtime')" } }, {}, 'orivon-electron/runtime.js was evaluated and left no runtime at globalThis.__orivonElectron.runtime.'],
+    ['a main that is not there', { without: ['orivon-electron/main.js'] }, {}, 'http://site.test/orivon-electron/main.js did not load'],
+    ['an esm main that throws', {}, { main: { url: `data:text/javascript,${encodeURIComponent("throw new Error('esm main threw')")}`, format: 'esm' } }, 'Error: esm main threw'],
+    ['a config of another schema', {}, { schema: 2 }, 'was given a config of schema 2, and reads schema 1']
+  ] as const)('%s is shown, and the page stays held', async (_name, options, config, message) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { held } = await site(options)
+    let ready = false
+    if (!('files' in options)) {
+      Object.assign(held.view, { startRuntime: () => { startSharedRuntime(FACTORIES, held.global).parts.app.app.on('ready', () => { ready = true }) } })
+    }
+    const booted = startBoot(held.global, { ...CONFIG, ...config } as BootConfig)
+    await booted.done
+    expect(overlayText(held)).toContain(message)
+    expect(booted.env.page.held).toBe(true)
+    expect(held.document.readyState).toBe('loading')
+    expect(ready).toBe(false)
+  })
+
+  it('a step that rejects stops the boot before the runtime, and a ready listener that throws is shown with the app ready', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const first = await site()
+    const stopped = startBoot(first.held.global, CONFIG, { identity: async () => { throw new Error('the identity could not be set') } })
+    await stopped.done
+    expect(overlayText(first.held)).toContain('Error: the identity could not be set')
+    expect(first.held.requested).toEqual([])
+    expect(first.held.global[RUNTIME_GLOBAL]).toBeUndefined()
+
+    const main = "__orivonElectron.runtime.require('electron').app.on('ready', () => { throw new Error('a ready listener failed') })"
+    const second = await site({ files: { 'orivon-electron/main.js': main } })
+    await startBoot(second.held.global, CONFIG).done
+    expect(overlayText(second.held)).toContain('Error: a ready listener failed')
+    expect(second.runtime().parts.app.app.isReady()).toBe(true)
+  })
+})
+
+describe('a main that opens no window', () => {
+  const quiet = "__orivonElectron.runtime.require('electron').app.whenReady().then(() => { log('main: ready, and no window') })"
+
+  /** Keeps the ten-second timer for the test to fire, and lets every other timer run. */
+  function holdTimer (held: HeldPage): Array<() => void> {
+    const kept: Array<() => void> = []
+    const timeout = held.view.setTimeout.bind(held.view) as (run: () => void, after?: number) => number
+    Object.assign(held.view, { setTimeout: (run: () => void, after?: number) => after === NO_WINDOW_MS ? kept.push(run) : timeout(run, after) })
+    return kept
+  }
+
+  it('is warned of on the console ten seconds after ready, and a window that loads later proceeds', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { held, log, runtime } = await site({ files: { 'orivon-electron/main.js': quiet } })
+    const timers = holdTimer(held)
+    const booted = startBoot(held.global, CONFIG)
+    held.parsed()
+    held.loaded()
+    await booted.done
+    expect(timers).toHaveLength(1)
+    expect(warn).not.toHaveBeenCalled()
+    timers[0]?.()
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(String(warn.mock.calls[0]?.[0])).toContain('main has loaded no window')
+    expect(overlayText(held)).toBeUndefined()
+    expect(booted.env.page.held).toBe(true)
+
+    await new (runtime().parts.windows.BrowserWindow)({}).loadURL('app://bundle/index.html')
+    expect(log.slice(-2)).toEqual(['page: load', 'page: pageshow'])
+  })
+
+  it('is shown in the page while a developer serves it', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { held } = await site({ files: { 'orivon-electron/main.js': quiet } })
+    const timers = holdTimer(held)
+    await startBoot(held.global, { ...CONFIG, dev: true }).done
+    timers[0]?.()
+    expect(overlayText(held)).toContain('main has loaded no window')
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it.each([[true], [false]])('says nothing once a window has loaded (dev: %s)', async (dev) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { held, log } = await site()
+    const timers = holdTimer(held)
+    startBoot(held.global, { ...CONFIG, dev })
+    held.parsed()
+    held.loaded()
+    await until('the load', () => log.includes('main: loadURL resolved'))
+    expect(timers).toHaveLength(1)
+    timers[0]?.()
+    expect(overlayText(held)).toBeUndefined()
+    expect(warn).not.toHaveBeenCalled()
+    expect(error).not.toHaveBeenCalled()
+  })
+})
+
+describe('the boot in a hidden frame', () => {
+  it('takes orivon and process from the tab and joins its runtime, without running main', async () => {
+    const tab = await site()
+    const joined: FrameJoin[] = []
+    const seat: RuntimeGlobal = { env: {} as BootEnv, runtime: null }
+    tab.held.global[RUNTIME_GLOBAL] = { env: {} as BootEnv, runtime: { adopt: (frame: FrameJoin) => { joined.push(frame); return seat } } as unknown as RuntimeApi }
+
+    const html = '<html><head><script type="orivon/held" data-orivon-type="classic" src="worker.js"></script></head><body></body></html>'
+    const files = { 'orivon-electron/preload.js': "log('frame preload: readyState=' + document.readyState)", 'worker.js': "log('frame script: orivon=' + (typeof orivon))" }
+    const frame = await openPage({ html, files, url: 'http://site.test/worker.html' })
+    pages.push(frame)
+    const frameView = frame.view
+    Object.defineProperty(frameView, 'parent', { configurable: true, value: tab.held.global })
+
+    const booted = startBoot(frame.global, { ...CONFIG, pages: [{ path: 'index.html', hidden: false }, { path: 'worker.html', hidden: true }] })
+    // Joined before the boot returns: the frame's realm has its runtime from its first statement on.
+    expect(frame.global[RUNTIME_GLOBAL]).toBe(seat)
+    expect(frame.global.orivon).toBe(tab.held.global.orivon)
+    expect(frame.global.process).toBe(tab.held.global.process)
+    expect(joined).toHaveLength(1)
+    expect(joined[0]?.global).toBe(frame.global)
+    expect(joined[0]?.page).toBe(booted.env.page)
+    expect(joined[0]?.page.held).toBe(true)
+    expect(frame.document.readyState).toBe('loading')
+    await booted.done
+    expect(frame.requested).toEqual([])
+    expect(tab.log).toEqual([])
+
+    // The tab's window model loads the frame's page through the frame's own host.
+    frame.parsed()
+    frame.loaded()
+    joined[0]?.page.release()
+    await joined[0]?.page.whenLoaded()
+    expect(frame.log).toEqual(['frame preload: readyState=loading', 'frame script: orivon=object'])
+  })
+
+  it('is no frame of the app under a parent of another origin or one with no runtime', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    const plain = await site({ orivon: false })
+    const other = await site({ orivon: false })
+    const otherView = other.held.view
+    Object.defineProperty(otherView, 'parent', { configurable: true, value: plain.held.global })
+    await startBoot(other.held.global, CONFIG).done
+    expect(overlayText(other.held)).toBe(WAITING)
+
+    const framed = await site({ orivon: false })
+    const framedView = framed.held.view
+    const foreign = new Proxy({}, { get: () => { throw new DOMException('Blocked a frame from accessing a cross-origin frame.', 'SecurityError') } })
+    Object.defineProperty(framedView, 'parent', { configurable: true, value: foreign })
+    await startBoot(framed.held.global, CONFIG).done
+    expect(overlayText(framed.held)).toBe(WAITING)
+  })
+})
+
+describe('the smallest whole app', () => {
+  it('records the order it records in Electron, and shows what it shows there', async () => {
+    const disk = new Map<string, string>()
+    const files = {
+      'orivon-electron/runtime.js': 'startRuntime()',
+      'orivon-electron/main.js': asBundle(TOY_MAIN, CONFIG.mainDirname),
+      'orivon-electron/preload.js': asBundle(TOY_PRELOAD, CONFIG.mainDirname),
+      'classic.js': TOY_CLASSIC,
+      'module.js': { after: 10, source: TOY_MODULE }
+    }
+    const { held } = await site({ html: TOY_PAGE, files })
+    Object.assign(held.view, {
+      startRuntime: () => {
+        const runtime = startSharedRuntime(FACTORIES, held.global)
+        // The two built-ins main requires, as the shared runtime defines the ones it carries.
+        runtime.define('fs', {
+          mkdirSync: () => undefined,
+          writeFileSync: (file: string, text: string) => { disk.set(file, text) },
+          readFileSync: (file: string) => disk.get(file)
+        })
+        runtime.define('path', {
+          join: (...parts: string[]) => parts.join('/').replace(/\/+/g, '/'),
+          dirname: (file: string) => file.slice(0, file.lastIndexOf('/'))
+        })
+      }
+    })
+    startBoot(held.global, CONFIG)
+    held.parsed()
+    held.loaded()
+
+    const view = held.view as unknown as { __done?: Promise<string[]>, __order: string[] }
+    await until('module.js', () => view.__done !== undefined)
+    expect(await view.__done).toEqual(TOY_ORDER)
+    expect(view.__order).toEqual(TOY_ORDER)
+
+    const text = (selector: string): string | null | undefined => held.document.querySelector(selector)?.textContent
+    expect(held.document.title).toBe('Toy Electron app')
+    expect(text('h1')).toBe('Toy Electron app')
+    expect(text('#note')).toBe('note: note kept by main')
+    expect(text('#ping')).toBe('ping: 2')
+    expect(text('#from-main')).toBe('from main: hello from main')
+    expect(text('#order')).toBe(TOY_ORDER.join('\n'))
+    expect(held.document.documentElement.dataset.preload).toBe('dom-content-loaded')
+    expect(disk.get('/orivon/app/note.txt')).toBe('note kept by main')
+  })
+})

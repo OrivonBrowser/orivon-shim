@@ -2,7 +2,7 @@
 // seams.ts alone, type-checks where the real part is asked for, the fakes compose in the stated order, and one app
 // start runs through them in the order the comments there give.
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ElectronShimError } from '../errors.js'
 import {
   BOOT_GLOBAL, HELD_KIND_ATTRIBUTE, HELD_SCRIPT_TYPE, LOAD_EVENTS, RUNTIME_GLOBAL,
@@ -62,15 +62,17 @@ describe('the seams of the Electron runtime', () => {
     expect([BOOT_GLOBAL, RUNTIME_GLOBAL, HELD_SCRIPT_TYPE, HELD_KIND_ATTRIBUTE]).toEqual(['__orivonElectronBoot', '__orivonElectron', 'orivon/held', 'data-orivon-type'])
   })
 
-  it('boot.ts defines the boot function, which refuses by name until the boot is built', async () => {
+  it('boot.ts defines the boot function, which starts nothing in a realm that has no orivon', async () => {
     await import('../boot.js')
-    const boot = (globalThis as unknown as RealmGlobal)[BOOT_GLOBAL]
+    const realm = globalThis as unknown as RealmGlobal
+    const boot = realm[BOOT_GLOBAL]
     expect(typeof boot).toBe('function')
-    let thrown: unknown
-    try { boot?.(CONFIG) } catch (error) { thrown = error }
-    expect(thrown).toBeInstanceOf(ElectronShimError)
-    expect((thrown as ElectronShimError).reason).toBe('not-built')
-    expect((thrown as ElectronShimError).api).toBe('__orivonElectronBoot')
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    expect(boot?.(CONFIG)).toBeUndefined()
+    await vi.waitFor(() => { expect(info).toHaveBeenCalledTimes(1) })
+    expect(String(info.mock.calls[0]?.[0])).toContain('window.orivon')
+    expect(realm[RUNTIME_GLOBAL]).toBeUndefined()
+    info.mockRestore()
   })
 
   it('a fake of every part composes into the one object, each built from the parts before it', () => {

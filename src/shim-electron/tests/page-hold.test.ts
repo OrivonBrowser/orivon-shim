@@ -251,6 +251,26 @@ describe('a held page, released', () => {
     expect(env.reported.map(String)).toEqual(['Error: http://site.test/orivon-electron/preload.js did not load'])
   })
 
+  it('a last step that fails is reported, and the hold ends all the same', async () => {
+    const held = await page({ html: '<html><head></head><body></body></html>' })
+    const env = envOf(held, { ...CONFIG, preload: null })
+    const host = createPageHost(env)
+    held.parsed()
+    held.loaded()
+    // No event of this class can be made from here on, so the step that replays `pageshow` throws.
+    Object.assign(held.view, { PageTransitionEvent: undefined })
+    host.release()
+    await host.whenLoaded()
+
+    expect(env.reported).toHaveLength(1)
+    expect(Object.getOwnPropertyDescriptor(held.document, 'readyState')).toBeUndefined()
+    expect(held.document.readyState).toBe('complete')
+    const heard: string[] = []
+    held.view.addEventListener('pageshow', () => { heard.push('pageshow') })
+    held.fire(held.view, new held.view.Event('pageshow'))
+    expect(heard).toEqual(['pageshow'])
+  })
+
   it('an inline module script that is the last of its group has run before DOMContentLoaded', async () => {
     const html = `<html><head>
       <script type="orivon/held" data-orivon-type="module" src="first.js"></script>

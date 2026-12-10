@@ -1,18 +1,183 @@
 // The boot: the script the page of a built Electron app starts with. A build places it first in every page it
 // lists, with one call after it, `__orivonElectronBoot(<config>)`. It is a classic script and it runs before any
-// script of the page. It holds the page, its scripts and its load events; checks that the tab has `orivon`,
-// `process` and the grant of the app's files, and leaves the page held where one is missing; writes the files the
-// app packed; sets the Electron identity; loads the one shared runtime, then main. The page is let go when main
-// loads its first window. `boot-contract.ts` is the config it is given, and `seams.ts` says how what it starts
-// fits together.
+// script of the page. `boot-contract.ts` is the config it is given, and `seams.ts` says how what it starts fits
+// together.
+//
+// In the order it happens:
+// 1. The hold, at once: the page host is made (`page-hold.ts`), so no script of the page runs and none of the
+//    document's load events is heard until a window loads the page.
+// 2. The gate: with no `orivon`, no `process` or no grant of the app's files, nothing more runs. The page stays held
+//    under one line that says so, and the reload that follows the grant starts over.
+// 3. The steps other files own, when they are there: the files the app packed, then the Electron identity.
+// 4. The env is left at `globalThis.__orivonElectron.env`, and the one shared runtime is loaded from it.
+// 5. `AppCore.load()`, then main's bundle, then `AppCore.ready()`.
+// From there the app decides: when main loads its first window, the window model releases the page, and the page
+// host runs the preload, the held scripts and the replayed events.
+//
+// What stops an app before its first window is shown over the held page: an error main throws, a promise it leaves
+// rejected, a bundle that does not load, and whatever another part hands `RuntimeEnv.report`. Main that threw as it
+// was evaluated has stopped there, and `ready` is not fired for it. A window that loads later takes the overlay
+// away and the page starts.
+//
+// In a hidden frame of the app's own origin the boot holds the frame's page and starts nothing: it takes `orivon`
+// and `process` from the tab and joins the tab's runtime, which loads the frame's page when its window is loaded.
 
-import { refuse } from './errors.js'
-import { BOOT_GLOBAL, type BootFunction, type RealmGlobal } from './seams.js'
+import { drawNotice } from './error-overlay.js'
+import { createPageHost, loadBundle } from './page-hold.js'
+import {
+  BOOT_GLOBAL, RUNTIME_GLOBAL, type BootConfig, type BootEnv, type BootFunction, type BootStep, type PageHost,
+  type RealmGlobal, type RuntimeApi
+} from './seams.js'
+import type { Orivon } from '../contracts/capability-api.js'
 
-const boot: BootFunction = () => {
-  throw refuse(BOOT_GLOBAL, 'not-built',
-    `${BOOT_GLOBAL} is defined by this version of the package, and what it starts is not built yet: no Electron app boots from it.`)
+/** The steps other files give the boot, run between the gate and the runtime script. One that is absent is skipped. */
+export interface BootSteps {
+  /** Writes the files the app packed. Called when the config lists any. */
+  readonly install?: BootStep
+  /** Sets the Electron identity. Always called: the step reads `config.identity` for whether to. */
+  readonly identity?: BootStep
 }
+
+/** A boot that has started: the env it built, and a promise of its own work being over, which nothing rejects. */
+export interface Booted {
+  readonly env: BootEnv
+  readonly done: Promise<void>
+}
+
+/** The line a page is held under while the gate finds something missing. */
+export const WAITING = 'This site is waiting for its permissions.'
+/** How long after `ready` a main that has loaded no window is told so. */
+export const NO_WINDOW_MS = 10_000
+const NO_WINDOW = 'Ten seconds after `ready`, main has loaded no window, so this page is still held. It starts when a BrowserWindow loads it.'
+
+const STEPS: BootSteps = {}
+const booted = new WeakMap<object, Booted>()
+
+/** What the gate finds missing, or `undefined` when the app can start. */
+async function missing (global: RealmGlobal): Promise<string | undefined> {
+  if (global.orivon === undefined) return 'window.orivon'
+  if (global.process === undefined) return 'process'
+  const grants = await global.orivon.app.grants()
+  return grants.some((grant) => grant.capability === 'fs') ? undefined : 'the fs permission'
+}
+
+/** The tab's realm and its runtime, when `global` is a frame of a page whose boot has loaded one. */
+function tabOf (global: RealmGlobal): { tab: RealmGlobal, runtime: RuntimeApi } | undefined {
+  try {
+    const tab = global.parent
+    if (tab === undefined || tab === global) return undefined
+    const runtime = tab[RUNTIME_GLOBAL]?.runtime
+    return runtime === undefined || runtime === null ? undefined : { tab, runtime }
+  } catch {
+    // A parent of another origin: nothing of it can be read, so this page is no frame of the app's.
+    return undefined
+  }
+}
+
+/**
+ * Starts the boot in `global`'s realm: holds the page before it returns, and does the rest in later tasks. A second
+ * call for the same realm answers the first one's result and starts nothing.
+ */
+export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootSteps = STEPS): Booted {
+  const before = booted.get(global)
+  if (before !== undefined) return before
+  const view = global as unknown as Window & typeof globalThis
+
+  const base = {
+    // Read before the gate has answered for it; nothing reads the env's own until the gate has passed.
+    orivon: global.orivon as Orivon,
+    config,
+    global,
+    task: (run: () => void): void => {
+      if (typeof global.setImmediate === 'function') global.setImmediate(run)
+      else view.setTimeout(run, 0)
+    },
+    report: (error: unknown): void => {
+      try {
+        if (page.held) page.showError(error)
+        else if (typeof global.reportError === 'function') global.reportError(error)
+        else view.setTimeout(() => { throw error }, 0)
+      } catch {
+        // A report never throws: there is no one left to tell.
+      }
+    }
+  }
+  const page: PageHost = createPageHost(base)
+  const env: BootEnv = { ...base, page }
+
+  /** Shows what goes wrong in the page before its first window, from here until that window loads. */
+  const watch = (): void => {
+    const types = ['error', 'unhandledrejection'] as const
+    const heard = (event: Event): void => {
+      if (!page.held) {
+        for (const type of types) view.removeEventListener(type, heard)
+        return
+      }
+      const { error, message, reason } = event as Partial<ErrorEvent & PromiseRejectionEvent>
+      page.showError(event.type === 'error' ? error ?? message : reason)
+    }
+    for (const type of types) view.addEventListener(type, heard)
+  }
+
+  /** Evaluates main, and answers whether it ran to its end. */
+  const main = async (): Promise<boolean> => {
+    let threw = false
+    const note = (): void => { threw = true }
+    view.addEventListener('error', note)
+    try {
+      await loadBundle(global, config.main)
+    } catch (error) {
+      threw = true
+      page.showError(error)
+    }
+    view.removeEventListener('error', note)
+    return !threw
+  }
+
+  const start = async (): Promise<void> => {
+    if ((config as { schema?: unknown }).schema !== 1) throw new Error(`${BOOT_GLOBAL} was given a config of schema ${String((config as { schema?: unknown }).schema)}, and reads schema 1: the page was built for another version of this package.`)
+
+    const frame = tabOf(global)
+    if (frame !== undefined) {
+      if (frame.tab.orivon !== undefined) global.orivon = frame.tab.orivon
+      if (frame.tab.process !== undefined) global.process = frame.tab.process
+      global[RUNTIME_GLOBAL] = frame.runtime.adopt({ global, page })
+      return
+    }
+
+    const lacking = await missing(global)
+    if (lacking !== undefined) {
+      console.info(`${BOOT_GLOBAL}: the page is held, for it has no ${lacking}. It starts over when the page is reloaded with it.`)
+      if (global.document !== undefined) drawNotice(global.document, WAITING)
+      return
+    }
+
+    if (config.files !== null) await steps.install?.(env)
+    await steps.identity?.(env)
+
+    global[RUNTIME_GLOBAL] = { env, runtime: null }
+    watch()
+    await loadBundle(global, { url: config.runtime, format: 'iife' })
+    const runtime = global[RUNTIME_GLOBAL]?.runtime
+    if (runtime === undefined || runtime === null) throw new Error(`${config.runtime} was evaluated and left no runtime at globalThis.${RUNTIME_GLOBAL}.runtime.`)
+
+    await runtime.parts.app.load()
+    if (!await main()) return
+    try { runtime.parts.app.ready() } catch (error) { env.report(error) }
+
+    view.setTimeout(() => {
+      if (!page.held) return
+      if (config.dev) page.showError(NO_WINDOW)
+      else console.warn(NO_WINDOW)
+    }, NO_WINDOW_MS)
+  }
+
+  const result: Booted = { env, done: start().catch((error: unknown) => { page.showError(error) }) }
+  booted.set(global, result)
+  return result
+}
+
+const boot: BootFunction = (config) => { startBoot(globalThis as unknown as RealmGlobal, config) }
 
 // A plain assignment: the page may replace it, as it may any global the package installs.
 ;(globalThis as unknown as RealmGlobal)[BOOT_GLOBAL] = boot

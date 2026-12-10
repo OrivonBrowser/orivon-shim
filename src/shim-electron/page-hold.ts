@@ -287,7 +287,9 @@ function holdingHost (env: HostEnv & { readonly config: BootConfig }, document: 
       await tasks(2)
       try { await step() } catch (error) { env.report(error) }
     }
-    // A step that failed opened nothing: whoever waits on the host is let through all the same.
+    // A step that failed opened nothing and may have left the hold: it ends here, and whoever waits on the host is
+    // let through all the same.
+    letGo()
     for (const open of [dom.open, paintedOnce.open, loaded.open]) open()
   }
 
