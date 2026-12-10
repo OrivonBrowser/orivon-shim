@@ -1,9 +1,10 @@
 /**
- * Proves the package as a consumer gets it: `npm pack` makes the tarball, a local registry
- * serves it as npm's would a published package, a scratch project installs it beside
- * esbuild, and the example server (examples/node-server/) is bundled there. The bundle
- * must exist, hold no Node builtin import the shim did not take over, carry the MIT notice
- * once, and have `sqlite3.wasm` beside it. The tarball must hold no `npm-shrinkwrap.json`
+ * Proves the package as a consumer gets it: `npm pack` makes the tarball (its `prepack` builds
+ * dist/), a local registry serves it as npm's would a published package, a scratch project
+ * installs it beside esbuild, and the example server (examples/node-server/) is bundled there.
+ * The bundle must exist, hold no Node builtin import the shim did not take over, carry the MIT
+ * notice once, and have `sqlite3.wasm` beside it. Every export into dist/ must name a file the
+ * package holds. The tarball must hold no `npm-shrinkwrap.json`
  * (npm installs every entry of a dependency's shrinkwrap, dev dependencies included), and
  * none of the package's `devDependencies` may be installed beneath it.
  *
@@ -22,7 +23,7 @@ import { createServer } from 'node:http'
 import { builtinModules } from 'node:module'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { isInvokedDirectly } from './cli.mjs'
@@ -87,6 +88,49 @@ export function shrinkwrapProblem (paths) {
 export function devDependenciesBeneath (installedDir, manifest) {
   const needed = new Set([...Object.keys(manifest.dependencies ?? {}), ...Object.keys(manifest.optionalDependencies ?? {})])
   return Object.keys(manifest.devDependencies ?? {}).filter((name) => !needed.has(name) && existsSync(join(installedDir, 'node_modules', name)))
+}
+
+/**
+ * The exports of a package whose files under `dist/` it does not hold, as `<export> (<condition>): <file>`. dist/ is
+ * built at pack, so a file the build did not write, or one `files` leaves out, leaves an export that resolves to
+ * nothing. A `*` export is checked for each module the alias table points at it (`./node/*`: `fs`, `fs/promises`, ...).
+ * The source exports are left to `files`, which ships `src/` whole.
+ *
+ * @param {{ name?: string, exports?: Record<string, unknown> }} manifest the package's package.json
+ * @param {{ modules: Record<string, string> }} aliases the package's dist/aliases.json
+ * @param {string[]} paths the files of the package, relative to its root, with `/`
+ * @returns {string[]}
+ */
+export function missingExports (manifest, aliases, paths) {
+  const shipped = new Set(paths)
+  const missing = []
+  const targets = (value, condition) => typeof value === 'string'
+    ? [[condition, value]]
+    : Object.entries(value ?? {}).flatMap(([name, inner]) => targets(inner, name))
+  for (const [subpath, value] of Object.entries(manifest.exports ?? {})) {
+    const [prefix, suffix = ''] = subpath.split('*')
+    const names = subpath.includes('*')
+      ? [...new Set(Object.values(aliases.modules))]
+          .map((specifier) => `.${specifier.slice((manifest.name ?? '').length)}`)
+          .filter((exported) => exported.startsWith(prefix) && exported.endsWith(suffix) && exported.length > prefix.length + suffix.length)
+          .map((exported) => exported.slice(prefix.length, exported.length - suffix.length))
+      : ['']
+    for (const [condition, target] of targets(value, 'default')) {
+      if (!target.startsWith('./dist/')) continue
+      for (const name of names) {
+        const file = target.replace('*', name).slice(2)
+        if (!shipped.has(file)) missing.push(`${subpath.replace('*', name)} (${condition}): ${file}`)
+      }
+    }
+  }
+  return missing
+}
+
+/** Every file below `dir`, relative to it, with `/`. */
+function filesBelow (dir) {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(dir, join(entry.parentPath, entry.name)).split(sep).join('/'))
 }
 
 /** `npm`, which on Windows is a `.cmd` file only a shell starts. */
@@ -162,7 +206,9 @@ export async function packSmoke (options = {}) {
     // The tarball's files; a git install has no tarball of its own, so the installed package's top level stands in.
     let packedPaths
     if (options.git === undefined) {
-      const packed = JSON.parse(npm(['pack', '--json', '--pack-destination', scratch], ROOT))[0]
+      // The output of `prepack`, which builds dist/, comes first; npm's JSON is the rest.
+      const output = npm(['pack', '--json', '--pack-destination', scratch], ROOT)
+      const packed = JSON.parse(output.slice(output.search(/^\[/m)))[0]
       const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
       packedPaths = packed.files.map((file) => file.path)
       registry = await serveAsRegistry(join(scratch, packed.filename), manifest, packedPaths.includes('npm-shrinkwrap.json'))
@@ -177,7 +223,14 @@ export async function packSmoke (options = {}) {
 
     const shipped = shrinkwrapProblem(packedPaths ?? readdirSync(installed))
     if (shipped !== undefined) problems.push(shipped)
-    const beneath = devDependenciesBeneath(installed, JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')))
+    const installedManifest = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'))
+    const aliasesFile = join(installed, 'dist', 'aliases.json')
+    if (!existsSync(aliasesFile)) problems.push('the package holds no dist/aliases.json: dist/ was not built at pack')
+    else {
+      const missing = missingExports(installedManifest, JSON.parse(readFileSync(aliasesFile, 'utf8')), packedPaths ?? filesBelow(installed))
+      if (missing.length > 0) problems.push(`exports name files the package does not hold: ${missing.join(', ')}`)
+    }
+    const beneath = devDependenciesBeneath(installed, installedManifest)
     if (beneath.length > 0) problems.push(`devDependencies installed beneath @orivon/shim: ${beneath.join(', ')}`)
     const bundle = join(example, 'dist', 'server.mjs')
     if (!existsSync(bundle)) problems.push('the bundle dist/server.mjs was not written')
@@ -204,5 +257,5 @@ if (isInvokedDirectly(import.meta.url)) {
     console.error(`\n${form} is not what a consumer needs:\n\n${problems.map((p) => `  ${p}`).join('\n')}\n`)
     process.exit(1)
   }
-  console.log(`${form} builds examples/node-server (a bundle with no Node builtin import and the MIT notice once, sqlite3.wasm beside it), ships no npm-shrinkwrap.json and installs no devDependency beneath it.`)
+  console.log(`${form} builds examples/node-server (a bundle with no Node builtin import and the MIT notice once, sqlite3.wasm beside it), holds the file of every dist/ export, ships no npm-shrinkwrap.json and installs no devDependency beneath it.`)
 }

@@ -1,0 +1,337 @@
+// `webContents`: the page of one window, as main reaches it.
+//
+// Main and the page share a realm, so most members act on the page directly: its title, its address, its styles,
+// its `eval`. Messages go through this object's end of the IPC bus. A load is `window-load.ts`'s. The page of a
+// later window lives in a hidden frame, a realm that exists only once the frame's boot has joined; until then such a
+// `webContents` has no document, and answers as an empty page would.
+//
+// What other files add to `electron` (`session`, `webFrame`) is read off the runtime a boot left in the realm, at
+// each use: a part imports no other file's exports.
+
+import { EventEmitter } from './emitter.js'
+import { refuse } from './errors.js'
+import {
+  RUNTIME_GLOBAL, type CreateWindowModel, type IpcMainLike, type IpcSide, type RealmGlobal, type SenderFrame, type WebContentsLike
+} from './seams.js'
+import { unimplementedMember } from './unimplemented.js'
+import { createPageLoad, fileAddress, type LoadFileOptions, type PageLoad, type PageSeat, type PageWindow } from './window-load.js'
+
+/** What the window model's factory is given. */
+export type WindowEnv = Parameters<CreateWindowModel>[0]
+
+type OpenHandler = Parameters<WebContentsLike['setWindowOpenHandler']>[0]
+/** What the handler is asked about, without the page that asks: `watchOpens` adds that as `referrer`. */
+type OpenRequest = Parameters<OpenHandler>[0]
+
+interface State {
+  readonly env: WindowEnv
+  readonly seat: PageSeat
+  readonly side: IpcSide
+  readonly load: PageLoad
+  /** `getURL()` of the `webContents`. */
+  readonly url: () => string
+  /** What `insertCSS` added, by the key it answered. */
+  readonly styles: Map<string, { remove: () => void }>
+  opener: OpenHandler | undefined
+  /** The realm whose `open` and clicks are put to `opener`. */
+  watched: RealmGlobal | undefined
+  userAgent: string | undefined
+  zoom: number
+  /** What `session` answers where the runtime has no session: every member of it throws by name. */
+  noSession: object | undefined
+}
+
+// An ordinary property under a symbol, as the emitter keeps its listeners: a member called through a Proxy around
+// the object still finds it, and no key of the object shows it.
+const STATE = Symbol('orivon.electron.webContents')
+
+let inserted = 0
+
+/** The `electron` module of the runtime a boot left in `global`, where there is one. */
+function electronOf (global: RealmGlobal): Record<string, unknown> | undefined {
+  try {
+    const electron = global[RUNTIME_GLOBAL]?.runtime?.require('electron')
+    return typeof electron === 'object' && electron !== null ? electron as Record<string, unknown> : undefined
+  } catch {
+    return undefined
+  }
+}
+
+interface WebFrameLike {
+  getZoomFactor: () => unknown
+  setZoomFactor: (factor: number) => void
+}
+
+/**
+ * Runs `use` on the `webFrame` of the realm's runtime, so the page's zoom has one keeper. Answers `undefined` where
+ * the page is a frame's, where the runtime has no `webFrame` with these two members, and where that one refuses the
+ * call by name.
+ */
+function throughWebFrame<T> (state: State, use: (webFrame: WebFrameLike) => T): T | undefined {
+  if (state.seat.foreign) return undefined
+  const webFrame = electronOf(state.env.global)?.webFrame as Partial<WebFrameLike> | null | undefined
+  if (typeof webFrame?.getZoomFactor !== 'function' || typeof webFrame.setZoomFactor !== 'function') return undefined
+  try {
+    return use(webFrame as WebFrameLike)
+  } catch (error) {
+    if ((error as { name?: unknown } | null)?.name === 'ElectronShimError') return undefined
+    throw error
+  }
+}
+
+/** The targets with which `window.open` replaces the page it is called in, and asks for no window. */
+const OWN_TARGETS = new Set(['_self', '_top', '_parent'])
+/** The features with which `window.open` asks for a window of its own, where a browser would otherwise open a tab. */
+const POPUP_FEATURE = /(^|,)\s*(popup|width|height|left|top|innerwidth|innerheight|screenx|screeny)\s*(=|,|$)/i
+
+interface ClickLike {
+  readonly defaultPrevented: boolean
+  readonly button: number
+  readonly target: unknown
+  composedPath?: () => unknown[]
+  preventDefault: () => void
+}
+
+/**
+ * Puts the windows the page asks for to the handler main set: a `window.open` that names no target of the page's
+ * own, and a click on a link whose target is `_blank` that the page's own listeners let through. `deny` opens
+ * nothing (`window.open` answers `null`, the click is cancelled). `allow` leaves the window to the browser, which
+ * opens a tab or refuses a popup by its own rule: there is no `BrowserWindow` to make for it. With no handler, and
+ * for a window the handler itself opens while it is being asked (`shell.openExternal(url)`, then `deny`), the
+ * browser is asked directly. Installed once per realm, on the first handler.
+ */
+function watchOpens (state: State): void {
+  const page = state.seat.realm() as PageWindow | undefined
+  if (state.opener === undefined || page === undefined || state.watched === page) return
+  state.watched = page
+  let asking = false
+  const allowed = (request: OpenRequest): boolean => {
+    const handler = state.opener
+    if (handler === undefined || asking) return true
+    asking = true
+    try {
+      const details = { ...request, referrer: { url: state.url(), policy: 'strict-origin-when-cross-origin' } }
+      const action = (handler(details) as { action?: unknown } | null | undefined)?.action
+      if (action === 'allow' || action === 'deny') return action === 'allow'
+      console.error("webContents.setWindowOpenHandler: the handler must answer an object whose 'action' is 'allow' or 'deny'. The window was denied.")
+      return false
+    } catch (error) {
+      state.env.report(error)
+      return false
+    } finally {
+      asking = false
+    }
+  }
+
+  const own = page.open
+  if (typeof own === 'function') {
+    // A plain assignment: the page may replace it, as it may the browser's own.
+    page.open = function (...args: unknown[]): unknown {
+      const [url, target, features] = args
+      const name = target === undefined || target === null ? '' : String(target)
+      if (OWN_TARGETS.has(name.toLowerCase())) return own.apply(page, args)
+      const asked = features === undefined || features === null ? '' : String(features)
+      let address = 'about:blank'
+      if (url !== undefined && url !== null && url !== '') {
+        try { address = new URL(String(url), page.document?.baseURI ?? page.location?.href).href } catch { address = String(url) }
+      }
+      const request: OpenRequest = {
+        url: address,
+        frameName: name.toLowerCase() === '_blank' ? '' : name,
+        features: asked,
+        disposition: POPUP_FEATURE.test(asked) ? 'new-window' : 'foreground-tab'
+      }
+      return allowed(request) ? own.apply(page, args) : null
+    }
+  }
+
+  // On the window, in the bubble phase: after every listener of the page, so a click the page handled itself is not asked about.
+  page.addEventListener?.('click', (event: ClickLike) => {
+    if (event.defaultPrevented || event.button !== 0) return
+    const from = (event.composedPath?.()[0] ?? event.target) as { closest?: (selector: string) => { href?: unknown, target?: unknown } | null } | null
+    const link = from?.closest?.('a[href], area[href]')
+    if (link === null || link === undefined || String(link.target).toLowerCase() !== '_blank') return
+    if (!allowed({ url: String(link.href), frameName: '', features: '', disposition: 'foreground-tab' })) event.preventDefault()
+  })
+}
+
+export class WebContents extends EventEmitter implements WebContentsLike {
+  /** 1 for the tab's, counting up. */
+  readonly id: number
+  /** Hears this page's messages before `ipcMain` does. */
+  readonly ipc: IpcMainLike
+  /** Also `event.senderFrame` of this page's messages. Its `url` is `getURL()`; one page is one frame, in a process of its own as far as an app can tell. */
+  readonly mainFrame: SenderFrame
+  readonly [STATE]: State
+
+  constructor (env: WindowEnv, id: number, seat: PageSeat) {
+    super()
+    const url = (): string => this.getURL()
+    this.id = id
+    this.mainFrame = { get url () { return url() }, routingId: id, processId: id }
+    // The page of a later window is in another realm, which the bus asks for each time a message crosses.
+    const side = env.ipc.join(this, seat.foreign ? () => seat.realm() : undefined)
+    this.ipc = side.ipc
+    let opened = false
+    const open = (): void => {
+      if (opened) return
+      opened = true
+      side.open()
+    }
+    const state: State = {
+      env,
+      seat,
+      side,
+      url,
+      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open }),
+      styles: new Map(),
+      opener: undefined,
+      watched: undefined,
+      userAgent: undefined,
+      zoom: 1,
+      noSession: undefined
+    }
+    this[STATE] = state
+    // A page nothing holds loads by itself, whether or not main ever loads a window: what it is sent flows from its own DOM ready.
+    const host = seat.host()
+    if (host !== undefined && !host.held) void host.whenDomReady().then(open)
+    // A handler set before the frame of a later window exists takes effect as the frame joins, ahead of the frame's scripts.
+    if (seat.foreign) void seat.whenHost().then(() => { watchOpens(state) })
+  }
+
+  /**
+   * The address the window was loaded with, as it was given; `''` before the first load. Once the page runs, its
+   * own hash replaces the address's: a router that moves the page moves this answer with it.
+   */
+  getURL (): string {
+    const { load, seat } = this[STATE]
+    const { address } = load
+    if (address === '' || seat.host()?.held !== false) return address
+    const hash = seat.realm()?.location?.hash
+    if (hash === undefined) return address
+    const at = address.indexOf('#')
+    return (at === -1 ? address : address.slice(0, at)) + hash
+  }
+
+  /** The document's own title. */
+  getTitle (): string { return this[STATE].seat.realm()?.document?.title ?? '' }
+
+  /** Reaches the page's `ipcRenderer` listeners, in a later task; queued until the page's `dom-ready`. */
+  send (channel: string, ...args: unknown[]): void { this[STATE].side.send(channel, ...args) }
+
+  /** As `send`, with one message and the ports it moves, which the page reads off `event.ports`. */
+  postMessage (channel: string, message: unknown, transfer?: readonly unknown[]): void { this[STATE].side.postMessage(channel, message, transfer) }
+
+  /** Keeps `handler`: the windows the page asks for are put to it (`watchOpens`), each with its address, name, features, disposition and referrer. */
+  setWindowOpenHandler (handler: OpenHandler): void {
+    const state = this[STATE]
+    state.opener = typeof handler === 'function' ? handler : undefined
+    watchOpens(state)
+  }
+
+  /** Loads the window's page under `url`, in the order `LOAD_EVENTS` states. The options are not read: nothing is fetched. */
+  loadURL (url: string, _options?: unknown): Promise<void> { return this[STATE].load.load(String(url)) }
+
+  /**
+   * `loadURL` of the `file:` address of `path` under the app path, with the `query`, `search` and `hash` of `options`.
+   * The app path is what `app.getAppPath()` answers, so the address agrees with one the app builds from it itself;
+   * an `app` with no such member leaves the boot config's.
+   */
+  loadFile (path: string, options?: unknown): Promise<void> {
+    const { env, load } = this[STATE]
+    const { getAppPath } = env.app.app as { getAppPath?: unknown }
+    const answered: unknown = typeof getAppPath === 'function' ? getAppPath.call(env.app.app) : undefined
+    const appPath = typeof answered === 'string' ? answered : env.config?.appPath ?? ''
+    return load.load(fileAddress(appPath, String(path), (options ?? {}) as LoadFileOptions))
+  }
+
+  /** `true` from the call of `loadURL` until `did-stop-loading`. */
+  isLoading (): boolean { return this[STATE].load.loading }
+
+  /** The page lives as long as the tab does. */
+  isDestroyed (): boolean { return false }
+
+  /**
+   * Runs `code` in the page's global scope with the page's own `eval`, in a later task, and once the page has
+   * stopped loading. Resolves with its value, awaited if a promise; rejects with what it throws. There is one
+   * world, so the code sees what the preload and the page's scripts defined.
+   */
+  async executeJavaScript (code: string, _userGesture?: boolean): Promise<unknown> {
+    const { env, seat, load } = this[STATE]
+    await new Promise<void>((resolve) => { env.task(resolve) })
+    if (load.loading || seat.host()?.held !== false) await new Promise<void>((resolve) => { this.once('did-stop-loading', () => { resolve() }) })
+    const page = seat.realm() as PageWindow | undefined
+    if (typeof page?.eval !== 'function') throw refuse('webContents.executeJavaScript', 'invalid-usage', 'the page of this webContents has no eval to run the code with.')
+    return await page.eval(String(code))
+  }
+
+  /** Adds `css` to the page as a style element at the end of its head, and answers the key that removes it. The options are not read. */
+  async insertCSS (css: string, _options?: unknown): Promise<string> {
+    const state = this[STATE]
+    const document = state.seat.realm()?.document
+    if (document === undefined) throw refuse('webContents.insertCSS', 'invalid-usage', 'this webContents has no page yet to add the style to.')
+    const style = document.createElement('style')
+    style.textContent = String(css)
+    ;(document.head ?? document.documentElement).appendChild(style)
+    const key = `orivon-css-${String(++inserted)}`
+    state.styles.set(key, style)
+    return key
+  }
+
+  /** Removes what `insertCSS` added under `key`. A key it never answered removes nothing. */
+  async removeInsertedCSS (key: string): Promise<void> {
+    const { styles } = this[STATE]
+    styles.get(key)?.remove()
+    styles.delete(key)
+  }
+
+  /** The browser's DevTools are the person's to open: these four do nothing, and none is ever open. */
+  openDevTools (_options?: unknown): void {}
+  closeDevTools (): void {}
+  toggleDevTools (): void {}
+  isDevToolsOpened (): boolean { return false }
+
+  /** What `setUserAgent` was given, else the page's own. */
+  getUserAgent (): string {
+    const { userAgent, seat, env } = this[STATE]
+    return userAgent ?? (seat.realm() ?? env.global).navigator?.userAgent ?? ''
+  }
+
+  /** Kept, and answered by `getUserAgent`. The header the browser sends is the browser's. */
+  setUserAgent (userAgent: string): void { this[STATE].userAgent = String(userAgent) }
+
+  /** Focuses the page, as far as a browser lets a page take focus. */
+  focus (): void { (this[STATE].seat.realm() as PageWindow | undefined)?.focus?.() }
+
+  /** Reloads the page. For the tab that starts the app over: main runs again. */
+  reload (): void { this[STATE].seat.realm()?.location?.reload() }
+
+  getZoomFactor (): number {
+    const state = this[STATE]
+    return throughWebFrame(state, (webFrame) => Number(webFrame.getZoomFactor())) ?? state.zoom
+  }
+
+  /** Zooms the page: through the runtime's `webFrame` where it has one, else with CSS `zoom` on the document's root. */
+  setZoomFactor (factor: number): void {
+    if (typeof factor !== 'number' || !(factor > 0)) throw refuse('webContents.setZoomFactor', 'invalid-usage', "'zoomFactor' must be a double greater than 0.0")
+    const state = this[STATE]
+    state.zoom = factor
+    if (throughWebFrame(state, (webFrame) => { webFrame.setZoomFactor(factor); return true }) === true) return
+    state.seat.realm()?.document?.documentElement?.style.setProperty('zoom', String(factor))
+  }
+
+  /**
+   * The default session of the realm's runtime, read at each access: every window is in the one session a tab has.
+   * Where the runtime has none, an object whose every member throws by name.
+   */
+  get session (): unknown {
+    const state = this[STATE]
+    const found = (electronOf(state.env.global)?.session as { defaultSession?: unknown } | null | undefined)?.defaultSession
+    if (typeof found === 'object' && found !== null) return found
+    state.noSession ??= unimplementedMember('webContents.session')
+    return state.noSession
+  }
+}
+
+/** A `webContents`'s end of the IPC bus: its `ipcRenderer` is what the code of its page gets. */
+export function sideOf (contents: WebContents): IpcSide { return contents[STATE].side }

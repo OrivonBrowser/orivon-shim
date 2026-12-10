@@ -7,8 +7,9 @@ Electron app is bundled together with this package, and its `require('net')`, `r
 land on code that asks the browser, through the capabilities the app declares, instead of the
 operating system.
 
-The package is the shim's source, a hash-checked copy of Orivon's `src/contracts/` (the types of
-`orivon.*`), and the tables of what works. Node 22.13 or later builds with it.
+The package is the shim's source, which esbuild bundles through the package's plugin; the same modules
+compiled, for every other bundler (`dist/`); a hash-checked copy of Orivon's `src/contracts/` (the types of
+`orivon.*`); and the tables of what works. Node 22.13 or later builds with it.
 
 ## Install
 
@@ -17,7 +18,7 @@ npm install --save-dev @orivon/shim esbuild
 ```
 
 `esbuild` 0.25 or later is the one bundler with a plugin here; [`esbuild@0.25.12`](package.json) is the
-version these tests run with.
+version these tests run with. Vite, webpack and the rest use the compiled modules: see [Other bundlers](#other-bundlers).
 
 The package ships no lockfile and no `npm-shrinkwrap.json`: the project's own `package-lock.json` pins the
 versions of the shim's dependencies, and an install brings the shim's `dependencies` and none of its
@@ -78,18 +79,47 @@ is Orivon's Electron table. Bundle with the plugin as above.
 
 ## Other bundlers
 
-The plugin is esbuild's. With another bundler, alias each specifier **exactly**, `node:` forms
-included (webpack: `util$`): a prefix alias also captures subpaths and sends the shim's own imports
-back into the shim. The table is `@orivon/shim/bundler/alias-table.generated.json`: one entry per
-specifier, a `local` one naming a file under `src/shim/` (`./polyfills/util.js` is
-`@orivon/shim/polyfills/util.js`, which the package's `exports` map to the `.ts` source), a
-`package` one naming an npm package. A row marked `prefixOnly` (`sqlite`) is only the `node:`
-form: the bare name is another npm package.
+Every module of the shim also ships compiled: `@orivon/shim/node/<name>` is Node's `<name>` (`fs`, `fs/promises`,
+`sqlite` for `node:sqlite`), an ES module that shares its code with the others, so a page holds one instance of each
+module however many of them it imports. Under the `require` condition it is the module itself, as `require()` answers
+in Node. A bundler needs no plugin of this package, only an alias per name, and `@orivon/shim/aliases`
+(`dist/aliases.json`) is the table:
+
+```json
+{ "schema": 1,
+  "modules": { "fs": "@orivon/shim/node/fs", "node:fs": "@orivon/shim/node/fs", "node:sqlite": "@orivon/shim/node/sqlite", "electron": "@orivon/shim/electron" },
+  "unmapped": ["cluster", "node:test", "v8"] }
+```
+
+Alias each name exactly: a prefix alias also captures subpaths. A name in `unmapped` is a builtin the shim has no
+module for (bare, or `node:`-prefixed where only that form is one), and a build that imports one should fail naming
+it. What each bundler needs, as [`scripts/tests/dist-bundlers.test.ts`](scripts/tests/dist-bundlers.test.ts) builds a
+page that imports `node:fs` and `http`, requires `path`, and imports a CommonJS package that requires `path` and
+`events`:
+
+- **esbuild**: `alias: modules`. The plugin does more: it fails an unmapped builtin by name.
+- **webpack 5**: `resolve.alias` with each bare name exact (`fs$`), and
+  `new NormalModuleReplacementPlugin(/^node:/, (resource) => { resource.request = modules[resource.request] ?? resource.request })`:
+  webpack reads `node:` as a URL scheme before any alias.
+- **Vite 7 and 8**: `resolve.alias`, each name as a regular expression of the whole name. The dependency optimizer
+  needs nothing more. Vite 7 leaves a `require()` in a page's own ES module as it is: the page's file goes in
+  `build.commonjsOptions.include`, with `transformMixedEsModules: true`.
+
+`@orivon/shim/electron` is the Electron module under the `browser` condition; under `node`, where a framework renders
+the page on a server, it is a stub whose members throw an `ElectronShimError` when called. `node:sqlite` fetches
+`sqlite3.wasm` beside its module, and each of these bundlers copies the file into the build. A TypeScript project
+that imports `@orivon/shim/node/<name>` by name gets `@types/node`'s types for it (`dist/types/`).
+
+`dist/` is built by `npm run build:dist` ([`scripts/build-dist.ts`](scripts/build-dist.ts)) and at pack; it is never
+committed. The source exports stay: `@orivon/shim/polyfills/util.js` is `src/shim/polyfills/util.ts`.
 
 ## What is supported
 
-[`docs/compatibility/`](docs/compatibility/) says, per module and per member, what works today,
-what differs from Node and what is absent. Start at
+[`src/shim/support.json`](src/shim/support.json) is the one table of what works: every member of every Node
+module and every export of `electron`, each with its level (full, partial, different, security or
+unsupported), a note and the short line a build prints beside a use. The package serves it as
+`@orivon/shim/support.json`, and `src/shim/tests/support-table.test.ts` holds every row to the real module.
+[`docs/compatibility/`](docs/compatibility/) keeps the reasons and the measurements behind a row. Start at
 [`table-2a-node-modules.md`](docs/compatibility/table-2a-node-modules.md), which has a row for each
 of Node's modules and points to the table of its topic: files, network, crypto and compression,
 streams and events, running code (`child_process`, `worker_threads`, WebAssembly, native addons),
@@ -122,6 +152,7 @@ npm run check:natives           # no dependency may need a compiler
 npm run check:page-globals      # no page global is locked against replacement
 npm run check:contracts-copy    # the contracts copy matches SOURCE.json
 npm run check:links             # every relative Markdown link resolves in this repository
+npm run build:dist              # dist/, the compiled modules; npm pack builds it too
 ```
 
 Dependencies are JavaScript and WebAssembly only, so that `npm install` works on Windows, macOS and

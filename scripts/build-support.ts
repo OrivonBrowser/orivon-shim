@@ -1,0 +1,124 @@
+// Writes the `electron.*` modules of src/shim/support.json from src/shim-electron/support-rows.ts, and keeps the
+// file in one canonical layout. The Node half of the file is written by hand and held to the real modules by
+// src/shim/tests/support-table.test.ts; this script never changes it.
+//
+//   node scripts/build-support.ts            write the file
+//   node scripts/build-support.ts --check    exit 1 when the file is not what a write would produce
+//
+// `missing.electron` is the list of Electron exports the package has nothing for. No source lists them yet, so
+// the script keeps what the file holds.
+import { readFileSync, writeFileSync } from 'node:fs'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { SUPPORT_ROWS, levelOf, type SupportRow } from '../src/shim-electron/support-rows.ts'
+import type { SupportModule, SupportTable, SupportTableRow } from '../src/shim/support-table.ts'
+
+export const SUPPORT_FILE = fileURLToPath(new URL('../src/shim/support.json', import.meta.url))
+
+/** The module of `support.json` a row belongs to, and the member's name there. */
+function placeOf (api: string): { module: string, member: string } {
+  const dot = api.indexOf('.')
+  if (dot === -1) return { module: 'electron', member: api }
+  return { module: `electron.${api.slice(0, dot)}`, member: api.slice(dot + 1) }
+}
+
+function tableRow (row: SupportRow, member: string): SupportTableRow {
+  return {
+    level: levelOf(row),
+    members: [member],
+    note: row.note,
+    report: row.report,
+    absent: false,
+    behaviour: row.behaviour,
+    kind: row.kind,
+    ...(row.returns !== undefined && { returns: row.returns }),
+    ...(row.events !== undefined && { events: row.events }),
+    side: row.side,
+    ...(row.permission !== undefined && { permission: row.permission })
+  }
+}
+
+/** The `electron.*` modules the rows describe, in the order the rows first name them. */
+export function electronModules (rows: readonly SupportRow[]): SupportModule[] {
+  const modules = new Map<string, SupportTableRow[]>()
+  for (const row of rows) {
+    const { module, member } = placeOf(row.api)
+    const list = modules.get(module) ?? []
+    list.push(tableRow(row, member))
+    modules.set(module, list)
+  }
+  return [...modules].map(([name, tableRows]) => ({
+    runtime: 'electron',
+    name,
+    about: name === 'electron' ? 'The exports of electron themselves' : `Electron's ${name.slice('electron.'.length)}`,
+    rows: tableRows
+  }))
+}
+
+/** The table a write produces: the file's Node modules, then the Electron modules the rows give. */
+export function buildTable (current: SupportTable, rows: readonly SupportRow[]): SupportTable {
+  return {
+    schema: 1,
+    node: current.node,
+    electron: current.electron,
+    modules: [...current.modules.filter((module) => module.runtime === 'node'), ...electronModules(rows)],
+    missing: { node: current.missing.node, electron: current.missing.electron }
+  }
+}
+
+const WIDTH = 110
+const isPlain = (value: unknown): boolean => value === null || typeof value !== 'object'
+
+/** Lists of names are packed onto lines, everything else is one entry per line. */
+function render (value: unknown, indent: string): string {
+  if (isPlain(value)) return JSON.stringify(value)
+  const inner = `${indent}  `
+  if (Array.isArray(value)) {
+    if (value.length === 0) return '[]'
+    if (value.every(isPlain)) {
+      const items = value.map((item) => JSON.stringify(item))
+      const flat = `[${items.join(', ')}]`
+      if (indent.length + flat.length <= WIDTH - 20) return flat
+      const lines: string[] = []
+      let line = ''
+      for (const item of items) {
+        if (line !== '' && inner.length + line.length + item.length + 3 > WIDTH) { lines.push(`${line},`); line = item } else line = line === '' ? item : `${line}, ${item}`
+      }
+      lines.push(line)
+      return `[\n${lines.map((text) => inner + text).join('\n')}\n${indent}]`
+    }
+    return `[\n${value.map((item) => inner + render(item, inner)).join(',\n')}\n${indent}]`
+  }
+  const entries = Object.entries(value as Record<string, unknown>).filter(([, item]) => item !== undefined)
+  if (entries.length === 0) return '{}'
+  return `{\n${entries.map(([key, item]) => `${inner}${JSON.stringify(key)}: ${render(item, inner)}`).join(',\n')}\n${indent}}`
+}
+
+/** The text of the file for a table. */
+export function formatTable (table: SupportTable): string {
+  return `${render(table, '')}\n`
+}
+
+/** The text a write would leave in `file`, and whether the file holds it already. */
+export function expectedText (file: string, rows: readonly SupportRow[] = SUPPORT_ROWS): { text: string, fresh: boolean } {
+  const current = readFileSync(file, 'utf8')
+  const text = formatTable(buildTable(JSON.parse(current) as SupportTable, rows))
+  return { text, fresh: text === current }
+}
+
+export function main (args: readonly string[], file: string = SUPPORT_FILE, rows: readonly SupportRow[] = SUPPORT_ROWS): number {
+  const unknown = args.filter((arg) => arg !== '--check')
+  if (unknown.length > 0) {
+    process.stderr.write(`build-support: unknown argument ${unknown[0] ?? ''}\n`)
+    return 2
+  }
+  const { text, fresh } = expectedText(file, rows)
+  if (args.includes('--check')) {
+    if (fresh) return 0
+    process.stderr.write('build-support: src/shim/support.json is stale: run `node scripts/build-support.ts`\n')
+    return 1
+  }
+  if (!fresh) writeFileSync(file, text)
+  return 0
+}
+
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = main(process.argv.slice(2))
