@@ -112,8 +112,8 @@ packages, and every other package in the same `node_modules`, resolve as a Node 
 reimplements the part of esbuild's `browser` handling the shim's tree needs (a string that replaces
 `main`, whether `main` is written `lib/index.js` or `./lib`; `"./file": "./other"` and `"lib/file": "lib/other"`,
 with or without an extension; `"name": false`), and a nested `package.json` with no `name` (only a `type`)
-belongs to the package above it. The package ships the shim as source, so every consumer's build does this work; shipping the tree
-already bundled would end it.
+belongs to the package above it. Through the plugin, every consumer's esbuild does this work on the shim's source; `dist/`
+([`scripts/build-dist.ts`](../../../scripts/build-dist.ts)) is the same tree with it done once, for every other bundler.
 Those packages are found the way Node finds them from the plugin's directory, by their real paths, the ones esbuild
 reports: pnpm keeps each package and its own dependencies under `node_modules/.pnpm/`, and a worktree's `node_modules`
 may be a link, so the names under `node_modules/` alone miss them and `createHash` is undefined again. Installed as

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { devDependenciesBeneath, noticeProblem, shrinkwrapProblem, unresolvedBuiltins } from '../pack-smoke.mjs'
+import { devDependenciesBeneath, missingExports, noticeProblem, shrinkwrapProblem, unresolvedBuiltins } from '../pack-smoke.mjs'
 
 describe('unresolvedBuiltins', () => {
   it('finds a static import, with or without the node: prefix, and a side-effect import', () => {
@@ -111,5 +111,39 @@ describe('devDependenciesBeneath', () => {
   it('finds nothing in a package that declares no devDependencies', () => {
     installBeneath('vitest')
     expect(devDependenciesBeneath(scratch, { dependencies: { events: '^3' } })).toEqual([])
+  })
+})
+
+describe('missingExports', () => {
+  const manifest = {
+    name: '@orivon/shim',
+    exports: {
+      '.': { types: './src/shim/bundler/index.d.ts', default: './src/shim/bundler/index.js' },
+      './node/*': { types: './dist/types/*.d.ts', import: './dist/node/*.js', require: './dist/cjs/*.cjs' },
+      './electron': { browser: './dist/electron/index.js', node: './dist/ssr/electron.cjs' },
+      './aliases': './dist/aliases.json',
+      './*.js': './src/shim/*.ts'
+    }
+  }
+  const aliases = { schema: 1, modules: { fs: '@orivon/shim/node/fs', 'node:fs/promises': '@orivon/shim/node/fs/promises', electron: '@orivon/shim/electron' }, unmapped: [] }
+  const complete = [
+    'dist/types/fs.d.ts', 'dist/node/fs.js', 'dist/cjs/fs.cjs',
+    'dist/types/fs/promises.d.ts', 'dist/node/fs/promises.js', 'dist/cjs/fs/promises.cjs',
+    'dist/electron/index.js', 'dist/ssr/electron.cjs', 'dist/aliases.json'
+  ]
+
+  it('accepts a package that holds the file of every dist/ export, each module of the alias table under each condition', () => {
+    expect(missingExports(manifest, aliases, complete)).toEqual([])
+  })
+
+  it('names each export whose file the package does not hold', () => {
+    expect(missingExports(manifest, aliases, complete.filter((path) => path !== 'dist/cjs/fs/promises.cjs' && path !== 'dist/ssr/electron.cjs'))).toEqual([
+      './node/fs/promises (require): dist/cjs/fs/promises.cjs',
+      './electron (node): dist/ssr/electron.cjs'
+    ])
+  })
+
+  it('leaves the source exports to the package\'s files list, which ships src/ whole', () => {
+    expect(missingExports({ exports: { './*.js': './src/shim/*.ts', '.': './src/shim/bundler/index.js' } }, aliases, [])).toEqual([])
   })
 })

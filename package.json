@@ -22,6 +22,19 @@
       "types": "./src/shim/bundler/index.d.ts",
       "default": "./src/shim/bundler/index.js"
     },
+    "./node/*": {
+      "types": "./dist/types/*.d.ts",
+      "import": "./dist/node/*.js",
+      "require": "./dist/cjs/*.cjs",
+      "default": "./dist/node/*.js"
+    },
+    "./electron": {
+      "browser": "./dist/electron/index.js",
+      "node": "./dist/ssr/electron.cjs",
+      "default": "./dist/electron/index.js"
+    },
+    "./electron/boot": "./dist/electron/boot.js",
+    "./aliases": "./dist/aliases.json",
     "./electron/*.js": "./src/shim-electron/*.ts",
     "./*.js": "./src/shim/*.ts",
     "./*.json": "./src/shim/*.json",
@@ -29,6 +42,7 @@
     "./package.json": "./package.json"
   },
   "files": [
+    "dist",
     "src",
     "!src/**/tests/**",
     "src/shim/**/tests/support/**",
@@ -41,11 +55,15 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
+    "build:dist": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning scripts/build-dist.ts",
     "check:natives": "node scripts/check-no-native-modules.mjs",
     "check:page-globals": "node scripts/check-page-globals.mjs",
     "check:links": "node scripts/check-links.mjs",
     "check:contracts-copy": "node scripts/sync-contracts.mjs --check",
-    "smoke:pack": "node scripts/pack-smoke.mjs"
+    "check:support": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning scripts/build-support.ts --check",
+    "check:electron-exports": "node scripts/electron-exports.mjs --check",
+    "smoke:pack": "node scripts/pack-smoke.mjs",
+    "prepack": "npm run build:dist"
   },
   "orivon": {
     "shimPackages": [
@@ -95,6 +113,13 @@
     "socket.io-client": "^4.8.4",
     "typescript": "^7.0.2",
     "vite": "~7.3.6",
-    "vitest": "^4.1.11"
+    "vite-8": "npm:vite@~8.4.2",
+    "vitest": "^4.1.11",
+    "webpack": "~5.113.0"
+  },
+  "overrides": {
+    "vite-8": {
+      "esbuild": "$esbuild"
+    }
   }
 }
