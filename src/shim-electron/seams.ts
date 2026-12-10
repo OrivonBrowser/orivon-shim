@@ -331,8 +331,8 @@ export interface AppLike extends Emitter {
  * Before `ready`, `app` answers and never throws for being early: `isReady()` is `false`; a listener for any event
  * is kept; `getPath('userData')` answers; a member that reads the manifest (`getVersion`, `getName`, the schemes
  * the app is the default for) answers from what `load()` fetched; one that would ask the person
- * (`setAsDefaultProtocolClient`) answers `false`. Of the events, `ready`, `browser-window-created` and `open-url`
- * fire. `window-all-closed`, `before-quit`, `will-quit` and `quit` never do: the tab closes without telling the page.
+ * (`setAsDefaultProtocolClient`) answers `false`. Of the events, `will-finish-launching`, `ready`, `web-contents-created`,
+ * `browser-window-created` and `open-url` fire. `window-all-closed`, `before-quit`, `will-quit` and `quit` never do: the tab closes without telling the page.
  */
 export interface AppCore {
   readonly app: AppLike
