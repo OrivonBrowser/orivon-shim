@@ -1,0 +1,241 @@
+// One load of one window: the addresses it deals in, and the order of its events.
+//
+// A window's `loadURL` fetches nothing. The page is already there, in the tab or in the hidden frame of a later
+// window, held by its page host. A load keeps the address the app gave, lets the page go, and fires Electron's load
+// events around the host's steps in the order `LOAD_EVENTS` of `seams.ts` states. A window that has loaded cannot be
+// given another document, so a later load moves the page inside the one it has: the history takes the new path,
+// query and hash, the page hears `popstate`, and the load events fire again.
+
+import { refuse } from './errors.js'
+import type { Emitter, PageHost, RealmGlobal, RuntimeEnv } from './seams.js'
+
+/**
+ * A page's `window`, as far as the window model reads it beyond the members `RealmGlobal` names. Every member may
+ * be missing: a realm may be a Worker's, or a test's.
+ */
+export interface PageWindow extends RealmGlobal {
+  readonly history?: Pick<History, 'state' | 'pushState' | 'replaceState'>
+  readonly screen?: { readonly availWidth: number, readonly availHeight: number }
+  readonly innerWidth?: number
+  readonly innerHeight?: number
+  readonly outerWidth?: number
+  readonly outerHeight?: number
+  readonly screenX?: number
+  readonly screenY?: number
+  open?: (...args: any[]) => unknown
+  readonly focus?: () => void
+  readonly eval?: (code: string) => unknown
+  readonly addEventListener?: (type: string, listener: (event: any) => void) => void
+  readonly dispatchEvent?: (event: Event) => boolean
+  readonly PopStateEvent?: new (type: string, init?: { state: unknown }) => Event
+}
+
+/** Where the page of one `webContents` lives. The window model makes one per `webContents`. */
+export interface PageSeat {
+  /** `true` for a later window: its page runs in a hidden frame, a realm of its own. */
+  readonly foreign: boolean
+  /** The realm the page runs in: the tab's from the start, a frame's once the frame's boot has joined. */
+  realm: () => RealmGlobal | undefined
+  /** That page's host, once there is one. */
+  host: () => PageHost | undefined
+  /** Resolves with the host: at once for the tab, as the frame joins for a later window. */
+  whenHost: () => Promise<PageHost>
+  /** The window whose page this is, when one has been constructed: `ready-to-show` fires on it. */
+  window: () => Emitter | undefined
+  /** Called with the address of a first load before any of it is kept. Throws for an address the window has no page for. */
+  accept: (address: string) => void
+}
+
+/** What Electron hands a listener first. */
+export interface ElectronEvent {
+  readonly defaultPrevented: boolean
+  preventDefault: () => void
+}
+
+export function electronEvent (): ElectronEvent {
+  let prevented = false
+  return { get defaultPrevented () { return prevented }, preventDefault: () => { prevented = true } }
+}
+
+/** The options of `loadFile`. */
+export interface LoadFileOptions {
+  readonly query?: Readonly<Record<string, unknown>>
+  readonly search?: string
+  readonly hash?: string
+}
+
+const led = (mark: string, text: string): string => text === '' || text.startsWith(mark) ? text : mark + text
+
+/**
+ * The address `loadFile(path, options)` loads, as Electron builds it: the `file:` address of `path` resolved
+ * against the app path, then `search` (or else `query`), then `hash`.
+ */
+export function fileAddress (appPath: string, path: string, options: LoadFileOptions = {}): string {
+  const segments: string[] = []
+  for (const segment of (path.startsWith('/') ? path : `${appPath}/${path}`).split('/')) {
+    if (segment === '..') segments.pop()
+    else if (segment !== '' && segment !== '.') segments.push(segment)
+  }
+  const query = Object.entries(options.query ?? {}).map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`).join('&')
+  const search = led('?', options.search ?? query).replace(/#/g, '%23')
+  return `file:///${segments.join('/').replace(/[?#]/g, encodeURIComponent)}${search}${led('#', options.hash ?? '')}`
+}
+
+function parsed (address: string): URL | undefined {
+  try { return new URL(address) } catch { return undefined }
+}
+
+/** Scheme and host: what two addresses of one app share. `URL.origin` is no use here, being `null` for `file:` and for an app's own scheme. */
+const originOf = (url: URL): string => `${url.protocol}//${url.host}`
+
+/**
+ * The page of `pages` whose path `address` ends with, whole segments only and whatever comes before it; the longest
+ * path where several match. Query and hash are not part of the path.
+ */
+export function matchPage<P extends { readonly path: string }> (address: string, pages: readonly P[]): P | undefined {
+  let path = parsed(address)?.pathname ?? address.replace(/[?#].*$/s, '')
+  try { path = decodeURIComponent(path) } catch {}
+  if (!path.startsWith('/')) path = `/${path}`
+  let found: P | undefined
+  let length = 0
+  for (const page of pages) {
+    const own = page.path.replace(/^(\.?\/)+/, '')
+    if (own.length <= length || !path.endsWith(`/${own}`)) continue
+    found = page
+    length = own.length
+  }
+  return found
+}
+
+/** The path from the folder of `from` to `to`, both absolute; `''` when they are one path. */
+function relativePath (from: string, to: string): string {
+  if (from === to) return ''
+  const folder = from.split('/').slice(0, -1)
+  const target = to.split('/')
+  let same = 0
+  while (same < folder.length && same < target.length - 1 && folder[same] === target[same]) same++
+  return [...folder.slice(same).map(() => '..'), ...target.slice(same)].join('/') || './'
+}
+
+/** What a load is driven on: one `webContents`, the seat of its page, and its end of the IPC bus. */
+export interface LoadTarget {
+  /** The `webContents`: every load event but `ready-to-show` fires on it. */
+  readonly contents: Emitter
+  readonly seat: PageSeat
+  /** What `did-frame-finish-load` says of the frame. */
+  readonly frame: { readonly routingId: number, readonly processId: number }
+  /** Called as the page reaches `dom-ready`, before the event: `IpcSide.open`. */
+  open: () => void
+}
+
+export interface PageLoad {
+  /** The address of the last load, as it was given; `''` before the first. */
+  readonly address: string
+  /** `true` from the call of `load` until `did-stop-loading`. */
+  readonly loading: boolean
+  /**
+   * Loads `address`. One load runs at a time: one asked meanwhile waits its turn. It rejects, with nothing kept and
+   * no event fired, for a first address the seat does not accept, and for a later address that is not on the origin
+   * of the first.
+   */
+  load: (address: string) => Promise<void>
+}
+
+export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target: LoadTarget): PageLoad {
+  const { contents, seat, frame } = target
+  let address = ''
+  let loading = false
+  /** The address of the first load and where the page itself was then: what a later address is read against. */
+  let first: { readonly url: URL | undefined, entry: string } | undefined
+  let last: Promise<void> | undefined
+
+  const nextTask = async (): Promise<void> => { await new Promise<void>((resolve) => { env.task(resolve) }) }
+  /** Every event of a load fires from a task of the runtime's own, so a listener's throw has no caller: it is reported. */
+  const fire = (emitter: Emitter | undefined, event: string, ...args: unknown[]): void => {
+    try { emitter?.emit(event, electronEvent(), ...args) } catch (error) { env.report(error) }
+  }
+  const finish = (): void => {
+    fire(contents, 'did-frame-finish-load', true, frame.processId, frame.routingId)
+    fire(contents, 'did-finish-load')
+    loading = false
+    fire(contents, 'did-stop-loading')
+  }
+
+  /**
+   * Notes where the page itself is as its first load begins. A page that is still held is also given the query and
+   * the hash the address came with, before any of its code reads them; one the address lacks stays the page's own.
+   * A page nothing holds has read its address already and keeps it.
+   */
+  const place = (url: URL | undefined, held: boolean): void => {
+    const page = seat.realm() as PageWindow | undefined
+    if (page?.location === undefined || first === undefined) return
+    const { pathname, search, hash, href } = page.location
+    first.entry = href
+    if (!held || url === undefined || page.history === undefined) return
+    const wanted = pathname + (url.search === '' ? search : url.search) + (url.hash === '' ? hash : url.hash)
+    if (wanted !== pathname + search + hash) page.history.replaceState(page.history.state, '', wanted)
+  }
+
+  /** Moves the loaded page to `url`: its path as it lies from the first address, its query and its hash. */
+  const move = (url: URL, from: URL): void => {
+    const page = seat.realm() as PageWindow | undefined
+    if (page?.location === undefined || page.history === undefined) return
+    const base = first === undefined || first.entry === '' ? page.location.href : first.entry
+    const to = new URL(relativePath(from.pathname, url.pathname), base)
+    to.search = url.search
+    to.hash = url.hash
+    page.history.pushState(null, '', to.pathname + to.search + to.hash)
+    if (typeof page.PopStateEvent === 'function') page.dispatchEvent?.(new page.PopStateEvent('popstate', { state: null }))
+  }
+
+  async function firstLoad (url: string): Promise<void> {
+    seat.accept(url)
+    const given = parsed(url)
+    first = { url: given, entry: '' }
+    address = url
+    loading = true
+    await nextTask()
+    fire(contents, 'did-start-loading')
+    const page = seat.host() ?? await seat.whenHost()
+    try { place(given, page.held) } catch (error) { env.report(error) }
+    page.release()
+    await page.whenDomReady()
+    target.open()
+    fire(contents, 'dom-ready')
+    await page.whenPainted()
+    fire(seat.window(), 'ready-to-show')
+    await page.whenLoaded()
+    finish()
+  }
+
+  async function laterLoad (url: string, from: URL | undefined): Promise<void> {
+    const to = parsed(url)
+    if (to === undefined || from === undefined || originOf(to) !== originOf(from)) {
+      throw refuse('webContents.loadURL', 'desktop-shell',
+        `this window has loaded '${address}' and cannot load '${url}': the page it shows cannot be replaced, so a later ` +
+        'load can only move that page to another path, query or hash under the same scheme and host.')
+    }
+    loading = true
+    await nextTask()
+    fire(contents, 'did-start-loading')
+    address = url
+    try { move(to, from) } catch (error) { env.report(error) }
+    await nextTask()
+    fire(contents, 'dom-ready')
+    finish()
+  }
+
+  return {
+    get address () { return address },
+    get loading () { return loading },
+    load: (url) => {
+      // Asked with nothing in progress, the load begins inside this call: the address is kept, or refused, before it returns.
+      const begin = async (): Promise<void> => { await (first === undefined ? firstLoad(url) : laterLoad(url, first.url)) }
+      const run = last === undefined ? begin() : last.then(begin)
+      const settled = run.then(() => {}, () => {})
+      last = settled
+      void settled.then(() => { if (last === settled) last = undefined })
+      return run
+    }
+  }
+}
