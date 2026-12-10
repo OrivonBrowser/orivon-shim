@@ -88,8 +88,11 @@ form: the bare name is another npm package.
 
 ## What is supported
 
-[`docs/compatibility/`](docs/compatibility/) says, per module and per member, what works today,
-what differs from Node and what is absent. Start at
+[`src/shim/support.json`](src/shim/support.json) is the one table of what works: every member of every Node
+module and every export of `electron`, each with its level (full, partial, different, security or
+unsupported), a note and the short line a build prints beside a use. The package serves it as
+`@orivon/shim/support.json`, and `src/shim/tests/support-table.test.ts` holds every row to the real module.
+[`docs/compatibility/`](docs/compatibility/) keeps the reasons and the measurements behind a row. Start at
 [`table-2a-node-modules.md`](docs/compatibility/table-2a-node-modules.md), which has a row for each
 of Node's modules and points to the table of its topic: files, network, crypto and compression,
 streams and events, running code (`child_process`, `worker_threads`, WebAssembly, native addons),
