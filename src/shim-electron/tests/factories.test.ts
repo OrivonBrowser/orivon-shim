@@ -35,10 +35,14 @@ function thrown (run: () => unknown): { name?: string, reason?: string, api?: st
   throw new Error('nothing was thrown')
 }
 
-/** A fake window whose document also takes listeners, as the modules that hear the page's events ask of it. */
+/**
+ * A fake window whose document also takes listeners, as the modules that hear the page's events ask of it, and which
+ * has a window's timers, as the page host does. No timer ever fires: no test here waits for a paint.
+ */
 function pageWindow (): FakeWindow {
   const made = fakeWindow()
   Object.assign(made.document as object, { addEventListener: () => {}, removeEventListener: () => {} })
+  Object.assign(made, { setTimeout: () => 0, clearTimeout: () => {} })
   return made
 }
 

@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BootConfig } from '../boot-contract.js'
 import { createPageHost, loadBundle, siteUrl } from '../page-hold.js'
-import { LOAD_EVENTS, type IpcMainEvent, type PageHost, type RuntimeEnv } from '../seams.js'
+import { LOAD_EVENTS, type IpcMainEvent, type PageHost, type RuntimeSeed } from '../seams.js'
 import type { Orivon } from '../../contracts/capability-api.js'
 import { openPage, until, type HeldPage, type PageOptions } from './support/held-page.js'
 import { composeParts, fakeEnv } from './support/seam-fakes.js'
@@ -15,7 +15,7 @@ const CONFIG: BootConfig = {
   runtime: 'orivon-electron/runtime.js',
   main: { url: 'orivon-electron/main.js', format: 'iife' },
   preload: { url: 'orivon-electron/preload.js', format: 'iife' },
-  pages: [{ path: 'index.html', hidden: false }],
+  pages: [{ path: 'index.html', hidden: false, require: false }],
   processes: {},
   dev: false,
   files: null,
@@ -86,7 +86,7 @@ const ORDER = [
   'host: whenLoaded'
 ]
 
-type HostEnv = Omit<RuntimeEnv, 'page'> & { reported: unknown[] }
+type HostEnv = Omit<RuntimeSeed, 'page'> & { reported: unknown[] }
 
 const pages: HeldPage[] = []
 

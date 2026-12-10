@@ -26,7 +26,7 @@ const CONFIG: BootConfig = {
   runtime: 'orivon-electron/runtime.js',
   main: { url: 'orivon-electron/main.js', format: 'iife' },
   preload: { url: 'orivon-electron/preload.js', format: 'iife' },
-  pages: [{ path: 'index.html', hidden: false }],
+  pages: [{ path: 'index.html', hidden: false, require: false }],
   processes: {},
   dev: false,
   files: null,
@@ -438,7 +438,7 @@ describe('the boot in a hidden frame', () => {
     const frameView = frame.view
     Object.defineProperty(frameView, 'parent', { configurable: true, value: tab.held.global })
 
-    const booted = startBoot(frame.global, { ...CONFIG, pages: [{ path: 'index.html', hidden: false }, { path: 'worker.html', hidden: true }] })
+    const booted = startBoot(frame.global, { ...CONFIG, pages: [{ path: 'index.html', hidden: false, require: false }, { path: 'worker.html', hidden: true, require: false }] })
     // Joined before the boot returns: the frame's realm has its runtime from its first statement on.
     expect(frame.global[RUNTIME_GLOBAL]).toBe(seat)
     expect(frame.global.orivon).toBe(tab.held.global.orivon)
@@ -475,6 +475,35 @@ describe('the boot in a hidden frame', () => {
     Object.defineProperty(framedView, 'parent', { configurable: true, value: foreign })
     await startBoot(framed.held.global, CONFIG).done
     expect(overlayText(framed.held)).toBe(WAITING)
+  })
+})
+
+describe('a page whose scripts call require', () => {
+  const html = '<html><head><script type="orivon/held" data-orivon-type="classic" src="classic.js"></script></head><body></body></html>'
+  const files = { 'classic.js': "log('page: require is ' + (typeof require === 'function' && require === __orivonElectron.runtime.require ? 'the runtime one' : typeof require))" }
+
+  it.each([[true, 'page: require is the runtime one'], [false, 'page: require is undefined']] as const)('has the runtime\'s require as its global one before its first script runs, where the config says so (%s)', async (wanted, line) => {
+    const { held, log } = await site({ html, files })
+    startBoot(held.global, { ...CONFIG, pages: [{ path: 'index.html', hidden: false, require: wanted }] })
+    held.parsed()
+    held.loaded()
+    await until('the load', () => log.includes('main: loadURL resolved'))
+    expect(log).toContain(line)
+  })
+
+  it.each([true, false])('in a hidden frame it is the require of the frame\'s own runtime, for the page the frame shows (%s)', async (wanted) => {
+    const tab = await site()
+    const frameRequire = (): unknown => ({})
+    const seat: RuntimeGlobal = { env: {} as BootEnv, runtime: { require: frameRequire } as unknown as RuntimeApi }
+    tab.held.global[RUNTIME_GLOBAL] = { env: {} as BootEnv, runtime: { adopt: () => seat } as unknown as RuntimeApi }
+    const frame = await openPage({ html: '<html><head></head><body></body></html>', url: 'http://site.test/windows/worker.html' })
+    pages.push(frame)
+    const frameView = frame.view
+    Object.defineProperty(frameView, 'parent', { configurable: true, value: tab.held.global })
+
+    // The tab's own page says the opposite, so the answer is the frame's page's and not the first page's.
+    startBoot(frame.global, { ...CONFIG, pages: [{ path: 'index.html', hidden: false, require: !wanted }, { path: 'windows/worker.html', hidden: true, require: wanted }] })
+    expect(frame.global.require).toBe(wanted ? frameRequire : undefined)
   })
 })
 

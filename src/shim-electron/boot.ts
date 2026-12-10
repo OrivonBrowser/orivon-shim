@@ -11,6 +11,7 @@
 //    under one line that says so, and the reload that follows the grant starts over.
 // 3. The steps other files own, when they are there: the files the app packed, then the Electron identity.
 // 4. The env is left at `globalThis.__orivonElectron.env`, and the one shared runtime is loaded from it.
+//    A page whose config says its scripts call `require` is given the runtime's as its global `require` here.
 // 5. `AppCore.load()`, then main's bundle, then `AppCore.ready()`.
 // From there the app decides: when main loads its first window, the window model releases the page, and the page
 // host runs the preload, the held scripts and the replayed events.
@@ -21,14 +22,17 @@
 // away and the page starts.
 //
 // In a hidden frame of the app's own origin the boot holds the frame's page and starts nothing: it takes `orivon`
-// and `process` from the tab and joins the tab's runtime, which loads the frame's page when its window is loaded.
+// and `process` from the tab and joins the tab's runtime, which loads the frame's page when its window is loaded. A
+// frame whose page calls `require` is given the `require` of the runtime it joined.
 
 import { drawNotice } from './error-overlay.js'
 import { createPageHost, loadBundle } from './page-hold.js'
+import { installPageRequire } from './require.js'
 import {
   BOOT_GLOBAL, RUNTIME_GLOBAL, type BootConfig, type BootEnv, type BootFunction, type BootStep, type PageHost,
   type RealmGlobal, type RuntimeApi
 } from './seams.js'
+import { matchPage } from './window-load.js'
 import type { Orivon } from '../contracts/capability-api.js'
 
 /** The steps other files give the boot, run between the gate and the runtime script. One that is absent is skipped. */
@@ -73,6 +77,15 @@ function tabOf (global: RealmGlobal): { tab: RealmGlobal, runtime: RuntimeApi } 
     // A parent of another origin: nothing of it can be read, so this page is no frame of the app's.
     return undefined
   }
+}
+
+/**
+ * Whether the config says the scripts of `global`'s page call `require`. The first page listed is the tab's; a
+ * frame's is the later one its address ends with, as the window model matches a frame to its window.
+ */
+function callsRequire (config: BootConfig, global: RealmGlobal, frame: boolean): boolean {
+  const page = frame ? matchPage(global.location?.href ?? '', config.pages.slice(1)) : config.pages[0]
+  return page?.require === true
 }
 
 /**
@@ -142,7 +155,9 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
     if (frame !== undefined) {
       if (frame.tab.orivon !== undefined) global.orivon = frame.tab.orivon
       if (frame.tab.process !== undefined) global.process = frame.tab.process
-      global[RUNTIME_GLOBAL] = frame.runtime.adopt({ global, page })
+      const seat = frame.runtime.adopt({ global, page })
+      global[RUNTIME_GLOBAL] = seat
+      if (seat.runtime !== null && callsRequire(config, global, true)) installPageRequire(global, seat.runtime)
       return
     }
 
@@ -161,6 +176,7 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
     await loadBundle(global, { url: config.runtime, format: 'iife' })
     const runtime = global[RUNTIME_GLOBAL]?.runtime
     if (runtime === undefined || runtime === null) throw new Error(`${config.runtime} was evaluated and left no runtime at globalThis.${RUNTIME_GLOBAL}.runtime.`)
+    if (callsRequire(config, global, false)) installPageRequire(global, runtime)
 
     await runtime.parts.app.load()
     if (!await main()) return

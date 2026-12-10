@@ -21,7 +21,7 @@ import type { ModuleFactory, RuntimeFactories } from './seams.js'
 import { createShell } from './shell.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 
-export { createPageHost } from './page-open.js'
+export { createPageHost } from './page-hold.js'
 
 const warn = (message: string, error?: unknown): void => { console.warn(message, error) }
 
