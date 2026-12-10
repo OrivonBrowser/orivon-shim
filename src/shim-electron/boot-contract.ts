@@ -1,16 +1,26 @@
 // What a build tells the boot script: the one argument of `globalThis.__orivonElectronBoot`. Types only. A build
 // tool writes this object as JSON on the line after the boot script, so both sides are held to this declaration.
 
+/** One bundle the boot loads: `iife` as a classic script, `esm` (a bundle with top-level await) through `import()`, which the boot awaits. */
+export interface BundleRef {
+  /** Relative to the site root, as every URL here. */
+  url: string
+  format: 'iife' | 'esm'
+}
+
 export interface BootConfig {
   schema: 1
-  /** URLs relative to the site root. */
+  /** The one shared runtime, a classic script. */
   runtime: string
-  main: string
-  preload: string | null
+  /** The main process's bundle. A page with no main has no boot. */
+  main: BundleRef
+  preload: BundleRef | null
   /** The first is the tab. */
   pages: { path: string, hidden: boolean }[]
-  /** Source path as `orivon.json` lists it, to the bundle's URL. */
-  processes: Record<string, string>
+  /** Source path as `orivon.json` lists it, to its bundle. */
+  processes: Record<string, BundleRef>
+  /** `true` while the developer's `start` serves the page: a main that opens no window is then shown in the page, not only warned of in the console. */
+  dev: boolean
   files: { index: string, stamp: string } | null
   identity: { electron: string, chrome: string, identify: boolean }
   /** `/orivon/app/.orivon/install/app`. */

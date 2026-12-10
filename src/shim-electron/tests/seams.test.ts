@@ -17,10 +17,11 @@ import {
 const CONFIG: BootConfig = {
   schema: 1,
   runtime: 'orivon-electron/runtime.1a2b.js',
-  main: 'orivon-electron/main.3c4d.js',
-  preload: 'orivon-electron/preload.5e6f.js',
+  main: { url: 'orivon-electron/main.3c4d.js', format: 'iife' },
+  preload: { url: 'orivon-electron/preload.5e6f.js', format: 'iife' },
   pages: [{ path: 'index.html', hidden: false }],
   processes: {},
+  dev: false,
   files: null,
   identity: { electron: '44.0.0', chrome: '146.0.0.0', identify: true },
   appPath: '/orivon/app/.orivon/install/app',

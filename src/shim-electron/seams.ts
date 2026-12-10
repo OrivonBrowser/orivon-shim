@@ -10,7 +10,7 @@
 //
 // Order at run time, in a page whose build placed the boot:
 //   hold -> gate -> install files -> identity -> the runtime script -> `AppCore.load()` -> main -> `AppCore.ready()`
-//   -> the first window's `loadURL` -> one task -> preload -> the held scripts -> the replayed events.
+//   -> the first window's `loadURL` -> one task -> preload -> the held scripts and the replayed events.
 // In a page with no boot the `electron` module composes the same parts over a page host that holds nothing.
 
 import type { BootConfig } from './boot-contract.js'
@@ -186,9 +186,11 @@ export interface PageHost {
    *
    * 1. Removes what `showError` and `paint` drew.
    * 2. Evaluates the preload (`config.preload`; skipped when `null`). It sees `document.readyState === 'loading'`.
-   * 3. Releases the held scripts, each as a fresh element in the held tag's place: `async` ones first, in no order;
-   *    then classic scripts that are not `defer`; then `defer` and module scripts; each group in document order.
-   * 4. Replays `readystatechange` (`readyState` reads `'interactive'`), then `DOMContentLoaded`. `whenDomReady()` resolves.
+   * 3. Releases the held scripts, each as a fresh element in the held tag's place, in the order a parser runs them:
+   *    `async` ones first, in no order; then classic scripts that are not `defer`, in document order; then
+   *    `readyState` reads `'interactive'` and `readystatechange` is replayed; then `defer` and module scripts, in
+   *    document order, which therefore read `'interactive'`.
+   * 4. Replays `DOMContentLoaded`. `whenDomReady()` resolves.
    * 5. Waits two animation frames. `whenPainted()` resolves.
    * 6. Waits for the real `load` and for the `load` or `error` of every released script. Then replays
    *    `readystatechange` with `readyState` reading `'complete'`, `load`, and `pageshow`. `whenLoaded()` resolves.
@@ -253,7 +255,12 @@ export interface IpcMainLike extends Emitter {
 
 /** `ipcRenderer`. Its events are channel names; a listener is an `IpcRendererListener`. */
 export interface IpcRendererLike extends Emitter {
-  /** Returns at once. In a later task the message reaches the listeners of the sender's `webContents.ipc`, then those of `ipcMain`, and no `ipcRenderer` listener. A channel nobody listens on drops it. */
+  /**
+   * Returns at once. In a later task the message reaches the listeners of the sender's `webContents.ipc`, then those
+   * of `ipcMain`, and no `ipcRenderer` listener. Each is reached by calling that emitter's `emit(channel, event,
+   * ...args)`, read off the emitter at each delivery, so an app that replaces `ipcMain.emit` to relay messages
+   * between its windows sees every one. A channel nobody listens on drops it.
+   */
   send (channel: string, ...args: unknown[]): void
   /**
    * Waits its turn behind the messages this side sent earlier, then calls the channel's handler: the sender's
