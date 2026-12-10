@@ -1,6 +1,7 @@
 // The names an Electron app reaches `electron` by: `electron/main`, `electron/renderer`, `electron/common`,
-// `electron/utility` and `@electron/remote` are rows of the module map that name the Electron module, so every
-// bundler that reads the alias table gets them; `@electron/remote/main` is the plugin's own stand-in.
+// `electron/utility`, `@electron/remote` and `@electron/remote/renderer` are rows of the module map that name the
+// Electron module, so every bundler that reads the alias table gets them. `@electron/remote/main` is no row: it is the
+// plugin's own module of two functions that do nothing, or under shared modules a stub over the runtime's.
 
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -12,7 +13,7 @@ import { orivonShimPlugin } from '../esbuild-plugin.js'
 import type { ShimPluginOptions } from '../esbuild-plugin.js'
 import { runBundles } from './run-bundles.js'
 
-const ALIASES = ['electron/main', 'electron/renderer', 'electron/common', 'electron/utility', '@electron/remote']
+const ALIASES = ['electron/main', 'electron/renderer', 'electron/common', 'electron/utility', '@electron/remote', '@electron/remote/renderer']
 const ELECTRON_MODULE = 'src/shim-electron/index.ts'
 
 let dir = ''
@@ -80,10 +81,12 @@ describe('@electron/remote/main', () => {
     expect(runBundles(dir, [{ text, format: 'iife' }], 'none').out).toEqual(SEEN)
   })
 
-  it('is in the bundle under shared modules too: the runtime is asked for nothing', async () => {
-    const { text } = await bundle('remote-main-shared', { 'main.js': SOURCE }, { modules: 'shared', role: 'main' })
+  it('is a stub over the runtime\'s own under shared modules, never the Electron module', async () => {
+    const { text, inputs } = await bundle('remote-main-shared', { 'main.js': SOURCE }, { modules: 'shared', role: 'main' })
+    expect(inputs.sort()).toEqual(['main.js', 'orivon-shim-free:process', 'orivon-shim-shared:@electron/remote/main'])
     const ran = runBundles(dir, [{ text, format: 'iife' }])
+    expect(ran.status, ran.stderr).toBe(0)
     expect(ran.out).toEqual(SEEN)
-    expect(ran.asked).toEqual([])
+    expect(ran.asked).toEqual(['@electron/remote/main'])
   })
 })

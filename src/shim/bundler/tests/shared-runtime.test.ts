@@ -18,8 +18,16 @@ import { runBundles } from './run-bundles.js'
 
 const ENTRY = fileURLToPath(new URL('../shared-runtime.ts', import.meta.url))
 
-/** What the script carries: every row but the names of `electron`, which the runtime answers itself, and `node:sqlite`, which is never shared. */
-const CARRIED = buildAliasEntries().filter((entry) => !entry.implementation.startsWith('../shim-electron/') && entry.specifier !== 'sqlite').map((entry) => entry.specifier).sort()
+/**
+ * What the script carries, each under the name the runtime holds it by: every row but the names of `electron`, which
+ * the runtime answers itself, and `node:sqlite`, which is never shared. The name is the bare one, which answers the
+ * `node:` form too; a module Node offers only with the prefix keeps it.
+ */
+const CARRIED = buildAliasEntries()
+  .filter((entry) => !entry.implementation.startsWith('../shim-electron/'))
+  .map((entry) => entry.prefixOnly === true ? `node:${entry.specifier}` : entry.specifier)
+  .filter((name) => name !== 'node:sqlite')
+  .sort()
 
 let dir = ''
 let script = ''

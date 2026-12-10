@@ -37,6 +37,11 @@
       "implementation": "../shim-electron/index.js"
     },
     {
+      "specifier": "@electron/remote/renderer",
+      "kind": "local",
+      "implementation": "../shim-electron/index.js"
+    },
+    {
       "specifier": "http",
       "kind": "local",
       "implementation": "./http/http.js"

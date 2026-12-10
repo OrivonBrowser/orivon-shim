@@ -54,7 +54,12 @@ function withNotice (contents: string): string {
 
 const NODE_BUILTINS = new Set(builtinModules)
 const EMPTY_MODULE = `${HERE}empty.cjs`
-/** `@electron/remote/main`: in Electron it sets up the bridge a renderer reaches main's objects over. Main and the page share one realm here, so its `initialize` and `enable` do nothing. */
+/**
+ * `@electron/remote/main`: in Electron it sets up the bridge a renderer reaches main's objects over. Main and the page
+ * share one realm here, so its `initialize` and `enable` do nothing. It is no row of the table, whose `electron` rows
+ * all name the Electron module, which this is not.
+ */
+const REMOTE_MAIN = '@electron/remote/main'
 const REMOTE_MAIN_MODULE = `${HERE}remote-main.cjs`
 const PACKAGE_RESOLVE_MARK = 'orivon-shim-package-resolve'
 const REQUIRE_NAMESPACE = 'orivon-shim-require'
@@ -389,7 +394,7 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
         // The package is `module.exports = Database`: a require() gets the default export, not a namespace copy.
         return args.kind === 'require-call' ? requireWrapper(path) : { path }
       })
-      build.onResolve({ filter: /^@electron\/remote\/main$/ }, () => ({ path: REMOTE_MAIN_MODULE }))
+      build.onResolve({ filter: /^@electron\/remote\/main$/ }, () => optional.shared?.(REMOTE_MAIN) ?? { path: REMOTE_MAIN_MODULE })
       build.onResolve({ filter: /.*/ }, async (args) => {
         if (args.pluginData === PACKAGE_RESOLVE_MARK || !isShimTree(args.importer)) return undefined
         return await resolveBrowserField(build, args)
@@ -399,7 +404,8 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
         build.onResolve({ filter: new RegExp(entry.prefixOnly === true ? `^node:${escaped}$` : `^(?:node:)?${escaped}$`) }, async (args) => {
           // A package row's own inner resolve passes back through here.
           if (args.pluginData === PACKAGE_RESOLVE_MARK) return undefined
-          const stub = optional.shared?.(entry.specifier)
+          // The runtime holds a module under its bare name, which answers the `node:` form too, and under the prefixed one where Node offers only that.
+          const stub = optional.shared?.(entry.prefixOnly === true ? `node:${entry.specifier}` : entry.specifier)
           if (stub !== undefined) return stub
           if (entry.kind === 'local') {
             const path = join(SHIM_DIR, entry.implementation.replace(/\.js$/, '.ts'))

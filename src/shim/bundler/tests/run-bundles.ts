@@ -16,7 +16,8 @@ export const MAIN_DIRNAME = `${APP_PATH}/dist`
 /**
  * A `RuntimeGlobal` as `seams.ts` types it, as much of it as a bundle reads: `env.config`, and a `runtime` whose
  * `require` answers from a table that `define` fills, and whose `process` answers one object per role. `electron`
- * and its aliases are one object. With `nodeBuiltins`, the table starts with Node's own `fs`, `path` and `events`,
+ * and its aliases are one object, and `@electron/remote/main` another, of two functions that do nothing, as the
+ * runtime defines its own. With `nodeBuiltins`, the table starts with Node's own `fs`, `path` and `events`,
  * for a test with no runtime script to define them. `asked` is every specifier `require` was called with, and
  * `defined` every one `define` was.
  */
@@ -24,7 +25,8 @@ function runtimeStandIn (nodeBuiltins: boolean): string {
   return `{
     const table = new Map()
     const electron = { app: { name: 'stand-in app' }, ipcRenderer: { send () {} } }
-    for (const name of ['electron', 'electron/main', 'electron/renderer', 'electron/common', 'electron/utility', '@electron/remote']) table.set(name, electron)
+    for (const name of ['electron', 'electron/main', 'electron/renderer', 'electron/common', 'electron/utility', '@electron/remote', '@electron/remote/renderer']) table.set(name, electron)
+    table.set('@electron/remote/main', { initialize () {}, enable () {} })
     if (${String(nodeBuiltins)}) for (const name of ['fs', 'path', 'events']) table.set(name, nodeRequire('node:' + name))
     const own = Object.assign(Object.create(process), { type: 'renderer' })
     const main = Object.assign(Object.create(own), { type: 'browser', resourcesPath: '/orivon/app/.orivon/install', argv: [process.execPath] })

@@ -16,14 +16,18 @@ const FREE_PROCESS = 'orivon-shim-free-process'
 const STAND_IN_NAMESPACE = 'orivon-shim-stand-in'
 
 /**
- * Rows that stay in the bundle under `modules: 'shared'`. The SQLite engine starts asynchronously and fetches its
- * WebAssembly file beside the module that holds its code; the runtime is a classic script, which can neither wait
- * for the one nor name the other, so the engine lives in the bundle that opens a database.
+ * Rows that stay in the bundle under `modules: 'shared'`, by the name the runtime would hold them under. The SQLite
+ * engine starts asynchronously and fetches its WebAssembly file beside the module that holds its code; the runtime is
+ * a classic script, which can neither wait for the one nor name the other, so the engine lives in the bundle that
+ * opens a database.
  */
-const NEVER_SHARED: ReadonlySet<string> = new Set(['sqlite'])
+const NEVER_SHARED: ReadonlySet<string> = new Set(['node:sqlite'])
 
 export interface OptionHooks {
-  /** Under `modules: 'shared'`, what a row of the alias table resolves to: its stub, or undefined for a row that stays in the bundle. */
+  /**
+   * Under `modules: 'shared'`, what a module of the runtime resolves to: its stub, or undefined for one that stays in
+   * the bundle. `specifier` is the name the runtime holds the module under.
+   */
   readonly shared: ((specifier: string) => OnResolveResult | undefined) | undefined
   /** With `standIns`, what an unmapped built-in resolves to when a package imports it; undefined for the app's own file. */
   readonly standIn: ((args: OnResolveArgs) => OnResolveResult | undefined) | undefined

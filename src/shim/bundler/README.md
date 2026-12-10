@@ -84,11 +84,11 @@ it is the `Database` function itself, as the package's `module.exports = Databas
   the shim), whatever directory the port builds from.
 - The package `better-sqlite3` resolves to the adapter in `sqlite/`, apart from the table: a row of
   `module-map.ts` is a Node builtin, or a name of `electron`.
-- `electron` has six names, each a row that names one file: `electron`, `electron/main`, `electron/renderer`,
-  `electron/common`, `electron/utility` and `@electron/remote`. A bundle holds the Electron module once, however many
-  of them it imports. `@electron/remote/main` resolves to [`remote-main.cjs`](remote-main.cjs), apart from the table,
-  whatever package of that name the port has installed: main and the page share a realm, so its `initialize` and
-  `enable` do nothing.
+- `electron` has seven names, each a row that names one file: `electron`, `electron/main`, `electron/renderer`,
+  `electron/common`, `electron/utility`, `@electron/remote` and `@electron/remote/renderer`. A bundle holds the
+  Electron module once, however many of them it imports. `@electron/remote/main` is not that module and is no row: it
+  resolves to [`remote-main.cjs`](remote-main.cjs), whatever package of that name the port has installed. Main and
+  the page share a realm, so its `initialize` and `enable` do nothing.
 - Any other Node builtin (`cluster`, `v8`, `inspector`, ...) fails the build with
   an error naming the specifier and the file that imported it. Left to esbuild, `platform: 'node'`
   would keep it as an external `import`, and the bundle would fail only when run.
@@ -129,18 +129,20 @@ for (const { kind, name, file, line } of standIns) console.warn(`${file}:${line}
 | `appRoot` | a folder | the build's working folder; read only with `dirname: 'source-folder'` |
 | `standIns` | an array the plugin fills | a package's unmapped builtin fails the build |
 
-**`modules: 'shared'`: the bundle holds no builtin and no `electron`.** Every row of the table resolves to a stub
-whose whole body is `module.exports = globalThis.__orivonElectron.runtime.require('<specifier>')`, one stub a row
+**`modules: 'shared'`: the bundle holds no builtin and no `electron`.** Every row of the table, and
+`@electron/remote/main`, resolves to a stub whose whole body is
+`module.exports = globalThis.__orivonElectron.runtime.require('<specifier>')`, one stub a row
 whichever of its two names (`fs`, `node:fs`) an import wrote. `globalThis.__orivonElectron` is the one global of the
 Electron runtime ([`seams.ts`](../../shim-electron/seams.ts)), and its `runtime` is the script the page's boot loads
 before main: so main, the preload and the page get the same `fs`, the same `events` and the same `electron`. The stub
 is CommonJS. A `require()` therefore gets the module object itself, and esbuild reads each name of
 `import { readFileSync } from 'fs'` off that object where the code uses it, so the plugin needs no list of a module's
 exports and the bundle is the same in `iife` and `esm` output. A stub asks the runtime when the first module that
-needs it starts, never as the bundle loads. Two things stay in the bundle: `node:sqlite`, with its engine,
+needs it starts, never as the bundle loads. It asks by the name the runtime holds a module under: the bare one, which
+answers the `node:` form too. One row stays in the bundle: `node:sqlite`, with its engine,
 `orivon-node-shim/sqlite-ready` and the `better-sqlite3` adapter, because the engine starts asynchronously and fetches
-`sqlite3.wasm` beside the module that holds it, and a classic script can do neither; and `@electron/remote/main`,
-which is two empty functions. An unmapped builtin fails the build as it does without the option.
+`sqlite3.wasm` beside the module that holds it, and a classic script can do neither. An unmapped builtin fails the
+build as it does without the option.
 
 **`role`: whose `process` the bundle sees.** With shared modules the free name `process`, in every file of the
 bundle, and the modules `process` and `node:process`, are `globalThis.__orivonElectron.runtime.process('<role>')`. The

@@ -13,7 +13,7 @@ var SHARED_NAMESPACE = "orivon-shim-shared";
 var FREE_NAMESPACE = "orivon-shim-free";
 var FREE_PROCESS = "orivon-shim-free-process";
 var STAND_IN_NAMESPACE = "orivon-shim-stand-in";
-var NEVER_SHARED = /* @__PURE__ */ new Set(["sqlite"]);
+var NEVER_SHARED = /* @__PURE__ */ new Set(["node:sqlite"]);
 function registerOptions(build, options, packageSources) {
   if (options.dirname !== void 0) registerDirname(build, options.dirname, options.appRoot, packageSources);
   return {
@@ -140,6 +140,7 @@ ${NOTICE}
 }
 var NODE_BUILTINS = new Set(builtinModules);
 var EMPTY_MODULE = `${HERE}empty.cjs`;
+var REMOTE_MAIN = "@electron/remote/main";
 var REMOTE_MAIN_MODULE = `${HERE}remote-main.cjs`;
 var PACKAGE_RESOLVE_MARK = "orivon-shim-package-resolve";
 var REQUIRE_NAMESPACE = "orivon-shim-require";
@@ -348,7 +349,7 @@ function orivonShimPlugin(options = {}) {
         const path = PACKAGE_REPLACEMENTS[args.path];
         return args.kind === "require-call" ? requireWrapper(path) : { path };
       });
-      build.onResolve({ filter: /^@electron\/remote\/main$/ }, () => ({ path: REMOTE_MAIN_MODULE }));
+      build.onResolve({ filter: /^@electron\/remote\/main$/ }, () => optional.shared?.(REMOTE_MAIN) ?? { path: REMOTE_MAIN_MODULE });
       build.onResolve({ filter: /.*/ }, async (args) => {
         if (args.pluginData === PACKAGE_RESOLVE_MARK || !isShimTree(args.importer)) return void 0;
         return await resolveBrowserField(build, args);
@@ -357,7 +358,7 @@ function orivonShimPlugin(options = {}) {
         const escaped = entry.specifier.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
         build.onResolve({ filter: new RegExp(entry.prefixOnly === true ? `^node:${escaped}$` : `^(?:node:)?${escaped}$`) }, async (args) => {
           if (args.pluginData === PACKAGE_RESOLVE_MARK) return void 0;
-          const stub = optional.shared?.(entry.specifier);
+          const stub = optional.shared?.(entry.prefixOnly === true ? `node:${entry.specifier}` : entry.specifier);
           if (stub !== void 0) return stub;
           if (entry.kind === "local") {
             const path = join(SHIM_DIR, entry.implementation.replace(/\.js$/, ".ts"));
