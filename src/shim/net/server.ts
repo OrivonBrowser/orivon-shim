@@ -179,6 +179,12 @@ export class Server extends EventEmitter {
    * flight when close() ends that handle, even if the server listens again.
    * A 'connection' listener that throws does not stop it: Node's listener goes
    * on accepting, and the throw is the process's uncaught exception.
+   *
+   * A handle the browser ends abruptly (`revoked` when the permission behind it
+   * was taken back) is Node's failed accept: 'error' with `syscall: 'accept'`,
+   * and the server stays listening, with its address, until the app closes it;
+   * only then 'close'. A handle the browser ended cleanly has freed its port,
+   * so the server closes with it.
    */
   private pump (handle: TcpServer, reader: ReadableStreamDefaultReader<TcpSocket>): void {
     if (this.handle !== handle) return

@@ -11,6 +11,7 @@
 //   gets what it threw; with no process listener, exit 1.
 // - `net.createServer().listen(80)`: the same two shapes, `listen EACCES: permission denied 0.0.0.0:80`, emitted from
 //   the tick queue (`emitErrorNT`); `server.listening` false.
+// The shapes of a listening server whose handle fails afterwards are in ./server-handle-fails.test.ts.
 
 import { describe, expect, it } from 'vitest'
 import { Socket as DgramSocket } from '../dgram-socket.js'

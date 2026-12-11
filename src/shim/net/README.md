@@ -78,6 +78,14 @@ net.udp.bind.local for this device only.` Nothing in it comes from an answer: no
 resolved address, no port a permission lists. `EACCES` is no code a program retries on, so the rule of
 [`../node-errors.ts`](../node-errors.ts) that a refusal never becomes a fake network errno holds.
 
+**A listening server whose handle the browser ends is Node's server whose accept failed** ([`server.ts`](server.ts)).
+Node's listener reports a failed accept as `'error'` with `syscall: 'accept'` (`accept EMFILE`), stays listening with
+its address, and emits `'close'` only once the app closes it. The shim's does the same when the browser ends its
+listener abruptly: the `'error'` carries the browser's code (`revoked` when the permission behind it was taken back, a
+platform code such as `EMFILE` as Node's), and with no `'error'` listener it is the process's uncaught exception, as
+Node's is ([`../uncaught.ts`](../uncaught.ts)). Unlike Node's, it accepts nothing more: the browser ended it. Closing
+it frees the port as any close does.
+
 **A listen or bind on a port this realm is still letting go of waits until the broker has let it go**
 ([`../port-releases.ts`](../port-releases.ts)). Node frees a port in `close()` itself, so `listen(8080)`,
 `close()`, `listen(8080)` in one turn ends with the last listen bound: React's Strict Mode does exactly that
