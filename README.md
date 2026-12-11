@@ -92,8 +92,8 @@ in Node. A bundler needs no plugin of this package, only an alias per name, and 
 ```
 
 Alias each name exactly: a prefix alias also captures subpaths. A name in `unmapped` is a builtin the shim has no
-module for (bare, or `node:`-prefixed where only that form is one), and a build that imports one should fail naming
-it. What each bundler needs, as [`scripts/tests/dist-bundlers.test.ts`](scripts/tests/dist-bundlers.test.ts) builds a
+module for, as `missing.node` of [`support.json`](src/shim/support.json) lists it (bare, or `node:`-prefixed where only
+that form is one), and a build that imports one should fail naming it. What each bundler needs, as [`scripts/tests/dist-bundlers.test.ts`](scripts/tests/dist-bundlers.test.ts) builds a
 page that imports `node:fs` and `http`, requires `path`, and imports a CommonJS package that requires `path` and
 `events`:
 
@@ -106,8 +106,11 @@ page that imports `node:fs` and `http`, requires `path`, and imports a CommonJS 
   `build.commonjsOptions.include`, with `transformMixedEsModules: true`.
 
 `@orivon/shim/electron` is the Electron module under the `browser` condition; under `node`, where a framework renders
-the page on a server, it is a stub whose members throw an `ElectronShimError` when called. `node:sqlite` fetches
-`sqlite3.wasm` beside its module, and each of these bundlers copies the file into the build. A TypeScript project
+the page on a server, it is a stub whose members throw an `ElectronShimError` when called. `@electron/remote/main` maps
+to `@orivon/shim/electron/remote-main`, whose `initialize` and `enable` do nothing: main and the page share one realm. `node:sqlite` fetches
+`sqlite3.wasm` beside its module, and each of these bundlers copies the file into the build; a page that opens a
+database imports `@orivon/shim/node/sqlite/ready` first, an ES module whose top-level `await` is the engine's start (the
+plugin's name for it is `orivon-node-shim/sqlite-ready`). A TypeScript project
 that imports `@orivon/shim/node/<name>` by name gets `@types/node`'s types for it (`dist/types/`).
 
 `dist/` is built by `npm run build:dist` ([`scripts/build-dist.ts`](scripts/build-dist.ts)) and at pack; it is never
@@ -152,12 +155,15 @@ npm run check:natives           # no dependency may need a compiler
 npm run check:page-globals      # no page global is locked against replacement
 npm run check:contracts-copy    # the contracts copy matches SOURCE.json
 npm run check:links             # every relative Markdown link resolves in this repository
+npm run check:support           # support.json's electron modules follow from the support rows
+npm run check:electron-exports  # the electron module's exports follow from electron-exports.json
 npm run build:dist              # dist/, the compiled modules; npm pack builds it too
 ```
 
 Dependencies are JavaScript and WebAssembly only, so that `npm install` works on Windows, macOS and
 Linux without a compiler. The unit tests need Node 24 (its JSPI runs the `child_process` and Worker tests);
-bundling with the package needs only 22.13. CI runs the typecheck, the tests and the four guards on all three systems,
+bundling with the package needs only 22.13. CI runs the typecheck, the tests, the four guards and the two checks of
+generated files on all three systems,
 and `npm run smoke:pack`: it serves the packed tarball to npm as a registry would, installs it into a
 scratch project, bundles the example, and checks that the package holds no `npm-shrinkwrap.json` and that
 none of its `devDependencies` is installed beneath it. `node scripts/pack-smoke.mjs --git` runs the same
@@ -167,16 +173,18 @@ pull request into Orivon's `main` and runs the end-to-end specs Orivon selects f
 `orivon-e2e` job is the status to require before a merge.
 [`RELEASING.md`](RELEASING.md) says how a version reaches npm.
 
-Some files are generated, and a test fails when one is stale. Rewrite it with its switch, then
-review the diff; never edit it by hand:
+Some files are generated, and a test or a check fails when one is stale. Rewrite it with its switch (set for a
+test run) or its command, then review the diff; never edit it by hand:
 
-| Switch | Rewrites |
+| Switch or command | Rewrites |
 |---|---|
-| `ORIVON_WRITE_PLUGIN_JS=1` | `src/shim/bundler/index.js` and `index.d.ts`, from `esbuild-plugin.ts` |
+| `ORIVON_WRITE_PLUGIN_JS=1` | `src/shim/bundler/index.js` and `index.d.ts`, the package's entry, from `esbuild-plugin.ts` and `plugin-options.ts` |
 | `ORIVON_WRITE_ALIAS_TABLE=1` | `src/shim/bundler/alias-table.generated.json`, from `module-map.ts` |
 | `ORIVON_WRITE_SHIM_REFUSALS=1` | each `generated/` folder's refusal stand-ins |
 | `ORIVON_WRITE_NODE_BUILTIN_EXPORTS=1` | `src/shim/node-builtin-exports.generated.json` |
 | `ORIVON_WRITE_WORKER_RUNTIME=1` | `src/shim/worker/runtime.generated.json` |
+| `node scripts/build-support.ts` | the `electron.*` modules and `missing.electron` of `src/shim/support.json`, from `src/shim-electron/support-rows.ts` (`npm run check:support`) |
+| `node scripts/electron-exports.mjs <electron.d.ts>` | `src/shim-electron/generated/electron-exports.json` and `exports.ts`, from the `electron.d.ts` of the Electron the shim follows (`npm run check:electron-exports`) |
 
 Each folder under `src/` has a `README.md`: what is in it, what it may depend on, what it must
 never import.
@@ -184,5 +192,7 @@ never import.
 ## Licence
 
 MIT, see [`LICENSE`](LICENSE). The plugin adds the MIT notice to every bundle that holds the shim's code, as an esbuild
-legal comment: keep esbuild's default `legalComments`, or `external` and ship the `.LEGAL.txt` it writes
+legal comment: keep esbuild's default `legalComments`, or `external` and ship the `.LEGAL.txt` it writes. A site built
+with another bundler ships the compiled modules of `dist/`, and each of their files that holds the shim's code carries
+the same comment; Vite drops it when it minifies (Vite 7 always), so such a build adds it back
 ([the details](src/shim/bundler/README.md)).

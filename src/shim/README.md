@@ -52,11 +52,14 @@ catalogue row and spec ([how they are written](https://github.com/OrivonBrowser/
 the specs of the new pin are what show whether it breaks an app.
 
 **What it depends on.** [`src/contracts/`](../contracts/), and
-[`src/shim-electron/`](../shim-electron/) in three places, the only imports across the two sibling packages:
+[`src/shim-electron/`](../shim-electron/) in four places, the only imports across the two sibling packages:
 `unimplemented.ts`'s `refusingProxy` (`unimplemented.ts` says why it is a direct import and not a shared
 module; provisional, settled by Orivon's open question A160), `picked-paths.ts`, the table of stand-in paths that `fs/` reads
-([`fs/README.md`](fs/README.md)'s Design notes, "Picked paths"), and the Electron runtime, which
-[`bundler/shared-runtime.ts`](bundler/README.md) composes and hands the built-ins. Its npm dependencies are the polyfill packages,
+([`fs/README.md`](fs/README.md)'s Design notes, "Picked paths"), the Electron runtime, which
+[`bundler/shared-runtime.ts`](bundler/README.md) composes from `runtime.ts`, `factories.ts` and `seams.ts` and hands the
+built-ins, and the utility process: `shared-runtime.ts` registers its launch with `utility-process.ts`, and
+`child-process/utility.ts` and `utility-runtime.ts`, the launch and the Worker's half, use `utility-process.ts`,
+`ipc.ts`'s `MessagePortMain`, `emitter.ts` and `unimplemented.ts`. Its npm dependencies are the polyfill packages,
 `@emnapi/core` and `@emnapi/runtime`, which `addon/` loads native addons' WebAssembly builds
 through (`d-0163`), and `@sqlite.org/sqlite-wasm`, which `sqlite/` runs.
 

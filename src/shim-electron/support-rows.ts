@@ -6,69 +6,15 @@
 // A member no row names follows one rule, `UNLISTED`, which `inert.ts` makes true and the `electron` module of the
 // table states. An export no row names at all is listed in `support.json` under `missing.electron`.
 //
-// This file imports nothing: the script that writes `support.json` loads it as it is, with no bundler.
+// The rows of the modules beside the app, its windows and IPC are in `support-rows-modules.ts`, and the shape of a row
+// and the functions rows are written with in `support-row.ts`. The three import only one another, by their `.ts`
+// names: the script that writes `support.json` loads them as they are, with no bundler.
 
-/** What calling the member does. */
-export type SupportBehaviour =
-  /** As in Electron. */
-  | 'works'
-  /** As in Electron for part of its options or arguments; `note` says which part. */
-  | 'partial'
-  /** Does its job another way, or answers something else; `note` says what. */
-  | 'different'
-  /** Does nothing and answers `returns`, or reads `returns` where the member is a property; a listener or handler it is given is never called. */
-  | 'inert'
-  /** Answers a promise that rejects, naming the member. */
-  | 'rejects'
-  /** Throws, naming the member. */
-  | 'throws'
+import { LISTEN, each, of, type SupportRow } from './support-row.ts'
+import { MODULE_ROWS } from './support-rows-modules.ts'
 
-/** How the docs table and the build's report file a row. `security` is a row whose difference protects the person. */
-export type SupportLevel = 'full' | 'partial' | 'different' | 'security' | 'unsupported'
-
-/** A value `support.json` can hold. */
-export type SupportValue = null | boolean | number | string | readonly SupportValue[] | { readonly [key: string]: SupportValue }
-
-export interface SupportRow {
-  /**
-   * The member as code reaches it from the module: `app.getPath`, `session.setProxy`, `BrowserWindow`. The first
-   * segment names the export, and so the `electron.<export>` module of `support.json`; the rest is the member
-   * there. A name with one segment is the export itself, a member of the module `electron`; where the export is an
-   * object and the row says `throws`, the row speaks of every function of it.
-   */
-  readonly api: string
-  /** `static`: read off the export (`app.getPath`, `BrowserWindow.getAllWindows`). `instance`: read off an object of that class (`BrowserWindow.show`). */
-  readonly kind: 'static' | 'instance'
-  readonly behaviour: SupportBehaviour
-  /** Stated only where it is not the one `behaviour` gives (`LEVEL_OF_BEHAVIOUR`). */
-  readonly level?: SupportLevel
-  /** What an `inert` member answers, a fresh copy at each call. Left out, it answers `undefined`. */
-  readonly returns?: SupportValue
-  /** For an emitter: the events that do fire. A listener for any other is kept and never called. */
-  readonly events?: readonly string[]
-  /** The sentence of the docs table, in markdown. */
-  readonly note: string
-  /** The short line a build prints beside a use of the member. `{0}` stands for the call's first literal argument. */
-  readonly report: string
-  /** Where Electron offers the member. */
-  readonly side: 'main' | 'renderer' | 'both'
-  /** The manifest permission a use of the member implies. */
-  readonly permission?: string
-}
-
-export const LEVEL_OF_BEHAVIOUR: Readonly<Record<SupportBehaviour, SupportLevel>> = {
-  works: 'full',
-  partial: 'partial',
-  different: 'different',
-  inert: 'different',
-  rejects: 'unsupported',
-  throws: 'unsupported'
-}
-
-/** The level a row is filed under. */
-export function levelOf (row: Pick<SupportRow, 'behaviour' | 'level'>): SupportLevel {
-  return row.level ?? LEVEL_OF_BEHAVIOUR[row.behaviour]
-}
+export { LEVEL_OF_BEHAVIOUR, levelOf } from './support-row.ts'
+export type { SupportBehaviour, SupportLevel, SupportRow, SupportValue } from './support-row.ts'
 
 /** What a member no row names does. Stated here once; the `electron` module of the table carries it to the docs. */
 export const UNLISTED = 'A function of a module below that no row names throws an error naming it when it is called, ' +
@@ -107,19 +53,6 @@ export const MODULE_ABOUT: Readonly<Record<string, string>> = {
   utilityProcess: 'A process of the app, run in a Worker of the page'
 }
 
-type More = Pick<SupportRow, 'level' | 'returns' | 'events' | 'permission'>
-
-/** The rows of one export: `names` are its members, separated by spaces, that share a behaviour, a note and a report line. */
-function rowsOf (owner: string, kind: SupportRow['kind'], side: SupportRow['side']) {
-  return (behaviour: SupportBehaviour, names: string, note: string, report: string, more: More = {}): SupportRow[] =>
-    names.split(' ').map((name) => ({ api: owner === '' ? name : `${owner}.${name}`, kind, behaviour, ...more, note, report, side }))
-}
-/** Rows of members read off the export `owner`; `''` is the exports themselves. */
-const of = (owner: string, side: SupportRow['side'] = 'main') => rowsOf(owner, 'static', side)
-/** Rows of members read off each object of the class or kind `owner`: a window, a `webContents`, a session. */
-const each = (owner: string, side: SupportRow['side'] = 'main') => rowsOf(owner, 'instance', side)
-
-const LISTEN = 'on once addListener removeListener off removeAllListeners'
 const EMITTER = 'emit listenerCount listeners eventNames prependListener prependOnceListener setMaxListeners getMaxListeners'
 const ONE_REALM = 'Main and the page run in one realm here, so nothing crosses a process.'
 const NO_WINDOW = 'the browser owns the tab\'s window'
@@ -138,7 +71,8 @@ const EXPORT_ROWS: readonly SupportRow[] = [
     'from other apps. A page hears keys while it has the focus, through its own `keydown`.', 'a tab cannot take keys from other apps'),
   ...of('', 'renderer')('different', 'remote',
     `The \`electron\` module itself, as \`@electron/remote\` is. ${ONE_REALM} Of the remote module's own members, \`getCurrentWindow\` answers the first ` +
-    'window, the tab, and constructs it where main has not; `getCurrentWebContents` answers the tab\'s; `getGlobal` reads a global of the page, which main shares.',
+    'window, the tab, and constructs it where main has not; `getCurrentWebContents` answers the tab\'s; `getGlobal` reads a global of the page, which main shares. ' +
+    'In the page of a hidden window, the first two answer that window and its `webContents`.',
     'the electron module itself')
 ]
 
@@ -212,8 +146,8 @@ const WINDOW_ROWS: readonly SupportRow[] = [
     '`isFocused` whether the document has the focus, `isMaximized` whether the browser window fills the screen, and `isFullScreen` whether the ' +
     'document shows an element full screen.',
     'reads the tab'),
-  ...each('BrowserWindow')('different', 'getBounds getContentBounds getSize getPosition', 'Answer the page\'s inner size, at the browser window\'s ' +
-    'place on the screen. A tab has no frame, so the content bounds are the same.', 'the page\'s inner size'),
+  ...each('BrowserWindow')('different', 'getBounds getContentBounds getSize getContentSize getPosition', 'Answer the page\'s inner size, at the ' +
+    'browser window\'s place on the screen. A tab has no frame, so the content bounds and the content size are the same.', 'the page\'s inner size'),
   ...each('BrowserWindow')('different', 'show focus setBackgroundColor',
     '`show` makes nothing appear, the tab being on screen already; a window created with `show: false` turns visible and emits `show`. `focus` ' +
     'focuses the page as far as a browser lets a page take focus. `setBackgroundColor` paints the page until it runs, as the option does.',
@@ -247,7 +181,7 @@ const WINDOW_ROWS: readonly SupportRow[] = [
 const CONTENTS_ROWS: readonly SupportRow[] = [
   ...of('webContents')('different', 'getAllWebContents fromId getFocusedWebContents', 'Answer among the pages of the app\'s windows. The tab\'s ' +
     'exists from the start, whether or not main constructs a window.', 'answers the tab\'s page'),
-  ...each('webContents')('works', 'id ipc getTitle isLoading', '', ''),
+  ...each('webContents')('works', 'id ipc getTitle isLoading isLoadingMainFrame', '', ''),
   ...each('webContents')('partial', 'mainFrame', 'Has `url`, `routingId` and `processId`; it is also `event.senderFrame`. Its other members read ' +
     '`undefined`.', 'has url, routingId and processId only'),
   ...each('webContents')('different', 'session', 'The default session: every window is in the one session a tab has.', 'the one session of the tab'),
@@ -279,8 +213,8 @@ const CONTENTS_ROWS: readonly SupportRow[] = [
     'runs in the page\'s one world'),
   ...each('webContents')('different', 'getUserAgent setUserAgent', '`setUserAgent` is kept and answered by `getUserAgent`; requests leave with the ' +
     'browser\'s own user agent.', 'kept; requests use the browser\'s user agent'),
-  ...each('webContents')('different', 'getZoomFactor setZoomFactor', 'Set and read a CSS zoom of the page, apart from the zoom the person set for the ' +
-    'tab.', 'a CSS zoom of the page'),
+  ...each('webContents')('different', 'getZoomFactor setZoomFactor getZoomLevel setZoomLevel', 'Set and read a CSS zoom of the page, the one ' +
+    '`webFrame` sets, apart from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron.', 'a CSS zoom of the page'),
   ...each('webContents')('different', 'focus reload', '`focus` focuses the page as far as a browser lets a page take focus. `reload` reloads the tab, ' +
     'which starts the app over, main included.', 'reload starts the app over'),
   ...each('webContents')('inert', 'openDevTools closeDevTools toggleDevTools', 'Do nothing: the browser\'s DevTools are the person\'s to open.',
@@ -331,166 +265,4 @@ const IPC_ROWS: readonly SupportRow[] = [
     'page\'s functions itself.', 'throws: there is one world')
 ]
 
-const DESKTOP_ROWS: readonly SupportRow[] = [
-  ...of('dialog')('partial', 'showOpenDialog',
-    'Opens Orivon\'s picker, and needs a click or a key press just before. The paths it answers are stand-ins (`/orivon/picked/...`) that `fs` ' +
-    'reads and writes. `filters`, `defaultPath`, `title`, `buttonLabel` and `message` are not applied.',
-    'opens Orivon\'s picker; needs a click just before'),
-  ...of('dialog')('partial', 'showSaveDialog',
-    'Opens the browser\'s save dialog, with the last part of `defaultPath` as the name and `filters` as file types, and answers a stand-in path ' +
-    'that `fs` writes. The file exists, empty, as soon as the person chooses it.',
-    'opens the browser\'s save dialog; needs a click'),
-  ...of('dialog')('throws', 'showOpenDialogSync showSaveDialogSync showMessageBoxSync', 'Throw an error that names the function: a page cannot wait ' +
-    'on a person. Use the promise forms.', 'throws: a page cannot wait on a person'),
-  ...of('dialog')('rejects', 'showMessageBox showCertificateTrustDialog', 'Reject with an error that names the function: there is no system message ' +
-    'box. Ask in the page.', 'rejects: there is no system message box'),
-  ...of('dialog')('throws', 'showErrorBox', 'Throws an error that names it: there is no system message box. Show the error in the page.', 'throws: ' +
-    'there is no system message box'),
-  ...of('shell', 'both')('partial', 'openExternal',
-    'Opens a web address in a new tab, and asks the person before handing any other address (`mailto:`, `magnet:`) to another program. The ' +
-    'promise resolves either way, and `options` is ignored.',
-    'opens a new tab; options are ignored'),
-  ...of('shell', 'both')('throws', 'openPath showItemInFolder trashItem beep readShortcutLink writeShortcutLink', 'Throw an error that names the ' +
-    'function: each acts on the desktop or on the person\'s files, which a tab does not reach.', 'throws: a tab does not reach the desktop'),
-  ...of('clipboard', 'both')('partial', 'writeText', 'Works after a click, on a page that has the focus. A refused copy is a warning in the console, ' +
-    'never an error.', 'copies only after a click'),
-  ...of('clipboard', 'both')('different', 'readText', 'Answers the text being pasted while a paste is in progress, and `\'\'` at any other time. A ' +
-    'page cannot read the clipboard on its own.', 'answers text only during a paste'),
-  ...of('clipboard', 'both')('throws', 'read write has clear readHTML writeHTML readImage writeImage readRTF writeRTF readBuffer writeBuffer ' +
-    'availableFormats', 'Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.',
-    'throws: the clipboard is plain text only'),
-  ...of('safeStorage')('different', 'isAsyncEncryptionAvailable encryptStringAsync decryptStringAsync',
-    'Need the `secrets` permission. The key is the browser\'s, made for your site alone: what the desktop app encrypted cannot be decrypted here, nor the reverse.',
-    'the key is the browser\'s, made for this site alone', { level: 'security', permission: 'secrets' }),
-  ...of('safeStorage')('inert', 'isEncryptionAvailable', 'Always answers `false`, though the `Async` forms work.',
-    'always false; use the Async forms', { returns: false }),
-  ...of('safeStorage')('throws', 'encryptString decryptString getSelectedStorageBackend setUsePlainTextEncryption', 'Throw an error that names the ' +
-    'function: a page cannot reach the key without waiting, and has no backend to choose. Use the `Async` forms.', 'throws: use the Async forms'),
-  ...of('desktopCapturer')('different', 'getSources',
-    'Needs the `media` permission with `screen`. Opens Orivon\'s picker and answers with the one source the person chose, never a list. Video only.',
-    'opens Orivon\'s picker; answers one source', { permission: 'media.screen' }),
-  ...of('powerSaveBlocker')('partial', 'start stop isStarted',
-    'Keeps the screen on while the page is visible. `prevent-app-suspension` does the same, so the screen stays on where Electron would let it turn off.',
-    'keeps the screen on while the page is visible')
-]
-
-const SESSION_ROWS: readonly SupportRow[] = [
-  ...of('session')('different', 'defaultSession fromPartition fromPath', 'A tab has one session, the browser\'s for this site, and no partition of ' +
-    'the app\'s: `fromPartition` and `fromPath` answer `defaultSession` whatever they are given.', 'answers the one session of the tab'),
-  ...each('session')('different', 'getUserAgent setUserAgent', '`getUserAgent` answers the page\'s user agent until `setUserAgent` is given another, ' +
-    'then that one. Requests leave with the browser\'s own.', 'kept; requests use the browser\'s user agent'),
-  ...each('session')('different', 'fetch protocol cookies webRequest', '`fetch` is the page\'s own `fetch` and `protocol` the `protocol` module. ' +
-    '`cookies` and `webRequest` are there to call: their rows say what each member does.', 'the page\'s own fetch'),
-  ...each('session')('partial', LISTEN, 'A listener is kept and never called: `will-download` and the session\'s other events do not fire in a tab.',
-    'kept and never called', { events: [] }),
-  ...each('session')('rejects', 'setProxy', 'Rejects with an error that names it: the route is Orivon\'s own setting. It never does nothing, so that ' +
-    'nobody believes a proxy is in use when it is not.', 'the route is Orivon\'s own setting'),
-  ...each('session')('rejects', 'cookies.get cookies.set cookies.remove cookies.flushStore', 'Reject with an error that names the function: the ' +
-    'browser keeps the site\'s cookies, and a page reaches its own through `document.cookie`.', 'rejects: the browser keeps the cookies'),
-  ...each('session')('rejects', 'clearCache clearStorageData clearAuthCache clearHostResolverCache clearCodeCaches clearData closeAllConnections',
-    'Reject with an error that names the function: the browser owns the site\'s cache, storage and connections. A page clears its own storage with ' +
-    '`caches`, `localStorage` and `indexedDB`.',
-    'rejects: the browser owns the cache and storage'),
-  ...each('session')('inert', 'webRequest.onBeforeRequest webRequest.onBeforeSendHeaders webRequest.onSendHeaders webRequest.onHeadersReceived ' +
-    'webRequest.onResponseStarted webRequest.onBeforeRedirect webRequest.onCompleted webRequest.onErrorOccurred',
-    'The listener is never called: requests leave as the browser sends them, unchanged and unblocked.', 'never called: requests leave unchanged'),
-  ...each('session')('inert', 'setPermissionRequestHandler setPermissionCheckHandler setDevicePermissionHandler setDisplayMediaRequestHandler ' +
-    'setBluetoothPairingHandler setCertificateVerifyProc setUSBProtectedClassesHandler',
-    'The handler is never called: permissions are the ones the person granted the site, and the browser checks certificates itself.', 'never called: ' +
-    'the person grants permissions'),
-  ...each('session')('inert', 'setSpellCheckerLanguages setSpellCheckerEnabled setDownloadPath flushStorageData preconnect', 'Do nothing: spell ' +
-    'checking, downloads and storage are the browser\'s.', 'does nothing'),
-  ...each('session')('inert', 'getSpellCheckerLanguages', 'Answers an empty list.', 'always empty', { returns: [] }),
-  ...each('session')('inert', 'isPersistent', 'Answers `true`.', 'always true', { returns: true }),
-  ...of('protocol')('inert', 'handle', 'Does nothing: Orivon serves the site\'s own files. The handler is kept and never called, so the scheme is ' +
-    'not served and a request to it fails.', 'does nothing: {0}:// is not served'),
-  ...of('protocol')('inert', 'registerSchemesAsPrivileged unhandle', 'Do nothing: Orivon serves the site\'s own files, and no scheme of the app\'s.',
-    'does nothing: a scheme of the app\'s is not served'),
-  ...of('protocol')('different', 'isProtocolHandled', 'Answers whether `handle` was given the scheme, though nothing serves it.', 'true for a scheme ' +
-    'given to handle; nothing serves it'),
-  ...of('protocol')('throws', 'registerFileProtocol registerBufferProtocol registerStringProtocol registerHttpProtocol registerStreamProtocol ' +
-    'interceptFileProtocol interceptBufferProtocol interceptStringProtocol interceptHttpProtocol interceptStreamProtocol',
-    'Throw an error that names the function: a page cannot serve or intercept a scheme.', 'throws: a page cannot serve a scheme'),
-  ...of('net')('different', 'fetch', 'The page\'s own `fetch`: the browser\'s rules apply (CORS, its own cookies and cache), and no session or proxy ' +
-    'of the app\'s. A `file:` address of the app\'s own files is asked of the site.', 'the page\'s own fetch; the browser\'s rules apply'),
-  ...of('net')('works', 'isOnline online', 'Read `navigator.onLine`.', ''),
-  ...of('net')('throws', 'request', 'Throws an error that names it. Use `net.fetch`, or the page\'s `fetch`.', 'throws: use net.fetch'),
-  ...of('net')('rejects', 'resolveHost', 'Rejects with an error that names it.', 'rejects by name')
-]
-
-const SHELL_ROWS: readonly SupportRow[] = [
-  ...of('Menu')('different', 'buildFromTemplate setApplicationMenu getApplicationMenu',
-    'A menu is built and never shown. It keeps its structure, so an app reads `items` and their submenus back and sets `enabled` and `checked` on ' +
-    'them. `getApplicationMenu` answers the menu that was set, and `null` before.',
-    'built and never shown'),
-  ...of('Menu')('inert', 'sendActionToFirstResponder', 'Does nothing.', 'does nothing'),
-  ...each('Menu')('works', 'items append insert getMenuItemById', '', ''),
-  ...each('Menu')('inert', 'popup closePopup', 'Do nothing: no menu is shown.', 'does nothing: no menu is shown'),
-  ...each('Menu')('partial', LISTEN, 'A listener is kept and never called: `menu-will-show` and `menu-will-close` never fire.',
-    'kept and never called', { events: [] }),
-  ...each('MenuItem')('different', 'label enabled checked visible type submenu click',
-    'Kept as given, with `enabled`, `visible` and `checked` to set, as are `id`, `role`, `accelerator` and the rest of the template. No menu is ' +
-    'shown, so nothing calls `click`; a `role` does nothing and gives the item no label or submenu of its own.',
-    'kept; nothing calls click'),
-  ...each('Tray')('partial', LISTEN, 'A listener is kept and never called: there is no icon to click.', 'kept and never called', { events: [] }),
-  ...each('Tray')('inert', 'setImage setPressedImage setToolTip setTitle setContextMenu popUpContextMenu closeContextMenu displayBalloon ' +
-    'removeBalloon focus destroy setIgnoreDoubleClickEvents',
-    'Do nothing: a tab has no tray icon.', 'does nothing: a tab has no tray icon'),
-  ...each('Tray')('inert', 'isDestroyed getIgnoreDoubleClickEvents', 'Answer `false`.', 'always false', { returns: false }),
-  ...each('Tray')('inert', 'getTitle', 'Answers `\'\'`.', 'always empty', { returns: '' }),
-  ...each('Tray')('inert', 'getGUID', 'Answers `null`.', 'always null', { returns: null }),
-  ...each('Tray')('inert', 'getBounds', 'Answers an empty rectangle.', 'always an empty rectangle', { returns: { x: 0, y: 0, width: 0, height: 0 } }),
-  ...of('nativeTheme')('different', 'shouldUseDarkColors shouldUseDarkColorsForSystemIntegratedUI themeSource',
-    '`shouldUseDarkColors` follows the person\'s colour scheme (`prefers-color-scheme`) while `themeSource` is `system`. `themeSource` is kept and ' +
-    'decides it otherwise; it does not change what the page\'s own media queries match.',
-    'follows the person\'s colour scheme'),
-  ...of('nativeTheme')('different', 'shouldUseHighContrastColors shouldUseInvertedColorScheme inForcedColorsMode prefersReducedTransparency',
-    'Each reads its own media query: `prefers-contrast`, `inverted-colors`, `forced-colors` and `prefers-reduced-transparency`.', 'reads the matching media query'),
-  ...of('nativeTheme')('inert', 'shouldDifferentiateWithoutColor', 'Reads `false`.', 'always false', { returns: false }),
-  ...of('nativeTheme')('partial', LISTEN, '`updated` fires when one of the answers changes. No other event exists.', 'updated fires when an answer ' +
-    'changes', { events: ['updated'] }),
-  ...of('screen')('different', 'getPrimaryDisplay getAllDisplays getDisplayMatching getDisplayNearestPoint',
-    'Answer one display, the one the tab is on, read from the page\'s `screen`: its size, work area, scale factor and rotation. A page sees no other display.',
-    'answers the one display the tab is on'),
-  ...of('screen')('different', 'getCursorScreenPoint', 'Answers where the pointer last moved over the page, and `{ x: 0, y: 0 }` before it has.',
-    'the pointer\'s last place over the page'),
-  ...of('screen')('partial', LISTEN, 'A listener is kept and never called: a page is not told when a display is added, removed or changed.', 'kept ' +
-    'and never called', { events: [] }),
-  ...of('screen')('throws', 'dipToScreenPoint screenToDipPoint dipToScreenRect screenToDipRect', 'Throw an error that names the function.', 'throws by name'),
-  ...of('webFrame', 'renderer')('different', 'setZoomFactor getZoomFactor setZoomLevel getZoomLevel', 'Set and read a CSS zoom of the page, apart ' +
-    'from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron.', 'a CSS zoom of the page'),
-  ...of('webFrame', 'renderer')('different', 'executeJavaScript executeJavaScriptInIsolatedWorld insertCSS removeInsertedCSS',
-    '`executeJavaScript` runs the code with the page\'s own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the ' +
-    'world id: there is one world. `insertCSS` adds a `style` element to the page and answers the key that removes it.',
-    'runs in the page\'s one world'),
-  ...of('webFrame', 'renderer')('inert', 'setVisualZoomLevelLimits', 'Does nothing: pinch zoom is the browser\'s.', 'does nothing'),
-  ...of('webFrame', 'renderer')('throws', 'setSpellCheckProvider getResourceUsage clearCache', 'Throw an error that names the function.', 'throws by name')
-]
-
-const SYSTEM_ROWS: readonly SupportRow[] = [
-  ...of('powerMonitor')('partial', LISTEN, 'A listener is kept and never called: a page is not told when the computer sleeps, wakes, locks or changes ' +
-    'its power source.', 'kept and never called', { events: [] }),
-  ...of('powerMonitor')('inert', 'isOnBatteryPower', 'Answers `false`.', 'always false', { returns: false }),
-  ...of('powerMonitor')('inert', 'getSystemIdleTime', 'Answers `0`.', 'always 0', { returns: 0 }),
-  ...of('powerMonitor')('inert', 'getSystemIdleState', 'Answers `active`.', 'always active', { returns: 'active' }),
-  ...of('powerMonitor')('inert', 'getCurrentThermalState', 'Answers `unknown`.', 'always unknown', { returns: 'unknown' }),
-  ...of('crashReporter', 'both')('inert', 'start addExtraParameter removeExtraParameter setUploadToServer', 'Do nothing: a tab has no crash reporter, ' +
-    'and nothing is uploaded.', 'does nothing: there is no crash reporter'),
-  ...of('crashReporter', 'both')('inert', 'getUploadToServer', 'Answers `false`.', 'always false', { returns: false }),
-  ...of('crashReporter', 'both')('inert', 'getLastCrashReport', 'Answers `null`.', 'always null', { returns: null }),
-  ...of('crashReporter', 'both')('inert', 'getUploadedReports', 'Answers an empty list.', 'always empty', { returns: [] }),
-  ...of('crashReporter', 'both')('inert', 'getParameters', 'Answers an empty object.', 'always empty', { returns: {} }),
-  ...of('autoUpdater')('partial', LISTEN, 'A listener is kept and never called: no update event fires.', 'kept and never called', { events: [] }),
-  ...of('autoUpdater')('inert', 'setFeedURL checkForUpdates quitAndInstall', 'Do nothing: the app does not update itself here, and no update event ' +
-    'fires.', 'does nothing: the app does not update itself'),
-  ...of('autoUpdater')('inert', 'getFeedURL', 'Answers `\'\'`.', 'always empty', { returns: '' }),
-  ...of('nativeImage', 'both')('throws', 'createEmpty createFromPath createFromBuffer createFromDataURL createFromBitmap createFromNamedImage',
-    'Throw an error that names the function: there is no native image here. Use the page\'s own images.', 'throws: use the page\'s own images'),
-  ...of('nativeImage', 'both')('rejects', 'createThumbnailFromPath', 'Rejects with an error that names it.', 'rejects by name'),
-  ...of('utilityProcess')('different', 'fork', 'Runs the file in a Worker of the page, with Node\'s modules and `process.parentPort`; messages and ports pass both ways. ' +
-    'The file is one listed under `electron.processes` in `orivon.json`: another path throws an error that says so.', 'runs a listed file in a Worker of the page')
-]
-
-export const SUPPORT_ROWS: readonly SupportRow[] = [
-  ...EXPORT_ROWS, ...APP_ROWS, ...WINDOW_ROWS, ...CONTENTS_ROWS, ...IPC_ROWS, ...DESKTOP_ROWS, ...SESSION_ROWS, ...SHELL_ROWS, ...SYSTEM_ROWS
-]
+export const SUPPORT_ROWS: readonly SupportRow[] = [...EXPORT_ROWS, ...APP_ROWS, ...WINDOW_ROWS, ...CONTENTS_ROWS, ...IPC_ROWS, ...MODULE_ROWS]

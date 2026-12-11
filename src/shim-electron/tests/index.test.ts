@@ -112,6 +112,16 @@ describe('the electron module entry point', () => {
     expect(new mod.Tray('/orivon/app/icon.png').setToolTip('Example')).toBeUndefined()
   })
 
+  it('exports getOrivon, which answers the page\'s window.orivon and throws by name where the page has none', async () => {
+    const orivon = fakeOrivon()
+    vi.stubGlobal('orivon', orivon)
+    const mod = await import('../index.js') as unknown as { getOrivon: () => unknown, default: Record<string, unknown> }
+    expect(typeof mod.getOrivon).toBe('function')
+    expect(mod.getOrivon()).toBe(orivon)
+    vi.stubGlobal('orivon', undefined)
+    expect(() => mod.getOrivon()).toThrow(expect.objectContaining({ name: 'ElectronShimError', api: 'getOrivon', reason: 'invalid-usage' }))
+  })
+
   it('leaves no global of the runtime: a page with no boot has none', async () => {
     vi.stubGlobal('orivon', fakeOrivon())
     await import('../index.js')

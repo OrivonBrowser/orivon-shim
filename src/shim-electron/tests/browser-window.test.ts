@@ -206,6 +206,8 @@ describe('the first BrowserWindow', () => {
     expect(window.getBounds()).toEqual({ x: 40, y: 30, width: 800, height: 600 })
     expect(window.getContentBounds()).toEqual({ x: 40, y: 30, width: 800, height: 600 })
     expect([window.getSize(), window.getPosition()]).toEqual([[800, 600], [40, 30]])
+    // A tab has no frame: the content size is the page's inner size, as the size is.
+    expect(window.getContentSize()).toEqual([800, 600])
 
     expect(window.getTitle()).toBe('Fake page')
     window.setTitle('Renamed')

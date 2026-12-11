@@ -229,6 +229,16 @@ describe('webContents: the page it shows', () => {
     await done
     expect(contents.isLoading()).toBe(false)
   })
+
+  it('isLoadingMainFrame answers as isLoading: a page is one frame', async () => {
+    const { tasks, contents } = make()
+    expect(contents.isLoadingMainFrame()).toBe(false)
+    const done = contents.loadURL('app://bundle/index.html')
+    expect(contents.isLoadingMainFrame()).toBe(true)
+    await tasks.drain()
+    await done
+    expect(contents.isLoadingMainFrame()).toBe(false)
+  })
 })
 
 describe('webContents: zoom and session, through the realm\'s electron module where it has them', () => {
@@ -248,12 +258,25 @@ describe('webContents: zoom and session, through the realm\'s electron module wh
     expect(() => { (before.session as { clearCache: () => void }).clearCache() }).toThrow(expect.objectContaining({ name: 'ElectronShimError', api: 'webContents.session.clearCache' }))
   })
 
+  it('sets and reads a zoom level, the factor 1.2 raised to it, over the same zoom as the factor', () => {
+    const { realm, contents } = make()
+    expect(contents.getZoomLevel()).toBe(0)
+    contents.setZoomLevel(1)
+    expect([realm.rootStyle.zoom, contents.getZoomFactor(), contents.getZoomLevel()]).toEqual(['1.2', 1.2, 1])
+    contents.setZoomFactor(1.44)
+    expect(contents.getZoomLevel()).toBeCloseTo(2, 10)
+    contents.setZoomLevel(-1)
+    expect(contents.getZoomFactor()).toBeCloseTo(1 / 1.2, 10)
+  })
+
   it('zooms through the module\'s webFrame where there is one, and falls back where that one refuses', () => {
     const { realm, electron, contents } = make()
     let factor = 1
     electron.webFrame = { setZoomFactor: (value: number) => { factor = value }, getZoomFactor: () => factor }
     contents.setZoomFactor(2)
     expect([factor, contents.getZoomFactor(), realm.rootStyle.zoom]).toEqual([2, 2, undefined])
+    contents.setZoomLevel(1)
+    expect([factor, contents.getZoomLevel(), realm.rootStyle.zoom]).toEqual([1.2, 1, undefined])
     const refusing = (): never => { throw Object.assign(new Error('not implemented'), { name: 'ElectronShimError' }) }
     electron.webFrame = { setZoomFactor: refusing, getZoomFactor: refusing }
     contents.setZoomFactor(0.5)

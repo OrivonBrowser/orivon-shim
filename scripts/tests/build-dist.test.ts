@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, posix } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runInNewContext, Script } from 'node:vm'
 import { Window as DomWindow } from 'happy-dom'
@@ -18,6 +18,7 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const TABLE = JSON.parse(readFileSync(join(ROOT, 'src/shim/bundler/alias-table.generated.json'), 'utf8')) as { entries: { specifier: string, kind: 'local' | 'package', implementation: string, prefixOnly?: boolean }[] }
 const NODE_EXPORTS = JSON.parse(readFileSync(join(ROOT, 'src/shim/node-builtin-exports.generated.json'), 'utf8')) as { modules: Record<string, { functions: string[], data: string[] }> }
 const nodeRows = TABLE.entries.filter((row) => !row.implementation.startsWith('../shim-electron/'))
+const SUPPORT = JSON.parse(readFileSync(join(ROOT, 'src/shim/support.json'), 'utf8')) as { missing: { node: string[] } }
 
 let scratch: string
 let out: string
@@ -45,14 +46,14 @@ function filesUnder (dir: string): string[] {
 }
 
 describe('the Node modules', () => {
-  it('writes an ES entry, a CommonJS twin and types for every Node row of the alias table, and no other entry', () => {
+  it('writes an ES entry, a CommonJS twin and types for every Node row of the alias table, and no other entry but the SQLite ready module', () => {
     const files = filesUnder(out)
     for (const row of nodeRows) {
       expect(files).toContain(`node/${row.specifier}.js`)
       expect(files).toContain(`types/${row.specifier}.d.ts`)
       expect(files).toContain(`cjs/${row.specifier}.cjs`)
     }
-    const entries = files.filter((file) => file.startsWith('node/') && file.endsWith('.js'))
+    const entries = files.filter((file) => file.startsWith('node/') && file.endsWith('.js') && file !== 'node/sqlite/ready.js')
     expect(entries).toHaveLength(nodeRows.length)
     expect(files).not.toContain('node/electron.js')
   })
@@ -107,6 +108,27 @@ describe('the Node modules', () => {
     expect(readFileSync(join(out, engine[0]!), 'utf8')).not.toMatch(/new URL\("sqlite3-(worker1|opfs-async-proxy)[^"]*", import\.meta\.url\)/)
   })
 
+  it('writes node/sqlite/ready.js, which a site imports first: it awaits the start of the engine node/sqlite.js uses', async () => {
+    const holding = (file: string): string[] => [...readFileSync(join(out, file), 'utf8').matchAll(/from ["']([^"']+)["']/g)].map(([, from]) => posix.join(posix.dirname(file), from!))
+    const engine = filesUnder(out).filter((file) => file.endsWith('.js') && readFileSync(join(out, file), 'utf8').includes('// src/shim/sqlite/engine.ts'))
+    expect(engine).toHaveLength(1)
+    expect(holding('node/sqlite/ready.js')).toContain(engine[0])
+    expect(holding('node/sqlite.js')).toContain(engine[0])
+    // Nothing a database needs before it, and no CommonJS twin: a require() cannot wait for the engine.
+    expect(existsSync(join(out, 'cjs', 'sqlite', 'ready.cjs'))).toBe(false)
+    expect(readFileSync(join(out, 'types', 'sqlite', 'ready.d.ts'), 'utf8')).toBe('export {}\n')
+    const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { exports: Record<string, unknown> }
+    expect(manifest.exports['./node/sqlite/ready']).toEqual({ types: './dist/types/sqlite/ready.d.ts', default: './dist/node/sqlite/ready.js' })
+
+    // Imported first, it leaves the engine loaded, so a database opens at once. The engine fetches sqlite3.wasm beside itself.
+    installFakeOrivon()
+    vi.stubGlobal('fetch', async (url: URL | string) => new Response(readFileSync(fileURLToPath(String(url))), { headers: { 'content-type': 'application/wasm' } }))
+    await load(join(out, 'node', 'sqlite', 'ready.js'))
+    vi.unstubAllGlobals()
+    const { DatabaseSync } = await load(join(out, 'node', 'sqlite.js')) as { DatabaseSync: new (name: string) => { prepare: (sql: string) => { get: () => unknown } } }
+    expect(new DatabaseSync(':memory:').prepare('select 1 + 1 as two').get()).toEqual({ two: 2 })
+  }, 60_000)
+
   it('marks the ES files as ES modules for Node and every bundler, and the types as CommonJS declarations', () => {
     expect(JSON.parse(readFileSync(join(out, 'package.json'), 'utf8'))).toEqual({ type: 'module', private: true })
     expect(JSON.parse(readFileSync(join(out, 'types', 'package.json'), 'utf8'))).toEqual({ type: 'commonjs', private: true })
@@ -133,9 +155,10 @@ describe('the types', () => {
       "import { join } from '@orivon/shim/node/path'",
       "import { readFileSync } from '@orivon/shim/node/fs'",
       "import { Readable } from '@orivon/shim/node/stream'",
+      "import * as ready from '@orivon/shim/node/sqlite/ready'",
       'const emitter: EventEmitter = new EventEmitter()',
       'const readable: Readable = Readable.from([])',
-      "export const named = [emitter, readable, once, join('a'), readFileSync]"
+      "export const named = [emitter, readable, once, join('a'), readFileSync, ready]"
     )
     writeFileSync(join(project, 'index.ts'), `${lines.join('\n')}\n`)
     const tsc = join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc')
@@ -164,15 +187,24 @@ describe('aliases.json', () => {
     for (const row of nodeRows) expect(existsSync(join(out, 'node', `${row.specifier}.js`)), row.specifier).toBe(true)
   })
 
-  it('lists every builtin with no module here, as Node names it, and none that has one', () => {
+  it('lists every builtin of the list it is given that has no module here, as Node names it, and none that has one', () => {
     const { modules, unmapped } = aliasesFor(TABLE.entries, ['fs', 'cluster', 'node:sea', 'node:sqlite', 'stream/web', 'path/posix'])
     expect(unmapped).toEqual(['cluster', 'node:sea', 'stream/web'])
     expect(Object.keys(modules)).toContain('path/posix')
   })
 
-  it('points an alias of electron (a row whose module is in src/shim-electron/) at the Electron module', () => {
+  it('lists support.json\'s missing.node as unmapped, so a pack on Node 22 writes the file a pack on Node 24 does', () => {
+    const written = JSON.parse(readFileSync(join(out, 'aliases.json'), 'utf8')) as ReturnType<typeof aliasesFor>
+    expect(written).toEqual(aliasesFor(TABLE.entries, SUPPORT.missing.node))
+    expect(written.unmapped).toEqual([...SUPPORT.missing.node].sort())
+    // Node 22's builtinModules names none of these, Node 24's names each: the file is the same either way.
+    expect(written.unmapped).toEqual(expect.arrayContaining(['node:sea', 'node:test', 'node:test/reporters']))
+  })
+
+  it('points an alias of electron (a row whose module is in src/shim-electron/) at the Electron module, and the main side of @electron/remote at its own', () => {
     const { modules } = aliasesFor([{ specifier: '@electron/remote', kind: 'local', implementation: '../shim-electron/index.js' }], [])
-    expect(modules).toEqual({ '@electron/remote': '@orivon/shim/electron' })
+    expect(modules).toEqual({ '@electron/remote': '@orivon/shim/electron', '@electron/remote/main': '@orivon/shim/electron/remote-main' })
+    expect(aliasesFor([{ specifier: 'electron', kind: 'local', implementation: '../shim-electron/index.js' }], []).modules).toEqual({ electron: '@orivon/shim/electron' })
   })
 })
 
@@ -195,6 +227,16 @@ describe('the Electron files', () => {
     expect(electron.__esModule).toBeUndefined()
     expect(electron.then).toBeUndefined()
     vi.unstubAllGlobals()
+  })
+
+  it('writes electron/remote-main.js, the main side of @electron/remote, whose initialize and enable do nothing, and the package exports it', async () => {
+    const main = await load(join(out, 'electron', 'remote-main.js')) as { initialize: () => unknown, enable: (contents: unknown) => unknown, default: Record<string, unknown> }
+    expect([main.initialize(), main.enable({})]).toEqual([undefined, undefined])
+    expect([main.default.initialize, main.default.enable]).toEqual([main.initialize, main.enable])
+    const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { exports: Record<string, unknown> }
+    expect(manifest.exports['./electron/remote-main']).toBe('./dist/electron/remote-main.js')
+    const aliases = JSON.parse(readFileSync(join(out, 'aliases.json'), 'utf8')) as ReturnType<typeof aliasesFor>
+    expect(aliases.modules['@electron/remote/main']).toBe('@orivon/shim/electron/remote-main')
   })
 
   it('writes the boot as a classic script that defines its global', () => {

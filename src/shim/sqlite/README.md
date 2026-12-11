@@ -27,8 +27,10 @@ confinement and synchronous channel `fs.openSync` uses), [`../virtual-root.ts`](
 
 - **Import `sqlite/ready.ts` before the module that opens a database.** The engine starts
   asynchronously, and `new DatabaseSync()` cannot wait. `ready.ts` is one top-level `await`, so the
-  bundle is an ES module (a fork's bundle is imported as one) and the entry imports it first:
-  `import '<shim>/sqlite/ready.js'`, then the code that requires `node:sqlite`. The module's own
+  bundle is an ES module (a fork's bundle is imported as one) and the entry imports it first, then
+  the code that requires `node:sqlite`: `import 'orivon-node-shim/sqlite-ready'` in a bundle the
+  package's plugin builds, `import '@orivon/shim/node/sqlite/ready'` with another bundler (the
+  compiled module, which shares the engine with `@orivon/shim/node/sqlite`). The module's own
   `require('node:sqlite')` may then be CommonJS: `index.ts` never imports `ready.ts`, since a bundler
   refuses a `require()` of anything that contains a top-level `await`. Before the engine has loaded, `new
   DatabaseSync()` refuses by name and says this.

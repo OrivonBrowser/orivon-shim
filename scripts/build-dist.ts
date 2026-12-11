@@ -14,12 +14,18 @@
 //   chunks/, one instance in a page however many entries it imports. Each holds the exports of its source.
 // - cjs/<name>.cjs: `require('<name>')` as Node answers it, the default export of node/<name>.js (the module object
 //   or function), so a CommonJS and an ES importer share the one instance.
+// - node/sqlite/ready.js: what a site imports before the code that opens a database. Its top-level await is the
+//   start of the engine node/sqlite.js uses, which is one module of the same build. ES only, with its types: a
+//   require() cannot wait.
 // - electron/index.js: the Electron module, in the same build as node/ so the code they share is shared.
+// - electron/remote-main.js: `@electron/remote/main`, which is not the Electron module: main and the page share a
+//   realm, so its `initialize` and `enable` do nothing, as in a bundle the plugin builds.
 // - ssr/electron.cjs: what a server render loads for `electron`, a stub whose members throw when called.
 // - electron/boot.js and the other classic scripts of CLASSIC_ENTRIES, each bundled whole into one script with no
 //   import or export, which defines its global when a <script> tag runs it. electron/utility-process.js is the one a
 //   Worker starts from, not a page.
-// - aliases.json: every specifier a site's bundler maps, and the builtins it must refuse.
+// - aliases.json: every specifier a site's bundler maps, and the builtins it must refuse: those src/shim/support.json
+//   lists as missing, so the file is the same whichever Node builds it.
 // - types/<name>.d.ts: the module's types, those of `@types/node`.
 // - sqlite3.wasm beside the file that holds the SQLite engine, which fetches it relative to itself.
 //
@@ -27,7 +33,6 @@
 // the end of the file that holds the code.
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { builtinModules } from 'node:module'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, type Metafile, type Plugin } from 'esbuild'
@@ -36,8 +41,14 @@ import { isInvokedDirectly } from './cli.mjs'
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url))
 const PACKAGE = '@orivon/shim'
+/** The main side of `@electron/remote`, which a site's bundler maps beside the row of `@electron/remote`. */
+const REMOTE_MAIN = { specifier: '@electron/remote/main', out: 'electron/remote-main' } as const
 const ALIAS_TABLE = 'src/shim/bundler/alias-table.generated.json'
+/** The output of the SQLite ready module, and the name the plugin resolves to its source. */
+const SQLITE_READY = 'node/sqlite/ready'
+const SQLITE_READY_SPECIFIER = 'orivon-node-shim/sqlite-ready'
 const NODE_EXPORTS = 'src/shim/node-builtin-exports.generated.json'
+const SUPPORT_TABLE = 'src/shim/support.json'
 
 interface AliasRow { readonly specifier: string, readonly kind: 'local' | 'package', readonly implementation: string, readonly prefixOnly?: boolean }
 interface NodeExports { readonly modules: Readonly<Record<string, { readonly functions: readonly string[], readonly data: readonly string[] }>> }
@@ -201,21 +212,24 @@ function nodeTypes (row: AliasRow): string {
 /**
  * The aliases a site's bundler maps, and the builtins with no module here. Each row of the alias table is its bare and
  * `node:` form (only `node:sqlite` for a row the bare name of which is another package), each pointing at its entry;
- * `electron` and what aliases it point at the Electron module. `unmapped` is every other builtin of the Node that built
- * the package, as Node names it: bare, or `node:`-prefixed where only that form is a builtin.
+ * `electron` and what aliases it point at the Electron module, and `@electron/remote/main`, beside `@electron/remote`,
+ * at a module of its own. `unmapped` is each name of `missing` that no alias maps, as Node names it: bare, or
+ * `node:`-prefixed where only that form is a builtin. The build gives it `missing.node` of support.json, which names
+ * every builtin of the Node the table follows, not of the Node that builds.
  */
-export function aliasesFor (rows: readonly AliasRow[], builtins: readonly string[]): { schema: 1, modules: Record<string, string>, unmapped: string[] } {
+export function aliasesFor (rows: readonly AliasRow[], missing: readonly string[]): { schema: 1, modules: Record<string, string>, unmapped: string[] } {
   const modules: Record<string, string> = {}
   for (const row of rows) {
     if (isElectronRow(row)) {
       modules[row.specifier] = `${PACKAGE}/electron`
+      if (row.specifier === '@electron/remote') modules[REMOTE_MAIN.specifier] = `${PACKAGE}/${REMOTE_MAIN.out}`
       continue
     }
     const target = `${PACKAGE}/node/${row.specifier}`
     if (row.prefixOnly !== true) modules[row.specifier] = target
     modules[`node:${row.specifier}`] = target
   }
-  const unmapped = builtins.filter((name) => modules[name] === undefined && modules[`node:${name}`] === undefined).sort()
+  const unmapped = [...new Set(missing)].filter((name) => modules[name] === undefined && modules[`node:${name}`] === undefined).sort()
   return { schema: 1, modules, unmapped }
 }
 
@@ -249,7 +263,11 @@ export async function buildDist (outDir: string = join(ROOT, 'dist')): Promise<D
     sources.set(`node/${row.specifier}`, entrySource(row, nodeExports))
     nodeEntries[`node/${row.specifier}`] = row.prefixOnly === true ? `node:${row.specifier}` : row.specifier
   }
+  sources.set(SQLITE_READY, `import ${JSON.stringify(SQLITE_READY_SPECIFIER)}\n`)
   sources.set('electron/index', 'export * from "electron"\nexport { default } from "electron"\n')
+  // The plugin answers the specifier with its own CommonJS module, whose names an ES module reads off it.
+  const remoteMain = JSON.stringify(REMOTE_MAIN.specifier)
+  sources.set(REMOTE_MAIN.out, `import main from ${remoteMain}\nexport default main\nexport const { initialize, enable } = main\n`)
 
   const modules = await build({
     entryPoints: [...sources.keys()].map((out) => ({ in: `${ENTRY_PREFIX}${out}`, out })),
@@ -276,6 +294,7 @@ export async function buildDist (outDir: string = join(ROOT, 'dist')): Promise<D
     const row = rows.find((candidate) => `node/${candidate.specifier}` === out)!
     write(outDir, `types/${row.specifier}.d.ts`, nodeTypes(row), written)
   }
+  write(outDir, `types/${SQLITE_READY.slice('node/'.length)}.d.ts`, 'export {}\n', written)
   write(outDir, 'ssr/electron.cjs', ssrStub((exportsOf['electron/index'] ?? []).filter((name) => name !== 'default')), written)
 
   for (const entry of CLASSIC_ENTRIES) {
@@ -304,7 +323,8 @@ export async function buildDist (outDir: string = join(ROOT, 'dist')): Promise<D
     }
   }
 
-  write(outDir, 'aliases.json', `${JSON.stringify(aliasesFor(rows, builtinModules), null, 2)}\n`, written)
+  const missing = readJson<{ missing: { node: readonly string[] } }>(SUPPORT_TABLE).missing.node
+  write(outDir, 'aliases.json', `${JSON.stringify(aliasesFor(rows, missing), null, 2)}\n`, written)
   return { nodeEntries, exports: exportsOf, files: written.sort() }
 }
 

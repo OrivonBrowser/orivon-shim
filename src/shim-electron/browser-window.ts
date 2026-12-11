@@ -189,6 +189,9 @@ export const createWindowModel = ((env: WindowEnv) => {
       return [width, height]
     }
 
+    /** The page's inner size, as `getSize`: a tab has no frame. */
+    getContentSize (): number[] { return this.getSize() }
+
     getPosition (): number[] {
       const { x, y } = this.getBounds()
       return [x, y]

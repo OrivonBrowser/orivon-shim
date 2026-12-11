@@ -88,7 +88,8 @@ it is the `Database` function itself, as the package's `module.exports = Databas
   `electron/common`, `electron/utility`, `@electron/remote` and `@electron/remote/renderer`. A bundle holds the
   Electron module once, however many of them it imports. `@electron/remote/main` is not that module and is no row: it
   resolves to [`remote-main.cjs`](remote-main.cjs), whatever package of that name the port has installed. Main and
-  the page share a realm, so its `initialize` and `enable` do nothing.
+  the page share a realm, so its `initialize` and `enable` do nothing. Another bundler maps it, by `aliases.json`, to
+  `@orivon/shim/electron/remote-main`, the same module compiled.
 - Any other Node builtin (`cluster`, `v8`, `inspector`, ...) fails the build with
   an error naming the specifier and the file that imported it. Left to esbuild, `platform: 'node'`
   would keep it as an external `import`, and the bundle would fail only when run.
@@ -240,6 +241,13 @@ reach:
 
 `tests/license-notice.test.ts` builds both layouts and holds the notice's copyright line equal to `LICENSE`'s;
 `scripts/pack-smoke.mjs` asserts it in the bundle of the packed package.
+
+**A site built with another bundler ships the compiled modules, and the notice travels with them.** `dist/` is built
+with this plugin, so each of its files that holds the package's code ends with the same legal comment
+(`scripts/tests/build-dist.test.ts` holds that). Whether a site's own bundle keeps it is that bundler's rule: esbuild
+keeps it; webpack keeps it unminified and, minified, writes it to the `.LICENSE.txt` beside the bundle; Vite 8 keeps it
+unminified and drops it when it minifies; Vite 7 drops every legal comment. A build on Vite, minified or on Vite 7, adds
+the notice back after its minifier has run.
 
 **A file of the package is compiled one way.** esbuild reads a `tsconfig.json` for no file below `node_modules`, and
 attaches one only to a file its own resolver found, never to a path a plugin returned from `onResolve`. It also loads a

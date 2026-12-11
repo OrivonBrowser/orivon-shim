@@ -65,6 +65,14 @@ jobs:
       - name: Every relative Markdown link resolves in this repository
         run: npm run check:links
 
+      # The electron modules of src/shim/support.json are written from src/shim-electron/support-rows.ts.
+      - name: support.json follows from the support rows
+        run: npm run check:support
+
+      # The named exports of the electron module are generated from the list of Electron's exports.
+      - name: The electron module's exports follow from electron-exports.json
+        run: npm run check:electron-exports
+
   # The package as a consumer gets it: packed, installed beside esbuild, and used to bundle examples/node-server.
   pack-smoke:
     name: pack-smoke (${{ matrix.os }})
