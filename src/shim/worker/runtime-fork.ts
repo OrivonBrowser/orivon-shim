@@ -155,7 +155,7 @@ const CONSOLE_METHODS = ['log', 'info', 'debug', 'dirxml', 'warn', 'error', 'tra
  * sees it. The Worker's own console still gets every call too, so a developer's devtools keep
  * showing them.
  */
-function routeConsole (target: Record<string, unknown> | undefined, proc: BaseProcess): void {
+export function routeConsole (target: Record<string, unknown> | undefined, proc: BaseProcess): void {
   if (target === undefined) return
   const streams = {
     stdout: { write: (chunk: string, callback?: () => void) => proc.stdout.write(chunk, callback as never) },

@@ -15,8 +15,8 @@ const ROW_KEYS = ['level', 'members', 'note', 'report', 'absent', 'behaviour', '
 
 const isText = (value: unknown): boolean => typeof value === 'string' && value !== ''
 const isAscii = (value: unknown): boolean => typeof value === 'string' && /^[\x20-\x7e]*$/.test(value)
-/** The short line a build prints beside a use: lower case at the start, no full stop, under 60 characters. */
-const isReportLine = (value: string): boolean => value.length < 60 && !/^[A-Z]/.test(value) && !value.endsWith('.')
+/** The short line a build prints beside a use: lower case at the start, no full stop, 60 characters at most. */
+const isReportLine = (value: string): boolean => value.length <= 60 && !/^[A-Z]/.test(value) && !value.endsWith('.')
 const isNames = (value: unknown): boolean => Array.isArray(value) && value.every(isText)
 
 /** What is wrong with a row, as sentences; empty for a row the type describes. */

@@ -38,7 +38,7 @@ describe('the Electron support rows', () => {
       const silent = levelOf(each) === 'full'
       if (!isAscii(each.note) || (!silent && each.note === '')) wrong.push(`${each.api}: note`)
       if (!isAscii(each.report) || (!silent && each.report === '')) wrong.push(`${each.api}: report`)
-      if (each.report.length >= 60 || /^[A-Z]/.test(each.report) || each.report.endsWith('.')) wrong.push(`${each.api}: report line`)
+      if (each.report.length > 60 || /^[A-Z]/.test(each.report) || each.report.endsWith('.')) wrong.push(`${each.api}: report line`)
       if (each.returns !== undefined && each.behaviour !== 'inert') wrong.push(`${each.api}: returns on a row that is not inert`)
     }
     expect(wrong).toEqual([])

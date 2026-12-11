@@ -60,12 +60,25 @@
         {
           "level": "partial",
           "members": [
-            "accessSync", "copyFileSync", "existsSync", "mkdirSync", "mkdtempSync", "readFileSync",
-            "readdirSync", "readlinkSync", "realpathSync", "renameSync", "rmSync", "rmdirSync", "unlinkSync",
-            "writeFileSync"
+            "accessSync", "copyFileSync", "existsSync", "mkdirSync", "mkdtempSync", "readdirSync",
+            "readlinkSync", "realpathSync", "renameSync", "rmSync", "rmdirSync", "unlinkSync"
           ],
           "note": "Works on the page, where a single read or write over 2 MiB is refused. In a Worker it needs `crossOriginIsolated`. `writeFileSync` with a `flag` other than `w` needs a Worker. The limits of the callback form apply too.",
           "report": "a read or write over 2 MiB is refused",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["readFileSync"],
+          "note": "Works on the page, where a single read or write over 2 MiB is refused. In a Worker it needs `crossOriginIsolated`. `writeFileSync` with a `flag` other than `w` needs a Worker. The limits of the callback form apply too.",
+          "report": "a read over 2 MiB is refused",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["writeFileSync"],
+          "note": "Works on the page, where a single read or write over 2 MiB is refused. In a Worker it needs `crossOriginIsolated`. `writeFileSync` with a `flag` other than `w` needs a Worker. The limits of the callback form apply too.",
+          "report": "a write over 2 MiB is refused",
           "absent": false
         },
         {
@@ -409,7 +422,7 @@
             "loadavg", "networkInterfaces"
           ],
           "note": "Answer fixed placeholders: platform `'linux'`, arch `'x64'`, memory `Number.MAX_VALUE`, `loadavg` `[]`, `networkInterfaces` `{}`. Only the count of `cpus` is real.",
-          "report": "answers a fixed placeholder, not this device",
+          "report": "answers a fixed placeholder",
           "absent": false
         },
         {
@@ -655,7 +668,7 @@
           "level": "security",
           "members": ["connect", "TLSSocket"],
           "note": "The browser runs the handshake and checks the certificate, not your code. `minVersion` and `ciphers` are dropped silently, so a pin such as `minVersion: 'TLSv1.3'` is not enforced. STARTTLS does not work, and `getCipher`, `exportKeyingMaterial` and other members read `undefined`.",
-          "report": "minVersion and ciphers are dropped, not enforced",
+          "report": "minVersion is dropped: the browser negotiates TLS",
           "absent": false
         },
         {
@@ -1565,7 +1578,7 @@
           "level": "partial",
           "members": ["spawn", "execFile", "exec"],
           "note": "Run only WASI programs and JavaScript. A system binary fails with `ENOENT`, and `exec` has no shell, pipes or redirects.",
-          "report": "only WASI programs and JavaScript run",
+          "report": "runs WebAssembly programs, not one installed on the computer",
           "absent": false
         },
         {
@@ -7723,6 +7736,23 @@
           "side": "both"
         }
       ]
+    },
+    {
+      "runtime": "electron",
+      "name": "electron.utilityProcess",
+      "about": "A process of the app, run in a Worker of the page",
+      "rows": [
+        {
+          "level": "different",
+          "members": ["fork"],
+          "note": "Runs the file in a Worker of the page, with Node's modules and `process.parentPort`; messages and ports pass both ways. The file is one listed under `electron.processes` in `orivon.json`: another path throws an error that says so.",
+          "report": "runs a listed file in a Worker of the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        }
+      ]
     }
   ],
   "missing": {
@@ -7736,8 +7766,8 @@
     "electron": [
       "BaseWindow", "BrowserView", "ClipboardItem", "contentTracing", "ImageView", "inAppPurchase",
       "IpcMainServiceWorker", "netLog", "Notification", "parentPort", "pushNotifications", "sharedTexture",
-      "ShareMenu", "systemPreferences", "TouchBar", "utilityProcess", "View", "WebContentsView",
-      "webFrameMain", "WebSocket", "webUtils"
+      "ShareMenu", "systemPreferences", "TouchBar", "View", "WebContentsView", "webFrameMain", "WebSocket",
+      "webUtils"
     ]
   }
 }

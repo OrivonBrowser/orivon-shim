@@ -108,6 +108,9 @@ export function applyLifetime (child: ChildProcess, options: SpawnOptions): void
  * needed it, and a thread never routes through the host -- ADR-0046's
  * Decision). `viaHost` lets a caller that must never route through the
  * host (a thread) say so; every other caller takes the default.
+ * `createWorker` makes the same-process Worker: one of the shared runtime
+ * by default, and a caller whose child starts from a script of its own
+ * (utility.ts) passes its own.
  */
 export async function launchChild (
   child: ChildProcess,
@@ -115,7 +118,8 @@ export async function launchChild (
   hostStart: HostStart,
   localStart: () => Promise<Omit<ToWorker, 'orivon'>> | Omit<ToWorker, 'orivon'>,
   extraTransfer: readonly Transferable[] = [],
-  viaHost = true
+  viaHost = true,
+  createWorker: (name: string) => Worker = createChildWorker
 ): Promise<void> {
   if (child.stopped) return
   if (viaHost && hasChildHost()) {
@@ -136,7 +140,7 @@ export async function launchChild (
   let server: ReturnType<typeof serveOrivon>
   const channel = new MessageChannel()
   try {
-    worker = createChildWorker(name)
+    worker = createWorker(name)
     // A Worker's own spawnSync/execSync/execFileSync (SPAWN_SYNC,
     // worker/sync-channel.ts): served on THIS thread, over the SAME spawn()
     // every other child goes through -- never a synchronous call from the

@@ -29,6 +29,7 @@ import { createSession } from './session.js'
 import { createShell } from './shell.js'
 import { Tray } from './tray.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
+import { utilityProcessModule } from './utility-process.js'
 import { createWebFrame } from './web-frame.js'
 
 export { createPageHost } from './page-hold.js'
@@ -155,7 +156,8 @@ const remoteModule: ModuleFactory = ({ windows, global }) => ({
 const MODULES: readonly ModuleFactory[] = [
   ipcModule, contextBridgeModule, fileUrlsModule, dialogModule, safeStorageModule, clipboardModule, shellModule,
   powerSaveBlockerModule, desktopCapturerModule, webContentsModule, remoteModule,
-  menuModule, trayModule, sessionModule, protocolModule, nativeThemeModule, webFrameModule, netModule, screenModule, ownAddressModule
+  menuModule, trayModule, sessionModule, protocolModule, nativeThemeModule, webFrameModule, netModule, screenModule, utilityProcessModule,
+  ownAddressModule
 ]
 
 /** What `runtime.ts` composes the runtime of a realm from. */

@@ -103,7 +103,8 @@ export const MODULE_ABOUT: Readonly<Record<string, string>> = {
   powerMonitor: 'A page is not told about power',
   crashReporter: 'There is no crash reporter',
   autoUpdater: 'The app does not update itself',
-  nativeImage: 'There is no native image'
+  nativeImage: 'There is no native image',
+  utilityProcess: 'A process of the app, run in a Worker of the page'
 }
 
 type More = Pick<SupportRow, 'level' | 'returns' | 'events' | 'permission'>
@@ -485,7 +486,9 @@ const SYSTEM_ROWS: readonly SupportRow[] = [
   ...of('autoUpdater')('inert', 'getFeedURL', 'Answers `\'\'`.', 'always empty', { returns: '' }),
   ...of('nativeImage', 'both')('throws', 'createEmpty createFromPath createFromBuffer createFromDataURL createFromBitmap createFromNamedImage',
     'Throw an error that names the function: there is no native image here. Use the page\'s own images.', 'throws: use the page\'s own images'),
-  ...of('nativeImage', 'both')('rejects', 'createThumbnailFromPath', 'Rejects with an error that names it.', 'rejects by name')
+  ...of('nativeImage', 'both')('rejects', 'createThumbnailFromPath', 'Rejects with an error that names it.', 'rejects by name'),
+  ...of('utilityProcess')('different', 'fork', 'Runs the file in a Worker of the page, with Node\'s modules and `process.parentPort`; messages and ports pass both ways. ' +
+    'The file is one listed under `electron.processes` in `orivon.json`: another path throws an error that says so.', 'runs a listed file in a Worker of the page')
 ]
 
 export const SUPPORT_ROWS: readonly SupportRow[] = [

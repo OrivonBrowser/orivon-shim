@@ -18,6 +18,8 @@
 import { REAL_FACTORIES } from '../../shim-electron/factories.js'
 import { startSharedRuntime } from '../../shim-electron/runtime.js'
 import type { RuntimeApi } from '../../shim-electron/seams.js'
+import { registerUtilityLaunch } from '../../shim-electron/utility-process.js'
+import { launchUtilityProcess } from '../child-process/utility.js'
 
 /** Gives `runtime` every built-in this script carries. Each is evaluated here, as the script loads. */
 function carry (runtime: RuntimeApi): void {
@@ -63,4 +65,6 @@ function carry (runtime: RuntimeApi): void {
   runtime.define('zlib', require('zlib'))
 }
 
+// `utilityProcess.fork` starts its Worker through the Node layer, which the Electron runtime cannot import: this script holds both.
+registerUtilityLaunch(launchUtilityProcess)
 carry(startSharedRuntime(REAL_FACTORIES))

@@ -17,7 +17,8 @@
 // - electron/index.js: the Electron module, in the same build as node/ so the code they share is shared.
 // - ssr/electron.cjs: what a server render loads for `electron`, a stub whose members throw when called.
 // - electron/boot.js and the other classic scripts of CLASSIC_ENTRIES, each bundled whole into one script with no
-//   import or export, which defines its global when a <script> tag runs it.
+//   import or export, which defines its global when a <script> tag runs it. electron/utility-process.js is the one a
+//   Worker starts from, not a page.
 // - aliases.json: every specifier a site's bundler maps, and the builtins it must refuse.
 // - types/<name>.d.ts: the module's types, those of `@types/node`.
 // - sqlite3.wasm beside the file that holds the SQLite engine, which fetches it relative to itself.
@@ -41,16 +42,18 @@ const NODE_EXPORTS = 'src/shim/node-builtin-exports.generated.json'
 interface AliasRow { readonly specifier: string, readonly kind: 'local' | 'package', readonly implementation: string, readonly prefixOnly?: boolean }
 interface NodeExports { readonly modules: Readonly<Record<string, { readonly functions: readonly string[], readonly data: readonly string[] }>> }
 
-/** A classic script: one file with every import bundled in, for a `<script>` tag with no module system. */
+/** A classic script: one file with every import bundled in, for a `<script>` tag or a Worker with no module system. */
 interface ClassicEntry { readonly out: string, readonly source: string }
 
-/** The scripts a build of an Electron app places in its pages. A row whose source is not in this tree is not built. */
+/** The scripts a build of an Electron app places: in its pages, and for the Worker of each utility process. A row whose source is not in this tree is not built. */
 const CLASSIC_ENTRIES: readonly ClassicEntry[] = [
   { out: 'electron/boot.js', source: 'src/shim-electron/boot.ts' },
   // The first script of a page that imports `electron` and has no main: the Electron identity, from its tag.
   { out: 'electron/identity.js', source: 'src/shim-electron/identity-script.ts' },
   // The one shared runtime the boot loads: `electron`, and every built-in but `node:sqlite`.
-  { out: 'electron/runtime.js', source: 'src/shim/bundler/shared-runtime.ts' }
+  { out: 'electron/runtime.js', source: 'src/shim/bundler/shared-runtime.ts' },
+  // What the Worker of a utility process starts from, in the place of a page's boot and runtime: the same built-ins.
+  { out: 'electron/utility-process.js', source: 'src/shim/child-process/utility-worker.ts' }
 ]
 
 /** What one build wrote. */
