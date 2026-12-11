@@ -69,16 +69,18 @@ export const ERROR_CLASSES = [
 type Class = (new (...args: never[]) => unknown) & { readonly prototype: object }
 
 /**
- * Gives `frame` each of Node's globals `tab` holds and `frame` does not, under the descriptor the tab has it by but
- * always writable and configurable: an app may replace any of them. Where the tab has `global`, the frame's is the
- * frame itself.
+ * Gives `frame` each of Node's globals `tab` holds and `frame` does not, as the tab holds it, and an app may replace
+ * any of them: `Buffer` under Node's own descriptor (not enumerable), the others as plain properties. Where the tab
+ * has `global`, the frame's is the frame itself.
  */
 function giveNodeGlobals (frame: RealmGlobal, tab: RealmGlobal): void {
+  // Written through the index signature: `RealmGlobal` types `setImmediate` as the boot reads it, read-only.
+  const names: Record<string, unknown> = frame
   for (const name of NODE_GLOBALS) {
     const value = tab[name]
-    if (value === undefined || frame[name] !== undefined) continue
-    const enumerable = Object.getOwnPropertyDescriptor(tab, name)?.enumerable ?? true
-    Object.defineProperty(frame, name, { value, writable: true, configurable: true, enumerable })
+    if (value === undefined || names[name] !== undefined) continue
+    if (name === 'Buffer') Object.defineProperty(frame, 'Buffer', { value, writable: true, configurable: true, enumerable: false })
+    else names[name] = value
   }
   if (tab.global !== undefined && frame.global === undefined) frame.global = frame
 }
@@ -86,15 +88,16 @@ function giveNodeGlobals (frame: RealmGlobal, tab: RealmGlobal): void {
 /**
  * Makes each class of bytes and of errors one kind in the two realms, where both have the class (a page that is not
  * cross-origin isolated has no `SharedArrayBuffer`, an older engine no `Float16Array`): the class `frame` began with
- * inherits from `tab`'s, then `frame`'s name for it is `tab`'s class, under the descriptor a realm holds its own
- * classes by. A class already shared is left, so a second call does nothing.
+ * inherits from `tab`'s, then `frame`'s name for it is `tab`'s class, given by assignment, which keeps the descriptor
+ * the frame held its own class by (writable, configurable, not enumerable). A class already shared is left, so a
+ * second call does nothing.
  */
 function shareClasses (frame: RealmGlobal, tab: RealmGlobal): void {
   for (const name of [...BYTE_CLASSES, ...ERROR_CLASSES]) {
     const [first, shared] = [frame[name], tab[name]] as [Class | undefined, Class | undefined]
     if (typeof first !== 'function' || typeof shared !== 'function' || first === shared) continue
     Object.setPrototypeOf(first.prototype, shared.prototype)
-    Object.defineProperty(frame, name, { value: shared, writable: true, configurable: true, enumerable: false })
+    frame[name] = shared
   }
 }
 
