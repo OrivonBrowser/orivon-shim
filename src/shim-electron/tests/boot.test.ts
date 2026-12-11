@@ -5,7 +5,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createAppCore } from '../app.js'
-import { NO_WINDOW_MS, WAITING, startBoot, type BootSteps } from '../boot.js'
+import { NO_WINDOW_MS, STILL_STARTING, WAITING, startBoot, type BootSteps } from '../boot.js'
 import type { BootConfig } from '../boot-contract.js'
 import { createWindowModel } from '../browser-window.js'
 import { contextBridgeModule } from '../context-bridge.js'
@@ -488,7 +488,7 @@ describe('a main that opens no window', () => {
     return kept
   }
 
-  it('is warned of on the console ten seconds after ready, and a window that loads later proceeds', async () => {
+  it('is said in the page in one plain line ten seconds after ready, and warned of on the console; a window that loads later takes the line away', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { held, log, runtime } = await site({ files: { 'orivon-electron/main.js': quiet } })
     const timers = holdTimer(held)
@@ -498,14 +498,37 @@ describe('a main that opens no window', () => {
     await booted.done
     expect(timers).toHaveLength(1)
     expect(warn).not.toHaveBeenCalled()
+    expect(overlayText(held)).toBeUndefined()
     timers[0]?.()
     expect(warn).toHaveBeenCalledTimes(1)
     expect(String(warn.mock.calls[0]?.[0])).toContain('main has loaded no window')
-    expect(overlayText(held)).toBeUndefined()
+    // The visitor did nothing wrong, and the app may only be slow: a line as the gate's, not an error.
+    expect(overlayText(held)).toBe(STILL_STARTING)
+    expect(STILL_STARTING).toBe('This Web3site is still starting')
+    expect(held.document.querySelector('[data-orivon-electron-overlay]')?.getAttribute('data-orivon-electron-overlay')).toBe('notice')
     expect(booted.env.page.held).toBe(true)
 
     await new (runtime().parts.windows.BrowserWindow)({}).loadURL('app://bundle/index.html')
     expect(log.slice(-2)).toEqual(['page: load', 'page: pageshow'])
+    expect(overlayText(held)).toBeUndefined()
+  })
+
+  it('is never said while the gate holds the page, whose line is the gate\'s, and leaves an error shown before it', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const gated = await site({ grants: [] })
+    const none = holdTimer(gated.held)
+    await startBoot(gated.held.global, CONFIG).done
+    expect(none).toEqual([])
+    expect(overlayText(gated.held)).toBe(WAITING)
+
+    const failed = await site({ files: { 'orivon-electron/main.js': "__orivonElectron.runtime.require('electron').app.on('ready', () => { throw new Error('a ready listener failed') })" } })
+    const timers = holdTimer(failed.held)
+    await startBoot(failed.held.global, CONFIG).done
+    timers[0]?.()
+    expect(overlayText(failed.held)).toContain('Error: a ready listener failed')
+    expect(overlayText(failed.held)).not.toContain(STILL_STARTING)
   })
 
   it('is shown in the page while a developer serves it', async () => {
@@ -516,6 +539,8 @@ describe('a main that opens no window', () => {
     await startBoot(held.global, { ...CONFIG, dev: true }).done
     timers[0]?.()
     expect(overlayText(held)).toContain('main has loaded no window')
+    expect(overlayText(held)).not.toContain(STILL_STARTING)
+    expect(held.document.querySelector('[data-orivon-electron-overlay]')?.getAttribute('data-orivon-electron-overlay')).toBe('error')
     expect(warn).not.toHaveBeenCalled()
   })
 

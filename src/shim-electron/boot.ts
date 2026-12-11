@@ -24,7 +24,9 @@
 // What stops an app before its first window is shown over the held page: an error main throws, a promise it leaves
 // rejected, a bundle that does not load, a step that fails, and whatever another part hands `RuntimeEnv.report`.
 // Main that threw as it was evaluated has stopped there, and `ready` is not fired for it. A window that loads later
-// takes the overlay away and the page starts.
+// takes the overlay away and the page starts. A main that has loaded no window `NO_WINDOW_MS` after `ready` may only
+// be slow: a built page is held from then under one plain line, and a page served by `start` shows it as an error,
+// for the developer.
 //
 // In a hidden frame of the app's own origin the boot holds the frame's page and starts nothing: it takes `orivon`
 // and `process` from the tab and joins the tab's runtime, which loads the frame's page when its window is loaded. A
@@ -61,7 +63,10 @@ export interface Booted {
 export const WAITING = 'This Web3site is waiting for its permissions'
 /** How long after `ready` a main that has loaded no window is told so. */
 export const NO_WINDOW_MS = 10_000
+/** What a developer reads then: on the console of a built page, and over the page under `start` (`config.dev`). */
 const NO_WINDOW = 'Ten seconds after `ready`, main has loaded no window, so this page is still held. It starts when a BrowserWindow loads it.'
+/** The line a built page is held under from then until a window loads it: the visitor did nothing wrong, and the app may only be slow. */
+export const STILL_STARTING = 'This Web3site is still starting'
 
 const STEPS: BootSteps = { identity: identityStep, install: installFiles }
 const booted = new WeakMap<object, Booted>()
@@ -233,8 +238,13 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
 
     view.setTimeout(() => {
       if (!page.held) return
-      if (config.dev) page.showError(NO_WINDOW)
-      else console.warn(NO_WINDOW)
+      if (config.dev) {
+        page.showError(NO_WINDOW)
+        return
+      }
+      console.warn(NO_WINDOW)
+      // Under an error shown before it, the line is not drawn; a window that loads the page takes it away.
+      if (global.document !== undefined) drawNotice(global.document, STILL_STARTING)
     }, NO_WINDOW_MS)
   }
 
