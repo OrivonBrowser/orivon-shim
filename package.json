@@ -36,6 +36,7 @@
     "./electron/boot": "./dist/electron/boot.js",
     "./electron/runtime": "./dist/electron/runtime.js",
     "./aliases": "./dist/aliases.json",
+    "./electron/utility-process": "./dist/electron/utility-process.js",
     "./electron/*.js": "./src/shim-electron/*.ts",
     "./*.js": "./src/shim/*.ts",
     "./*.json": "./src/shim/*.json",

@@ -72,8 +72,9 @@ describe('the Node modules', () => {
   }, 60_000)
 
   it('shares a module two entries import: one file holds it, and both entries load it from there', () => {
-    // The shared runtime is no entry of that build: a classic script, it holds every module it gives out itself.
-    const holding = filesUnder(out).filter((file) => file.endsWith('.js') && file !== 'electron/runtime.js' && readFileSync(join(out, file), 'utf8').includes('// src/shim/orivon-global.ts'))
+    // The shared runtime and the script of a utility process's Worker are no entries of that build: classic scripts, each holds every module it gives out itself.
+    const whole = ['electron/runtime.js', 'electron/utility-process.js']
+    const holding = filesUnder(out).filter((file) => file.endsWith('.js') && !whole.includes(file) && readFileSync(join(out, file), 'utf8').includes('// src/shim/orivon-global.ts'))
     expect(holding).toHaveLength(1)
     expect(holding[0]).toMatch(/^chunks\//)
     const chunk = holding[0]!.slice('chunks/'.length)
@@ -211,5 +212,16 @@ describe('the Electron files', () => {
     expect(code).toContain('// src/shim/orivon-global.ts')
     expect(code).toContain('// src/shim-electron/factories.ts')
     expect(code).toContain('@orivon/shim, MIT License.')
+  })
+
+  it('writes the script the Worker of a utility process starts from as one classic script, which the package exports', () => {
+    const code = readFileSync(join(out, 'electron', 'utility-process.js'), 'utf8')
+    expect(() => new Script(code)).not.toThrow()
+    // The Node layer a child runs on, and the half of a utility process that runs in its Worker.
+    expect(code).toContain('// src/shim/worker/early-globals.ts')
+    expect(code).toContain('// src/shim/child-process/utility-runtime.ts')
+    expect(code).toContain('@orivon/shim, MIT License.')
+    const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { exports: Record<string, unknown> }
+    expect(manifest.exports['./electron/utility-process']).toBe('./dist/electron/utility-process.js')
   })
 })

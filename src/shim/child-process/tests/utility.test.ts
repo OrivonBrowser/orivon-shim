@@ -6,17 +6,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import type { BootConfig } from '../../../shim-electron/boot-contract.js'
-import { REAL_FACTORIES } from '../../../shim-electron/factories.js'
 import { MessageChannelMain, type MessagePortMain } from '../../../shim-electron/ipc.js'
-import { createElectronRuntime, type ElectronModule } from '../../../shim-electron/runtime.js'
-import type { ProcessLike, RuntimeApi, RuntimeSeed } from '../../../shim-electron/seams.js'
-import { pageOrivon } from '../../../shim-electron/tests/support/real-page.js'
-import { fakePageHost } from '../../../shim-electron/tests/support/seam-fakes.js'
-import { registerUtilityLaunch, type UtilityProcess } from '../../../shim-electron/utility-process.js'
+import { registerUtilityLaunch } from '../../../shim-electron/utility-process.js'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
 import { createUtilityLaunch } from '../utility.js'
 import type { ParentPort, UtilityScope } from '../utility-runtime.js'
 import { InProcessUtilityWorker, scripts, unavailable, utilityWorkers } from './support/in-process-utility.js'
+import { endAll, once, utilityPage, type UtilityPage } from './utility-page.js'
 
 const SITE = 'https://utility-unit.test'
 const APP = '/orivon/app/.orivon/install/app'
@@ -60,46 +56,15 @@ interface UtilityProcessObject {
 const processOf = (scope: UtilityScope): UtilityProcessObject => scope.process as unknown as UtilityProcessObject
 type Require = (id: string) => unknown
 
-interface Started {
-  readonly runtime: RuntimeApi
-  readonly electron: ElectronModule
-  readonly utilityProcess: { fork: (path: string, args?: unknown, options?: unknown) => UtilityProcess }
-  readonly main: ProcessLike
-  readonly reported: unknown[]
-}
-
 let disk: RealDiskFs
-const forked: UtilityProcess[] = []
+let page: UtilityPage | undefined
 
-/** The runtime of a built page whose main has run: the real parts and modules, and `app` ready. */
-async function started (config: BootConfig = CONFIG): Promise<Started> {
-  const reported: unknown[] = []
-  const task = (run: () => void): void => { setImmediate(run) }
-  const seed: RuntimeSeed = {
-    orivon: { ...disk.orivon, app: pageOrivon().app } as unknown as Orivon,
-    config,
-    global: {
-      location: { href: `${SITE}/sub/index.html` } as Location,
-      process: { versions: { node: '24.0.0' }, argv: [], execPath: '', env: { HOME: '/orivon/app' }, platform: 'linux' }
-    },
-    page: fakePageHost({ task }),
-    task,
-    report: (error) => { reported.push(error) }
-  }
-  const runtime = createElectronRuntime(seed, REAL_FACTORIES)
-  await runtime.parts.app.load()
-  runtime.parts.app.ready()
-  const electron = runtime.require('electron') as ElectronModule
-  const utilityProcess = electron.utilityProcess as Started['utilityProcess']
-  const fork: Started['utilityProcess']['fork'] = (...args) => {
-    const child = utilityProcess.fork(...args)
-    forked.push(child)
-    return child
-  }
-  return { runtime, electron, utilityProcess: { fork }, main: runtime.process('main'), reported }
+/** The runtime of a built page whose main has run. */
+async function started (config: BootConfig = CONFIG): Promise<UtilityPage> {
+  page = await utilityPage(config, `${SITE}/sub/index.html`, disk.orivon as Orivon)
+  return page
 }
 
-const once = async (child: UtilityProcess, event: string): Promise<unknown[]> => await new Promise((resolve) => { child.once(event, (...args: unknown[]) => { resolve(args) }) })
 const settle = async (): Promise<void> => { await new Promise((resolve) => { setTimeout(resolve, 10) }) }
 
 beforeEach(async () => {
@@ -109,9 +74,8 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  for (const child of forked.splice(0)) {
-    if (child.pid !== undefined && child.kill()) await once(child, 'exit')
-  }
+  await endAll(page)
+  page = undefined
   registerUtilityLaunch(null)
   scripts.clear()
   unavailable.clear()

@@ -113,11 +113,9 @@ function nodeNamespace (namespace: unknown): unknown {
   const exported = (namespace as { default?: unknown }).default
   const names = Object.keys(namespace)
   if (names.length !== 1 || names[0] !== 'default' || exported === null || (typeof exported !== 'object' && typeof exported !== 'function')) return namespace
-  const shaped: Record<string, unknown> = {}
-  for (const name of Object.keys(exported)) {
-    if (name !== 'default' && name !== 'then') Object.defineProperty(shaped, name, { enumerable: true, get: () => (exported as Record<string, unknown>)[name] })
-  }
-  return Object.defineProperty(shaped, 'default', { enumerable: true, value: exported })
+  // As Node names them: the members as they are once the file has run. `then` is left out, or awaiting the namespace would call it.
+  const { then: _then, ...members } = exported as Record<string, unknown>
+  return { ...members, default: exported }
 }
 
 /** The path of a `require` or `import()` argument that names a file by where it is: an absolute path, or its `file:` URL. */

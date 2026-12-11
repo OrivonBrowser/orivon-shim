@@ -12,6 +12,15 @@ Also `thread.ts`'s `Worker`, `worker_threads`' target (`../polyfills/worker-thre
 `child_process`'s: it lives beside `fork` because it wraps the same `ChildProcess` and reuses
 `spawn.ts`'s `launchChild()`, minus IPC and plus its own `parentPort` `MessageChannel`.
 
+Also the halves of an Electron utility process that need the Node layer, which
+[`../../shim-electron/`](../../shim-electron/) may not import: `utility.ts`, the page's launch,
+handed to [`utility-process.ts`](../../shim-electron/utility-process.ts) (`utilityProcess.fork`)
+through its `registerUtilityLaunch`; `utility-runtime.ts`, what runs in the Worker; and
+`utility-worker.ts`, the script that Worker starts from, which a build places
+(`@orivon/shim/electron/utility-process`). They live beside `fork` for the reason a thread does: the
+same `ChildProcess` and `launchChild()`, and always a Worker of the page itself. They are no part of
+the `child_process` module: `index.ts` imports none of them.
+
 `host-client.ts` is [ADR-0046](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0046-an-app-s-children-live-until-its-last-page-closes.md)'s
 page-side half: the connection handshake to the app's own child host, and the remote-Worker
 adapter `launchChild()` (`spawn.ts`) routes a spawn or a fork through alike, whenever a host
@@ -33,7 +42,37 @@ the app's own code holds them at, so a program given a path in either form finds
 `events` and `stream` polyfills.
 
 **What it must never import.** `electron`, or [`../../broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker): see the parent
-README.
+README. The three `utility*.ts` files alone import [`../../shim-electron/`](../../shim-electron/)
+(the seam to `utilityProcess.fork`, `MessagePortMain`, the emitter), and nothing of the
+`child_process` module imports them.
+
+**An Electron utility process** runs a file the app lists under `electron.processes`, in a Worker
+whose first script is `utility-worker.ts`: the Node layer of a forked child, and every built-in the
+page's shared runtime carries, so a bundle built with the modules shared finds each through
+`globalThis.__orivonElectron.runtime.require`. The Worker is a classic one for a process built as a
+classic script and a module one for a process built as an ES module; the one script starts both.
+Around the process's code (`utility-runtime.ts`): `process.type` (`'utility'`), `process.argv`,
+`process.env` (the Worker's own directory variables under the ones `fork` gave),
+`process.parentPort`, and a `require` that also answers another listed file by the absolute path
+the app has for it, as its bundle, run once. A Worker cannot intercept `import()`, so a build does
+two things for that:
+
+- it lowers `import()` to `require` (esbuild's `supported: { 'dynamic-import': false }`), so an
+  `import(path)` it cannot read calls the Worker's `require`;
+- it gives a classic bundle the global name `__orivonElectronProcess`, where the Worker reads the
+  bundle's exports once `importScripts` has run it.
+
+An ES-module bundle is answered as a promise of its namespace, which the lowered `import()`
+resolves to; a plain `require` of one gets that promise. A process built as an ES module loads only
+listed files built as ES modules, since a module Worker has no `importScripts`.
+
+What the process posts, its output and its end travel the Worker's own channel, in the order sent;
+what its parent posts travels a `MessageChannel` the process starts reading at its first `message`
+listener (`utility.ts`). The process ends by `process.exit`, by its parent's `kill()`, or by an
+error nobody caught, whose stack goes to its `stderr` before it ends with 1; one with nothing
+pending keeps waiting for a message. A synchronous file call, and so a database file of
+`node:sqlite`, works in this Worker where it works in any: in a cross-origin isolated app
+([`../worker/`](../worker/)).
 
 **How a command resolves** (`program.ts`): a path on the app's own origin, tried as given and with
 `.wasm` added. A preview1 program runs; a WASI 0.2 component runs from the jco output the port
