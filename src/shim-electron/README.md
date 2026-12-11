@@ -26,7 +26,9 @@ or Orivon's `src/preload/`: nothing here needs either; if something does, raise 
 ## How the parts fit
 
 [`seams.ts`](seams.ts) declares the parts the runtime behind `electron` is made of: the page host (what holds the page
-of a built Electron app until its first window loads), the IPC bus, the app core and the window model. For each it
+of a built Electron app until its first window loads), the IPC bus, the app core and the window model. It re-exports
+the three files that declare the rest by what they describe: `runtime-seam.ts` (what a part's factory is given, and
+the two globals), `ipc-seam.ts` (the bus) and `window-seam.ts` (the windows and their `webContents`). For each part it
 holds the type of the part and of the single argument its factory takes, names the file the part lives in, and says
 in the comment on each member what the part does and in which order: what runs at once and what in a later task, what
 is queued and until when. A fake written from those comments behaves as the real part does.
@@ -73,8 +75,9 @@ The boot in the frame's page takes `orivon` and `process` from the tab and joins
 `contextBridge`, `getCurrentWindow()` and `getCurrentWebContents()` are the frame's, and every other member is the
 tab's. A message between the two realms is structured-cloned.
 
-**`support-rows.ts` holds, as rows, what a member of `electron` does here** where that is not simply the real thing.
-The rows are the source of the `electron.*` modules of [`support.json`](../shim/support.json).
+**`support-rows.ts` holds, as rows, what a member of `electron` does here** where that is not simply the real thing,
+with `support-rows-modules.ts` (the rows of the modules beside the app, its windows and IPC) and `support-row.ts` (the
+shape of a row). The rows are the source of the `electron.*` modules of [`support.json`](../shim/support.json).
 
 **Tests.** `tests/support/seam-fakes.ts` holds a fake of each part; a part's own test passes its neighbours' fakes where
 the real ones would go. `tests/seams.test.ts` composes the fakes and runs one app start through them, so the order
