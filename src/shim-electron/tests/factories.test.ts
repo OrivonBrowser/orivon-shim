@@ -102,10 +102,19 @@ describe('REAL_FACTORIES', () => {
 
   it('an export no file builds is made from its rows: its listed members answer, any other throws by name', () => {
     const { electron } = realPage()
-    expect([electron.crashReporter.start({ submitURL: 'https://example.com/' }), electron.globalShortcut.register('CmdOrCtrl+P', () => {})]).toEqual([undefined, false])
+    expect([electron.crashReporter.start({ submitURL: 'https://example.com/' }), electron.autoUpdater.checkForUpdates()]).toEqual([undefined, undefined])
     expect(electron.powerMonitor.on('suspend', () => {})).toBe(electron.powerMonitor)
     expect(thrown(() => electron.nativeImage.createFromPath('/orivon/app/icon.png'))).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'nativeImage.createFromPath' })
     expect(thrown(() => electron.powerMonitor.somethingElse())).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'powerMonitor.somethingElse' })
+  })
+
+  it('globalShortcut, whose own row says it throws: it reads as an object, and every function of it throws by name and says why', () => {
+    const { electron } = realPage()
+    expect([typeof electron.globalShortcut, typeof electron.globalShortcut.register]).toEqual(['object', 'function'])
+    for (const call of [() => electron.globalShortcut.register('CmdOrCtrl+P', () => {}), () => electron.globalShortcut.unregisterAll()]) {
+      expect(thrown(call)).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', message: expect.stringContaining('a tab cannot take keys from other apps') })
+    }
+    expect(thrown(() => electron.globalShortcut.register('CmdOrCtrl+P', () => {})).api).toBe('globalShortcut.register')
   })
 
   it('a member of app, a window or a webContents that no row names throws by name, or rejects by name where Electron answers a promise', async () => {

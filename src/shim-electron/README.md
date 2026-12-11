@@ -83,8 +83,8 @@ listener exists, works before `whenReady()` and keeps the page's links held unti
 **A `Menu` keeps its structure and is never shown; a `Tray` shows no icon (`menu.ts`, `tray.ts`).** An app reads its
 application menu back and sets `enabled` and `checked` on the items, so the structure is real, and nothing draws it.
 What a member of `electron` does where no file builds it (nothing, a rejection, a throw) is one table,
-`support-rows.ts`: `inert.ts` gives each such member to its module, class or instance, and `support.json` is
-written from the same rows.
+`support-rows.ts`: `inert.ts` gives each such member to its module, class or instance, makes the export whose own row
+says every function of it throws (`globalShortcut`), and `support.json` is written from the same rows.
 
 **One refusal mechanism, `unimplemented.ts`'s `refusingProxy`**, reused for an export of Electron no file here
 builds (`systemPreferences`, `contentTracing` and the rest: `runtime.ts`'s stand-ins), for one extra method (`dialog`'s others), and

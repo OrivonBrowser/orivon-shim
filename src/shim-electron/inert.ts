@@ -6,7 +6,10 @@
 // or the one session. A member a file built always wins, so a row never changes what works, and a row that says
 // `works`, `partial` or `different` installs nothing: it describes what a file built. An export no file builds, and a
 // row names a member of, is made here: an object, an emitter when a row names its `on`, whose other members throw by
-// name. A row of an export itself (`BrowserWindow`, `Tray`) installs nothing either.
+// name. A row of an export itself (`BrowserWindow`, `Tray`) installs nothing either, but one: where the row says the
+// export throws and no file builds it, the export is made here so that every function of it throws by name for the
+// row's reason, and so does calling or constructing it where Electron's is a class or a function. A member is given
+// by plain assignment, so an app may replace it as it may any member.
 //
 // Then the rule of `UNLISTED` in `support-rows.ts`, for the members no row names. An object that refuses unknown
 // names itself (`refusingProxy`) already throws by name for them; a class does not, and neither knows which of
@@ -15,6 +18,7 @@
 
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
+import EXPORT_DATA from './generated/electron-exports.json'
 import type { ElectronExports, ModuleFactory } from './seams.js'
 import { SUPPORT_ROWS, type SupportRow, type SupportValue } from './support-rows.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
@@ -88,6 +92,9 @@ export const ELECTRON_FUNCTIONS: ElectronFunctions = [
   }
 ]
 
+/** The exports of Electron that are objects: any other is a class or a function, which can be called. */
+const OBJECT_EXPORTS: ReadonlySet<string> = new Set(EXPORT_DATA.exports.filter((each) => each.type === 'module').map((each) => each.name))
+
 type Holder = Record<string, unknown>
 
 const isHolder = (value: unknown): value is Holder => (typeof value === 'object' && value !== null) || typeof value === 'function'
@@ -110,6 +117,12 @@ function refuseByRow ({ api, note }: SupportRow): Error {
 /** The error of a function of Electron no row names. */
 const refuseUnlisted = (api: string): Error => notConsidered(api)
 
+/** An export whose own row says it throws: an object for one of Electron's objects, a function for any other, and every member a function that throws. */
+function throwingExport (row: SupportRow): unknown {
+  const callable = named(row.api, function (): never { throw refuseByRow(row) })
+  return refusingProxy(OBJECT_EXPORTS.has(row.api) ? {} : callable, (member) => refuseByRow({ ...row, api: `${row.api}.${member}` }))
+}
+
 /** The member a row describes, for a row that says it does nothing, rejects or throws. */
 function memberOf (row: SupportRow, name: string): unknown {
   if (row.behaviour === 'inert') return named(name, () => copyOf(row.returns))
@@ -130,12 +143,6 @@ function refusesForAReason (standIn: unknown): boolean {
     return (error as { reason?: unknown } | null)?.reason !== 'unimplemented'
   }
   return true
-}
-
-/** Gives `holder` the member. On a prototype or an instance it is not enumerable, as a method of a class is not. */
-function give (holder: Holder, name: string, member: unknown, kind: SupportRow['kind']): void {
-  if (kind === 'static') holder[name] = member
-  else Object.defineProperty(holder, name, { value: member, writable: true, configurable: true, enumerable: false })
 }
 
 /**
@@ -174,13 +181,13 @@ export function withRows (modules: readonly ModuleFactory[], rows: readonly Supp
       // A member of a member (`session.cookies.set`): each object on the way is made where nothing built it.
       for (const segment of path) {
         if (holder === undefined) break
-        if (!(segment in holder)) give(holder, segment, {}, row.kind)
+        if (!(segment in holder)) holder[segment] = {}
         const next = holder[segment]
         holder = isHolder(next) ? next : undefined
       }
       if (holder === undefined || name === undefined || name in holder) continue
       if (row.behaviour === 'throws' && refusesForAReason(holder[name])) continue
-      give(holder, name, memberOf(row, name), row.kind)
+      holder[name] = memberOf(row, name)
     }
 
     for (const { owner, kind, names } of functions) {
@@ -192,11 +199,12 @@ export function withRows (modules: readonly ModuleFactory[], rows: readonly Supp
         // A holder that refuses unknown names itself already throws by name; only a promise is missing from its answer.
         if (name in holder || (!promise && typeof holder[name] === 'function')) continue
         const api = `${owner}.${name}`
-        give(holder, name, named(name, promise ? async () => { throw refuseUnlisted(api) } : () => { throw refuseUnlisted(api) }), kind)
+        holder[name] = named(name, promise ? async () => { throw refuseUnlisted(api) } : () => { throw refuseUnlisted(api) })
       }
     }
 
     for (const [name, module] of Object.entries(made)) given[name] = refusingProxy(module as object, (member) => notConsidered(`${name}.${member}`))
+    for (const row of rows) if (row.behaviour === 'throws' && !row.api.includes('.') && !(row.api in built)) given[row.api] = throwingExport(row)
     return given
   }
 }

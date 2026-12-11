@@ -160,14 +160,17 @@ async function failsNaming (value: (...args: never[]) => unknown, member: string
 /**
  * What is wrong with one Electron member, against the module; empty when the row is true of it. A static member is
  * read off the export, an instance member off a live object of the export's kind (a window, a `webContents`, the
- * default session, a menu), and a member of a member (`cookies.set`) down its path.
+ * default session, a menu), and a member of a member (`cookies.set`) down its path. A row that says an export
+ * which is an object throws speaks of every function of it, so a function of a name no export has is read off it.
  */
 export async function electronProblems (electron: Record<string, unknown>, row: ElectronRowRef): Promise<string[]> {
   const where = `${row.module}.${row.member}`
   const owner = row.module === 'electron' ? '' : row.module.slice('electron.'.length)
   const exportName = owner === '' ? row.member : owner
   if (electron[exportName] === undefined || electron[exportName] === null) return [`${where}: the module has no export ${exportName}`]
-  const { value } = rowTarget(electron, { owner, member: row.member, kind: row.kind })
+  const target = rowTarget(electron, { owner, member: row.member, kind: row.kind }).value
+  const whole = owner === '' && row.behaviour === 'throws' && typeof target === 'object' && target !== null
+  const value = whole ? (target as Record<string, unknown>).anyFunctionOfIt : target
   if (row.behaviour === 'throws' || row.behaviour === 'rejects') {
     if (typeof value !== 'function') return [`${where}: marked ${row.behaviour} but reads ${typeof value}`]
     return await failsNaming(value as (...args: never[]) => unknown, row.member) ? [] : [`${where}: marked ${row.behaviour} but a call does not fail naming the member`]

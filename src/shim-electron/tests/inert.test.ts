@@ -90,7 +90,7 @@ describe('where a row\'s member is installed', () => {
     ])
     const panel = new electron.Panel()
     expect([electron.Panel.fromId(1), panel.hide(), panel.real()]).toEqual([null, undefined, 'real'])
-    expect([Object.hasOwn(Panel.prototype, 'hide'), Object.keys(Panel.prototype), Object.keys(panel)]).toEqual([true, [], []])
+    expect([Object.hasOwn(Panel.prototype, 'hide'), Object.keys(panel)]).toEqual([true, []])
   })
 
   it('the rows of what the parts give: app, BrowserWindow and a webContents', () => {
@@ -132,9 +132,40 @@ describe('an export no file builds and a row names a member of', () => {
     expect([electron.powerMonitor.listenerCount('suspend'), electron.powerMonitor.isOnBatteryPower(), heard]).toEqual([1, false, []])
   })
 
-  it('a row of the export itself builds nothing: the stand-in stays', () => {
-    const electron = compose([], [row('WebContentsView', 'throws')])
+  it('a row of the export itself that says anything but throws builds nothing: the stand-in stays', () => {
+    const electron = compose([], [row('WebContentsView', 'different'), row('systemPreferences', 'inert')])
     expect(thrown(() => new electron.WebContentsView())).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'WebContentsView' })
+    expect(thrown(() => electron.systemPreferences.getColor('window'))).toMatchObject({ reason: 'unimplemented', api: 'systemPreferences.getColor' })
+  })
+})
+
+describe('an export no file builds whose own row says it throws', () => {
+  const rows = [
+    row('systemPreferences', 'throws', { note: 'Throws an error that names the function: a page cannot ask the system.' }),
+    row('WebContentsView', 'throws')
+  ]
+
+  it('is an object where Electron\'s is one, and every function of it throws by name, saying why in the row\'s words', () => {
+    const electron = compose([], rows)
+    expect([typeof electron.systemPreferences, typeof electron.systemPreferences.getColor]).toEqual(['object', 'function'])
+    expect(thrown(() => electron.systemPreferences.getColor('window'))).toMatchObject({
+      name: 'ElectronShimError',
+      reason: 'desktop-shell',
+      api: 'systemPreferences.getColor',
+      message: 'systemPreferences.getColor is not supported in an Orivon tab: a page cannot ask the system.'
+    })
+  })
+
+  it('is a function where Electron\'s is a class: constructing it throws by name, and so does a function read off it', () => {
+    const electron = compose([], rows)
+    expect(typeof electron.WebContentsView).toBe('function')
+    expect(thrown(() => new electron.WebContentsView())).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'WebContentsView' })
+    expect(thrown(() => electron.WebContentsView.fromId(1))).toMatchObject({ reason: 'desktop-shell', api: 'WebContentsView.fromId' })
+  })
+
+  it('stays as it was built where a file builds the export, or a row names a member of it', () => {
+    const electron = compose([() => ({ systemPreferences: { getColor: () => 'red' } })], [...rows, row('WebContentsView.fromId', 'inert', { returns: null })])
+    expect([electron.systemPreferences.getColor('window'), electron.WebContentsView.fromId(1)]).toEqual(['red', null])
   })
 })
 

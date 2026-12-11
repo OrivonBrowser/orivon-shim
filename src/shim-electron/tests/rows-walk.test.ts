@@ -50,21 +50,27 @@ describe('every support row, against the electron module of the real parts', () 
     expect(wrong).toEqual([])
   })
 
-  it('rejects: a call answers a promise, and the promise rejects naming the member', async () => {
+  it('rejects: a call answers a promise, and the promise rejects naming the member, for a reason of its own', async () => {
     const electron = await composed()
     for (const row of of('rejects')) {
       const { answer, threw } = called(electron, row)
       expect(threw, `${row.api} threw where it should have answered a promise`).toBeUndefined()
       expect(answer, row.api).toBeInstanceOf(Promise)
       await expect(answer, row.api).rejects.toMatchObject({ name: 'ElectronShimError', api: row.api, message: expect.stringContaining(row.api) })
+      await expect(answer, row.api).rejects.not.toMatchObject({ reason: 'unimplemented' })
     }
   })
 
-  it('throws: a call throws naming the member, and reading it is safe', async () => {
+  it('throws: a call throws naming the member, for a reason of its own', async () => {
     const electron = await composed()
     for (const row of of('throws')) {
-      const { threw } = called(electron, row)
-      expect(threw, row.api).toMatchObject({ name: 'ElectronShimError', api: row.api, message: expect.stringContaining(row.api) })
+      const { value } = rowTarget(electron, refOf(row))
+      // A row of an export that is an object speaks of every function of it.
+      const whole = typeof value === 'object' && value !== null && !row.api.includes('.')
+      const api = whole ? `${row.api}.anyFunctionOfIt` : row.api
+      const threw = whole ? called(electron, { ...row, api }).threw : called(electron, row).threw
+      expect(threw, row.api).toMatchObject({ name: 'ElectronShimError', api, message: expect.stringContaining(row.api) })
+      expect(threw.reason, `${row.api} refuses as a member nobody considered`).not.toBe('unimplemented')
     }
   })
 
