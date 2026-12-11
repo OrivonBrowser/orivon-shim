@@ -170,16 +170,18 @@ pull request into Orivon's `main` and runs the end-to-end specs Orivon selects f
 `orivon-e2e` job is the status to require before a merge.
 [`RELEASING.md`](RELEASING.md) says how a version reaches npm.
 
-Some files are generated, and a test fails when one is stale. Rewrite it with its switch, then
-review the diff; never edit it by hand:
+Some files are generated, and a test or a check fails when one is stale. Rewrite it with its switch (set for a
+test run) or its command, then review the diff; never edit it by hand:
 
-| Switch | Rewrites |
+| Switch or command | Rewrites |
 |---|---|
-| `ORIVON_WRITE_PLUGIN_JS=1` | `src/shim/bundler/index.js` and `index.d.ts`, from `esbuild-plugin.ts` |
+| `ORIVON_WRITE_PLUGIN_JS=1` | `src/shim/bundler/index.js` and `index.d.ts`, the package's entry, from `esbuild-plugin.ts` and `plugin-options.ts` |
 | `ORIVON_WRITE_ALIAS_TABLE=1` | `src/shim/bundler/alias-table.generated.json`, from `module-map.ts` |
 | `ORIVON_WRITE_SHIM_REFUSALS=1` | each `generated/` folder's refusal stand-ins |
 | `ORIVON_WRITE_NODE_BUILTIN_EXPORTS=1` | `src/shim/node-builtin-exports.generated.json` |
 | `ORIVON_WRITE_WORKER_RUNTIME=1` | `src/shim/worker/runtime.generated.json` |
+| `node scripts/build-support.ts` | the `electron.*` modules and `missing.electron` of `src/shim/support.json`, from `src/shim-electron/support-rows.ts` (`npm run check:support`) |
+| `node scripts/electron-exports.mjs <electron.d.ts>` | `src/shim-electron/generated/electron-exports.json` and `exports.ts`, from the `electron.d.ts` of the Electron the shim follows (`npm run check:electron-exports`) |
 
 Each folder under `src/` has a `README.md`: what is in it, what it may depend on, what it must
 never import.

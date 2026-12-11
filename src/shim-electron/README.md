@@ -1,18 +1,25 @@
 # `src/shim-electron/`: the `electron` module compatibility package
 
-**What lives here.** Electron's `app`, `dialog`, `safeStorage`, `desktopCapturer`, `clipboard`, `shell`, `powerSaveBlocker`,
-`ipcRenderer`/`ipcMain`, `BrowserWindow`, `Menu` and `Tray`, rebuilt (or refused by name) on `orivon.*`, so a ported app's
-`require('electron')` resolves instead of failing to load. What each API maps to, and which
-refuse, is [`compatibility-matrix.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/planning/compatibility-matrix.md) Table 2's
-`electron` table. The module has every export name of Electron: one no file here builds can be imported and passed
-around, and refuses as `'unimplemented'` when it is used (`runtime.ts`).
+**What lives here.** Electron's `electron` module, rebuilt on `orivon.*` and on the page itself, so a ported app's
+`require('electron')` resolves instead of failing to load: `app`, `BrowserWindow` and `webContents`, `ipcMain` and
+`ipcRenderer`, `contextBridge`, `dialog`, `shell`, `clipboard`, `safeStorage`, `desktopCapturer`, `powerSaveBlocker`,
+`session`, `protocol`, `net`, `Menu`, `Tray`, `nativeTheme`, `screen`, `webFrame`, `utilityProcess` and the remote
+module; the boot a built Electron app's pages start with (`boot.ts`); and the identity script of a page that imports
+`electron` with no main. What each member does here is a row of [`support-rows.ts`](support-rows.ts), from which
+[`support.json`](../shim/support.json) is written. The module has every export name of Electron: one no file here
+builds can be imported and passed around, and refuses as `'unimplemented'` when it is used (`runtime.ts`).
 
 It is the second of the matrix's adapter families, a sibling of [`src/shim/`](../shim/README.md)
-(the Node stdlib family), not part of it. Three exceptions: `src/shim/` imports this package's
-`unimplemented.ts` (`refusingProxy`, A135, A160) and `picked-paths.ts` (the table of stand-in paths
-`dialog` fills and `src/shim/fs/` reads) directly, and its `bundler/shared-runtime.ts`, the one script a built
-Electron app's pages share, imports `runtime.ts` and `factories.ts` to compose the runtime and hand it the Node
-built-ins. The reverse must not happen.
+(the Node stdlib family), not part of it. `src/shim/` imports a few files of this folder directly, and the reverse
+must not happen:
+
+- `unimplemented.ts` (`refusingProxy`, A135, A160), and `picked-paths.ts`, the table of stand-in paths `dialog` fills
+  and `src/shim/fs/` reads.
+- `bundler/shared-runtime.ts`, the one script a built Electron app's pages share, imports `runtime.ts`, `factories.ts`
+  and `seams.ts` to compose the runtime and hand it the Node built-ins, and gives `utility-process.ts` the launch that
+  starts a utility process.
+- `child-process/utility.ts` and `utility-runtime.ts`, that launch and the half of a utility process that runs in its
+  Worker, import `utility-process.ts`, `ipc.ts` (`MessagePortMain`), `emitter.ts` and `unimplemented.ts`.
 
 **What it depends on.** [`src/contracts/`](../contracts/) (types only) and the `window.orivon`
 global the preload installs before app code runs.
@@ -68,6 +75,13 @@ fetches the index and the parts that hold a file it has to write, and writes eac
 writes only what changed since the set it wrote before, removes what that set had and this one has not, and writes the
 stamp last, so a run that stops starts again.
 
+**A utility process runs in a Worker of the page (`utility-process.ts`).** `utilityProcess.fork` finds the bundle the
+build made of a file `orivon.json` lists, and a launch starts a Worker that runs it with Node's `process` and
+`process.parentPort`. This folder holds the page's half: the arguments as Electron reads them, the object `fork`
+answers, and the rule by which a path names a listed file. The launch and the Worker's half are in
+`src/shim/child-process/`, because they run the Node layer, which this folder cannot import; the runtime script
+(`src/shim/bundler/shared-runtime.ts`) registers the launch as it composes the runtime (`registerUtilityLaunch`).
+
 **A window after the first runs hidden.** The tab is the first window. A later one loads a page the build lists
 hidden, and `hidden-frame.ts` adds that page to the tab's document as an `<iframe>` that is laid out and never painted.
 The boot in the frame's page takes `orivon` and `process` from the tab and joins the tab's runtime
@@ -100,11 +114,12 @@ and AirGap Vault's documented non-keyring fallbacks check for.
 
 **`app-links.ts` backs the links half of `app` on `orivon.app`, and answers differently from Electron where the person
 decides.** `setAsDefaultProtocolClient(scheme)` returns at once, as Electron's does, but the answer is `true` only when the
-app already is the default: otherwise it asks `requestSchemeHandler` (which needs a click or key press, and a scheme the
-manifest lists) and answers `false` while the question is open, so `isDefaultProtocolClient` is what reads the result. That
-read is the state as the app loaded plus the app's own requests since, and a change made in Settings shows at the next start;
-`removeAsDefaultProtocolClient` answers `false`. `app.on('open-url', (event, url))` subscribes to `onOpenUrl` only while a
-listener exists, works before `whenReady()` and keeps the page's links held until then
+app already is the default: otherwise, after `ready`, it asks `requestSchemeHandler` (which needs a click or key press, and
+a scheme the manifest lists) and answers `false` while the question is open, so `isDefaultProtocolClient` is what reads the
+result; before `ready` it asks nobody. That read is the state as the app loaded plus the app's own requests since, and a
+change made in Settings shows at the next start; `removeAsDefaultProtocolClient` answers `false`.
+`app.on('open-url', (event, url))` works before `whenReady()`, and subscribes to `onOpenUrl` only while a listener exists:
+a link sent while there is none waits, held for the page, until the app adds one
 ([`ADR-0072`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0072-a-link-scheme-an-app-declares-opens-in-the-app-the-person-chooses.md)).
 
 **A `Menu` keeps its structure and is never shown; a `Tray` shows no icon (`menu.ts`, `tray.ts`).** An app reads its

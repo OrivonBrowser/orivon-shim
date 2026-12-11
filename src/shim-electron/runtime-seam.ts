@@ -77,7 +77,11 @@ export interface RuntimeFactories {
 
 /** What the boot of a realm builds its runtime from: a seed that has a config. */
 export type BootEnv = RuntimeSeed & { readonly config: BootConfig }
-/** One step the boot runs between the gate and the runtime script (`install-files.ts`, then `identity.ts`). A rejection stops the boot, which shows it with `page.showError`. */
+/**
+ * One step the boot runs: `identity.ts`'s between the gate and the runtime script, and `install-files.ts`'s between
+ * the runtime script and `AppCore.load()`, where the config lists files. In the page of a hidden window only the
+ * identity's runs. A rejection stops the boot, which shows it with `page.showError`.
+ */
 export type BootStep = (env: BootEnv) => void | Promise<void>
 
 // ---- The two globals
@@ -110,11 +114,12 @@ export interface RuntimeGlobal {
 export interface RuntimeApi {
   readonly parts: RuntimeParts
   /**
-   * The module of `specifier`, as Node's `require` answers it: a built-in by its bare or `node:` name, and
-   * `electron`, `electron/main`, `electron/renderer`, `electron/common`, `electron/utility` and `@electron/remote`,
-   * which are one object. Reading a name `electron` does not have answers a function that throws by that name when
-   * called. A specifier the table lacks throws an error whose `code` is `MODULE_NOT_FOUND`. It is also the page's
-   * global `require`, for a call whose argument the build could not read.
+   * The module of `specifier`, as Node's `require` answers it: a built-in by its bare or `node:` name;
+   * `electron`, `electron/main`, `electron/renderer`, `electron/common`, `electron/utility`, `@electron/remote` and
+   * `@electron/remote/renderer`, which are one object; and `@electron/remote/main`, an object of its own whose
+   * `initialize` and `enable` do nothing. Reading a name `electron` does not have answers a function that throws by
+   * that name when called. A specifier the table lacks throws an error whose `code` is `MODULE_NOT_FOUND`. It is also
+   * the page's global `require`, for a call whose argument the build could not read.
    */
   require (specifier: string): unknown
   /** Adds a module to the table `require` answers from. The runtime script calls it for each built-in it carries. */

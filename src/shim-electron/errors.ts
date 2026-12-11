@@ -5,13 +5,19 @@
 
 /** Closed union: every reason this shim ever declines to do something. */
 export type ElectronShimReason =
-  /** `BrowserWindow`/`Menu`/`Tray` -- the desktop-shell row, out of scope by design (compatibility-matrix.md Table 2). */
+  /**
+   * What a tab cannot do: a member whose support row says it throws or rejects, a later window with no page listed
+   * for it, a load the tab cannot make, a quit, a dialog that would block, `shell.openPath` and its siblings.
+   */
   | 'desktop-shell'
-  /** A named path Electron's real `app.getPath` backs with a host directory Orivon has no route to (Table 3: ambient FS excluded by design). */
+  /** A folder of the person's computer, which Orivon gives an app no route to. No member of this version refuses with it. */
   | 'ambient-fs'
-  /** Spec'd in `capability-api.ts` but the broker does not implement it yet (Table 1). */
+  /** What `orivon.*` does not offer in the form Electron's member has: the synchronous `safeStorage` calls, and a decrypted value that is not text. */
   | 'not-built'
-  /** A synchronous accessor called before `app.whenReady()` resolved. */
+  /**
+   * Called before the app can answer: `utilityProcess.fork` before `ready`, and, in a page with no main, a member that
+   * answers from the manifest before the manifest has arrived.
+   */
   | 'not-ready'
   /** Anything else this package does not implement at all. */
   | 'unimplemented'
