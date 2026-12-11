@@ -1,13 +1,13 @@
 // Proves the shim's fs surface (fs/fs.ts + fs.promises + the fs.create*
 // streams) is enough to run @seald-io/nedb's REAL, UNMODIFIED Node storage
-// layer -- the first confirmed caller this branch builds for. Everything
-// else nedb needs (path, stream, events, util, crypto, its own
-// @seald-io/binary-search-tree dependency) is real Node; only `fs` is this
-// repository's concern here.
+// layer. Everything else nedb needs (path, stream, events, util, crypto, its
+// own @seald-io/binary-search-tree dependency) is real Node; only `fs` is
+// this repository's concern here. nedb-storage-bundled.test.ts runs the same
+// layer with every module it requires from the shim.
 //
 // NOT vi.mock('fs', ...) -- CONFIRMED EMPIRICALLY, NOT ASSUMED. nedb lives
-// outside this project's root (a sibling checkout, never an npm dependency
-// of this repo -- the task's own instruction), and `import()`ing an absolute
+// outside this project's root (support/nedb-location.ts: ORIVON_NEDB_DIR
+// names it, never an npm dependency of this repo), and `import()`ing an absolute
 // path outside the Vite root hands the file to NODE'S OWN loader, not
 // vite-node's transform/mock graph -- a probe (`require('fs')` inside a
 // throwaway external .cjs file) proved vi.mock('fs', ...) has no effect on
@@ -16,41 +16,17 @@
 // OWN interception point, not Vite's -- restored in `finally`, so it cannot
 // leak into another test file.
 //
-// `describe.skipIf` below makes the sibling checkout's absence an explicit,
-// visible skip rather than a failure, e.g. in CI where it does not exist.
+// `describe.skipIf` below makes nedb's absence an explicit, visible skip
+// rather than a failure, e.g. in CI where it is not installed.
 
 import Module from 'node:module'
-import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Orivon } from '../../contracts/capability-api.js'
+import { NEDB_DATASTORE, nedbAvailable, type DatastoreCtor } from './support/nedb-location.js'
 import { createRealDiskFs, isInside } from './support/real-disk-fs.js'
 
-const NEDB_ROOT = '/home/jhon/git/freetube-src/node_modules/@seald-io/nedb'
-const NEDB_DATASTORE = `${NEDB_ROOT}/lib/datastore.js`
-
-// require.resolve, not an existsSync -- depending on the shim to answer
-// "does the sibling checkout exist" would be circular. This goes through
-// Node's own module resolution, unaffected by anything below.
-const nedbRequire = createRequire(import.meta.url)
-function nedbAvailable (): boolean {
-  try {
-    nedbRequire.resolve(NEDB_DATASTORE)
-    return true
-  } catch {
-    return false
-  }
-}
-
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
-interface NedbDatastore {
-  loadDatabaseAsync: () => Promise<void>
-  insertAsync: (doc: Record<string, unknown>) => Promise<Record<string, unknown>>
-  updateAsync: (query: unknown, update: unknown, opts: unknown) => Promise<unknown>
-  compactDatafileAsync: () => Promise<void>
-  findAsync: (query: unknown) => PromiseLike<Array<Record<string, unknown>>>
-}
-type DatastoreCtor = new (opts: { filename: string, autoload: boolean }) => NedbDatastore
 
 /** `Module` typed loosely on purpose -- `_load` is a real, long-stable Node internal with no public .d.ts of its own. */
 type ModuleWithLoad = typeof Module & { _load: (request: string, parent: unknown, isMain: boolean) => unknown }
@@ -93,7 +69,7 @@ describe.skipIf(!nedbAvailable())(
       ;(globalThis as GlobalWithOrivon).orivon = disk.orivon
       try {
         await withShimAsRequiredFs(async () => {
-          const { default: Datastore } = await import(NEDB_DATASTORE) as { default: DatastoreCtor }
+          const { default: Datastore } = await import(/* @vite-ignore */ NEDB_DATASTORE as string) as { default: DatastoreCtor }
 
           // A RELATIVE filename, exactly like nedb's real desktop callers
           // pass (settings.db) -- requirement 5's own case. No leading

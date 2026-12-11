@@ -162,7 +162,9 @@ npm run build:dist              # dist/, the compiled modules; npm pack builds i
 
 Dependencies are JavaScript and WebAssembly only, so that `npm install` works on Windows, macOS and
 Linux without a compiler. The unit tests need Node 24 (its JSPI runs the `child_process` and Worker tests);
-bundling with the package needs only 22.13. CI runs the typecheck, the tests, the four guards and the two checks of
+bundling with the package needs only 22.13. Two tests run `@seald-io/nedb`'s storage layer, which is no dependency
+of this repository: `ORIVON_NEDB_DIR=<the folder of an installed @seald-io/nedb>` runs them, and without it they skip.
+CI runs the typecheck, the tests, the four guards and the two checks of
 generated files on all three systems,
 and `npm run smoke:pack`: it serves the packed tarball to npm as a registry would, installs it into a
 scratch project, bundles the example, and checks that the package holds no `npm-shrinkwrap.json` and that
