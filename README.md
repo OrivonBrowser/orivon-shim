@@ -107,7 +107,9 @@ page that imports `node:fs` and `http`, requires `path`, and imports a CommonJS 
 
 `@orivon/shim/electron` is the Electron module under the `browser` condition; under `node`, where a framework renders
 the page on a server, it is a stub whose members throw an `ElectronShimError` when called. `node:sqlite` fetches
-`sqlite3.wasm` beside its module, and each of these bundlers copies the file into the build. A TypeScript project
+`sqlite3.wasm` beside its module, and each of these bundlers copies the file into the build; a page that opens a
+database imports `@orivon/shim/node/sqlite/ready` first, an ES module whose top-level `await` is the engine's start (the
+plugin's name for it is `orivon-node-shim/sqlite-ready`). A TypeScript project
 that imports `@orivon/shim/node/<name>` by name gets `@types/node`'s types for it (`dist/types/`).
 
 `dist/` is built by `npm run build:dist` ([`scripts/build-dist.ts`](scripts/build-dist.ts)) and at pack; it is never

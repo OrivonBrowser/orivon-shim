@@ -22,6 +22,10 @@
       "types": "./src/shim/bundler/index.d.ts",
       "default": "./src/shim/bundler/index.js"
     },
+    "./node/sqlite/ready": {
+      "types": "./dist/types/sqlite/ready.d.ts",
+      "default": "./dist/node/sqlite/ready.js"
+    },
     "./node/*": {
       "types": "./dist/types/*.d.ts",
       "import": "./dist/node/*.js",
