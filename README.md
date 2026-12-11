@@ -155,12 +155,15 @@ npm run check:natives           # no dependency may need a compiler
 npm run check:page-globals      # no page global is locked against replacement
 npm run check:contracts-copy    # the contracts copy matches SOURCE.json
 npm run check:links             # every relative Markdown link resolves in this repository
+npm run check:support           # support.json's electron modules follow from the support rows
+npm run check:electron-exports  # the electron module's exports follow from electron-exports.json
 npm run build:dist              # dist/, the compiled modules; npm pack builds it too
 ```
 
 Dependencies are JavaScript and WebAssembly only, so that `npm install` works on Windows, macOS and
 Linux without a compiler. The unit tests need Node 24 (its JSPI runs the `child_process` and Worker tests);
-bundling with the package needs only 22.13. CI runs the typecheck, the tests and the four guards on all three systems,
+bundling with the package needs only 22.13. CI runs the typecheck, the tests, the four guards and the two checks of
+generated files on all three systems,
 and `npm run smoke:pack`: it serves the packed tarball to npm as a registry would, installs it into a
 scratch project, bundles the example, and checks that the package holds no `npm-shrinkwrap.json` and that
 none of its `devDependencies` is installed beneath it. `node scripts/pack-smoke.mjs --git` runs the same
