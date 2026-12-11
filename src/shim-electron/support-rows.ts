@@ -124,6 +124,8 @@ const APP_ROWS: readonly SupportRow[] = [
   ...of('app')('inert', 'setBadgeCount setUserTasks isAccessibilitySupportEnabled isEmojiPanelSupported', 'Do nothing and answer `false`: a tab shows ' +
     'no badge and has no task list.', 'does nothing and answers false', { returns: false }),
   ...of('app')('inert', 'getBadgeCount badgeCount', 'Answer `0`: a tab shows no badge.', 'always 0', { returns: 0 }),
+  ...of('app')('inert', 'isUnityRunning', 'Answers `false`, as Electron did on a Linux desktop that is not Unity: a tab is in no desktop\'s ' +
+    'launcher. Electron 44 has no such function; it is here for an app written for an older one.', 'always false', { returns: false }),
   ...of('app')('inert', 'isHardwareAccelerationEnabled', 'Answers `true`.', 'always true', { returns: true }),
   ...of('app')('inert', 'getRecentDocuments', 'Answers an empty list.', 'always empty', { returns: [] }),
   ...of('app')('inert', 'getLoginItemSettings', 'Answers that nothing opens the app at login.', 'never opens at login',
