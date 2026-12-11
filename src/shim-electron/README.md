@@ -87,7 +87,13 @@ hidden, and `hidden-frame.ts` adds that page to the tab's document as an `<ifram
 The boot in the frame's page takes `orivon` and Node's globals from the tab and joins the tab's runtime
 (`RuntimeApi.adopt`). A frame is a realm of its own, to which the browser gives none of Node's globals, so
 `frame-realm.ts` gives it the tab's `process`, `Buffer`, `setImmediate` and `clearImmediate`, and makes `global` the
-frame's own window, before any script of the page runs. The frame gets an `electron` of its own over the same app: its `ipcRenderer`, its
+frame's own window, before any script of the page runs. Every Node module the frame requires is the tab's, and each
+realm has built-in classes of its own, so the same file makes bytes and errors one kind in the two: the frame's names
+for `ArrayBuffer`, `SharedArrayBuffer`, `DataView`, the typed arrays and the error classes are the tab's classes, and
+the classes the frame began with inherit from them, so what the engine and the frame's own platform make (`fetch`,
+`TextEncoder`, a message's bytes, an error the engine throws) is an instance of the tab's class as well. Any other
+value, an array or a plain object or a promise, stays its realm's own, and nothing of the tab's realm changes. The
+frame gets an `electron` of its own over the same app: its `ipcRenderer`, its
 `contextBridge`, `getCurrentWindow()` and `getCurrentWebContents()` are the frame's, and every other member is the
 tab's. A message between the two realms is structured-cloned.
 

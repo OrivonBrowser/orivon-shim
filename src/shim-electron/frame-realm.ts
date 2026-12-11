@@ -12,11 +12,47 @@
 // The fifth, `global`, is the frame's own window. Every other name is the frame's own, as the browser made it:
 // `fetch`, `crypto`, `TextEncoder`, the timers. `require` is no global of Node: the boot installs the runtime's for
 // a page whose scripts call it (`require.ts`).
+//
+// Bytes and errors. Every module the frame's `require` answers is the tab's (`runtime.ts`), and each realm has
+// built-in classes of its own: left alone, the bytes `crypto.randomBytes` makes are no instance of the frame's
+// `Uint8Array`, the frame's `new Uint8Array()` is none of the tab's, and the same holds for an error. So for each
+// class of bytes and of errors, two things are done, both in the frame's realm:
+// - The frame's name for the class becomes the tab's class. What the frame's script makes with `new Uint8Array()` or
+//   `new Error()`, and what it tests with `instanceof`, is then the tab's kind.
+// - The prototype of the class the frame began with inherits from the tab's. The engine and the frame's own platform
+//   go on making their values from that first class, whatever the name holds: an error the engine throws, what
+//   `TextEncoder`, `fetch`, `crypto.subtle` or a `FileReader` answer, the bytes of a message. Each is now an
+//   instance of the tab's class too, in the frame's script and in a module of the tab.
+// Nothing of the tab's realm changes.
+//
+// What a hidden page can still notice:
+// - Every other value is its realm's own, a literal always: an array, a plain object, a promise, a function, a
+//   `Date`, a `Map`. One that a module returns is no instance of the frame's class, and one the frame hands a module
+//   is none of the tab's, so such a value is told by what it is (`Array.isArray`, `typeof`), never by `instanceof`.
+// - A value the engine or the platform made names the frame's first class as its `constructor`, not the class the
+//   name holds. Pointing `constructor` at the tab's class too would end the engine's short path for parts of typed
+//   arrays (`subarray`, `slice`) in the tab as well.
+// - Bytes and errors inherit from the tab's `Object.prototype`, so none is an instance of the frame's `Object`.
+// - A change the page makes through one of these names (`Uint8Array.prototype`, `Error.stackTraceLimit`) is a
+//   change of the tab's class.
 
 import type { RealmGlobal } from './seams.js'
 
 /** The globals of Node a browser gives a window no value for, bar `global`: a frame takes each from its tab. */
 export const NODE_GLOBALS = ['process', 'Buffer', 'setImmediate', 'clearImmediate'] as const
+
+/** The classes of bytes: a buffer, a view of one, and every typed array. */
+export const BYTE_CLASSES = [
+  'ArrayBuffer', 'SharedArrayBuffer', 'DataView', 'Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array',
+  'Int32Array', 'Uint32Array', 'Float16Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array'
+] as const
+
+/** `Error` and every class of the language that extends it. */
+export const ERROR_CLASSES = [
+  'Error', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError', 'AggregateError', 'SuppressedError'
+] as const
+
+type Class = (new (...args: never[]) => unknown) & { readonly prototype: object }
 
 /**
  * Gives `frame` each of Node's globals `tab` holds and `frame` does not, under the descriptor the tab has it by but
@@ -34,9 +70,25 @@ function giveNodeGlobals (frame: RealmGlobal, tab: RealmGlobal): void {
 }
 
 /**
+ * Makes each class of bytes and of errors one kind in the two realms, where both have the class (a page that is not
+ * cross-origin isolated has no `SharedArrayBuffer`, an older engine no `Float16Array`): the class `frame` began with
+ * inherits from `tab`'s, then `frame`'s name for it is `tab`'s class, under the descriptor a realm holds its own
+ * classes by. A class already shared is left, so a second call does nothing.
+ */
+function shareClasses (frame: RealmGlobal, tab: RealmGlobal): void {
+  for (const name of [...BYTE_CLASSES, ...ERROR_CLASSES]) {
+    const [first, shared] = [frame[name], tab[name]] as [Class | undefined, Class | undefined]
+    if (typeof first !== 'function' || typeof shared !== 'function' || first === shared) continue
+    Object.setPrototypeOf(first.prototype, shared.prototype)
+    Object.defineProperty(frame, name, { value: shared, writable: true, configurable: true, enumerable: false })
+  }
+}
+
+/**
  * Makes `frame`, the realm of a hidden window's page, one a script built for Node runs in, from `tab`, the realm of
  * the tab the frame is in. Called once per frame, before any script of its page.
  */
 export function joinTabRealm (frame: RealmGlobal, tab: RealmGlobal): void {
   giveNodeGlobals(frame, tab)
+  shareClasses(frame, tab)
 }

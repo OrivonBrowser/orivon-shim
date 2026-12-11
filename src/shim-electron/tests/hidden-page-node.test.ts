@@ -37,8 +37,21 @@ const hiddenPage = (script: string): string => `<!doctype html>
 <body></body>
 </html>`
 
+/**
+ * Main, and two modules of the tab's runtime, defined as the runtime script carries Node's: each makes its values in
+ * the tab's realm, and tests what it is handed against the tab's own classes.
+ */
 const MAIN = `(() => {
-  const { app, BrowserWindow, ipcMain } = ${RUNTIME_GLOBAL}.runtime.require('electron')
+  const runtime = ${RUNTIME_GLOBAL}.runtime
+  runtime.define('crypto', { randomBytes: (size) => Buffer.from('x'.repeat(size)) })
+  runtime.define('fs', {
+    writeFileSync: (path, data) => {
+      if (!(data instanceof Uint8Array)) throw Object.assign(new TypeError('The "data" argument must be an instance of Buffer, TypedArray, or DataView.'), { code: 'ERR_INVALID_ARG_TYPE' })
+      log('fs: wrote ' + data.length + ' bytes to ' + path)
+    },
+    readFileSync: (path) => { throw Object.assign(new Error("ENOENT: no such file or directory, open '" + path + "'"), { code: 'ENOENT' }) }
+  })
+  const { app, BrowserWindow, ipcMain } = runtime.require('electron')
   ipcMain.on('hidden-ready', () => { log('main: the hidden page ran to its end') })
   app.whenReady().then(() => {
     new BrowserWindow({ width: 500, height: 320 }).loadURL('file://${APP}/static/main.html')
@@ -100,5 +113,30 @@ describe('a hidden page whose script was built for Node', () => {
     for (const name of ['process', 'Buffer', 'setImmediate', 'clearImmediate']) expect([name, frame.global[name] === tab.global[name]]).toEqual([name, true])
     expect(frame.global.global).toBe(frame.global)
     expect(frame.global.global).not.toBe(tab.global.global)
+  })
+
+  it('tests the bytes a module made with `instanceof Uint8Array`, and hands a module bytes it made itself', async () => {
+    const { log, errors } = await start(`
+      var id = require('crypto').randomBytes(20)
+      if (!(id instanceof Uint8Array)) throw new TypeError('the id a module made is not a Uint8Array')
+      log('hidden: an id of ' + id.length + ' bytes is a Uint8Array, and its buffer an ArrayBuffer: ' + (id.buffer instanceof ArrayBuffer))
+      var fs = require('fs')
+      fs.writeFileSync('/orivon/app/made-here.bin', new Uint8Array([1, 2, 3]))
+      fs.writeFileSync('/orivon/app/a-view.bin', new Uint8Array(new ArrayBuffer(8), 2, 4))
+      try { fs.readFileSync('/orivon/app/none') } catch (error) { log('hidden: what a module threw is an Error: ' + (error instanceof Error) + ', code ' + error.code) }
+      try { fs.writeFileSync('/orivon/app/text.bin', 'text') } catch (error) { log('hidden: and a TypeError: ' + (error instanceof TypeError)) }
+      require('electron').ipcRenderer.send('hidden-ready')
+    `)
+    await until('the hidden page', () => errors.length > 0 || log.includes('main: the hidden page ran to its end'))
+
+    expect(errors).toEqual([])
+    expect(log).toEqual([
+      'hidden: an id of 20 bytes is a Uint8Array, and its buffer an ArrayBuffer: true',
+      'fs: wrote 3 bytes to /orivon/app/made-here.bin',
+      'fs: wrote 4 bytes to /orivon/app/a-view.bin',
+      'hidden: what a module threw is an Error: true, code ENOENT',
+      'hidden: and a TypeError: true',
+      'main: the hidden page ran to its end'
+    ])
   })
 })
