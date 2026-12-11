@@ -59,10 +59,10 @@ function stubSource (specifier: string): string {
 
 /**
  * The names an `import` of a module of the runtime is given beside the ones the module object owns, by the name the
- * runtime holds the module under. Each is exported by the module's namespace in a bundle that carries the module,
- * and answered by the module object without being a name it owns: a member the shim refuses by name when it is
- * called. esbuild's interop copies only the names an object owns, so a named import of one would read `undefined`
- * through the stub above. `tests/shared-names.test.ts` holds the file equal to what the modules export.
+ * runtime holds the module under. Each is a name of Node's module that the module's namespace exports in a bundle
+ * that carries the module, and that the module object answers without owning it: a member the shim refuses by name
+ * when it is called. esbuild's interop copies only the names an object owns, so a named import of one would read
+ * `undefined` through the stub above. `tests/shared-names.test.ts` holds the file equal to what the modules export.
  */
 type SharedNames = Readonly<Record<string, readonly string[]>>
 const SHARED_NAMES = fileURLToPath(new URL('./shared-names.generated.json', import.meta.url))

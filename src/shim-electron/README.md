@@ -7,7 +7,8 @@
 module; the boot a built Electron app's pages start with (`boot.ts`); and the identity script of a page that imports
 `electron` with no main. What each member does here is a row of [`support-rows.ts`](support-rows.ts), from which
 [`support.json`](../shim/support.json) is written. The module has every export name of Electron: one no file here
-builds can be imported and passed around, and refuses as `'unimplemented'` when it is used (`runtime.ts`).
+builds can be imported and passed around, and refuses as `'unimplemented'` when it is used (`runtime.ts`). Beside
+them it has `getOrivon` ([`get-orivon.ts`](get-orivon.ts)), the page's `window.orivon`, and `ElectronShimError`.
 
 It is the second of the matrix's adapter families, a sibling of [`src/shim/`](../shim/README.md)
 (the Node stdlib family), not part of it. `src/shim/` imports a few files of this folder directly, and the reverse

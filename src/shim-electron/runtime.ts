@@ -11,12 +11,14 @@
 //
 // The `electron` module has every export name of Electron (`generated/electron-exports.json`). A name a part or a
 // module factory gives is that value. Any other is a stand-in: it can be imported, read and passed around, and it
-// throws a named `ElectronShimError` when it is called or constructed or a member of it is called. A name Electron
-// does not have reads as a function that throws by that name when called.
+// throws a named `ElectronShimError` when it is called or constructed or a member of it is called. Beside them the
+// module has `getOrivon` and `ElectronShimError`, the two names `index.ts` exports that Electron has not. Any other
+// name Electron does not have reads as a function that throws by that name when called.
 
 import { createContextBridge } from './context-bridge.js'
 import EXPORT_DATA from './generated/electron-exports.json'
-import { refuse } from './errors.js'
+import { ElectronShimError, refuse } from './errors.js'
+import { getOrivon } from './get-orivon.js'
 import { addRemote, createRemoteMain, REMOTE_MAIN_SPECIFIER, REMOTE_SPECIFIERS } from './remote.js'
 import { createModuleTable, type ModuleTable } from './require.js'
 import { notConsidered, refusingProxy, unimplementedMember } from './unimplemented.js'
@@ -60,8 +62,8 @@ function electronOf (read: () => ElectronModule | undefined): RuntimeEnv['electr
  * Builds the IPC bus, the app core and the window model from `seed`, in that order, each from what came before it;
  * calls each module factory once with the parts, in order; and answers the runtime over the `electron` module they
  * make. The module's members, a later one replacing an earlier one of the same name: a stand-in for every export of
- * Electron; `app`, `ipcMain`, `ipcRenderer` and `BrowserWindow` from the parts; what each module factory gives;
- * `remote`, which is the module itself. Every part is given the seed and `electron()`, which answers that module.
+ * Electron; `getOrivon` and `ElectronShimError`; `app`, `ipcMain`, `ipcRenderer` and `BrowserWindow` from the parts;
+ * what each module factory gives; `remote`, which is the module itself. Every part is given the seed and `electron()`, which answers that module.
  */
 export function createElectronRuntime (seed: RuntimeSeed, factories: RuntimeFactories): RuntimeApi {
   let electron: ElectronModule | undefined
@@ -72,6 +74,8 @@ export function createElectronRuntime (seed: RuntimeSeed, factories: RuntimeFact
   const parts: RuntimeParts = { ...env, ipc, app, windows }
   const members: Record<string, unknown> = {
     ...standIns(),
+    getOrivon,
+    ElectronShimError,
     app: app.app,
     ipcMain: ipc.ipcMain,
     ipcRenderer: windows.ipcRenderer,
