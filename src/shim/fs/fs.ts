@@ -101,7 +101,7 @@ export function readFileSync (path: PathLike, options?: ReadFileOptions | string
   // orivon.fs call underneath it is not.
   const confined = toConfinedPath(path, 'open')
   if (isRootPath(confined)) rootIsDirectoryError('read')
-  const bytes = guardedSync(() => getOrivon().fs.readFileSync(confined))
+  const bytes = guardedSync(() => getOrivon().fs.readFileSync(confined), { syscall: 'open', path })
   return decode(bytes, encodingOf(options))
 }
 
@@ -245,7 +245,7 @@ export function stat (path: PathLike, ...args: readonly unknown[]): void {
 export function lstat (path: PathLike, callback: NodeCallback<NodeStats>): void
 export function lstat (path: PathLike, ...args: readonly unknown[]): void {
   const { callback } = splitTail<unknown>(args)
-  doStat(path).then((result) => callback(null, result), (error) => callback(error as Error))
+  doStat(path, 'lstat').then((result) => callback(null, result), (error) => callback(error as Error))
 }
 
 export function rm (path: PathLike, callback: NodeCallback<void>): void

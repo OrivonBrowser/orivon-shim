@@ -5,7 +5,7 @@
 // reports the fixed mode stats.ts documents. chown stays refused by name.
 
 import { doAccess } from './core.js'
-import { assertMode, confineSync, fsError, type PathLike } from './paths.js'
+import { assertMode, confineSync, fsError, pathText, type PathLike } from './paths.js'
 import type { NodeCallback } from './handle.js'
 
 export async function doChmod (path: PathLike, mode: unknown): Promise<void> {
@@ -28,5 +28,5 @@ export const lchmod = chmod
 export function chmodSyncWith (exists: (path: PathLike) => boolean, path: PathLike, mode: unknown): void {
   assertMode(mode)
   confineSync(path, 'chmod', 'fs.chmodSync')
-  if (!exists(path)) throw fsError('ENOENT', 'no such file or directory', 'chmod', typeof path === 'string' ? path : String(path))
+  if (!exists(path)) throw fsError('ENOENT', 'no such file or directory', 'chmod', pathText(path))
 }

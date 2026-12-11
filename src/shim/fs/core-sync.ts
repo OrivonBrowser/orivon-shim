@@ -34,7 +34,7 @@ export function doStatSync (path: PathLike): NodeStats {
   if (ancestor !== undefined) return toNodeStats(ancestorStat(), ancestor.path)
   const confined = confineSync(path, 'stat', 'fs.statSync')
   if (isRootPath(confined)) return toNodeStats(rootStat(), confined)
-  return toNodeStats(guardedSync(() => syncFs('fs.statSync').stat(confined)), confined)
+  return toNodeStats(guardedSync(() => syncFs('fs.statSync').stat(confined), { syscall: 'stat', path }), confined)
 }
 
 /** `lstat` and `stat` never differ here: orivon.fs resolves a symlink that stays inside the confined root transparently and denies one that would not (README.md's own "never reports a symlink as its own kind"), so there is no separate primitive for this to call. */
@@ -43,7 +43,7 @@ export function doLstatSync (path: PathLike): NodeStats {
   if (ancestor !== undefined) return toNodeStats(ancestorStat(), ancestor.path)
   const confined = confineSync(path, 'lstat', 'fs.lstatSync')
   if (isRootPath(confined)) return toNodeStats(rootStat(), confined)
-  return toNodeStats(guardedSync(() => syncFs('fs.lstatSync').stat(confined)), confined)
+  return toNodeStats(guardedSync(() => syncFs('fs.lstatSync').stat(confined), { syscall: 'lstat', path }), confined)
 }
 
 export function doWriteFileSync (path: PathLike, data: unknown, options: WriteFileOptions | string | null | undefined): void {
@@ -53,7 +53,7 @@ export function doWriteFileSync (path: PathLike, data: unknown, options: WriteFi
   const confined = confineSync(path, 'open', 'fs.writeFileSync')
   if (isRootPath(confined)) rootIsDirectoryError('open')
   const existed = !watchersExist() || tryStatSync(confined) !== false
-  guardedSync(() => { syncFs('fs.writeFileSync').writeFile(confined, bytes) })
+  guardedSync(() => { syncFs('fs.writeFileSync').writeFile(confined, bytes) }, { syscall: 'open', path })
   announceWrite(confined, existed)
 }
 
@@ -80,7 +80,7 @@ export function doMkdirSync (path: PathLike, opts: MkdirOptions | undefined): vo
   const confined = confineSync(path, 'mkdir', 'fs.mkdirSync')
   if (isRootPath(confined)) { assertRootMkdirAllowed(opts); return }
   const existed = opts?.recursive === true && watchersExist() && tryStatSync(confined) === true
-  guardedSync(() => { syncFs('fs.mkdirSync').mkdir(confined, opts) })
+  guardedSync(() => { syncFs('fs.mkdirSync').mkdir(confined, opts) }, { syscall: 'mkdir', path })
   if (!existed) announce(confined, 'rename')
 }
 
@@ -96,7 +96,7 @@ export function doReaddirSync (path: PathLike, options: ReaddirOptions | string 
   const confined = confineSync(path, 'scandir', 'fs.readdirSync')
   if (isRootPath(confined)) rootReaddirError()
   const fs = syncFs('fs.readdirSync')
-  const names = guardedSync(() => fs.readdir(confined))
+  const names = guardedSync(() => fs.readdir(confined), { syscall: 'scandir', path })
   if (typeof options === 'object' && options?.withFileTypes === true) {
     const parentPath = typeof path === 'string' ? path : confined
     return names.map((name) => {
@@ -113,7 +113,8 @@ export function doRmSync (path: PathLike, opts: RmOptions | undefined): void {
   if (isRootPath(confined)) rootNotRemovableError('rm')
   const brokerOpts = opts?.recursive === undefined ? undefined : { recursive: opts.recursive }
   try {
-    guardedSync(() => { syncFs('fs.rmSync').rm(confined, brokerOpts) })
+    // Node's rm reports a missing path from the lstat it makes first.
+    guardedSync(() => { syncFs('fs.rmSync').rm(confined, brokerOpts) }, { syscall: 'lstat', path })
   } catch (error) {
     if (opts?.force === true && (error as { code?: string }).code === 'ENOENT') return
     throw error
@@ -135,17 +136,17 @@ export function doRmdirSync (path: PathLike, opts: RmdirOptions | undefined): vo
   const confined = confineSync(path, 'rmdir', 'fs.rmdirSync')
   if (isRootPath(confined)) rootNotRemovableError('rmdir')
   const fs = syncFs('fs.rmdirSync')
+  const call = { syscall: 'rmdir', path }
   if (opts?.recursive === true) {
-    guardedSync(() => { fs.rm(confined, { recursive: true }) })
+    guardedSync(() => { fs.rm(confined, { recursive: true }) }, call)
     announce(confined, 'rename')
     return
   }
-  const pathText = typeof path === 'string' ? path : confined
-  const stat = guardedSync(() => fs.stat(confined))
-  if (!stat.isDirectory) throw fsError('ENOTDIR', 'not a directory', 'rmdir', pathText)
-  const entries = guardedSync(() => fs.readdir(confined))
-  if (entries.length > 0) throw fsError('ENOTEMPTY', 'directory not empty', 'rmdir', pathText)
-  guardedSync(() => { fs.rm(confined, { recursive: true }) })
+  const stat = guardedSync(() => fs.stat(confined), call)
+  if (!stat.isDirectory) throw fsError('ENOTDIR', 'not a directory', 'rmdir', pathText(path))
+  const entries = guardedSync(() => fs.readdir(confined), call)
+  if (entries.length > 0) throw fsError('ENOTEMPTY', 'directory not empty', 'rmdir', pathText(path))
+  guardedSync(() => { fs.rm(confined, { recursive: true }) }, call)
   announce(confined, 'rename')
 }
 
@@ -154,7 +155,7 @@ export function doRealpathSync (path: PathLike): string {
   const ancestor = ancestorOf(pathText(path))
   if (ancestor !== undefined) return ancestor.path
   const confined = confineSync(path, 'lstat', 'fs.realpathSync')
-  if (!isRootPath(confined)) guardedSync(() => { syncFs('fs.realpathSync').stat(confined) })
+  if (!isRootPath(confined)) guardedSync(() => { syncFs('fs.realpathSync').stat(confined) }, { syscall: 'lstat', path })
   return isRootPath(confined) ? VIRTUAL_ROOT : join(VIRTUAL_ROOT, confined)
 }
 
@@ -162,7 +163,7 @@ export function doRenameSync (from: PathLike, to: PathLike): void {
   const source = confineSync(from, 'rename', 'fs.renameSync')
   const target = confineSync(to, 'rename', 'fs.renameSync')
   if (isRootPath(source) || isRootPath(target)) rootNotRemovableError('rename')
-  guardedSync(() => { syncFs('fs.renameSync').rename(source, target) })
+  guardedSync(() => { syncFs('fs.renameSync').rename(source, target) }, { syscall: 'rename', path: from, dest: to })
   announce(source, 'rename')
   announce(target, 'rename')
 }
@@ -170,7 +171,7 @@ export function doRenameSync (from: PathLike, to: PathLike): void {
 export function doUnlinkSync (path: PathLike): void {
   const confined = confineSync(path, 'unlink', 'fs.unlinkSync')
   if (isRootPath(confined)) rootNotRemovableError('unlink')
-  guardedSync(() => { syncFs('fs.unlinkSync').rm(confined) })
+  guardedSync(() => { syncFs('fs.unlinkSync').rm(confined) }, { syscall: 'unlink', path })
   announce(confined, 'rename')
 }
 
@@ -178,7 +179,7 @@ export function doAccessSync (path: PathLike, syscall = 'access', api = 'fs.acce
   if (ancestorOf(pathText(path)) !== undefined) return
   const confined = confineSync(path, syscall, api)
   if (isRootPath(confined)) return
-  guardedSync(() => { syncFs(api).stat(confined) })
+  guardedSync(() => { syncFs(api).stat(confined) }, { syscall, path })
 }
 
 /**
@@ -208,12 +209,13 @@ export function doCopyFileSync (src: PathLike, dest: PathLike, mode: number | un
   const to = confineSync(dest, 'copyfile', 'fs.copyFileSync')
   if (isRootPath(from)) rootIsDirectoryError('open')
   if (mode !== undefined && (mode & COPYFILE_EXCL) !== 0 && (isRootPath(to) || tryStatOk(fs, to))) {
-    throw fileExistsError(typeof dest === 'string' ? dest : to)
+    throw fsError('EEXIST', 'file already exists', 'copyfile', pathText(src), pathText(dest))
   }
   if (isRootPath(to)) rootIsDirectoryError('open')
-  const bytes = guardedSync(() => fs.readFile(from))
+  const call = { syscall: 'copyfile', path: src, dest }
+  const bytes = guardedSync(() => fs.readFile(from), call)
   const existed = !watchersExist() || tryStatOk(fs, to)
-  guardedSync(() => { fs.writeFile(to, bytes) })
+  guardedSync(() => { fs.writeFile(to, bytes) }, call)
   announceWrite(to, existed)
 }
 
@@ -226,10 +228,6 @@ function tryStatOk (fs: SyncOrivonFs, path: string): boolean {
   }
 }
 
-function fileExistsError (path: string): Error {
-  return Object.assign(new Error(`EEXIST: file already exists, copyfile '${path}'`), { code: 'EEXIST', path })
-}
-
 const MKDTEMP_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
 
 /** mkdtempSync over mkdir: orivon.fs has no atomic exclusive-create, so a name collision (vanishingly unlikely at 12 random characters) retries with a fresh one instead of failing. */
@@ -239,7 +237,7 @@ export function doMkdtempSync (prefix: string): string {
     const path = `${prefix}${randomSuffix()}`
     const confined = confineSync(path, 'mkdtemp', 'fs.mkdtempSync')
     try {
-      guardedSync(() => { fs.mkdir(confined) })
+      guardedSync(() => { fs.mkdir(confined) }, { syscall: 'mkdtemp', path: `${prefix}XXXXXX` })
       announce(confined, 'rename')
       return path
     } catch (error) {
@@ -249,7 +247,7 @@ export function doMkdtempSync (prefix: string): string {
       if ((error as { code?: string }).code !== 'EEXIST') throw error
     }
   }
-  throw Object.assign(new Error('EEXIST: file already exists, mkdtemp'), { code: 'EEXIST' })
+  throw fsError('EEXIST', 'file already exists', 'mkdtemp', `${prefix}XXXXXX`)
 }
 
 export function randomSuffix (): string {

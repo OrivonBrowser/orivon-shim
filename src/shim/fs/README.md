@@ -18,6 +18,19 @@ README's "What it must never import".
 
 ## Design notes
 
+**A failed call reads as Node's error, naming the app's own path.** The broker words every file failure
+`the filesystem operation failed` on purpose, so the confined path never reaches a page, and passes the errno it
+caught as `platformCode`. [`errors.ts`](errors.ts)'s `toFsError`, which `guarded` and `guardedSync` both map
+through, puts Node's words back: where Node has a sentence for the errno, the error is Node's own for the call
+(`ENOENT: no such file or directory, open 'data.json'`, `name` `Error`, with `errno`, `syscall`, `path` and, for
+`rename` and `copyFile`, `dest`), and `orivonCode` keeps the broker's code. The path is the argument as the app
+passed it (a string as written, a `Buffer`'s text, a `file:` URL's path), never the confined one. A code with no
+sentence (`denied`, a `limit` with no errno) keeps the broker's words and gains `syscall` and `path`. A call on a
+descriptor names its syscall and no path, as Node does. Each call names the syscall Node names for it on a
+missing path: `open` for `readFile` and `writeFile`, `scandir` for `readdir`, `lstat` for `rm` and `realpath`.
+`realpath` quotes the path as passed, where Node quotes it resolved to an absolute one. Not yet: an error of a
+picked path's handle keeps the broker's words.
+
 **Picked paths: a path under `/orivon/picked` is answered by the pick's handle, never by `orivon.fs`.** `dialog` registers
 what the person picked and returns a stand-in path (`shim-electron/picked-paths.ts`, ADR-0091); `picked.ts` is the one place that
 turns an `fs` call on such a path into a call on the pick's `FileHandle` or `DirectoryHandle`. `core.ts` and `handle.ts` ask it first,

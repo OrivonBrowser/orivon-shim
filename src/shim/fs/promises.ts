@@ -50,7 +50,7 @@ async function stat (path: PathLike): Promise<NodeStats> {
 }
 
 async function lstat (path: PathLike): Promise<NodeStats> {
-  return await doStat(path)
+  return await doStat(path, 'lstat')
 }
 
 async function rm (path: PathLike, opts?: RmOptions): Promise<void> {

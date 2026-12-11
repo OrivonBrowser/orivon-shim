@@ -7,7 +7,7 @@ import { Buffer } from 'buffer'
 import { getOrivon } from '../orivon-global.js'
 import { FORK_LIVENESS_SYMBOL } from '../worker/symbols.js'
 import { existsSyncCore } from './core-sync.js'
-import { confineSync, fsError, type PathLike } from './paths.js'
+import { confineSync, fsError, pathText, type PathLike } from './paths.js'
 import { normalizeNoticePath, subscribe, type WatchKind } from './notices.js'
 
 export interface WatchOptions {
@@ -91,7 +91,7 @@ export class FSWatcher extends EventEmitter {
 function watchedPath (path: PathLike): string {
   const confined = normalizeNoticePath(confineSync(path, 'watch', 'fs.watch'))
   if (!existsSyncCore(path, (target) => getOrivon().fs.readFileSync(target))) {
-    throw fsError('ENOENT', 'no such file or directory', 'watch', typeof path === 'string' ? path : confined)
+    throw fsError('ENOENT', 'no such file or directory', 'watch', pathText(path))
   }
   return confined
 }

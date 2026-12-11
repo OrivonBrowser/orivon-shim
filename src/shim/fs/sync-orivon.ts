@@ -15,7 +15,7 @@
 import { SYNCHRONOUS } from '../worker/sync-channel.js'
 import { getOrivon } from '../orivon-global.js'
 import { OrivonFsUnsupportedError } from './unsupported.js'
-import { toNodeError } from '../node-errors.js'
+import { toFsError, type FsCall } from './errors.js'
 
 /** What orivon.fs.open's synchronous twin returns: a handle whose own methods block too (orivon-client.ts's `decodeSync`). */
 export interface SyncFileHandleWire {
@@ -112,12 +112,12 @@ export function retriedSync<T> (run: () => T): T {
   return retryLimited(run, sleepSync)
 }
 
-/** Runs one orivon.fs call, rethrowing its OrivonError as a Node-shaped one -- fs/paths.ts's guarded(), synchronous. */
-export function guardedSync<T> (run: () => T, sleep: (ms: number) => boolean | void = sleepSync): T {
+/** Runs one orivon.fs call, rethrowing its OrivonError as a Node-shaped one, Node's own for `call` where Node has words for it -- fs/paths.ts's guarded(), synchronous. */
+export function guardedSync<T> (run: () => T, call?: FsCall, sleep: (ms: number) => boolean | void = sleepSync): T {
   try {
     return retryLimited(run, sleep)
   } catch (error) {
-    throw toNodeError(error)
+    throw toFsError(error, call)
   }
 }
 

@@ -64,7 +64,7 @@ const ERRNO: Readonly<Record<string, number>> = {
   EAI_AGAIN: -3001, EAI_FAIL: -3004, ENOTFOUND: -3008
 }
 
-function isOrivonError (value: unknown): value is OrivonError {
+export function isOrivonError (value: unknown): value is OrivonError {
   if (typeof value !== 'object' || value === null) return false
   const candidate = value as { name?: unknown, message?: unknown, code?: unknown }
   return typeof candidate.name === 'string' &&

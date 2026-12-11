@@ -2,39 +2,19 @@
 // orivon.fs takes: an absolute path under the virtual root (virtual-root.ts)
 // is stripped to what follows it, a relative one passes through exactly as
 // written, and one outside the root fails EACCES here. README.md's Design
-// notes, "One virtual root", says why. Also the Node-shaped error every fs
-// module in this package throws.
+// notes, "One virtual root", says why. The errors are errors.ts's: `guarded`
+// maps a failed orivon.fs call through its toFsError.
 
 import { isAbsolute, normalize } from 'path/posix'
 import { getOrivon } from '../orivon-global.js'
-import { codedError, toNodeError } from '../node-errors.js'
+import { codedError } from '../node-errors.js'
 import { fsQueue, retryLimited } from '../limit-retry.js'
 import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../virtual-root.js'
 import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
 import { syncFs } from './sync-orivon.js'
+import { fsError, pathText, toFsError, type FsCall, type NodeFsError, type PathLike } from './errors.js'
 
-export type PathLike = string | Uint8Array | URL
-
-export interface NodeFsError extends Error {
-  code: string
-  errno: number | undefined
-  syscall: string
-  path?: string
-  dest?: string
-}
-
-/** Linux values, as Node reports them on the platform the broker runs on. */
-const ERRNO: Readonly<Record<string, number>> = {
-  ENOENT: -2, EBADF: -9, EACCES: -13, EEXIST: -17, EXDEV: -18, ENOTDIR: -20, EISDIR: -21, EINVAL: -22, ENOSYS: -38, ENOTEMPTY: -39
-}
-
-/** A Node-shaped fs error: `EISDIR: illegal operation on a directory, read`, with `code`, `errno`, `syscall` and, when there is one, `path` (and `dest`, for a call that names two). */
-export function fsError (code: string, description: string, syscall: string, path?: string, dest?: string): NodeFsError {
-  const where = path === undefined ? syscall : `${syscall} '${path}'${dest === undefined ? '' : ` -> '${dest}'`}`
-  const error = Object.assign(new Error(`${code}: ${description}, ${where}`), { code, errno: ERRNO[code], syscall })
-  if (path !== undefined) Object.assign(error, { path })
-  return dest === undefined ? error : Object.assign(error, { dest })
-}
+export { fsError, pathText, type FsCall, type NodeFsError, type PathLike }
 
 /** `readlink` of a path that exists: orivon.fs has no symbolic links, so nothing it holds is one, and Node answers EINVAL for a path that is not a link. */
 export function notALinkError (path: string): NodeFsError {
@@ -53,15 +33,17 @@ export function asReadlinkError (error: unknown, path: string): unknown {
 }
 
 /**
- * Runs one orivon.fs call, rethrowing its OrivonError as a Node-shaped one.
- * Wrap the orivon.fs call only: an error already Node-shaped (from this
- * file, or fs/root.ts) would come out of toNodeError as 'internal'.
+ * Runs one orivon.fs call, rethrowing its OrivonError as a Node-shaped one:
+ * Node's own error for `call` (the syscall, and the paths as the app passed
+ * them) where Node has words for it (errors.ts's toFsError). Wrap the
+ * orivon.fs call only: an error already Node-shaped (from this file, or
+ * fs/root.ts) would come out of toNodeError as 'internal'.
  */
-export async function guarded<T> (run: () => Promise<T>, pause?: (ms: number) => Promise<void>): Promise<T> {
+export async function guarded<T> (run: () => Promise<T>, call?: FsCall, pause?: (ms: number) => Promise<void>): Promise<T> {
   try {
     return await fsQueue(async () => await retryLimited(run, pause))
   } catch (error) {
-    throw toNodeError(error)
+    throw toFsError(error, call)
   }
 }
 
@@ -70,23 +52,6 @@ export function pickedSyncError (syscall: string, path: string): NodeFsError {
   return fsError('ENOSYS',
     'function not implemented (a picked path is served by the asynchronous fs calls only: a pick has no synchronous wire)',
     syscall, path)
-}
-
-function invalidPath (path: unknown): TypeError & { code: string } {
-  return Object.assign(
-    new TypeError(`The "path" argument must be of type string or an instance of Buffer or URL. Received ${typeof path}`),
-    { code: 'ERR_INVALID_ARG_TYPE' }
-  )
-}
-
-export function pathText (path: PathLike): string {
-  if (typeof path === 'string') return path
-  if (path instanceof Uint8Array) return new TextDecoder().decode(path)
-  if (path instanceof URL) {
-    if (path.protocol !== 'file:') throw Object.assign(new TypeError('The URL must be of scheme file'), { code: 'ERR_INVALID_URL_SCHEME' })
-    return decodeURIComponent(path.pathname)
-  }
-  throw invalidPath(path)
 }
 
 /** POSIX-normalised, with any trailing slash dropped so `/orivon/app/` is the root. */
