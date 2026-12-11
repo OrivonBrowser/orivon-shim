@@ -242,6 +242,13 @@ reach:
 `tests/license-notice.test.ts` builds both layouts and holds the notice's copyright line equal to `LICENSE`'s;
 `scripts/pack-smoke.mjs` asserts it in the bundle of the packed package.
 
+**A site built with another bundler ships the compiled modules, and the notice travels with them.** `dist/` is built
+with this plugin, so each of its files that holds the package's code ends with the same legal comment
+(`scripts/tests/build-dist.test.ts` holds that). Whether a site's own bundle keeps it is that bundler's rule: esbuild
+keeps it; webpack keeps it unminified and, minified, writes it to the `.LICENSE.txt` beside the bundle; Vite 8 keeps it
+unminified and drops it when it minifies; Vite 7 drops every legal comment. A build on Vite, minified or on Vite 7, adds
+the notice back after its minifier has run.
+
 **A file of the package is compiled one way.** esbuild reads a `tsconfig.json` for no file below `node_modules`, and
 attaches one only to a file its own resolver found, never to a path a plugin returned from `onResolve`. It also loads a
 module once, with what the route that reached it first gave it. A file the alias table and a relative import both reach

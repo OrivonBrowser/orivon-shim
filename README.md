@@ -189,5 +189,7 @@ never import.
 ## Licence
 
 MIT, see [`LICENSE`](LICENSE). The plugin adds the MIT notice to every bundle that holds the shim's code, as an esbuild
-legal comment: keep esbuild's default `legalComments`, or `external` and ship the `.LEGAL.txt` it writes
+legal comment: keep esbuild's default `legalComments`, or `external` and ship the `.LEGAL.txt` it writes. A site built
+with another bundler ships the compiled modules of `dist/`, and each of their files that holds the shim's code carries
+the same comment; Vite drops it when it minifies (Vite 7 always), so such a build adds it back
 ([the details](src/shim/bundler/README.md)).
