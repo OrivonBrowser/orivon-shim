@@ -74,10 +74,10 @@ export interface FrameSeat {
  * The windows of the app. The first one constructed is the tab: it wraps `tab`, and its load releases
  * `RuntimeEnv.page`. Its options are ignored but `backgroundColor`, which goes to `PageHost.paint`.
  *
- * A later window needs a page of its own, one of `config.pages` after the first. With one page in the config its
- * constructor throws, naming the window's ordinal and its `title`. With several, the window is matched at
- * `loadURL` or `loadFile` to the page whose path the address ends with, and throws there, naming the address and
- * the listed pages, when none does. A page listed `hidden` loads in a hidden frame of the same origin.
+ * A later window needs a page of its own, one of `config.pages` after the first that is listed `hidden`. With none
+ * listed its constructor throws, naming the window's ordinal and its `title`. Otherwise the window is matched at
+ * `loadURL` or `loadFile` to the listed page whose path the address ends with, and throws there, naming the address
+ * and the listed pages, when none does. The page loads in a hidden frame of the same origin, at the window's size.
  */
 export interface WindowModel {
   /** `electron.BrowserWindow`. */
@@ -89,9 +89,10 @@ export interface WindowModel {
   /** Every window constructed, in the order constructed. Empty until main constructs one; the first is the tab's. */
   all (): readonly BrowserWindowLike[]
   /**
-   * Called for the boot of a hidden frame, from the frame's realm. Finds the window that made the frame, answers
-   * its side of the bus the frame's realm from here on, and drives the frame's page host through `LOAD_EVENTS` as
-   * it does the tab's. Throws for a frame no window is waiting for.
+   * Called for the boot of a hidden frame, from the frame's realm. Finds the window that made the frame (by the
+   * element the frame says it is in, else by the listed path its address ends with), answers its side of the bus
+   * the frame's realm from here on, and drives the frame's page host through `LOAD_EVENTS` as it does the tab's.
+   * Throws for a frame no window is waiting for.
    */
   adopt (frame: FrameJoin): FrameSeat
 }
