@@ -52,8 +52,11 @@ export function electronOf (held: HeldPage): ElectronModule {
   return (held.global[RUNTIME_GLOBAL]?.runtime as RuntimeApi).require('electron') as ElectronModule
 }
 
-/** The tab: the first listed page in an app tab, started by the boot and loaded as far as a browser loads it. */
-export async function openTab (site: Site, html: string): Promise<HeldPage> {
+/**
+ * The tab: the first listed page in an app tab, started by the boot and loaded as far as a browser loads it.
+ * `before` runs where the browser's own code does, ahead of the boot: it gives the tab what a test needs there.
+ */
+export async function openTab (site: Site, html: string, before?: (tab: HeldPage) => void): Promise<HeldPage> {
   const files = { ...site.files, [site.config.runtime]: 'startRuntime()' }
   const held = await openPage({ html, files, url: `http://site.test/${site.config.pages[0]?.path ?? ''}`, log: site.log })
   site.pages.push(held)
@@ -61,6 +64,7 @@ export async function openTab (site: Site, html: string): Promise<HeldPage> {
   held.global.orivon = tabOrivon()
   held.global.process = tabProcess()
   Object.assign(held.view, { startRuntime: () => { startSharedRuntime(REAL_FACTORIES, held.global) } })
+  before?.(held)
   startBoot(held.global, site.config)
   held.parsed()
   held.loaded()
@@ -84,6 +88,8 @@ export async function loadFrame (site: Site, tab: HeldPage, id: number, html: st
   const frameView = frame.view
   Object.defineProperty(frameView, 'parent', { configurable: true, value: tab.global })
   Object.defineProperty(frameView, 'frameElement', { configurable: true, value: element })
+  // A browser gives a frame none of Node's globals; the test DOM gives every window Node's own `Buffer`.
+  delete (frameView as { Buffer?: unknown }).Buffer
   startBoot(frame.global, site.config)
   frame.parsed()
   frame.loaded()

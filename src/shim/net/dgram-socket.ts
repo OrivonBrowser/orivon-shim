@@ -27,6 +27,7 @@ import { toBytes, toBytesJoined } from '../stream-bytes.js'
 import { isIP } from './isip.js'
 import { validatePort } from './args.js'
 import { lookup } from './dns.js'
+import { refusedOpen } from './refused.js'
 import { refuseShim } from '../errors.js'
 import { openAtScope, scopeForHost } from '../bind-scope.js'
 import { portReleased, releasingPort } from '../port-releases.js'
@@ -111,8 +112,14 @@ function notRunning (): Error & { code: string } {
   return codedError(Error, 'ERR_SOCKET_DGRAM_NOT_RUNNING', 'Not running')
 }
 
-/** What `bind` failed with, as Node words it: with the address asked for (every interface when none was) and the port, and a taken port reads `bind EADDRINUSE 127.0.0.1:6881`. */
+/**
+ * What `bind` failed with, as Node words it: with the address asked for (every interface when none was) and the port.
+ * A taken port reads `bind EADDRINUSE 127.0.0.1:6881`, and a bind the browser refused is Node's `EACCES` with what
+ * was asked (`refused.ts`).
+ */
 function bindError (error: unknown, host: string | undefined, port: number): ReturnType<typeof toNodeError> {
+  const refused = refusedOpen(error, 'bind', host, port)
+  if (refused !== undefined) return refused
   const address = host ?? '0.0.0.0'
   const mapped = toNodeError(error, { syscall: 'bind', address, port })
   if (mapped.code === 'EADDRINUSE') mapped.message = `bind EADDRINUSE ${address}:${String(port)}`

@@ -124,9 +124,17 @@ describe.skipIf(!hasJspi)('spawn', () => {
     expect(await order).toEqual(['error ENOEXEC', 'close -8 null'])
   })
 
-  it('refuses a shell, an IPC channel and a uid by name', () => {
-    expect(() => spawn('/bin/echo', [], { shell: true })).toThrow(OrivonShimError)
-    expect(() => spawn('/bin/echo', [], { stdio: ['pipe', 'pipe', 'pipe', 'ipc'] })).toThrow(OrivonShimError)
+  it('refuses a shell, an IPC channel and a file descriptor as stdio by name, as a child that fails: error, then close', async () => {
+    // Node runs each of these, so it would throw none of them at the call: the refusal reaches the 'error' event.
+    for (const options of [{ shell: true }, { stdio: ['pipe', 'pipe', 'pipe', 'ipc'] }, { stdio: [0, 'pipe', 'pipe'] }] as unknown as SpawnOptions[]) {
+      const child = spawn('/bin/echo', [], options)
+      const refusal = new Promise<unknown>((resolve) => child.once('error', resolve))
+      expect(await events(child)).toEqual(['error ', 'close -1 null'])
+      expect(await refusal).toBeInstanceOf(OrivonShimError)
+    }
+  })
+
+  it('refuses a uid as it is called, as Node throws EPERM there for a user the system refuses', () => {
     expect(() => spawn('/bin/echo', [], { uid: 0 })).toThrow(OrivonShimError)
   })
 })
@@ -343,10 +351,38 @@ describe.skipIf(!hasJspi)('execFile and exec', () => {
     expect(error).toMatchObject({ code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' })
   })
 
-  it('splits exec\'s command into a program and arguments, and refuses one that needs a shell', async () => {
+  it('splits exec\'s command into a program and arguments', async () => {
     const stderr = await new Promise<unknown>((resolve) => { exec('/bin/fail "an argument"', (_error, _stdout, err) => resolve(err)) })
     expect(stderr).toBe('went wrong\n')
-    expect(() => exec('/bin/echo | grep x')).toThrow(OrivonShimError)
+  })
+
+  it('hands the refusal of a command that needs a shell to the callback and the \'error\' event, as Node hands a shell that cannot start', async () => {
+    const command = 'ldconfig -p | grep libappindicator'
+    const seen: string[] = []
+    let child: ChildProcess | undefined
+    const answered = new Promise<[unknown, unknown, unknown]>((resolve) => {
+      child = exec(command, (error, stdout, stderr) => { seen.push('callback'); resolve([error, stdout, stderr]) })
+    })
+    const order = events(child as ChildProcess)
+    child?.on('error', () => seen.push('error'))
+    const [error, stdout, stderr] = await answered
+    expect(error).toBeInstanceOf(OrivonShimError)
+    expect(error).toMatchObject({ cmd: command, stdout: '', stderr: '', message: expect.stringContaining(`"${command}" needs a shell`) as string })
+    expect([stdout, stderr]).toEqual(['', ''])
+    expect(await order).toEqual(['error ', 'close -1 null'])
+    expect(seen).toEqual(['callback', 'error'])
+    expect(child).toMatchObject({ spawnfile: '/bin/sh', spawnargs: ['/bin/sh', '-c', command] })
+  })
+
+  it('rejects the promise form of exec with the refusal, and execFile with a shell calls back with it', async () => {
+    await expect(promisify(exec)('/bin/echo $HOME')).rejects.toBeInstanceOf(OrivonShimError)
+    const error = await new Promise<unknown>((resolve) => { execFile('/bin/echo', ['a'], { shell: true }, (failure) => resolve(failure)) })
+    expect(error).toBeInstanceOf(OrivonShimError)
+  })
+
+  it('throws Node\'s own argument errors at the call, as Node does', () => {
+    expect(() => exec('')).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_VALUE', message: "The argument 'file' cannot be empty. Received ''" }))
+    expect(() => exec(42 as unknown as string)).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }))
   })
 
   it('refuses the synchronous forms by name outside a Worker with the synchronous channel', () => {

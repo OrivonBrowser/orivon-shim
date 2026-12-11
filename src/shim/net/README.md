@@ -68,6 +68,16 @@ matching that text. A `dgram` bind's carries `syscall: 'bind'` and reads `bind E
 bind fails: `net.createServer` asks the broker again while its limiter is busy
 ([`../limit-retry.ts`](../limit-retry.ts)), and a taken port is an answer, never asked again.
 
+**A listen, a bind or a connect the browser refuses is Node's `EACCES`, with what the app asked for**
+([`refused.ts`](refused.ts)). The broker's refusal names no port and no host, on purpose. The shim knows what
+the call asked, so the `'error'` event carries Node's fields (`code: 'EACCES'`, `errno` -13, `syscall`,
+`address`, `port`) and `orivonCode: 'denied'`, and its message begins as Node's (`listen EACCES: permission
+denied 0.0.0.0:6881`, `bind EACCES ...`, `connect EACCES ...`) and goes on with the port or host asked for and
+the permission that would cover it: `It needs 6771 in the ports of net.udp.bind.network, or of
+net.udp.bind.local for this device only.` Nothing in it comes from an answer: no narrowed loopback address, no
+resolved address, no port a permission lists. `EACCES` is no code a program retries on, so the rule of
+[`../node-errors.ts`](../node-errors.ts) that a refusal never becomes a fake network errno holds.
+
 **A listen or bind on a port this realm is still letting go of waits until the broker has let it go**
 ([`../port-releases.ts`](../port-releases.ts)). Node frees a port in `close()` itself, so `listen(8080)`,
 `close()`, `listen(8080)` in one turn ends with the last listen bound: React's Strict Mode does exactly that

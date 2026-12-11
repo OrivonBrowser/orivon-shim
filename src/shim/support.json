@@ -2686,6 +2686,17 @@
         },
         {
           "level": "different",
+          "members": ["isUnityRunning"],
+          "note": "Answers `false`, as Electron did on a Linux desktop that is not Unity: a tab is in no desktop's launcher. Electron 44 has no such function; it is here for an app written for an older one.",
+          "report": "always false",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "returns": false,
+          "side": "main"
+        },
+        {
+          "level": "different",
           "members": ["isHardwareAccelerationEnabled"],
           "note": "Answers `true`.",
           "report": "always true",

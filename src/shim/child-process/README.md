@@ -109,7 +109,10 @@ blocks. Elsewhere -- the page, or a Worker with no `SharedArrayBuffer` -- they s
 name: that thread cannot wait either way.
 
 **Refused by name:** `shell`, `uid`/`gid`, a stream or descriptor as stdio, `'ipc'` in `spawn`, a
-command `exec` could run only through a shell, and a `fork` `execPath` other than the page's own.
+command `exec` could run only through a shell, and a `fork` `execPath` other than the page's own. Of
+these, what Node would run is no throw at the call: `spawn`, `execFile` and `exec` return a child that
+fails with the refusal, as Node's does when its program or shell cannot start (`'error'`, then `'close'`,
+and the callback first). `uid`/`gid` throw at the call, as Node throws `EPERM` there.
 
 ## Design notes
 

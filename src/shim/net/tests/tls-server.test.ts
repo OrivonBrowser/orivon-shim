@@ -394,7 +394,7 @@ describe('a listen that fails is an \'error\' event, never a throw out of listen
     const server = tls.createServer({ cert: 'C', key: 'K' })
     const error = new Promise<Error & { code?: string }>((resolve) => server.once('error', resolve))
     server.listen(8443, '127.0.0.1')
-    expect((await error).code).toBe('denied')
+    expect(await error).toMatchObject({ code: 'EACCES', orivonCode: 'denied' })
   })
 
   it('a port that is taken, worded as Node words it', async () => {

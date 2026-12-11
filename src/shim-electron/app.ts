@@ -120,6 +120,11 @@ export interface ElectronApp extends EventEmitter, AppLike, ElectronAppLinks {
   /** `false`, and nothing is kept: a tab shows no badge, as a Linux desktop without a launcher that draws one. */
   setBadgeCount (count?: number): boolean
   getBadgeCount (): number
+  /**
+   * `false`: a tab is in no desktop's launcher, as Electron answered on a Linux desktop that is not Unity. Electron 44
+   * has no such function; an app written for an older one calls it at start.
+   */
+  isUnityRunning (): boolean
   /** Every feature Electron names, `'enabled'`: the browser draws the tab and does not say how. */
   getGPUFeatureStatus (): Record<string, string>
   /** One process, the tab's, with no usage measured. */
@@ -379,6 +384,7 @@ export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: Elect
     setAboutPanelOptions (): void {}
     setBadgeCount (): boolean { return false }
     getBadgeCount (): number { return 0 }
+    isUnityRunning (): boolean { return false }
     getGPUFeatureStatus (): Record<string, string> { return Object.fromEntries(GPU_FEATURES.map((feature) => [feature, 'enabled'])) }
     getAppMetrics (): ProcessMetric[] {
       const pid = (env.global.process as { pid?: unknown } | undefined)?.pid
