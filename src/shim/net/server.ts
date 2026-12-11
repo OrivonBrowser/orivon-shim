@@ -9,6 +9,10 @@
 // every interface (../bind-scope.ts). A loopback host or one meaning "every
 // interface" is honoured; any other refuses by name -- README.md's Design
 // notes say why.
+//
+// A listen on a port this realm is still letting go of waits for the broker to
+// let it go (../port-releases.ts), so listen, close, listen in one turn ends
+// with the last listen bound, as in Node.
 
 import { EventEmitter } from 'events'
 import type { TcpServer, TcpSocket } from '../../contracts/handles.js'
@@ -17,6 +21,7 @@ import { codedError, toNodeError } from '../node-errors.js'
 import { validatePort } from './args.js'
 import { refuseShim } from '../errors.js'
 import { openAtScope, scopeForHost } from '../bind-scope.js'
+import { portReleased, releasingPort } from '../port-releases.js'
 import type { BindScope } from '../../contracts/index.js'
 
 export type NetListenFn = (opts: { port: number, scope: BindScope }) => Promise<TcpServer>
@@ -75,6 +80,16 @@ function listenError (error: unknown, host: string | undefined, port: number): R
   return mapped
 }
 
+/** One listen() on its way: waiting for its port, or asked of the broker and not answered. */
+interface ListenAttempt {
+  readonly port: number
+  /** Node looks a named host up before it binds, so a close() before then finds it not running. */
+  readonly named: boolean
+  /** The handle, or `null` when close() came before the attempt reached the broker. */
+  answer: Promise<TcpServer | null>
+  abandoned: boolean
+}
+
 function refuseHost (host: string): Error {
   return refuseShim('net.Server#listen(host)', 'unimplemented',
     `orivon.net.listen binds loopback or every interface, never one other address, so binding '${host}' ` +
@@ -87,12 +102,12 @@ export class Server extends EventEmitter {
   maxConnections: number | undefined
   private readonly doListen: NetListenFn
   private readonly socketOptions: ServerOptions
+  /** The listening handle; `null` from the close() that ends it. */
   private handle: TcpServer | null = null
-  private reader: ReadableStreamDefaultReader<TcpSocket> | null = null
-  private listenPending = false
-  private closing = false
-  private closeEmitted = false
-  private pumping = false
+  /** The listen on its way, until it is answered or closed. */
+  private pending: ListenAttempt | null = null
+  /** The last release this server started: a close() with nothing to close reports after it. */
+  private released: Promise<void> = Promise.resolve()
   private readonly connections = new Set<Socket>()
 
   constructor (listenFn: NetListenFn, opts: ServerOptions = {}, connectionListener?: (socket: Socket) => void) {
@@ -102,8 +117,13 @@ export class Server extends EventEmitter {
     if (connectionListener !== undefined) this.on('connection', connectionListener)
   }
 
-  get listening (): boolean { return this.handle !== null && !this.closing }
+  get listening (): boolean { return this.handle !== null }
 
+  /**
+   * Asks the broker for the port, once every release of it this realm has
+   * under way is answered. After close() this may be called again at once,
+   * as in Node: the close goes on, and the new listen waits for it.
+   */
   listen (...args: readonly unknown[]): this {
     const { port, host, path, callback } = parseListenArgs(args)
     if (path !== undefined) {
@@ -112,26 +132,30 @@ export class Server extends EventEmitter {
     }
     const wanted = scopeForHost(host)
     if (wanted === undefined) throw refuseHost(host as string)
-    if (this.handle !== null || this.listenPending) {
+    if (this.handle !== null || this.pending !== null) {
       throw codedError(Error, 'ERR_SERVER_ALREADY_LISTEN', 'Listen method has been called more than once without closing.')
     }
     if (callback !== undefined) this.once('listening', callback)
-    this.listenPending = true
-    this.closing = false
-    this.closeEmitted = false
+    const before = portReleased('tcp', port)
+    const attempt: ListenAttempt = { port, named: host !== undefined, answer: Promise.resolve(null), abandoned: false }
     // An async IIFE: getOrivon() throws SYNCHRONOUSLY before the preload has
     // run, and that must arrive as 'error', never a throw out of listen().
-    const promise = (async () => await openAtScope((scope) => this.doListen({ port, scope }), wanted))()
-    promise.then((handle) => {
-      this.listenPending = false
-      if (this.closing) { handle.close().catch(() => {}); this.emitCloseOnce(); return }
+    attempt.answer = (async () => {
+      if (before !== undefined) await before
+      if (attempt.abandoned) return null
+      return await openAtScope((scope) => this.doListen({ port, scope }), wanted)
+    })()
+    this.pending = attempt
+    attempt.answer.then((handle) => {
+      // Closed meanwhile: close() releases what came back.
+      if (attempt.abandoned || handle === null) return
+      this.pending = null
       this.handle = handle
-      this.reader = handle.connections.getReader()
       this.emit('listening')
-      this.pump()
+      this.pump(handle, handle.connections.getReader())
     }, (error: unknown) => {
-      this.listenPending = false
-      if (this.closing) { this.emitCloseOnce(); return }
+      if (attempt.abandoned) return
+      this.pending = null
       this.emit('error', listenError(error, host, port))
     })
     return this
@@ -143,19 +167,22 @@ export class Server extends EventEmitter {
    * demand the broker is waiting for -- never called again here until the
    * PREVIOUS call has both resolved and its socket been delivered via
    * 'connection'. At most ONE accept is ever outstanding, and the broker
-   * never sees a read() for a connection nothing has asked for yet.
+   * never sees a read() for a connection nothing has asked for yet. One chain
+   * runs per handle, started once when it listens; it stops at the read in
+   * flight when close() ends that handle, even if the server listens again.
    */
-  private pump (): void {
-    if (this.reader === null || this.pumping || this.closing) return
-    this.pumping = true
-    this.reader.read().then(({ done, value }) => {
-      this.pumping = false
-      if (done) { this.handle = null; this.emitCloseOnce(); return }
+  private pump (handle: TcpServer, reader: ReadableStreamDefaultReader<TcpSocket>): void {
+    if (this.handle !== handle) return
+    reader.read().then(({ done, value }) => {
+      if (done) {
+        // The broker ended the listener itself, so its port is already free.
+        if (this.handle === handle) { this.handle = null; queueMicrotask(() => this.emit('close')) }
+        return
+      }
       this.accept(value)
-      this.pump()
+      this.pump(handle, reader)
     }, (error: unknown) => {
-      this.pumping = false
-      if (!this.closing) this.emit('error', toNodeError(error, { syscall: 'accept' }))
+      if (this.handle === handle) this.emit('error', toNodeError(error, { syscall: 'accept' }))
     })
   }
 
@@ -171,12 +198,6 @@ export class Server extends EventEmitter {
     socket.once('close', () => this.connections.delete(socket))
     this.emit('connection', socket)
     if (secure !== undefined) this.emit('secureConnection', socket)
-  }
-
-  private emitCloseOnce (): void {
-    if (this.closeEmitted) return
-    this.closeEmitted = true
-    queueMicrotask(() => this.emit('close'))
   }
 
   address (): { address: string, port: number, family: string } | null {
@@ -200,24 +221,35 @@ export class Server extends EventEmitter {
   unref (): this { return this }
 
   /**
-   * Stops accepting and closes the underlying handle; 'close' is emitted once.
+   * Stops accepting and closes the underlying handle, or the one a listen on
+   * its way gets (that listen is never sent if it is still waiting for its
+   * port). 'close' is emitted once the broker has let the port go, and a
+   * listen on that port in this realm waits until then.
    * Unlike Node, sockets already accepted close with it: they are derived
    * handles, and the broker closes every one still open when the server
    * handle closes (handle-contracts.md's "TcpServer" section).
    */
   close (callback?: (error?: Error) => void): this {
-    const running = this.handle !== null || this.listenPending
+    const { handle, pending } = this
+    // Node binds a listen with no host in the listen call, and looks a named host up first: closed before then, it was not running.
+    const running = handle !== null || (pending !== null && !pending.named)
     if (callback !== undefined) {
       this.once('close', () => {
         if (running) callback()
         else callback(codedError(Error, 'ERR_SERVER_NOT_RUNNING', 'Server is not running.'))
       })
     }
-    this.closing = true
-    const handle = this.handle
     this.handle = null
-    if (handle !== null) handle.close().catch(() => {}).then(() => this.emitCloseOnce())
-    else if (!this.listenPending) this.emitCloseOnce()
+    this.pending = null
+    if (handle !== null) {
+      this.released = handle.close().catch(() => {})
+      releasingPort('tcp', handle.localPort, this.released)
+    } else if (pending !== null) {
+      pending.abandoned = true
+      this.released = pending.answer.then(async (answered) => { await answered?.close() }).catch(() => {})
+      releasingPort('tcp', pending.port, this.released)
+    }
+    void this.released.then(() => this.emit('close'))
     return this
   }
 }

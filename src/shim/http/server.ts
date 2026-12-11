@@ -10,6 +10,7 @@
 
 import { Server as NetServer, kSecureAccept, type NetListenFn, type SecureAcceptFn } from '../net/server.js'
 import { getOrivon } from '../orivon-global.js'
+import { releasingPort } from '../port-releases.js'
 import { HttpConnection, type HttpServerHost } from './server-connection.js'
 import { IncomingMessage } from './message.js'
 import { ServerResponse } from './server-response.js'
@@ -119,6 +120,9 @@ export class Server extends NetServer implements HttpServerHost {
       return this
     }
     if (!super.listening || this.closeRequested) return super.close(callback)
+    // The port is let go once the last request ends; a listen on it in this realm waits for that, where Node's binds at once.
+    const port = super.address()?.port ?? 0
+    releasingPort('tcp', port, new Promise<void>((resolve) => { this.once('close', () => resolve()) }))
     this.closeRequested = true
     if (callback !== undefined) this.once('close', () => callback())
     this.closeIdleConnections()
@@ -129,7 +133,8 @@ export class Server extends NetServer implements HttpServerHost {
   private closeWhenDrained (): void {
     if (!this.closeRequested || this.closeIssued || this.active.size > 0) return
     this.closeIssued = true
-    super.close()
+    // A listener the broker ended while it drained has closed already.
+    if (super.listening) super.close()
   }
 
   closeIdleConnections (): void {
