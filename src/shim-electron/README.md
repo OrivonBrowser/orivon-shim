@@ -104,12 +104,14 @@ read is the state as the app loaded plus the app's own requests since, and a cha
 listener exists, works before `whenReady()` and keeps the page's links held until then
 ([`ADR-0072`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0072-a-link-scheme-an-app-declares-opens-in-the-app-the-person-chooses.md)).
 
-**`desktop-shell.ts` uses two small classes, `Menu` and `Tray`, not a `Proxy`.** Apps call statics
-(`Menu.setApplicationMenu`, `Menu.buildFromTemplate`) before constructing one, and a few
-named entry points read more plainly than `construct`/`get` traps.
+**A `Menu` keeps its structure and is never shown; a `Tray` shows no icon (`menu.ts`, `tray.ts`).** An app reads its
+application menu back and sets `enabled` and `checked` on the items, so the structure is real, and nothing draws it.
+What a member of `electron` does where no file builds it (nothing, a rejection, a throw) is one table,
+`support-rows.ts`: `inert.ts` gives each such member to its module, class or instance, makes the export whose own row
+says every function of it throws (`globalShortcut`), and `support.json` is written from the same rows.
 
 **One refusal mechanism, `unimplemented.ts`'s `refusingProxy`**, reused for an export of Electron no file here
-builds (`session`, `protocol` and the rest: `runtime.ts`'s stand-ins), for one extra method (`dialog`'s others), and
+builds (`systemPreferences`, `contentTracing` and the rest: `runtime.ts`'s stand-ins), for one extra method (`dialog`'s others), and
 for a name Electron does not have, read off the module. `src/shim/` reuses it with its own error type.
 
 **Every export name of Electron is a named export (`generated/exports.ts`).** An ES module namespace

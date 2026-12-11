@@ -104,11 +104,12 @@ describe('the electron module entry point', () => {
     }
   })
 
-  it('Menu and Tray refuse by name when reached through the composed module', async () => {
+  it('Menu and Tray are built when reached through the composed module, and show nothing', async () => {
     vi.stubGlobal('orivon', fakeOrivon())
     const mod = await import('../index.js')
-    expect(() => new mod.Menu()).toThrow(mod.ElectronShimError)
-    expect(() => new mod.Tray()).toThrow(mod.ElectronShimError)
+    expect(new mod.Menu().items).toEqual([])
+    expect(mod.Menu.getApplicationMenu()).toBeNull()
+    expect(new mod.Tray('/orivon/app/icon.png').setToolTip('Example')).toBeUndefined()
   })
 
   it('leaves no global of the runtime: a page with no boot has none', async () => {
@@ -164,14 +165,14 @@ describe('the default export', () => {
   it('an export of Electron no file implements is a stand-in on the namespace too: reading it is safe, using it throws by name', async () => {
     vi.stubGlobal('orivon', fakeOrivon())
     const mod = await import('../index.js')
-    expect(typeof mod.autoUpdater).toBe('object')
-    expect(mod.default.autoUpdater).toBe(mod.autoUpdater)
-    expect(() => mod.autoUpdater.checkForUpdates).not.toThrow()
+    expect(typeof mod.systemPreferences).toBe('object')
+    expect(mod.default.systemPreferences).toBe(mod.systemPreferences)
+    expect(() => mod.systemPreferences.getColor).not.toThrow()
     try {
-      mod.autoUpdater.checkForUpdates()
+      mod.systemPreferences.getColor('window')
       throw new Error('expected a throw')
     } catch (error) {
-      expect(error).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'autoUpdater.checkForUpdates' })
+      expect(error).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'systemPreferences.getColor' })
     }
     expect(() => new mod.WebContentsView()).toThrow(mod.ElectronShimError)
   })

@@ -17,7 +17,10 @@ export interface SupportTable {
   /** The Electron major the `electron` rows are measured against. */
   readonly electron: string
   readonly modules: readonly SupportModule[]
-  /** The modules of each runtime the package has nothing for: importing one fails the build by name. */
+  /**
+   * What the package has nothing for. `node`: the modules, and importing one fails the build by name. `electron`: the
+   * exports no row names; each can be imported, and throws by name when it is used.
+   */
   readonly missing: { readonly node: readonly string[], readonly electron: readonly string[] }
 }
 
