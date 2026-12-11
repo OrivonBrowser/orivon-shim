@@ -20,6 +20,8 @@ export interface ChildOptions {
   readonly stdio: readonly [StdioMode, StdioMode, StdioMode]
   readonly ipc: boolean
   readonly serialization: 'json' | 'advanced'
+  /** The address of a script of the site the child's Worker loads, where it loads one: a start the browser refuses with no reason names it. */
+  readonly script?: string
 }
 
 const SIGNALS: Readonly<Record<number, string>> = { 1: 'SIGHUP', 2: 'SIGINT', 3: 'SIGQUIT', 6: 'SIGABRT', 9: 'SIGKILL', 15: 'SIGTERM' }
@@ -35,6 +37,17 @@ function signalName (signal: string | number | undefined): string {
   }
   if (!/^SIG[A-Z0-9]+$/.test(signal)) throw codedError(TypeError, 'ERR_UNKNOWN_SIGNAL', `Unknown signal: ${signal}`)
   return signal
+}
+
+/**
+ * The sentence of a Worker that failed before it ran the child. The browser gives the `error` event no message when it
+ * refuses a Worker's script before running it, and gives no cause for that: then the sentence says it gave none, and
+ * where the Worker loads a script of the site, names it and the two things a porter can check.
+ */
+function failedStart (message: unknown, script: string | undefined): string {
+  if (typeof message === 'string' && message !== '') return `the child's Worker failed to start: ${message}`
+  const unexplained = "the child's Worker failed to start and the browser gave no reason"
+  return script === undefined ? unexplained : `${unexplained}: check that the host serves ${script}, and the headers it sends`
 }
 
 class OutputStream extends Readable {
@@ -107,7 +120,7 @@ export class ChildProcess extends EventEmitter {
       event.preventDefault()
       // Before 'started', the Worker never ran the child: a spawn failure, with its reason.
       if (!this.#started) {
-        this.emit('error', Object.assign(new Error(`the child's Worker failed to start: ${event.message}`), { code: 'ENOEXEC' }))
+        this.emit('error', Object.assign(new Error(failedStart(event.message, this.#options.script)), { code: 'ENOEXEC' }))
         this.#finish(-8, null, false)
       } else this.#finish(null, 'SIGABRT')
     }

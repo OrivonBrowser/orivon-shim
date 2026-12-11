@@ -11,6 +11,8 @@ import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk
 import { hasJspi } from '../../wasi/tests/support/jspi.js'
 import { echoProgram, failingProgram } from '../../wasi/tests/support/programs.js'
 import { tourFixture } from '../../wasi-p2/tests/support/component-fixture.js'
+import type { WorkerLike } from '../../worker/protocol.js'
+import { ChildProcess as ChildOfWorker, type ChildOptions } from '../child.js'
 import childProcess, { type ChildProcess, exec, execFile, execFileSync, fork, spawn } from '../index.js'
 import type { SpawnOptions } from '../spawn.js'
 import { type SpawnFn, runSpawnSync } from '../spawn-sync.js'
@@ -392,5 +394,34 @@ describe('fork', () => {
     expect(warn.mock.calls.filter((call) => String(call[0]).includes('execArgv'))).toHaveLength(1)
     first.kill()
     second.kill()
+  })
+})
+
+describe('a Worker that fails before it runs the child', () => {
+  /** A child attached to a Worker that has not run it yet. */
+  function attached (script?: string): { child: ChildOfWorker, worker: WorkerLike } {
+    const options: ChildOptions = { spawnfile: 'node', spawnargs: ['node', '/child.js'], stdio: ['ignore', 'ignore', 'ignore'], ipc: false, serialization: 'json', ...(script === undefined ? {} : { script }) }
+    const child = new ChildOfWorker(options)
+    const worker: WorkerLike = { onmessage: null, onerror: null, postMessage: () => {}, terminate: () => {} }
+    child.attach(worker, { dispose: async () => {} })
+    return { child, worker }
+  }
+
+  it('passes on the reason the browser gave, and says it gave none when its error event has no message', async () => {
+    const cases: Array<[string | undefined, string | undefined, string]> = [
+      ['Uncaught SyntaxError: Unexpected token \'<\'', undefined, "the child's Worker failed to start: Uncaught SyntaxError: Unexpected token '<'"],
+      [undefined, undefined, "the child's Worker failed to start and the browser gave no reason"],
+      ['', undefined, "the child's Worker failed to start and the browser gave no reason"],
+      // A Worker that loads a script of the site: the sentence names it, and the two things a porter can check.
+      [undefined, `${ORIGIN}/runtime.js`, `the child's Worker failed to start and the browser gave no reason: check that the host serves ${ORIGIN}/runtime.js, and the headers it sends`]
+    ]
+    for (const [message, script, said] of cases) {
+      const { child, worker } = attached(script)
+      const order = events(child)
+      const failure = new Promise((resolve) => child.once('error', resolve))
+      worker.onerror?.({ preventDefault: () => {}, message } as unknown as ErrorEvent)
+      expect(await failure).toMatchObject({ code: 'ENOEXEC', message: said })
+      expect(await order).toEqual(['error ENOEXEC', 'close -8 null'])
+    }
   })
 })

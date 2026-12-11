@@ -55,7 +55,7 @@ function startWorker (url: string, options: { type: 'classic' | 'module', name: 
 /** The launch over `createWorker`: the page's own `Worker`, or a test's. */
 export function createUtilityLaunch (createWorker: CreateUtilityWorker = startWorker): UtilityLaunch {
   return (start, events) => {
-    const child = new ChildProcess({ spawnfile: start.argv[1] ?? start.key, spawnargs: start.argv, stdio: ['ignore', start.stdout, start.stderr], ipc: false, serialization: 'advanced' })
+    const child = new ChildProcess({ spawnfile: start.argv[1] ?? start.key, spawnargs: start.argv, stdio: ['ignore', start.stdout, start.stderr], ipc: false, serialization: 'advanced', script: start.runtime })
     const channel = new MessageChannel()
     // As main holds a port: its `postMessage` sends a `MessagePortMain` of the transfer list as the port it wraps.
     const port = new MessagePortMain(channel.port1)

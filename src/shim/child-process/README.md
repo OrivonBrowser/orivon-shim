@@ -78,7 +78,10 @@ isolated where its page is. The engine's own address for such a Worker is the bl
 that script has it: `location`, and a relative address given to `fetch`, `importScripts`,
 `Request`, `XMLHttpRequest`, `Worker`, `WebSocket` or `EventSource` resolves against it.
 `import.meta.url` and a relative `import()` are those of the script that holds them, which is
-loaded by its own address, so they need nothing.
+loaded by its own address, so they need nothing. A Worker whose script the browser refuses before it
+runs gets an `error` event with no message and no cause; the start's error then says the browser
+gave no reason, names the site's script, and says to check that the host serves it and the headers
+it sends.
 
 What the process posts, its output and its end travel the Worker's own channel, in the order sent;
 what its parent posts travels a `MessageChannel` the process starts reading at its first `message`

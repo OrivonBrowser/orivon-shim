@@ -11,7 +11,7 @@ import { registerUtilityLaunch } from '../../../shim-electron/utility-process.js
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
 import { createUtilityLaunch, launchUtilityProcess } from '../utility.js'
 import type { ParentPort, UtilityScope } from '../utility-runtime.js'
-import { InProcessUtilityWorker, scripts, unavailable, utilityWorkers } from './support/in-process-utility.js'
+import { InProcessUtilityWorker, refused, scripts, unavailable, utilityWorkers } from './support/in-process-utility.js'
 import { endAll, once, utilityPage, type UtilityPage } from './utility-page.js'
 
 const SITE = 'https://utility-unit.test'
@@ -79,6 +79,7 @@ afterEach(async () => {
   registerUtilityLaunch(null)
   scripts.clear()
   unavailable.clear()
+  refused.clear()
   utilityWorkers.length = 0
   vi.unstubAllGlobals()
   await disk.cleanup()
@@ -245,8 +246,21 @@ describe('utilityProcess.fork', () => {
 
     expect(await once(child, 'exit')).toEqual([1])
     expect(spawned).toBe(false)
-    expect(String((reported[0] as Error).message)).toContain('failed to start')
+    expect((reported[0] as Error).message).toBe(`the child's Worker failed to start: the script at '${RUNTIME}' failed to load`)
     expect(gone).toEqual([expect.objectContaining({ reason: 'launch-failed', exitCode: 1 })])
+  })
+
+  it('says of a Worker the browser refused with no reason that it gave none, the site\'s script it loads, and what to check', async () => {
+    refused.add(RUNTIME)
+    const { utilityProcess, reported } = await started()
+    const child = utilityProcess.fork(`${APP}/server.ts`)
+
+    expect(await once(child, 'exit')).toEqual([1])
+    expect(reported).toHaveLength(1)
+    expect(reported[0]).toMatchObject({
+      code: 'ENOEXEC',
+      message: `the child's Worker failed to start and the browser gave no reason: check that the host serves ${RUNTIME}, and the headers it sends`
+    })
   })
 })
 
