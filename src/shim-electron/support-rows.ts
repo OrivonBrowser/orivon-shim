@@ -145,8 +145,8 @@ const WINDOW_ROWS: readonly SupportRow[] = [
     '`isFocused` whether the document has the focus, `isMaximized` whether the browser window fills the screen, and `isFullScreen` whether the ' +
     'document shows an element full screen.',
     'reads the tab'),
-  ...each('BrowserWindow')('different', 'getBounds getContentBounds getSize getPosition', 'Answer the page\'s inner size, at the browser window\'s ' +
-    'place on the screen. A tab has no frame, so the content bounds are the same.', 'the page\'s inner size'),
+  ...each('BrowserWindow')('different', 'getBounds getContentBounds getSize getContentSize getPosition', 'Answer the page\'s inner size, at the ' +
+    'browser window\'s place on the screen. A tab has no frame, so the content bounds and the content size are the same.', 'the page\'s inner size'),
   ...each('BrowserWindow')('different', 'show focus setBackgroundColor',
     '`show` makes nothing appear, the tab being on screen already; a window created with `show: false` turns visible and emits `show`. `focus` ' +
     'focuses the page as far as a browser lets a page take focus. `setBackgroundColor` paints the page until it runs, as the option does.',
@@ -180,7 +180,7 @@ const WINDOW_ROWS: readonly SupportRow[] = [
 const CONTENTS_ROWS: readonly SupportRow[] = [
   ...of('webContents')('different', 'getAllWebContents fromId getFocusedWebContents', 'Answer among the pages of the app\'s windows. The tab\'s ' +
     'exists from the start, whether or not main constructs a window.', 'answers the tab\'s page'),
-  ...each('webContents')('works', 'id ipc getTitle isLoading', '', ''),
+  ...each('webContents')('works', 'id ipc getTitle isLoading isLoadingMainFrame', '', ''),
   ...each('webContents')('partial', 'mainFrame', 'Has `url`, `routingId` and `processId`; it is also `event.senderFrame`. Its other members read ' +
     '`undefined`.', 'has url, routingId and processId only'),
   ...each('webContents')('different', 'session', 'The default session: every window is in the one session a tab has.', 'the one session of the tab'),
@@ -212,8 +212,8 @@ const CONTENTS_ROWS: readonly SupportRow[] = [
     'runs in the page\'s one world'),
   ...each('webContents')('different', 'getUserAgent setUserAgent', '`setUserAgent` is kept and answered by `getUserAgent`; requests leave with the ' +
     'browser\'s own user agent.', 'kept; requests use the browser\'s user agent'),
-  ...each('webContents')('different', 'getZoomFactor setZoomFactor', 'Set and read a CSS zoom of the page, apart from the zoom the person set for the ' +
-    'tab.', 'a CSS zoom of the page'),
+  ...each('webContents')('different', 'getZoomFactor setZoomFactor getZoomLevel setZoomLevel', 'Set and read a CSS zoom of the page, the one ' +
+    '`webFrame` sets, apart from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron.', 'a CSS zoom of the page'),
   ...each('webContents')('different', 'focus reload', '`focus` focuses the page as far as a browser lets a page take focus. `reload` reloads the tab, ' +
     'which starts the app over, main included.', 'reload starts the app over'),
   ...each('webContents')('inert', 'openDevTools closeDevTools toggleDevTools', 'Do nothing: the browser\'s DevTools are the person\'s to open.',

@@ -45,6 +45,9 @@ const STATE = Symbol('orivon.electron.webContents')
 
 let inserted = 0
 
+/** A zoom level is a power of this factor, as Chromium's and `webFrame`'s are. */
+const LEVEL_STEP = 1.2
+
 /** The realm's `electron` module, once the runtime has composed it. */
 function electronOf (env: WindowEnv): Record<string, unknown> | undefined {
   try {
@@ -241,6 +244,9 @@ export class WebContents extends EventEmitter implements WebContentsLike {
   /** `true` from the call of `loadURL` until `did-stop-loading`. */
   isLoading (): boolean { return this[STATE].load.loading }
 
+  /** As `isLoading`: the page is one frame, the main one. */
+  isLoadingMainFrame (): boolean { return this.isLoading() }
+
   /** The page lives as long as the tab does. */
   isDestroyed (): boolean { return false }
 
@@ -311,6 +317,15 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     state.zoom = factor
     if (throughWebFrame(state, (webFrame) => { webFrame.setZoomFactor(factor); return true }) === true) return
     state.seat.realm()?.document?.documentElement?.style.setProperty('zoom', String(factor))
+  }
+
+  /** The zoom as a level: the factor is 1.2 raised to it. */
+  getZoomLevel (): number { return Math.log(this.getZoomFactor()) / Math.log(LEVEL_STEP) }
+
+  /** Sets the zoom the factor sets, to 1.2 raised to `level`. */
+  setZoomLevel (level: number): void {
+    if (typeof level !== 'number' || !Number.isFinite(level)) throw refuse('webContents.setZoomLevel', 'invalid-usage', "'level' must be a number")
+    this.setZoomFactor(LEVEL_STEP ** level)
   }
 
   /**

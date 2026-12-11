@@ -2939,7 +2939,7 @@
         {
           "level": "different",
           "members": ["getBounds"],
-          "note": "Answer the page's inner size, at the browser window's place on the screen. A tab has no frame, so the content bounds are the same.",
+          "note": "Answer the page's inner size, at the browser window's place on the screen. A tab has no frame, so the content bounds and the content size are the same.",
           "report": "the page's inner size",
           "absent": false,
           "behaviour": "different",
@@ -2949,7 +2949,7 @@
         {
           "level": "different",
           "members": ["getContentBounds"],
-          "note": "Answer the page's inner size, at the browser window's place on the screen. A tab has no frame, so the content bounds are the same.",
+          "note": "Answer the page's inner size, at the browser window's place on the screen. A tab has no frame, so the content bounds and the content size are the same.",
           "report": "the page's inner size",
           "absent": false,
           "behaviour": "different",
@@ -2959,7 +2959,17 @@
         {
           "level": "different",
           "members": ["getSize"],
-          "note": "Answer the page's inner size, at the browser window's place on the screen. A tab has no frame, so the content bounds are the same.",
+          "note": "Answer the page's inner size, at the browser window's place on the screen. A tab has no frame, so the content bounds and the content size are the same.",
+          "report": "the page's inner size",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getContentSize"],
+          "note": "Answer the page's inner size, at the browser window's place on the screen. A tab has no frame, so the content bounds and the content size are the same.",
           "report": "the page's inner size",
           "absent": false,
           "behaviour": "different",
@@ -2969,7 +2979,7 @@
         {
           "level": "different",
           "members": ["getPosition"],
-          "note": "Answer the page's inner size, at the browser window's place on the screen. A tab has no frame, so the content bounds are the same.",
+          "note": "Answer the page's inner size, at the browser window's place on the screen. A tab has no frame, so the content bounds and the content size are the same.",
           "report": "the page's inner size",
           "absent": false,
           "behaviour": "different",
@@ -4099,6 +4109,16 @@
           "side": "main"
         },
         {
+          "level": "full",
+          "members": ["isLoadingMainFrame"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
           "level": "partial",
           "members": ["mainFrame"],
           "note": "Has `url`, `routingId` and `processId`; it is also `event.senderFrame`. Its other members read `undefined`.",
@@ -4315,7 +4335,7 @@
         {
           "level": "different",
           "members": ["getZoomFactor"],
-          "note": "Set and read a CSS zoom of the page, apart from the zoom the person set for the tab.",
+          "note": "Set and read a CSS zoom of the page, the one `webFrame` sets, apart from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron.",
           "report": "a CSS zoom of the page",
           "absent": false,
           "behaviour": "different",
@@ -4325,7 +4345,27 @@
         {
           "level": "different",
           "members": ["setZoomFactor"],
-          "note": "Set and read a CSS zoom of the page, apart from the zoom the person set for the tab.",
+          "note": "Set and read a CSS zoom of the page, the one `webFrame` sets, apart from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron.",
+          "report": "a CSS zoom of the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getZoomLevel"],
+          "note": "Set and read a CSS zoom of the page, the one `webFrame` sets, apart from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron.",
+          "report": "a CSS zoom of the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setZoomLevel"],
+          "note": "Set and read a CSS zoom of the page, the one `webFrame` sets, apart from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron.",
           "report": "a CSS zoom of the page",
           "absent": false,
           "behaviour": "different",
