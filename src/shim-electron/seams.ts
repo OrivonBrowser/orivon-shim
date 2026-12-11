@@ -9,11 +9,12 @@
 // does what the comments of these declarations say behaves as the real part does.
 //
 // Order at run time, in a page whose build placed the boot:
-//   hold -> gate -> identity -> the runtime script -> install files -> `AppCore.load()` -> main -> `AppCore.ready()`
-//   -> the first window's `loadURL` -> one task -> preload -> the held scripts and the replayed events.
+//   hold -> gate -> the held links put back -> identity -> the runtime script -> install files -> `AppCore.load()`
+//   -> main -> `AppCore.ready()` -> the first window's `loadURL` -> one task -> preload -> the held scripts and the
+//   replayed events.
 // In a page with no boot the `electron` module composes the same parts over a page host that holds nothing. In the
-// page of a hidden window the boot sets the identity and joins the tab's runtime (`RuntimeApi.adopt`), and starts
-// nothing.
+// page of a hidden window the boot joins the tab's runtime (`RuntimeApi.adopt`), puts its held links back and sets
+// the identity, and starts nothing.
 //
 // The declarations are in four files, by what they describe: this one (the emitter, the realm, the page host, the
 // app core), `runtime-seam.ts` (what a part is given, what the parts add up to, and the two globals), `ipc-seam.ts`
@@ -115,6 +116,10 @@ export interface RealmGlobal {
 export const HELD_SCRIPT_TYPE = 'orivon/held'
 /** The attribute that keeps a held script's own kind: `module` or `classic`. */
 export const HELD_KIND_ATTRIBUTE = 'data-orivon-type'
+/** The `rel` a build gives the link that fetches a held script's file ahead of time, so the page fetches nothing while it waits. */
+export const HELD_LINK_REL = 'orivon/held'
+/** The attribute that keeps that link's own `rel`, `preload` or `modulepreload`, which the boot gives back once its gate has passed. */
+export const HELD_LINK_REL_ATTRIBUTE = 'data-orivon-rel'
 
 /**
  * Holds one document's scripts and load events until a window loads it, then lets them go in the order a browser

@@ -247,6 +247,9 @@ describe('the Electron files', () => {
     runInNewContext(code, realm)
     expect(typeof realm.__orivonElectronBoot).toBe('function')
     expect(code).toContain('@orivon/shim, MIT License.')
+    // The name of the attribute that keeps a held link's `rel`, as text: a build tool reads it to know that this boot
+    // puts held links back, and holds them only then.
+    expect(code).toContain('data-orivon-rel')
   })
 
   it('writes the identity script as a classic script with no import, which a tag runs with the versions of its attributes', async () => {

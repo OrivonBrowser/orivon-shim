@@ -14,8 +14,8 @@ import { installRecordPath, unpackingLine } from '../install-files.js'
 import { createIpcBus } from '../ipc.js'
 import { startSharedRuntime } from '../runtime.js'
 import {
-  BOOT_GLOBAL, RUNTIME_GLOBAL, type BootEnv, type FrameJoin, type ModuleFactory, type ProcessLike, type RealmGlobal,
-  type RuntimeApi, type RuntimeFactories, type RuntimeGlobal
+  BOOT_GLOBAL, HELD_LINK_REL, HELD_LINK_REL_ATTRIBUTE, RUNTIME_GLOBAL, type BootEnv, type FrameJoin, type ModuleFactory,
+  type ProcessLike, type RealmGlobal, type RuntimeApi, type RuntimeFactories, type RuntimeGlobal
 } from '../seams.js'
 import type { Orivon } from '../../contracts/capability-api.js'
 import { openPage, until, type HeldPage, type PageOptions } from './support/held-page.js'
@@ -274,6 +274,103 @@ describe('the gate', () => {
     expect(held.global[RUNTIME_GLOBAL]).toBeUndefined()
     expect(held.document.querySelectorAll('script[type="orivon/held"]')).toHaveLength(5)
     expect(String(info.mock.calls[0]?.[0])).toContain(lacking)
+  })
+})
+
+describe('the links that fetch the held scripts', () => {
+  /** A built page: a held link ahead of each held script, beside a link of the page's own and two the boot leaves alone. */
+  const html = `<!doctype html>
+<html>
+<head>
+  <link rel="stylesheet" href="style.css">
+  <link rel="orivon/held" data-orivon-rel="preload" as="script" href="classic.js">
+  <script type="orivon/held" data-orivon-type="classic" src="classic.js"></script>
+  <link rel="orivon/held" href="unmarked.js">
+  <link rel="preload" data-orivon-rel="modulepreload" as="script" href="other.js">
+</head>
+<body>
+  <link rel="orivon/held" data-orivon-rel="modulepreload" href="module.js">
+  <script type="orivon/held" data-orivon-type="module" src="module.js"></script>
+</body>
+</html>`
+  const HELD = 'style.css:stylesheet classic.js:orivon/held unmarked.js:orivon/held other.js:preload module.js:orivon/held'
+  const PUT_BACK = 'style.css:stylesheet classic.js:preload unmarked.js:orivon/held other.js:preload module.js:modulepreload'
+  const LATE = '<link rel="orivon/held" data-orivon-rel="preload" as="script" href="late.js">'
+
+  /** Lets the tasks and the observers that are due run. */
+  const settle = async (): Promise<void> => { await new Promise((resolve) => { setTimeout(resolve, 10) }) }
+  const rels = (held: HeldPage): string =>
+    Array.from(held.document.querySelectorAll('link')).map((link) => `${link.getAttribute('href') ?? ''}:${link.getAttribute('rel') ?? ''}`).join(' ')
+  /** Each `rel` the page's links are given, in the order given. */
+  function relsGiven (held: HeldPage): string[] {
+    const given: string[] = []
+    new held.view.MutationObserver((records) => {
+      for (const { target } of records) given.push(`${(target as Element).getAttribute('href') ?? ''}:${(target as Element).getAttribute('rel') ?? ''}`)
+    }).observe(held.document, { subtree: true, attributeFilter: ['rel'] })
+    return given
+  }
+
+  it('are the rel and the attribute a build writes', () => {
+    expect([HELD_LINK_REL, HELD_LINK_REL_ATTRIBUTE]).toEqual(['orivon/held', 'data-orivon-rel'])
+  })
+
+  it('stay held while the gate holds the page', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    const { held } = await site({ html, grants: [] })
+    const given = relsGiven(held)
+    const booted = startBoot(held.global, CONFIG)
+    held.parsed()
+    held.loaded()
+    await booted.done
+    await settle()
+    expect(overlayText(held)).toBe(WAITING)
+    expect(rels(held)).toBe(HELD)
+    expect(given).toEqual([])
+  })
+
+  it('are put back in document order once the gate has passed, before the identity and main, and so are the ones the parser adds later', async () => {
+    const { held, log } = await site({ html, files: { 'orivon-electron/main.js': "log('main: ' + links())" } })
+    Object.assign(held.view, { links: () => rels(held) })
+    const given = relsGiven(held)
+    const booted = startBoot(held.global, CONFIG, { identity: () => { log.push(`identity: ${rels(held)}`) } })
+    expect(rels(held)).toBe(HELD)
+    await booted.done
+    expect(log).toEqual([`identity: ${PUT_BACK}`, 'runtime: env=object readyState=loading', 'app: manifest fetched', `main: ${PUT_BACK}`])
+    expect(given).toEqual(['classic.js:preload', 'module.js:modulepreload'])
+
+    // The parser is still at work: a held link it adds now is put back too.
+    held.document.body.insertAdjacentHTML('beforeend', LATE)
+    await until('the late link', () => held.document.querySelector('link[href="late.js"]')?.getAttribute('rel') === 'preload')
+    held.parsed()
+    held.loaded()
+  })
+
+  it('are put back in a hidden frame as it joins the tab\'s runtime, and so are the ones its parser adds later', async () => {
+    const tab = await site()
+    const seat: RuntimeGlobal = { env: {} as BootEnv, runtime: null }
+    tab.held.global[RUNTIME_GLOBAL] = { env: {} as BootEnv, runtime: { adopt: () => seat } as unknown as RuntimeApi }
+    const frame = await openPage({ html, url: 'http://site.test/worker.html' })
+    pages.push(frame)
+    const frameView = frame.view
+    Object.defineProperty(frameView, 'parent', { configurable: true, value: tab.held.global })
+
+    startBoot(frame.global, { ...CONFIG, pages: [{ path: 'index.html', hidden: false, require: false }, { path: 'worker.html', hidden: true, require: false }] })
+    expect(frame.global[RUNTIME_GLOBAL]).toBe(seat)
+    expect(rels(frame)).toBe(PUT_BACK)
+    frame.document.body.insertAdjacentHTML('beforeend', LATE)
+    await until('the late link', () => frame.document.querySelector('link[href="late.js"]')?.getAttribute('rel') === 'preload')
+  })
+
+  it('are left alone once a window has loaded the page', async () => {
+    const { held, log, runtime } = await site({ html, files: { 'orivon-electron/main.js': "log('main: evaluated')" } })
+    await startBoot(held.global, CONFIG).done
+    held.parsed()
+    held.loaded()
+    await new (runtime().parts.windows.BrowserWindow)({}).loadURL('app://bundle/index.html')
+    expect(log.slice(-2)).toEqual(['page: load', 'page: pageshow'])
+    held.document.body.insertAdjacentHTML('beforeend', LATE)
+    await settle()
+    expect(held.document.querySelector('link[href="late.js"]')?.getAttribute('rel')).toBe('orivon/held')
   })
 })
 
