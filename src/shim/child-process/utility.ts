@@ -1,8 +1,16 @@
-// The page's half of an Electron utility process: a Worker of the page, started from the script a build placed for
-// it (utility-worker.ts), which runs a listed file of the app. It stands on what `fork` and a thread stand on:
+// The page's half of an Electron utility process: a Worker of the page that runs the script a build placed for it
+// (utility-worker.ts), which runs a listed file of the app. It stands on what `fork` and a thread stand on:
 // `ChildProcess` for the Worker's life, its output and its end, and spawn.ts's `launchChild` for the Worker's
 // `orivon` and its start. Like a thread it always starts in the page itself, never through the app's child host: a
 // utility process ends with main, and main is the page.
+//
+// The Worker starts from a `blob:` script whose one statement loads the site's script, as every other child starts
+// from a blob (../worker/launch.ts). A Worker started from an address of the site answers to the headers the host
+// sent with that one file: a cross-origin isolated page may start a Worker only from a response that carries an
+// embedder policy of its own, which a host that serves the built folder as plain files does not send. A blob takes
+// the page's policies, so the process is isolated where the page is, and the site's script is then a script the
+// Worker loads, which the served CSP allows (`worker-src 'self' blob:`, `script-src 'self'`). The process still has
+// the address of the site's script for its own (utility-address.ts).
 //
 // `utilityProcess.fork` itself is `src/shim-electron/utility-process.ts`, which may not import this folder: the
 // script that carries both hands it `launchUtilityProcess` through `registerUtilityLaunch`. Nothing of the
@@ -22,13 +30,32 @@ import { ChildProcess } from './child.js'
 import { launchChild } from './spawn.js'
 import type { UtilityProcessStart } from './utility-runtime.js'
 
-/** Makes the Worker of a process: a classic one for a process built as a classic script, a module one for an ES module. */
+/** Makes the Worker that runs the site's script at `url`: a classic one for a process built as a classic script, a module one for an ES module. */
 export type CreateUtilityWorker = (url: string, options: { type: 'classic' | 'module', name: string }) => Worker
 
+/** What the Worker of a process starts from: the one statement that loads the site's script. A module Worker has no `importScripts`, and only it may `import`. */
+export function startScript (url: string, type: 'classic' | 'module'): string {
+  return type === 'module' ? `import ${JSON.stringify(url)}\n` : `importScripts(${JSON.stringify(url)})\n`
+}
+
+/** The `blob:` address of each start script made, by its text: one for an address and a kind, however many processes start from it. */
+const startAddresses = new Map<string, string>()
+
+/** The page's own Worker of a process. */
+function startWorker (url: string, options: { type: 'classic' | 'module', name: string }): Worker {
+  const text = startScript(url, options.type)
+  let address = startAddresses.get(text)
+  if (address === undefined) {
+    address = URL.createObjectURL(new Blob([text], { type: 'text/javascript' }))
+    startAddresses.set(text, address)
+  }
+  return new Worker(address, options)
+}
+
 /** The launch over `createWorker`: the page's own `Worker`, or a test's. */
-export function createUtilityLaunch (createWorker: CreateUtilityWorker = (url, options) => new Worker(url, options)): UtilityLaunch {
+export function createUtilityLaunch (createWorker: CreateUtilityWorker = startWorker): UtilityLaunch {
   return (start, events) => {
-    const child = new ChildProcess({ spawnfile: start.argv[1] ?? start.key, spawnargs: start.argv, stdio: ['ignore', start.stdout, start.stderr], ipc: false, serialization: 'advanced' })
+    const child = new ChildProcess({ spawnfile: start.argv[1] ?? start.key, spawnargs: start.argv, stdio: ['ignore', start.stdout, start.stderr], ipc: false, serialization: 'advanced', script: start.runtime })
     const channel = new MessageChannel()
     // As main holds a port: its `postMessage` sends a `MessagePortMain` of the transfer list as the port it wraps.
     const port = new MessagePortMain(channel.port1)

@@ -33,7 +33,7 @@ export type UtilityStdio = 'pipe' | 'ignore' | 'inherit'
 
 /** What a launch is given to start one process. Every URL is absolute. */
 export interface UtilityStart {
-  /** The Worker's first script: `BootConfig.processRuntime`. */
+  /** The site's script the Worker runs first: `BootConfig.processRuntime`. */
   readonly runtime: string
   /** The forked file, as `BootConfig.processes` names it, and its bundle. */
   readonly key: string
