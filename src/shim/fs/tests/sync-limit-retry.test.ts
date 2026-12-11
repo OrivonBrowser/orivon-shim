@@ -9,7 +9,7 @@ describe('guardedSync and a rate-limited call', () => {
     const result = guardedSync(() => {
       if (refused-- > 0) throw Object.assign(new Error('this origin is calling too frequently; wait and retry'), { code: 'limit' })
       return 'read'
-    }, (ms) => { pauses.push(ms) })
+    }, undefined, (ms) => { pauses.push(ms) })
     expect(result).toBe('read')
     expect(pauses).toEqual([25, 50, 75])
   })
@@ -19,7 +19,7 @@ describe('guardedSync and a rate-limited call', () => {
     expect(() => guardedSync(() => {
       calls += 1
       throw Object.assign(new Error('too frequently'), { code: 'limit' })
-    }, () => undefined)).toThrow()
+    }, undefined, () => undefined)).toThrow()
     expect(calls).toBe(41)
   })
 
@@ -28,7 +28,7 @@ describe('guardedSync and a rate-limited call', () => {
     expect(() => guardedSync(() => {
       calls += 1
       throw Object.assign(new Error('no such file'), { code: 'not-found' })
-    }, () => undefined)).toThrow()
+    }, undefined, () => undefined)).toThrow()
     expect(calls).toBe(1)
   })
 })
@@ -55,7 +55,7 @@ describe('existsSync\'s probe and a rate-limited call', () => {
 
 describe('retriedSync and a thread that may not block', () => {
   it('lets the refusal through when the pause cannot be made', () => {
-    expect(() => guardedSync(() => { throw Object.assign(new Error('too frequently'), { code: 'limit' }) }, () => false)).toThrow()
+    expect(() => guardedSync(() => { throw Object.assign(new Error('too frequently'), { code: 'limit' }) }, undefined, () => false)).toThrow()
   })
 
   it('returns the value once a refused call is admitted', () => {

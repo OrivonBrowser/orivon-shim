@@ -126,7 +126,7 @@ export class NodeFileHandle {
     if (picked !== undefined) {
       const handle = await pickedOpen(picked, flags)
       const fd = nextFd++
-      const wrapped = new NodeFileHandle(fd, handle, new LocalCursor(await guarded(async () => await initialCursor(handle, flags))), picked.path, picked.rel === '')
+      const wrapped = new NodeFileHandle(fd, handle, new LocalCursor(await guarded(async () => await initialCursor(handle, flags), { syscall: 'open', path })), picked.path, picked.rel === '')
       openByFd.set(fd, wrapped)
       return wrapped
     }
@@ -147,7 +147,7 @@ export class NodeFileHandle {
       openByFd.set(fd, wrapped)
       if (!existed) announce(confined, 'rename')
       return wrapped
-    })
+    }, { syscall: 'open', path })
   }
 
   async read (buffer: Uint8Array, offset = 0, length: number = buffer.length - offset, position: number | null = null): Promise<NodeFsReadResult> {
@@ -156,14 +156,14 @@ export class NodeFileHandle {
       const bytes = await this.handle.read({ position: at, length })
       buffer.set(bytes, offset)
       return bytes.length
-    }))
+    }), { syscall: 'read' })
     return { bytesRead, buffer }
   }
 
   async write (buffer: Uint8Array, offset = 0, length: number = buffer.length - offset, position: number | null = null): Promise<NodeFsWriteResult> {
     if (this.isRoot) rootWriteError()
     const data = offset === 0 && length === buffer.length ? buffer : buffer.subarray(offset, offset + length)
-    const bytesWritten = await guarded(async () => await this.cursor.run(position, async (at) => await this.handle.write({ position: at, data })))
+    const bytesWritten = await guarded(async () => await this.cursor.run(position, async (at) => await this.handle.write({ position: at, data })), { syscall: 'write' })
     announce(this.identity, 'change')
     return { bytesWritten, buffer }
   }
@@ -194,11 +194,11 @@ export class NodeFileHandle {
     return decode(toBytesJoined(parts), encoding)
   }
 
-  async stat (): Promise<NodeStats> { return await guarded(async () => toNodeStats(await this.handle.stat(), this.identity)) }
+  async stat (): Promise<NodeStats> { return await guarded(async () => toNodeStats(await this.handle.stat(), this.identity), { syscall: 'fstat' }) }
 
   async truncate (length = 0): Promise<void> {
     if (this.isRoot) rootTruncateError()
-    await guarded(async () => { await this.handle.truncate(length) })
+    await guarded(async () => { await this.handle.truncate(length) }, { syscall: 'ftruncate' })
     announce(this.identity, 'change')
   }
 
@@ -206,17 +206,17 @@ export class NodeFileHandle {
   // (fsync of a directory works on Linux/macOS and is EISDIR on some others) is exactly what this passes through, and
   // @seald-io/nedb's directory fsync already tolerates the platforms where opening one fails. For the ROOT (this.isRoot),
   // `this.handle` is fs/root.ts's own fake, whose sync() already resolves.
-  async sync (): Promise<void> { await guarded(async () => { await this.handle.sync() }) }
+  async sync (): Promise<void> { await guarded(async () => { await this.handle.sync() }, { syscall: 'fsync' }) }
 
   /** Real Node's FileHandle#datasync -- fdatasync, a lighter-weight sync. orivon.fs's FileHandle contract has one durability primitive, not two (handles.ts's own FileHandle doc), so this is the same call as sync() under a second name, matching what a ported dependency expects to find. */
-  async datasync (): Promise<void> { await guarded(async () => { await this.handle.sync() }) }
+  async datasync (): Promise<void> { await guarded(async () => { await this.handle.sync() }, { syscall: 'fdatasync' }) }
 
   /** No mode to set (permissions.ts): succeeds while the descriptor is open. */
   async chmod (mode: unknown): Promise<void> { assertMode(mode) }
 
   async close (): Promise<void> {
     openByFd.delete(this.fd)
-    await guarded(async () => { await this.handle.close() })
+    await guarded(async () => { await this.handle.close() }, { syscall: 'close' })
   }
 
   /** Real Node's own FileHandle stream methods: no Node stream is built over the handle's readable()/writable() yet, so these refuse by name rather than return one that moves no byte. */
@@ -421,7 +421,7 @@ class SyncNodeFileHandle {
       openByFdSync.set(fd, wrapped)
       if (!existed) announce(confined, 'rename')
       return wrapped
-    })
+    }, { syscall: 'open', path })
   }
 
   read (buffer: Uint8Array, offset = 0, length: number = buffer.length - offset, position: number | null = null): NodeFsReadResult {
@@ -430,23 +430,23 @@ class SyncNodeFileHandle {
       const bytes = this.handle.read({ position: at, length })
       buffer.set(bytes, offset)
       return bytes.length
-    }))
+    }), { syscall: 'read' })
     return { bytesRead, buffer }
   }
 
   write (buffer: Uint8Array, offset = 0, length: number = buffer.length - offset, position: number | null = null): NodeFsWriteResult {
     if (this.isRoot) rootWriteError()
     const data = offset === 0 && length === buffer.length ? buffer : buffer.subarray(offset, offset + length)
-    const bytesWritten = guardedSync(() => this.cursor.run(position, (at) => this.handle.write({ position: at, data })))
+    const bytesWritten = guardedSync(() => this.cursor.run(position, (at) => this.handle.write({ position: at, data })), { syscall: 'write' })
     announce(this.identity, 'change')
     return { bytesWritten, buffer }
   }
 
-  stat (): NodeStats { return guardedSync(() => toNodeStats(this.handle.stat(), this.identity)) }
+  stat (): NodeStats { return guardedSync(() => toNodeStats(this.handle.stat(), this.identity), { syscall: 'fstat' }) }
 
   close (): void {
     openByFdSync.delete(this.fd)
-    guardedSync(() => { this.handle.close() })
+    guardedSync(() => { this.handle.close() }, { syscall: 'close' })
   }
 }
 

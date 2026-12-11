@@ -10,20 +10,20 @@ describe('guarded and a rate-limited call', () => {
     const result = await guarded(async () => {
       if (refused-- > 0) throw limited()
       return 'read'
-    }, async (ms) => { pauses.push(ms) })
+    }, undefined, async (ms) => { pauses.push(ms) })
     expect(result).toBe('read')
     expect(pauses).toEqual([10, 25, 50])
   })
 
   it('gives up with the Node-shaped error after a bounded number of attempts', async () => {
     let calls = 0
-    await expect(guarded(async () => { calls += 1; throw limited() }, async () => undefined)).rejects.toBeInstanceOf(Error)
+    await expect(guarded(async () => { calls += 1; throw limited() }, undefined, async () => undefined)).rejects.toBeInstanceOf(Error)
     expect(calls).toBe(14)
   })
 
   it('does not retry any other failure', async () => {
     let calls = 0
-    await expect(guarded(async () => { calls += 1; throw Object.assign(new Error('missing'), { code: 'not-found' }) }, async () => undefined)).rejects.toBeInstanceOf(Error)
+    await expect(guarded(async () => { calls += 1; throw Object.assign(new Error('missing'), { code: 'not-found' }) }, undefined, async () => undefined)).rejects.toBeInstanceOf(Error)
     expect(calls).toBe(1)
   })
 })

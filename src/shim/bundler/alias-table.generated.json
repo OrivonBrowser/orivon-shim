@@ -93,8 +93,8 @@
     },
     {
       "specifier": "stream",
-      "kind": "package",
-      "implementation": "stream-browserify"
+      "kind": "local",
+      "implementation": "./polyfills/stream.js"
     },
     {
       "specifier": "crypto",
