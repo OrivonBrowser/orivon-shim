@@ -367,6 +367,13 @@ describe('app setup members', () => {
     expect(app.commandLine).toBe(line)
   })
 
+  it('answers isUnityRunning false, as Electron before 44 did on a Linux desktop that is not Unity', () => {
+    const { app } = setup()
+    // An app written for an older Electron calls it at start, to choose a tray or a badge.
+    expect(typeof app.isUnityRunning).toBe('function')
+    expect(app.isUnityRunning()).toBe(false)
+  })
+
   it('answers the inert members with what Electron answers on a Linux desktop with nothing to show', () => {
     const { app } = setup()
     expect(app.setBadgeCount(3)).toBe(false)
