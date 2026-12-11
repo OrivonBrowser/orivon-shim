@@ -6,6 +6,9 @@
 // A member no row names follows one rule, `UNLISTED`, which `inert.ts` makes true and the `electron` module of the
 // table states. An export no row names at all is listed in `support.json` under `missing.electron`.
 //
+// `@electron/remote/main` is a module of its own (`remote.ts`), so its rows are apart from `SUPPORT_ROWS`, in
+// `REMOTE_MAIN_MODULE`, and `support.json` holds them under that name.
+//
 // The rows of the modules beside the app, its windows and IPC are in `support-rows-modules.ts`, and the shape of a row
 // and the functions rows are written with in `support-row.ts`. The three import only one another, by their `.ts`
 // names: the script that writes `support.json` loads them as they are, with no bundler.
@@ -266,3 +269,20 @@ const IPC_ROWS: readonly SupportRow[] = [
 ]
 
 export const SUPPORT_ROWS: readonly SupportRow[] = [...EXPORT_ROWS, ...APP_ROWS, ...WINDOW_ROWS, ...CONTENTS_ROWS, ...IPC_ROWS, ...MODULE_ROWS]
+
+/** A module beside `electron` that code imports by a specifier of its own: each row's `api` is a member of it. */
+export interface ModuleRows {
+  /** The specifier, which is the module's name in `support.json`. */
+  readonly name: string
+  readonly about: string
+  readonly rows: readonly SupportRow[]
+}
+
+/** `@electron/remote/main`, the remote module's main side. */
+export const REMOTE_MAIN_MODULE: ModuleRows = {
+  name: '@electron/remote/main',
+  about: 'The main side of `@electron/remote`, which here is the `electron` module itself, so there is no bridge to set up. ' +
+    'No member but `initialize` and `enable` works.',
+  rows: of('')('inert', 'initialize enable', `Do nothing: in Electron they let a page reach main's objects. ${ONE_REALM}`,
+    'does nothing: main and the page run in one realm')
+}

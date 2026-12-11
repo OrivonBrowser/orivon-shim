@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { buildTable, electronModules, expectedText, formatTable, main, missingExports, SUPPORT_FILE } from '../build-support.ts'
-import { MODULE_ABOUT, SUPPORT_ROWS } from '../../src/shim-electron/support-rows.ts'
+import { MODULE_ABOUT, REMOTE_MAIN_MODULE, SUPPORT_ROWS } from '../../src/shim-electron/support-rows.ts'
 import type { SupportRow } from '../../src/shim-electron/support-rows.ts'
 import type { SupportTable } from '../../src/shim/support-table.ts'
 
@@ -75,11 +75,23 @@ describe('the table a write produces', () => {
     const stale: SupportTable = { ...current, modules: [...current.modules, { runtime: 'electron', name: 'electron.gone', about: 'x', rows: [] }] }
     const built = buildTable(stale, ROWS)
     expect(built.modules.filter((module) => module.runtime === 'node')).toEqual(current.modules.filter((module) => module.runtime === 'node'))
-    expect(built.modules.filter((module) => module.runtime === 'electron').map((module) => module.name)).toEqual(['electron.app', 'electron.BrowserWindow', 'electron'])
+    expect(built.modules.filter((module) => module.runtime === 'electron').map((module) => module.name))
+      .toEqual(['electron.app', 'electron.BrowserWindow', 'electron', '@electron/remote/main'])
     expect(built.missing.node).toEqual(current.missing.node)
     expect(built.missing.electron).toEqual(missingExports(ROWS))
     expect(built.missing.electron).not.toContain('app')
     expect(built.missing.electron).toContain('session')
+  })
+
+  it('holds @electron/remote/main under its own name after the electron modules, each of its members a row', () => {
+    const built = buildTable(current, ROWS)
+    const row = (member: string): object => ({
+      level: 'different', members: [member], note: REMOTE_MAIN_MODULE.rows[0]?.note, report: 'does nothing: main and the page run in one realm',
+      absent: false, behaviour: 'inert', kind: 'static', side: 'main'
+    })
+    expect(built.modules.at(-1)).toEqual({ runtime: 'electron', name: '@electron/remote/main', about: REMOTE_MAIN_MODULE.about, rows: [row('initialize'), row('enable')] })
+    expect(buildTable(current, ROWS, []).modules.at(-1)?.name).toBe('electron')
+    expect(built.missing.electron).toEqual(missingExports(ROWS))
   })
 
   it('is written the same way every time, and reads back as the same table', () => {
@@ -110,7 +122,7 @@ describe('the file in the package', () => {
     expect(main([], file, ROWS)).toBe(0)
     expect(main(['--check'], file, ROWS)).toBe(0)
     const written = JSON.parse(readFileSync(file, 'utf8')) as SupportTable
-    expect(written.modules.at(-1)?.name).toBe('electron')
+    expect(written.modules.slice(-2).map((module) => module.name)).toEqual(['electron', '@electron/remote/main'])
     expect(main(['--check'], file, [])).toBe(1)
   })
 

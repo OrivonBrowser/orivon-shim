@@ -7793,6 +7793,33 @@
           "side": "main"
         }
       ]
+    },
+    {
+      "runtime": "electron",
+      "name": "@electron/remote/main",
+      "about": "The main side of `@electron/remote`, which here is the `electron` module itself, so there is no bridge to set up. No member but `initialize` and `enable` works.",
+      "rows": [
+        {
+          "level": "different",
+          "members": ["initialize"],
+          "note": "Do nothing: in Electron they let a page reach main's objects. Main and the page run in one realm here, so nothing crosses a process.",
+          "report": "does nothing: main and the page run in one realm",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["enable"],
+          "note": "Do nothing: in Electron they let a page reach main's objects. Main and the page run in one realm here, so nothing crosses a process.",
+          "report": "does nothing: main and the page run in one realm",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        }
+      ]
     }
   ],
   "missing": {

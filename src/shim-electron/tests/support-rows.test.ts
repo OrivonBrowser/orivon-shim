@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import EXPORT_DATA from '../generated/electron-exports.json'
-import { LEVEL_OF_BEHAVIOUR, MODULE_ABOUT, SUPPORT_ROWS, levelOf, type SupportRow } from '../support-rows.js'
+import { REMOTE_MAIN_SPECIFIER } from '../remote.js'
+import { LEVEL_OF_BEHAVIOUR, MODULE_ABOUT, REMOTE_MAIN_MODULE, SUPPORT_ROWS, levelOf, type SupportRow } from '../support-rows.js'
 
 const row = (fields: Partial<SupportRow>): SupportRow => ({
   api: 'app.dock', kind: 'static', behaviour: 'inert', note: 'There is no dock.', report: 'does nothing', side: 'main', ...fields
@@ -34,7 +35,7 @@ describe('the Electron support rows', () => {
   it('writes every note and report line as support.json takes them', () => {
     const isAscii = (text: string): boolean => /^[\x20-\x7e]*$/.test(text)
     const wrong: string[] = []
-    for (const each of SUPPORT_ROWS) {
+    for (const each of [...SUPPORT_ROWS, ...REMOTE_MAIN_MODULE.rows]) {
       const silent = levelOf(each) === 'full'
       if (!isAscii(each.note) || (!silent && each.note === '')) wrong.push(`${each.api}: note`)
       if (!isAscii(each.report) || (!silent && each.report === '')) wrong.push(`${each.api}: report`)
@@ -42,6 +43,16 @@ describe('the Electron support rows', () => {
       if (each.returns !== undefined && each.behaviour !== 'inert') wrong.push(`${each.api}: returns on a row that is not inert`)
     }
     expect(wrong).toEqual([])
+  })
+
+  it('hold the remote module\'s main side apart, under the specifier code imports it with: initialize and enable do nothing', () => {
+    expect(REMOTE_MAIN_MODULE.name).toBe(REMOTE_MAIN_SPECIFIER)
+    expect(REMOTE_MAIN_MODULE.rows.map((each) => [each.api, each.kind, each.behaviour, each.returns, each.side]))
+      .toEqual([['initialize', 'static', 'inert', undefined, 'main'], ['enable', 'static', 'inert', undefined, 'main']])
+    expect(REMOTE_MAIN_MODULE.rows.map((each) => each.report)).toEqual(['does nothing: main and the page run in one realm', 'does nothing: main and the page run in one realm'])
+    expect(/^[\x20-\x7e]+$/.test(REMOTE_MAIN_MODULE.about)).toBe(true)
+    // Not among the rows of `electron`: a row there would make `initialize` an export of it.
+    expect(SUPPORT_ROWS.filter((each) => ['initialize', 'enable'].includes(each.api.split('.')[0] ?? ''))).toEqual([])
   })
 
   it('says one line about every export a row names, and about the exports themselves', () => {
