@@ -13,6 +13,7 @@ import { Window as DomWindow } from 'happy-dom'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { aliasesFor, buildDist, type DistResult } from '../build-dist.js'
 import { installFakeOrivon } from './support/fake-orivon.js'
+import { ownRunTimeImports } from './support/run-time-imports.js'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const TABLE = JSON.parse(readFileSync(join(ROOT, 'src/shim/bundler/alias-table.generated.json'), 'utf8')) as { entries: { specifier: string, kind: 'local' | 'package', implementation: string, prefixOnly?: boolean }[] }
@@ -296,5 +297,19 @@ describe('the Electron files', () => {
     expect(code).toContain('@orivon/shim, MIT License.')
     const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { exports: Record<string, unknown> }
     expect(manifest.exports['./electron/utility-process']).toBe('./dist/electron/utility-process.js')
+  })
+
+  // The Electron module and the boot load an ES bundle by its address, and the Worker of a utility process loads a module
+  // by its URL: each address is known only when the call runs. A site's bundler leaves the call to the browser only
+  // where it reads the marks, so esbuild must write them out. (The Worker runtime of a child process, runtime.generated.json,
+  // is minified, which drops every comment; it sits in dist/ as a string, which no bundler reads.)
+  it.each([
+    ['electron/index.js', 'src/shim-electron/page-hold.ts'],
+    ['electron/boot.js', 'src/shim-electron/page-hold.ts'],
+    ['electron/utility-process.js', 'src/shim/child-process/utility-worker.ts']
+  ])('writes %s with the three marks in the import() of %s', (file, module) => {
+    const calls = ownRunTimeImports(readFileSync(join(out, file), 'utf8'))
+    expect(calls.map((call) => call.module), file).toContain(module)
+    expect(calls.filter((call) => call.missing.length > 0), file).toEqual([])
   })
 })

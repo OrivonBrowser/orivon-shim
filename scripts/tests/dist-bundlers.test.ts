@@ -56,9 +56,39 @@ async function viteBuild (module: string, out: string, build: Record<string, unk
   await vite.build({ root: project, configFile: false, logLevel: 'silent', resolve: { alias: viteAliases() }, build: { outDir: out, minify: false, modulePreload: { polyfill: false }, ...build } })
 }
 
+interface WebpackStats {
+  hasErrors: () => boolean
+  toString: (options: string) => string
+  toJson: (options: { all: false, warnings: true }) => { warnings?: { message: string, moduleName?: string }[] }
+}
+
 interface Webpack {
-  (config: object, done: (error: Error | null, stats: { hasErrors: () => boolean, toString: (options: string) => string }) => void): void
+  (config: object, done: (error: Error | null, stats: WebpackStats) => void): void
   NormalModuleReplacementPlugin: new (pattern: RegExp, replace: (resource: { request: string }) => void) => object
+}
+
+/** Builds `entry` with webpack 5 and only the aliases; rejects on an error, resolves with the stats (warnings included). */
+async function webpackBuild (entry: string, out: string): Promise<WebpackStats> {
+  const webpack = (await import('webpack')).default as unknown as Webpack
+  const config = {
+    context: project,
+    mode: 'production',
+    entry,
+    output: { path: out },
+    optimization: { minimize: false },
+    performance: false,
+    devtool: false,
+    // An exact alias for each bare name; webpack reads a `node:` name as a URL scheme before any alias.
+    resolve: { alias: Object.fromEntries(Object.entries(aliases).filter(([name]) => !name.startsWith('node:')).map(([name, to]) => [`${name}$`, to])) },
+    plugins: [new webpack.NormalModuleReplacementPlugin(/^node:/, (resource) => { resource.request = aliases[resource.request] ?? resource.request })]
+  }
+  return await new Promise<WebpackStats>((resolve, reject) => {
+    webpack(config, (error, stats) => {
+      if (error !== null) reject(error)
+      else if (stats.hasErrors()) reject(new Error(stats.toString('errors-only')))
+      else resolve(stats)
+    })
+  })
 }
 
 /** The bundlers, each with the config it needs and nothing more. */
@@ -66,28 +96,7 @@ const BUNDLERS: Record<string, (out: string) => Promise<void>> = {
   esbuild: async (out) => {
     await esbuild({ entryPoints: [join(project, 'page.js')], outdir: out, bundle: true, format: 'esm', platform: 'browser', alias: aliases, absWorkingDir: project, logLevel: 'silent' })
   },
-  'webpack 5': async (out) => {
-    const webpack = (await import('webpack')).default as unknown as Webpack
-    const config = {
-      context: project,
-      mode: 'production',
-      entry: join(project, 'page.js'),
-      output: { path: out },
-      optimization: { minimize: false },
-      performance: false,
-      devtool: false,
-      // An exact alias for each bare name; webpack reads a `node:` name as a URL scheme before any alias.
-      resolve: { alias: Object.fromEntries(Object.entries(aliases).filter(([name]) => !name.startsWith('node:')).map(([name, to]) => [`${name}$`, to])) },
-      plugins: [new webpack.NormalModuleReplacementPlugin(/^node:/, (resource) => { resource.request = aliases[resource.request] ?? resource.request })]
-    }
-    await new Promise<void>((resolve, reject) => {
-      webpack(config, (error, stats) => {
-        if (error !== null) reject(error)
-        else if (stats.hasErrors()) reject(new Error(stats.toString('errors-only')))
-        else resolve()
-      })
-    })
-  },
+  'webpack 5': async (out) => { await webpackBuild(join(project, 'page.js'), out) },
   // Vite 7 leaves a require() in a page's own ES module as it is: the page's file joins those its CommonJS step reads.
   'vite 7': async (out) => { await viteBuild('vite', out, { commonjsOptions: { include: [/node_modules/, /page\.js$/], transformMixedEsModules: true } }) },
   'vite 8': async (out) => { await viteBuild('vite-8', out, {}) }
@@ -191,4 +200,12 @@ describe('the Electron module under each condition', () => {
       expect(Object.keys(built.metafile.inputs), platform).toContain(`node_modules/@orivon/shim/${file}`)
     }
   })
+
+  it('builds with webpack and no warning of a critical dependency: the import() of a bundle\'s address is left to the browser', async () => {
+    const page = join(project, 'electron-page-webpack.js')
+    writeFileSync(page, "import { app } from 'electron'\nexport const kind = typeof app\n")
+    const stats = await webpackBuild(page, join(project, 'out-webpack-electron'))
+    const warnings = (stats.toJson({ all: false, warnings: true }).warnings ?? []).map((warning) => `${warning.moduleName ?? '?'}: ${warning.message}`)
+    expect(warnings.filter((warning) => warning.includes('Critical dependency'))).toEqual([])
+  }, 120_000)
 })
