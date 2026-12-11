@@ -399,6 +399,7 @@ describe('a later BrowserWindow, with several pages', () => {
     expect([reported.name, reported.api, reported.reason]).toEqual(['ElectronShimError', 'BrowserWindow.loadURL', 'desktop-shell'])
     expect(reported.message).toContain('window 2')
     expect(reported.message).toContain("'static/worker.html'")
+    expect(reported.message).toContain('The page of a later window is a file of the Web3site that a build listed and fitted')
     expect(worker.webContents.isLoading()).toBe(true)
   })
 

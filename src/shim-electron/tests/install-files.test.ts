@@ -88,7 +88,7 @@ describe('a first run', () => {
     expect(progress[0]).toBe('0/5')
     expect(progress.slice().sort()).toEqual(['0/5', '1/5', '2/5', '3/5', '4/5', '5/5'])
     expect(progress.at(-1)).toBe('5/5')
-    expect(unpackingLine(3, 12)).toBe("Unpacking this app's files: 3 of 12.")
+    expect(unpackingLine(3, 12)).toBe("Unpacking this Web3site's files: 3 of 12.")
   })
 
   it.each([[1], [3], [64], [1000], [0]])('cuts the files out of the parts wherever a chunk ends (chunks of %d bytes; 0: a response with no stream)', async (chunk) => {

@@ -53,8 +53,8 @@ export interface Booted {
   readonly done: Promise<void>
 }
 
-/** The line a page is held under while the gate finds something missing. */
-export const WAITING = 'This site is waiting for its permissions.'
+/** The line a page is held under while the gate finds something missing: the first sentence of the visitor page that holds a built Web3site for the same reason. */
+export const WAITING = 'This Web3site is waiting for its permissions'
 /** How long after `ready` a main that has loaded no window is told so. */
 export const NO_WINDOW_MS = 10_000
 const NO_WINDOW = 'Ten seconds after `ready`, main has loaded no window, so this page is still held. It starts when a BrowserWindow loads it.'

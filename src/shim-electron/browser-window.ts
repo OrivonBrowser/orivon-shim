@@ -112,7 +112,7 @@ export const createWindowModel = ((env: WindowEnv) => {
       told = true
       env.report(refuse('BrowserWindow.loadURL', 'desktop-shell',
         `window ${String(id)} loaded '${path}' in its hidden frame, and the page did not join the app, so the window never finishes loading. ` +
-        'The page of a later window is a file of the site that a build listed and fitted: it starts with the boot, which joins the app from the frame.'))
+        'The page of a later window is a file of the Web3site that a build listed and fitted: it starts with the boot, which joins the app from the frame.'))
     })
   }
 
