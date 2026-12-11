@@ -8,6 +8,8 @@
 //   the output and the exit of the process, since all three travel the Worker's own channel. `on('message', ...)`
 //   hears `{ data, ports }`, the ports as `MessagePortMain`s. What the parent posted waits in the port until the
 //   first `message` listener, and waits again while there is none.
+// - The Worker's own address is that of the site's script, though it started from a blob (utility-address.ts): its
+//   `location`, and what a relative address given to `fetch` or `importScripts` resolves against.
 // - `globalThis.__orivonElectron` is what a bundle built with the modules shared asks for its built-ins, its
 //   `process` and its `__dirname`. `electron` answers what a utility process has of it.
 // - `require`, the global one and the runtime's, also answers a listed file by the absolute path the app has for it
@@ -27,6 +29,7 @@ import { registerBuiltin } from '../polyfills/cjs-builtins.js'
 import { createRequire } from '../polyfills/module.js'
 import type { ParentChannel } from '../worker/parent.js'
 import { type ForkScope, routeConsole, setupChildProcess } from '../worker/runtime-fork.js'
+import { takeSiteAddress } from './utility-address.js'
 
 /** What the page posts to start a process: the launch's own start, and the two ports of the Worker. */
 export interface UtilityProcessStart extends UtilityStart {
@@ -131,6 +134,8 @@ function absolutePath (id: unknown): string | undefined {
 }
 
 export async function runUtility (start: UtilityProcessStart, parent: ParentChannel, scope: UtilityScope, loaders: UtilityLoaders): Promise<void> {
+  // Before anything reads an address: the Worker started from a blob, and its own script is the site's.
+  takeSiteAddress(scope, start.runtime)
   const own = (scope.process as { env?: Record<string, string | undefined> } | undefined)?.env ?? {}
   const env = Object.fromEntries(Object.entries({ ...own, ...start.env }).filter((entry): entry is [string, string] => entry[1] !== undefined))
   const { proc, liveness, crash } = setupChildProcess(scope, parent, { type: 'fork', argv: start.argv, env, cwd: start.cwd, orivon: start.orivon })

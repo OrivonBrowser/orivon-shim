@@ -9,7 +9,7 @@ import type { BootConfig } from '../../../shim-electron/boot-contract.js'
 import { MessageChannelMain, type MessagePortMain } from '../../../shim-electron/ipc.js'
 import { registerUtilityLaunch } from '../../../shim-electron/utility-process.js'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
-import { createUtilityLaunch } from '../utility.js'
+import { createUtilityLaunch, launchUtilityProcess } from '../utility.js'
 import type { ParentPort, UtilityScope } from '../utility-runtime.js'
 import { InProcessUtilityWorker, scripts, unavailable, utilityWorkers } from './support/in-process-utility.js'
 import { endAll, once, utilityPage, type UtilityPage } from './utility-page.js'
@@ -247,6 +247,43 @@ describe('utilityProcess.fork', () => {
     expect(spawned).toBe(false)
     expect(String((reported[0] as Error).message)).toContain('failed to start')
     expect(gone).toEqual([expect.objectContaining({ reason: 'launch-failed', exitCode: 1 })])
+  })
+})
+
+describe('the Worker the page itself makes for a process', () => {
+  it('starts from a blob: script that loads the site\'s script: by importScripts for a classic process, as an import for an ES module, under the process\'s name', async () => {
+    const made: Array<{ url: string, options: unknown }> = []
+    vi.stubGlobal('Worker', class {
+      constructor (url: string, options: { type: 'classic' | 'module', name: string }) {
+        made.push({ url, options })
+        // What the blob loads is the site's script, so the stand-in runs that script's half.
+        return new InProcessUtilityWorker(RUNTIME, options)
+      }
+    })
+    registerUtilityLaunch(launchUtilityProcess)
+    scripts.set(SERVER, (scope) => { processOf(scope).exit(0) })
+    scripts.set(MODULE_SERVER, (scope) => { processOf(scope).exit(0) })
+    const { utilityProcess } = await started()
+    for (const file of ['server.ts', 'module-server.mts', 'server.ts']) {
+      expect(await once(utilityProcess.fork(`${APP}/${file}`, [], { serviceName: 'backend' }), 'exit')).toEqual([0])
+    }
+
+    const text = async (url: string): Promise<string> => await (await fetch(url)).text()
+    expect(made.map(({ options }) => options)).toEqual([{ type: 'classic', name: 'backend' }, { type: 'module', name: 'backend' }, { type: 'classic', name: 'backend' }])
+    expect(made[0]!.url).toMatch(/^blob:/)
+    expect(await text(made[0]!.url)).toBe(`importScripts("${RUNTIME}")\n`)
+    expect(await text(made[1]!.url)).toBe(`import "${RUNTIME}"\n`)
+    // One script for an address and a kind, however many processes start from it.
+    expect(made[2]!.url).toBe(made[0]!.url)
+  })
+
+  it('gives the process the address of the site\'s script, not the one its Worker started from', async () => {
+    scripts.set(SERVER, (scope) => {
+      const location = scope.location as { href: string, origin: string }
+      processOf(scope).parentPort.postMessage([location.href, location.origin])
+    })
+    const { utilityProcess } = await started()
+    expect(await once(utilityProcess.fork(`${APP}/server.ts`), 'message')).toEqual([[RUNTIME, SITE]])
   })
 })
 
