@@ -27,6 +27,7 @@ import { Buffer } from 'buffer'
 import { isAppendFlag, NodeFileHandle } from './handle.js'
 import { toBytes } from '../stream-bytes.js'
 import type { PathLike } from './paths.js'
+import { fromEventLoop } from '../uncaught.js'
 
 const DEFAULT_CHUNK_SIZE = 64 * 1024
 
@@ -67,20 +68,21 @@ export class ReadStream extends Readable {
     // data -- a caller inspecting them from those events sees a real value.
     // The rejection branch destroys the stream rather than letting the open
     // failure surface only when `_read` is first called.
-    this.opening.then(
-      (handle) => { this.emit('open', handle.fd); this.emit('ready') },
-      (error) => this.destroy(error as Error)
-    ).catch(() => {})
+    void this.opening.then(
+      (handle) => { fromEventLoop(() => { this.emit('open', handle.fd); this.emit('ready') }) },
+      (error) => { fromEventLoop(() => { this.destroy(error as Error) }) }
+    )
   }
 
   override _read (size: number): void {
     if (this.pulling) return
     this.pulling = true
-    this.pull(size).catch((error) => { this.pulling = false; this.destroy(error as Error) })
+    this.pull(size).catch((error) => { this.pulling = false; fromEventLoop(() => { this.destroy(error as Error) }) })
   }
 
+  /** Rejects only for the file: what a 'data' listener throws is the process's uncaught exception (../uncaught.ts), never this stream's error. */
   private async pull (_size: number): Promise<void> {
-    if (this.remaining <= 0) { this.pulling = false; this.push(null); return }
+    if (this.remaining <= 0) { this.pulling = false; fromEventLoop(() => { this.push(null) }); return }
     let handle: NodeFileHandle
     try {
       handle = await this.opening
@@ -92,14 +94,14 @@ export class ReadStream extends Readable {
     const length = this.remaining === Infinity ? DEFAULT_CHUNK_SIZE : Math.min(DEFAULT_CHUNK_SIZE, this.remaining)
     const { buffer, bytesRead } = await handle.read(new Uint8Array(length), 0, length, this.position)
     this.pulling = false
-    if (bytesRead === 0) { this.push(null); return }
+    if (bytesRead === 0) { fromEventLoop(() => { this.push(null) }); return }
     this.position += bytesRead
     if (this.remaining !== Infinity) this.remaining -= bytesRead
-    this.push(Buffer.from(buffer.subarray(0, bytesRead)))
+    fromEventLoop(() => { this.push(Buffer.from(buffer.subarray(0, bytesRead))) })
   }
 
   override _destroy (error: Error | null, callback: (error?: Error | null) => void): void {
-    this.opening.then(async (handle) => { await handle.close() }, () => {}).finally(() => callback(error))
+    void this.opening.then(async (handle) => { await handle.close() }, () => {}).finally(() => { fromEventLoop(() => { callback(error) }) })
   }
 }
 
@@ -117,10 +119,10 @@ export class WriteStream extends Writable {
     // An append flag writes at EOF, whatever `start` says, as in Node.
     this.position = isAppendFlag(flags) ? null : opts.start ?? 0
     this.opening = NodeFileHandle.open(path, flags)
-    this.opening.then(
-      (handle) => { this.emit('open', handle.fd); this.emit('ready') },
-      (error) => this.destroy(error as Error)
-    ).catch(() => {})
+    void this.opening.then(
+      (handle) => { fromEventLoop(() => { this.emit('open', handle.fd); this.emit('ready') }) },
+      (error) => { fromEventLoop(() => { this.destroy(error as Error) }) }
+    )
   }
 
   override _write (chunk: unknown, _encoding: BufferEncoding, callback: (error?: Error | null) => void): void {
@@ -131,7 +133,7 @@ export class WriteStream extends Writable {
       this.fail(error, callback)
       return
     }
-    this.writeChunk(bytes).then(() => callback(), (error) => this.fail(error, callback))
+    this.writeChunk(bytes).then(() => { fromEventLoop(() => { callback() }) }, (error) => { fromEventLoop(() => { this.fail(error, callback) }) })
   }
 
   /** The callback emits 'error'; destroying after it releases the handle, as Node's autoDestroy would. */
@@ -147,7 +149,7 @@ export class WriteStream extends Writable {
   }
 
   override _destroy (error: Error | null, callback: (error?: Error | null) => void): void {
-    this.opening.then(async (handle) => { await handle.close() }, () => {}).finally(() => callback(error))
+    void this.opening.then(async (handle) => { await handle.close() }, () => {}).finally(() => { fromEventLoop(() => { callback(error) }) })
   }
 
   /**

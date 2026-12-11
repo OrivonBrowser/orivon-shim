@@ -3,6 +3,7 @@ import { createRemoteWorker, hasChildHost, useWindowForTests } from '../host-cli
 import type { ChildrenBridge as FakeBridge, WindowLike } from '../host-client.js'
 import type { FromWorker, ToWorker } from '../../worker/protocol.js'
 import type { HostStart } from '../../worker/host-protocol.js'
+import { captureUncaught } from '../../tests/support/uncaught-capture.js'
 
 const START = { type: 'fork', url: 'https://app.example/app.js', argv: [], env: {}, cwd: '/', serialization: 'json' } as const satisfies HostStart
 
@@ -151,6 +152,24 @@ describe('createRemoteWorker', () => {
 
     await vi.waitFor(() => { expect(received).toHaveLength(1) })
     expect(received[0]).toMatchObject({ type: 'failed', error: { message: 'no host for this app' } })
+  })
+
+  it('makes what the child throws on a failed start the process\'s uncaught exception, never an unhandled rejection', async () => {
+    const bridge: FakeBridge = {
+      start: async () => { throw new Error('no host for this app') },
+      send: vi.fn(),
+      kill: vi.fn()
+    }
+    const capture = captureUncaught()
+    try {
+      const adapter = createRemoteWorker(START, getBridge(bridge))
+      adapter.onmessage = () => { throw new Error('the child\'s handler threw') }
+      await capture.settle()
+      expect(capture.rejected).toEqual([])
+      expect((capture.uncaught as Error[]).map((error) => error.message)).toEqual(['the child\'s handler threw'])
+    } finally {
+      capture.dispose()
+    }
   })
 
   it('reports a "failed" message rather than hanging when no bridge exists at all', async () => {

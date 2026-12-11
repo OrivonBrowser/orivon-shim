@@ -28,6 +28,7 @@ import { getOrivon } from '../orivon-global.js'
 import { isIP } from './isip.js'
 import { refusedConnect } from './refused.js'
 import { connectPort, normalizeConnectArgs, type ConnectTarget } from './args.js'
+import { fromEventLoop } from '../uncaught.js'
 
 export type NetDialFn = (opts: ConnectOptions) => Promise<TcpSocket>
 
@@ -120,19 +121,19 @@ export class Socket extends Duplex {
       return await this.dial({ host, port, signal: abandon.signal })
     }))()
     this.connectPromise = promise
-    // Two-argument then(): a throw from a 'connect' listener must stay the
-    // app's own uncaught error, not be caught here and destroy the socket.
+    // Two-argument then(): a throw from a 'connect' listener is the app's own
+    // uncaught exception (../uncaught.ts), never caught here to destroy the socket.
     promise.then((handle) => {
       this.dialAbort = undefined
       if (this.destroyed) { handle.close().catch(() => {}); return }
       this.attachHandle(handle)
       this.connecting = false
       this.refreshIdleTimer()
-      this.onConnected()
+      fromEventLoop(() => { this.onConnected() })
     }, (error: unknown) => {
       this.dialAbort = undefined
       this.connecting = false
-      this.destroy(this.connectFailure(error, host, port))
+      fromEventLoop(() => { this.destroy(this.connectFailure(error, host, port)) })
     })
     return this
   }
@@ -203,18 +204,21 @@ export class Socket extends Duplex {
     this.pumping = true
     this.reader.read().then(({ done, value }) => {
       this.pumping = false
-      if (done) { this.push(null); return }
+      if (done) { fromEventLoop(() => { this.push(null) }); return }
       this.bytesRead += value.length
       this.refreshIdleTimer()
       // true: still below the high-water mark, pull the next chunk now.
       // false: wait for _read(), which fires once a consumer drains.
-      if (this.push(value)) {
+      // A 'data' listener that threw had the chunk: Node goes on reading, and so does this.
+      let more = true
+      fromEventLoop(() => { more = this.push(value) })
+      if (more) {
         this.wantsRead = true
         this.maybePump()
       }
     }, (error: unknown) => {
       this.pumping = false
-      this.destroy(toNodeError(error, { syscall: 'read' }))
+      fromEventLoop(() => { this.destroy(toNodeError(error, { syscall: 'read' })) })
     })
   }
 
@@ -232,8 +236,8 @@ export class Socket extends Duplex {
     promise.then(async (handle) => { await (this.writer ?? handle.writable.getWriter()).write(bytes) }).then(() => {
       this.written += bytes.length
       this.refreshIdleTimer()
-      callback()
-    }, (error: unknown) => callback(toNodeError(error, { syscall: 'write' })))
+      fromEventLoop(() => { callback() })
+    }, (error: unknown) => { fromEventLoop(() => { callback(toNodeError(error, { syscall: 'write' })) }) })
   }
 
   override _final (callback: (error?: Error | null) => void): void {
@@ -242,7 +246,7 @@ export class Socket extends Duplex {
     // A failed connect already destroyed this socket with the real error;
     // _final has nothing to add to it.
     promise.then(async () => { await this.writer?.close() }, () => {})
-      .then(() => callback(), (error: unknown) => callback(toNodeError(error, { syscall: 'shutdown' })))
+      .then(() => { fromEventLoop(() => { callback() }) }, (error: unknown) => { fromEventLoop(() => { callback(toNodeError(error, { syscall: 'shutdown' })) }) })
   }
 
   /** Idempotent, as Node's is: readable-stream 3 re-emits 'error' when a destroyed stream is destroyed again with one. */
@@ -268,7 +272,7 @@ export class Socket extends Duplex {
     teardown.catch(() => {})
       .then(async () => { await handle.close() })
       .catch(() => {})
-      .then(() => callback(error))
+      .then(() => { fromEventLoop(() => { callback(error) }) })
   }
 
   /** readable-stream emits 'close' bare; Node's net.Socket listeners receive `hadError`. */

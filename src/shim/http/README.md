@@ -17,7 +17,7 @@ serve pages or an API to themselves, and a ported one cannot run without `http.c
 
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
 [`../node-errors.ts`](../node-errors.ts), [`../unimplemented.ts`](../unimplemented.ts),
-[`../stream-bytes.ts`](../stream-bytes.ts) and [`../net/`](../net/).
+[`../stream-bytes.ts`](../stream-bytes.ts), [`../uncaught.ts`](../uncaught.ts) and [`../net/`](../net/).
 
 **What it must never import.** `electron`, or [`../../broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker): see the parent
 README's "What it must never import".

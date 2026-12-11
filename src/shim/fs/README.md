@@ -6,7 +6,7 @@ implicit file position, which `orivon.fs` deliberately lacks.
 
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
 [`../encoding.ts`](../encoding.ts), [`../unimplemented.ts`](../unimplemented.ts),
-[`../virtual-root.ts`](../virtual-root.ts) (`paths.ts`'s confinement),
+[`../virtual-root.ts`](../virtual-root.ts) (`paths.ts`'s confinement), [`../uncaught.ts`](../uncaught.ts),
 [`../../shim-electron/picked-paths.ts`](../../shim-electron/picked-paths.ts) (the table of stand-in paths:
 `paths.ts`, `picked.ts`, `notices.ts`), and
 [`../worker/sync-channel.ts`](../worker/sync-channel.ts)'s `SYNCHRONOUS` symbol

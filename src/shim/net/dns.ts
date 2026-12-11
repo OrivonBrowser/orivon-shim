@@ -27,6 +27,7 @@ import { isIP } from './isip.js'
 import { refusingProxy } from '../unimplemented.js'
 import { refuseShim } from '../errors.js'
 import type { LookupAddress } from '../../contracts/handles.js'
+import { fromEventLoop } from '../uncaught.js'
 
 /** `hints`, `verbatim` and `order` are accepted and ignored: the broker's resolver order is what comes back. */
 export interface LookupOptions {
@@ -160,11 +161,15 @@ export function lookup (
   const cb = typeof optionsOrCallback === 'function' ? optionsOrCallback : callback
   if (cb === undefined) return
   lookupAll(hostname, options).then((results) => {
-    if (options.all === true) { (cb as LookupAllCallback)(null, results); return }
-    const picked = results[0] as LookupResult
-    ;(cb as LookupCallback)(null, picked.address, picked.family)
+    fromEventLoop(() => {
+      if (options.all === true) { (cb as LookupAllCallback)(null, results); return }
+      const picked = results[0] as LookupResult
+      ;(cb as LookupCallback)(null, picked.address, picked.family)
+    })
   }, (error: unknown) => {
-    if (options.all === true) (cb as LookupAllCallback)(error as Error, []); else (cb as LookupCallback)(error as Error, '', 0)
+    fromEventLoop(() => {
+      if (options.all === true) (cb as LookupAllCallback)(error as Error, []); else (cb as LookupCallback)(error as Error, '', 0)
+    })
   })
 }
 
