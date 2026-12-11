@@ -243,11 +243,12 @@ describe('a start', () => {
 })
 
 describe('the gate', () => {
+  const GRANT = 'It starts over when the page is reloaded after the grant.'
   it.each([
-    ['no orivon', { orivon: false }, 'window.orivon'],
-    ['no process', { process: false }, 'process'],
-    ['no grant of the app\'s files', { grants: ['tcp.connect'] }, 'the fs permission']
-  ] as const)('with %s nothing runs, and the page stays held under one line', async (_name, options, lacking) => {
+    ['no orivon', { orivon: false }, 'it is not open in Orivon (it has no window.orivon). It starts when Orivon opens it.'],
+    ['no process', { process: false }, `this Web3site has no process until its permissions are granted. ${GRANT}`],
+    ['no grant of the app\'s files', { grants: ['tcp.connect'] }, `this Web3site has not been granted the fs permission. ${GRANT}`]
+  ] as const)('with %s nothing runs, and the page stays held under one line', async (_name, options, why) => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {})
     const { held, log } = await site(options)
     const steps = { install: vi.fn(), identity: vi.fn() }
@@ -273,7 +274,7 @@ describe('the gate', () => {
     expect(steps.identity).not.toHaveBeenCalled()
     expect(held.global[RUNTIME_GLOBAL]).toBeUndefined()
     expect(held.document.querySelectorAll('script[type="orivon/held"]')).toHaveLength(5)
-    expect(String(info.mock.calls[0]?.[0])).toContain(lacking)
+    expect(info.mock.calls).toEqual([[`__orivonElectronBoot: the page is held, for ${why}`]])
   })
 })
 

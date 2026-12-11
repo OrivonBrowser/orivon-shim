@@ -71,12 +71,14 @@ export const STILL_STARTING = 'This Web3site is still starting'
 const STEPS: BootSteps = { identity: identityStep, install: installFiles }
 const booted = new WeakMap<object, Booted>()
 
-/** What the gate finds missing, or `undefined` when the app can start. */
-async function missing (global: RealmGlobal): Promise<string | undefined> {
-  if (global.orivon === undefined) return 'window.orivon'
-  if (global.process === undefined) return 'process'
+const AFTER_GRANT = 'It starts over when the page is reloaded after the grant.'
+
+/** Why the gate holds the page, as the console says it after "the page is held, for", or `undefined` when the app can start. */
+async function heldFor (global: RealmGlobal): Promise<string | undefined> {
+  if (global.orivon === undefined) return 'it is not open in Orivon (it has no window.orivon). It starts when Orivon opens it.'
+  if (global.process === undefined) return `this Web3site has no process until its permissions are granted. ${AFTER_GRANT}`
   const grants = await global.orivon.app.grants()
-  return grants.some((grant) => grant.capability === 'fs') ? undefined : 'the fs permission'
+  return grants.some((grant) => grant.capability === 'fs') ? undefined : `this Web3site has not been granted the fs permission. ${AFTER_GRANT}`
 }
 
 /** A link a build holds: it keeps its own `rel` in the attribute, and a browser fetches nothing for it. */
@@ -214,9 +216,9 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
       return
     }
 
-    const lacking = await missing(global)
-    if (lacking !== undefined) {
-      console.info(`${BOOT_GLOBAL}: the page is held, for it has no ${lacking}. It starts over when the page is reloaded with it.`)
+    const why = await heldFor(global)
+    if (why !== undefined) {
+      console.info(`${BOOT_GLOBAL}: the page is held, for ${why}`)
       if (global.document !== undefined) drawNotice(global.document, WAITING)
       return
     }
