@@ -22,7 +22,8 @@
 // - electron/boot.js and the other classic scripts of CLASSIC_ENTRIES, each bundled whole into one script with no
 //   import or export, which defines its global when a <script> tag runs it. electron/utility-process.js is the one a
 //   Worker starts from, not a page.
-// - aliases.json: every specifier a site's bundler maps, and the builtins it must refuse.
+// - aliases.json: every specifier a site's bundler maps, and the builtins it must refuse: those src/shim/support.json
+//   lists as missing, so the file is the same whichever Node builds it.
 // - types/<name>.d.ts: the module's types, those of `@types/node`.
 // - sqlite3.wasm beside the file that holds the SQLite engine, which fetches it relative to itself.
 //
@@ -30,7 +31,6 @@
 // the end of the file that holds the code.
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { builtinModules } from 'node:module'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, type Metafile, type Plugin } from 'esbuild'
@@ -44,6 +44,7 @@ const ALIAS_TABLE = 'src/shim/bundler/alias-table.generated.json'
 const SQLITE_READY = 'node/sqlite/ready'
 const SQLITE_READY_SPECIFIER = 'orivon-node-shim/sqlite-ready'
 const NODE_EXPORTS = 'src/shim/node-builtin-exports.generated.json'
+const SUPPORT_TABLE = 'src/shim/support.json'
 
 interface AliasRow { readonly specifier: string, readonly kind: 'local' | 'package', readonly implementation: string, readonly prefixOnly?: boolean }
 interface NodeExports { readonly modules: Readonly<Record<string, { readonly functions: readonly string[], readonly data: readonly string[] }>> }
@@ -207,10 +208,11 @@ function nodeTypes (row: AliasRow): string {
 /**
  * The aliases a site's bundler maps, and the builtins with no module here. Each row of the alias table is its bare and
  * `node:` form (only `node:sqlite` for a row the bare name of which is another package), each pointing at its entry;
- * `electron` and what aliases it point at the Electron module. `unmapped` is every other builtin of the Node that built
- * the package, as Node names it: bare, or `node:`-prefixed where only that form is a builtin.
+ * `electron` and what aliases it point at the Electron module. `unmapped` is each name of `missing` that no alias
+ * maps, as Node names it: bare, or `node:`-prefixed where only that form is a builtin. The build gives it
+ * `missing.node` of support.json, which names every builtin of the Node the table follows, not of the Node that builds.
  */
-export function aliasesFor (rows: readonly AliasRow[], builtins: readonly string[]): { schema: 1, modules: Record<string, string>, unmapped: string[] } {
+export function aliasesFor (rows: readonly AliasRow[], missing: readonly string[]): { schema: 1, modules: Record<string, string>, unmapped: string[] } {
   const modules: Record<string, string> = {}
   for (const row of rows) {
     if (isElectronRow(row)) {
@@ -221,7 +223,7 @@ export function aliasesFor (rows: readonly AliasRow[], builtins: readonly string
     if (row.prefixOnly !== true) modules[row.specifier] = target
     modules[`node:${row.specifier}`] = target
   }
-  const unmapped = builtins.filter((name) => modules[name] === undefined && modules[`node:${name}`] === undefined).sort()
+  const unmapped = [...new Set(missing)].filter((name) => modules[name] === undefined && modules[`node:${name}`] === undefined).sort()
   return { schema: 1, modules, unmapped }
 }
 
@@ -312,7 +314,8 @@ export async function buildDist (outDir: string = join(ROOT, 'dist')): Promise<D
     }
   }
 
-  write(outDir, 'aliases.json', `${JSON.stringify(aliasesFor(rows, builtinModules), null, 2)}\n`, written)
+  const missing = readJson<{ missing: { node: readonly string[] } }>(SUPPORT_TABLE).missing.node
+  write(outDir, 'aliases.json', `${JSON.stringify(aliasesFor(rows, missing), null, 2)}\n`, written)
   return { nodeEntries, exports: exportsOf, files: written.sort() }
 }
 

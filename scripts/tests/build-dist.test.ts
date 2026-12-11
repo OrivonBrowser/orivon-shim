@@ -18,6 +18,7 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const TABLE = JSON.parse(readFileSync(join(ROOT, 'src/shim/bundler/alias-table.generated.json'), 'utf8')) as { entries: { specifier: string, kind: 'local' | 'package', implementation: string, prefixOnly?: boolean }[] }
 const NODE_EXPORTS = JSON.parse(readFileSync(join(ROOT, 'src/shim/node-builtin-exports.generated.json'), 'utf8')) as { modules: Record<string, { functions: string[], data: string[] }> }
 const nodeRows = TABLE.entries.filter((row) => !row.implementation.startsWith('../shim-electron/'))
+const SUPPORT = JSON.parse(readFileSync(join(ROOT, 'src/shim/support.json'), 'utf8')) as { missing: { node: string[] } }
 
 let scratch: string
 let out: string
@@ -186,10 +187,18 @@ describe('aliases.json', () => {
     for (const row of nodeRows) expect(existsSync(join(out, 'node', `${row.specifier}.js`)), row.specifier).toBe(true)
   })
 
-  it('lists every builtin with no module here, as Node names it, and none that has one', () => {
+  it('lists every builtin of the list it is given that has no module here, as Node names it, and none that has one', () => {
     const { modules, unmapped } = aliasesFor(TABLE.entries, ['fs', 'cluster', 'node:sea', 'node:sqlite', 'stream/web', 'path/posix'])
     expect(unmapped).toEqual(['cluster', 'node:sea', 'stream/web'])
     expect(Object.keys(modules)).toContain('path/posix')
+  })
+
+  it('lists support.json\'s missing.node as unmapped, so a pack on Node 22 writes the file a pack on Node 24 does', () => {
+    const written = JSON.parse(readFileSync(join(out, 'aliases.json'), 'utf8')) as ReturnType<typeof aliasesFor>
+    expect(written).toEqual(aliasesFor(TABLE.entries, SUPPORT.missing.node))
+    expect(written.unmapped).toEqual([...SUPPORT.missing.node].sort())
+    // Node 22's builtinModules names none of these, Node 24's names each: the file is the same either way.
+    expect(written.unmapped).toEqual(expect.arrayContaining(['node:sea', 'node:test', 'node:test/reporters']))
   })
 
   it('points an alias of electron (a row whose module is in src/shim-electron/) at the Electron module', () => {

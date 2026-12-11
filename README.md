@@ -92,8 +92,8 @@ in Node. A bundler needs no plugin of this package, only an alias per name, and 
 ```
 
 Alias each name exactly: a prefix alias also captures subpaths. A name in `unmapped` is a builtin the shim has no
-module for (bare, or `node:`-prefixed where only that form is one), and a build that imports one should fail naming
-it. What each bundler needs, as [`scripts/tests/dist-bundlers.test.ts`](scripts/tests/dist-bundlers.test.ts) builds a
+module for, as `missing.node` of [`support.json`](src/shim/support.json) lists it (bare, or `node:`-prefixed where only
+that form is one), and a build that imports one should fail naming it. What each bundler needs, as [`scripts/tests/dist-bundlers.test.ts`](scripts/tests/dist-bundlers.test.ts) builds a
 page that imports `node:fs` and `http`, requires `path`, and imports a CommonJS package that requires `path` and
 `events`:
 
