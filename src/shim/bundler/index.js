@@ -3,13 +3,15 @@
 import { existsSync, readFileSync as readFileSync2, realpathSync as realpathSync2, statSync } from "node:fs";
 import { builtinModules, createRequire } from "node:module";
 import { dirname as dirname2, join, relative as relative2, resolve as resolve2, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // plugin-options.ts
 import { readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, extname, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 var RUNTIME_GLOBAL = "globalThis.__orivonElectron";
 var SHARED_NAMESPACE = "orivon-shim-shared";
+var NAMES_NAMESPACE = "orivon-shim-shared-names";
 var FREE_NAMESPACE = "orivon-shim-free";
 var FREE_PROCESS = "orivon-shim-free-process";
 var STAND_IN_NAMESPACE = "orivon-shim-stand-in";
@@ -25,6 +27,14 @@ function stubSource(specifier) {
   return specifier === "process" ? "module.exports = process\n" : `module.exports = ${RUNTIME_GLOBAL}.runtime.require(${JSON.stringify(specifier)})
 `;
 }
+var SHARED_NAMES = fileURLToPath(new URL("./shared-names.generated.json", import.meta.url));
+function namesSource(specifier, names) {
+  const from = JSON.stringify(specifier);
+  return `export * from ${from}
+export default require(${from})
+export const { ${names.join(", ")} } = require(${from}) ?? {}
+`;
+}
 function registerShared(build, role) {
   const inject = build.initialOptions.inject ?? [];
   if (!inject.includes(FREE_PROCESS)) build.initialOptions.inject = [...inject, FREE_PROCESS];
@@ -32,7 +42,13 @@ function registerShared(build, role) {
   build.onLoad({ filter: /.*/, namespace: FREE_NAMESPACE }, () => ({ contents: `export const process = /* @__PURE__ */ ${RUNTIME_GLOBAL}.runtime.process(${JSON.stringify(role)})
 `, loader: "js" }));
   build.onLoad({ filter: /.*/, namespace: SHARED_NAMESPACE }, (args) => ({ contents: stubSource(args.path), loader: "js" }));
-  return (specifier) => NEVER_SHARED.has(specifier) ? void 0 : { path: specifier, namespace: SHARED_NAMESPACE };
+  const listed = JSON.parse(readFileSync(SHARED_NAMES, "utf8"));
+  build.onLoad({ filter: /.*/, namespace: NAMES_NAMESPACE }, (args) => ({ contents: namesSource(args.path, listed[args.path] ?? []), loader: "js" }));
+  return (specifier, args) => {
+    if (NEVER_SHARED.has(specifier)) return void 0;
+    const imported = (args.kind === "import-statement" || args.kind === "dynamic-import") && args.namespace !== NAMES_NAMESPACE;
+    return { path: specifier, namespace: imported && Object.hasOwn(listed, specifier) ? NAMES_NAMESPACE : SHARED_NAMESPACE };
+  };
 }
 var SCOPED = ["__dirname", "__filename"];
 var PROBES = { __dirname: "__orivon_shim_free_dirname", __filename: "__orivon_shim_free_filename" };
@@ -124,9 +140,9 @@ function registerStandIns(build, list) {
 }
 
 // esbuild-plugin.ts
-var HERE = fileURLToPath(new URL(".", import.meta.url));
-var SHIM_DIR = fileURLToPath(new URL("../", import.meta.url));
-var PACKAGE_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
+var HERE = fileURLToPath2(new URL(".", import.meta.url));
+var SHIM_DIR = fileURLToPath2(new URL("../", import.meta.url));
+var PACKAGE_ROOT = fileURLToPath2(new URL("../../../", import.meta.url));
 var TABLE = JSON.parse(readFileSync2(`${HERE}alias-table.generated.json`, "utf8"));
 var virtualRoot = TABLE.virtualRoot;
 var shimTsconfigRaw = {
@@ -349,7 +365,7 @@ function orivonShimPlugin(options = {}) {
         const path = PACKAGE_REPLACEMENTS[args.path];
         return args.kind === "require-call" ? requireWrapper(path) : { path };
       });
-      build.onResolve({ filter: /^@electron\/remote\/main$/ }, () => optional.shared?.(REMOTE_MAIN) ?? { path: REMOTE_MAIN_MODULE });
+      build.onResolve({ filter: /^@electron\/remote\/main$/ }, (args) => optional.shared?.(REMOTE_MAIN, args) ?? { path: REMOTE_MAIN_MODULE });
       build.onResolve({ filter: /.*/ }, async (args) => {
         if (args.pluginData === PACKAGE_RESOLVE_MARK || !isShimTree(args.importer)) return void 0;
         return await resolveBrowserField(build, args);
@@ -358,7 +374,7 @@ function orivonShimPlugin(options = {}) {
         const escaped = entry.specifier.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
         build.onResolve({ filter: new RegExp(entry.prefixOnly === true ? `^node:${escaped}$` : `^(?:node:)?${escaped}$`) }, async (args) => {
           if (args.pluginData === PACKAGE_RESOLVE_MARK) return void 0;
-          const stub = optional.shared?.(entry.prefixOnly === true ? `node:${entry.specifier}` : entry.specifier);
+          const stub = optional.shared?.(entry.prefixOnly === true ? `node:${entry.specifier}` : entry.specifier, args);
           if (stub !== void 0) return stub;
           if (entry.kind === "local") {
             const path = join(SHIM_DIR, entry.implementation.replace(/\.js$/, ".ts"));

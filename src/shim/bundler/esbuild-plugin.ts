@@ -394,7 +394,7 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
         // The package is `module.exports = Database`: a require() gets the default export, not a namespace copy.
         return args.kind === 'require-call' ? requireWrapper(path) : { path }
       })
-      build.onResolve({ filter: /^@electron\/remote\/main$/ }, () => optional.shared?.(REMOTE_MAIN) ?? { path: REMOTE_MAIN_MODULE })
+      build.onResolve({ filter: /^@electron\/remote\/main$/ }, (args) => optional.shared?.(REMOTE_MAIN, args) ?? { path: REMOTE_MAIN_MODULE })
       build.onResolve({ filter: /.*/ }, async (args) => {
         if (args.pluginData === PACKAGE_RESOLVE_MARK || !isShimTree(args.importer)) return undefined
         return await resolveBrowserField(build, args)
@@ -405,7 +405,7 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
           // A package row's own inner resolve passes back through here.
           if (args.pluginData === PACKAGE_RESOLVE_MARK) return undefined
           // The runtime holds a module under its bare name, which answers the `node:` form too, and under the prefixed one where Node offers only that.
-          const stub = optional.shared?.(entry.prefixOnly === true ? `node:${entry.specifier}` : entry.specifier)
+          const stub = optional.shared?.(entry.prefixOnly === true ? `node:${entry.specifier}` : entry.specifier, args)
           if (stub !== undefined) return stub
           if (entry.kind === 'local') {
             const path = join(SHIM_DIR, entry.implementation.replace(/\.js$/, '.ts'))
