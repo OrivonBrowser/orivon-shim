@@ -3,7 +3,8 @@
 **What lives here.** [`esbuild-plugin.ts`](esbuild-plugin.ts), an esbuild plugin that points a
 bundle's Node builtins (`fs`, `net`, `http`, `child_process`, `events`, ...) at this shim;
 [`plugin-options.ts`](plugin-options.ts), what its options add for the bundles of a built Electron app;
-[`alias-table.generated.json`](alias-table.generated.json), the table it reads; and
+[`alias-table.generated.json`](alias-table.generated.json), the table it reads;
+[`shared-names.generated.json`](shared-names.generated.json), the names it gives an `import` of a shared module; and
 [`shared-runtime.ts`](shared-runtime.ts), the entry of the script those bundles share their modules through. The
 plugin is tied to no Electron API: it runs in the build tool's Node, never in a page. Three files here are what it
 puts in a page: `shared-runtime.ts`, and the stand-in modules `empty.cjs` and `remote-main.cjs`.
@@ -137,13 +138,40 @@ whichever of its two names (`fs`, `node:fs`) an import wrote. `globalThis.__oriv
 Electron runtime ([`seams.ts`](../../shim-electron/seams.ts)), and its `runtime` is the script the page's boot loads
 before main: so main, the preload and the page get the same `fs`, the same `events` and the same `electron`. The stub
 is CommonJS. A `require()` therefore gets the module object itself, and esbuild reads each name of
-`import { readFileSync } from 'fs'` off that object where the code uses it, so the plugin needs no list of a module's
-exports and the bundle is the same in `iife` and `esm` output. A stub asks the runtime when the first module that
-needs it starts, never as the bundle loads. It asks by the name the runtime holds a module under: the bare one, which
-answers the `node:` form too. One row stays in the bundle: `node:sqlite`, with its engine,
-`orivon-node-shim/sqlite-ready` and the `better-sqlite3` adapter, because the engine starts asynchronously and fetches
-`sqlite3.wasm` beside the module that holds it, and a classic script can do neither. An unmapped builtin fails the
-build as it does without the option.
+`import { readFileSync } from 'fs'` off that object where the code uses it, in `iife` and `esm` output alike. A stub
+asks the runtime when the first module that needs it starts, never as the bundle loads. It asks by the name the
+runtime holds a module under: the bare one, which answers the `node:` form too. One row stays in the bundle:
+`node:sqlite`, with its engine, `orivon-node-shim/sqlite-ready` and the `better-sqlite3` adapter, because the engine
+starts asynchronously and fetches `sqlite3.wasm` beside the module that holds it, and a classic script can do
+neither. An unmapped builtin fails the build as it does without the option.
+
+**An `import` gets the names a module object answers without owning them.** esbuild gives an `import` of a CommonJS
+module the names its object owns, and a module of the shim answers more than it owns: a member it refuses
+(`zlib.brotliDecompress`) is a function the object makes when the name is read, which throws by name when called.
+[`shared-names.generated.json`](shared-names.generated.json) lists those names by module: each is a name of Node's
+module ([`node-builtin-exports.generated.json`](../node-builtin-exports.generated.json)) that the module's namespace
+exports in a bundle that carries the module, and that the object the runtime holds answers, with a value of the same
+kind, without owning it. An `import` of a module with any, written `import` or `import()`, resolves to an ES module
+over the stub (`zlib` inside it is the stub, so the runtime is still asked once):
+
+```js
+export * from 'zlib'
+export default require('zlib')
+export const { brotliDecompress, crc32 /* , each other name listed for zlib */ } = require('zlib') ?? {}
+```
+
+So `import { brotliDecompress } from 'zlib'` is a function as the importing module starts, and the call throws by
+name, as in a bundle that carries the module. A listed name is read off the object once, as the first module that
+imports it starts. Every other name is read off the object where the code uses it, and the default import and
+`require()` are the object itself: a member one bundle replaces (`fs.readFile = wrapped`) is what the others read. A
+module with no listed name (`events`, `stream`) resolves to the stub alone. So does `electron`, under each of its
+names: the runtime's module owns every name its namespace exports, `getOrivon` and `ElectronShimError` among them. So
+does `process`: an import of it reads the `process` of the bundle's role. A name Node's module does not have is not
+listed, and an import of it reads `undefined`: `DATA_GAPS`, the list a generated file of stand-ins keeps, and a
+helper one file of the shim exports for another (`tls.connectTls`). Nor is `zlib.constants`, which the module
+exports with no value. `tests/shared-names.test.ts` reads every name of every module in a shared bundle and in one
+that carries the modules, calls each listed name, and fails when the file is stale; `ORIVON_WRITE_SHARED_NAMES=1`
+rewrites it after a module gains or loses an export.
 
 **`role`: whose `process` the bundle sees.** With shared modules the free name `process`, in every file of the
 bundle, and the modules `process` and `node:process`, are `globalThis.__orivonElectron.runtime.process('<role>')`. The

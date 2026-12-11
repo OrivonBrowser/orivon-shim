@@ -115,10 +115,15 @@ describe('modules: shared', () => {
     const root = app(`shared-${format}`, { 'main.js': SOURCE })
     const { text, inputs } = await bundle(root, 'main.js', { modules: 'shared' }, format)
     // The module behind the free name `process` is an input of every such build, and in no bundle that never names it.
-    expect(inputs.sort()).toEqual(['main.js', 'orivon-shim-free:process', 'orivon-shim-shared:electron', 'orivon-shim-shared:events', 'orivon-shim-shared:fs', 'orivon-shim-shared:path'])
+    // An `import` of a module whose object answers names it does not own goes through the ES module over the module's stub.
+    expect(inputs.sort()).toEqual([
+      'main.js', 'orivon-shim-free:process', 'orivon-shim-shared-names:fs', 'orivon-shim-shared-names:path',
+      'orivon-shim-shared:electron', 'orivon-shim-shared:events', 'orivon-shim-shared:fs', 'orivon-shim-shared:path'
+    ])
     expect(text).not.toContain('runtime.process')
-    // One stub a module, whichever of its two names an import wrote, and its body is the seam's.
+    // One stub a module, whichever of its two names an import wrote and however it is reached, and its body is the seam's.
     expect(count(text, `module.exports = globalThis.${RUNTIME_GLOBAL}.runtime.require("fs");`)).toBe(1)
+    expect(count(text, `globalThis.${RUNTIME_GLOBAL}.runtime.require(`)).toBe(4)
     expect(text).not.toContain('node:fs')
     const ran = runBundles(dir, [{ text, format }])
     expect(ran.status, ran.stderr).toBe(0)

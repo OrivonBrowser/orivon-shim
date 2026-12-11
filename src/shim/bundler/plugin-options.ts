@@ -4,6 +4,7 @@
 
 import { readFileSync, realpathSync } from 'node:fs'
 import { basename, dirname, extname, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { Loader, OnLoadResult, OnResolveArgs, OnResolveResult, PluginBuild } from 'esbuild'
 import type { BundleRole, ShimPluginOptions, StandIn } from './esbuild-plugin.ts'
 
@@ -11,6 +12,7 @@ import type { BundleRole, ShimPluginOptions, StandIn } from './esbuild-plugin.ts
 const RUNTIME_GLOBAL = 'globalThis.__orivonElectron'
 
 const SHARED_NAMESPACE = 'orivon-shim-shared'
+const NAMES_NAMESPACE = 'orivon-shim-shared-names'
 const FREE_NAMESPACE = 'orivon-shim-free'
 const FREE_PROCESS = 'orivon-shim-free-process'
 const STAND_IN_NAMESPACE = 'orivon-shim-stand-in'
@@ -25,10 +27,11 @@ const NEVER_SHARED: ReadonlySet<string> = new Set(['node:sqlite'])
 
 export interface OptionHooks {
   /**
-   * Under `modules: 'shared'`, what a module of the runtime resolves to: its stub, or undefined for one that stays in
-   * the bundle. `specifier` is the name the runtime holds the module under.
+   * Under `modules: 'shared'`, what a module of the runtime resolves to for the import `args` describes: one of its
+   * two stubs, or undefined for a module that stays in the bundle. `specifier` is the name the runtime holds the
+   * module under.
    */
-  readonly shared: ((specifier: string) => OnResolveResult | undefined) | undefined
+  readonly shared: ((specifier: string, args: OnResolveArgs) => OnResolveResult | undefined) | undefined
   /** With `standIns`, what an unmapped built-in resolves to when a package imports it; undefined for the app's own file. */
   readonly standIn: ((args: OnResolveArgs) => OnResolveResult | undefined) | undefined
 }
@@ -46,12 +49,34 @@ export function registerOptions (build: PluginBuild, options: ShimPluginOptions,
 
 /**
  * A module of the runtime, in place of the module itself: `require()` gets the very object the runtime holds, and an
- * `import` reads each name off that object when it is used, so no list of a module's exports is needed here. It is
- * CommonJS, which esbuild evaluates at the first `require()` or at the importing module's start, not when the bundle
- * loads. The `process` module is the bundle's own `process`: the free name below.
+ * `import` reads each name that object owns off it when the name is used. It is CommonJS, which esbuild evaluates at
+ * the first `require()` or at the importing module's start, not when the bundle loads. The `process` module is the
+ * bundle's own `process`: the free name below.
  */
 function stubSource (specifier: string): string {
   return specifier === 'process' ? 'module.exports = process\n' : `module.exports = ${RUNTIME_GLOBAL}.runtime.require(${JSON.stringify(specifier)})\n`
+}
+
+/**
+ * The names an `import` of a module of the runtime is given beside the ones the module object owns, by the name the
+ * runtime holds the module under. Each is a name of Node's module that the module's namespace exports in a bundle
+ * that carries the module, and that the module object answers without owning it: a member the shim refuses by name
+ * when it is called. esbuild's interop copies only the names an object owns, so a named import of one would read
+ * `undefined` through the stub above. `tests/shared-names.test.ts` holds the file equal to what the modules export.
+ */
+type SharedNames = Readonly<Record<string, readonly string[]>>
+const SHARED_NAMES = fileURLToPath(new URL('./shared-names.generated.json', import.meta.url))
+
+/**
+ * What an `import` of a module with such names resolves to, in place of the stub above: an ES module over that stub.
+ * It exports the names the module object owns as the stub gives them, the object itself as the default, and each
+ * listed name, read off the object once, as the first module that imports it starts. Inside it the specifier is the
+ * stub above, for the `export *` and for both `require()` calls, so the runtime is asked once, and no sooner than
+ * through the stub alone. A runtime that answers no object leaves each listed name `undefined`, as the stub does.
+ */
+function namesSource (specifier: string, names: readonly string[]): string {
+  const from = JSON.stringify(specifier)
+  return `export * from ${from}\nexport default require(${from})\nexport const { ${names.join(', ')} } = require(${from}) ?? {}\n`
 }
 
 function registerShared (build: PluginBuild, role: BundleRole): NonNullable<OptionHooks['shared']> {
@@ -63,7 +88,14 @@ function registerShared (build: PluginBuild, role: BundleRole): NonNullable<Opti
   build.onResolve({ filter: new RegExp(`(?:^|[\\\\/])${FREE_PROCESS}$`) }, () => ({ path: 'process', namespace: FREE_NAMESPACE, sideEffects: false }))
   build.onLoad({ filter: /.*/, namespace: FREE_NAMESPACE }, () => ({ contents: `export const process = /* @__PURE__ */ ${RUNTIME_GLOBAL}.runtime.process(${JSON.stringify(role)})\n`, loader: 'js' }))
   build.onLoad({ filter: /.*/, namespace: SHARED_NAMESPACE }, (args) => ({ contents: stubSource(args.path), loader: 'js' }))
-  return (specifier) => NEVER_SHARED.has(specifier) ? undefined : { path: specifier, namespace: SHARED_NAMESPACE }
+  const listed: SharedNames = JSON.parse(readFileSync(SHARED_NAMES, 'utf8'))
+  build.onLoad({ filter: /.*/, namespace: NAMES_NAMESPACE }, (args) => ({ contents: namesSource(args.path, listed[args.path] ?? []), loader: 'js' }))
+  return (specifier, args) => {
+    if (NEVER_SHARED.has(specifier)) return undefined
+    // A `require()` is the module object itself, and whatever the ES module over the stub asks for is the stub.
+    const imported = (args.kind === 'import-statement' || args.kind === 'dynamic-import') && args.namespace !== NAMES_NAMESPACE
+    return { path: specifier, namespace: imported && Object.hasOwn(listed, specifier) ? NAMES_NAMESPACE : SHARED_NAMESPACE }
+  }
 }
 
 // ---- dirname
