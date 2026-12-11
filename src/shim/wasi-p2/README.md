@@ -127,3 +127,11 @@ port and drop it (`tests/tcp-dispose-race.test.ts`), and the Worker cannot see a
 stream settles when a chunk is posted. The grace is also what frees a socket whose peer never ends its side, which
 would otherwise hold the slot for ever (Orivon's [`socket-release.test.ts`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/src/shim/wasi-p2/tests/socket-release.test.ts), against the real broker). A call that answers
 after the Worker is gone is closed by the page's server, not kept (`../worker/orivon-server.ts`).
+
+**A listen or UDP bind on a port the program just dropped waits until the broker has let it go**
+([`../port-releases.ts`](../port-releases.ts)), as the `net` and `dgram` shims' do. A native drop frees the port in the
+call, so the program's next bind on it succeeds; here the drop is a request to the broker, which holds the port until
+the close of its handle is answered. So dropping a listener or a UDP socket, listening, listening with its listen on its
+way, bound or binding, records the release of its port, and a later listen or bind on that port in this realm is sent
+once the release is answered (`tests/listen-after-close.test.ts`). One dropped while it waits is never sent. A port
+that is really held is still `address-in-use`.

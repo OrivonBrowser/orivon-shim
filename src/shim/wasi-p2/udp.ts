@@ -1,6 +1,7 @@
 // wasi:sockets/udp over orivon.net.udpBind. Datagrams that arrive are
 // queued for receive(); sends are handed to orivon.net at once, a few in
-// flight at a time, so neither call blocks.
+// flight at a time, so neither call blocks. A bind on a port this realm is
+// still letting go of waits until the broker has let it go (../port-releases.ts).
 
 import type { Datagram, UdpSocket as OrivonUdpSocket } from '../../contracts/handles.js'
 import {
@@ -9,6 +10,7 @@ import {
 } from './addresses.js'
 import { Pollable, Signal } from './io.js'
 import { openAtScope } from '../bind-scope.js'
+import { portReleased, releasingPort } from '../port-releases.js'
 
 interface IncomingDatagram { data: Uint8Array, remoteAddress: IpSocketAddress }
 interface OutgoingDatagram { data: Uint8Array, remoteAddress?: IpSocketAddress }
@@ -121,7 +123,9 @@ export class UdpSocket {
   readonly #family: IpAddressFamily
   #state: State = 'unbound'
   #socket: OrivonUdpSocket | undefined
+  /** The bind on its way: settles once it is answered and, when the socket was dropped meanwhile, its handle closed. */
   #pending: Promise<void> | undefined
+  #port = 0
   #failure: unknown
   #remote: IpSocketAddress | undefined
   #streamed = false
@@ -134,18 +138,26 @@ export class UdpSocket {
     this.#family = family
   }
 
+  #dropped (): boolean {
+    return this.#state === 'closed'
+  }
+
+  /** Asks for the port once every release of it this realm has under way is answered; a socket dropped meanwhile never asks. */
   startBind (_network: unknown, localAddress: IpSocketAddress): void {
     if (this.#state !== 'unbound') throw 'invalid-state'
     if (localAddress.tag !== this.#family || isIpv4Mapped(addressOf(localAddress))) throw 'invalid-argument'
     this.#state = 'bind-started'
-    this.#pending = openAtScope((scope) => this.#net.udpBind({ port: localAddress.val.port, scope }), scopeOf(addressOf(localAddress))).then(
-      (socket) => {
-        // Dropped meanwhile: the port is let go rather than held until the child exits.
-        if (this.#state === 'closed') void socket.close().catch(() => {})
-        else this.#socket = socket
-      },
-      (error: unknown) => { this.#failure = socketFailure(error) }
-    ).finally(() => { this.#pending = undefined })
+    const port = localAddress.val.port
+    this.#port = port
+    const before = portReleased('udp', port)
+    this.#pending = (async () => {
+      if (before !== undefined) await before
+      if (this.#dropped()) return
+      const socket = await openAtScope((scope) => this.#net.udpBind({ port, scope }), scopeOf(addressOf(localAddress)))
+      // Dropped meanwhile: the port is let go rather than held until the child exits.
+      if (this.#dropped()) await socket.close().catch(() => {})
+      else this.#socket = socket
+    })().catch((error: unknown) => { this.#failure = socketFailure(error) }).finally(() => { this.#pending = undefined })
   }
 
   /** Waits for the bind to settle rather than answering would-block, which wasi-libc's bind() takes as failure on a non-blocking socket. */
@@ -197,8 +209,11 @@ export class UdpSocket {
     return new Pollable(() => this.#pending === undefined, async () => { await this.#pending })
   }
 
+  /** Gives the port back, bound or with its bind on its way, and records it as being let go: a bind on it in this realm waits until the broker has let it go. */
   [Symbol.dispose] (): void {
     this.#state = 'closed'
-    void this.#socket?.close().catch(() => {})
+    const socket = this.#socket
+    if (socket !== undefined) releasingPort('udp', socket.localPort, socket.close().catch(() => {}))
+    else if (this.#pending !== undefined) releasingPort('udp', this.#port, this.#pending)
   }
 }

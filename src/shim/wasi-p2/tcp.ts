@@ -2,7 +2,8 @@
 // bind or listen is started, answered `would-block` until orivon.net
 // settles, and finished once the socket's pollable is ready. orivon.net binds
 // and listens in one call, so a bind is recorded and made at listen, where
-// an address in use is reported.
+// an address in use is reported. A listen on a port this realm is still
+// letting go of waits until the broker has let it go (../port-releases.ts).
 
 import type { TcpServer, TcpSocket as OrivonTcpSocket } from '../../contracts/handles.js'
 import {
@@ -11,6 +12,7 @@ import {
 } from './addresses.js'
 import { InputStream, OutputStream, Pollable, Signal } from './io.js'
 import { openAtScope } from '../bind-scope.js'
+import { portReleased, releasingPort } from '../port-releases.js'
 
 type State = 'unbound' | 'bind-started' | 'bound' | 'connect-started' | 'connected' | 'listen-started' | 'listening' | 'closed'
 type ShutdownType = 'receive' | 'send' | 'both'
@@ -64,6 +66,8 @@ export class TcpSocket {
   /** Abandons the connect in flight (ADR-0071); undefined once it has answered. */
   #connecting: AbortController | undefined
   #server: TcpServer | undefined
+  /** The listen on its way: settles once it is answered and, when the socket was dropped meanwhile, its handle closed. */
+  #listening: Promise<void> | undefined
   #streams: ReturnType<typeof streamsOf> | undefined
   readonly #accepted: Connection[] = []
   /** Set once the listener's connections stream ends: accept then fails with it. */
@@ -110,9 +114,9 @@ export class TcpSocket {
     }
   }
 
-  /** Keeps what orivon.net hands back, unless the socket was dropped meanwhile: then it is closed, never leaked. */
-  #adopt<T extends { close: () => Promise<void> }> (handle: T, keep: (handle: T) => void): void {
-    if (this.#state === 'closed') void handle.close().catch(() => {})
+  /** Keeps what orivon.net hands back, unless the socket was dropped meanwhile: then it is closed, never leaked, and its close is the answer. */
+  async #adopt<T extends { close: () => Promise<void> }> (handle: T, keep: (handle: T) => void): Promise<void> {
+    if (this.#state === 'closed') await handle.close().catch(() => {})
     else keep(handle)
   }
 
@@ -137,7 +141,7 @@ export class TcpSocket {
     const connecting = new AbortController()
     this.#connecting = connecting
     this.#start(this.#context.net.connect({ host: this.#context.names.hostFor(address), port: remoteAddress.val.port, signal: connecting.signal })
-      .then((socket) => { this.#adopt(socket, (kept) => { this.#socket = kept }) })
+      .then((socket) => { void this.#adopt(socket, (kept) => { this.#socket = kept }) })
       .finally(() => { if (this.#connecting === connecting) this.#connecting = undefined }))
     this.#state = 'connect-started'
   }
@@ -155,11 +159,21 @@ export class TcpSocket {
     return this.#streams
   }
 
+  /** Asks for the port once every release of it this realm has under way is answered; a socket dropped meanwhile never asks. */
   startListen (): void {
     this.#expect('bound')
     const local = this.#local as IpSocketAddress
-    this.#start(openAtScope((scope) => this.#context.net.listen({ port: local.val.port, scope }), scopeOf(addressOf(local)))
-      .then((server) => { this.#adopt(server, (kept) => { this.#server = kept }) }))
+    const before = portReleased('tcp', local.val.port)
+    const listening = (async () => {
+      if (before !== undefined) await before
+      if (this.#state === 'closed') return
+      const server = await openAtScope((scope) => this.#context.net.listen({ port: local.val.port, scope }), scopeOf(addressOf(local)))
+      await this.#adopt(server, (kept) => { this.#server = kept })
+    })()
+    this.#listening = listening
+    const answered = (): void => { if (this.#listening === listening) this.#listening = undefined }
+    listening.then(answered, answered)
+    this.#start(listening)
     this.#state = 'listen-started'
   }
 
@@ -284,7 +298,8 @@ export class TcpSocket {
    * A program that drops a socket gives up what it holds in the broker, whatever the socket had got to, as a native
    * close() frees its descriptor. A connect still in flight is abandoned, so the dial stops and its slot is free.
    * A connected socket's handle is closed, never left for its peer to end: a peer that accepts a connection and
-   * says nothing would keep the origin's slot for ever.
+   * says nothing would keep the origin's slot for ever. A listener's port, listening or with its listen on its way,
+   * is recorded as being let go, so a listen on it in this realm waits until the broker has let it go.
    *
    * A socket the program wrote to is first closed THROUGH ITS OWN WRITABLE STREAM, and its handle only after the
    * peer has ended its side or `dropGraceMs` has passed. A handle-level close() is a call on the Worker's separate
@@ -322,7 +337,9 @@ export class TcpSocket {
     } else {
       release()
     }
-    void this.#server?.close().catch(() => {})
+    const server = this.#server
+    if (server !== undefined) releasingPort('tcp', server.localPort, server.close().catch(() => {}))
+    else if (this.#listening !== undefined) releasingPort('tcp', (this.#local as IpSocketAddress).val.port, this.#listening)
     for (const [queued] of this.#accepted.splice(0)) queued[Symbol.dispose]()
   }
 }
