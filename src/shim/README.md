@@ -13,7 +13,7 @@
 
 | Folder | Holds |
 |---|---|
-| (top level) | `globals.ts`, `virtual-root.ts`, `module-map.ts` (the alias table), `node-errors.ts`, `errors.ts`, `unimplemented.ts`, `orivon-global.ts`, `bind-scope.ts`, `port-releases.ts`, `stream-bytes.ts`, `encoding.ts`, `warn-once.ts`, `support.json` (the table of what works, member by member, served as `@orivon/shim/support.json`; `support-table.ts` is its type) |
+| (top level) | `globals.ts`, `virtual-root.ts`, `module-map.ts` (the alias table), `node-errors.ts`, `errors.ts`, `uncaught.ts`, `unimplemented.ts`, `orivon-global.ts`, `bind-scope.ts`, `port-releases.ts`, `stream-bytes.ts`, `encoding.ts`, `warn-once.ts`, `support.json` (the table of what works, member by member, served as `@orivon/shim/support.json`; `support-table.ts` is its type) |
 | [`fs/`](fs/) | Node's `fs` over `orivon.fs` |
 | [`net/`](net/) | `net`, `tls`, `dgram` and `dns` over `orivon.net` |
 | [`http/`](http/) | `http` and `https`: the client, and `http.createServer` and `https.createServer`, over `net/`'s real socket and listeners |
@@ -135,6 +135,14 @@ would never emit `'close'` or release its broker handle, and vitest on `node:str
 show it. `ClientRequest` is the exception (`http/client.ts` says why). Every `destroy()` override
 is idempotent: readable-stream 3 re-emits `'error'` on a second destroy, an uncaught exception for
 an app that handled the first. `tests/support/`'s lifecycle suites run under both streams.
+
+**What the app's code throws in a callback of the shim is the process's uncaught exception**
+([`uncaught.ts`](uncaught.ts)), as a throw from a callback of Node's event loop is. The shim hears the browser through
+promises, where a throw would only reject the promise: the page would print an unhandled rejection that neither
+`process.on('uncaughtException')` nor the page's window 'error' handler hears. So every promise callback that runs the
+app's code (an emit, an 'error' with no listener among them, a push, a callback the app passed) runs it through
+`fromEventLoop`, which keeps its order and throws what it threw again from `process.nextTick`; `globals.ts` reports
+that to an 'uncaughtException' listener, or else to the page's own error handling.
 
 **`node-errors.ts` synthesises errnos in Linux numbering** (`d-0078`). Node's differ on macOS and
 Windows, but code branches on `err.code`, and the renderer has no platform table to read.

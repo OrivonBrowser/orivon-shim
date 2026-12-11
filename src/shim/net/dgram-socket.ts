@@ -32,6 +32,7 @@ import { refuseShim } from '../errors.js'
 import { openAtScope, scopeForHost } from '../bind-scope.js'
 import { portReleased, releasingPort } from '../port-releases.js'
 import type { BindScope } from '../../contracts/index.js'
+import { fromEventLoop } from '../uncaught.js'
 // One of the eight approved core-polyfill packages (module-map.ts) --
 // imported directly rather than relying on a global `Buffer`. bencode
 // (underneath bittorrent-dht) calls Buffer.isBuffer() on what a 'message'
@@ -195,14 +196,16 @@ export class Socket extends EventEmitter {
       return await openAtScope((scope) => this.bindFn({ port, scope }), wanted)
     })()
     this.bindPromise = promise
+    // Two-argument then(): a 'listening' listener that throws is the app's own
+    // uncaught exception, never a failed bind.
     promise.then((handle) => {
       // Closed meanwhile: close() releases what came back.
       if (handle === null || this.closing) return
       this.handle = handle
       this.writer = handle.writable.getWriter()
       this._pumpMessages(handle)
-      this.emit('listening')
-    }).catch((error) => {
+      fromEventLoop(() => { this.emit('listening') })
+    }, (error: unknown) => {
       // A FAILED bind leaves the socket UNBOUND, so it has to stay
       // re-bindable -- real Node resets its own bind state on failure for
       // exactly that reason, and the retry-on-another-port-after-EADDRINUSE
@@ -214,7 +217,7 @@ export class Socket extends EventEmitter {
       // rejection cannot wipe out a newer bind's own in-flight promise.
       if (this.bindPromise === promise) this.bindPromise = null
       // As Node, a socket closed while it bound reports nothing more.
-      if (!this.closing) this.emit('error', bindError(error, host, port))
+      if (!this.closing) fromEventLoop(() => { this.emit('error', bindError(error, host, port)) })
     })
     return this
   }
@@ -227,10 +230,11 @@ export class Socket extends EventEmitter {
           const { done, value } = await reader.read()
           if (done) return
           const rinfo: RemoteInfo = { address: value.address, port: value.port, family: value.family, size: value.data.length }
-          this.emit('message', Buffer.from(value.data), rinfo)
+          // A 'message' listener that throws stops neither this loop nor the socket, as in Node.
+          fromEventLoop(() => { this.emit('message', Buffer.from(value.data), rinfo) })
         }
       } catch (error) {
-        if (!this.closing) this.emit('error', toNodeError(error))
+        if (!this.closing) fromEventLoop(() => { this.emit('error', toNodeError(error)) })
       }
     })()
   }
@@ -240,8 +244,10 @@ export class Socket extends EventEmitter {
     const { bytes, port, address, callback } = parseSendArgs(args)
     // Node reports a failed send to its callback, or as 'error' when it has none.
     const report = (error: Error | null): void => {
-      if (callback !== undefined) callback(error)
-      else if (error !== null && !this.closing) this.emit('error', error)
+      fromEventLoop(() => {
+        if (callback !== undefined) callback(error)
+        else if (error !== null && !this.closing) this.emit('error', error)
+      })
     }
     const resolved = isIP(address) !== 0 ? Promise.resolve(address) : this.lookupFn(address)
     resolved.then((ip) => {
@@ -274,7 +280,7 @@ export class Socket extends EventEmitter {
     const released = pending.catch(() => {})
     // A bind on this port in this realm waits until the broker has let it go.
     if (handle !== null || this.bindPromise !== null) releasingPort('udp', handle?.localPort ?? this.bindPort, released)
-    void released.then(() => this.emit('close'))
+    void released.then(() => { fromEventLoop(() => { this.emit('close') }) })
     return this
   }
 

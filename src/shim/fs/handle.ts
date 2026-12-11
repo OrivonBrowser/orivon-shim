@@ -31,6 +31,7 @@ import {
 } from './root.js'
 import { guardedSync, syncFsWithOpen, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
 import { pickedOpen, pickedTarget, READ_CHUNK } from './picked.js'
+import { throwUncaught } from '../uncaught.js'
 
 export type NodeCallback<T> = (error: Error | null, result?: T) => void
 
@@ -261,12 +262,12 @@ export function open (path: PathLike, ...args: readonly unknown[]): void {
   )
 }
 
-/** Node's own default when close is given no callback: success is silent, a failure is thrown where nothing can catch it, as an uncaught error. */
-function throwUncaught (error: Error | null): void {
-  if (error !== null) queueMicrotask(() => { throw error })
+/** Node's own default when close is given no callback: success is silent, a failure is the process's uncaught exception. */
+function throwFailure (error: Error | null): void {
+  if (error !== null) throwUncaught(error)
 }
 
-export function close (fd: number, callback: NodeCallback<void> = throwUncaught): void {
+export function close (fd: number, callback: NodeCallback<void> = throwFailure): void {
   const handle = openByFd.get(fd)
   if (handle === undefined) { callback(badFdAsync(fd, 'close')); return }
   handle.close().then(() => callback(null), (error) => callback(error as Error))

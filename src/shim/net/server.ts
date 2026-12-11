@@ -24,6 +24,7 @@ import { refuseShim } from '../errors.js'
 import { openAtScope, scopeForHost } from '../bind-scope.js'
 import { portReleased, releasingPort } from '../port-releases.js'
 import type { BindScope } from '../../contracts/index.js'
+import { fromEventLoop } from '../uncaught.js'
 
 export type NetListenFn = (opts: { port: number, scope: BindScope }) => Promise<TcpServer>
 
@@ -157,12 +158,12 @@ export class Server extends EventEmitter {
       if (attempt.abandoned || handle === null) return
       this.pending = null
       this.handle = handle
-      this.emit('listening')
+      fromEventLoop(() => { this.emit('listening') })
       this.pump(handle, handle.connections.getReader())
     }, (error: unknown) => {
       if (attempt.abandoned) return
       this.pending = null
-      this.emit('error', listenError(error, host, port))
+      fromEventLoop(() => { this.emit('error', listenError(error, host, port)) })
     })
     return this
   }
@@ -176,19 +177,21 @@ export class Server extends EventEmitter {
    * never sees a read() for a connection nothing has asked for yet. One chain
    * runs per handle, started once when it listens; it stops at the read in
    * flight when close() ends that handle, even if the server listens again.
+   * A 'connection' listener that throws does not stop it: Node's listener goes
+   * on accepting, and the throw is the process's uncaught exception.
    */
   private pump (handle: TcpServer, reader: ReadableStreamDefaultReader<TcpSocket>): void {
     if (this.handle !== handle) return
     reader.read().then(({ done, value }) => {
       if (done) {
         // The broker ended the listener itself, so its port is already free.
-        if (this.handle === handle) { this.handle = null; queueMicrotask(() => this.emit('close')) }
+        if (this.handle === handle) { this.handle = null; queueMicrotask(() => { fromEventLoop(() => { this.emit('close') }) }) }
         return
       }
-      this.accept(value)
+      fromEventLoop(() => { this.accept(value) })
       this.pump(handle, reader)
     }, (error: unknown) => {
-      if (this.handle === handle) this.emit('error', toNodeError(error, { syscall: 'accept' }))
+      if (this.handle === handle) fromEventLoop(() => { this.emit('error', toNodeError(error, { syscall: 'accept' })) })
     })
   }
 
@@ -255,7 +258,7 @@ export class Server extends EventEmitter {
       this.released = pending.answer.then(async (answered) => { await answered?.close() }).catch(() => {})
       releasingPort('tcp', pending.port, this.released)
     }
-    void this.released.then(() => this.emit('close'))
+    void this.released.then(() => { fromEventLoop(() => { this.emit('close') }) })
     return this
   }
 }

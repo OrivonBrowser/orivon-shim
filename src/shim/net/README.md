@@ -5,8 +5,8 @@
 `dns.lookup` over `lookup`.
 
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
-[`../node-errors.ts`](../node-errors.ts), [`../unimplemented.ts`](../unimplemented.ts) and
-[`../stream-bytes.ts`](../stream-bytes.ts). `http/` depends on this folder; this folder never
+[`../node-errors.ts`](../node-errors.ts), [`../unimplemented.ts`](../unimplemented.ts),
+[`../stream-bytes.ts`](../stream-bytes.ts) and [`../uncaught.ts`](../uncaught.ts). `http/` depends on this folder; this folder never
 depends on `http/`.
 
 **What it must never import.** `electron`, or [`../../broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker): see the parent

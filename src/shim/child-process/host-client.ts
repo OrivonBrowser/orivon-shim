@@ -10,6 +10,7 @@
 
 import type { FromWorker, ToWorker, WorkerLike } from '../worker/protocol.js'
 import type { HostStart } from '../worker/host-protocol.js'
+import { fromEventLoop } from '../uncaught.js'
 
 /** What this file needs from `window` -- structural, so a test never touches the one real
  * global environment (`spawn.ts`'s own reason for `launchChild()`'s injectable Worker factory). */
@@ -126,7 +127,8 @@ export function createRemoteWorker (
     })
     .catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error)
-      adapter.onmessage?.({ data: { type: 'failed', error: { name: 'Error', message, code: 'ENOEXEC' } } } as MessageEvent<FromWorker>)
+      // The child emits its 'error', 'exit' and 'close' from this: what their listeners throw is the process's uncaught exception.
+      fromEventLoop(() => { adapter.onmessage?.({ data: { type: 'failed', error: { name: 'Error', message, code: 'ENOEXEC' } } } as MessageEvent<FromWorker>) })
     })
 
   return adapter
