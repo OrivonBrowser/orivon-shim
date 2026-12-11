@@ -9,17 +9,19 @@
 //    as the browser's own code does, goes on hearing it.
 // 2. The gate: with no `orivon`, no `process` or no grant of the app's files, nothing more runs. The page stays held
 //    under one line that says so, and the reload that follows the grant starts over.
-// 3. The steps other files own, when they are there: the files the app packed, then the Electron identity.
+// 3. The Electron identity, a step another file owns, when it is there.
 // 4. The env is left at `globalThis.__orivonElectron.env`, and the one shared runtime is loaded from it.
 //    A page whose config says its scripts call `require` is given the runtime's as its global `require` here.
-// 5. `AppCore.load()`, then main's bundle, then `AppCore.ready()`.
+// 5. The files the app packed are written under the app path (`install-files.ts`), where the config lists any:
+//    they are written through the `fs` the runtime carries, and main is the first code that may read one.
+// 6. `AppCore.load()`, then main's bundle, then `AppCore.ready()`.
 // From there the app decides: when main loads its first window, the window model releases the page, and the page
 // host runs the preload, the held scripts and the replayed events.
 //
 // What stops an app before its first window is shown over the held page: an error main throws, a promise it leaves
-// rejected, a bundle that does not load, and whatever another part hands `RuntimeEnv.report`. Main that threw as it
-// was evaluated has stopped there, and `ready` is not fired for it. A window that loads later takes the overlay
-// away and the page starts.
+// rejected, a bundle that does not load, a step that fails, and whatever another part hands `RuntimeEnv.report`.
+// Main that threw as it was evaluated has stopped there, and `ready` is not fired for it. A window that loads later
+// takes the overlay away and the page starts.
 //
 // In a hidden frame of the app's own origin the boot holds the frame's page and starts nothing: it takes `orivon`
 // and `process` from the tab and joins the tab's runtime, which loads the frame's page when its window is loaded. A
@@ -27,6 +29,7 @@
 
 import { drawNotice } from './error-overlay.js'
 import { identityStep } from './identity.js'
+import { installFiles } from './install-files.js'
 import { createPageHost, loadBundle } from './page-hold.js'
 import { installPageRequire } from './require.js'
 import {
@@ -36,11 +39,11 @@ import {
 import { matchPage } from './window-load.js'
 import type { Orivon } from '../contracts/capability-api.js'
 
-/** The steps other files give the boot, run between the gate and the runtime script. One that is absent is skipped. */
+/** The steps other files give the boot. One that is absent is skipped. */
 export interface BootSteps {
-  /** Writes the files the app packed. Called when the config lists any. */
+  /** Writes the files the app packed. Called when the config lists any, once the runtime script has been evaluated and before main. */
   readonly install?: BootStep
-  /** Sets the Electron identity. Always called: the step reads `config.identity` for whether to. */
+  /** Sets the Electron identity. Always called, between the gate and the runtime script: the step reads `config.identity` for whether to. */
   readonly identity?: BootStep
 }
 
@@ -56,9 +59,7 @@ export const WAITING = 'This site is waiting for its permissions.'
 export const NO_WINDOW_MS = 10_000
 const NO_WINDOW = 'Ten seconds after `ready`, main has loaded no window, so this page is still held. It starts when a BrowserWindow loads it.'
 
-const STEPS: BootSteps = {
-  identity: identityStep
-}
+const STEPS: BootSteps = { identity: identityStep, install: installFiles }
 const booted = new WeakMap<object, Booted>()
 
 /** What the gate finds missing, or `undefined` when the app can start. */
@@ -161,6 +162,9 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
       const seat = frame.runtime.adopt({ global, page })
       global[RUNTIME_GLOBAL] = seat
       if (seat.runtime !== null && callsRequire(config, global, true)) installPageRequire(global, seat.runtime)
+      // Every renderer of an Electron app carries the identity: the frame's own navigator takes the token here (the process it shares with
+      // the tab has the rest already). Last, so the frame has joined the runtime before anything is awaited.
+      await steps.identity?.(env)
       return
     }
 
@@ -171,7 +175,6 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
       return
     }
 
-    if (config.files !== null) await steps.install?.(env)
     await steps.identity?.(env)
 
     global[RUNTIME_GLOBAL] = { env, runtime: null }
@@ -181,6 +184,7 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
     if (runtime === undefined || runtime === null) throw new Error(`${config.runtime} was evaluated and left no runtime at globalThis.${RUNTIME_GLOBAL}.runtime.`)
     if (callsRequire(config, global, false)) installPageRequire(global, runtime)
 
+    if (config.files !== null) await steps.install?.(env)
     await runtime.parts.app.load()
     if (!await main()) return
     try { runtime.parts.app.ready() } catch (error) { env.report(error) }

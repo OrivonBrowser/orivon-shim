@@ -156,9 +156,11 @@ function mainProcess (own: ProcessLike, parts: RuntimeParts): ProcessLike {
 
 /**
  * `RuntimeApi.adopt`. The window model finds the hidden window the frame belongs to and seats it; the frame's
- * runtime answers the same modules, from the same table, but for an `electron` of its own, whose `ipcRenderer` is
- * the frame's and whose `contextBridge` exposes on the frame's `window`. Every other member is the tab's. Its
- * `process` for main is main's, and for the other roles the frame's own, else the tab's.
+ * runtime answers the same modules, from the same table, but for an `electron` of its own. Its `ipcRenderer` is the
+ * frame's, its `contextBridge` exposes on the frame's `window`, and `getCurrentWindow()` and
+ * `getCurrentWebContents()`, which the remote module adds, answer the frame's own window and that window's
+ * `webContents`. Every other member is the tab's. Its `process` for main is main's, and for the other roles the
+ * frame's own, else the tab's.
  */
 function adoptFrame (tab: RuntimeApi, members: Readonly<Record<string, unknown>>, table: ModuleTable, frame: FrameJoin): RuntimeGlobal {
   const { parts } = tab
@@ -173,7 +175,13 @@ function adoptFrame (tab: RuntimeApi, members: Readonly<Record<string, unknown>>
     task: parts.task,
     report: reporter(frame.global, () => frame.page)
   }
-  const electron = electronModule({ ...members, ipcRenderer: seat.ipcRenderer, contextBridge: createContextBridge(frame.global) })
+  const electron = electronModule({
+    ...members,
+    ipcRenderer: seat.ipcRenderer,
+    contextBridge: createContextBridge(frame.global),
+    getCurrentWindow: () => seat.window,
+    getCurrentWebContents: () => seat.window.webContents
+  })
   const runtime: RuntimeApi = {
     parts: { ...env, electron: electronOf(() => electron), ipc: parts.ipc, app: parts.app, windows: parts.windows },
     require: (specifier) => ELECTRON_SPECIFIERS.includes(specifier) ? electron : table.require(specifier),

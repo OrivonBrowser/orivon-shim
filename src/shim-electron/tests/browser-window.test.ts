@@ -1,13 +1,15 @@
-// The window model over fakes of its neighbours: the first window is the tab, a later one needs a page of its own.
+// The window model over fakes of its neighbours: the first window is the tab, a later one needs a page of its own,
+// listed hidden, and is given a frame for it.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createWindowModel } from '../browser-window.js'
 import { contextBridgeModule } from '../context-bridge.js'
+import { FRAME_MARK } from '../hidden-frame.js'
 import { createIpcBus } from '../ipc.js'
 import { createElectronRuntime, type ElectronModule } from '../runtime.js'
-import { LOAD_EVENTS, type BootConfig, type BootEnv, type IpcMainEvent, type PageHost } from '../seams.js'
+import { LOAD_EVENTS, type BootConfig, type BootEnv, type FrameJoin, type IpcMainEvent, type PageHost } from '../seams.js'
 import { FAKE_FACTORIES, composeParts, fakeAppCore, fakeEnv, fakeIpcBus, fakePageHost, manualTasks } from './support/seam-fakes.js'
-import { fakeWindow } from './support/fake-window.js'
+import { fakeWindow, type FakeWindow } from './support/fake-window.js'
 
 const APP = '/orivon/app/.orivon/install/app'
 const ONE_PAGE: BootConfig = {
@@ -25,15 +27,46 @@ const ONE_PAGE: BootConfig = {
 }
 const THREE_PAGES: BootConfig = { ...ONE_PAGE, pages: [...ONE_PAGE.pages, { path: 'static/worker.html', hidden: true, require: false }, { path: 'about.html', hidden: true, require: false }] }
 
+/** The `iframe` a fake page makes: what it was given, and the listeners it was handed. */
+interface FakeFrame {
+  readonly attributes: Record<string, string>
+  readonly style: { cssText: string }
+  readonly listeners: Record<string, () => void>
+  setAttribute: (name: string, value: string) => void
+  addEventListener: (type: string, listener: () => void) => void
+  contentWindow?: { location: { href: string } }
+}
+
+/** Gives a fake page what a hidden frame is made with, and answers every frame added to its root element, in order. */
+function frameable (realm: FakeWindow): FakeFrame[] {
+  const added: FakeFrame[] = []
+  const document = realm.document as unknown as { createElement: (tag: string) => unknown, documentElement: { appendChild?: (frame: FakeFrame) => void } }
+  const createElement = document.createElement
+  document.createElement = (tag) => {
+    if (tag !== 'iframe') return createElement(tag)
+    const frame: FakeFrame = {
+      attributes: {},
+      style: { cssText: '' },
+      listeners: {},
+      setAttribute: (name, value) => { frame.attributes[name] = value },
+      addEventListener: (type, listener) => { frame.listeners[type] = listener }
+    }
+    return frame
+  }
+  document.documentElement.appendChild = (frame) => { added.push(frame) }
+  return added
+}
+
 function make (given: { config?: BootConfig | null, page?: PageHost } = {}) {
   const tasks = manualTasks()
   const log: string[] = []
   const realm = fakeWindow()
+  const frames = frameable(realm)
   const env = fakeEnv(tasks, log, { global: realm, config: given.config === undefined ? ONE_PAGE : given.config, ...(given.page === undefined ? {} : { page: given.page }) })
   const ipc = fakeIpcBus(env)
   const app = fakeAppCore(env)
   const windows = createWindowModel({ ...env, ipc, app })
-  return { tasks, log, realm, env, ipc, app, windows, BrowserWindow: windows.BrowserWindow }
+  return { tasks, log, realm, frames, env, ipc, app, windows, BrowserWindow: windows.BrowserWindow }
 }
 
 afterEach(() => { vi.restoreAllMocks() })
@@ -248,7 +281,7 @@ describe('a second BrowserWindow, with one page', () => {
 
 describe('a later BrowserWindow, with several pages', () => {
   it('is matched to its page when it loads, and an address that is no listed page is refused there, naming both', async () => {
-    const { tasks, env, windows, BrowserWindow } = make({ config: THREE_PAGES })
+    const { tasks, env, frames, windows, BrowserWindow } = make({ config: THREE_PAGES })
     const main = new BrowserWindow()
     const worker = new BrowserWindow({ show: false, title: 'Worker' })
     expect([worker.id, worker.webContents.id, worker.webContents === windows.tab, windows.all()]).toEqual([2, 2, false, [main, worker]])
@@ -263,14 +296,37 @@ describe('a later BrowserWindow, with several pages', () => {
     expect([worker.webContents.getURL(), worker.webContents.isLoading()]).toEqual(['', false])
     await tasks.drain()
     expect(env.page.held).toBe(true)
+    // No frame is made by constructing a window, nor for an address that was refused.
+    expect(frames).toEqual([])
+  })
+
+  it('has for its page only one listed hidden: a later page that is not is none a window can load', async () => {
+    const shown = { path: 'preferences.html', hidden: false, require: false }
+    const { frames, BrowserWindow } = make({ config: { ...THREE_PAGES, pages: [...ONE_PAGE.pages, shown, ...THREE_PAGES.pages.slice(1)] } })
+    void new BrowserWindow()
+    const preferences = new BrowserWindow({ title: 'Preferences' })
+    const refused = await preferences.loadURL('app://bundle/preferences.html').then(() => undefined, (error: unknown) => error as { name: string, reason: string, message: string })
+    expect([refused?.name, refused?.reason]).toEqual(['ElectronShimError', 'desktop-shell'])
+    expect(refused?.message).toContain('(static/worker.html, about.html)')
+    expect(frames).toEqual([])
+
+    // With no page listed hidden, a second window has none at all, as with one page.
+    const none = make({ config: { ...ONE_PAGE, pages: [...ONE_PAGE.pages, shown] } })
+    void new none.BrowserWindow()
+    expect(() => new none.BrowserWindow({ title: 'Preferences' })).toThrow("window 2 ('Preferences') cannot open")
   })
 
   it('loads in the frame that joins for its page: the load events, its messages, its title and its hash are the frame\'s', async () => {
-    const { tasks, log, ipc, env, windows, BrowserWindow } = make({ config: THREE_PAGES })
+    const { tasks, log, ipc, env, frames, windows, BrowserWindow } = make({ config: THREE_PAGES })
     void new BrowserWindow()
-    const worker = new BrowserWindow({ show: false })
+    const worker = new BrowserWindow({ show: false, width: 150, height: 120 })
     for (const { on, event } of LOAD_EVENTS) (on === 'window' ? worker : worker.webContents).on(event, () => { log.push(`${on}: ${event}`) })
     const done = worker.loadFile('static/worker.html').then(() => { log.push('resolved') })
+    // The frame is in the tab's document as the call returns: at the listed page, from the site's root, for window 2.
+    expect(frames).toHaveLength(1)
+    expect(frames[0]?.attributes).toMatchObject({ src: 'https://app.example/static/worker.html', [FRAME_MARK]: '2' })
+    expect(frames[0]?.style.cssText).toContain('width: 150px')
+    expect(frames[0]?.style.cssText).toContain('height: 120px')
     worker.webContents.send('job', { n: 1 })
     await tasks.drain()
     expect(log).toEqual(['webContents: did-start-loading'])
@@ -312,6 +368,54 @@ describe('a later BrowserWindow, with several pages', () => {
     expect([worker.webContents.getTitle(), worker.getTitle(), worker.isVisible()]).toEqual(['Worker page', 'Worker page', false])
     worker.show()
     expect(worker.isVisible()).toBe(false)
+    // One frame for the window, and nothing to say of its load: its page joined.
+    frames[0]?.listeners.load?.()
+    expect([frames.length, env.reported]).toEqual([1, []])
+  })
+
+  it('reports by name a frame whose document loaded and did not join, once, and says nothing of one that joined or is still blank', async () => {
+    const { tasks, env, frames, windows, BrowserWindow } = make({ config: THREE_PAGES })
+    void new BrowserWindow()
+    const worker = new BrowserWindow({ show: false })
+    const about = new BrowserWindow({ show: false })
+    void worker.loadURL('app://bundle/static/worker.html')
+    void about.loadURL('app://bundle/about.html')
+    expect(frames.map((frame) => frame.attributes[FRAME_MARK])).toEqual(['2', '3'])
+    windows.adopt({ global: fakeWindow('https://app.example/about.html'), page: fakePageHost(tasks) })
+    frames[1]?.listeners.load?.()
+    // The empty document a frame begins with is not yet its page.
+    Object.assign(frames[0] ?? {}, { contentWindow: { location: { href: 'about:blank' } } })
+    frames[0]?.listeners.load?.()
+    expect(env.reported).toEqual([])
+
+    // The page arrived, or what the site answers in its place, and no boot in it joined the app.
+    Object.assign(frames[0] ?? {}, { contentWindow: { location: { href: 'https://app.example/static/worker.html' } } })
+    frames[0]?.listeners.load?.()
+    frames[0]?.listeners.load?.()
+    expect(env.reported).toHaveLength(1)
+    const reported = env.reported[0] as { name: string, api: string, reason: string, message: string }
+    expect([reported.name, reported.api, reported.reason]).toEqual(['ElectronShimError', 'BrowserWindow.loadURL', 'desktop-shell'])
+    expect(reported.message).toContain('window 2')
+    expect(reported.message).toContain("'static/worker.html'")
+    expect(worker.webContents.isLoading()).toBe(true)
+  })
+
+  it("seats a frame in the window that made it, told by the frame's own element, and by its page where the realm has none to tell by", () => {
+    const { tasks, frames, windows, BrowserWindow } = make({ config: THREE_PAGES })
+    void new BrowserWindow()
+    const [second, third, fourth] = [new BrowserWindow(), new BrowserWindow(), new BrowserWindow()]
+    for (const window of [second, third, fourth]) void window.loadURL('app://bundle/about.html')
+    expect(frames).toHaveLength(3)
+    const realm = (element?: unknown): FrameJoin => ({ global: Object.assign(fakeWindow('https://app.example/about.html'), { frameElement: element }), page: fakePageHost(tasks) })
+
+    // The third window's frame loads first: it is the third window's, though the second waits longer for the same page.
+    expect(windows.adopt(realm(frames[1])).window).toBe(third)
+    // An element that is no window's: the page's own frame showing a listed page is none of the app's windows.
+    expect(() => windows.adopt(realm({}))).toThrow(expect.objectContaining({ name: 'ElectronShimError', api: 'BrowserWindow', reason: 'invalid-usage' }))
+    // A realm that names no element is matched by its page, the window that has waited longest first.
+    expect(windows.adopt(realm(null)).window).toBe(second)
+    expect(windows.adopt(realm(frames[2])).window).toBe(fourth)
+    expect(() => windows.adopt(realm(frames[2]))).toThrow('no window that loaded that page is waiting')
   })
 
   it('refuses a frame no window is waiting for', () => {
