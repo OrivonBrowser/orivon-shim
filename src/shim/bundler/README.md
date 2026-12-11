@@ -88,7 +88,8 @@ it is the `Database` function itself, as the package's `module.exports = Databas
   `electron/common`, `electron/utility`, `@electron/remote` and `@electron/remote/renderer`. A bundle holds the
   Electron module once, however many of them it imports. `@electron/remote/main` is not that module and is no row: it
   resolves to [`remote-main.cjs`](remote-main.cjs), whatever package of that name the port has installed. Main and
-  the page share a realm, so its `initialize` and `enable` do nothing.
+  the page share a realm, so its `initialize` and `enable` do nothing. Another bundler maps it, by `aliases.json`, to
+  `@orivon/shim/electron/remote-main`, the same module compiled.
 - Any other Node builtin (`cluster`, `v8`, `inspector`, ...) fails the build with
   an error naming the specifier and the file that imported it. Left to esbuild, `platform: 'node'`
   would keep it as an external `import`, and the bundle would fail only when run.

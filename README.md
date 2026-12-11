@@ -106,7 +106,8 @@ page that imports `node:fs` and `http`, requires `path`, and imports a CommonJS 
   `build.commonjsOptions.include`, with `transformMixedEsModules: true`.
 
 `@orivon/shim/electron` is the Electron module under the `browser` condition; under `node`, where a framework renders
-the page on a server, it is a stub whose members throw an `ElectronShimError` when called. `node:sqlite` fetches
+the page on a server, it is a stub whose members throw an `ElectronShimError` when called. `@electron/remote/main` maps
+to `@orivon/shim/electron/remote-main`, whose `initialize` and `enable` do nothing: main and the page share one realm. `node:sqlite` fetches
 `sqlite3.wasm` beside its module, and each of these bundlers copies the file into the build; a page that opens a
 database imports `@orivon/shim/node/sqlite/ready` first, an ES module whose top-level `await` is the engine's start (the
 plugin's name for it is `orivon-node-shim/sqlite-ready`). A TypeScript project

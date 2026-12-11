@@ -18,6 +18,8 @@
 //   start of the engine node/sqlite.js uses, which is one module of the same build. ES only, with its types: a
 //   require() cannot wait.
 // - electron/index.js: the Electron module, in the same build as node/ so the code they share is shared.
+// - electron/remote-main.js: `@electron/remote/main`, which is not the Electron module: main and the page share a
+//   realm, so its `initialize` and `enable` do nothing, as in a bundle the plugin builds.
 // - ssr/electron.cjs: what a server render loads for `electron`, a stub whose members throw when called.
 // - electron/boot.js and the other classic scripts of CLASSIC_ENTRIES, each bundled whole into one script with no
 //   import or export, which defines its global when a <script> tag runs it. electron/utility-process.js is the one a
@@ -39,6 +41,8 @@ import { isInvokedDirectly } from './cli.mjs'
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url))
 const PACKAGE = '@orivon/shim'
+/** The main side of `@electron/remote`, which a site's bundler maps beside the row of `@electron/remote`. */
+const REMOTE_MAIN = { specifier: '@electron/remote/main', out: 'electron/remote-main' } as const
 const ALIAS_TABLE = 'src/shim/bundler/alias-table.generated.json'
 /** The output of the SQLite ready module, and the name the plugin resolves to its source. */
 const SQLITE_READY = 'node/sqlite/ready'
@@ -208,15 +212,17 @@ function nodeTypes (row: AliasRow): string {
 /**
  * The aliases a site's bundler maps, and the builtins with no module here. Each row of the alias table is its bare and
  * `node:` form (only `node:sqlite` for a row the bare name of which is another package), each pointing at its entry;
- * `electron` and what aliases it point at the Electron module. `unmapped` is each name of `missing` that no alias
- * maps, as Node names it: bare, or `node:`-prefixed where only that form is a builtin. The build gives it
- * `missing.node` of support.json, which names every builtin of the Node the table follows, not of the Node that builds.
+ * `electron` and what aliases it point at the Electron module, and `@electron/remote/main`, beside `@electron/remote`,
+ * at a module of its own. `unmapped` is each name of `missing` that no alias maps, as Node names it: bare, or
+ * `node:`-prefixed where only that form is a builtin. The build gives it `missing.node` of support.json, which names
+ * every builtin of the Node the table follows, not of the Node that builds.
  */
 export function aliasesFor (rows: readonly AliasRow[], missing: readonly string[]): { schema: 1, modules: Record<string, string>, unmapped: string[] } {
   const modules: Record<string, string> = {}
   for (const row of rows) {
     if (isElectronRow(row)) {
       modules[row.specifier] = `${PACKAGE}/electron`
+      if (row.specifier === '@electron/remote') modules[REMOTE_MAIN.specifier] = `${PACKAGE}/${REMOTE_MAIN.out}`
       continue
     }
     const target = `${PACKAGE}/node/${row.specifier}`
@@ -259,6 +265,9 @@ export async function buildDist (outDir: string = join(ROOT, 'dist')): Promise<D
   }
   sources.set(SQLITE_READY, `import ${JSON.stringify(SQLITE_READY_SPECIFIER)}\n`)
   sources.set('electron/index', 'export * from "electron"\nexport { default } from "electron"\n')
+  // The plugin answers the specifier with its own CommonJS module, whose names an ES module reads off it.
+  const remoteMain = JSON.stringify(REMOTE_MAIN.specifier)
+  sources.set(REMOTE_MAIN.out, `import main from ${remoteMain}\nexport default main\nexport const { initialize, enable } = main\n`)
 
   const modules = await build({
     entryPoints: [...sources.keys()].map((out) => ({ in: `${ENTRY_PREFIX}${out}`, out })),

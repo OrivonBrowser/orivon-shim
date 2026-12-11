@@ -131,13 +131,14 @@ describe.each(Object.keys(BUNDLERS))('%s, with only the aliases', (bundler) => {
     installFakeOrivon()
     vi.stubGlobal('page', undefined)
     await import(pathToFileURL(entry).href)
-    const page = (globalThis as unknown as { page: { join: (...parts: string[]) => string, createServer: unknown, readFile: unknown, dep: { joined: string, Emitter: { EventEmitter?: unknown } } } }).page
+    const page = (globalThis as unknown as { page: { join: (...parts: string[]) => string, createServer: unknown, readFile: unknown, dep: { joined: string, Emitter: { EventEmitter?: unknown } }, initialize: () => unknown } }).page
     expect(page.join('a', 'b')).toBe('a/b')
     expect(typeof page.createServer).toBe('function')
     expect(typeof page.readFile).toBe('function')
     expect(page.dep.joined).toBe('a/b')
     expect(typeof page.dep.Emitter).toBe('function')
     expect(page.dep.Emitter.EventEmitter).toBe(page.dep.Emitter)
+    expect(page.initialize()).toBeUndefined()
   })
 })
 

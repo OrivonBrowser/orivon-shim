@@ -201,9 +201,10 @@ describe('aliases.json', () => {
     expect(written.unmapped).toEqual(expect.arrayContaining(['node:sea', 'node:test', 'node:test/reporters']))
   })
 
-  it('points an alias of electron (a row whose module is in src/shim-electron/) at the Electron module', () => {
+  it('points an alias of electron (a row whose module is in src/shim-electron/) at the Electron module, and the main side of @electron/remote at its own', () => {
     const { modules } = aliasesFor([{ specifier: '@electron/remote', kind: 'local', implementation: '../shim-electron/index.js' }], [])
-    expect(modules).toEqual({ '@electron/remote': '@orivon/shim/electron' })
+    expect(modules).toEqual({ '@electron/remote': '@orivon/shim/electron', '@electron/remote/main': '@orivon/shim/electron/remote-main' })
+    expect(aliasesFor([{ specifier: 'electron', kind: 'local', implementation: '../shim-electron/index.js' }], []).modules).toEqual({ electron: '@orivon/shim/electron' })
   })
 })
 
@@ -226,6 +227,16 @@ describe('the Electron files', () => {
     expect(electron.__esModule).toBeUndefined()
     expect(electron.then).toBeUndefined()
     vi.unstubAllGlobals()
+  })
+
+  it('writes electron/remote-main.js, the main side of @electron/remote, whose initialize and enable do nothing, and the package exports it', async () => {
+    const main = await load(join(out, 'electron', 'remote-main.js')) as { initialize: () => unknown, enable: (contents: unknown) => unknown, default: Record<string, unknown> }
+    expect([main.initialize(), main.enable({})]).toEqual([undefined, undefined])
+    expect([main.default.initialize, main.default.enable]).toEqual([main.initialize, main.enable])
+    const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { exports: Record<string, unknown> }
+    expect(manifest.exports['./electron/remote-main']).toBe('./dist/electron/remote-main.js')
+    const aliases = JSON.parse(readFileSync(join(out, 'aliases.json'), 'utf8')) as ReturnType<typeof aliasesFor>
+    expect(aliases.modules['@electron/remote/main']).toBe('@orivon/shim/electron/remote-main')
   })
 
   it('writes the boot as a classic script that defines its global', () => {
