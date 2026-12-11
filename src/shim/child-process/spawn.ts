@@ -1,6 +1,8 @@
 // `spawn`: a WebAssembly program from the app's bundle, run in a Worker over
 // the WASI host (../wasi/), its files the app's own through orivon.fs. Also
-// the option handling and the Worker launch `fork` shares.
+// the option handling and the Worker launch `fork` shares. What Node would
+// run and a child here cannot have is the child's failure, as Node reports a
+// program that cannot start: 'error', then 'close', never a throw at the call.
 
 import { toConfinedPath } from '../fs/paths.js'
 import { refuseShim } from '../errors.js'
@@ -195,19 +197,38 @@ async function start (child: ChildProcess, command: string, args: readonly strin
   )
 }
 
+/**
+ * What of `options` a child here cannot have, though Node's would run with it: a shell, an IPC channel, a file
+ * descriptor or a stream as stdio. Node throws none of them at the call, so each is the child's failure.
+ */
+function refusedOption (options: SpawnOptions): { modes: [StdioMode, StdioMode, StdioMode], refusal?: Error } {
+  if (options.shell !== undefined && options.shell !== false) {
+    return { modes: ['pipe', 'pipe', 'pipe'], refusal: refuseShim('child_process.spawn options.shell', 'not-applicable', 'an app has no shell: pass the program and its arguments directly') }
+  }
+  let stdio: ReturnType<typeof normalizeStdio>
+  try {
+    stdio = normalizeStdio(options.stdio, 'child_process.spawn')
+  } catch (refusal) {
+    return { modes: ['pipe', 'pipe', 'pipe'], refusal: refusal as Error }
+  }
+  if (!stdio.ipc) return { modes: stdio.modes }
+  return { modes: stdio.modes, refusal: refuseShim('child_process.spawn options.stdio', 'not-applicable', "'ipc' connects two Node processes; use fork for a JavaScript child") }
+}
+
 export function spawn (command: string, argsOrOptions?: readonly string[] | SpawnOptions, maybeOptions?: SpawnOptions): ChildProcess {
   validateCommand(command)
   const args = Array.isArray(argsOrOptions) ? argsOrOptions as readonly string[] : []
   const options: SpawnOptions = (Array.isArray(argsOrOptions) || argsOrOptions === undefined || argsOrOptions === null ? maybeOptions : argsOrOptions as SpawnOptions) ?? {}
-  if (options.shell !== undefined && options.shell !== false) {
-    throw refuseShim('child_process.spawn options.shell', 'not-applicable', 'an app has no shell: pass the program and its arguments directly')
-  }
+  // Node throws EPERM at the call for a user the system will not run a child as.
   if (options.uid !== undefined || options.gid !== undefined) {
     throw refuseShim('child_process.spawn options.uid', 'not-applicable', 'a child in an app tab has no operating-system user to run as')
   }
-  const { modes, ipc } = normalizeStdio(options.stdio, 'child_process.spawn')
-  if (ipc) throw refuseShim('child_process.spawn options.stdio', 'not-applicable', "'ipc' connects two Node processes; use fork for a JavaScript child")
+  const { modes, refusal } = refusedOption(options)
   const child = new ChildProcess({ spawnfile: command, spawnargs: [options.argv0 ?? command, ...args.map(String)], stdio: modes, ipc: false, serialization: 'json' })
+  if (refusal !== undefined) {
+    child.fail(refusal)
+    return child
+  }
   applyLifetime(child, options)
   void start(child, command, args.map(String), options)
   return child
