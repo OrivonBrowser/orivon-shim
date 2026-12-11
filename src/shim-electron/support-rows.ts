@@ -71,7 +71,8 @@ const EXPORT_ROWS: readonly SupportRow[] = [
     'from other apps. A page hears keys while it has the focus, through its own `keydown`.', 'a tab cannot take keys from other apps'),
   ...of('', 'renderer')('different', 'remote',
     `The \`electron\` module itself, as \`@electron/remote\` is. ${ONE_REALM} Of the remote module's own members, \`getCurrentWindow\` answers the first ` +
-    'window, the tab, and constructs it where main has not; `getCurrentWebContents` answers the tab\'s; `getGlobal` reads a global of the page, which main shares.',
+    'window, the tab, and constructs it where main has not; `getCurrentWebContents` answers the tab\'s; `getGlobal` reads a global of the page, which main shares. ' +
+    'In the page of a hidden window, the first two answer that window and its `webContents`.',
     'the electron module itself')
 ]
 

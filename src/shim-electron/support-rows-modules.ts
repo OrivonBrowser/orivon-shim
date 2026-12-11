@@ -87,8 +87,9 @@ const SESSION_ROWS: readonly SupportRow[] = [
     'interceptFileProtocol interceptBufferProtocol interceptStringProtocol interceptHttpProtocol interceptStreamProtocol',
     'Throw an error that names the function: a page cannot serve or intercept a scheme.', 'throws: a page cannot serve a scheme'),
   ...of('net')('different', 'fetch', 'The page\'s own `fetch`: the browser\'s rules apply (CORS, its own cookies and cache), and no session or proxy ' +
-    'of the app\'s. A `file:` address of the app\'s own files is asked of the site.', 'the page\'s own fetch; the browser\'s rules apply'),
-  ...of('net')('works', 'isOnline online', 'Read `navigator.onLine`.', ''),
+    'of the app\'s. A `file:` address of the app\'s own files is asked of the site. In the page of a hidden window, `net` is the tab\'s: a request ' +
+    'leaves from the tab\'s page.', 'the page\'s own fetch; the browser\'s rules apply'),
+  ...of('net')('works', 'isOnline online', 'Read `navigator.onLine` of the tab\'s page, from the page of a hidden window too.', ''),
   ...of('net')('throws', 'request', 'Throws an error that names it. Use `net.fetch`, or the page\'s `fetch`.', 'throws: use net.fetch'),
   ...of('net')('rejects', 'resolveHost', 'Rejects with an error that names it.', 'rejects by name')
 ]
@@ -117,26 +118,32 @@ const SHELL_ROWS: readonly SupportRow[] = [
   ...each('Tray')('inert', 'getBounds', 'Answers an empty rectangle.', 'always an empty rectangle', { returns: { x: 0, y: 0, width: 0, height: 0 } }),
   ...of('nativeTheme')('different', 'shouldUseDarkColors shouldUseDarkColorsForSystemIntegratedUI themeSource',
     '`shouldUseDarkColors` follows the person\'s colour scheme (`prefers-color-scheme`) while `themeSource` is `system`. `themeSource` is kept and ' +
-    'decides it otherwise; it does not change what the page\'s own media queries match.',
+    'decides it otherwise; it does not change what the page\'s own media queries match. In the page of a hidden window, `nativeTheme` is the ' +
+    'tab\'s, and reads the tab\'s media queries.',
     'follows the person\'s colour scheme'),
   ...of('nativeTheme')('different', 'shouldUseHighContrastColors shouldUseInvertedColorScheme inForcedColorsMode prefersReducedTransparency',
-    'Each reads its own media query: `prefers-contrast`, `inverted-colors`, `forced-colors` and `prefers-reduced-transparency`.', 'reads the matching media query'),
+    'Each reads its own media query of the tab\'s page, from the page of a hidden window too: `prefers-contrast`, `inverted-colors`, ' +
+    '`forced-colors` and `prefers-reduced-transparency`.', 'reads the matching media query'),
   ...of('nativeTheme')('inert', 'shouldDifferentiateWithoutColor', 'Reads `false`.', 'always false', { returns: false }),
   ...of('nativeTheme')('partial', LISTEN, '`updated` fires when one of the answers changes. No other event exists.', 'updated fires when an answer ' +
     'changes', { events: ['updated'] }),
   ...of('screen')('different', 'getPrimaryDisplay getAllDisplays getDisplayMatching getDisplayNearestPoint',
-    'Answer one display, the one the tab is on, read from the page\'s `screen`: its size, work area, scale factor and rotation. A page sees no other display.',
+    'Answer one display, the one the tab is on, read from the page\'s `screen`: its size, work area, scale factor and rotation. A page sees no other ' +
+    'display. In the page of a hidden window, `screen` is the tab\'s.',
     'answers the one display the tab is on'),
-  ...of('screen')('different', 'getCursorScreenPoint', 'Answers where the pointer last moved over the page, and `{ x: 0, y: 0 }` before it has.',
+  ...of('screen')('different', 'getCursorScreenPoint', 'Answers where the pointer last moved over the tab\'s page, from the page of a hidden ' +
+    'window too, and `{ x: 0, y: 0 }` before it has.',
     'the pointer\'s last place over the page'),
   ...of('screen')('partial', LISTEN, 'A listener is kept and never called: a page is not told when a display is added, removed or changed.', 'kept ' +
     'and never called', { events: [] }),
   ...of('screen')('throws', 'dipToScreenPoint screenToDipPoint dipToScreenRect screenToDipRect', 'Throw an error that names the function.', 'throws by name'),
   ...of('webFrame', 'renderer')('different', 'setZoomFactor getZoomFactor setZoomLevel getZoomLevel', 'Set and read a CSS zoom of the page, apart ' +
-    'from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron.', 'a CSS zoom of the page'),
+    'from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron. In the page of a hidden window, `webFrame` ' +
+    'is the tab\'s, and zooms the tab\'s page.', 'a CSS zoom of the page'),
   ...of('webFrame', 'renderer')('different', 'executeJavaScript executeJavaScriptInIsolatedWorld insertCSS removeInsertedCSS',
     '`executeJavaScript` runs the code with the page\'s own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the ' +
-    'world id: there is one world. `insertCSS` adds a `style` element to the page and answers the key that removes it.',
+    'world id: there is one world. `insertCSS` adds a `style` element to the page and answers the key that removes it. In the page of a hidden ' +
+    'window, `webFrame` is the tab\'s: the code runs in the tab\'s page, and the style is added there.',
     'runs in the page\'s one world'),
   ...of('webFrame', 'renderer')('inert', 'setVisualZoomLevelLimits', 'Does nothing: pinch zoom is the browser\'s.', 'does nothing'),
   ...of('webFrame', 'renderer')('throws', 'setSpellCheckProvider getResourceUsage clearCache', 'Throw an error that names the function.', 'throws by name')

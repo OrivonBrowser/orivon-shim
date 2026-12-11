@@ -157,10 +157,10 @@ function mainProcess (own: ProcessLike, parts: RuntimeParts): ProcessLike {
 /**
  * `RuntimeApi.adopt`. The window model finds the hidden window the frame belongs to and seats it; the frame's
  * runtime answers the same modules, from the same table, but for an `electron` of its own. Its `ipcRenderer` is the
- * frame's, its `contextBridge` exposes on the frame's `window`, and `getCurrentWindow()` and
- * `getCurrentWebContents()`, which the remote module adds, answer the frame's own window and that window's
- * `webContents`. Every other member is the tab's. Its `process` for main is main's, and for the other roles the
- * frame's own, else the tab's.
+ * frame's; its `contextBridge` exposes on the frame's `window`, and has every other member of the tab's, those the
+ * support rows gave among them; `getCurrentWindow()` and `getCurrentWebContents()`, which the remote module adds,
+ * answer the frame's own window and that window's `webContents`. Every other member is the tab's. Its `process` for
+ * main is main's, and for the other roles the frame's own, else the tab's.
  */
 function adoptFrame (tab: RuntimeApi, members: Readonly<Record<string, unknown>>, table: ModuleTable, frame: FrameJoin): RuntimeGlobal {
   const { parts } = tab
@@ -178,7 +178,8 @@ function adoptFrame (tab: RuntimeApi, members: Readonly<Record<string, unknown>>
   const electron = electronModule({
     ...members,
     ipcRenderer: seat.ipcRenderer,
-    contextBridge: createContextBridge(frame.global),
+    // What the tab's refuses by name, the frame's refuses too.
+    contextBridge: { ...(members.contextBridge as object | undefined), ...createContextBridge(frame.global) },
     getCurrentWindow: () => seat.window,
     getCurrentWebContents: () => seat.window.webContents
   })

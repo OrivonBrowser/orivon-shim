@@ -144,7 +144,8 @@ const webContentsModule: ModuleFactory = ({ windows, global }) => {
  * What `@electron/remote` has beside the members of `electron` (the remote module is the `electron` module, so
  * these are members of both). `getCurrentWindow` answers the first window, which is the tab: where main has
  * constructed none, as in a page with no main, it is constructed here. `getCurrentWebContents` is the tab's
- * `webContents`. `getGlobal` reads a global of the realm, which main and the page share.
+ * `webContents`. `getGlobal` reads a global of the realm, which main and the page share. The `electron` of a hidden
+ * window's page answers the first two for that window (`runtime.ts`, `adoptFrame`).
  */
 const remoteModule: ModuleFactory = ({ windows, global }) => ({
   getCurrentWindow: () => windows.all()[0] ?? new windows.BrowserWindow(),
