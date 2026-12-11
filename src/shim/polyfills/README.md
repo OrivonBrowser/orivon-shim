@@ -1,7 +1,7 @@
 # `src/shim/polyfills/`: the core polyfills
 
 **What lives here.** The modules a dependency graph needs just to *evaluate*, independent of any
-capability: wrappers over the `buffer`, `crypto`, `os`, `path`, `util` and `zlib` packages, and
+capability: wrappers over the `buffer`, `crypto`, `os`, `path`, `stream`, `util` and `zlib` packages, and
 hand-written `assert`, `querystring`, `string_decoder`, `timers`, `url` and `stream/promises`,
 `module` (`createRequire`: a native addon's `.node` path over [`../addon/`](../addon/), and any other file through [`cjs-loader.ts`](cjs-loader.ts)),
 `worker_threads` (`Worker` over [`../child-process/`](../child-process/)'s Web Worker runtime,
@@ -23,12 +23,17 @@ README's "What it must never import".
 
 ## Design notes
 
-**A package-backed module is a local wrapper, except `stream` and `events`.** A wrapper re-exports
+**A package-backed module is a local wrapper, except `events`.** A wrapper re-exports
 its package by name and wraps the default export with `module-proxy.ts`'s `nodeModule`, so a
 member the package lacks refuses by name. It imports its package by a name the alias map does not
 match (`'buffer/'`, `'path-browserify'`), never by the specifier it stands for, which would resolve
-back to itself. `stream` and `events` stay unwrapped: apps subclass them and compare them by
-identity, and a `Proxy` default would make `EventEmitter` differ from `EventEmitter.EventEmitter`.
+back to itself. `stream` and `events` keep the package's own object as their default: apps subclass
+them and compare them by identity, and a `Proxy` default would make `EventEmitter` differ from
+`EventEmitter.EventEmitter`. So a member they lack reads `undefined`. `events` is the package itself;
+[`stream.ts`](stream.ts) is a wrapper only to give `Readable.from` a body
+([`stream-from.ts`](stream-from.ts), to Node 24's measured behaviour), since readable-stream's browser
+build has a stub there that throws. It sets it on the package's own class, so every caller of the
+package, the shim's own modules included, has it.
 
 **`crypto` is polyfill-grade, not Orivon-grade**, and an app cannot tell which it is using:
 T26 in [`security-model.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/architecture/security-model.md) (A132). Closing that

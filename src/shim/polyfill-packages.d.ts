@@ -46,3 +46,8 @@ declare module 'browserify-zlib' {
     'Deflate' | 'Inflate' | 'Gzip' | 'Gunzip' | 'DeflateRaw' | 'InflateRaw' | 'Unzip'>
   export default browserifyZlib
 }
+
+declare module 'stream-browserify' {
+  import stream = require('node:stream')
+  export = stream
+}
