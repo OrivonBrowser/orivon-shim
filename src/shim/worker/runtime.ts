@@ -23,7 +23,7 @@ const parent: ParentChannel = {
 scope.onmessage = (event) => {
   const message = event.data
   if (message.type === 'spawn') void runSpawn(message, parent).finally(() => { scope.close() })
-  else if (message.type === 'fork') void runFork(message, parent, scope, async (url) => await import(url))
-  else if (message.type === 'thread') void runThread(message, parent, scope, async (url) => await import(url))
+  else if (message.type === 'fork') void runFork(message, parent, scope, async (url) => await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ url))
+  else if (message.type === 'thread') void runThread(message, parent, scope, async (url) => await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ url))
   else for (const handler of handlers) handler(message)
 }

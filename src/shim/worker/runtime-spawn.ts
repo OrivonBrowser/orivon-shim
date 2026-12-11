@@ -43,7 +43,7 @@ function signalFor (error: unknown): string {
 /** How the Worker loads a component's jco output; a test passes one that evaluates it against its JSPI namespace. */
 export type LoadComponent = (glue: string) => Promise<Instantiate>
 
-const importComponent: LoadComponent = async (glue) => ((await import(/* @vite-ignore */ glue)) as { instantiate: Instantiate }).instantiate
+const importComponent: LoadComponent = async (glue) => ((await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ glue)) as { instantiate: Instantiate }).instantiate
 
 export async function runSpawn (start: SpawnStart, parent: ParentChannel, wasm: typeof WebAssembly = WebAssembly, loadComponent: LoadComponent = importComponent): Promise<void> {
   const stdin = new StdinQueue()

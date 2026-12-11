@@ -75,7 +75,7 @@ export function siteUrl (global: RealmGlobal, url: string): string {
 export async function loadBundle (global: RealmGlobal, bundle: BundleRef): Promise<void> {
   const address = siteUrl(global, bundle.url)
   if (bundle.format === 'esm') {
-    await import(/* @vite-ignore */ address)
+    await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ address)
     return
   }
   const document = global.document

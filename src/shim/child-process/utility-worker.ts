@@ -33,6 +33,6 @@ const parent: ParentChannel = {
 scope.onmessage = (event) => {
   const message = event.data
   if (message.type === 'utility') {
-    void runUtility(message, parent, scope, { classic: (url) => { scope.importScripts(url) }, module: async (url) => await import(url) })
+    void runUtility(message, parent, scope, { classic: (url) => { scope.importScripts(url) }, module: async (url) => await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ url) })
   } else for (const handler of handlers) handler(message)
 }
