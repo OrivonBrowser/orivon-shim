@@ -111,6 +111,14 @@ function notRunning (): Error & { code: string } {
   return codedError(Error, 'ERR_SOCKET_DGRAM_NOT_RUNNING', 'Not running')
 }
 
+/** What `bind` failed with, as Node words it: with the address asked for (every interface when none was) and the port, and a taken port reads `bind EADDRINUSE 127.0.0.1:6881`. */
+function bindError (error: unknown, host: string | undefined, port: number): ReturnType<typeof toNodeError> {
+  const address = host ?? '0.0.0.0'
+  const mapped = toNodeError(error, { syscall: 'bind', address, port })
+  if (mapped.code === 'EADDRINUSE') mapped.message = `bind EADDRINUSE ${address}:${String(port)}`
+  return mapped
+}
+
 export class Socket extends EventEmitter {
   private readonly bindFn: UdpBindFn
   private readonly lookupFn: UdpLookupFn
@@ -157,7 +165,8 @@ export class Socket extends EventEmitter {
     const port = typeof first === 'object' && first !== null ? (first as { port?: number }).port ?? 0 : (typeof first === 'number' ? first : 0)
     const address = typeof first === 'object' && first !== null ? (first as { address?: unknown }).address : rest[1]
     // Node reads a falsy address as "every interface".
-    const wanted = scopeForHost(typeof address === 'string' && address !== '' ? address : undefined)
+    const host = typeof address === 'string' && address !== '' ? address : undefined
+    const wanted = scopeForHost(host)
     if (wanted === undefined) {
       throw refuseShim('dgram.Socket#bind(address)', 'unimplemented',
         `orivon.net.udpBind binds loopback or every interface, never one other address, so binding '${String(address)}' ` +
@@ -198,7 +207,7 @@ export class Socket extends EventEmitter {
       // rejection cannot wipe out a newer bind's own in-flight promise.
       if (this.bindPromise === promise) this.bindPromise = null
       // As Node, a socket closed while it bound reports nothing more.
-      if (!this.closing) this.emit('error', toNodeError(error))
+      if (!this.closing) this.emit('error', bindError(error, host, port))
     })
     return this
   }

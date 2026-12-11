@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { createCallQueue, retryLimited } from '../limit-retry.js'
+import { createCallQueue, isTakenPort, retryLimited, retryLimitedListen } from '../limit-retry.js'
 
 const limited = (): Error => Object.assign(new Error('this origin is calling too frequently; wait and retry'), { code: 'limit' })
+const taken = (): Error => Object.assign(new Error('no free port in the granted range'), { code: 'limit', platformCode: 'EADDRINUSE' })
 
 describe('retryLimited', () => {
   it('asks again, pausing longer each time, until the call is admitted', async () => {
@@ -23,6 +24,33 @@ describe('retryLimited', () => {
     let calls = 0
     await expect(retryLimited(async () => { calls += 1; throw Object.assign(new Error('refused'), { code: 'denied' }) }, async () => undefined)).rejects.toMatchObject({ code: 'denied' })
     expect(calls).toBe(1)
+  })
+})
+
+describe('retryLimitedListen: a taken port is the answer, a busy limiter is asked again', () => {
+  it('throws a refusal that says the port is taken at once, without a pause', async () => {
+    let calls = 0
+    const pauses: number[] = []
+    const error = taken()
+    await expect(retryLimitedListen(async () => { calls += 1; throw error }, async (ms) => { pauses.push(ms) })).rejects.toBe(error)
+    expect([calls, pauses]).toEqual([1, []])
+  })
+
+  it('asks again while the limiter is busy, then throws the taken port it is answered with', async () => {
+    const answers = [limited(), limited(), taken()]
+    const pauses: number[] = []
+    await expect(retryLimitedListen(async () => { throw answers.shift() }, async (ms) => { pauses.push(ms) })).rejects.toMatchObject({ platformCode: 'EADDRINUSE' })
+    expect(pauses).toEqual([10, 25])
+  })
+
+  it('leaves the retry of every other caller as it is: retryLimited asks again whatever a limit carries', async () => {
+    let refused = 2
+    expect(await retryLimited(async () => { if (refused-- > 0) throw taken(); return 'opened' }, async () => undefined)).toBe('opened')
+  })
+
+  it('reads a taken port off the code and the platform code together', () => {
+    expect([isTakenPort(taken()), isTakenPort(limited()), isTakenPort(Object.assign(new Error('x'), { code: 'unreachable', platformCode: 'EADDRINUSE' })), isTakenPort(null)])
+      .toEqual([true, false, false, false])
   })
 })
 
