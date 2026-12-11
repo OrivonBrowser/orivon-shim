@@ -84,8 +84,10 @@ answers, and the rule by which a path names a listed file. The launch and the Wo
 
 **A window after the first runs hidden.** The tab is the first window. A later one loads a page the build lists
 hidden, and `hidden-frame.ts` adds that page to the tab's document as an `<iframe>` that is laid out and never painted.
-The boot in the frame's page takes `orivon` and `process` from the tab and joins the tab's runtime
-(`RuntimeApi.adopt`). The frame gets an `electron` of its own over the same app: its `ipcRenderer`, its
+The boot in the frame's page takes `orivon` and Node's globals from the tab and joins the tab's runtime
+(`RuntimeApi.adopt`). A frame is a realm of its own, to which the browser gives none of Node's globals, so
+`frame-realm.ts` gives it the tab's `process`, `Buffer`, `setImmediate` and `clearImmediate`, and makes `global` the
+frame's own window, before any script of the page runs. The frame gets an `electron` of its own over the same app: its `ipcRenderer`, its
 `contextBridge`, `getCurrentWindow()` and `getCurrentWebContents()` are the frame's, and every other member is the
 tab's. A message between the two realms is structured-cloned.
 

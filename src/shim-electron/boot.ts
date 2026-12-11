@@ -28,6 +28,7 @@
 // frame whose page calls `require` is given the `require` of the runtime it joined.
 
 import { drawNotice } from './error-overlay.js'
+import { joinTabRealm } from './frame-realm.js'
 import { identityStep } from './identity.js'
 import { installFiles } from './install-files.js'
 import { createPageHost, loadBundle } from './page-hold.js'
@@ -159,6 +160,7 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
     if (frame !== undefined) {
       if (frame.tab.orivon !== undefined) global.orivon = frame.tab.orivon
       if (frame.tab.process !== undefined) global.process = frame.tab.process
+      joinTabRealm(global, frame.tab)
       const seat = frame.runtime.adopt({ global, page })
       global[RUNTIME_GLOBAL] = seat
       if (seat.runtime !== null && callsRequire(config, global, true)) installPageRequire(global, seat.runtime)
