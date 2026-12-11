@@ -1,6 +1,7 @@
-// Writes the `electron.*` modules of src/shim/support.json from src/shim-electron/support-rows.ts, and keeps the
-// file in one canonical layout. The Node half of the file is written by hand and held to the real modules by
-// src/shim/tests/support-table.test.ts; this script never changes it.
+// Writes the Electron modules of src/shim/support.json from src/shim-electron/support-rows.ts, and keeps the file in
+// one canonical layout: the `electron.*` modules from `SUPPORT_ROWS`, then `@electron/remote/main` from
+// `REMOTE_MAIN_MODULE` under its own name. The Node half of the file is written by hand and held to the real modules
+// by src/shim/tests/support-table.test.ts; this script never changes it.
 //
 //   node scripts/build-support.ts            write the file
 //   node scripts/build-support.ts --check    exit 1 when the file is not what a write would produce
@@ -9,7 +10,7 @@
 // src/shim-electron/generated/electron-exports.json that no row names, neither the export nor a member of it.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { MODULE_ABOUT, SUPPORT_ROWS, levelOf, type SupportRow } from '../src/shim-electron/support-rows.ts'
+import { MODULE_ABOUT, REMOTE_MAIN_MODULE, SUPPORT_ROWS, levelOf, type ModuleRows, type SupportRow } from '../src/shim-electron/support-rows.ts'
 import type { SupportModule, SupportTable, SupportTableRow } from '../src/shim/support-table.ts'
 
 export const SUPPORT_FILE = fileURLToPath(new URL('../src/shim/support.json', import.meta.url))
@@ -65,13 +66,24 @@ export function electronModules (rows: readonly SupportRow[]): SupportModule[] {
   })
 }
 
-/** The table a write produces: the file's Node modules, then the Electron modules the rows give, and the exports they leave out. */
-export function buildTable (current: SupportTable, rows: readonly SupportRow[]): SupportTable {
+/** A module of a specifier of its own, its rows as they are: each row's `api` is a member of it. */
+function ownModule ({ name, about, rows }: ModuleRows): SupportModule {
+  return { runtime: 'electron', name, about, rows: rows.map((row) => tableRow(row, row.api)) }
+}
+
+/** The modules of a specifier of their own that a write puts after the `electron.*` ones. */
+const OWN_MODULES: readonly ModuleRows[] = [REMOTE_MAIN_MODULE]
+
+/**
+ * The table a write produces: the file's Node modules, then the Electron modules the rows give and the modules of
+ * `own`, and the exports the rows leave out.
+ */
+export function buildTable (current: SupportTable, rows: readonly SupportRow[], own: readonly ModuleRows[] = OWN_MODULES): SupportTable {
   return {
     schema: 1,
     node: current.node,
     electron: current.electron,
-    modules: [...current.modules.filter((module) => module.runtime === 'node'), ...electronModules(rows)],
+    modules: [...current.modules.filter((module) => module.runtime === 'node'), ...electronModules(rows), ...own.map(ownModule)],
     missing: { node: current.missing.node, electron: missingExports(rows) }
   }
 }

@@ -6,6 +6,9 @@
 // A member no row names follows one rule, `UNLISTED`, which `inert.ts` makes true and the `electron` module of the
 // table states. An export no row names at all is listed in `support.json` under `missing.electron`.
 //
+// `@electron/remote/main` is a module of its own (`remote.ts`), so its rows are apart from `SUPPORT_ROWS`, in
+// `REMOTE_MAIN_MODULE`, and `support.json` holds them under that name.
+//
 // The rows of the modules beside the app, its windows and IPC are in `support-rows-modules.ts`, and the shape of a row
 // and the functions rows are written with in `support-row.ts`. The three import only one another, by their `.ts`
 // names: the script that writes `support.json` loads them as they are, with no bundler.
@@ -56,6 +59,19 @@ export const MODULE_ABOUT: Readonly<Record<string, string>> = {
 const EMITTER = 'emit listenerCount listeners eventNames prependListener prependOnceListener setMaxListeners getMaxListeners'
 const ONE_REALM = 'Main and the page run in one realm here, so nothing crosses a process.'
 const NO_WINDOW = 'the browser owns the tab\'s window'
+const NAME_AND_VERSION = 'Answer before `ready`. `getVersion` is the version in the manifest. `getName` is `productName` or `name` of the app\'s ' +
+  '`package.json`, else the name in the manifest, until `setName` gives another. In a page with no main, each throws an error that names it ' +
+  'until `whenReady()` has resolved.'
+const WINDOW_BOUNDS = 'Answer the page\'s inner size, at the browser window\'s place on the screen. A tab has no frame, so the content bounds and ' +
+  'the content size are the same.'
+const WINDOW_SHOW = '`show` makes nothing appear, the tab being on screen already; a window created with `show: false` turns visible and ' +
+  'emits `show`. `focus` focuses the page as far as a browser lets a page take focus. `setBackgroundColor` paints the page until it runs, as ' +
+  'the option does.'
+const CONTENTS_CODE = '`executeJavaScript` runs the code in the page with the page\'s own `eval`, once it has stopped loading: there is one ' +
+  'world, so the code sees what the preload and the page defined. `insertCSS` adds a `style` element to the page, and `removeInsertedCSS` ' +
+  'removes it by the key `insertCSS` answered.'
+const CONTENTS_FOCUS = '`focus` focuses the page as far as a browser lets a page take focus. `reload` reloads the tab, which starts the app ' +
+  'over, main included.'
 
 const EXPORT_ROWS: readonly SupportRow[] = [
   ...of('')('partial', 'BrowserWindow',
@@ -85,18 +101,17 @@ const APP_ROWS: readonly SupportRow[] = [
     'only ready, open-url and the created events fire', { events: ['will-finish-launching', 'ready', 'web-contents-created', 'browser-window-created',
     'open-url'] }),
   ...of('app')('works', EMITTER, '', ''),
-  ...of('app')('different', 'getVersion getName',
-    'Answer before `ready`. `getVersion` is the version in the manifest. `getName` is `productName` or `name` of the app\'s `package.json`, else ' +
-    'the name in the manifest, until `setName` gives another. In a page with no main, each throws an error that names it until `whenReady()` has resolved.',
-    'answers from the manifest'),
+  ...of('app')('different', 'getVersion', NAME_AND_VERSION, 'answers from the manifest'),
+  ...of('app')('different', 'getName', NAME_AND_VERSION, 'answers from package.json, else from the manifest'),
   ...of('app')('different', 'getPath setPath setAppLogsPath getAppPath',
     'Every name `getPath` has on Linux answers at once, before `ready` too, with a folder inside the site\'s private folder: `userData`, ' +
     '`appData`, `home` and `sessionData` are that folder, and `temp`, `desktop`, `documents`, `downloads`, `music`, `pictures`, `videos`, ' +
     '`logs` and `crashDumps` are folders in it. None is a folder of the person\'s computer. `setPath` keeps the path it is given, and ' +
     '`getAppPath` answers where the build installed the app\'s files.',
     'a folder inside the site\'s private folder'),
-  ...of('app')('different', 'isPackaged getLocale getSystemLocale getPreferredSystemLanguages getLocaleCountryCode',
-    '`isPackaged` reads `true`. The locale members answer from the browser\'s languages (`navigator.language`, `navigator.languages`).',
+  ...of('app')('different', 'isPackaged', 'Reads `true`, as in a packaged app.', 'always true'),
+  ...of('app')('different', 'getLocale getSystemLocale getPreferredSystemLanguages getLocaleCountryCode',
+    'Answer from the browser\'s languages (`navigator.language`, `navigator.languages`).',
     'answers from the browser\'s languages'),
   ...of('app')('different', 'requestSingleInstanceLock hasSingleInstanceLock releaseSingleInstanceLock',
     '`requestSingleInstanceLock` answers `true`: a tab is the one instance as far as the app can tell, and `second-instance` never fires.',
@@ -134,7 +149,7 @@ const APP_ROWS: readonly SupportRow[] = [
 
 const WINDOW_ROWS: readonly SupportRow[] = [
   ...of('BrowserWindow')('different', 'getAllWindows getFocusedWindow fromWebContents fromId', 'Answer among the windows the app constructed: the tab ' +
-    'first, then any hidden one.', 'answers the window that is the tab'),
+    'first, then any hidden one.', 'answers among the tab and its hidden windows'),
   ...each('BrowserWindow')('works', 'id webContents getTitle setTitle', 'The title is the document\'s own, which the tab shows.', ''),
   ...each('BrowserWindow')('partial', LISTEN,
     '`ready-to-show` fires once the page has painted, and `show` when a window created with `show: false` is shown. A listener for any other ' +
@@ -146,12 +161,11 @@ const WINDOW_ROWS: readonly SupportRow[] = [
     '`isFocused` whether the document has the focus, `isMaximized` whether the browser window fills the screen, and `isFullScreen` whether the ' +
     'document shows an element full screen.',
     'reads the tab'),
-  ...each('BrowserWindow')('different', 'getBounds getContentBounds getSize getContentSize getPosition', 'Answer the page\'s inner size, at the ' +
-    'browser window\'s place on the screen. A tab has no frame, so the content bounds and the content size are the same.', 'the page\'s inner size'),
-  ...each('BrowserWindow')('different', 'show focus setBackgroundColor',
-    '`show` makes nothing appear, the tab being on screen already; a window created with `show: false` turns visible and emits `show`. `focus` ' +
-    'focuses the page as far as a browser lets a page take focus. `setBackgroundColor` paints the page until it runs, as the option does.',
-    'the tab is already on screen'),
+  ...each('BrowserWindow')('different', 'getBounds getContentBounds getSize getContentSize', WINDOW_BOUNDS, 'the page\'s inner size'),
+  ...each('BrowserWindow')('different', 'getPosition', WINDOW_BOUNDS, 'the browser window\'s place on the screen'),
+  ...each('BrowserWindow')('different', 'show', WINDOW_SHOW, 'the tab is already on screen'),
+  ...each('BrowserWindow')('different', 'focus', WINDOW_SHOW, 'focuses the page as far as a browser lets it'),
+  ...each('BrowserWindow')('different', 'setBackgroundColor', WINDOW_SHOW, 'paints the page until it runs'),
   ...each('BrowserWindow')('different', 'send loadURL loadFile getURL reload openDevTools closeDevTools toggleDevTools isDevToolsOpened', 'Forwarded ' +
     'to the window\'s `webContents`, whose rows say what each does.', 'as the same member of webContents'),
   ...each('BrowserWindow')('inert', 'close destroy', 'Do nothing: a page cannot close its tab, and `close` and `closed` never fire.', 'does nothing: ' +
@@ -180,7 +194,7 @@ const WINDOW_ROWS: readonly SupportRow[] = [
 
 const CONTENTS_ROWS: readonly SupportRow[] = [
   ...of('webContents')('different', 'getAllWebContents fromId getFocusedWebContents', 'Answer among the pages of the app\'s windows. The tab\'s ' +
-    'exists from the start, whether or not main constructs a window.', 'answers the tab\'s page'),
+    'exists from the start, whether or not main constructs a window.', 'answers among the pages of the app\'s windows'),
   ...each('webContents')('works', 'id ipc getTitle isLoading isLoadingMainFrame', '', ''),
   ...each('webContents')('partial', 'mainFrame', 'Has `url`, `routingId` and `processId`; it is also `event.senderFrame`. Its other members read ' +
     '`undefined`.', 'has url, routingId and processId only'),
@@ -207,16 +221,14 @@ const CONTENTS_ROWS: readonly SupportRow[] = [
     'The windows the page asks for, with `window.open` or a link whose target is `_blank`, are put to the handler. `deny` opens nothing. `allow` ' +
     'leaves the window to the browser, which opens a tab: no `BrowserWindow` is made for it.',
     'allow opens a browser tab, not a BrowserWindow'),
-  ...each('webContents')('different', 'executeJavaScript insertCSS removeInsertedCSS',
-    '`executeJavaScript` runs the code in the page with the page\'s own `eval`, once it has stopped loading: there is one world, so the code sees ' +
-    'what the preload and the page defined. `insertCSS` adds a `style` element to the page.',
-    'runs in the page\'s one world'),
+  ...each('webContents')('different', 'executeJavaScript', CONTENTS_CODE, 'runs in the page\'s one world'),
+  ...each('webContents')('different', 'insertCSS removeInsertedCSS', CONTENTS_CODE, 'a style element of the page'),
   ...each('webContents')('different', 'getUserAgent setUserAgent', '`setUserAgent` is kept and answered by `getUserAgent`; requests leave with the ' +
     'browser\'s own user agent.', 'kept; requests use the browser\'s user agent'),
   ...each('webContents')('different', 'getZoomFactor setZoomFactor getZoomLevel setZoomLevel', 'Set and read a CSS zoom of the page, the one ' +
     '`webFrame` sets, apart from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron.', 'a CSS zoom of the page'),
-  ...each('webContents')('different', 'focus reload', '`focus` focuses the page as far as a browser lets a page take focus. `reload` reloads the tab, ' +
-    'which starts the app over, main included.', 'reload starts the app over'),
+  ...each('webContents')('different', 'focus', CONTENTS_FOCUS, 'focuses the page as far as a browser lets it'),
+  ...each('webContents')('different', 'reload', CONTENTS_FOCUS, 'reload starts the app over'),
   ...each('webContents')('inert', 'openDevTools closeDevTools toggleDevTools', 'Do nothing: the browser\'s DevTools are the person\'s to open.',
     'does nothing: DevTools are the person\'s to open'),
   ...each('webContents')('inert', 'isDevToolsOpened isDevToolsFocused isDestroyed isCrashed isAudioMuted isCurrentlyAudible isBeingCaptured ' +
@@ -266,3 +278,20 @@ const IPC_ROWS: readonly SupportRow[] = [
 ]
 
 export const SUPPORT_ROWS: readonly SupportRow[] = [...EXPORT_ROWS, ...APP_ROWS, ...WINDOW_ROWS, ...CONTENTS_ROWS, ...IPC_ROWS, ...MODULE_ROWS]
+
+/** A module beside `electron` that code imports by a specifier of its own: each row's `api` is a member of it. */
+export interface ModuleRows {
+  /** The specifier, which is the module's name in `support.json`. */
+  readonly name: string
+  readonly about: string
+  readonly rows: readonly SupportRow[]
+}
+
+/** `@electron/remote/main`, the remote module's main side. */
+export const REMOTE_MAIN_MODULE: ModuleRows = {
+  name: '@electron/remote/main',
+  about: 'The main side of `@electron/remote`, which here is the `electron` module itself, so there is no bridge to set up. ' +
+    'No member but `initialize` and `enable` works.',
+  rows: of('')('inert', 'initialize enable', `Do nothing: in Electron they let a page reach main's objects. ${ONE_REALM}`,
+    'does nothing: main and the page run in one realm')
+}

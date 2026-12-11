@@ -9,23 +9,29 @@
 //    as the browser's own code does, goes on hearing it.
 // 2. The gate: with no `orivon`, no `process` or no grant of the app's files, nothing more runs. The page stays held
 //    under one line that says so, and the reload that follows the grant starts over.
-// 3. The Electron identity, a step another file owns, when it is there.
-// 4. The env is left at `globalThis.__orivonElectron.env`, and the one shared runtime is loaded from it.
+// 3. The held links are put back: a build holds the link that fetches each held script's file too, so a page waiting
+//    at the gate fetches nothing it cannot use yet. From here each fetches its file, and so does each the parser adds
+//    while the page is held.
+// 4. The Electron identity, a step another file owns, when it is there.
+// 5. The env is left at `globalThis.__orivonElectron.env`, and the one shared runtime is loaded from it.
 //    A page whose config says its scripts call `require` is given the runtime's as its global `require` here.
-// 5. The files the app packed are written under the app path (`install-files.ts`), where the config lists any:
+// 6. The files the app packed are written under the app path (`install-files.ts`), where the config lists any:
 //    they are written through the `fs` the runtime carries, and main is the first code that may read one.
-// 6. `AppCore.load()`, then main's bundle, then `AppCore.ready()`.
+// 7. `AppCore.load()`, then main's bundle, then `AppCore.ready()`.
 // From there the app decides: when main loads its first window, the window model releases the page, and the page
 // host runs the preload, the held scripts and the replayed events.
 //
 // What stops an app before its first window is shown over the held page: an error main throws, a promise it leaves
 // rejected, a bundle that does not load, a step that fails, and whatever another part hands `RuntimeEnv.report`.
 // Main that threw as it was evaluated has stopped there, and `ready` is not fired for it. A window that loads later
-// takes the overlay away and the page starts.
+// takes the overlay away and the page starts. A main that has loaded no window `NO_WINDOW_MS` after `ready` may only
+// be slow: a built page is held from then under one plain line, and a page served by `start` shows it as an error,
+// for the developer.
 //
 // In a hidden frame of the app's own origin the boot holds the frame's page and starts nothing: it takes `orivon`
 // and `process` from the tab and joins the tab's runtime, which loads the frame's page when its window is loaded. A
-// frame whose page calls `require` is given the `require` of the runtime it joined.
+// frame whose page calls `require` is given the `require` of the runtime it joined. Its held links are put back as it
+// joins.
 
 import { drawNotice } from './error-overlay.js'
 import { identityStep } from './identity.js'
@@ -33,8 +39,8 @@ import { installFiles } from './install-files.js'
 import { createPageHost, loadBundle } from './page-hold.js'
 import { installPageRequire } from './require.js'
 import {
-  BOOT_GLOBAL, RUNTIME_GLOBAL, type BootConfig, type BootEnv, type BootFunction, type BootStep, type PageHost,
-  type RealmGlobal, type RuntimeApi
+  BOOT_GLOBAL, HELD_LINK_REL, HELD_LINK_REL_ATTRIBUTE, RUNTIME_GLOBAL, type BootConfig, type BootEnv, type BootFunction,
+  type BootStep, type PageHost, type RealmGlobal, type RuntimeApi
 } from './seams.js'
 import { matchPage } from './window-load.js'
 import type { Orivon } from '../contracts/capability-api.js'
@@ -57,17 +63,58 @@ export interface Booted {
 export const WAITING = 'This Web3site is waiting for its permissions'
 /** How long after `ready` a main that has loaded no window is told so. */
 export const NO_WINDOW_MS = 10_000
+/** What a developer reads then: on the console of a built page, and over the page under `start` (`config.dev`). */
 const NO_WINDOW = 'Ten seconds after `ready`, main has loaded no window, so this page is still held. It starts when a BrowserWindow loads it.'
+/** The line a built page is held under from then until a window loads it: the visitor did nothing wrong, and the app may only be slow. */
+export const STILL_STARTING = 'This Web3site is still starting'
 
 const STEPS: BootSteps = { identity: identityStep, install: installFiles }
 const booted = new WeakMap<object, Booted>()
 
-/** What the gate finds missing, or `undefined` when the app can start. */
-async function missing (global: RealmGlobal): Promise<string | undefined> {
-  if (global.orivon === undefined) return 'window.orivon'
-  if (global.process === undefined) return 'process'
+const AFTER_GRANT = 'It starts over when the page is reloaded after the grant.'
+
+/** Why the gate holds the page, as the console says it after "the page is held, for", or `undefined` when the app can start. */
+async function heldFor (global: RealmGlobal): Promise<string | undefined> {
+  if (global.orivon === undefined) return 'it is not open in Orivon (it has no window.orivon). It starts when Orivon opens it.'
+  if (global.process === undefined) return `this Web3site has no process until its permissions are granted. ${AFTER_GRANT}`
   const grants = await global.orivon.app.grants()
-  return grants.some((grant) => grant.capability === 'fs') ? undefined : 'the fs permission'
+  return grants.some((grant) => grant.capability === 'fs') ? undefined : `this Web3site has not been granted the fs permission. ${AFTER_GRANT}`
+}
+
+/** A link a build holds: it keeps its own `rel` in the attribute, and a browser fetches nothing for it. */
+const HELD_LINK = `link[rel="${HELD_LINK_REL}"][${HELD_LINK_REL_ATTRIBUTE}]`
+
+function putBack (link: Element): void {
+  link.setAttribute('rel', link.getAttribute(HELD_LINK_REL_ATTRIBUTE) ?? '')
+}
+
+/**
+ * Gives each held link of `global`'s page its own `rel` back, in document order, so the browser fetches the file of
+ * the script it is for: the links in the document now, and those the parser adds while the page is held. A link with
+ * another `rel`, or with no attribute that keeps one, is left alone.
+ */
+function releaseLinks (global: RealmGlobal, page: PageHost): void {
+  const document = global.document
+  if (document === undefined) return
+  for (const link of Array.from(document.querySelectorAll(HELD_LINK))) putBack(link)
+  const Observer = (global as { MutationObserver?: typeof MutationObserver }).MutationObserver
+  if (Observer === undefined) return
+  const parser = new Observer((records) => {
+    // Once a window has loaded the page, what is added is the app's own.
+    if (!page.held) {
+      parser.disconnect()
+      return
+    }
+    for (const { addedNodes } of records) {
+      for (const node of Array.from(addedNodes)) {
+        if (node.nodeType !== 1) continue
+        const element = node as Element
+        if (element.matches(HELD_LINK)) putBack(element)
+        for (const link of Array.from(element.querySelectorAll(HELD_LINK))) putBack(link)
+      }
+    }
+  })
+  parser.observe(document, { childList: true, subtree: true })
 }
 
 /** The tab's realm and its runtime, when `global` is a frame of a page whose boot has loaded one. */
@@ -162,19 +209,21 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
       const seat = frame.runtime.adopt({ global, page })
       global[RUNTIME_GLOBAL] = seat
       if (seat.runtime !== null && callsRequire(config, global, true)) installPageRequire(global, seat.runtime)
+      releaseLinks(global, page)
       // Every renderer of an Electron app carries the identity: the frame's own navigator takes the token here (the process it shares with
       // the tab has the rest already). Last, so the frame has joined the runtime before anything is awaited.
       await steps.identity?.(env)
       return
     }
 
-    const lacking = await missing(global)
-    if (lacking !== undefined) {
-      console.info(`${BOOT_GLOBAL}: the page is held, for it has no ${lacking}. It starts over when the page is reloaded with it.`)
+    const why = await heldFor(global)
+    if (why !== undefined) {
+      console.info(`${BOOT_GLOBAL}: the page is held, for ${why}`)
       if (global.document !== undefined) drawNotice(global.document, WAITING)
       return
     }
 
+    releaseLinks(global, page)
     await steps.identity?.(env)
 
     global[RUNTIME_GLOBAL] = { env, runtime: null }
@@ -191,8 +240,13 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
 
     view.setTimeout(() => {
       if (!page.held) return
-      if (config.dev) page.showError(NO_WINDOW)
-      else console.warn(NO_WINDOW)
+      if (config.dev) {
+        page.showError(NO_WINDOW)
+        return
+      }
+      console.warn(NO_WINDOW)
+      // Under an error shown before it, the line is not drawn; a window that loads the page takes it away.
+      if (global.document !== undefined) drawNotice(global.document, STILL_STARTING)
     }, NO_WINDOW_MS)
   }
 

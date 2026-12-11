@@ -55,7 +55,9 @@ function tableProblems (value: SupportTable): string[] {
     const where = `${module.runtime} ${module.name}`
     if (module.runtime !== 'node' && module.runtime !== 'electron') problems.push(`${where}: runtime`)
     if (!isText(module.name) || !isText(module.about) || !isAscii(module.about)) problems.push(`${where}: name and about`)
-    if (module.runtime === 'electron' && module.name !== 'electron' && !module.name.startsWith('electron.')) problems.push(`${where}: an electron module is electron or electron.<export>`)
+    if (module.runtime === 'electron' && module.name !== 'electron' && !module.name.startsWith('electron.') && module.name !== '@electron/remote/main') {
+      problems.push(`${where}: an electron module is electron, electron.<export> or @electron/remote/main`)
+    }
     if (seen.has(where)) problems.push(`${where}: listed twice`)
     seen.add(where)
     const members = new Set<string>()
@@ -96,6 +98,9 @@ describe('support.json', () => {
       missing: { node: ['cluster'], electron: [] }
     }
     expect(tableProblems(right)).toEqual([])
+    // The remote module's main side is a module of its own, named as code imports it.
+    const remoteMain = { ...right.modules[1]!, name: '@electron/remote/main', rows: [{ ...right.modules[1]!.rows[0]!, members: ['initialize'] }] }
+    expect(tableProblems({ ...right, modules: [...right.modules, remoteMain] })).toEqual([])
     const wrong = JSON.parse(JSON.stringify(right)) as { modules: Array<{ name: string, rows: Array<Record<string, unknown>> }> }
     wrong.modules[0]!.rows[0]!.behaviour = 'inert'
     wrong.modules[0]!.rows.push({ level: 'nearly', members: ['readFileSync'], note: '', report: 'x', absent: false })
@@ -110,7 +115,7 @@ describe('support.json', () => {
       'node fs: report line',
       'node fs: absent on a row that is not unsupported',
       'node fs: report line',
-      'electron app: an electron module is electron or electron.<export>'
+      'electron app: an electron module is electron, electron.<export> or @electron/remote/main'
     ])
   })
 })

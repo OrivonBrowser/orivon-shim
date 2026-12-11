@@ -6,7 +6,7 @@
 // not reached yet sit in EXPECTED_TO_FAIL, which fails when an entry starts passing, so it can only shrink.
 
 import { readFileSync } from 'node:fs'
-import { builtinModules } from 'node:module'
+import { builtinModules, createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NODE_BUILTIN_EXPORTS } from '../node-builtin-exports.js'
@@ -15,7 +15,9 @@ import { electronProblems, loadElectron, loadSurface, memberProblems, notARefusa
 
 const table = JSON.parse(readFileSync(fileURLToPath(new URL('../support.json', import.meta.url)), 'utf8')) as SupportTable
 const nodeModules = table.modules.filter((module) => module.runtime === 'node')
-const electronModules = table.modules.filter((module) => module.runtime === 'electron')
+/** The modules of `electron` and its exports; `@electron/remote/main`, a module of its own, is held apart. */
+const electronModules = table.modules.filter((module) => module.runtime === 'electron' && (module.name === 'electron' || module.name.startsWith('electron.')))
+const REMOTE_MAIN = '@electron/remote/main'
 
 /** The specifier of module-map.ts and of the export list: `node:sqlite` is `sqlite` there. */
 const specifierOf = (name: string): string => name.replace(/^node:/, '')
@@ -116,6 +118,19 @@ describe('the Electron modules of the table', () => {
   it('hold every row, but the ones the runtime has not reached', async () => {
     const electron = await loadElectron()
     expect(await electronReport(electron, electronModules, EXPECTED_TO_FAIL)).toEqual([])
+  })
+
+  it(`hold the rows of ${REMOTE_MAIN}, in the runtime a built app shares and in the module a bundler gives a site`, async () => {
+    const { createRemoteMain } = await import('../../shim-electron/remote.js')
+    const bundled = createRequire(import.meta.url)('../bundler/remote-main.cjs') as Record<string, unknown>
+    const module = table.modules.find((each) => each.name === REMOTE_MAIN)
+    expect(module?.runtime).toBe('electron')
+    expect(module?.rows.flatMap((row) => row.members)).toEqual(['initialize', 'enable'])
+    // Its members are read off the module itself, as those of `electron` are read off the exports.
+    const asExports: SupportModule = { ...module as SupportModule, name: 'electron' }
+    for (const remoteMain of [createRemoteMain() as Record<string, unknown>, bundled]) {
+      expect(await electronReport(remoteMain, [asExports], new Set())).toEqual([])
+    }
   })
 
   const row = (members: string[], behaviour: 'works' | 'throws', kind: 'static' | 'instance' = 'static') =>
