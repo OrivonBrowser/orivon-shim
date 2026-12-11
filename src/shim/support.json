@@ -979,7 +979,7 @@
         {
           "level": "partial",
           "members": ["Readable", "Writable", "Duplex", "Transform", "PassThrough", "Stream"],
-          "note": "From an older stream package: no `map`, `toArray` or `closed`, and the default buffer is 16 KiB where Node's is 64 KiB.",
+          "note": "From an older stream package: no `map`, `toArray` or `closed`, and the default buffer is 16 KiB where Node's is 64 KiB. `Readable.from` takes an iterable, an async iterable, a string or a `Buffer`, as Node's does.",
           "report": "no map or toArray; a smaller default buffer",
           "absent": false
         },
