@@ -53,12 +53,12 @@ describe('createServer and listen', () => {
     await new Promise<void>((resolve) => { server.close(() => { resolve() }) })
   })
 
-  it('reports a listen the broker refuses as an error event with the broker\'s code', async () => {
+  it('reports a listen the broker refuses as an error event with Node\'s code for a refused call', async () => {
     const denied = Object.assign(new Error('tcp.listen is not granted'), { code: 'denied' })
     const server = createServer({ [kListen]: async () => { throw denied } })
     const error = new Promise<Error & { code?: string }>((resolve) => server.once('error', resolve))
     server.listen(0)
-    expect((await error).code).toBe('denied')
+    expect(await error).toMatchObject({ code: 'EACCES', orivonCode: 'denied' })
   })
 
   it('takes custom IncomingMessage and ServerResponse classes, as Node\'s options do', async () => {

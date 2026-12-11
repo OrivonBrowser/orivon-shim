@@ -82,7 +82,7 @@ describe('net.Server#listen -- the scope a host asks for', () => {
     const server = new Server(listen)
     const failure = new Promise<Error & { code?: string }>((resolve) => server.once('error', resolve))
     server.listen(6881, '127.0.0.1')
-    expect((await failure).code).toBe('denied')
+    expect(await failure).toMatchObject({ code: 'EACCES', orivonCode: 'denied' })
     expect(listen).toHaveBeenCalledTimes(1)
   })
 

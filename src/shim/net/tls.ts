@@ -18,6 +18,7 @@ import { Server as NetServer, kSecureAccept, type NetListenFn, type SecureAccept
 import { normalizeConnectArgs, type ConnectTarget } from './args.js'
 import { getOrivon } from '../orivon-global.js'
 import { isIP } from './isip.js'
+import { refusedConnect } from './refused.js'
 import { refuseShim, type OrivonShimError } from '../errors.js'
 import { refusingProxy } from '../unimplemented.js'
 import { checkServerIdentity } from './tls-identity.js'
@@ -130,7 +131,7 @@ export class TLSSocket extends Socket {
 
   protected override connectFailure (error: unknown, host: string, port: number): Error {
     if (error !== undefined && error === this.state.failure) return this.state.failure
-    const mapped = super.connectFailure(error, host, port)
+    const mapped = refusedConnect(error, host, port, true) ?? super.connectFailure(error, host, port)
     const { code, orivonCode } = mapped as { code?: unknown, orivonCode?: unknown }
     if (!isVerificationCode(code)) return mapped
     // The broker's message is fixed and its name is OrivonError; an app prints Node's text instead.

@@ -147,13 +147,13 @@ describe('createHttpModule -- response handling', () => {
 })
 
 describe('createHttpModule -- denial and transport failure', () => {
-  it('surfaces a denied grant as an "error" event with code \'denied\', not a fake network errno', async () => {
+  it('surfaces a denied grant as an "error" event with Node\'s code for a refused call, not one a program retries on', async () => {
     const denial = Object.assign(new Error('no grant for example.com:80'), { code: 'denied' })
     const http = moduleOver(async () => { throw denial })
     const req = http.get({ host: 'example.com', path: '/' })
 
     const error = await new Promise<Error & { code: string }>((resolve) => req.once('error', resolve))
-    expect(error.code).toBe('denied')
+    expect(error).toMatchObject({ code: 'EACCES', orivonCode: 'denied', syscall: 'connect', address: 'example.com', port: 80 })
     expect(error.message).toContain('no grant for example.com:80')
   })
 

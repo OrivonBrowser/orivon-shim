@@ -9,7 +9,10 @@
 // 1. 'denied' never becomes a fake errno -- Node code commonly retries on
 //    ECONNREFUSED/ETIMEDOUT, and a permission refusal disguised as one
 //    gets "fixed" by retrying forever. `.code` stays 'denied'; `.orivonCode`
-//    carries the same value for anyone branching on it deliberately.
+//    carries the same value for anyone branching on it deliberately. A
+//    listen, a bind or a connect the browser refused never reaches this
+//    mapping: it is Node's `EACCES`, the code for a call the caller has no
+//    right to make, with what the app asked for (net/refused.ts).
 // 2. A real `platformCode` wins. Only when it is absent is a Node errno
 //    synthesised from the Orivon code (see synthesiseCode).
 // 3. `isOrivonError` is STRUCTURAL, never `instanceof Error` -- A152: a

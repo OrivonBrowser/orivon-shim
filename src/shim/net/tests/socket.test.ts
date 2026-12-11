@@ -92,12 +92,12 @@ describe('net.Socket over a fake TcpSocket', () => {
     expect(written).toBe('hello world')
   })
 
-  it('a "denied" rejection surfaces as an "error" event with err.code === "denied", never a thrown exception', async () => {
+  it('a "denied" rejection surfaces as an "error" event with Node\'s code for a refused call, never a thrown exception', async () => {
     const denied = Object.assign(new Error('host not granted'), { code: 'denied' })
     const socket = new Socket({ [kDial]: async () => { throw denied } })
     const error = new Promise<Error & { code?: string }>((resolve) => socket.once('error', resolve))
     socket.connect({ host: 'blocked.example', port: 80 })
-    expect((await error).code).toBe('denied')
+    expect(await error).toMatchObject({ code: 'EACCES', orivonCode: 'denied' })
   })
 
   it('a peer reset rejects the read side with the mapped platformCode, not a fabricated one', async () => {

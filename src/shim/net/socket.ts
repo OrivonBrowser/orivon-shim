@@ -26,6 +26,7 @@ import { refuseShim } from '../errors.js'
 import { dialQueue, retryLimited } from '../limit-retry.js'
 import { getOrivon } from '../orivon-global.js'
 import { isIP } from './isip.js'
+import { refusedConnect } from './refused.js'
 import { connectPort, normalizeConnectArgs, type ConnectTarget } from './args.js'
 
 export type NetDialFn = (opts: ConnectOptions) => Promise<TcpSocket>
@@ -142,9 +143,12 @@ export class Socket extends Duplex {
     this.emit('ready')
   }
 
-  /** How a failed dial reads to the app; a TLS socket adds what its options could not change. */
+  /**
+   * How a failed dial reads to the app: a dial the browser refused is Node's `EACCES` with what was asked
+   * (`refused.ts`). A TLS socket names its own permission there, and adds what its options could not change.
+   */
   protected connectFailure (error: unknown, host: string, port: number): Error {
-    return toNodeError(error, { syscall: 'connect', address: host, port })
+    return refusedConnect(error, host, port, false) ?? toNodeError(error, { syscall: 'connect', address: host, port })
   }
 
   private refusePath (path: string, callback: (() => void) | undefined): this {

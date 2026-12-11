@@ -100,7 +100,7 @@ describe('dgram.Socket over a fake UdpSocket', () => {
     const socket = new Socket(async () => { throw denied })
     const error = new Promise<Error & { code?: string }>((resolve) => socket.once('error', resolve))
     socket.bind(6881)
-    expect((await error).code).toBe('denied')
+    expect(await error).toMatchObject({ code: 'EACCES', orivonCode: 'denied' })
   })
 
   // The three below came out of the 2026-09-11 post-merge audit of this file
@@ -170,7 +170,7 @@ describe('dgram.Socket over a fake UdpSocket', () => {
     // scope to fall back to, so the denial reaches the app.
     const denial = new Promise<Error & { code?: string }>((resolve) => socket.once('error', resolve))
     socket.bind(6881, '127.0.0.1')
-    expect((await denial).code).toBe('denied')
+    expect((await denial).code).toBe('EACCES')
 
     // The path this protects is the ordinary one once the grant prompt exists:
     // udpBind is denied, the user approves, the app retries. Before this, the

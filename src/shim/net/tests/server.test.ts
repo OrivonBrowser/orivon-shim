@@ -97,12 +97,12 @@ describe('net.Server -- listening/error/address/close', () => {
     expect(server.address()).toEqual({ address: '0.0.0.0', port: 6881, family: 'IPv4' })
   })
 
-  it('a denied listen rejection surfaces as an \'error\' event with err.code === \'denied\', never a thrown exception', async () => {
+  it('a denied listen rejection surfaces as an \'error\' event with Node\'s code for a refused call, never a thrown exception', async () => {
     const denied = Object.assign(new Error('tcp.listen is not granted'), { code: 'denied' })
     const server = new Server(async () => { throw denied })
     const error = new Promise<Error & { code?: string }>((resolve) => server.once('error', resolve))
     server.listen(6881)
-    expect((await error).code).toBe('denied')
+    expect(await error).toMatchObject({ code: 'EACCES', orivonCode: 'denied' })
   })
 
   it('a port that is taken surfaces as Node\'s EADDRINUSE error, with the message a program greps for', async () => {

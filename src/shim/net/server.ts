@@ -19,6 +19,7 @@ import type { TcpServer, TcpSocket } from '../../contracts/handles.js'
 import { Socket, type SocketOptions } from './socket.js'
 import { codedError, toNodeError } from '../node-errors.js'
 import { validatePort } from './args.js'
+import { refusedOpen } from './refused.js'
 import { refuseShim } from '../errors.js'
 import { openAtScope, scopeForHost } from '../bind-scope.js'
 import { portReleased, releasingPort } from '../port-releases.js'
@@ -72,8 +73,13 @@ function parseListenArgs (args: readonly unknown[]): ParsedListen {
   }
 }
 
-/** What `listen` failed with, as Node words it: a taken port reads `listen EADDRINUSE: address already in use 127.0.0.1:9000`, which a program greps for. */
+/**
+ * What `listen` failed with, as Node words it: a taken port reads `listen EADDRINUSE: address already in use 127.0.0.1:9000`,
+ * which a program greps for, and a listen the browser refused is Node's `EACCES` with what was asked (`refused.ts`).
+ */
 function listenError (error: unknown, host: string | undefined, port: number): ReturnType<typeof toNodeError> {
+  const refused = refusedOpen(error, 'listen', host, port)
+  if (refused !== undefined) return refused
   const address = host ?? '0.0.0.0'
   const mapped = toNodeError(error, { syscall: 'listen', address, port })
   if (mapped.code === 'EADDRINUSE') mapped.message = `listen EADDRINUSE: address already in use ${address}:${String(port)}`
