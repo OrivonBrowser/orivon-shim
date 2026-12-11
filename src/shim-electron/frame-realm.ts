@@ -25,13 +25,27 @@
 //   instance of the tab's class too, in the frame's script and in a module of the tab.
 // Nothing of the tab's realm changes.
 //
+// Why this way and not another, as measured in a same-origin frame of Chromium 151 over the package's own modules:
+// - The names alone (the frame's `Uint8Array` is the tab's, and nothing more) leave what the frame's own platform
+//   makes of the other kind: a WebSocket message, a `fetch` or `Blob` body, `crypto.subtle`'s digest and a
+//   `WebAssembly.Memory` fail `instanceof ArrayBuffer` in the frame, `TextEncoder`'s bytes and a message's bytes fail
+//   `instanceof Uint8Array`, and a stream of the tab refuses them. Pointing the error names at the tab's too makes an
+//   error the engine throws in the frame (`null.x`, `JSON.parse`) fail `instanceof TypeError` and `SyntaxError`.
+// - Modules of the frame's own (a second set of Node's modules evaluated in the frame, only `electron` and `orivon`
+//   shared) make the frame's own values one kind, and what crosses the two realms is then not: the bytes and the
+//   errors `orivon` answers, what main hands the frame through `electron`, and the bytes the frame hands main. Each
+//   hidden window would also load and hold a second copy of every module it requires.
+// - Joining, as here, holds every one of those. Its cost: a part (`subarray`, `slice`) of bytes the frame's platform
+//   made takes the engine's slow path, 1.5 to 3 times as long; bytes the frame's script or a module made, and every
+//   value of the tab, are as fast as before.
+//
 // What a hidden page can still notice:
 // - Every other value is its realm's own, a literal always: an array, a plain object, a promise, a function, a
 //   `Date`, a `Map`. One that a module returns is no instance of the frame's class, and one the frame hands a module
 //   is none of the tab's, so such a value is told by what it is (`Array.isArray`, `typeof`), never by `instanceof`.
 // - A value the engine or the platform made names the frame's first class as its `constructor`, not the class the
 //   name holds. Pointing `constructor` at the tab's class too would end the engine's short path for parts of typed
-//   arrays (`subarray`, `slice`) in the tab as well.
+//   arrays (`subarray`, `slice`) in the tab as well: measured, 1.5 to 3 times as long there.
 // - Bytes and errors inherit from the tab's `Object.prototype`, so none is an instance of the frame's `Object`.
 // - A change the page makes through one of these names (`Uint8Array.prototype`, `Error.stackTraceLimit`) is a
 //   change of the tab's class.
