@@ -60,23 +60,34 @@ function stubSource (specifier: string): string {
 /**
  * The names an `import` of a module of the runtime is given beside the ones the module object owns, by the name the
  * runtime holds the module under. Each is a name of Node's module that the module's namespace exports in a bundle
- * that carries the module, and that the module object answers without owning it: a member the shim refuses by name
- * when it is called. esbuild's interop copies only the names an object owns, so a named import of one would read
- * `undefined` through the stub above. `tests/shared-names.test.ts` holds the file equal to what the modules export.
+ * that carries the module, and that the module object does not own. In `read`, the object answers it: a member the
+ * shim refuses by name when it is called. In `none`, the namespace exports it with no value (`stream.compose`).
+ * esbuild's interop copies only the names an object owns, so an import of one would not find it through the stub
+ * above. `tests/shared-names.test.ts` holds the file equal to what the modules export.
  */
-type SharedNames = Readonly<Record<string, readonly string[]>>
+interface SharedNames {
+  readonly read: Readonly<Record<string, readonly string[]>>
+  readonly none: Readonly<Record<string, readonly string[]>>
+}
 const SHARED_NAMES = fileURLToPath(new URL('./shared-names.generated.json', import.meta.url))
 
 /**
  * What an `import` of a module with such names resolves to, in place of the stub above: an ES module over that stub.
- * It exports the names the module object owns as the stub gives them, the object itself as the default, and each
- * listed name, read off the object once, as the first module that imports it starts. Inside it the specifier is the
- * stub above, for the `export *` and for both `require()` calls, so the runtime is asked once, and no sooner than
- * through the stub alone. A runtime that answers no object leaves each listed name `undefined`, as the stub does.
+ * It exports the names the module object owns as the stub gives them, the object itself as the default, each name
+ * to read, read off the object once, as the first module that imports it starts, and each name with no value as
+ * `undefined`. Inside it the specifier is the stub above, for the `export *` and for both `require()` calls, so the
+ * runtime is asked once, and no sooner than through the stub alone. A runtime that answers no object leaves each
+ * name to read `undefined`, as the stub does.
  */
-function namesSource (specifier: string, names: readonly string[]): string {
+function namesSource (specifier: string, read: readonly string[], none: readonly string[]): string {
   const from = JSON.stringify(specifier)
-  return `export * from ${from}\nexport default require(${from})\nexport const { ${names.join(', ')} } = require(${from}) ?? {}\n`
+  return [
+    `export * from ${from}`,
+    `export default require(${from})`,
+    ...(read.length > 0 ? [`export const { ${read.join(', ')} } = require(${from}) ?? {}`] : []),
+    ...(none.length > 0 ? [`export const ${none.map((name) => `${name} = void 0`).join(', ')}`] : []),
+    ''
+  ].join('\n')
 }
 
 function registerShared (build: PluginBuild, role: BundleRole): NonNullable<OptionHooks['shared']> {
@@ -89,12 +100,13 @@ function registerShared (build: PluginBuild, role: BundleRole): NonNullable<Opti
   build.onLoad({ filter: /.*/, namespace: FREE_NAMESPACE }, () => ({ contents: `export const process = /* @__PURE__ */ ${RUNTIME_GLOBAL}.runtime.process(${JSON.stringify(role)})\n`, loader: 'js' }))
   build.onLoad({ filter: /.*/, namespace: SHARED_NAMESPACE }, (args) => ({ contents: stubSource(args.path), loader: 'js' }))
   const listed: SharedNames = JSON.parse(readFileSync(SHARED_NAMES, 'utf8'))
-  build.onLoad({ filter: /.*/, namespace: NAMES_NAMESPACE }, (args) => ({ contents: namesSource(args.path, listed[args.path] ?? []), loader: 'js' }))
+  build.onLoad({ filter: /.*/, namespace: NAMES_NAMESPACE }, (args) => ({ contents: namesSource(args.path, listed.read[args.path] ?? [], listed.none[args.path] ?? []), loader: 'js' }))
   return (specifier, args) => {
     if (NEVER_SHARED.has(specifier)) return undefined
     // A `require()` is the module object itself, and whatever the ES module over the stub asks for is the stub.
     const imported = (args.kind === 'import-statement' || args.kind === 'dynamic-import') && args.namespace !== NAMES_NAMESPACE
-    return { path: specifier, namespace: imported && Object.hasOwn(listed, specifier) ? NAMES_NAMESPACE : SHARED_NAMESPACE }
+    const named = Object.hasOwn(listed.read, specifier) || Object.hasOwn(listed.none, specifier)
+    return { path: specifier, namespace: imported && named ? NAMES_NAMESPACE : SHARED_NAMESPACE }
   }
 }
 

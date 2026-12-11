@@ -28,12 +28,15 @@ function stubSource(specifier) {
 `;
 }
 var SHARED_NAMES = fileURLToPath(new URL("./shared-names.generated.json", import.meta.url));
-function namesSource(specifier, names) {
+function namesSource(specifier, read, none) {
   const from = JSON.stringify(specifier);
-  return `export * from ${from}
-export default require(${from})
-export const { ${names.join(", ")} } = require(${from}) ?? {}
-`;
+  return [
+    `export * from ${from}`,
+    `export default require(${from})`,
+    ...read.length > 0 ? [`export const { ${read.join(", ")} } = require(${from}) ?? {}`] : [],
+    ...none.length > 0 ? [`export const ${none.map((name) => `${name} = void 0`).join(", ")}`] : [],
+    ""
+  ].join("\n");
 }
 function registerShared(build, role) {
   const inject = build.initialOptions.inject ?? [];
@@ -43,11 +46,12 @@ function registerShared(build, role) {
 `, loader: "js" }));
   build.onLoad({ filter: /.*/, namespace: SHARED_NAMESPACE }, (args) => ({ contents: stubSource(args.path), loader: "js" }));
   const listed = JSON.parse(readFileSync(SHARED_NAMES, "utf8"));
-  build.onLoad({ filter: /.*/, namespace: NAMES_NAMESPACE }, (args) => ({ contents: namesSource(args.path, listed[args.path] ?? []), loader: "js" }));
+  build.onLoad({ filter: /.*/, namespace: NAMES_NAMESPACE }, (args) => ({ contents: namesSource(args.path, listed.read[args.path] ?? [], listed.none[args.path] ?? []), loader: "js" }));
   return (specifier, args) => {
     if (NEVER_SHARED.has(specifier)) return void 0;
     const imported = (args.kind === "import-statement" || args.kind === "dynamic-import") && args.namespace !== NAMES_NAMESPACE;
-    return { path: specifier, namespace: imported && Object.hasOwn(listed, specifier) ? NAMES_NAMESPACE : SHARED_NAMESPACE };
+    const named = Object.hasOwn(listed.read, specifier) || Object.hasOwn(listed.none, specifier);
+    return { path: specifier, namespace: imported && named ? NAMES_NAMESPACE : SHARED_NAMESPACE };
   };
 }
 var SCOPED = ["__dirname", "__filename"];

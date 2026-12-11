@@ -137,37 +137,47 @@ describe('shared-names.generated.json', () => {
 
   /**
    * A bundle that carries the modules, run where the runtime is: for each module, the names its namespace exports
-   * that the object the runtime holds does not own, and answers with a value of the kind the namespace has. A name
-   * the object answers otherwise is left out: an import of it reads what it read through the stub alone. The test
-   * below keeps the names Node's module has.
+   * that the object the runtime holds does not own. `none` has those the namespace exports with no value; `read` those
+   * it gives a value of the kind the object answers. A name the object answers with another kind is left out: an
+   * import of it reads what it read through the stub alone. The test below keeps the names Node's module has.
    */
   function answeredSource (): string {
     return [
       ...NAMED.map((specifier, at) => `import * as m${String(at)} from ${JSON.stringify(specifier)}`),
       'const held = (specifier) => globalThis.__orivonElectron.runtime.require(specifier)',
-      'const answered = (namespace, module) => Object.keys(namespace).filter((name) => name !== "default" && !Object.hasOwn(module, name) && typeof module[name] === typeof namespace[name]).sort()',
+      'const answered = (namespace, module) => {',
+      '  const lacked = Object.keys(namespace).filter((name) => name !== "default" && !Object.hasOwn(module, name)).sort()',
+      '  return { read: lacked.filter((name) => namespace[name] !== undefined && typeof module[name] === typeof namespace[name]), none: lacked.filter((name) => namespace[name] === undefined) }',
+      '}',
       `globalThis.out = { ${NAMED.map((specifier, at) => `${JSON.stringify(specifier)}: answered(m${String(at)}, held(${JSON.stringify(specifier)}))`).join(', ')} }`
     ].join('\n')
   }
 
-  it('lists, for each module of Node, the names of Node\'s module its namespace exports that the module object answers and does not own', async () => {
+  /** One kind of the names above, by module, kept to Node's own: a module with none of that kind is left out. */
+  function kind (answered: Record<string, Record<'read' | 'none', string[]>>, which: 'read' | 'none'): [string, string[]][] {
+    return Object.entries(answered)
+      .map(([specifier, names]): [string, string[]] => [specifier, names[which].filter((name) => nodeNames(specifier)?.has(name) === true)])
+      .filter(([, names]) => names.length > 0).sort(([a], [b]) => a < b ? -1 : 1)
+  }
+
+  it('lists, for each module of Node, the names of Node\'s module its namespace exports that the module object does not own: with a value the object answers, and with no value', async () => {
     const ran = run([[await bundle('answered', { 'main.js': answeredSource() }, 'main.js', undefined), 'iife']])
     expect(ran.status, ran.stderr).toBe(0)
     // A name Node's module does not have is one a file of the shim exports for another, or a list a generated file of
     // stand-ins keeps: no app imports it from Node. The runtime's `electron` owns every name its namespace exports.
-    const listed = Object.entries(ran.out as Record<string, string[]>)
-      .map(([specifier, names]) => [specifier, names.filter((name) => nodeNames(specifier)?.has(name) === true)] as const)
-      .filter(([, names]) => names.length > 0).sort(([a], [b]) => a < b ? -1 : 1)
-    for (const [specifier, names] of listed) for (const name of names) expect(name, specifier).toMatch(IDENTIFIER)
-    const fresh = `{\n${listed.map(([specifier, names]) => `  ${JSON.stringify(specifier)}: ${JSON.stringify(names)}`).join(',\n')}\n}\n`
+    const answered = ran.out as Record<string, Record<'read' | 'none', string[]>>
+    const table = (rows: [string, string[]][]): string => `{\n${rows.map(([specifier, names]) => `    ${JSON.stringify(specifier)}: ${JSON.stringify(names)}`).join(',\n')}\n  }`
+    const [read, none] = [kind(answered, 'read'), kind(answered, 'none')]
+    for (const [specifier, names] of [...read, ...none]) for (const name of names) expect(name, specifier).toMatch(IDENTIFIER)
+    const fresh = `{\n  "read": ${table(read)},\n  "none": ${table(none)}\n}\n`
     if (process.env.ORIVON_WRITE_SHARED_NAMES === '1') writeFileSync(GENERATED, fresh)
     expect(readFileSync(GENERATED, 'utf8'), 'stale: rerun with ORIVON_WRITE_SHARED_NAMES=1').toBe(fresh)
-    expect(JSON.parse(fresh)).toMatchObject({ zlib: expect.arrayContaining(['brotliDecompress']) })
+    expect(JSON.parse(fresh)).toMatchObject({ read: { zlib: expect.arrayContaining(['brotliDecompress']) }, none: { zlib: ['constants'], stream: expect.arrayContaining(['compose']) } })
   }, 60_000)
 
-  it('lists names that each refuse by name when called, as the named import of a bundle that carries the module does', async () => {
-    // The plugin reads a listed name off the module object once, so each must be a refusal and not a working member.
-    const listed = Object.entries(JSON.parse(readFileSync(GENERATED, 'utf8')) as Record<string, string[]>)
+  it('lists names to read that each refuse by name when called, as the named import of a bundle that carries the module does', async () => {
+    // The plugin reads such a name off the module object once, so each must be a refusal and not a working member.
+    const listed = Object.entries((JSON.parse(readFileSync(GENERATED, 'utf8')) as { read: Record<string, string[]> }).read)
     const source = [
       ...listed.map(([specifier, names], at) => `import { ${names.map((name, index) => `${name} as n${String(at)}_${String(index)}`).join(', ')} } from ${JSON.stringify(specifier)}`),
       'const caught = (run) => { try { run(); return "no throw" } catch (error) { return [error.name, error.api, error.reason] } }',
@@ -233,8 +243,6 @@ interface Read {
 function readsApart (specifier: string, name: string): string | undefined {
   // `DATA_GAPS` of a generated file of stand-ins, `promises` of `fs/promises`, a helper another file of the shim imports.
   if (nodeNames(specifier)?.has(name) === false) return 'a name Node\'s module does not have'
-  // The module object answers it with a function that refuses by name, and the namespace has no value for it.
-  if (specifier === 'zlib' && name === 'constants') return 'exported with no value: the package the module stands on has none'
   // An import of `process` reads the process of the bundle's role, and Node's has these only in a child with a channel to its parent.
   if (specifier === 'process' && ['send', 'disconnect', '_send', '_disconnect'].includes(name)) return 'a member of a forked child\'s process alone'
   return undefined
@@ -285,7 +293,7 @@ describe('every name a module\'s namespace exports', () => {
     expect(read).toBeGreaterThan(1000)
     expect(differing, `${String(differing.length)} readings of ${String(read)} names differ`).toEqual([])
     // Of the names Node's module has, these alone are read apart.
-    expect([...apart].filter((entry) => nodeNames(entry.split(' ')[0] ?? '')?.has(entry.split(' ')[1] ?? '') === true).sort()).toEqual(['process _disconnect', 'process _send', 'process disconnect', 'process send', 'zlib constants'])
+    expect([...apart].filter((entry) => nodeNames(entry.split(' ')[0] ?? '')?.has(entry.split(' ')[1] ?? '') === true).sort()).toEqual(['process _disconnect', 'process _send', 'process disconnect', 'process send'])
   }, 240_000)
 
   it.each([[false, 'iife'], [false, 'esm'], [true, 'iife'], [true, 'esm']] as const)('reads through import() as through an import statement (lowered to require(): %s, %s)', async (lowered, format) => {
@@ -367,10 +375,10 @@ describe('a module of the runtime, in a shared bundle', () => {
   }, 60_000)
 
   it('is its stub alone where its object owns every name, and for process, whose names are the role\'s own', async () => {
-    const source = "import EventEmitter, { once } from 'events'\nimport { Readable } from 'stream'\nimport { argv, env } from 'process'\nimport { join } from 'path'\nglobalThis.out = [typeof EventEmitter, typeof once, typeof Readable, argv.length, typeof env, typeof join]\n"
+    const source = "import EventEmitter, { once } from 'events'\nimport { StringDecoder } from 'string_decoder'\nimport { argv, env } from 'process'\nimport { join } from 'path'\nglobalThis.out = [typeof EventEmitter, typeof once, typeof StringDecoder, argv.length, typeof env, typeof join]\n"
     const text = await bundle('stub-alone', { 'main.js': source }, 'main.js', SHARED)
     expect([...text.matchAll(/^ {2}\/\/ (orivon-shim-[a-z-]+:\S+)$/gm)].map((match) => match[1]).sort()).toEqual([
-      'orivon-shim-free:process', 'orivon-shim-shared-names:path', 'orivon-shim-shared:events', 'orivon-shim-shared:path', 'orivon-shim-shared:process', 'orivon-shim-shared:stream'
+      'orivon-shim-free:process', 'orivon-shim-shared-names:path', 'orivon-shim-shared:events', 'orivon-shim-shared:path', 'orivon-shim-shared:process', 'orivon-shim-shared:string_decoder'
     ])
     const ran = run([[text, 'iife']])
     expect(ran.status, ran.stderr).toBe(0)
@@ -383,6 +391,24 @@ describe('a module of the runtime, in a shared bundle', () => {
     const ran = runBundles(dir, [{ text: "globalThis.__orivonElectron.runtime.define('zlib', undefined)", format: 'iife' }, { text, format: 'iife' }], 'empty')
     expect(ran.status, ran.stderr).toBe(0)
     expect(ran.out).toEqual(['undefined', 'undefined', 'undefined'])
+  }, 60_000)
+
+  it('gives a name its module exports with no value as such a name, whatever the module object answers for it', async () => {
+    // `stream`'s object has no `compose`; `zlib`'s answers `constants` with a function that refuses by name.
+    const source = [
+      "import * as stream from 'stream'",
+      "import { compose, Readable } from 'stream'",
+      "import * as zlib from 'node:zlib'",
+      "import { constants } from 'zlib'",
+      'globalThis.out = {',
+      "  stream: ['compose' in stream, Object.keys(stream).includes('compose'), typeof stream.compose, typeof compose, typeof Readable.from],",
+      "  zlib: ['constants' in zlib, Object.keys(zlib).includes('constants'), typeof zlib.constants, typeof constants, typeof require('zlib').constants]",
+      '}'
+    ].join('\n')
+    const carried = run([[await bundle('valueless-carried', { 'main.js': source }, 'main.js', undefined), 'iife']])
+    expect(carried.status, carried.stderr).toBe(0)
+    expect(carried.out).toEqual({ stream: [true, true, 'undefined', 'undefined', 'function'], zlib: [true, true, 'undefined', 'undefined', 'function'] })
+    for (const out of await sharedOut('valueless', source)) expect(out).toEqual(carried.out)
   }, 60_000)
 
   it('gives electron\'s own getOrivon and ElectronShimError, which work as in a bundle that carries the module', async () => {

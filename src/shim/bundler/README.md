@@ -150,28 +150,31 @@ module the names its object owns, and a module of the shim answers more than it 
 (`zlib.brotliDecompress`) is a function the object makes when the name is read, which throws by name when called.
 [`shared-names.generated.json`](shared-names.generated.json) lists those names by module: each is a name of Node's
 module ([`node-builtin-exports.generated.json`](../node-builtin-exports.generated.json)) that the module's namespace
-exports in a bundle that carries the module, and that the object the runtime holds answers, with a value of the same
-kind, without owning it. An `import` of a module with any, written `import` or `import()`, resolves to an ES module
-over the stub (`zlib` inside it is the stub, so the runtime is still asked once):
+exports in a bundle that carries the module, and that the object the runtime holds does not own. Under `read` are
+the names the object answers with a value of the kind the namespace has; under `none`, those the namespace exports
+with no value (`stream.compose`, `zlib.constants`), whatever the object answers. An `import` of a module with any,
+written `import` or `import()`, resolves to an ES module over the stub (`zlib` inside it is the stub, so the runtime
+is still asked once):
 
 ```js
 export * from 'zlib'
 export default require('zlib')
-export const { brotliDecompress, crc32 /* , each other name listed for zlib */ } = require('zlib') ?? {}
+export const { brotliDecompress, crc32 /* , each other name to read for zlib */ } = require('zlib') ?? {}
+export const constants = void 0 /* , each other name with no value */
 ```
 
 So `import { brotliDecompress } from 'zlib'` is a function as the importing module starts, and the call throws by
-name, as in a bundle that carries the module. A listed name is read off the object once, as the first module that
-imports it starts. Every other name is read off the object where the code uses it, and the default import and
-`require()` are the object itself: a member one bundle replaces (`fs.readFile = wrapped`) is what the others read. A
-module with no listed name (`events`, `stream`) resolves to the stub alone. So does `electron`, under each of its
-names: the runtime's module owns every name its namespace exports, `getOrivon` and `ElectronShimError` among them. So
-does `process`: an import of it reads the `process` of the bundle's role. A name Node's module does not have is not
-listed, and an import of it reads `undefined`: `DATA_GAPS`, the list a generated file of stand-ins keeps, and a
-helper one file of the shim exports for another (`tls.connectTls`). Nor is `zlib.constants`, which the module
-exports with no value. `tests/shared-names.test.ts` reads every name of every module in a shared bundle and in one
-that carries the modules, calls each listed name, and fails when the file is stale; `ORIVON_WRITE_SHARED_NAMES=1`
-rewrites it after a module gains or loses an export.
+name, as in a bundle that carries the module; and `compose` is a name of `import * as stream from 'stream'`, with
+no value. A name to read is read off the object once, as the first module that imports it starts. Every other name
+is read off the object where the code uses it, and the default import and `require()` are the object itself: a
+member one bundle replaces (`fs.readFile = wrapped`) is what the others read. A module with no listed name
+(`events`, `string_decoder`) resolves to the stub alone. So does `electron`, under each of its names: the runtime's
+module owns every name its namespace exports, `getOrivon` and `ElectronShimError` among them. So does `process`: an
+import of it reads the `process` of the bundle's role. A name Node's module does not have is not listed, and an
+import of it reads `undefined`: `DATA_GAPS`, the list a generated file of stand-ins keeps, and a helper one file of
+the shim exports for another (`tls.connectTls`). `tests/shared-names.test.ts` reads every name of every module in a
+shared bundle and in one that carries the modules, calls each name to read, and fails when the file is stale;
+`ORIVON_WRITE_SHARED_NAMES=1` rewrites it after a module gains or loses an export.
 
 **`role`: whose `process` the bundle sees.** With shared modules the free name `process`, in every file of the
 bundle, and the modules `process` and `node:process`, are `globalThis.__orivonElectron.runtime.process('<role>')`. The
