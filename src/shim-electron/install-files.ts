@@ -74,7 +74,7 @@ export function installRecordPath (appPath: string): string {
 
 /** The line the held page shows while the files are written. */
 export function unpackingLine (written: number, total: number): string {
-  return `Unpacking this app's files: ${String(written)} of ${String(total)}.`
+  return `Unpacking this Web3site's files: ${String(written)} of ${String(total)}.`
 }
 
 /** What an error says, read off its `message`: an error of another realm is no instance of this realm's `Error`. */
@@ -107,7 +107,7 @@ async function fetched (deps: InstallDeps, url: string, what: string): Promise<F
   } catch (error) {
     throw new Error(`${what} at ${url} could not be fetched: ${reasonOf(error)}`, { cause: error })
   }
-  if (!response.ok) throw new Error(`${what} at ${url} could not be fetched: the site answered ${String(response.status)}.`)
+  if (!response.ok) throw new Error(`${what} at ${url} could not be fetched: the Web3site answered ${String(response.status)}.`)
   return response
 }
 

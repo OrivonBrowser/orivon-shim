@@ -4,13 +4,15 @@
 // real ports; where the shim cannot follow it, the test says so. The broker is tests/support/fake-port-broker.ts,
 // which holds a port from the moment a listen arrives until the close of its handle is answered, as the real one does.
 
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Server } from '../server.js'
+import { createServer } from '../net.js'
 import { Socket as UdpSocket } from '../dgram-socket.js'
 import { releasesUnderWay } from '../../port-releases.js'
 import { createFakePortBroker } from '../../tests/support/fake-port-broker.js'
 import { createFakeTcpSocket } from '../../tests/support/fake-tcp-socket.js'
 import type { EventEmitter } from 'events'
+import type { Orivon } from '../../../contracts/capability-api.js'
 
 type Coded = Error & { code?: string, errno?: number, syscall?: string, address?: string, port?: number }
 
@@ -42,6 +44,22 @@ function servers (broker: ReturnType<typeof createFakePortBroker>, seen: string[
     return server
   })
 }
+
+type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
+
+/** The same servers made by `net.createServer`, as a page makes them: its listen asks a busy broker again. */
+function createdServers (broker: ReturnType<typeof createFakePortBroker>, seen: string[], ...names: string[]): Server[] {
+  ;(globalThis as GlobalWithOrivon).orivon = { net: { listen: broker.listen } } as unknown as Orivon
+  return names.map((name) => {
+    const server = createServer(() => { seen.push(`${name} connection`) })
+    watch(seen, name, server)
+    return server
+  })
+}
+
+afterEach(() => {
+  delete (globalThis as GlobalWithOrivon).orivon
+})
 
 describe('listen, close, listen on one port with two servers', () => {
   it('ends with the second server listening when the first is closed before the broker answered it (a server in a React effect under Strict Mode)', async () => {
@@ -181,46 +199,52 @@ describe('listen, close, listen on the same server', () => {
   })
 })
 
-describe('two servers that really share a port', () => {
-  it('refuses the second as Node does when the first is listening', async () => {
-    const broker = createFakePortBroker()
-    const seen: string[] = []
-    const [first, second] = servers(broker, seen, 's1', 's2') as [Server, Server]
-    await new Promise<void>((resolve) => { first.listen(8080, '127.0.0.1', resolve) })
-    const error = new Promise<Coded>((resolve) => second.once('error', resolve))
-    second.listen(8080, '127.0.0.1', listenCallback(seen, 's2'))
+const MAKERS = { 'net.Server': servers, 'net.createServer, which asks a busy broker again': createdServers }
 
-    expect(await error).toMatchObject({ code: 'EADDRINUSE', errno: -98, syscall: 'listen', address: '127.0.0.1', port: 8080, message: 'listen EADDRINUSE: address already in use 127.0.0.1:8080' })
-    expect(seen).toEqual(['s1 listening', 's2 error EADDRINUSE'])
-    expect(second.listening).toBe(false)
+for (const [how, make] of Object.entries(MAKERS)) {
+  describe(`two servers that really share a port (${how}): refused after one answer of the broker`, () => {
+    it('refuses the second as Node does when the first is listening', async () => {
+      const broker = createFakePortBroker()
+      const seen: string[] = []
+      const [first, second] = make(broker, seen, 's1', 's2') as [Server, Server]
+      await new Promise<void>((resolve) => { first.listen(8080, '127.0.0.1', resolve) })
+      const error = new Promise<Coded>((resolve) => second.once('error', resolve))
+      second.listen(8080, '127.0.0.1', listenCallback(seen, 's2'))
+
+      expect(await error).toMatchObject({ code: 'EADDRINUSE', errno: -98, syscall: 'listen', address: '127.0.0.1', port: 8080, message: 'listen EADDRINUSE: address already in use 127.0.0.1:8080' })
+      expect(seen).toEqual(['s1 listening', 's2 error EADDRINUSE'])
+      expect(second.listening).toBe(false)
+      expect(broker.log).toEqual(['tcp listen 8080', 'tcp listening 8080', 'tcp listen 8080', 'tcp refused 8080'])
+    })
+
+    it('refuses the second when both listen in one turn and neither is closed: nothing waits without a release', async () => {
+      const broker = createFakePortBroker()
+      const seen: string[] = []
+      const [first, second] = make(broker, seen, 's1', 's2') as [Server, Server]
+      first.listen(8080, '127.0.0.1')
+      second.listen(8080, '127.0.0.1')
+      expect(broker.log).toEqual(['tcp listen 8080', 'tcp listen 8080'])
+      await settled(seen, 's2')
+      expect(seen).toEqual(['s1 listening', 's2 error EADDRINUSE'])
+      expect(broker.log).toEqual(['tcp listen 8080', 'tcp listen 8080', 'tcp listening 8080', 'tcp refused 8080'])
+    })
+
+    it('sends a waiting listen once the broker refused the one it waited on, and reports its own refusal as Node does', async () => {
+      const broker = createFakePortBroker()
+      broker.occupy('tcp', 8080)
+      const seen: string[] = []
+      const [first, second] = make(broker, seen, 's1', 's2') as [Server, Server]
+      const error = new Promise<Coded>((resolve) => second.once('error', resolve))
+      first.listen(8080, '127.0.0.1', listenCallback(seen, 's1'))
+      first.close(closeCallback(seen, 's1'))
+      second.listen(8080, '127.0.0.1', listenCallback(seen, 's2'))
+
+      expect(await error).toMatchObject({ code: 'EADDRINUSE', errno: -98, syscall: 'listen', address: '127.0.0.1', port: 8080 })
+      expect(seen).toEqual(['s1 close', 's1 close-callback ERR_SERVER_NOT_RUNNING', 's2 error EADDRINUSE'])
+      expect(broker.log).toEqual(['tcp listen 8080', 'tcp refused 8080', 'tcp listen 8080', 'tcp refused 8080'])
+    })
   })
-
-  it('refuses the second when both listen in one turn and neither is closed: nothing waits without a release', async () => {
-    const broker = createFakePortBroker()
-    const seen: string[] = []
-    const [first, second] = servers(broker, seen, 's1', 's2') as [Server, Server]
-    first.listen(8080, '127.0.0.1')
-    second.listen(8080, '127.0.0.1')
-    expect(broker.log).toEqual(['tcp listen 8080', 'tcp listen 8080'])
-    await settled(seen, 's2')
-    expect(seen).toEqual(['s1 listening', 's2 error EADDRINUSE'])
-  })
-
-  it('sends a waiting listen once the broker refused the one it waited on, and reports its own refusal as Node does', async () => {
-    const broker = createFakePortBroker()
-    broker.occupy('tcp', 8080)
-    const seen: string[] = []
-    const [first, second] = servers(broker, seen, 's1', 's2') as [Server, Server]
-    const error = new Promise<Coded>((resolve) => second.once('error', resolve))
-    first.listen(8080, '127.0.0.1', listenCallback(seen, 's1'))
-    first.close(closeCallback(seen, 's1'))
-    second.listen(8080, '127.0.0.1', listenCallback(seen, 's2'))
-
-    expect(await error).toMatchObject({ code: 'EADDRINUSE', errno: -98, syscall: 'listen', address: '127.0.0.1', port: 8080 })
-    expect(seen).toEqual(['s1 close', 's1 close-callback ERR_SERVER_NOT_RUNNING', 's2 error EADDRINUSE'])
-    expect(broker.log).toEqual(['tcp listen 8080', 'tcp refused 8080', 'tcp listen 8080', 'tcp refused 8080'])
-  })
-})
+}
 
 describe('dgram: bind, close, bind on one port', () => {
   function sockets (broker: ReturnType<typeof createFakePortBroker>, seen: string[], ...names: string[]): UdpSocket[] {

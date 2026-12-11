@@ -3,6 +3,10 @@
 // otherwise fail the first call past the bucket; the pauses total about five seconds, then the refusal is the
 // call's own error. Shared by the asynchronous fs calls and the net calls that open a socket or a listener.
 //
+// The broker also words a port that is taken as `limit`, with `platformCode: 'EADDRINUSE'`. That is no busy
+// limiter but the answer to the listen, and Node reports it in the turn the bind fails: a listen asks again only
+// while the limiter is busy (retryLimitedListen), so a taken port is reported after one request.
+//
 // The broker also holds an origin to LIMITS.inFlightOperations calls at once, plus as many waiting, and refuses
 // the rest. Node never refuses a file call for being one too many: libuv queues it. So the asynchronous fs calls
 // also queue here, in order, under half that bound (fsQueue), and a program writing at full speed (a torrent
@@ -20,17 +24,32 @@ export function isLimit (error: unknown): boolean {
 
 const delay = async (ms: number): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, ms)) }
 
-/** `run`, asked again while the limiter refuses it; any other error, or the last refusal, is thrown as it came. */
-export async function retryLimited<T> (run: () => Promise<T>, pause: (ms: number) => Promise<void> = delay): Promise<T> {
+/** A refusal that says the port asked for is taken: the broker's answer to a listen or a bind, as Node's EADDRINUSE is. */
+export function isTakenPort (error: unknown): boolean {
+  return isLimit(error) && (error as { platformCode?: unknown }).platformCode === 'EADDRINUSE'
+}
+
+/** `run`, asked again while `busy` says its refusal is the limiter's; any other error, or the last refusal, is thrown as it came. */
+async function retryWhile<T> (run: () => Promise<T>, busy: (error: unknown) => boolean, pause: (ms: number) => Promise<void>): Promise<T> {
   for (let attempt = 0; ; attempt += 1) {
     try {
       return await run()
     } catch (error) {
       const wait = LIMIT_RETRY_DELAYS_MS[attempt]
-      if (wait === undefined || !isLimit(error)) throw error
+      if (wait === undefined || !busy(error)) throw error
       await pause(wait)
     }
   }
+}
+
+/** `run`, asked again while the limiter refuses it; any other error, or the last refusal, is thrown as it came. */
+export async function retryLimited<T> (run: () => Promise<T>, pause: (ms: number) => Promise<void> = delay): Promise<T> {
+  return await retryWhile(run, isLimit, pause)
+}
+
+/** A listen, asked again while the limiter refuses it. A taken port is thrown at once: it is the answer, not a busy limiter. */
+export async function retryLimitedListen<T> (run: () => Promise<T>, pause: (ms: number) => Promise<void> = delay): Promise<T> {
+  return await retryWhile(run, (error) => isLimit(error) && !isTakenPort(error), pause)
 }
 
 /** Runs each call once fewer than `max` are running, in the order they were asked; the rest wait without limit. */

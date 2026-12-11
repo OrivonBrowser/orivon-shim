@@ -5,7 +5,7 @@
 // calls net.isIP() before every send, not a socket method, and its absence
 // is what silently breaks the DHT with no error at all.
 
-import { retryLimited } from '../limit-retry.js'
+import { retryLimited, retryLimitedListen } from '../limit-retry.js'
 import { getOrivon } from '../orivon-global.js'
 import { Socket, createConnectFactory } from './socket.js'
 import { Server, createServerFactory } from './server.js'
@@ -20,7 +20,7 @@ export { isIP, isIPv4, isIPv6 } from './isip.js'
 export { Socket as Stream } from './socket.js'
 
 const connect = createConnectFactory(async (opts) => await retryLimited(async () => await getOrivon().net.connect(opts)))
-const createServer = createServerFactory(async (opts) => await retryLimited(async () => await getOrivon().net.listen(opts)))
+const createServer = createServerFactory(async (opts) => await retryLimitedListen(async () => await getOrivon().net.listen(opts)))
 
 export { connect, createServer }
 export const createConnection = connect

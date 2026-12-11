@@ -261,7 +261,9 @@ describe('the gate', () => {
     await booted.done
 
     expect(early).toEqual(['DOMContentLoaded', 'load'])
-    expect(overlayText(held)).toBe(WAITING)
+    // Word for word the first sentence of the visitor page that holds a built Web3site for its permissions.
+    expect(overlayText(held)).toBe('This Web3site is waiting for its permissions')
+    expect(WAITING).toBe('This Web3site is waiting for its permissions')
     expect(held.document.querySelector('[data-orivon-electron-overlay]')?.getAttribute('data-orivon-electron-overlay')).toBe('notice')
     expect(booted.env.page.held).toBe(true)
     expect(held.document.readyState).toBe('loading')
@@ -497,7 +499,7 @@ describe("the app's packed files", () => {
 
   it.each([
     ['a file that cannot be written', (disk: MemoryFs, _packed: Packed) => { disk.breakWrite(`${APP}/static/sound/done.wav`, new Error('ENOSPC: no space left on device, write')) }, "The file 'static/sound/done.wav' of this app could not be written"],
-    ['a part the site does not have', (_disk: MemoryFs, packed: Packed) => { (packed.site as Map<string, Uint8Array>).delete(packed.index.parts[1]?.url ?? '') }, 'files-1.s1.bin could not be fetched: the site answered 404']
+    ['a part the site does not have', (_disk: MemoryFs, packed: Packed) => { (packed.site as Map<string, Uint8Array>).delete(packed.index.parts[1]?.url ?? '') }, 'files-1.s1.bin could not be fetched: the Web3site answered 404']
   ] as const)('%s is shown over the held page by name, and main does not run', async (_name, spoil, said) => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const disk = memoryFs()
