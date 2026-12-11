@@ -277,6 +277,22 @@ describe('a page with no boot, over the real parts', () => {
     expect(contents.getURL()).toBe('app://bundle/index.html#/settings')
   })
 
+  it('a message it sends names its own address as event.senderFrame.url, the address getURL answers', async () => {
+    const realm = pageWindow()
+    const electron = startPageRuntime(REAL_FACTORIES, createPageHost, { ...realm, orivon: pageOrivon(), setImmediate: (run: () => void) => setImmediate(run) }).require('electron') as ElectronModule
+    const heard: string[] = []
+    electron.ipcMain.on('where', (event: IpcMainEvent) => { event.returnValue = event.senderFrame.url })
+    electron.ipcMain.on('told', (event: IpcMainEvent) => { heard.push(event.senderFrame.url) })
+    electron.ipcMain.handle('ask', (event: IpcMainEvent) => event.senderFrame.url)
+    const own = 'https://app.example/index.html'
+    expect(electron.ipcRenderer.sendSync('where')).toBe(own)
+    await expect(electron.ipcRenderer.invoke('ask')).resolves.toBe(own)
+    electron.ipcRenderer.send('told')
+    await nextTask()
+    await nextTask()
+    expect(heard).toEqual([own])
+  })
+
   it('a built app\'s webContents answers an empty address until its window is loaded', () => {
     const { electron } = booted()
     expect(electron.webContents.getAllWebContents()[0].getURL()).toBe('')
