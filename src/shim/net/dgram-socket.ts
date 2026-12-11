@@ -29,6 +29,7 @@ import { validatePort } from './args.js'
 import { lookup } from './dns.js'
 import { refuseShim } from '../errors.js'
 import { openAtScope, scopeForHost } from '../bind-scope.js'
+import { portReleased, releasingPort } from '../port-releases.js'
 import type { BindScope } from '../../contracts/index.js'
 // One of the eight approved core-polyfill packages (module-map.ts) --
 // imported directly rather than relying on a global `Buffer`. bencode
@@ -114,7 +115,9 @@ export class Socket extends EventEmitter {
   private readonly bindFn: UdpBindFn
   private readonly lookupFn: UdpLookupFn
   private handle: UdpSocket | null = null
-  private bindPromise: Promise<UdpSocket> | null = null
+  /** `null` once settled when close() came before the bind reached the broker. */
+  private bindPromise: Promise<UdpSocket | null> | null = null
+  private bindPort = 0
   private writer: WritableStreamDefaultWriter<{ data: Uint8Array, address: string, port: number, family: 'IPv4' | 'IPv6' }> | null = null
   private closing = false
 
@@ -163,13 +166,22 @@ export class Socket extends EventEmitter {
     }
     if (callback !== undefined) this.once('listening', callback)
 
+    // A port this realm is still letting go of is asked for once the broker
+    // has let it go (../port-releases.ts); a socket closed meanwhile never asks.
     // Async-IIFE-wrapped for the same reason net/socket.ts's connect()
     // is: `this.bindFn` can throw synchronously (getOrivon() does), and
     // every other failure here surfaces through 'error', never a throw.
-    const promise = (async () => await openAtScope((scope) => this.bindFn({ port, scope }), wanted))()
+    const before = portReleased('udp', port)
+    this.bindPort = port
+    const promise = (async () => {
+      if (before !== undefined) await before
+      if (this.closing) return null
+      return await openAtScope((scope) => this.bindFn({ port, scope }), wanted)
+    })()
     this.bindPromise = promise
     promise.then((handle) => {
-      if (this.closing) { handle.close().catch(() => {}); return }
+      // Closed meanwhile: close() releases what came back.
+      if (handle === null || this.closing) return
       this.handle = handle
       this.writer = handle.writable.getWriter()
       this._pumpMessages(handle)
@@ -185,7 +197,8 @@ export class Socket extends EventEmitter {
       // Compared against `promise` rather than cleared outright so a stale
       // rejection cannot wipe out a newer bind's own in-flight promise.
       if (this.bindPromise === promise) this.bindPromise = null
-      this.emit('error', toNodeError(error))
+      // As Node, a socket closed while it bound reports nothing more.
+      if (!this.closing) this.emit('error', toNodeError(error))
     })
     return this
   }
@@ -238,10 +251,14 @@ export class Socket extends EventEmitter {
     if (this.closing) throw notRunning()
     if (callback !== undefined) this.once('close', callback)
     this.closing = true
-    const pending = this.handle !== null
-      ? this.handle.close()
-      : (this.bindPromise?.then((handle) => handle.close()) ?? Promise.resolve())
-    pending.catch(() => {}).then(() => this.emit('close'))
+    const handle = this.handle
+    const pending = handle !== null
+      ? handle.close()
+      : (this.bindPromise?.then(async (bound) => { await bound?.close() }) ?? Promise.resolve())
+    const released = pending.catch(() => {})
+    // A bind on this port in this realm waits until the broker has let it go.
+    if (handle !== null || this.bindPromise !== null) releasingPort('udp', handle?.localPort ?? this.bindPort, released)
+    void released.then(() => this.emit('close'))
     return this
   }
 

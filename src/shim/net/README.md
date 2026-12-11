@@ -65,5 +65,17 @@ handle ([`handle-contracts.md`](https://github.com/OrivonBrowser/orivon-mvp/blob
 address already in use 127.0.0.1:9000`, since a program decides "another copy already runs" by
 matching that text.
 
+**A listen or bind on a port this realm is still letting go of waits until the broker has let it go**
+([`../port-releases.ts`](../port-releases.ts)). Node frees a port in `close()` itself, so `listen(8080)`,
+`close()`, `listen(8080)` in one turn ends with the last listen bound: React's Strict Mode does exactly that
+with a server started in an effect. Here a close is a request to the broker, and the broker holds a port from
+the moment a listen for it arrives until the close of its handle is answered, so each `close()` of a server or
+UDP socket records its release, whether its listen was answered, still on its way or still waiting, and a later
+listen or bind on that port is sent once every release of it is answered, in the order they were made. A listen
+still waiting when its own server is closed is never sent, and after `close()` the same server may listen again
+at once. The table is per port (a loopback and an every-interface bind on one port refuse each other), per
+realm (a Worker has its own), holds only the releases under way, and runs no timer. Two servers that really
+share a port still get Node's `EADDRINUSE`.
+
 **[`dgram-socket.ts`](dgram-socket.ts) validates a send before the broker sees it**, as Node does:
 the broker's write path drops a malformed datagram silently.

@@ -56,7 +56,8 @@ broker closes a server handle's derived sockets. `http.Server` holds that close 
 last connection that is answering a request has finished, and closes idle ones at once; the net
 listener stays bound until then, so the port keeps accepting and then closing new connections until
 the last request finishes, where Node would refuse them at the port. `listen()` in that window
-throws `ERR_SERVER_ALREADY_LISTEN` and leaves the pending close alone. A socket handed over by
+throws `ERR_SERVER_ALREADY_LISTEN` and leaves the pending close alone. Another server's `listen()` on
+that port waits until then, where Node's binds at once ([`../net/README.md`](../net/README.md)). A socket handed over by
 `upgrade` or `connect` counts as connected until it closes.
 
 **The timeouts run on plain timers.** `headersTimeout` and `requestTimeout` answer `408` through
