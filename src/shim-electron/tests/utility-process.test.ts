@@ -262,6 +262,15 @@ describe('a path fork cannot start', () => {
     expect(refusal(() => createUtilityProcess(early, () => launch).fork(`${APP}/server.ts`))).toMatchObject({ reason: 'not-ready', message: 'utilityProcess cannot be created before app is ready.' })
   })
 
+  it('throws Electron\'s own sentences for an option of the wrong kind', () => {
+    const { launch, launched } = fakeLaunch()
+    const fork = (options: object): unknown => refusal(() => createUtilityProcess(ready(), () => launch).fork(`${APP}/server.ts`, [], options as never))
+    expect(fork({ serviceName: 7 })).toMatchObject({ reason: 'invalid-usage', message: 'serviceName must be a string.' })
+    expect(fork({ cwd: 7 })).toMatchObject({ reason: 'invalid-usage', message: 'cwd path must be a string.' })
+    expect(fork({ execArgv: '--inspect' })).toMatchObject({ reason: 'invalid-usage', message: 'execArgv must be an array of strings.' })
+    expect(launched).toEqual([])
+  })
+
   it('throws by name where no build listed a process, where the build placed no Worker script, and where nothing can start a Worker', () => {
     const { launch } = fakeLaunch()
     expect(refusal(() => createUtilityProcess(ready(null), () => launch).fork(`${APP}/server.ts`))).toMatchObject({ name: 'ElectronShimError', reason: 'invalid-usage' })

@@ -174,12 +174,21 @@ export function unlistedProcess (api: string, path: string, config: Pick<BootCon
 const API = 'utilityProcess.fork'
 const DEFAULT_NAME = 'Node Utility Process'
 
-/** Electron's `ForkOptions`, as much of it as a tab reads. `execArgv` and the options of a session name things a Worker has none of, and are ignored. */
+/** Electron's `ForkOptions`, as much of it as a tab reads. `execArgv` and the options of a session name things a Worker has none of: they are checked as Electron checks them, then ignored. */
 export interface ForkOptions {
   readonly env?: Readonly<Record<string, unknown>>
   readonly cwd?: string
   readonly stdio?: unknown
   readonly serviceName?: string
+  readonly execArgv?: readonly string[]
+}
+
+/** The options of the wrong kind Electron refuses, in its words. */
+function checkOptions (options: ForkOptions): void {
+  const given = (value: unknown): boolean => value !== undefined && value !== null
+  if (given(options.execArgv) && !Array.isArray(options.execArgv)) throw refuse(API, 'invalid-usage', 'execArgv must be an array of strings.')
+  if (given(options.serviceName) && typeof options.serviceName !== 'string') throw refuse(API, 'invalid-usage', 'serviceName must be a string.')
+  if (given(options.cwd) && typeof options.cwd !== 'string') throw refuse(API, 'invalid-usage', 'cwd path must be a string.')
 }
 
 /** `options.stdio`, as Electron reads it: one word for stdout and stderr, or an entry each after stdin's, which is `ignore`. */
@@ -282,6 +291,7 @@ export function createUtilityProcess (parts: RuntimeParts, launch: () => Utility
       if (typeof modulePath !== 'string' || modulePath === '') throw refuse(API, 'invalid-usage', 'Missing UtilityProcess entry script.')
       const args = Array.isArray(second) ? second.map(String) : []
       const options: ForkOptions = ((Array.isArray(second) || second === undefined || second === null ? third : second) ?? {}) as ForkOptions
+      checkOptions(options)
       const [stdout, stderr] = stdioOf(options.stdio)
       if (!parts.app.app.isReady()) throw refuse(API, 'not-ready', 'utilityProcess cannot be created before app is ready.')
 
@@ -304,7 +314,7 @@ export function createUtilityProcess (parts: RuntimeParts, launch: () => Utility
       }
 
       const own = parts.global.process
-      const name = typeof options.serviceName === 'string' && options.serviceName !== '' ? options.serviceName : DEFAULT_NAME
+      const name = options.serviceName !== undefined && options.serviceName !== null && options.serviceName !== '' ? options.serviceName : DEFAULT_NAME
       return new UtilityProcess({
         runtime: siteUrl(parts.global, config.processRuntime),
         key,
@@ -315,7 +325,7 @@ export function createUtilityProcess (parts: RuntimeParts, launch: () => Utility
         identity: config.identity,
         argv: [own?.execPath ?? '', modulePath, ...args],
         env: environmentOf(options.env ?? own?.env ?? {}),
-        cwd: typeof options.cwd === 'string' && options.cwd !== '' ? options.cwd : undefined,
+        cwd: options.cwd !== undefined && options.cwd !== null && options.cwd !== '' ? options.cwd : undefined,
         stdout,
         stderr,
         name
