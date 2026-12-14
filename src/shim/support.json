@@ -1113,13 +1113,20 @@
           "members": [
             "isAnyArrayBuffer", "isArgumentsObject", "isArrayBuffer", "isArrayBufferView", "isBigInt64Array",
             "isBigIntObject", "isBigUint64Array", "isBooleanObject", "isBoxedPrimitive", "isDataView",
-            "isDate", "isFloat32Array", "isFloat64Array", "isGeneratorObject", "isInt16Array", "isInt32Array",
-            "isInt8Array", "isMap", "isMapIterator", "isNumberObject", "isPromise", "isRegExp", "isSet",
-            "isSetIterator", "isSharedArrayBuffer", "isStringObject", "isSymbolObject", "isTypedArray",
-            "isUint16Array", "isUint32Array", "isUint8Array", "isUint8ClampedArray", "isWeakMap", "isWeakSet"
+            "isDate", "isFloat32Array", "isFloat64Array", "isInt16Array", "isInt32Array", "isInt8Array",
+            "isMap", "isNumberObject", "isPromise", "isRegExp", "isSet", "isSharedArrayBuffer",
+            "isStringObject", "isSymbolObject", "isTypedArray", "isUint16Array", "isUint32Array",
+            "isUint8Array", "isUint8ClampedArray", "isWeakMap", "isWeakSet"
           ],
           "note": "",
           "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["isGeneratorObject", "isMapIterator", "isSetIterator"],
+          "note": "Answer `true` for anything that carries the string tag of their kind, a plain object and a Proxy of one included (Node: `false`). No call tells these three from a look-alike without advancing the value.",
+          "report": "true for anything with the tag of the kind",
           "absent": false
         },
         {

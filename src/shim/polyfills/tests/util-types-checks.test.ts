@@ -1,9 +1,10 @@
-// The 34 `util/types` checks the table files as full, each read against Node's own over every kind of value a program
+// The 31 `util/types` checks the table files as full, each read against Node's own over every kind of value a program
 // hands one: a primitive, a plain object, a boxed primitive, each typed array, a buffer, a collection and its
 // iterators, a generator, a promise, a regular expression, a date and `arguments`, then over an object that only carries
 // the tag, the prototype or the Proxy of a kind (Node reads the internal slot: it answers false for all of them, and for
-// a Proxy of every kind, however the Proxy is made). The checks the table files as partial, different or unsupported are
-// held in src/shim/tests/support-claims.test.ts and the table test.
+// a Proxy of every kind, however the Proxy is made). The three it files as different (`isGeneratorObject`,
+// `isMapIterator`, `isSetIterator`) are held below to the note that says what passes them. The other checks the table
+// files as partial, different or unsupported are held in src/shim/tests/support-claims.test.ts and the table test.
 
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -14,7 +15,10 @@ import type { SupportTable } from '../../support-table.js'
 import types from '../util-types.js'
 
 const table = JSON.parse(readFileSync(fileURLToPath(new URL('../../support.json', import.meta.url)), 'utf8')) as SupportTable
-const fullChecks = table.modules.find((module) => module.name === 'util/types')?.rows.filter((row) => row.level === 'full').flatMap((row) => row.members) ?? []
+const typesRows = table.modules.find((module) => module.name === 'util/types')?.rows ?? []
+const fullChecks = typesRows.filter((row) => row.level === 'full').flatMap((row) => row.members)
+/** The three whose intrinsics have no method that leaves the value alone: filed as different. */
+const BY_ADVANCING = ['isGeneratorObject', 'isMapIterator', 'isSetIterator']
 
 function args (): IArguments {
   return (function (..._rest: unknown[]) { return arguments })(1, 2)
@@ -82,8 +86,8 @@ const IMPOSTORS: Record<string, unknown> = {
 }
 
 describe('util/types, the checks the table files as full', () => {
-  it('name the 34 the table lists, all functions', () => {
-    expect(fullChecks).toHaveLength(34)
+  it('name the 31 the table lists, all functions', () => {
+    expect(fullChecks).toHaveLength(31)
     expect(fullChecks.filter((name) => typeof (types as Record<string, unknown>)[name] !== 'function')).toEqual([])
   })
 
@@ -92,6 +96,12 @@ describe('util/types, the checks the table files as full', () => {
     const real = (nodeTypes as unknown as Record<string, (value: unknown) => boolean>)[name]
     const differ = Object.entries(VALUES).filter(([, value]) => shim?.(value) !== real?.(value)).map(([kind]) => kind)
     expect(differ).toEqual([])
+  })
+
+  it.each(BY_ADVANCING)('%s, filed as different, still answers as Node does for every value of a real kind', (name) => {
+    const shim = (types as unknown as Record<string, (value: unknown) => boolean>)[name]
+    const real = (nodeTypes as unknown as Record<string, (value: unknown) => boolean>)[name]
+    expect(Object.entries(VALUES).filter(([, value]) => shim?.(value) !== real?.(value)).map(([kind]) => kind)).toEqual([])
   })
 
   it('answers true for a value of the kind each check names, which is what a probe set with no true proves nothing about', () => {
@@ -108,10 +118,17 @@ describe('util/types, a value that only looks like the kind', () => {
     expect(shim.isMap?.(new Map())).toBe(true)
   })
 
-  const BY_ADVANCING = ['isGeneratorObject', 'isMapIterator', 'isSetIterator']
+  it('files the three no call can tell without advancing the value as different, and the note says what passes them', () => {
+    const rows = typesRows.filter((row) => BY_ADVANCING.some((name) => row.members.includes(name)))
+    expect(rows.map((row) => [row.level, [...row.members].sort()])).toEqual([['different', [...BY_ADVANCING].sort()]])
+    expect(rows[0]?.note).toMatch(/anything that carries the (string )?tag/)
+    expect(rows[0]?.note).toContain('Proxy')
+    expect(fullChecks).not.toEqual(expect.arrayContaining(BY_ADVANCING))
+    expect(fullChecks).toHaveLength(31)
+  })
 
   it('answers as Node does for an impostor of each of the 31 a slot can tell: a tag, a prototype or a Proxy of the kind is not one', () => {
-    const differ = fullChecks.filter((name) => !BY_ADVANCING.includes(name)).flatMap((name) => {
+    const differ = fullChecks.flatMap((name) => {
       const shim = (types as unknown as Record<string, (value: unknown) => boolean>)[name]
       const real = (nodeTypes as unknown as Record<string, (value: unknown) => boolean>)[name]
       return Object.entries(IMPOSTORS).filter(([, value]) => shim?.(value) !== real?.(value)).map(([kind]) => `${name}(${kind})`)
@@ -133,7 +150,7 @@ describe('util/types, a value that only looks like the kind', () => {
   })
 
   it('differs from Node for exactly those three, so a new difference is a new finding', () => {
-    const differing = fullChecks.filter((name) => {
+    const differing = [...fullChecks, ...BY_ADVANCING].filter((name) => {
       const shim = (types as unknown as Record<string, (value: unknown) => boolean>)[name]
       const real = (nodeTypes as unknown as Record<string, (value: unknown) => boolean>)[name]
       return Object.values(IMPOSTORS).some((value) => shim?.(value) !== real?.(value))
