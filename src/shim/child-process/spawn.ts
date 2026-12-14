@@ -17,6 +17,7 @@ import { ChildProcess, type StdioMode } from './child.js'
 import { loadProgram, spawnError } from './program.js'
 import { createRemoteWorker, hasChildHost } from './host-client.js'
 import { runSpawnSync, type SpawnSyncRequest } from './spawn-sync.js'
+import { queueFromEventLoop } from '../uncaught.js'
 
 export type StdioOption = StdioMode | 'ipc' | 'overlapped' | null | undefined
 
@@ -81,7 +82,7 @@ export function applyLifetime (child: ChildProcess, options: SpawnOptions): void
     const abort = (): void => {
       if (child.kill(killSignal)) child.emit('error', abortError(options.signal?.reason))
     }
-    if (options.signal.aborted) queueMicrotask(abort)
+    if (options.signal.aborted) queueFromEventLoop(abort)
     else options.signal.addEventListener('abort', abort, { once: true })
   }
   if (options.timeout !== undefined && options.timeout > 0) {

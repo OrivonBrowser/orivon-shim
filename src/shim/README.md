@@ -140,9 +140,11 @@ an app that handled the first. `tests/support/`'s lifecycle suites run under bot
 ([`uncaught.ts`](uncaught.ts)), as a throw from a callback of Node's event loop is. The shim hears the browser through
 promises, where a throw would only reject the promise: the page would print an unhandled rejection that neither
 `process.on('uncaughtException')` nor the page's window 'error' handler hears. So every promise callback that runs the
-app's code (an emit, an 'error' with no listener among them, a push, a callback the app passed) runs it through
-`fromEventLoop`, which keeps its order and throws what it threw again from `process.nextTick`; `globals.ts` reports
-that to an 'uncaughtException' listener, or else to the page's own error handling.
+app's code (an emit, an 'error' with no listener among them, a push, a callback the app passed, the callback of an `fs`
+call) runs it through `fromEventLoop`, which keeps its order and throws what it threw again from `process.nextTick`;
+`globals.ts` reports that to an 'uncaughtException' listener, or else to the page's own error handling. A microtask the
+shim queues to run the app's code later goes through `queueFromEventLoop`: the page reports a bare microtask's throw to
+the window's 'error' event alone. What the app's `checkServerIdentity` throws is the same (`net/README.md`).
 
 **`node-errors.ts` synthesises errnos in Linux numbering** (`d-0078`). Node's differ on macOS and
 Windows, but code branches on `err.code`, and the renderer has no platform table to read.

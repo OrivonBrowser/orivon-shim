@@ -9,6 +9,7 @@ import { FORK_LIVENESS_SYMBOL } from '../worker/symbols.js'
 import { existsSyncCore } from './core-sync.js'
 import { confineSync, fsError, pathText, type PathLike } from './paths.js'
 import { normalizeNoticePath, subscribe, type WatchKind } from './notices.js'
+import { queueFromEventLoop } from '../uncaught.js'
 
 export interface WatchOptions {
   persistent?: boolean
@@ -84,7 +85,7 @@ export class FSWatcher extends EventEmitter {
     this.#closed = true
     this.#unsubscribe?.()
     this.#unsubscribe = undefined
-    queueMicrotask(() => { this.emit('close') })
+    queueFromEventLoop(() => { this.emit('close') })
   }
 }
 

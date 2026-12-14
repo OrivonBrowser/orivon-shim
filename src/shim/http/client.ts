@@ -19,6 +19,7 @@ import { HttpResponseParser, concatBytes, type ParsedResponseHead } from './pars
 import { IncomingMessage } from './message.js'
 import { abortError, codedError, connResetError, toNodeError } from '../node-errors.js'
 import { toBytes } from '../stream-bytes.js'
+import { queueFromEventLoop } from '../uncaught.js'
 import { Socket, kDial, type NetDialFn } from '../net/socket.js'
 import { resolveRequestOptions, type ResolvedRequestOptions } from './options.js'
 
@@ -112,7 +113,7 @@ export class ClientRequest extends Writable {
     const createConnection = options.createConnection
     if (createConnection === undefined) {
       const socket = obtainSocket()
-      queueMicrotask(() => this.onSocket(socket))
+      queueFromEventLoop(() => { this.onSocket(socket) })
       return
     }
     let settled = false
@@ -124,7 +125,7 @@ export class ClientRequest extends Writable {
     })
     if (!settled && typeof returned === 'object' && returned !== null) {
       settled = true
-      queueMicrotask(() => this.onSocket(returned as RequestSocket))
+      queueFromEventLoop(() => { this.onSocket(returned as RequestSocket) })
     }
   }
 
@@ -311,7 +312,7 @@ export class ClientRequest extends Writable {
   abort (): void {
     if (this.aborted) return
     this.aborted = true
-    queueMicrotask(() => this.emit('abort'))
+    queueFromEventLoop(() => { this.emit('abort') })
     this.destroy()
   }
 

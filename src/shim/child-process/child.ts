@@ -9,6 +9,7 @@ import { EventEmitter } from 'events'
 import { Readable, Writable } from 'stream'
 import { codedError } from '../node-errors.js'
 import { lineSink } from '../wasi/stdio.js'
+import { queueFromEventLoop } from '../uncaught.js'
 import type { OrivonServer } from '../worker/orivon-server.js'
 import type { FromWorker, StreamName, ToWorker, WorkerLike } from '../worker/protocol.js'
 
@@ -130,7 +131,7 @@ export class ChildProcess extends EventEmitter {
 
   /** The child never started: Node's order is 'error', then 'close'. */
   fail (error: Error): void {
-    queueMicrotask(() => {
+    queueFromEventLoop(() => {
       if (this.#ended) return
       this.emit('error', error)
       this.#finish((error as { errno?: number }).errno ?? -1, null, false)
@@ -145,7 +146,7 @@ export class ChildProcess extends EventEmitter {
     this.#killing = true
     this.killed = true
     this.#worker?.terminate()
-    queueMicrotask(() => { this.#finish(null, name) })
+    queueFromEventLoop(() => { this.#finish(null, name) })
     return true
   }
 
@@ -157,12 +158,12 @@ export class ChildProcess extends EventEmitter {
     if (!this.#options.ipc) throw codedError(Error, 'ERR_IPC_CHANNEL_CLOSED', 'Channel closed')
     if (!this.connected) {
       const error = codedError(Error, 'ERR_IPC_CHANNEL_CLOSED', 'Channel closed')
-      queueMicrotask(() => { if (callback === undefined) this.emit('error', error); else callback(error) })
+      queueFromEventLoop(() => { if (callback === undefined) this.emit('error', error); else callback(error) })
       return false
     }
     const payload = this.#options.serialization === 'json' ? JSON.parse(JSON.stringify(message) ?? 'null') as unknown : message
     this.#post({ type: 'ipc', message: payload })
-    if (callback !== undefined) queueMicrotask(() => { callback(null) })
+    if (callback !== undefined) queueFromEventLoop(() => { callback(null) })
     return true
   }
 
@@ -170,7 +171,7 @@ export class ChildProcess extends EventEmitter {
     if (!this.connected) throw codedError(Error, 'ERR_IPC_DISCONNECTED', 'IPC channel is already disconnected')
     this.connected = false
     this.#post({ type: 'disconnect' })
-    queueMicrotask(() => this.emit('disconnect'))
+    queueFromEventLoop(() => { this.emit('disconnect') })
   }
 
   ref (): void {}
@@ -236,7 +237,7 @@ export class ChildProcess extends EventEmitter {
     this.#ended = true
     this.exitCode = code
     this.signalCode = signal
-    if (this.connected) { this.connected = false; queueMicrotask(() => this.emit('disconnect')) }
+    if (this.connected) { this.connected = false; queueFromEventLoop(() => { this.emit('disconnect') }) }
     this.#worker?.terminate()
     void this.#server?.dispose()
     this.#inherit.stdout.flush()
@@ -245,7 +246,7 @@ export class ChildProcess extends EventEmitter {
     const outputs = [this.stdout, this.stderr].filter((stream): stream is Readable => stream !== null)
     let open = outputs.length
     const closed = (): void => { if (--open === 0) this.emit('close', code, signal) }
-    if (open === 0) queueMicrotask(() => this.emit('close', code, signal))
+    if (open === 0) queueFromEventLoop(() => { this.emit('close', code, signal) })
     for (const stream of outputs) {
       stream.once('close', closed)
       stream.push(null)

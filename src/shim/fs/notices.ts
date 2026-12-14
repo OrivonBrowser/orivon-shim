@@ -13,6 +13,7 @@
 
 import { CREATE_IN_PLACE } from './flags.js'
 import { PICKED_ROOT } from '../../shim-electron/picked-paths.js'
+import { queueFromEventLoop } from '../uncaught.js'
 
 export type WatchKind = 'rename' | 'change'
 export type NoticeListener = (path: string, kind: WatchKind) => void
@@ -44,7 +45,7 @@ export function normalizeNoticePath (path: string): string {
 }
 
 function dispatch (path: string, kind: WatchKind): void {
-  for (const listener of [...local]) queueMicrotask(() => { if (local.has(listener)) listener(path, kind) })
+  for (const listener of [...local]) queueFromEventLoop(() => { if (local.has(listener)) listener(path, kind) })
 }
 
 function tellCount (): void {

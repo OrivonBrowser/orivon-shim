@@ -6,6 +6,7 @@
 
 import { Buffer } from 'buffer'
 import cryptoBrowserify from 'crypto-browserify'
+import { queueFromEventLoop } from '../uncaught.js'
 
 const SUBTLE_HASH: Readonly<Record<string, string>> = { sha1: 'SHA-1', sha256: 'SHA-256', sha384: 'SHA-384', sha512: 'SHA-512' }
 
@@ -34,5 +35,5 @@ export const pbkdf2 = ((...args: unknown[]): void => {
   const done = callback as (error: Error | null, key: Buffer) => void
   subtle.importKey('raw', passwordBytes as BufferSource, 'PBKDF2', false, ['deriveBits'])
     .then(async (key) => await subtle.deriveBits({ name: 'PBKDF2', hash, salt: saltBytes as BufferSource, iterations }, key, keylen * 8))
-    .then((bits) => { queueMicrotask(() => { done(null, Buffer.from(bits)) }) }, fallback)
+    .then((bits) => { queueFromEventLoop(() => { done(null, Buffer.from(bits)) }) }, fallback)
 }) as Pbkdf2

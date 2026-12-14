@@ -17,6 +17,7 @@ import { validateHeaderName, validateHeaderValue } from './header-validation.js'
 import { CODING_CHUNKED, CONNECTION_CLOSE } from './header-tokens.js'
 import { codedError } from '../node-errors.js'
 import { toBytesJoined } from '../stream-bytes.js'
+import { queueFromEventLoop } from '../uncaught.js'
 
 export type OutgoingSocket = Duplex & { cork?: () => void, uncork?: () => void, setTimeout?: (msecs: number, callback?: () => void) => unknown }
 type WriteCallback = (error?: Error | null) => void
@@ -229,7 +230,7 @@ export class OutgoingMessage extends Stream {
     const encoding = typeof encodingOrCallback === 'string' ? encodingOrCallback : undefined
     if (this.finished) {
       if (data !== null) this.writeBody(data, encoding, done ?? NOOP, true)
-      else if (done !== undefined) queueMicrotask(() => done(codedError(Error, 'ERR_STREAM_ALREADY_FINISHED', 'Cannot call end after a stream was finished')))
+      else if (done !== undefined) queueFromEventLoop(() => { done(codedError(Error, 'ERR_STREAM_ALREADY_FINISHED', 'Cannot call end after a stream was finished')) })
       return this
     }
     if (done !== undefined) this.once('finish', done)
@@ -246,7 +247,7 @@ export class OutgoingMessage extends Stream {
       ? codedError(Error, 'ERR_STREAM_WRITE_AFTER_END', 'write after end')
       : this.destroyed ? codedError(Error, 'ERR_STREAM_DESTROYED', 'Cannot call write after a stream was destroyed') : null
     if (failure !== null) {
-      queueMicrotask(() => { if (!this.destroyed) this.emit('error', failure); callback(failure) })
+      queueFromEventLoop(() => { if (!this.destroyed) this.emit('error', failure); callback(failure) })
       return false
     }
     const bytes = encodeChunk(chunk, encoding)
@@ -254,7 +255,7 @@ export class OutgoingMessage extends Stream {
       this.contentLength = fromEnd ? bytes.length : null
       this._implicitHeader()
     }
-    if (!this._hasBody || bytes.length === 0) { queueMicrotask(() => callback()); return true }
+    if (!this._hasBody || bytes.length === 0) { queueFromEventLoop(() => { callback() }); return true }
     if (!this.chunkedEncoding) return this.sendHead(bytes, callback)
     // The last chunk rides with the body of an end(): one socket write for a whole small response.
     if (fromEnd) { this.lastChunkQueued = true; return this.sendHead(toBytesJoined([this.frameChunk(bytes), this.lastChunk()]), callback) }
@@ -272,7 +273,7 @@ export class OutgoingMessage extends Stream {
   private sendEnd (): void {
     if (this.chunkedEncoding && this._hasBody && !this.lastChunkQueued) this.sendHead(this.lastChunk(), undefined)
     else this.sendHead(null, undefined)
-    queueMicrotask(() => this.checkFinished())
+    queueFromEventLoop(() => { this.checkFinished() })
   }
 
   /** Writes `body`, preceded by the head when it has not gone out yet. */
@@ -283,7 +284,7 @@ export class OutgoingMessage extends Stream {
       parts.push(Buffer.from(this._header, 'latin1'))
     }
     if (body !== null) parts.push(body)
-    if (parts.length === 0) { if (callback !== undefined) queueMicrotask(() => callback()); return true }
+    if (parts.length === 0) { if (callback !== undefined) queueFromEventLoop(() => { callback() }); return true }
     if (parts.length === 2 && (parts[1] as Uint8Array).length > COALESCE_LIMIT) {
       const [head, rest] = parts as [Uint8Array, Uint8Array]
       this.writeSocket(head, undefined)
@@ -300,7 +301,7 @@ export class OutgoingMessage extends Stream {
   private writeSocket (bytes: Uint8Array, callback: WriteCallback | undefined): boolean {
     const socket = this.socket
     if (socket === null || socket.destroyed) {
-      if (callback !== undefined) queueMicrotask(() => callback(codedError(Error, 'ERR_STREAM_DESTROYED', 'Cannot call write after a stream was destroyed')))
+      if (callback !== undefined) queueFromEventLoop(() => { callback(codedError(Error, 'ERR_STREAM_DESTROYED', 'Cannot call write after a stream was destroyed')) })
       return false
     }
     this.pendingWrites++
@@ -319,7 +320,7 @@ export class OutgoingMessage extends Stream {
     this.finishEmitted = true
     this.emit('finish')
     this.detachSocket()
-    queueMicrotask(() => this._socketClosed())
+    queueFromEventLoop(() => { this._socketClosed() })
   }
 
   /** The connection is gone, or the response is complete: 'close' once. */
