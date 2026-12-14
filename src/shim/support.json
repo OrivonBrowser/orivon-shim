@@ -781,7 +781,7 @@
         {
           "level": "security",
           "members": ["Sign", "Verify", "createSign", "createVerify"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. ECDSA signatures are deterministic, so their bytes differ from Node's. RSA-PSS and the `ieee-p1363` encoding are not supported.",
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. ECDSA signatures are deterministic, so their bytes differ from Node's. RSA-PSS is not supported, and `dsaEncoding: 'ieee-p1363'` in `sign` or `verify` is refused by name.",
           "report": "not constant-time: signing runs as JavaScript",
           "absent": false
         },
