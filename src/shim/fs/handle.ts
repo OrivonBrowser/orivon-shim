@@ -1,5 +1,5 @@
 // fs.open's Node shape, over orivon.fs.open's FileHandle (handles.ts).
-// THE LOCAL CURSOR IS THIS FILE'S WHOLE REASON TO EXIST: the contract
+// THE LOCAL CURSOR (cursor.ts) IS THIS FILE'S WHOLE REASON TO EXIST: the contract
 // deliberately has no implicit file position (handles.ts's own FileHandle
 // doc comment -- a cursor is mutable state across an async IPC boundary,
 // unsafe with a torrent writer's many in-flight positional writes), so
@@ -17,6 +17,7 @@
 // SCOPE LIMIT: FileHandle#createReadStream/createWriteStream below refuse by name: no Node stream is built over
 // the handle's readable()/writable() yet.
 
+import { EventEmitter } from 'events'
 import type { FileHandle } from '../../contracts/handles.js'
 import { getOrivon } from '../orivon-global.js'
 import { toNodeStats, type NodeStats } from './stats.js'
@@ -26,6 +27,7 @@ import { announce, canCreate, watchersExist } from './notices.js'
 import { normalizeOpenFlags, openFlagged, openFlaggedSync } from './flags.js'
 import { assertMode, confine, confineSync, fsError, guarded, type PathLike } from './paths.js'
 import { refuseShim } from '../errors.js'
+import { isAppendFlag, LocalCursor, SyncLocalCursor } from './cursor.js'
 import {
   assertRootOpenAllowed, isRootPath, rootDirectoryHandle, rootDirectoryHandleSync, rootReadError, rootTruncateError, rootWriteError
 } from './root.js'
@@ -38,23 +40,6 @@ export type NodeCallback<T> = (error: Error | null, result?: T) => void
 export interface NodeFsReadResult { bytesRead: number, buffer: Uint8Array }
 export interface NodeFsWriteResult { bytesWritten: number, buffer: Uint8Array }
 
-/** Node's own append-mode flag spellings -- the only ones that start the local cursor anywhere but 0. */
-const APPEND_FLAGS = new Set(['a', 'ax', 'a+', 'ax+', 'as', 'as+'])
-
-class LocalCursor {
-  private position: number
-  constructor (start: number) { this.position = start }
-
-  async run (requested: number | null | undefined, op: (position: number) => Promise<number>): Promise<number> {
-    const usesCursor = requested === null || requested === undefined || requested === -1
-    const position = usesCursor ? this.position : requested
-    const bytes = await op(position)
-    if (usesCursor) this.position += bytes
-    return bytes
-  }
-}
-
-export function isAppendFlag (flags: string): boolean { return APPEND_FLAGS.has(flags) }
 
 async function initialCursor (handle: FileHandle, flags: string): Promise<number> {
   if (!isAppendFlag(flags)) return 0
@@ -103,7 +88,8 @@ function badFdSync (fd: number, syscall: string): Error & { code: string } {
   return openByFd.has(fd) ? crossFamilyFd(syscall, 'fs.open') : badFd(syscall)
 }
 
-export class NodeFileHandle {
+/** Node's FileHandle is an event emitter, and its one event is `'close'` (emitted by the first `close()`, see below). */
+export class NodeFileHandle extends EventEmitter {
   readonly fd: number
   private readonly handle: FileHandle
   private readonly cursor: LocalCursor
@@ -111,8 +97,10 @@ export class NodeFileHandle {
   private readonly isRoot: boolean
   /** The confined path, which `stat()` derives `ino` from so it agrees with a stat of the same path. */
   private readonly identity: string
+  private closeEmitted = false
 
   private constructor (fd: number, handle: FileHandle, cursor: LocalCursor, identity: string, isRoot = false) {
+    super()
     this.fd = fd
     this.handle = handle
     this.cursor = cursor
@@ -215,9 +203,15 @@ export class NodeFileHandle {
   /** No mode to set (permissions.ts): succeeds while the descriptor is open. */
   async chmod (mode: unknown): Promise<void> { assertMode(mode) }
 
-  async close (): Promise<void> {
+  /** Node's order: the close starts, then the first call emits `'close'` (a listener's error leaves the call), then the call returns the close's promise. */
+  close (): Promise<void> {
     openByFd.delete(this.fd)
-    await guarded(async () => { await this.handle.close() }, { syscall: 'close' })
+    const closing = guarded(async () => { await this.handle.close() }, { syscall: 'close' })
+    if (!this.closeEmitted) {
+      this.closeEmitted = true
+      this.emit('close')
+    }
+    return closing
   }
 
   /** Real Node's own FileHandle stream methods: no Node stream is built over the handle's readable()/writable() yet, so these refuse by name rather than return one that moves no byte. */
@@ -368,20 +362,6 @@ export function fsync (fd: number, callback: NodeCallback<void>): void {
 // model (this file's header owns that reasoning); a Sync fd is not
 // recognised by the callback family above, or vice versa (openByFdSync's own
 // doc comment says why). ----------------------------------------------
-
-class SyncLocalCursor {
-  private position: number
-  constructor (start: number) { this.position = start }
-
-  /** LocalCursor.run, without the await: `op` already returns its byte count, not a Promise of one. */
-  run (requested: number | null | undefined, op: (position: number) => number): number {
-    const usesCursor = requested === null || requested === undefined || requested === -1
-    const position = usesCursor ? this.position : requested
-    const bytes = op(position)
-    if (usesCursor) this.position += bytes
-    return bytes
-  }
-}
 
 /** initialCursor's synchronous twin: seeds the cursor at the file's current size for an append flag, 0 otherwise. */
 function initialCursorSync (handle: SyncFileHandleWire, flags: string): number {

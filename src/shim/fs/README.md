@@ -2,7 +2,7 @@
 
 **What lives here.** Callback `fs`, `fs.promises`, `FileHandle` and the `fs` streams, all over
 one shared async core (`core.ts`) so the two surfaces cannot drift. `handle.ts` rebuilds Node's
-implicit file position, which `orivon.fs` deliberately lacks.
+implicit file position (`cursor.ts` holds it), which `orivon.fs` deliberately lacks.
 
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
 [`../encoding.ts`](../encoding.ts), [`../unimplemented.ts`](../unimplemented.ts),
