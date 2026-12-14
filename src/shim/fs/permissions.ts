@@ -7,6 +7,7 @@
 import { doAccess } from './core.js'
 import { assertMode, confineSync, fsError, pathText, type PathLike } from './paths.js'
 import type { NodeCallback } from './handle.js'
+import { fromEventLoop } from '../uncaught.js'
 
 export async function doChmod (path: PathLike, mode: unknown): Promise<void> {
   assertMode(mode)
@@ -15,7 +16,10 @@ export async function doChmod (path: PathLike, mode: unknown): Promise<void> {
 
 export function chmod (path: PathLike, mode: unknown, callback: NodeCallback<void>): void {
   assertMode(mode)
-  doAccess(path, 'chmod').then(() => callback(null), (error) => callback(error as Error))
+  doAccess(path, 'chmod').then(
+    () => { fromEventLoop(() => { callback(null) }) },
+    (error) => { fromEventLoop(() => { callback(error as Error) }) }
+  )
 }
 
 export const lchmod = chmod

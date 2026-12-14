@@ -31,7 +31,7 @@ import {
 } from './root.js'
 import { guardedSync, syncFsWithOpen, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
 import { pickedOpen, pickedTarget, READ_CHUNK } from './picked.js'
-import { throwUncaught } from '../uncaught.js'
+import { fromEventLoop, throwUncaught } from '../uncaught.js'
 
 export type NodeCallback<T> = (error: Error | null, result?: T) => void
 
@@ -257,8 +257,8 @@ export function open (path: PathLike, ...args: readonly unknown[]): void {
   const callback = args[args.length - 1] as NodeCallback<number>
   const flags = args.length > 1 ? args[0] as string | number | null : null
   openHandle(path, flags).then(
-    (handle) => callback(null, handle.fd),
-    (error) => callback(error as Error)
+    (handle) => { fromEventLoop(() => { callback(null, handle.fd) }) },
+    (error) => { fromEventLoop(() => { callback(error as Error) }) }
   )
 }
 
@@ -270,7 +270,7 @@ function throwFailure (error: Error | null): void {
 export function close (fd: number, callback: NodeCallback<void> = throwFailure): void {
   const handle = openByFd.get(fd)
   if (handle === undefined) { callback(badFdAsync(fd, 'close')); return }
-  handle.close().then(() => callback(null), (error) => callback(error as Error))
+  handle.close().then(() => { fromEventLoop(() => { callback(null) }) }, (error) => { fromEventLoop(() => { callback(error as Error) }) })
 }
 
 export function read (
@@ -280,8 +280,8 @@ export function read (
   const handle = openByFd.get(fd)
   if (handle === undefined) { callback(badFdAsync(fd, 'read'), 0, buffer); return }
   handle.read(buffer, offset, length, position).then(
-    (result) => callback(null, result.bytesRead, result.buffer),
-    (error) => callback(error as Error, 0, buffer)
+    (result) => { fromEventLoop(() => { callback(null, result.bytesRead, result.buffer) }) },
+    (error) => { fromEventLoop(() => { callback(error as Error, 0, buffer) }) }
   )
 }
 
@@ -323,15 +323,15 @@ export function write (fd: number, data: Uint8Array | string, ...args: readonly 
   const handle = openByFd.get(fd)
   if (handle === undefined) { callback(badFdAsync(fd, 'write'), 0, buffer); return }
   handle.write(buffer, offset, length, position).then(
-    (result) => callback(null, result.bytesWritten, result.buffer),
-    (error) => callback(error as Error, 0, buffer)
+    (result) => { fromEventLoop(() => { callback(null, result.bytesWritten, result.buffer) }) },
+    (error) => { fromEventLoop(() => { callback(error as Error, 0, buffer) }) }
   )
 }
 
 export function fstat (fd: number, callback: NodeCallback<NodeStats>): void {
   const handle = openByFd.get(fd)
   if (handle === undefined) { callback(badFdAsync(fd, 'fstat')); return }
-  handle.stat().then((stat) => callback(null, stat), (error) => callback(error as Error))
+  handle.stat().then((stat) => { fromEventLoop(() => { callback(null, stat) }) }, (error) => { fromEventLoop(() => { callback(error as Error) }) })
 }
 
 export function ftruncate (fd: number, callback: NodeCallback<void>): void
@@ -341,7 +341,7 @@ export function ftruncate (fd: number, ...args: readonly unknown[]): void {
   const length = args.length > 1 ? args[0] as number : 0
   const handle = openByFd.get(fd)
   if (handle === undefined) { callback(badFdAsync(fd, 'ftruncate')); return }
-  handle.truncate(length).then(() => callback(null), (error) => callback(error as Error))
+  handle.truncate(length).then(() => { fromEventLoop(() => { callback(null) }) }, (error) => { fromEventLoop(() => { callback(error as Error) }) })
 }
 
 export function fchmod (fd: number, mode: unknown, callback: NodeCallback<void>): void {
@@ -358,7 +358,7 @@ export function fchmodSync (fd: number, mode: unknown): void {
 export function fsync (fd: number, callback: NodeCallback<void>): void {
   const handle = openByFd.get(fd)
   if (handle === undefined) { callback(badFdAsync(fd, 'fsync')); return }
-  handle.sync().then(() => callback(null), (error) => callback(error as Error))
+  handle.sync().then(() => { fromEventLoop(() => { callback(null) }) }, (error) => { fromEventLoop(() => { callback(error as Error) }) })
 }
 
 // ---- openSync/readSync/writeSync/fstatSync/closeSync (ADR-0016's Worker
