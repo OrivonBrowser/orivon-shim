@@ -53,7 +53,7 @@ const singleDes = (api) => { const cipher = api.createCipheriv('des-cbc', Buffer
 out.singleDes = [attempt(() => singleDes(shim)), attempt(() => singleDes(real))]
 out.unusualCipher = attempt(() => shim.createCipheriv('chacha20-poly1305', Buffer.alloc(32), Buffer.alloc(12), { authTagLength: 16 }).update('x').length)
 
-// Signatures: ECDSA is deterministic here, random in Node; RSA-PSS and ieee-p1363 are not supported.
+// Signatures: ECDSA is deterministic here, random in Node; RSA-PSS is refused and ieee-p1363 is refused by name.
 const { privateKey: ecPrivate, publicKey: ecPublic } = real.generateKeyPairSync('ec', { namedCurve: 'prime256v1', privateKeyEncoding: { type: 'sec1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } })
 const sign = (api) => hex(api.createSign('sha256').update('data').sign(ecPrivate))
 out.ecdsa = { shim: [sign(shim), sign(shim)], real: [sign(real), sign(real)] }
@@ -61,7 +61,9 @@ out.ecdsaVerified = [shim.createVerify('sha256').update('data').verify(ecPublic,
 const { privateKey: rsaPrivate, publicKey: rsaPublic } = real.generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'pkcs1', format: 'pem' } })
 out.rsaSign = [hex(shim.createSign('sha256').update('data').sign(rsaPrivate)) === hex(real.createSign('sha256').update('data').sign(rsaPrivate)), shim.createVerify('sha256').update('data').verify(rsaPublic, real.createSign('sha256').update('data').sign(rsaPrivate))]
 out.pss = attempt(() => shim.createSign('sha256').update('data').sign({ key: rsaPrivate, padding: real.constants.RSA_PKCS1_PSS_PADDING }).length)
-out.p1363 = { shim: shim.createSign('sha256').update('data').sign({ key: ecPrivate, dsaEncoding: 'ieee-p1363' }).length, real: real.createSign('sha256').update('data').sign({ key: ecPrivate, dsaEncoding: 'ieee-p1363' }).length }
+out.p1363 = { shim: attempt(() => shim.createSign('sha256').update('data').sign({ key: ecPrivate, dsaEncoding: 'ieee-p1363' }).length), real: real.createSign('sha256').update('data').sign({ key: ecPrivate, dsaEncoding: 'ieee-p1363' }).length }
+out.p1363Verify = attempt(() => shim.createVerify('sha256').update('data').verify({ key: ecPublic, dsaEncoding: 'ieee-p1363' }, real.createSign('sha256').update('data').sign({ key: ecPrivate, dsaEncoding: 'ieee-p1363' })))
+out.derExplicit = attempt(() => shim.createSign('sha256').update('data').sign({ key: ecPrivate, dsaEncoding: 'der' }).length > 64)
 
 // Diffie-Hellman and ECDH.
 const dhA = shim.getDiffieHellman('modp14'); dhA.generateKeys()
@@ -164,10 +166,14 @@ describe('signatures', () => {
     expect(out.rsaSign).toEqual([true, true])
   })
 
-  it('RSA-PSS is refused, and ieee-p1363 is not honoured: the signature is DER, where Node\'s is the 64 bytes of r and s', () => {
+  it('RSA-PSS is refused, and ieee-p1363 is refused by name where Node\'s signature is the 64 bytes of r and s', () => {
     expect(out.pss).toEqual({ threw: expect.any(String) })
-    expect(out.p1363).toEqual({ shim: expect.any(Number), real: 64 })
-    expect((out.p1363 as { shim: number }).shim).toBeGreaterThan(64)
+    expect(out.p1363).toEqual({ shim: { threw: expect.stringContaining('crypto.Sign#sign does not support dsaEncoding') }, real: 64 })
+  })
+
+  it('refuses ieee-p1363 by name when a signature is verified, and signs DER when the key says dsaEncoding der', () => {
+    expect(out.p1363Verify).toEqual({ threw: expect.stringContaining('crypto.Verify#verify does not support dsaEncoding') })
+    expect(out.derExplicit).toBe(true)
   })
 })
 

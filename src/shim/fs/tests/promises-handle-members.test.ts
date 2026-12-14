@@ -89,10 +89,7 @@ describe('the FileHandle of fs.promises.open', () => {
     expect(node.filter((name) => !shim.includes(name) && !emitter.has(name)).sort()).toEqual([...ABSENT].sort())
   })
 
-  // FINDING: Node's FileHandle is an EventEmitter (it emits 'close'); the package's is not, so `on`, `once`, `off`,
-  // `emit` and the rest of the emitter's members read `undefined`, and the table's sentence lists only the seven.
-  // Remove the `.fails` when the handle is an emitter or the sentence names them.
-  it.fails('lacks only the seven the table names', async () => {
+  it('lacks only the seven the table names, the members of the event emitter it is among them that it has', async () => {
     const { node, shim } = await bothNames()
     expect(node.filter((name) => !shim.includes(name)).sort()).toEqual([...ABSENT].sort())
   })

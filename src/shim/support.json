@@ -781,7 +781,7 @@
         {
           "level": "security",
           "members": ["Sign", "Verify", "createSign", "createVerify"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. ECDSA signatures are deterministic, so their bytes differ from Node's. RSA-PSS and the `ieee-p1363` encoding are not supported.",
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. ECDSA signatures are deterministic, so their bytes differ from Node's. RSA-PSS is not supported, and `dsaEncoding: 'ieee-p1363'` in `sign` or `verify` is refused by name.",
           "report": "not constant-time: signing runs as JavaScript",
           "absent": false
         },
@@ -1011,8 +1011,8 @@
         {
           "level": "partial",
           "members": ["pipeline", "finished"],
-          "note": "Reject generator stages and `{ signal }`.",
-          "report": "generator stages and signal are rejected",
+          "note": "`pipeline` rejects a generator or async function stage and an options object (`{ signal }`, `{ end }`), and `finished` rejects `{ signal }`, each by name, before it takes a stream.",
+          "report": "generator stages and signal are rejected by name",
           "absent": false
         }
       ]

@@ -1,7 +1,8 @@
 // `stream/promises` wraps the older stream package's callback `pipeline` and `finished`, so what that package takes,
-// they take: streams only. A generator or an async function as a stage is refused with a TypeError, and the options
-// object `{ signal }` that ends a `pipeline` call is taken for a stream, so that call rejects. `finished` hands its
-// options on and the older package ignores `signal`. Node's own take all of them. The callback forms are held in
+// they take: streams only, and no AbortSignal. A generator or an async function as a stage, and `{ signal }` given to
+// `pipeline` or to `finished`, are refused by name before the older package sees a stream: the promise rejects with an
+// error that names the call and what to use, and no stream is touched. Node's own take all of them; its `{ signal }`
+// rejects with an AbortError when the signal aborts. The callback forms are held in
 // src/shim/tests/support-claims.test.ts.
 
 import { Readable as NodeReadable, Writable as NodeWritable } from 'node:stream'
@@ -32,24 +33,48 @@ describe('stream/promises pipeline', () => {
     expect(await fate(pipeline(source, upper, sink()))).toBe('resolved')
   })
 
-  it('rejects a generator stage with a bare TypeError, where Node\'s runs it', async () => {
+  it('refuses a generator stage by name, where Node\'s runs it', async () => {
     const stage = async function * (input: AsyncIterable<unknown>): AsyncGenerator<unknown> { yield * input }
     const refused = await pipeline(openSource(), stage as never, sink()).catch((error: unknown) => error)
-    expect(refused).toBeInstanceOf(TypeError)
-    expect((refused as Error).message).toMatch(/is not a function/)
+    expect(refused).toMatchObject({ name: 'OrivonShimError', api: 'stream/promises.pipeline', message: expect.stringMatching(/generator or async function/) })
     expect(await fate(nodePipeline(NodeReadable.from(['a']), stage, nodeSink()))).toBe('resolved')
   })
 
-  it('rejects an async function stage, where Node\'s runs it', async () => {
+  it('refuses an async function stage by name, as the first, a middle and the last stage, where Node\'s runs it', async () => {
     const stage = async (input: AsyncIterable<unknown>): Promise<void> => { for await (const _chunk of input) { /* drained */ } }
-    expect(await fate(pipeline(openSource(), stage as never))).toBe('rejected')
+    for (const call of [() => pipeline(stage as never, sink()), () => pipeline(openSource(), stage as never, sink()), () => pipeline(openSource(), stage as never)]) {
+      expect(await call().catch((error: unknown) => error)).toMatchObject({ name: 'OrivonShimError', api: 'stream/promises.pipeline' })
+    }
     expect(await fate(nodePipeline(NodeReadable.from(['a']), stage))).toBe('resolved')
   })
 
-  it('rejects a final options object { signal }, which Node\'s takes', async () => {
+  it('refuses a final options object { signal } by name, which Node\'s takes', async () => {
     const controller = new AbortController()
-    expect(await fate(pipeline(openSource(), sink(), { signal: controller.signal } as never))).toBe('rejected')
+    const refused = await pipeline(openSource(), sink(), { signal: controller.signal } as never).catch((error: unknown) => error)
+    expect(refused).toMatchObject({ name: 'OrivonShimError', api: 'stream/promises.pipeline', message: expect.stringMatching(/options object/) })
     expect(await fate(nodePipeline(NodeReadable.from(['a']), nodeSink(), { signal: controller.signal }))).toBe('resolved')
+  })
+
+  it('refuses before it takes a stream: nothing is piped, listened to or destroyed', async () => {
+    const source = openSource()
+    const target = sink()
+    const before = [source.listenerCount('error'), source.listenerCount('close'), target.listenerCount('error'), target.listenerCount('unpipe')]
+    await pipeline(source, target, { signal: new AbortController().signal } as never).catch(() => undefined)
+    expect([source.listenerCount('error'), source.listenerCount('close'), target.listenerCount('error'), target.listenerCount('unpipe')]).toEqual(before)
+    expect([source.destroyed, target.destroyed, source.readableFlowing]).toEqual([false, false, null])
+  })
+
+  it('refuses any final options object by name, { end: false } among them, where Node\'s takes both', async () => {
+    for (const options of [{ end: false }, { signal: undefined }, {}]) {
+      expect(await pipeline(openSource(), sink(), options as never).catch((error: unknown) => error)).toMatchObject({ name: 'OrivonShimError', api: 'stream/promises.pipeline', message: expect.stringMatching(/options object/) })
+    }
+    expect(await fate(nodePipeline(NodeReadable.from(['a']), nodeSink(), { end: false }))).toBe('resolved')
+  })
+
+  it('takes the array form, and refuses a function stage inside it', async () => {
+    expect(await fate(pipeline([pageStream.Readable.from(['a']), sink()] as never))).toBe('resolved')
+    const stage = async function * (): AsyncGenerator<unknown> { yield 1 }
+    expect(await pipeline([openSource(), stage, sink()] as never).catch((error: unknown) => error)).toMatchObject({ name: 'OrivonShimError', api: 'stream/promises.pipeline' })
   })
 })
 
@@ -62,21 +87,38 @@ describe('stream/promises finished', () => {
     expect(await fate(finished(stream))).toBe('resolved')
   })
 
-  it('is given { signal } and ignores it: the promise does not settle when the signal aborts, where Node\'s rejects', async () => {
+  it('refuses { signal } by name at once, where Node\'s rejects with an AbortError when the signal aborts', async () => {
     const controller = new AbortController()
-    const waiting = fate(finished(openSource(), { signal: controller.signal } as never))
-    const nodeWaiting = fate(nodeFinished(new NodeReadable({ read () {} }), { signal: controller.signal }))
+    const refused = await finished(openSource(), { signal: controller.signal } as never).catch((error: unknown) => error)
+    expect(refused).toMatchObject({ name: 'OrivonShimError', api: 'stream/promises.finished', message: expect.stringMatching(/\{ signal \}/) })
+    const nodeWaiting = nodeFinished(new NodeReadable({ read () {} }), { signal: controller.signal })
     controller.abort()
-    expect(await nodeWaiting).toBe('rejected')
-    expect(await waiting).toBe('pending')
+    await expect(nodeWaiting).rejects.toMatchObject({ name: 'AbortError', code: 'ABORT_ERR' })
   })
 
-  // FINDING: the table says stream/promises `pipeline` and `finished` "reject generator stages and { signal }". Only
-  // pipeline does: finished hands { signal } to the older package, which ignores it, so the promise stays pending when
-  // the signal is already aborted. Remove the `.fails` when finished rejects it, or the row is reworded.
-  it.fails('finished rejects { signal }, as the table says', async () => {
-    const aborted = AbortSignal.abort()
-    expect(await fate(finished(openSource(), { signal: aborted } as never))).toBe('rejected')
+  it('refuses { signal } already aborted, and for a stream that has already ended', async () => {
+    const ended = new pageStream.PassThrough()
+    ended.resume()
+    ended.end()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    for (const stream of [openSource(), ended]) {
+      expect(await finished(stream, { signal: AbortSignal.abort() } as never).catch((error: unknown) => error)).toMatchObject({ name: 'OrivonShimError', api: 'stream/promises.finished' })
+    }
+  })
+
+  it('hands the older package\'s other options on: { readable: false } waits for the writable side only', async () => {
+    const duplex = new pageStream.PassThrough()
+    const waiting = fate(finished(duplex, { readable: false } as never))
+    duplex.end()
+    expect(await waiting).toBe('resolved')
+  })
+
+  it('takes { signal: undefined } for no signal, as Node\'s does', async () => {
+    const stream = new pageStream.PassThrough()
+    const waiting = fate(finished(stream, { signal: undefined } as never))
+    stream.end()
+    stream.resume()
+    expect(await waiting).toBe('resolved')
   })
 
   it('rejects a generator in place of a stream', async () => {

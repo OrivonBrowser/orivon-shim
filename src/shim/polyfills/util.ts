@@ -4,11 +4,13 @@
 // package gets wrong or predates: a promisify keyed on Node's registry symbol
 // (the package's own is a private Symbol no library can set), inherits with
 // Node's setPrototypeOf semantics (the package's `inherits` replaces the
-// prototype, dropping methods already on it), isDeepStrictEqual, and the
-// TextEncoder/TextDecoder Node re-exports. README.md's Design notes has why
+// prototype, dropping methods already on it), isDeepStrictEqual, the
+// TextEncoder/TextDecoder Node re-exports, and the `types` checks of a kind with an internal slot (brand-checks.ts: the
+// package answers from a tag or a prototype, which an impostor carries). README.md's Design notes has why
 // the package is used despite its dependency tree.
 
 import utilPackage from 'util/util.js'
+import * as brandChecks from './brand-checks.js'
 import { isDeepEqual } from './deep-equal.js'
 import { nodeModule } from './module-proxy.js'
 
@@ -79,6 +81,7 @@ export const inspect = utilPackage.inspect
  */
 export const types = nodeModule('util.types', {
   ...utilPackage.types,
+  ...brandChecks,
   isProxy: (_value: unknown): boolean => false,
   isExternal: (_value: unknown): boolean => false,
   isModuleNamespaceObject: (value: unknown): boolean => typeof value === 'object' && value !== null && Object.prototype.toString.call(value) === '[object Module]'

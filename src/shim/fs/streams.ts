@@ -24,7 +24,8 @@
 
 import { Readable, Writable } from 'stream'
 import { Buffer } from 'buffer'
-import { isAppendFlag, NodeFileHandle } from './handle.js'
+import { isAppendFlag } from './cursor.js'
+import { NodeFileHandle } from './handle.js'
 import { toBytes } from '../stream-bytes.js'
 import type { PathLike } from './paths.js'
 import { fromEventLoop, queueFromEventLoop } from '../uncaught.js'
