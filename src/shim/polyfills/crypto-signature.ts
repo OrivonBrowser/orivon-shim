@@ -23,13 +23,10 @@ function guarded<T extends object> (make: (algorithm: string) => T, name: 'sign'
   return function (algorithm: string): T {
     const instance = make(algorithm)
     const own = (instance as Signature)[name] as (this: unknown, ...args: unknown[]) => unknown
-    Object.defineProperty(instance, name, {
-      value (this: unknown, key: unknown, ...rest: unknown[]) {
-        refuseP1363(api, key)
-        return Reflect.apply(own, this, [key, ...rest])
-      },
-      writable: true, configurable: true
-    })
+    ;(instance as Record<string, unknown>)[name] = function (this: unknown, key: unknown, ...rest: unknown[]) {
+      refuseP1363(api, key)
+      return Reflect.apply(own, this, [key, ...rest])
+    }
     return instance
   }
 }
