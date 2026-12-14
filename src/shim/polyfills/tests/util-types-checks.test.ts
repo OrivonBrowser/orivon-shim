@@ -161,7 +161,7 @@ describe('util/types, the checks that read an internal slot', () => {
   const detached = new ArrayBuffer(4)
   structuredClone(detached, { transfer: [detached] })
   const otherRealm = runInNewContext('({ map: new Map(), set: new Set(), date: new Date(0), regexp: /x/, buffer: new ArrayBuffer(2), shared: new SharedArrayBuffer(2), promise: Promise.resolve() })') as Record<string, unknown>
-  class Retagged extends Map<unknown, unknown> { get [Symbol.toStringTag] (): string { return 'Something else' } }
+  class Retagged extends Map<unknown, unknown> { override get [Symbol.toStringTag] (): string { return 'Something else' } }
   const overridden = new Retagged()
 
   /** A value of the kind, or of the kind a check must not name, with what Node answers for it. */
