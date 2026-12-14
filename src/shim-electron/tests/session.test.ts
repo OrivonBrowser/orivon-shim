@@ -40,11 +40,40 @@ describe('session', () => {
     expect(defaultSession.protocol).toBe(protocol)
   })
 
-  it('the session and its cookies are emitters whose events never fire, and webRequest is an object to hang listeners on', () => {
+  it('the session is an emitter whose events never fire, and webRequest is an object to hang listeners on', () => {
     const { defaultSession } = createSession(deps())
     expect(defaultSession.on('will-download', () => { throw new Error('never') })).toBe(defaultSession)
-    expect(defaultSession.cookies.on('changed', () => {})).toBe(defaultSession.cookies)
     expect([defaultSession.listenerCount('will-download'), typeof defaultSession.webRequest]).toEqual([1, 'object'])
+  })
+
+  it('cookies is a store of the session\'s own: set, get, remove and flushStore work, changed fires, and every partition answers the same one', async () => {
+    const { defaultSession, fromPartition } = createSession(deps())
+    const heard: string[] = []
+    defaultSession.cookies.on('changed', (_event: unknown, cookie: { name: string }, cause: string, removed: boolean) => { heard.push(`${cookie.name} ${cause} ${removed}`) })
+    await defaultSession.cookies.set({ url: 'https://www.youtube.com', name: 'SOCS', value: 'CAI', sameSite: 'no_restriction' })
+    await expect(fromPartition('persist:other').cookies.get({ name: 'SOCS' })).resolves.toMatchObject([{ name: 'SOCS', value: 'CAI', domain: 'www.youtube.com', secure: true }])
+    await defaultSession.cookies.remove('https://www.youtube.com', 'SOCS')
+    await expect(defaultSession.cookies.flushStore()).resolves.toBeUndefined()
+    expect(heard).toEqual(['SOCS explicit false', 'SOCS explicit true'])
+  })
+
+  it('the cookies with an expiry go to the store the realm gives and come back from it; the ones without do not', async () => {
+    let text: string | undefined
+    const storage = { load: async () => text, save: async (given: string) => { text = given } }
+    const first = createSession(deps({ storage })).defaultSession
+    await first.cookies.set({ url: 'https://a.test/', name: 'kept', value: '1', expirationDate: Date.now() / 1000 + 3600 })
+    await first.cookies.set({ url: 'https://a.test/', name: 'lasts-the-visit', value: '2' })
+    await first.cookies.flushStore()
+    const second = createSession(deps({ storage })).defaultSession
+    await expect(second.cookies.get()).resolves.toMatchObject([{ name: 'kept', session: false }])
+  })
+
+  it('a listener of changed that throws goes where the runtime reports an error with no caller, and does not fail the call', async () => {
+    const reported: unknown[] = []
+    const { defaultSession } = createSession(deps({ report: (error) => { reported.push(error) } }))
+    defaultSession.cookies.on('changed', () => { throw new Error('mine') })
+    await expect(defaultSession.cookies.set({ url: 'https://a.test/', name: 'a', value: 'b' })).resolves.toBeUndefined()
+    expect(reported).toHaveLength(1)
   })
 
   it('a member nothing gives throws by name, on the module, the session, its cookies and its webRequest', () => {

@@ -121,6 +121,19 @@ by `orivon.secrets`
 the sync trio cannot be (`safe-storage.ts` says why), and `false` is the signal Element Desktop's
 and AirGap Vault's documented non-keyring fallbacks check for.
 
+**`session.cookies` is a store of the session's own, and only the shim's requests send it (`cookie-jar.ts`,
+`session-cookies.ts`, `cookie-fetch.ts`, `cookie-storage.ts`).** In Electron an app's session has a cookie store that
+nothing else shares, and so it does here: the jar is never the person's browser cookies for the site or for any other (a
+page can write neither, and must not). `get`, `set`, `remove`, `flushStore` and the `changed` event
+(`event, cookie, cause, removed`) are Electron's; a cookie with an expiry is written to `<sessionData>/Network/Cookies.json`
+of the app's private files and is back at the next start, and one without lasts until the page goes. A page's `fetch`
+cannot send a `Cookie` header, so the cookies reach a server one way: `net.fetch` and `session.fetch` ask the jar, and when
+a cookie applies to the address (or the app wrote a `Cookie` header itself, which a page drops) the request is made by the
+realm's own `http` or `https` over `orivon.net`, redirects included, and each `Set-Cookie` of an answer is kept. Every other
+request is the page's `fetch` untouched, and the page's own `fetch`, images, frames and `document.cookie` neither send these
+cookies nor change the jar. The client asks for `identity` encoding and decodes an answer that comes compressed anyway; it
+does not know the public suffix list. Electron's `net.request` is not built, so nothing else sends.
+
 **`app-links.ts` backs the links half of `app` on `orivon.app`, and answers differently from Electron where the person
 decides.** `setAsDefaultProtocolClient(scheme)` returns at once, as Electron's does, but the answer is `true` only when the
 app already is the default: otherwise, after `ready`, it asks `requestSchemeHandler` (which needs a click or key press, and

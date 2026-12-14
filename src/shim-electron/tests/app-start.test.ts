@@ -84,8 +84,9 @@ describe('the start of a desktop app\'s main process', () => {
       expect(defaultSession.getUserAgent()).toBe('FakeBrowser/1.0')
       defaultSession.setUserAgent('Example/2.0')
       for (const name of ['consent', 'region', 'theme']) {
-        await expect(defaultSession.cookies.set({ url: 'https://example.com', name, value: '1' })).rejects.toMatchObject({ name: 'ElectronShimError', api: 'session.cookies.set' })
+        await expect(defaultSession.cookies.set({ url: 'https://example.com', name, value: '1', sameSite: 'no_restriction' })).resolves.toBeUndefined()
       }
+      await expect(defaultSession.cookies.get({ url: 'https://example.com/' })).resolves.toHaveLength(3)
       defaultSession.webRequest.onBeforeSendHeaders({ urls: ['https://*.example.com/*'] }, never('onBeforeSendHeaders'))
       defaultSession.webRequest.onHeadersReceived(never('onHeadersReceived'))
       defaultSession.webRequest.onBeforeRequest({ urls: ['https://example.com/*'] }, never('onBeforeRequest'))
