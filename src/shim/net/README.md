@@ -23,7 +23,11 @@ options throw when called: a silent no-op would report an option as applied that
 **[`tls.ts`](tls.ts) passes Node's TLS options to `orivon.net.connectSecure`** (`d-0099`); the
 broker does the handshake and the verification it is asked for. A custom `checkServerIdentity`
 runs here, in Node's order, and a failing verdict closes the handle before the dial settles, so a
-queued write never reaches an unverified peer (`tls-options.ts`). STARTTLS and a prebuilt
+queued write never reaches an unverified peer (`tls-options.ts`). One that throws instead of
+returning an error is, as in Node, the process's uncaught exception (the value as thrown), and the
+socket reports no error and never `'secureConnect'`, with `authorized` false and no
+`authorizationError`. Node leaves that socket open; the shim does too under
+`rejectUnauthorized: false`, and otherwise closes it with no `'error'`, for the same reason. STARTTLS and a prebuilt
 `secureContext` refuse by name: the broker has no in-place upgrade (A226).
 
 **[`tls.ts`](tls.ts)'s `Server` is a `net.Server` whose listen call is `orivon.net.listenSecure`**, so the

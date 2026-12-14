@@ -27,7 +27,7 @@ import { Buffer } from 'buffer'
 import { isAppendFlag, NodeFileHandle } from './handle.js'
 import { toBytes } from '../stream-bytes.js'
 import type { PathLike } from './paths.js'
-import { fromEventLoop } from '../uncaught.js'
+import { fromEventLoop, queueFromEventLoop } from '../uncaught.js'
 
 const DEFAULT_CHUNK_SIZE = 64 * 1024
 
@@ -158,7 +158,7 @@ export class WriteStream extends Writable {
    */
   close (callback?: (error?: Error | null) => void): void {
     if (callback !== undefined) {
-      if (this.didClose) queueMicrotask(() => callback())
+      if (this.didClose) queueFromEventLoop(() => { callback() })
       else this.once('close', () => callback())
     }
     this.end()

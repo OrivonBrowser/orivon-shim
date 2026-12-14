@@ -5,8 +5,8 @@
 import { EventEmitter } from 'events'
 import { describe, expect, it, vi, type Mock } from 'vitest'
 import { installGlobals, NODE_IDENTITY, VIRTUAL_ROOT, VIRTUAL_TMPDIR, type GlobalsTarget } from '../globals.js'
-import { fromEventLoop, throwUncaught } from '../uncaught.js'
-import { captureUncaught } from './support/uncaught-capture.js'
+import { fromEventLoop, queueFromEventLoop, throwUncaught } from '../uncaught.js'
+import { captureUncaught, expectUncaught } from './support/uncaught-capture.js'
 
 const PATHS = { root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }
 
@@ -88,6 +88,82 @@ describe('fromEventLoop', () => {
       expect(capture.uncaught).toHaveLength(1)
     } finally {
       capture.dispose()
+    }
+  })
+})
+
+describe('queueFromEventLoop', () => {
+  it('runs in a microtask, after what is running now, in the order it was queued in', async () => {
+    const order: string[] = []
+    queueFromEventLoop(() => { order.push('first') })
+    queueMicrotask(() => { order.push('second') })
+    queueFromEventLoop(() => { order.push('third') })
+    order.push('now')
+    await Promise.resolve()
+    expect(order).toEqual(['now', 'first', 'second', 'third'])
+  })
+
+  it('makes what it throws the process\'s uncaught exception through `process.nextTick`, which a bare microtask\'s throw does not', async () => {
+    const capture = captureUncaught()
+    try {
+      queueFromEventLoop(() => { throw new Error('routed') })
+      queueMicrotask(() => { throw new Error('bare') })
+      await capture.settle()
+      expect((capture.uncaught as Error[]).map((error) => error.message).sort()).toEqual(['bare', 'routed'])
+      expect((capture.windowOnly as Error[]).map((error) => error.message)).toEqual(['bare'])
+    } finally {
+      capture.dispose()
+    }
+  })
+
+  it('keeps the next queued run going after one threw', async () => {
+    const capture = captureUncaught()
+    try {
+      const after = vi.fn()
+      queueFromEventLoop(() => { throw new Error('first') })
+      queueFromEventLoop(after)
+      await capture.settle()
+      expect(after).toHaveBeenCalledOnce()
+      expectUncaught(capture, ['first'])
+    } finally {
+      capture.dispose()
+    }
+  })
+})
+
+describe('process.stdout.write in a page', () => {
+  it('a callback that throws reaches the app\'s process.on(\'uncaughtException\') listener, as Node\'s does', async () => {
+    const realm = pageRealm()
+    const heard: unknown[] = []
+    realm.process?.on('uncaughtException', (error) => { heard.push(error) })
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const capture = captureUncaught()
+    try {
+      const thrown = new Error('write callback threw')
+      realm.process?.stdout.write('line\n', () => { throw thrown })
+      await capture.settle()
+      expect(heard).toEqual([thrown])
+      expect(capture.uncaught).toEqual([])
+      expect(realm.reportError).not.toHaveBeenCalled()
+    } finally {
+      capture.dispose()
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('with no listener reaches the page\'s own error handling', async () => {
+    const realm = pageRealm()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const capture = captureUncaught()
+    try {
+      const thrown = new Error('write callback threw')
+      realm.process?.stderr.write('line\n', () => { throw thrown })
+      await capture.settle()
+      expect(realm.reportError).toHaveBeenCalledWith(thrown)
+      expect(capture.uncaught).toEqual([])
+    } finally {
+      capture.dispose()
+      vi.restoreAllMocks()
     }
   })
 })

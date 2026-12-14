@@ -10,7 +10,7 @@
 
 import type { FromWorker, ToWorker, WorkerLike } from '../worker/protocol.js'
 import type { HostStart } from '../worker/host-protocol.js'
-import { fromEventLoop } from '../uncaught.js'
+import { fromEventLoop, queueFromEventLoop } from '../uncaught.js'
 
 /** What this file needs from `window` -- structural, so a test never touches the one real
  * global environment (`spawn.ts`'s own reason for `launchChild()`'s injectable Worker factory). */
@@ -114,7 +114,7 @@ export function createRemoteWorker (
     // in practice (it only builds a remote worker once `hasChildHost()` is
     // true), but failing the same way a start the host itself refused would
     // is cheaper than a silent hang.
-    queueMicrotask(() => { adapter.onmessage?.({ data: { type: 'failed', error: { name: 'Error', message: 'orivon: no child host on this page', code: 'ENOEXEC' } } } as MessageEvent<FromWorker>) })
+    queueFromEventLoop(() => { adapter.onmessage?.({ data: { type: 'failed', error: { name: 'Error', message: 'orivon: no child host on this page', code: 'ENOEXEC' } } } as MessageEvent<FromWorker>) })
     return adapter
   }
 

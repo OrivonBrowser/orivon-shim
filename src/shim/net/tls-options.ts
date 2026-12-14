@@ -27,6 +27,8 @@ export interface TlsVerdict {
   readonly authorized: boolean
   readonly authorizationError: string | null
   readonly error: Error | undefined
+  /** What the app's `checkServerIdentity` threw, as it threw it: Node leaves that uncaught, and the socket without a verdict. */
+  readonly thrown?: { readonly value: unknown }
 }
 
 const decoder = new TextDecoder()
@@ -151,12 +153,15 @@ export function verdictFor (handshake: Partial<SecureHandshake>, plan: TlsPlan, 
   if (!authorized && reported !== 'ERR_TLS_CERT_ALTNAME_INVALID') {
     error = verificationError(reported)
   } else {
+    let result: unknown
     try {
-      const result = check(identityHost, nodePeerCertificate(handshake.peerCertificate))
-      error = result instanceof Error ? result : undefined
+      result = check(identityHost, nodePeerCertificate(handshake.peerCertificate))
     } catch (thrown) {
-      error = thrown instanceof Error ? thrown : new Error(String(thrown))
+      // Node's onConnectSecure does not catch it: the throw is the process's uncaught exception, 'secureConnect' is
+      // never emitted, and the socket is neither authorized nor given an authorization error.
+      return { authorized: false, authorizationError: null, error: undefined, thrown: { value: thrown } }
     }
+    error = result instanceof Error ? result : undefined
   }
   if (error === undefined) return { authorized: true, authorizationError: null, error: undefined }
   const code = (error as { code?: unknown }).code

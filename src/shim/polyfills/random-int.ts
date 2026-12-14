@@ -2,6 +2,7 @@
 // `getRandomValues`.
 
 import { invalidArgType, outOfRangeError } from '../arg-errors.js'
+import { queueFromEventLoop } from '../uncaught.js'
 
 type RandomIntCallback = (error: Error | undefined, value: number) => void
 
@@ -43,6 +44,6 @@ export function randomInt (first: number, second?: number | RandomIntCallback, t
   if (!(range <= RAND_MAX)) throw outOfRangeError(minGiven ? 'max - min' : 'max', `<= ${String(RAND_MAX)}`, range)
   const value = min + uniformBelow(range)
   if (callback === undefined) return value
-  queueMicrotask(() => { callback(undefined, value) })
+  queueFromEventLoop(() => { callback(undefined, value) })
   return undefined
 }

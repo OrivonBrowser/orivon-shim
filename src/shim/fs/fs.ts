@@ -53,6 +53,7 @@ import { refusingProxy } from '../unimplemented.js'
 import { refuseShim } from '../errors.js'
 import { toNodeError } from '../node-errors.js'
 import { invalidArgType } from '../arg-errors.js'
+import { fromEventLoop } from '../uncaught.js'
 
 export { open, close, read, write, fstat, ftruncate, fsync, openSync, closeSync, readSync, writeSync, fstatSync, fchmod, fchmodSync } from './handle.js'
 export { chmod, lchmod } from './permissions.js'
@@ -86,10 +87,12 @@ export function readFile (path: PathLike, ...args: readonly unknown[]): void {
   // the two-callback form is the only one where a throw INSIDE onFulfilled
   // (here, inside the user's own callback) does not fall into onRejected and
   // re-invoke callback a second time. Node calls a callback exactly once --
-  // every wrapper below relies on this same shape for that guarantee.
+  // every wrapper below relies on this same shape for that guarantee. What the
+  // callback throws is the process's uncaught exception (../uncaught.ts), as in
+  // Node, and never a rejection of this promise.
   doReadFile(path, encodingOf(options)).then(
-    (result) => callback(null, result),
-    (error) => callback(error as Error)
+    (result) => { fromEventLoop(() => { callback(null, result) }) },
+    (error) => { fromEventLoop(() => { callback(error as Error) }) }
   )
 }
 
@@ -205,8 +208,8 @@ export function writeFile (path: PathLike, data: unknown, options: WriteFileOpti
 export function writeFile (path: PathLike, data: unknown, ...args: readonly unknown[]): void {
   const { options, callback } = splitTail<WriteFileOptions | string>(args)
   doWriteFile(path, data, options).then(
-    () => callback(null),
-    (error) => callback(error as Error)
+    () => { fromEventLoop(() => { callback(null) }) },
+    (error) => { fromEventLoop(() => { callback(error as Error) }) }
   )
 }
 
@@ -215,8 +218,8 @@ export function appendFile (path: PathLike, data: unknown, options: WriteFileOpt
 export function appendFile (path: PathLike, data: unknown, ...args: readonly unknown[]): void {
   const { options, callback } = splitTail<WriteFileOptions | string>(args)
   doAppendFile(path, data, options).then(
-    () => callback(null),
-    (error) => callback(error as Error)
+    () => { fromEventLoop(() => { callback(null) }) },
+    (error) => { fromEventLoop(() => { callback(error as Error) }) }
   )
 }
 
@@ -224,7 +227,10 @@ export function mkdir (path: PathLike, callback: NodeCallback<void>): void
 export function mkdir (path: PathLike, options: MkdirOptions, callback: NodeCallback<void>): void
 export function mkdir (path: PathLike, ...args: readonly unknown[]): void {
   const { options, callback } = splitTail<MkdirOptions>(args)
-  doMkdir(path, options).then(() => callback(null), (error) => callback(error as Error))
+  doMkdir(path, options).then(
+    () => { fromEventLoop(() => { callback(null) }) },
+    (error) => { fromEventLoop(() => { callback(error as Error) }) }
+  )
 }
 
 type ReaddirEntries = ReadonlyArray<string | Uint8Array | NodeDirent>
@@ -233,48 +239,69 @@ export function readdir (path: PathLike, callback: NodeCallback<ReaddirEntries>)
 export function readdir (path: PathLike, options: ReaddirOptions | string | null, callback: NodeCallback<ReaddirEntries>): void
 export function readdir (path: PathLike, ...args: readonly unknown[]): void {
   const { options, callback } = splitTail<ReaddirOptions | string | null>(args)
-  doReaddir(path, options).then((entries) => callback(null, entries), (error) => callback(error as Error))
+  doReaddir(path, options).then(
+    (entries) => { fromEventLoop(() => { callback(null, entries) }) },
+    (error) => { fromEventLoop(() => { callback(error as Error) }) }
+  )
 }
 
 export function stat (path: PathLike, callback: NodeCallback<NodeStats>): void
 export function stat (path: PathLike, ...args: readonly unknown[]): void {
   const { callback } = splitTail<unknown>(args)
-  doStat(path).then((result) => callback(null, result), (error) => callback(error as Error))
+  doStat(path).then(
+    (result) => { fromEventLoop(() => { callback(null, result) }) },
+    (error) => { fromEventLoop(() => { callback(error as Error) }) }
+  )
 }
 
 export function lstat (path: PathLike, callback: NodeCallback<NodeStats>): void
 export function lstat (path: PathLike, ...args: readonly unknown[]): void {
   const { callback } = splitTail<unknown>(args)
-  doStat(path, 'lstat').then((result) => callback(null, result), (error) => callback(error as Error))
+  doStat(path, 'lstat').then(
+    (result) => { fromEventLoop(() => { callback(null, result) }) },
+    (error) => { fromEventLoop(() => { callback(error as Error) }) }
+  )
 }
 
 export function rm (path: PathLike, callback: NodeCallback<void>): void
 export function rm (path: PathLike, options: RmOptions, callback: NodeCallback<void>): void
 export function rm (path: PathLike, ...args: readonly unknown[]): void {
   const { options, callback } = splitTail<RmOptions>(args)
-  doRm(path, options).then(() => callback(null), (error) => callback(error as Error))
+  doRm(path, options).then(
+    () => { fromEventLoop(() => { callback(null) }) },
+    (error) => { fromEventLoop(() => { callback(error as Error) }) }
+  )
 }
 
 export function rename (from: PathLike, to: PathLike, callback: NodeCallback<void>): void {
-  doRename(from, to).then(() => callback(null), (error) => callback(error as Error))
+  doRename(from, to).then(
+    () => { fromEventLoop(() => { callback(null) }) },
+    (error) => { fromEventLoop(() => { callback(error as Error) }) }
+  )
 }
 
 export function unlink (path: PathLike, callback: NodeCallback<void>): void {
-  doUnlink(path).then(() => callback(null), (error) => callback(error as Error))
+  doUnlink(path).then(
+    () => { fromEventLoop(() => { callback(null) }) },
+    (error) => { fromEventLoop(() => { callback(error as Error) }) }
+  )
 }
 
 export function rmdir (path: PathLike, callback: NodeCallback<void>): void
 export function rmdir (path: PathLike, options: RmdirOptions, callback: NodeCallback<void>): void
 export function rmdir (path: PathLike, ...args: readonly unknown[]): void {
   const { options, callback } = splitTail<RmdirOptions>(args)
-  doRmdir(path, options).then(() => callback(null), (error) => callback(error as Error))
+  doRmdir(path, options).then(
+    () => { fromEventLoop(() => { callback(null) }) },
+    (error) => { fromEventLoop(() => { callback(error as Error) }) }
+  )
 }
 
 function realpathCallback (path: PathLike, args: readonly unknown[]): void {
   const { options, callback } = splitTail<RealpathOptions | string | null>(args)
   doRealpath(path).then(
-    (result) => callback(null, realpathResult(result, options)),
-    (error) => callback(error as Error)
+    (result) => { fromEventLoop(() => { callback(null, realpathResult(result, options)) }) },
+    (error) => { fromEventLoop(() => { callback(error as Error) }) }
   )
 }
 
@@ -295,7 +322,10 @@ export function access (path: PathLike, callback: NodeCallback<void>): void
 export function access (path: PathLike, mode: number, callback: NodeCallback<void>): void
 export function access (path: PathLike, ...args: readonly unknown[]): void {
   const { callback } = splitTail<unknown>(args)
-  doAccess(path).then(() => callback(null), (error) => callback(error as Error))
+  doAccess(path).then(
+    () => { fromEventLoop(() => { callback(null) }) },
+    (error) => { fromEventLoop(() => { callback(error as Error) }) }
+  )
 }
 
 /** Node refuses a call without its callback before doing anything, with the callback named `cb`. */
@@ -308,21 +338,30 @@ export function copyFile (src: PathLike, dest: PathLike, callback: NodeCallback<
 export function copyFile (src: PathLike, dest: PathLike, mode: number, callback: NodeCallback<void>): void
 export function copyFile (src: PathLike, dest: PathLike, ...args: readonly unknown[]): void {
   const done = callbackOf(args.at(-1))
-  doCopyFile(src, dest, args.length > 1 ? args[0] as number : undefined).then(() => done(null), (error) => done(error as Error))
+  doCopyFile(src, dest, args.length > 1 ? args[0] as number : undefined).then(
+    () => { fromEventLoop(() => { done(null) }) },
+    (error) => { fromEventLoop(() => { done(error as Error) }) }
+  )
 }
 
 export function cp (src: PathLike, dest: PathLike, callback: NodeCallback<void>): void
 export function cp (src: PathLike, dest: PathLike, options: CpOptions, callback: NodeCallback<void>): void
 export function cp (src: PathLike, dest: PathLike, ...args: readonly unknown[]): void {
   const done = callbackOf(args.at(-1))
-  doCp(src, dest, args.length > 1 ? args[0] as CpOptions : undefined).then(() => done(null), (error) => done(error as Error))
+  doCp(src, dest, args.length > 1 ? args[0] as CpOptions : undefined).then(
+    () => { fromEventLoop(() => { done(null) }) },
+    (error) => { fromEventLoop(() => { done(error as Error) }) }
+  )
 }
 
 export function mkdtemp (prefix: PathLike, callback: NodeCallback<string | Buffer>): void
 export function mkdtemp (prefix: PathLike, options: { encoding?: string | null } | string, callback: NodeCallback<string | Buffer>): void
 export function mkdtemp (prefix: PathLike, ...args: readonly unknown[]): void {
   const done = callbackOf(args.at(-1))
-  doMkdtemp(prefix, args.length > 1 ? args[0] as { encoding?: string | null } | string : undefined).then((path) => done(null, path), (error) => done(error as Error))
+  doMkdtemp(prefix, args.length > 1 ? args[0] as { encoding?: string | null } | string : undefined).then(
+    (path) => { fromEventLoop(() => { done(null, path) }) },
+    (error) => { fromEventLoop(() => { done(error as Error) }) }
+  )
 }
 
 export interface ReadlinkOptions { encoding?: string | null }
@@ -332,7 +371,7 @@ export function readlink (path: PathLike, callback: NodeCallback<string | Buffer
 export function readlink (path: PathLike, options: ReadlinkOptions | string | null, callback: NodeCallback<string | Buffer>): void
 export function readlink (path: PathLike, ...args: readonly unknown[]): void {
   const done = callbackOf(args.at(-1))
-  doReadlink(path).catch((error) => { done(error as Error) })
+  doReadlink(path).catch((error) => { fromEventLoop(() => { done(error as Error) }) })
 }
 
 export function readlinkSync (path: PathLike, _options?: ReadlinkOptions | string | null): string | Buffer {

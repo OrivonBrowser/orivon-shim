@@ -10,7 +10,8 @@ hand-written `assert`, `querystring`, `string_decoder`, `timers`, `url` and `str
 loads: `tty`, `readline`, `http2`, `diagnostics_channel`, `async_hooks`, `perf_hooks`, `console` (with a real `Console` class over any writable streams) and `process`.
 
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
-[`../unimplemented.ts`](../unimplemented.ts) and [`../virtual-root.ts`](../virtual-root.ts)
+[`../unimplemented.ts`](../unimplemented.ts), [`../uncaught.ts`](../uncaught.ts) (the callbacks of `pbkdf2` and
+`randomInt`) and [`../virtual-root.ts`](../virtual-root.ts)
 (`os.ts`'s `homedir()`/`tmpdir()`); `module.ts` also on [`../addon/`](../addon/), which installs
 `process.dlopen` when it loads, and on [`../module-map.ts`](../module-map.ts) for
 `builtinModules`; `worker-threads.ts` also on [`../child-process/`](../child-process/)'s

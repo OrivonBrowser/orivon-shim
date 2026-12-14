@@ -7,12 +7,13 @@
 // and neither the app's 'uncaughtException' listener nor its window 'error' handler hears it.
 //
 // So every promise callback of the shim that runs the app's code (an emit, a stream's push or write callback, a
-// callback the app passed) runs it through `fromEventLoop`. It runs where it is, so the order of what happens is
-// unchanged; what it throws leaves the promise and is thrown again from the realm's `process.nextTick`, which is
-// where Node emits most of these errors too. The page's process reports a throw from there to an
-// 'uncaughtException' listener, or else to the page's own error handling (`reportError`, window 'error'), as
-// `globals.ts` says; Node's process, in a test, to its own listeners. A realm with no `process` throws it from a task
-// of its own, the realm's uncaught error.
+// callback the app passed) runs it through `fromEventLoop`, and so does a microtask the shim queues to do the same
+// later (`queueFromEventLoop`): the page reports a throw of a microtask to the window's 'error' event only. It runs
+// where it is, so the order of what happens is unchanged; what it throws leaves the promise or the microtask and is
+// thrown again from the realm's `process.nextTick`, which is where Node emits most of these errors too. The page's
+// process reports a throw from there to an 'uncaughtException' listener, or else to the page's own error handling
+// (`reportError`, window 'error'), as `globals.ts` says; Node's process, in a test, to its own listeners. A realm
+// with no `process` throws it from a task of its own, the realm's uncaught error.
 
 /** What `throwUncaught` reads of a realm: its `process`, as Node's and the page's both have it. */
 export interface UncaughtRealm {
@@ -34,4 +35,9 @@ export function fromEventLoop (run: () => void): void {
   } catch (error) {
     throwUncaught(error)
   }
+}
+
+/** `queueMicrotask(run)` for code that runs the app's: what `run` throws is `throwUncaught`, not the window's 'error' alone. */
+export function queueFromEventLoop (run: () => void): void {
+  queueMicrotask(() => { fromEventLoop(run) })
 }

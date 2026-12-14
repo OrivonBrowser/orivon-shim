@@ -24,7 +24,7 @@ import { refuseShim } from '../errors.js'
 import { openAtScope, scopeForHost } from '../bind-scope.js'
 import { portReleased, releasingPort } from '../port-releases.js'
 import type { BindScope } from '../../contracts/index.js'
-import { fromEventLoop } from '../uncaught.js'
+import { fromEventLoop, queueFromEventLoop } from '../uncaught.js'
 
 export type NetListenFn = (opts: { port: number, scope: BindScope }) => Promise<TcpServer>
 
@@ -191,7 +191,7 @@ export class Server extends EventEmitter {
     reader.read().then(({ done, value }) => {
       if (done) {
         // The broker ended the listener itself, so its port is already free.
-        if (this.handle === handle) { this.handle = null; queueMicrotask(() => { fromEventLoop(() => { this.emit('close') }) }) }
+        if (this.handle === handle) { this.handle = null; queueFromEventLoop(() => { this.emit('close') }) }
         return
       }
       fromEventLoop(() => { this.accept(value) })
@@ -227,7 +227,7 @@ export class Server extends EventEmitter {
   /** The number of accepted connections still open, delivered asynchronously as in Node. */
   getConnections (callback: (error: Error | null, count: number) => void): this {
     const count = this.connections.size
-    queueMicrotask(() => callback(null, count))
+    queueFromEventLoop(() => { callback(null, count) })
     return this
   }
 

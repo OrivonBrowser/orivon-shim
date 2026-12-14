@@ -177,7 +177,7 @@ export function installGlobals (
       write (chunk, encodingOrCallback, callback) {
         print(String(chunk).replace(/\n$/, ''))
         const done = typeof encodingOrCallback === 'function' ? encodingOrCallback as () => void : callback
-        if (done !== undefined) queueMicrotask(done)
+        if (done !== undefined) nextTick(done)
         return true
       }
     }

@@ -8,6 +8,7 @@ import type { Orivon } from '../../../contracts/capability-api.js'
 import type { FileStat } from '../../../contracts/handles.js'
 import { createFakeFileHandle } from '../../tests/support/fake-file-handle.js'
 import { PageBuffer } from '../../tests/support/page-buffer.js'
+import { captureUncaught } from '../../tests/support/uncaught-capture.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
@@ -191,20 +192,15 @@ describe('fs.writeFile -- respects options.encoding', () => {
 describe('fs.* -- a throwing callback is invoked exactly once', () => {
   async function countCallsWhenCallbackThrows (run: (cb: (err: Error | null, ...rest: readonly unknown[]) => void) => void): Promise<number> {
     let calls = 0
-    // The throw is expected to escape as an unhandled rejection now that it
-    // is no longer swallowed by a `.catch()` -- matching real Node, where an
-    // exception escaping an I/O completion callback is never re-delivered.
-    // Silenced here (ports/tests/socket.test.ts's P-F9 uses the same pattern) so
-    // this test's own deliberate throw does not fail the run; the assertion
-    // below is what actually proves the fix.
-    const onUnhandled = (): void => {}
-    process.on('unhandledRejection', onUnhandled)
+    // The throw escapes as the process's uncaught exception, as in real Node, where an exception escaping an I/O
+    // completion callback is never re-delivered (callbacks-uncaught.test.ts holds the delivery for each call).
+    const capture = captureUncaught()
     try {
       run(() => { calls++; throw new Error('user callback blew up') })
-      await new Promise((resolve) => setTimeout(resolve, 0))
-      await new Promise((resolve) => setTimeout(resolve, 0))
+      await capture.settle()
+      expect(capture.uncaught).toHaveLength(1)
     } finally {
-      process.off('unhandledRejection', onUnhandled)
+      capture.dispose()
     }
     return calls
   }
