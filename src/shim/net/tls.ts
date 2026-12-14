@@ -20,6 +20,7 @@ import { getOrivon } from '../orivon-global.js'
 import { isIP } from './isip.js'
 import { refusedConnect } from './refused.js'
 import { refuseShim, type OrivonShimError } from '../errors.js'
+import { throwUncaught } from '../uncaught.js'
 import { refusingProxy } from '../unimplemented.js'
 import { checkServerIdentity } from './tls-identity.js'
 import { nodePeerCertificate, planTls, verdictFor, type TlsPlan, type TlsVerdict } from './tls-options.js'
@@ -40,6 +41,8 @@ interface HandshakeState {
   verdict?: TlsVerdict
   /** The error verification destroyed the socket with, passed to the app unchanged. */
   failure?: Error
+  /** The app's `checkServerIdentity` threw and the socket was closed for it: the throw is the app's to hear as uncaught, the socket reports no error. */
+  closedQuietly?: boolean
 }
 
 /**
@@ -57,6 +60,16 @@ function secureDial (dial: SecureDialFn, plan: TlsPlan | OrivonShimError, state:
     const verdict = verdictFor(handle, plan, identity)
     state.handle = handle
     state.verdict = verdict
+    if (verdict.thrown !== undefined) {
+      // Node does not catch what a check throws (../net/tests/tls-check-throws.test.ts): it is the process's uncaught
+      // exception and the socket stays open without a verdict. With rejectUnauthorized this closes it quietly instead,
+      // so that no queued write reaches a peer the check did not clear.
+      throwUncaught(verdict.thrown.value)
+      if (!plan.rejectUnauthorized) return handle
+      state.closedQuietly = true
+      handle.close().catch(() => {})
+      throw new Error('checkServerIdentity threw')
+    }
     if (verdict.error !== undefined) {
       state.failure = verdict.error
       handle.close().catch(() => {})
@@ -126,7 +139,12 @@ export class TLSSocket extends Socket {
     this.authorizationError = this.state.verdict?.authorizationError ?? null
     this.alpnProtocol = this.state.handle?.alpnProtocol ?? false
     super.onConnected()
-    this.emit('secureConnect')
+    if (this.state.verdict?.thrown === undefined) this.emit('secureConnect')
+  }
+
+  protected override failDial (error: unknown, host: string, port: number): void {
+    if (this.state.closedQuietly === true) this.destroy()
+    else super.failDial(error, host, port)
   }
 
   protected override connectFailure (error: unknown, host: string, port: number): Error {

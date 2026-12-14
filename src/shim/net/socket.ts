@@ -133,7 +133,7 @@ export class Socket extends Duplex {
     }, (error: unknown) => {
       this.dialAbort = undefined
       this.connecting = false
-      fromEventLoop(() => { this.destroy(this.connectFailure(error, host, port)) })
+      fromEventLoop(() => { this.failDial(error, host, port) })
     })
     return this
   }
@@ -142,6 +142,11 @@ export class Socket extends Duplex {
   protected onConnected (): void {
     this.emit('connect')
     this.emit('ready')
+  }
+
+  /** What a dial that failed does to the socket: destroys it with the error `connectFailure` reads it as. */
+  protected failDial (error: unknown, host: string, port: number): void {
+    this.destroy(this.connectFailure(error, host, port))
   }
 
   /**
