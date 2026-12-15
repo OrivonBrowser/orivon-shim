@@ -42,8 +42,10 @@ export interface PageSeat {
   whenHost: () => Promise<PageHost>
   /** The window whose page this is, when one has been constructed: `ready-to-show` fires on it. */
   window: () => Emitter | undefined
-  /** Called with the address of a first load before any of it is kept. Throws for an address the window has no page for. */
-  accept: (address: string) => void
+  /** Called with the address and the options of a first load before any of it is kept. Throws for an address the window has no page for. */
+  accept: (address: string, options?: unknown) => void
+  /** Takes the page away, where its `webContents` can be closed: a view's. */
+  close?: (() => void) | undefined
 }
 
 /** What Electron hands a listener first. */
@@ -134,11 +136,12 @@ export interface PageLoad {
   /** `true` from the call of `load` until `did-stop-loading`. */
   readonly loading: boolean
   /**
-   * Loads `address`. One load runs at a time: one asked meanwhile waits its turn. It rejects, with nothing kept and
-   * no event fired, for a first address the seat does not accept, and for a later address that is not on the origin
-   * of the first.
+   * Loads `address`, with the options `loadURL` was given. One load runs at a time: one asked meanwhile waits its
+   * turn. It rejects, with nothing kept and no event fired, for a first address the seat does not accept, and for a
+   * later address that is not on the origin of the first. An `about:` or `data:` page has no origin to move in, so
+   * any later address is refused there.
    */
-  load: (address: string) => Promise<void>
+  load: (address: string, options?: unknown) => Promise<void>
 }
 
 export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target: LoadTarget): PageLoad {
@@ -188,8 +191,8 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     if (typeof page.PopStateEvent === 'function') page.dispatchEvent?.(new page.PopStateEvent('popstate', { state: null }))
   }
 
-  async function firstLoad (url: string): Promise<void> {
-    seat.accept(url)
+  async function firstLoad (url: string, options: unknown): Promise<void> {
+    seat.accept(url, options)
     const given = parsed(url)
     first = { url: given, entry: '' }
     address = url
@@ -210,7 +213,7 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
 
   async function laterLoad (url: string, from: URL | undefined): Promise<void> {
     const to = parsed(url)
-    if (to === undefined || from === undefined || originOf(to) !== originOf(from)) {
+    if (to === undefined || from === undefined || from.protocol === 'about:' || from.protocol === 'data:' || originOf(to) !== originOf(from)) {
       throw refuse('webContents.loadURL', 'desktop-shell',
         `this window has loaded '${address}' and cannot load '${url}': the page it shows cannot be replaced, so a later ` +
         'load can only move that page to another path, query or hash under the same scheme and host.')
@@ -228,9 +231,9 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
   return {
     get address () { return address },
     get loading () { return loading },
-    load: (url) => {
+    load: (url, options) => {
       // Asked with nothing in progress, the load begins inside this call: the address is kept, or refused, before it returns.
-      const begin = async (): Promise<void> => { await (first === undefined ? firstLoad(url) : laterLoad(url, first.url)) }
+      const begin = async (): Promise<void> => { await (first === undefined ? firstLoad(url, options) : laterLoad(url, first.url)) }
       const run = last === undefined ? begin() : last.then(begin)
       const settled = run.then(() => {}, () => {})
       last = settled

@@ -214,7 +214,7 @@ export function otherOriginXhr (Native: typeof XMLHttpRequest, deps: XhrDeps): t
       const headers: Array<[string, string]> = [...own.headers]
       let request: Request
       try {
-        request = new realm.Request(own.url.href, { method: own.method, headers, body: payload, credentials: 'include', signal: own.controller.signal })
+        request = new realm.Request(own.url.href, { method: own.method, headers, body: payload, credentials: this.withCredentials ? 'include' : 'same-origin', signal: own.controller.signal })
       } catch {
         // What the realm's Request refuses (a body it cannot take) ends as a network error does.
         own.sent = true

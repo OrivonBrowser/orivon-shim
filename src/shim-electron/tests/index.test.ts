@@ -184,7 +184,7 @@ describe('the default export', () => {
     } catch (error) {
       expect(error).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'systemPreferences.getColor' })
     }
-    expect(() => new mod.WebContentsView()).toThrow(mod.ElectronShimError)
+    expect(() => new mod.BrowserView()).toThrow(mod.ElectronShimError)
   })
 
   it('a name Electron does not have throws by name when called off the default export, and reads undefined off the namespace', async () => {

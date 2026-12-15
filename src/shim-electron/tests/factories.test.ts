@@ -32,7 +32,7 @@ const CONFIG: BootConfig = {
 const BUILT = [
   'app', 'ipcMain', 'ipcRenderer', 'BrowserWindow', 'MessageChannelMain', 'contextBridge', 'dialog', 'safeStorage', 'clipboard',
   'shell', 'powerSaveBlocker', 'desktopCapturer', 'Menu', 'MenuItem', 'Tray', 'webContents', 'session', 'protocol', 'nativeTheme',
-  'webFrame', 'net', 'screen', 'powerMonitor', 'crashReporter', 'globalShortcut', 'autoUpdater', 'nativeImage'
+  'webFrame', 'net', 'screen', 'powerMonitor', 'crashReporter', 'globalShortcut', 'autoUpdater', 'nativeImage', 'View', 'WebContentsView'
 ]
 
 function thrown (run: () => unknown): { name?: string, reason?: string, api?: string } {

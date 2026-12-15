@@ -195,6 +195,11 @@ function opaqueRedirect (classes: ResponseClasses, url: string): Response {
   return dress(new classes.Response(null, { status: 200 }), { url, redirected: false, type: 'opaqueredirect', status: 0, statusText: '', ok: false })
 }
 
+/** What a page's `fetch` answers for a `no-cors` request to another origin: an answer it cannot read. */
+export function opaqueAnswer (classes: ResponseClasses): Response {
+  return dress(new classes.Response(null, { status: 200 }), { url: '', redirected: false, type: 'opaque', status: 0, statusText: '', ok: false })
+}
+
 /**
  * Sends `request`, whose address is `first`, as the comment at the top of this file says, and answers what the last
  * address answered. Rejects with the reason of the request's signal once it aborts.

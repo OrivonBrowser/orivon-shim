@@ -9,7 +9,7 @@
 // what they built the members the support rows say do nothing, reject or throw.
 
 import { createAppCore } from './app.js'
-import { createWindowModel } from './browser-window.js'
+import { createWindowModel, viewsOf } from './browser-window.js'
 import { createClipboard } from './clipboard.js'
 import { createCookieStorage, type CookieFs } from './cookie-storage.js'
 import { contextBridgeModule } from './context-bridge.js'
@@ -148,12 +148,12 @@ function sessionNetwork (global: RealmGlobal, session: () => unknown): MainNetwo
 }
 
 /**
- * The window model, given what the page of a window an app opens with `webSecurity: false` gets: a `fetch` that
- * sends a request to another origin through the shim's client, in the window's session (`other-origins.ts`). The Node
- * layer is the tab's, whose modules a hidden window's page shares.
+ * The window model, given what the page of a window an app opens with `webSecurity: false` gets, and the page of a view
+ * with no boot: a `fetch` that sends a request to another origin through the shim's client, in the session of the
+ * page's `webContents` (`other-origins.ts`). The Node layer that sends it is the tab's.
  */
 const windowModel: CreateWindowModel = (env) => createWindowModel(env, {
-  openToOtherOrigins: (realm, contents) => {
+  openToOtherOrigins: (realm, contents, page) => {
     const network = sessionNetwork(env.global, () => contents.session)
     openToOtherOrigins(realm, {
       node: network.node,
@@ -161,6 +161,8 @@ const windowModel: CreateWindowModel = (env) => createWindowModel(env, {
       userAgent: network.userAgent,
       hooks: network.hooks,
       webContents: contents,
+      origin: page?.origin,
+      cors: page?.cors,
       warn: network.warn
     })
   }
@@ -213,11 +215,13 @@ const ownAddressModule: ModuleFactory = ({ config, windows, global }) => {
 
 /**
  * `electron.webContents`, the module: every `webContents` there is, the tab's first, which exists whether or not a
- * window was constructed; one by its id, or `undefined`; and the focused one, which is the tab's while its document
- * has the focus and `null` otherwise, a later window's page being hidden. Any other member throws by name.
+ * window was constructed, then the windows' and the views' that are not closed; one by its id, or `undefined`; and the
+ * focused one, which is the tab's while its document has the focus and `null` otherwise, a later window's page being
+ * hidden. Any other member throws by name.
  */
 const webContentsModule: ModuleFactory = ({ windows, global }) => {
-  const all = (): unknown[] => [...new Set([windows.tab, ...windows.all().map((window) => window.webContents)])]
+  const all = (): unknown[] => [...new Set<unknown>([windows.tab, ...windows.all().map((window) => window.webContents), ...viewsOf(windows)?.contents() ?? []])]
+    .filter((contents) => (contents as { isDestroyed?: () => boolean }).isDestroyed?.() !== true)
   return {
     webContents: refusingProxy({
       getAllWebContents: all,
@@ -240,10 +244,16 @@ const remoteModule: ModuleFactory = ({ windows, global }) => ({
   getGlobal: (name: string) => global[String(name)]
 })
 
+/** `View` and `WebContentsView`: the window model's (`web-contents-view.ts`). */
+const viewsModule: ModuleFactory = ({ windows }) => {
+  const views = viewsOf(windows)
+  return views === undefined ? {} : { View: views.View, WebContentsView: views.WebContentsView }
+}
+
 /** Every file's share of `electron`, in the order composed: a later one replaces an earlier one's export of the same name. */
 const MODULES: readonly ModuleFactory[] = [
   ipcModule, contextBridgeModule, fileUrlsModule, dialogModule, safeStorageModule, clipboardModule, shellModule,
-  powerSaveBlockerModule, desktopCapturerModule, webContentsModule, remoteModule,
+  powerSaveBlockerModule, desktopCapturerModule, webContentsModule, viewsModule, remoteModule,
   menuModule, trayModule, sessionModule, protocolModule, nativeThemeModule, webFrameModule, netModule, screenModule, utilityProcessModule,
   ownAddressModule
 ]

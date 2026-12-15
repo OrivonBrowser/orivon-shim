@@ -142,13 +142,13 @@ describe('the start of a desktop app\'s main process', () => {
 
   it('refuses by name what a tab cannot do, and nothing else of a start', async () => {
     const { runtime, tasks, reported } = await booted()
-    const { session, net, shell, WebContentsView, BrowserWindow } = runtime.require('electron') as ElectronModule
+    const { session, net, shell, BrowserView, BrowserWindow } = runtime.require('electron') as ElectronModule
     runtime.parts.app.ready()
     const named = (api: string): object => ({ name: 'ElectronShimError', api, message: expect.stringContaining(api) })
     await expect(session.defaultSession.setProxy({ proxyRules: 'socks5://127.0.0.1:9050' })).rejects.toMatchObject(named('session.setProxy'))
     await expect(session.defaultSession.clearCache()).rejects.toMatchObject(named('session.clearCache'))
     expect(() => net.request('https://example.com/')).toThrow(expect.objectContaining(named('net.request')))
-    expect(() => new WebContentsView()).toThrow(expect.objectContaining(named('WebContentsView')))
+    expect(() => new BrowserView()).toThrow(expect.objectContaining(named('BrowserView')))
     expect(() => shell.showItemInFolder('/orivon/app/file.txt')).toThrow(expect.objectContaining(named('shell.showItemInFolder')))
     expect(new BrowserWindow().id).toBe(1)
     expect(() => new BrowserWindow({ title: 'Settings' })).toThrow(expect.objectContaining({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'BrowserWindow' }))

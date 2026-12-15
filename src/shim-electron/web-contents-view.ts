@@ -1,0 +1,303 @@
+// `View`, `WebContentsView`, and the `contentView` of a window.
+//
+// In Electron a `WebContentsView` holds a page of its own, its `webContents`, which a window shows at the view's bounds
+// once the view is added to the window's `contentView`, and which an app also keeps unattached, as a hidden worker.
+// Here the page of a view runs in a frame of the tab (`view-frame.ts` says which pages it can be), and the view is
+// drawn over the tab's page at its bounds while it is shown: added, through its parents, to the content view of the
+// first window, which is the tab, with it and every view above it visible. A view anywhere else (unattached, removed,
+// hidden, or in a later window, which runs hidden) keeps its page laid out at its bounds and never painted. Views are
+// stacked as Electron stacks them: a later child over an earlier one, a child over its parent.
+//
+// A window's `contentView` is a `WebContentsView` whose `webContents` is the window's, as in Electron; it is laid out
+// at the window's content size, and its own page is the window's, which it neither moves nor hides.
+//
+// A view's `webContents` is a `webContents` as every window's is (`web-contents.ts`), in the session its
+// `webPreferences.session` is, or else the partition `webPreferences.partition` names. Its `close()` takes the frame
+// away and destroys it. A page with no boot gets, before it is written, the network the window model is given for it
+// (`WindowModelOptions.openToOtherOrigins`): its requests leave as a page of the origin it has in Electron would send
+// them, in the view's session.
+
+import { EventEmitter } from './emitter.js'
+import { refuse } from './errors.js'
+import type { BrowserWindowLike, FrameJoin, PageHost, RealmGlobal } from './seams.js'
+import { addViewFrame, frameHost, placeFrame, readViewAddress, writePage, type FramePlace, type ViewLoadOptions } from './view-frame.js'
+import type { WebContents } from './web-contents.js'
+import type { PageSeat, PageWindow } from './window-load.js'
+
+export interface Rectangle { x: number, y: number, width: number, height: number }
+
+/** What of a view's `webPreferences` is read. */
+export interface ViewPreferences {
+  readonly session?: unknown
+  readonly partition?: unknown
+  /** `false`: the page's requests to another origin are read whatever the answer allows, as with a window's. */
+  readonly webSecurity?: unknown
+}
+
+/** What a view's page in a frame the build lists is joined with. */
+export interface ListedFrame {
+  readonly element: HTMLIFrameElement
+  readonly path: string
+  readonly contents: WebContents
+  /** What `getCurrentWindow()` answers in the page. */
+  readonly owner: BrowserWindowLike
+  readonly webSecurity: boolean
+}
+
+/** What the window model gives the views. */
+export interface ViewDeps {
+  /** The tab's realm, whose document holds the frames. */
+  readonly tab: RealmGlobal
+  /** The pages the build lists hidden after the first. */
+  readonly listed: ReadonlyArray<{ readonly path: string }>
+  /** A new `webContents` over `seat`, with the next id, in the session `preferences` name. */
+  readonly contents: (seat: PageSeat, preferences: ViewPreferences | undefined) => WebContents
+  /** Waits for the boot of a listed page's frame to join the app, as a later window's does. */
+  readonly join: (frame: ListedFrame) => Promise<FrameJoin>
+  /** Called with the realm of a page no boot holds, before any of it is written: the origin it has in Electron, and whether it keeps web security. */
+  readonly openPage?: ((realm: RealmGlobal, contents: WebContents, page: { readonly origin: string, readonly cors: boolean }) => void) | undefined
+  /** The first window, whose content view is drawn in the tab. */
+  readonly first: () => BrowserWindowLike | undefined
+  /** The content size of `window`. */
+  readonly sizeOf: (window: BrowserWindowLike) => { width: number, height: number }
+  readonly task: (run: () => void) => void
+  readonly report: (error: unknown) => void
+  /** Called with each view's `webContents` as it is made: `web-contents-created`. */
+  readonly created: (contents: WebContents) => void
+}
+
+interface ViewState {
+  parent: ViewLike | undefined
+  readonly children: ViewLike[]
+  bounds: Rectangle
+  visible: boolean
+  background: string | undefined
+  radius: number
+  /** The window whose content view this is. */
+  window: BrowserWindowLike | undefined
+  /** The frame of a `WebContentsView`'s page, once its first load made one. */
+  frame: HTMLIFrameElement | undefined
+}
+
+// Under a symbol, as `web-contents.ts` keeps its state: a member called through a Proxy still finds it.
+const VIEW = Symbol('orivon.electron.view')
+/** The options key by which a window's content view is made over the window's own `webContents`. */
+const OWN = Symbol('orivon.electron.contentView')
+
+const EMPTY: Rectangle = { x: 0, y: 0, width: 0, height: 0 }
+
+function rectangle (given: unknown): Rectangle {
+  if (typeof given !== 'object' || given === null) throw new TypeError(`Error processing argument at index 0, conversion failure from ${String(given)}`)
+  const whole = (value: unknown): number => typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : 0
+  const { x, y, width, height } = given as Partial<Record<keyof Rectangle, unknown>>
+  return { x: whole(x), y: whole(y), width: whole(width), height: whole(height) }
+}
+
+/** A `View`: what the window model and a test read of one. */
+export interface ViewLike extends EventEmitter {
+  readonly [VIEW]: ViewState
+  readonly children: ViewLike[]
+  addChildView (view: ViewLike, index?: number): void
+  removeChildView (view: ViewLike): void
+  setBounds (bounds: Rectangle): void
+  getBounds (): Rectangle
+  setVisible (visible: boolean): void
+  getVisible (): boolean
+  setBackgroundColor (color: string): void
+  setBorderRadius (radius: number): void
+}
+
+export interface Views {
+  readonly View: new () => ViewLike
+  readonly WebContentsView: new (options?: { webPreferences?: ViewPreferences, webContents?: unknown }) => ViewLike & { readonly webContents: WebContents }
+  /** The content view of `window`, made at the first ask. */
+  contentViewOf: (window: BrowserWindowLike) => ViewLike
+  /** The `webContents` of every view made, in order. */
+  contents: () => readonly WebContents[]
+}
+
+export function createViews (deps: ViewDeps): Views {
+  const framed = new Set<ViewLike>()
+  const made: WebContents[] = []
+  const contentViews = new WeakMap<BrowserWindowLike, ViewLike>()
+
+  /** Places every view's frame: where it is in the tab's content view, shown and stacked, or hidden at its own bounds. */
+  const layout = (): void => {
+    const places = new Map<ViewLike, FramePlace>()
+    let order = 0
+    const walk = (view: ViewLike, x: number, y: number, shown: boolean): void => {
+      for (const child of view[VIEW].children) {
+        const { bounds, visible, background, radius } = child[VIEW]
+        const left = x + bounds.x
+        const top = y + bounds.y
+        places.set(child, { x: left, y: top, width: bounds.width, height: bounds.height, shown: shown && visible, order: ++order, background, radius })
+        walk(child, left, top, shown && visible)
+      }
+    }
+    const first = deps.first()
+    const root = first === undefined ? undefined : contentViews.get(first)
+    if (root !== undefined) walk(root, 0, 0, root[VIEW].visible)
+    for (const view of framed) {
+      const { frame, bounds, background, radius } = view[VIEW]
+      if (frame === undefined) continue
+      placeFrame(frame, places.get(view) ?? { ...bounds, shown: false, order: 0, background, radius })
+    }
+  }
+
+  /** Whether `view` is `ancestor` or below it. */
+  const within = (view: ViewLike, ancestor: ViewLike): boolean => {
+    for (let at: ViewLike | undefined = view; at !== undefined; at = at[VIEW].parent) if (at === ancestor) return true
+    return false
+  }
+
+  class View extends EventEmitter implements ViewLike {
+    readonly [VIEW]: ViewState = { parent: undefined, children: [], bounds: { ...EMPTY }, visible: true, background: undefined, radius: 0, window: undefined, frame: undefined }
+
+    /** The views added to this one, the lowest first. */
+    get children (): ViewLike[] { return [...this[VIEW].children] }
+
+    /** Adds `view` over the others, or at `index`; a view this one holds already is moved to the top, and one another view holds leaves it. */
+    addChildView (view: ViewLike, index?: number): void {
+      if (!(view instanceof View)) throw new TypeError('Error processing argument at index 0, conversion failure from ' + String(view))
+      if (within(this, view)) throw refuse('View.addChildView', 'invalid-usage', 'a view cannot be added to itself or to a view it holds.')
+      const before = view[VIEW].parent?.[VIEW].children
+      before?.splice(before.indexOf(view), 1)
+      const { children } = this[VIEW]
+      const at = typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < children.length ? index : children.length
+      children.splice(at, 0, view)
+      view[VIEW].parent = this
+      layout()
+    }
+
+    /** Takes `view` out of this one; a view it does not hold is left as it is. */
+    removeChildView (view: ViewLike): void {
+      const { children } = this[VIEW]
+      const at = children.indexOf(view)
+      if (at === -1) return
+      children.splice(at, 1)
+      view[VIEW].parent = undefined
+      layout()
+    }
+
+    /** Where the view sits in its parent. A window's content view is at the window's content size. */
+    setBounds (bounds: Rectangle): void {
+      this[VIEW].bounds = rectangle(bounds)
+      layout()
+      deps.task(() => { try { this.emit('bounds-changed') } catch (error) { deps.report(error) } })
+    }
+
+    getBounds (): Rectangle {
+      const { window, bounds } = this[VIEW]
+      return window === undefined ? { ...bounds } : { x: 0, y: 0, ...deps.sizeOf(window) }
+    }
+
+    setVisible (visible: boolean): void {
+      this[VIEW].visible = Boolean(visible)
+      layout()
+    }
+
+    getVisible (): boolean { return this[VIEW].visible }
+
+    /** The colour behind a view's page while it is shown. A view with no page paints nothing. */
+    setBackgroundColor (color: string): void {
+      this[VIEW].background = String(color)
+      layout()
+    }
+
+    setBorderRadius (radius: number): void {
+      this[VIEW].radius = typeof radius === 'number' && Number.isFinite(radius) ? radius : 0
+      layout()
+    }
+  }
+
+  class WebContentsView extends View {
+    readonly webContents: WebContents
+
+    constructor (options: { webPreferences?: ViewPreferences, webContents?: unknown, [OWN]?: BrowserWindowLike } | null = {}) {
+      super()
+      const own = options?.[OWN]
+      if (own !== undefined) {
+        this.webContents = own.webContents as WebContents
+        this[VIEW].window = own
+        return
+      }
+      if (options?.webContents !== undefined) {
+        throw refuse('WebContentsView', 'desktop-shell', 'a view here holds a page of its own, made with it: a webContents made elsewhere cannot move into it.')
+      }
+      const preferences = options?.webPreferences ?? undefined
+      this.webContents = deps.contents(seatOf(this, preferences), preferences)
+      made.push(this.webContents)
+      deps.created(this.webContents)
+    }
+  }
+
+  /** The seat of a view's page: empty until its first load opens the frame. */
+  const seatOf = (view: WebContentsView, preferences: ViewPreferences | undefined): PageSeat => {
+    let realm: () => RealmGlobal | undefined = () => undefined
+    let host: PageHost | undefined
+    let opened = (_host: PageHost): void => {}
+    const joined = new Promise<PageHost>((resolve) => { opened = (given) => { host = given; resolve(given) } })
+    const webSecurity = preferences?.webSecurity !== false
+    return {
+      foreign: true,
+      realm: () => realm(),
+      host: () => host,
+      whenHost: () => joined,
+      window: () => undefined,
+      accept: (address, options) => {
+        const page = readViewAddress(address, options as ViewLoadOptions | undefined, deps.listed)
+        const contents = view.webContents
+        const element = addViewFrame(deps.tab, contents.id, page.kind === 'listed' ? page.path : undefined)
+        view[VIEW].frame = element
+        framed.add(view)
+        layout()
+        if (page.kind === 'listed') {
+          const owner = new ViewWindow(contents)
+          void deps.join({ element, path: page.path, contents, owner, webSecurity }).then((frame) => {
+            realm = () => frame.global
+            opened(frame.page)
+          })
+          return
+        }
+        const frame = element.contentWindow as unknown as PageWindow | null
+        if (frame === null) throw refuse('webContents.loadURL', 'desktop-shell', 'the frame of this view has no page to write.')
+        realm = () => frame
+        deps.openPage?.(frame, contents, { origin: page.kind === 'written' ? page.origin : 'null', cors: webSecurity })
+        if (page.kind === 'written') writePage(frame, page.html, page.base)
+        opened(frameHost(frame, deps.report))
+      },
+      close: () => {
+        const { frame } = view[VIEW]
+        view[VIEW].frame = undefined
+        framed.delete(view)
+        realm = () => undefined
+        frame?.remove()
+      }
+    }
+  }
+
+  const contentViewOf = (window: BrowserWindowLike): ViewLike => {
+    let view = contentViews.get(window)
+    if (view === undefined) {
+      view = new WebContentsView({ [OWN]: window })
+      contentViews.set(window, view)
+    }
+    return view
+  }
+
+  return { View, WebContentsView, contentViewOf, contents: () => made }
+}
+
+/** What `getCurrentWindow()` answers in the page of a view the build lists: a window whose `webContents` is the view's. */
+class ViewWindow extends EventEmitter implements BrowserWindowLike {
+  readonly id: number
+  readonly webContents: WebContents
+  constructor (webContents: WebContents) {
+    super()
+    this.id = webContents.id
+    this.webContents = webContents
+  }
+
+  loadURL (url: string, options?: unknown): Promise<void> { return this.webContents.loadURL(url, options) }
+  loadFile (path: string, options?: unknown): Promise<void> { return this.webContents.loadFile(path, options) }
+}

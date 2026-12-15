@@ -82,18 +82,18 @@ export async function openTab (site: Site, html: string, before?: (tab: HeldPage
   return held
 }
 
-/** The element of the frame the window model added to the tab for window `id`, or `null` before it has. */
-export function frameOf (tab: HeldPage, id: number): Element | null {
-  return tab.document.querySelector(`iframe[${FRAME_MARK}="${String(id)}"]`)
+/** The element of the frame the window model added to the tab for window `id` (for a view, `mark` and its `webContents` id), or `null` before it has. */
+export function frameOf (tab: HeldPage, id: number, mark: string = FRAME_MARK): Element | null {
+  return tab.document.querySelector(`iframe[${mark}="${String(id)}"]`)
 }
 
 /**
  * Waits for the frame of window `id`, then loads the page its element names as a browser would: in a realm of its
  * own whose parent is the tab and whose element is that one, the boot first, then the document's own progress.
  */
-export async function loadFrame (site: Site, tab: HeldPage, id: number, html: string): Promise<HeldPage> {
-  await until(`the frame of window ${String(id)}`, () => frameOf(tab, id) !== null)
-  const element = frameOf(tab, id)
+export async function loadFrame (site: Site, tab: HeldPage, id: number, html: string, mark: string = FRAME_MARK): Promise<HeldPage> {
+  await until(`the frame of window ${String(id)}`, () => frameOf(tab, id, mark) !== null)
+  const element = frameOf(tab, id, mark)
   const files = { ...site.files, [site.config.runtime]: runtimeScript(site) }
   const frame = await openPage({ html, files, url: element?.getAttribute('src') ?? '', log: site.log })
   site.pages.push(frame)
