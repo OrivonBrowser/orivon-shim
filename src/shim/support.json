@@ -5959,18 +5959,18 @@
           "side": "main"
         },
         {
-          "level": "unsupported",
-          "members": ["clearCache"],
-          "note": "Reject with an error that names the function: the browser owns the site's cache, storage and connections. A page clears its own storage with `caches`, `localStorage` and `indexedDB`.",
-          "report": "rejects: the browser owns the cache and storage",
+          "level": "partial",
+          "members": ["clearStorageData"],
+          "note": "Empties the session's own cookie store, the one `session.cookies` holds, where `storages` lists `cookies` or is left out; with `origin`, only the cookies of that origin's host. Every other storage is left as it is: `localstorage`, `indexdb`, `cachestorage`, `serviceworkers`, `filesystem`, `shadercache` and `websql` are the browser's storage of the site, which a page clears itself with `localStorage`, `indexedDB`, `caches` and `navigator.serviceWorker`.",
+          "report": "clears the session's cookies; other storages are left",
           "absent": false,
-          "behaviour": "rejects",
+          "behaviour": "partial",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "unsupported",
-          "members": ["clearStorageData"],
+          "members": ["clearCache"],
           "note": "Reject with an error that names the function: the browser owns the site's cache, storage and connections. A page clears its own storage with `caches`, `localStorage` and `indexedDB`.",
           "report": "rejects: the browser owns the cache and storage",
           "absent": false,

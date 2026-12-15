@@ -67,7 +67,11 @@ const SESSION_ROWS: readonly SupportRow[] = [
     'and `changed` fires. What differs is who sends them: `net.fetch` and `session.fetch` carry the cookies that apply to an address, and keep the ' +
     '`Set-Cookie` of their answers, but the page\'s own `fetch`, images, frames and `document.cookie` neither send them nor change the store. Without ' +
     'the app\'s private files, a cookie with an expiry lasts only until the page closes.', 'its own store; net.fetch and session.fetch send it'),
-  ...each('session')('rejects', 'clearCache clearStorageData clearAuthCache clearHostResolverCache clearCodeCaches clearData closeAllConnections',
+  ...each('session')('partial', 'clearStorageData', 'Empties the session\'s own cookie store, the one `session.cookies` holds, where `storages` ' +
+    'lists `cookies` or is left out; with `origin`, only the cookies of that origin\'s host. Every other storage is left as it is: `localstorage`, ' +
+    '`indexdb`, `cachestorage`, `serviceworkers`, `filesystem`, `shadercache` and `websql` are the browser\'s storage of the site, which a page ' +
+    'clears itself with `localStorage`, `indexedDB`, `caches` and `navigator.serviceWorker`.', 'clears the session\'s cookies; other storages are left'),
+  ...each('session')('rejects', 'clearCache clearAuthCache clearHostResolverCache clearCodeCaches clearData closeAllConnections',
     'Reject with an error that names the function: the browser owns the site\'s cache, storage and connections. A page clears its own storage with ' +
     '`caches`, `localStorage` and `indexedDB`.',
     'rejects: the browser owns the cache and storage'),

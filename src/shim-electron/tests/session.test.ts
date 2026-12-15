@@ -84,3 +84,45 @@ describe('session', () => {
     expect(thrown(() => session.defaultSession.webRequest.anything())).toMatchObject({ api: 'session.webRequest.anything' })
   })
 })
+
+describe('session.clearStorageData', () => {
+  /** A session with FreeTube's three cookies, a domain cookie of YouTube's, one of another site with an expiry, and the changes heard. */
+  async function filled (): Promise<{ defaultSession: ReturnType<typeof createSession>['defaultSession'], removed: string[] }> {
+    const { defaultSession } = createSession(deps())
+    const { cookies } = defaultSession
+    for (const url of ['https://www.youtube.com', 'https://youtube.com']) await cookies.set({ url, name: 'CONSENT', value: 'YES+', sameSite: 'no_restriction' })
+    await cookies.set({ url: 'https://www.youtube.com', name: 'SOCS', value: 'CAI', sameSite: 'no_restriction' })
+    await cookies.set({ url: 'https://youtube.com', name: 'PREF', value: 'f1', domain: '.youtube.com' })
+    await cookies.set({ url: 'https://other.test', name: 'kept', value: '1', expirationDate: Date.now() / 1000 + 3600 })
+    const removed: string[] = []
+    cookies.on('changed', (_event: unknown, cookie: { name: string, domain: string }, cause: string, gone: boolean) => { removed.push(`${cookie.domain} ${cookie.name} ${cause} ${String(gone)}`) })
+    return { defaultSession, removed }
+  }
+
+  it('with storages listing cookies, as FreeTube asks, empties the session\'s cookie store and tells the changed listeners', async () => {
+    const { defaultSession, removed } = await filled()
+    const storages = ['appcache', 'cookies', 'filesystem', 'indexdb', 'shadercache', 'websql', 'serviceworkers', 'cachestorage']
+    await expect(defaultSession.clearStorageData({ storages })).resolves.toBeUndefined()
+    await expect(defaultSession.cookies.get()).resolves.toEqual([])
+    expect(removed).toEqual([
+      'www.youtube.com CONSENT explicit true', 'youtube.com CONSENT explicit true', 'www.youtube.com SOCS explicit true',
+      '.youtube.com PREF explicit true', 'other.test kept explicit true'
+    ])
+  })
+
+  it('with no storages clears the cookies too; with others alone it leaves them', async () => {
+    const first = await filled()
+    await expect(first.defaultSession.clearStorageData()).resolves.toBeUndefined()
+    await expect(first.defaultSession.cookies.get()).resolves.toEqual([])
+    const second = await filled()
+    await expect(second.defaultSession.clearStorageData({ storages: ['localstorage', 'indexdb', 'cachestorage'] })).resolves.toBeUndefined()
+    await expect(second.defaultSession.cookies.get()).resolves.toHaveLength(5)
+    expect(second.removed).toEqual([])
+  })
+
+  it('with an origin clears the cookies of its host, a domain cookie over it included, and leaves every other', async () => {
+    const { defaultSession } = await filled()
+    await defaultSession.clearStorageData({ origin: 'https://www.youtube.com', storages: ['cookies'] })
+    await expect(defaultSession.cookies.get()).resolves.toMatchObject([{ domain: 'youtube.com', name: 'CONSENT' }, { domain: 'other.test', name: 'kept' }])
+  })
+})
