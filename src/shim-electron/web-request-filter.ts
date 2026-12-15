@@ -7,8 +7,9 @@
 // `*` stands for any run of characters and every other character, `?` included, is itself; a path that ends in `/*`
 // also matches the path without it. `types` lists the kinds of request heard, all where it is left out.
 //
-// A filter whose `urls` is empty matches every address and says once that `<all_urls>` is the way to ask for that, as
-// Electron did when it deprecated it.
+// A filter whose `urls` is empty matches every address and warns that `<all_urls>` is the way to ask for that, as
+// Electron 35 did when it deprecated the empty list. Provisional: whether Electron 44 still matches every address there
+// is not measured; running a listener with `urls: []` in Electron 44 would settle it.
 
 /** The kinds of request Electron names. A request the shim sends is `xhr` (a page's `fetch` or `XMLHttpRequest`) or `other`. */
 export type ResourceType = 'mainFrame' | 'subFrame' | 'stylesheet' | 'script' | 'image' | 'font' | 'object' | 'xhr' | 'ping' | 'cspReport' | 'media' |
@@ -54,7 +55,7 @@ function globMatches (glob: string, text: string): boolean {
   return true
 }
 
-/** The pattern `pattern` names, or a TypeError in Electron's words for one Chromium refuses. */
+/** The pattern `pattern` names, or a TypeError naming it and what is wrong with it, for one Chromium's parser refuses. */
 export function parsePattern (pattern: string): UrlPattern {
   if (pattern === '<all_urls>') return { matches: () => true }
   const colon = pattern.indexOf(':')
@@ -118,7 +119,7 @@ function patternList (value: unknown): UrlPattern[] | undefined {
   return [...new Set(value as string[])].map(parsePattern)
 }
 
-/** The filter an app gave a listener, or a TypeError in Electron's words where it is not one. */
+/** The filter an app gave a listener, or a TypeError where it is not one. */
 export function parseFilter (given: object, warn: (message: string) => void): RequestFilter {
   const { urls, excludeUrls, types } = given as { urls?: unknown, excludeUrls?: unknown, types?: unknown }
   let include = patternList(urls)
