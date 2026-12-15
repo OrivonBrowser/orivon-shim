@@ -89,7 +89,7 @@ export const internalRedirect = (to: string): AnswerHead =>
 
 /** Chromium's name for why a request failed, for `onErrorOccurred`. */
 export function netError (error: unknown): string {
-  const { message, code, netError: named } = (typeof error === 'object' && error !== null ? error : {}) as { message?: unknown, code?: unknown, netError?: unknown }
+  const { message, code, netError: named } = (typeof error === 'object' && error !== null ? error : {}) as Record<string, unknown>
   if (typeof named === 'string') return named
   if (typeof message === 'string' && message.startsWith('net::')) return message
   switch (code) {
@@ -112,6 +112,9 @@ export function webRequestHooks (webRequest: unknown): RequestHooks | undefined 
 
 /** `name` as HTTP/1.1 writes it: `user-agent` is `User-Agent`. */
 const spelled = (name: string): string => name.replace(/(^|-)([a-z])/g, (_, dash: string, letter: string) => `${dash}${letter.toUpperCase()}`)
+
+/** The headers of a request as Electron gives them: each name as HTTP/1.1 writes it, with its value. */
+const shownHeaders = (headers: ReadonlyMap<string, string>): Record<string, string> => Object.fromEntries([...headers].map(([name, value]) => [spelled(name), value]))
 
 const STATUS_LINE = /^HTTP\/(\d+(?:\.\d+)?)\s+(\d{3})(?:\s+(.*))?$/i
 
@@ -206,8 +209,7 @@ export function createWebRequest (deps: WebRequestDeps): ElectronWebRequest {
         try { return new URL(to) } catch { return undefined }
       },
       beforeSendHeaders: async (request, headers) => {
-        const shown = Object.fromEntries([...headers].map(([name, value]) => [spelled(name), value]))
-        const response = await ask('onBeforeSendHeaders', request, () => detailsOf(request, { ...upload(request), requestHeaders: { ...shown } }))
+        const response = await ask('onBeforeSendHeaders', request, () => detailsOf(request, { ...upload(request), requestHeaders: shownHeaders(headers) }))
         if (response === undefined) return new Map(headers)
         if (Boolean(response.cancel)) return 'cancel'
         if (!isObject(response.requestHeaders)) return new Map(headers)
@@ -219,7 +221,7 @@ export function createWebRequest (deps: WebRequestDeps): ElectronWebRequest {
         return given
       },
       sendHeaders: (request, headers) => {
-        tell('onSendHeaders', request, () => detailsOf(request, { requestHeaders: Object.fromEntries([...headers].map(([name, value]) => [spelled(name), value])) }))
+        tell('onSendHeaders', request, () => detailsOf(request, { requestHeaders: shownHeaders(headers) }))
       },
       headersReceived: async (request, head) => {
         const response = await ask('onHeadersReceived', request, () => {
