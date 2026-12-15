@@ -77,9 +77,12 @@ const SESSION_ROWS: readonly SupportRow[] = [
     'Reject with an error that names the function: the browser owns the site\'s cache, storage and connections. A page clears its own storage with ' +
     '`caches`, `localStorage` and `indexedDB`.',
     'rejects: the browser owns the cache and storage'),
-  ...each('session')('inert', 'webRequest.onBeforeRequest webRequest.onBeforeSendHeaders webRequest.onSendHeaders webRequest.onHeadersReceived ' +
+  ...each('session')('partial', 'webRequest.onBeforeRequest webRequest.onBeforeSendHeaders webRequest.onSendHeaders webRequest.onHeadersReceived ' +
     'webRequest.onResponseStarted webRequest.onBeforeRedirect webRequest.onCompleted webRequest.onErrorOccurred',
-    'The listener is never called: requests leave as the browser sends them, unchanged and unblocked.', 'never called: requests leave unchanged'),
+    'The listener is called for each request the shim sends for the app: `net.fetch` and `session.fetch` where a cookie of the session applies, ' +
+    'and the `fetch` and asynchronous `XMLHttpRequest` of a window opened with `webSecurity: false` to another origin. It may cancel, redirect or ' +
+    'rewrite them as in Electron, and the `urls`, `excludeUrls` and `types` of its filter apply. A request the browser sends itself (a page\'s ' +
+    '`fetch` under web security, an image, a script, a frame) is never shown to it.', 'called for the shim\'s requests, not the browser\'s'),
   ...each('session')('inert', 'setPermissionRequestHandler setPermissionCheckHandler setDevicePermissionHandler setDisplayMediaRequestHandler ' +
     'setBluetoothPairingHandler setCertificateVerifyProc setUSBProtectedClassesHandler',
     'The handler is never called: permissions are the ones the person granted the site, and the browser checks certificates itself.', 'never called: ' +

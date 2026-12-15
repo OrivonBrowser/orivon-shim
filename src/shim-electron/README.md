@@ -134,7 +134,8 @@ cannot send a `Cookie` header, so the cookies reach a server through the shim's 
 request to another origin (below). Every other request is the page's `fetch` untouched, and images, frames,
 `document.cookie` and the `fetch` of a page that keeps web security neither send these cookies nor change the jar. The
 client sends the browser's own user agent, or the one the app gave `session.setUserAgent`, asks for `identity` encoding and decodes an answer that comes compressed anyway; it
-does not know the public suffix list. Electron's `net.request` is not built, so nothing else sends.
+does not know the public suffix list. Electron's `net.request` is not built, so nothing else sends. Each request the client
+sends is shown to the app's `session.webRequest` hooks (below).
 
 **A window opened with `webPreferences.webSecurity: false` has a page without the same-origin policy
 (`other-origins.ts`, `other-origins-xhr.ts`).** In Electron such a page reads any site's answers and its requests carry the
@@ -146,6 +147,19 @@ session's cookies that apply go with it and none of the person's, and the answer
 is. A request to the page's own origin, any other address, a synchronous `XMLHttpRequest`, and every request of a page with
 no Node layer stay the browser's. The tab's realm is main's too, so main's `fetch` takes the same way once such a first
 window exists.
+
+**`session.webRequest` holds the app's hooks, and the shim's own client calls them (`web-request.ts`,
+`web-request-filter.ts`).** In Electron every request of a session passes the listeners an app set on
+`onBeforeRequest`, `onBeforeSendHeaders`, `onSendHeaders`, `onHeadersReceived`, `onResponseStarted`,
+`onBeforeRedirect`, `onCompleted` and `onErrorOccurred`, each held to its filter's `urls`, `excludeUrls` and `types`,
+and a listener may cancel a request, send it elsewhere, or rewrite its headers or the answer's. Here the requests that
+pass them are the ones `client-fetch.ts` sends (`net.fetch` with a cookie, the page of a window without web security),
+in Electron's order and with Electron's details: a cancelled one fails as one the browser blocked, a `Set-Cookie` is
+kept only once `onHeadersReceived` has had its say, and what the hooks leave is what is sent and read. The patterns are
+Chromium's match patterns. A request the browser sends itself (a page's `fetch` under web security, an image, a script,
+a frame) is never shown to the page, so it passes no hook. The client speaks HTTP/1.1 and reads a page's headers back in
+lower case, so `requestHeaders` names are written as HTTP/1.1 writes them, `responseHeaders` names in lower case as
+Chromium shows an answer that came over HTTP/2, and what a hook gives back is read without regard to case.
 
 **`app-links.ts` backs the links half of `app` on `orivon.app`, and answers differently from Electron where the person
 decides.** `setAsDefaultProtocolClient(scheme)` returns at once, as Electron's does, but the answer is `true` only when the

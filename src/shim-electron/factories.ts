@@ -36,6 +36,7 @@ import { Tray } from './tray.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 import { utilityProcessModule } from './utility-process.js'
 import { createWebFrame } from './web-frame.js'
+import { webRequestHooks, type RequestHooks } from './web-request.js'
 
 export { createPageHost } from './page-hold.js'
 
@@ -118,8 +119,19 @@ function runtimeFs (global: RealmGlobal): CookieFs | undefined {
 }
 
 /** The default session of the realm's `electron`, read at each use; `undefined` while there is none. */
-function defaultSession (electron: RuntimeEnv['electron']): { cookies?: unknown } | undefined {
-  try { return (electron().session as { defaultSession?: { cookies?: unknown } } | undefined)?.defaultSession } catch { return undefined }
+function defaultSession (electron: RuntimeEnv['electron']): { cookies?: unknown, webRequest?: unknown } | undefined {
+  try { return (electron().session as { defaultSession?: { cookies?: unknown, webRequest?: unknown } } | undefined)?.defaultSession } catch { return undefined }
+}
+
+/** The hooks the app set on the default session's `webRequest`, which each request the shim's client sends is shown to. */
+const sessionHooks = (electron: RuntimeEnv['electron']): RequestHooks | undefined => webRequestHooks(defaultSession(electron)?.webRequest)
+
+/** A request body as a `webRequest` listener reads it: a `Buffer` of the realm's Node layer, or the bytes as they are where it has none. */
+function asBuffer (global: RealmGlobal, data: Uint8Array): unknown {
+  try {
+    const { Buffer } = runtimeOf(global)?.require('buffer') as { Buffer?: { from: (bytes: ArrayBufferLike, offset: number, length: number) => unknown } }
+    return Buffer?.from(data.buffer, data.byteOffset, data.byteLength) ?? data
+  } catch { return data }
 }
 
 /**
@@ -136,11 +148,13 @@ function sessionUserAgent (env: Pick<RuntimeEnv, 'electron' | 'global'>): string
  * The Node layer is the tab's, whose modules a hidden window's page shares.
  */
 const windowModel: CreateWindowModel = (env) => createWindowModel(env, {
-  openToOtherOrigins: (realm) => {
+  openToOtherOrigins: (realm, contents) => {
     openToOtherOrigins(realm, {
       node: () => nodeLayer(env.global),
       cookies: () => cookieAccess(defaultSession(env.electron)?.cookies),
       userAgent: () => sessionUserAgent(env),
+      hooks: () => sessionHooks(env.electron),
+      webContents: contents,
       warn: (message) => { warn(message) }
     })
   }
@@ -156,7 +170,9 @@ const sessionModule: ModuleFactory = ({ global, electron, report }) => ({
     fetch: (...args: [unknown, ...unknown[]]) => (electron().net as ElectronNet).fetch(...args),
     protocol: () => electron().protocol,
     storage: createCookieStorage({ fs: () => runtimeFs(global), folder: () => (electron().app as { getPath: (name: string) => string }).getPath('sessionData') }),
-    report
+    report,
+    warn: (message) => { warn(message) },
+    bytes: (data) => asBuffer(global, data)
   })
 })
 
@@ -172,6 +188,7 @@ const netModule: ModuleFactory = ({ global, electron }) => ({
     cookies: () => defaultSession(electron)?.cookies,
     node: () => nodeLayer(global),
     userAgent: () => sessionUserAgent({ electron, global }),
+    hooks: () => sessionHooks(electron),
     warn: (message) => { warn(message) }
   })
 })

@@ -5,10 +5,12 @@
 // itself, which a page would drop), the request is made by the shim's own client (`client-fetch.ts`) and not by the
 // page. It then needs the network permission of that host, and no CORS check stands between the app and the answer,
 // as in Electron's main process. Any other request is the page's own `fetch`, untouched, so what an app did before it
-// set a cookie does not change.
+// set a cookie does not change. A request made this way is shown to the app's `session.webRequest` hooks, as one of
+// the browser process (`resourceType` `other`, no `webContents`).
 
 import { clientFetch, type NodeLayer } from './client-fetch.js'
 import type { CookieAccess } from './session-cookies.js'
+import type { RequestHooks } from './web-request.js'
 
 export type { NodeLayer } from './client-fetch.js'
 
@@ -21,6 +23,8 @@ export interface CookieFetchDeps {
   readonly page: (input: any, init?: any) => Promise<any>
   /** The user agent the request carries, read at each request: the browser's own, or the one the app set. */
   readonly userAgent: () => string
+  /** The session's `webRequest` hooks, read at each request. */
+  readonly hooks?: (() => RequestHooks | undefined) | undefined
   readonly warn: (message: string) => void
 }
 
@@ -44,6 +48,8 @@ export function createCookieFetch (deps: CookieFetchDeps): (input: any, init?: a
       return await deps.page(input, init)
     }
     const request = new Request(typeof input === 'object' && input !== null && 'url' in input ? input : url.href, init)
-    return await clientFetch({ node, access, userAgent: deps.userAgent(), classes: globalThis, own, page: false }, url, request)
+    const hooks = deps.hooks?.()
+    const asker = { resourceType: 'other' } as const
+    return await clientFetch({ node, access, userAgent: deps.userAgent(), classes: globalThis, own, page: false, hooks: hooks === undefined ? undefined : { hooks, asker } }, url, request)
   }
 }

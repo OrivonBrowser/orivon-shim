@@ -23,11 +23,15 @@
 // read whole before it is sent; the browser's own headers (`Origin`, `Referer`, `Accept-Language`, `Sec-Fetch-*`) are
 // not added, and the ones a page may not write are not sent; `cache`, `integrity`, `keepalive` and `priority` are not
 // applied, and no answer comes from the browser's cache.
+//
+// Each such request is shown to the app's `session.webRequest` hooks as a request of the page: `resourceType` `xhr`,
+// the window's `webContents`, and the page's origin as `initiatorOrigin`.
 
 import { clientFetch, type NodeLayer, type ResponseClasses } from './client-fetch.js'
 import { otherOriginXhr, type XhrDeps } from './other-origins-xhr.js'
 import type { RealmGlobal } from './seams.js'
 import type { CookieAccess } from './session-cookies.js'
+import type { RequestHooks } from './web-request.js'
 
 export interface OtherOriginsDeps {
   /** The realm's `http`, `https` and `zlib`, read at each request: `undefined` in a page with no Node layer. */
@@ -36,6 +40,10 @@ export interface OtherOriginsDeps {
   readonly cookies: () => CookieAccess | undefined
   /** The user agent a request carries, read at each request: the browser's own, or the one the app set. */
   readonly userAgent: () => string
+  /** The session's `webRequest` hooks, read at each request. */
+  readonly hooks?: (() => RequestHooks | undefined) | undefined
+  /** The `webContents` of the window whose page this is. */
+  readonly webContents?: { readonly id: number } | undefined
   readonly warn: (message: string) => void
 }
 
@@ -104,7 +112,9 @@ export function openToOtherOrigins (realm: PageRealm, deps: OtherOriginsDeps): v
   }
   const send = async (node: NodeLayer, request: Request): Promise<Response> => {
     const access = request.credentials === 'omit' ? undefined : deps.cookies()
-    return await clientFetch({ node, access, userAgent: deps.userAgent(), classes, page: true }, new URL(request.url), request)
+    const hooks = deps.hooks?.()
+    const asker = { resourceType: 'xhr', webContents: deps.webContents, initiatorOrigin: realm.location?.origin } as const
+    return await clientFetch({ node, access, userAgent: deps.userAgent(), classes, page: true, hooks: hooks === undefined ? undefined : { hooks, asker } }, new URL(request.url), request)
   }
 
   realm.fetch = function fetch (input: unknown, ...rest: unknown[]): Promise<Response> {

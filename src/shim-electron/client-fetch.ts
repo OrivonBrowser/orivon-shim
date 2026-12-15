@@ -12,8 +12,14 @@
 //
 // The answer is a `Response` of the realm that asked. Its body streams, is decoded when the server compressed it
 // although no compression was asked for, and never shows `Set-Cookie`, as a page's never does.
+//
+// Where the app set a listener on `session.webRequest`, each step of the request is shown to it (`web-request.ts`):
+// before it is sent, with its headers, once the answer's headers came, at a redirect, and when it ends. What a hook
+// answers is what is sent, and what the answer is taken to be: a `Set-Cookie` is kept only once `onHeadersReceived`
+// has had its say, and a request a hook cancels fails as one the browser blocked.
 
 import type { CookieAccess } from './session-cookies.js'
+import { internalRedirect, netError, type AnswerHead, type Asker, type HookTrip, type Outgoing, type RequestHooks } from './web-request.js'
 
 /** The slice of Node's `http` and `https` a request needs. */
 interface NodeRequest {
@@ -25,6 +31,7 @@ interface NodeRequest {
 interface NodeAnswer {
   readonly statusCode?: number
   readonly statusMessage?: string
+  readonly httpVersion?: string
   readonly rawHeaders: readonly string[]
   on: (event: string, listener: (...args: any[]) => void) => unknown
   pipe: <T>(destination: T) => T
@@ -69,6 +76,8 @@ export interface ClientOptions {
    * rejects with `Failed to fetch`, and the `Cookie` header is the session's alone.
    */
   readonly page: boolean
+  /** The app's `session.webRequest` hooks, and who asks: each step of the request is shown to them. */
+  readonly hooks?: { readonly hooks: RequestHooks, readonly asker: Asker } | undefined
 }
 
 const MAX_REDIRECTS = 20
@@ -76,7 +85,7 @@ const REDIRECTS = [301, 302, 303, 307, 308]
 const NO_BODY = [101, 204, 205, 304]
 const LOCAL_ADDRESS = /^\[?(.*?)\]?$/
 
-type Answer = { status: number, statusText: string, raw: readonly string[], body: NodeAnswer }
+type Answer = AnswerHead & { readonly body: NodeAnswer }
 
 const parse = (text: string): URL | undefined => { try { return new URL(text) } catch { return undefined } }
 const setCookieLines = (raw: readonly string[]): string[] => raw.filter((_, at) => at % 2 === 1 && raw[at - 1]?.toLowerCase() === 'set-cookie')
@@ -94,7 +103,7 @@ function send (node: NodeLayer, url: URL, method: string, headers: ReadonlyMap<s
       headers: Object.fromEntries(headers)
     }, (answer) => {
       signal.removeEventListener('abort', stop)
-      resolve({ status: answer.statusCode ?? 0, statusText: answer.statusMessage ?? '', raw: answer.rawHeaders, body: answer })
+      resolve({ status: answer.statusCode ?? 0, statusText: answer.statusMessage ?? '', httpVersion: answer.httpVersion ?? '1.1', raw: answer.rawHeaders, body: answer })
     })
     function stop (): void {
       reject(signal.reason)
@@ -118,8 +127,11 @@ function dress (response: Response, fields: Readonly<Record<string, unknown>>): 
   return Object.defineProperties(response, own)
 }
 
-/** The answer as a page's `Response`: streamed, decoded if it came compressed, and with no `Set-Cookie` to show. */
-function respond (options: ClientOptions, answer: Answer, method: string, finalUrl: string, redirected: boolean, signal: AbortSignal): Response {
+/**
+ * The answer as a page's `Response`: streamed, decoded if it came compressed, and with no `Set-Cookie` to show.
+ * `finish` is called once the body has been read whole, or with why it was not.
+ */
+function respond (options: ClientOptions, answer: Answer, method: string, finalUrl: string, redirected: boolean, signal: AbortSignal, finish: (error?: unknown) => void): Response {
   const { node, classes } = options
   const headers = new classes.Headers()
   for (let at = 0; at < answer.raw.length; at += 2) {
@@ -133,8 +145,10 @@ function respond (options: ClientOptions, answer: Answer, method: string, finalU
   if (decoder !== undefined) source = answer.body.pipe(decoder)
   const empty = method === 'HEAD' || NO_BODY.includes(answer.status)
   let stream: ReadableStream<Uint8Array> | null = null
-  if (empty) answer.body.destroy()
-  else {
+  if (empty) {
+    answer.body.destroy()
+    finish()
+  } else {
     let done = false
     // An abort after the answer came errors its body with the abort's reason, as the browser's `fetch` does.
     const stop = (): void => {
@@ -148,6 +162,7 @@ function respond (options: ClientOptions, answer: Answer, method: string, finalU
           if (done) return
           done = true
           signal.removeEventListener('abort', stop)
+          finish(error)
           if (error === undefined) controller.close()
           else controller.error(error)
         }
@@ -166,6 +181,7 @@ function respond (options: ClientOptions, answer: Answer, method: string, finalU
         // The page let the body go: nothing more is read, and the abort has nothing left to stop.
         done = true
         signal.removeEventListener('abort', stop)
+        finish(new Error('net::ERR_ABORTED'))
         answer.body.destroy()
       }
     })
@@ -198,34 +214,77 @@ export async function clientFetch (options: ClientOptions, first: URL, request: 
   if (page) base.delete('cookie')
   // A Cookie header the app wrote itself is sent as written, and the session's are not added to it.
   const explicit = base.has('cookie')
-  const failed = (cause: unknown): TypeError => new TypeError(page ? 'Failed to fetch' : 'fetch failed', { cause })
+  const trip: HookTrip | undefined = options.hooks?.hooks.trip(options.hooks.asker, signal)
   let url = first
+  const outgoing = (): Outgoing => ({ url, method, body })
+  /** What the request rejects with as it stops: the signal's reason once it aborted, else a failure whose cause says why. `onErrorOccurred` hears it. */
+  const fail = (cause: unknown): unknown => {
+    trip?.errorOccurred(outgoing(), signal.aborted ? 'net::ERR_ABORTED' : netError(cause))
+    return signal.aborted ? signal.reason : new TypeError(page ? 'Failed to fetch' : 'fetch failed', { cause })
+  }
+  const refused = (message: string, net: string): Error => Object.assign(new Error(message), { netError: net })
+  const blocked = (): Error => new Error('net::ERR_BLOCKED_BY_CLIENT')
   for (let hops = 0; ; hops++) {
-    if (signal.aborted) throw signal.reason
-    const headers = new Map(base)
+    if (signal.aborted) throw fail(signal.reason)
+    if (trip !== undefined) {
+      const instead = await trip.beforeRequest(outgoing()).catch((error: unknown) => { throw fail(error) })
+      if (instead === 'cancel') throw fail(blocked())
+      if (instead !== undefined) {
+        // The app sends the request elsewhere: a redirect that never left, which keeps the method and the body.
+        if (instead.protocol !== 'http:' && instead.protocol !== 'https:') throw fail(refused('a redirect to an address that is not http or https', 'net::ERR_UNSAFE_REDIRECT'))
+        if (hops >= MAX_REDIRECTS) throw fail(refused(`more than ${MAX_REDIRECTS} redirects`, 'net::ERR_TOO_MANY_REDIRECTS'))
+        trip.beforeRedirect(outgoing(), internalRedirect(instead.href), instead.href)
+        url = instead
+        continue
+      }
+    }
+    const sent = outgoing()
+    let headers = new Map(base)
     if (!explicit) {
       const cookie = access === undefined ? '' : await access.header(url.href)
       if (cookie === '') headers.delete('cookie')
       else headers.set('cookie', cookie)
     }
+    if (trip !== undefined) {
+      const given = await trip.beforeSendHeaders(sent, headers).catch((error: unknown) => { throw fail(error) })
+      if (given === 'cancel') throw fail(blocked())
+      headers = given
+      trip.sendHeaders(sent, headers)
+    }
     if (body !== undefined) headers.set('content-length', String(body.length))
     else headers.delete('content-length')
-    const answer = await send(node, url, method, headers, body, signal).catch((error: unknown) => {
-      throw signal.aborted ? signal.reason : failed(error)
-    })
+    let answer: Answer = await send(node, url, method, headers, body, signal).catch((error: unknown) => { throw fail(error) })
+    if (trip !== undefined) {
+      const { body: stream } = answer
+      const head = await trip.headersReceived(sent, answer).catch((error: unknown) => { stream.destroy(); throw fail(error) })
+      if (head === 'cancel') {
+        stream.destroy()
+        throw fail(blocked())
+      }
+      answer = { ...head, body: stream }
+    }
+    // Kept from the answer as the hooks left it.
     if (access !== undefined) await access.keep(url.href, setCookieLines(answer.raw))
+    const final = answer
+    const finish = (error?: unknown): void => {
+      if (error === undefined) trip?.completed(sent, final)
+      else trip?.errorOccurred(sent, signal.aborted ? 'net::ERR_ABORTED' : netError(error))
+    }
     const location = answer.raw.findIndex((name, at) => at % 2 === 0 && name.toLowerCase() === 'location')
-    if (!REDIRECTS.includes(answer.status) || location === -1) return respond(options, answer, method, url.href, hops > 0, signal)
-    if (request.redirect === 'manual') {
-      if (!page) return respond(options, answer, method, url.href, hops > 0, signal)
+    const redirect = REDIRECTS.includes(answer.status) && location !== -1
+    if (!redirect || request.redirect === 'manual') {
+      trip?.responseStarted(sent, answer)
+      if (!redirect || !page) return respond(options, answer, method, url.href, hops > 0, signal, finish)
       answer.body.destroy()
+      finish()
       return opaqueRedirect(options.classes, url.href)
     }
     answer.body.destroy()
-    if (request.redirect === 'error') throw failed(new Error(`redirect to ${answer.raw[location + 1]} refused: the request said redirect error`))
-    if (hops >= MAX_REDIRECTS) throw failed(new Error(`more than ${MAX_REDIRECTS} redirects`))
+    if (request.redirect === 'error') throw fail(new Error(`redirect to ${answer.raw[location + 1]} refused: the request said redirect error`))
+    if (hops >= MAX_REDIRECTS) throw fail(refused(`more than ${MAX_REDIRECTS} redirects`, 'net::ERR_TOO_MANY_REDIRECTS'))
     const next = parse(new URL(answer.raw[location + 1] ?? '', url).href)
-    if (next === undefined || (next.protocol !== 'http:' && next.protocol !== 'https:')) throw failed(new Error('a redirect to an address that is not http or https'))
+    if (next === undefined || (next.protocol !== 'http:' && next.protocol !== 'https:')) throw fail(refused('a redirect to an address that is not http or https', 'net::ERR_UNSAFE_REDIRECT'))
+    trip?.beforeRedirect(sent, answer, next.href)
     if (answer.status === 303 ? method !== 'HEAD' : (answer.status === 301 || answer.status === 302) && method === 'POST') {
       method = 'GET'
       body = undefined
