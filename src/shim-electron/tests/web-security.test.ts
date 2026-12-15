@@ -6,6 +6,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createWindowModel } from '../browser-window.js'
+import { applyIdentity } from '../identity.js'
 import type { ElectronModule } from '../runtime.js'
 import type { BootConfig, RealmGlobal } from '../seams.js'
 import { fakeWindow, type FakeWindow } from './support/fake-window.js'
@@ -259,6 +260,30 @@ describe('what the page reads, beside what the browser\'s fetch answers', () => 
     await realm.fetch(new Request(`${other.origin}/made`, { method: 'PUT', body: new URLSearchParams({ a: 'b c' }) }))
     expect(other.seen[0]).toMatchObject({ method: 'POST', body: 'payload é', headers: { 'content-type': 'text/plain;charset=UTF-8', 'content-length': '10', 'x-mine': 'v', 'user-agent': 'Mozilla/5.0 Fixed', accept: '*/*' } })
     expect(other.seen[1]).toMatchObject({ method: 'PUT', body: 'a=b+c', headers: { 'content-type': 'application/x-www-form-urlencoded;charset=UTF-8' } })
+  })
+
+  it('a server sees the browser\'s own user agent, with no Electron token, until the app sets one with setUserAgent', async () => {
+    const other = await server(answerFrom('other'))
+    const navigator = { userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36' }
+    const { electron, realm } = await opened(other, { navigator: navigator as unknown as Navigator })
+    applyIdentity(realm, { electron: '44.0.0', chrome: '', identify: true })
+    expect(navigator.userAgent).toContain('Electron/44.0.0')
+    await realm.fetch(`${other.origin}/first`)
+    electron.session.defaultSession.setUserAgent('Mozilla/5.0 Fixed')
+    await realm.fetch(`${other.origin}/second`)
+    expect(other.seen.map((entry) => entry.headers['user-agent'])).toEqual([
+      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36', 'Mozilla/5.0 Fixed'
+    ])
+  })
+
+  it('net.fetch, which asks the tab\'s page, takes the same way once the first window turned web security off, with the session\'s user agent', async () => {
+    const other = await server(answerFrom('other'))
+    const { electron, asked } = page([`127.0.0.1:${String(other.port)}`])
+    electron.session.defaultSession.setUserAgent('Mozilla/5.0 Fixed')
+    await expect(electron.net.fetch(`${other.origin}/before`)).rejects.toThrow('Failed to fetch')
+    void new electron.BrowserWindow({ webPreferences: { webSecurity: false } })
+    await expect(read(await electron.net.fetch(`${other.origin}/after`))).resolves.toEqual([200, 'other', 'hello from other'])
+    expect([asked, other.seen.map((entry) => [entry.url, entry.headers['user-agent']])]).toEqual([[[`${other.origin}/before`]], [['/after', 'Mozilla/5.0 Fixed']]])
   })
 
   it('a page with no Node layer keeps the browser\'s fetch for another origin, and says so once', async () => {

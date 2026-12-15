@@ -51,6 +51,14 @@ export interface ElectronSessionModule {
 
 const refusing = <T extends object>(known: T, name: string): T => refusingProxy(known, (member) => notConsidered(`${name}.${member}`))
 
+const SET_AGENT = Symbol.for('orivon.electron.sessionUserAgent')
+
+/** What `setUserAgent` of `session` was given, or `undefined` before it was given anything: the user agent a request the shim sends carries. */
+export function appUserAgent (session: unknown): string | undefined {
+  if (typeof session !== 'object' || session === null) return undefined
+  return (session as { [SET_AGENT]?: () => string | undefined })[SET_AGENT]?.()
+}
+
 export function createSession (deps: SessionDeps): ElectronSessionModule {
   let userAgent: string | undefined
 
@@ -60,6 +68,8 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     get protocol (): unknown { return deps.protocol() }
     getUserAgent (): string { return userAgent ?? deps.userAgent() }
     setUserAgent (value: string, _acceptLanguages?: string): void { userAgent = String(value) }
+    // Under a symbol: no listing of the session shows it, and the shim's client reads it through the Proxy around the session.
+    readonly [SET_AGENT] = (): string | undefined => userAgent
     fetch (...args: unknown[]): Promise<unknown> { return deps.fetch(...args) }
     async clearStorageData (options?: { readonly origin?: unknown, readonly storages?: unknown }): Promise<void> {
       const { origin, storages } = options ?? {}

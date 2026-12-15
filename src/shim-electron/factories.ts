@@ -17,6 +17,7 @@ import { contextBridgeModule } from './context-bridge.js'
 import { createDesktopCapturer, type LegacyNavigator } from './desktop-capturer.js'
 import { createDialog } from './dialog.js'
 import { installFileUrlRewrite, type FileUrlScope } from './file-urls.js'
+import { browserUserAgent } from './identity.js'
 import { withRows } from './inert.js'
 import { createIpcBus, ipcModule } from './ipc.js'
 import { createMenus } from './menu.js'
@@ -28,7 +29,7 @@ import { createProtocol } from './protocol.js'
 import { createSafeStorage } from './safe-storage.js'
 import { createScreen, type ScreenRealm } from './screen.js'
 import type { CreateWindowModel, ModuleFactory, RealmGlobal, RuntimeApi, RuntimeEnv, RuntimeFactories } from './seams.js'
-import { createSession } from './session.js'
+import { appUserAgent, createSession } from './session.js'
 import { cookieAccess } from './session-cookies.js'
 import { createShell } from './shell.js'
 import { Tray } from './tray.js'
@@ -117,14 +118,16 @@ function runtimeFs (global: RealmGlobal): CookieFs | undefined {
 }
 
 /** The default session of the realm's `electron`, read at each use; `undefined` while there is none. */
-function defaultSession (electron: RuntimeEnv['electron']): { cookies?: unknown, getUserAgent?: () => string } | undefined {
-  try { return (electron().session as { defaultSession?: { cookies?: unknown, getUserAgent?: () => string } } | undefined)?.defaultSession } catch { return undefined }
+function defaultSession (electron: RuntimeEnv['electron']): { cookies?: unknown } | undefined {
+  try { return (electron().session as { defaultSession?: { cookies?: unknown } } | undefined)?.defaultSession } catch { return undefined }
 }
 
-/** The user agent of a request the shim's client sends: the session's, which is the page's until the app sets another. */
+/**
+ * The user agent of a request the shim's client sends: what the app gave the session's `setUserAgent`, as Electron
+ * sends it, and else the browser's own, which a server receives from every other request of the page.
+ */
 function sessionUserAgent (env: Pick<RuntimeEnv, 'electron' | 'global'>): string {
-  const session = defaultSession(env.electron)
-  return typeof session?.getUserAgent === 'function' ? session.getUserAgent() : env.global.navigator?.userAgent ?? ''
+  return appUserAgent(defaultSession(env.electron)) ?? browserUserAgent(env.global.navigator)
 }
 
 /**

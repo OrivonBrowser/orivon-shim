@@ -11,7 +11,7 @@
 //   (`IdentityScriptAttributes` of `boot-contract.ts`).
 //
 // Only what the page's code reads changes. The `User-Agent` request header a server receives is the browser's own,
-// with no `Electron/` token.
+// with no `Electron/` token: `browserUserAgent` reads it for a request the shim itself sends.
 
 import type { BootConfig, IdentityScriptAttributes } from './boot-contract.js'
 import { electronVersion } from './generated/electron-exports.json'
@@ -61,6 +61,12 @@ function pageUserAgent (navigator: object): Read | undefined {
     return () => value
   }
   return undefined
+}
+
+/** The browser's own user agent, with no token of this file's: what a server receives from the browser. `''` where there is none. */
+export function browserUserAgent (navigator: object | undefined): string {
+  const read = navigator === undefined ? undefined : pageUserAgent(navigator)
+  return read === undefined ? '' : String(read.call(navigator))
 }
 
 /**
