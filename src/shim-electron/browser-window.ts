@@ -135,7 +135,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
         }
         const element = openHiddenFrame(env.global, { id: window.id, path: page.path, width: size.width, height: size.height })
         waiting.push({ owner: window, contents: window.webContents, webSecurity: window[STATE].webSecurity, path: page.path, element, join })
-        watchFrame(element, window.id, page.path, () => frame !== undefined)
+        watchFrame(element, `window ${String(window.id)}`, page.path, () => frame !== undefined)
       }
     }
   }
@@ -143,10 +143,10 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
   /**
    * Reports a frame whose document has loaded with no boot in it having joined: the page is not a file of the site,
    * or is not one the build fitted. A boot joins as it is evaluated, before its document can have loaded, so a
-   * document that has loaded unjoined never joins, and its window goes on waiting. The empty document a frame
+   * document that has loaded unjoined never joins, and its window or view goes on waiting. The empty document a frame
    * begins with is not its page yet.
    */
-  const watchFrame = (element: HTMLIFrameElement, id: number, path: string, joined: () => boolean): void => {
+  const watchFrame = (element: HTMLIFrameElement, who: string, path: string, joined: () => boolean): void => {
     let told = false
     element.addEventListener('load', () => {
       if (told || joined()) return
@@ -157,8 +157,8 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       }
       told = true
       env.report(refuse('BrowserWindow.loadURL', 'desktop-shell',
-        `window ${String(id)} loaded '${path}' in its hidden frame, and the page did not join the app, so the window never finishes loading. ` +
-        'The page of a later window is a file of the Web3site that a build listed and fitted: it starts with the boot, which joins the app from the frame.'))
+        `${who} loaded '${path}' in its frame, and the page did not join the app, so it never finishes loading. ` +
+        'The page of a later window is a file of the Web3site that a build listed and fitted, as is a view\'s: it starts with the boot, which joins the app from the frame.'))
     })
   }
 
@@ -297,7 +297,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     },
     join: async ({ element, path, contents, owner, webSecurity }) => await new Promise<FrameJoin>((resolve) => {
       waiting.push({ owner, contents, webSecurity, path, element, join: resolve })
-      watchFrame(element, contents.id, path, () => !waiting.some((entry) => entry.element === element))
+      watchFrame(element, `the view of webContents ${String(contents.id)}`, path, () => !waiting.some((entry) => entry.element === element))
     }),
     openPage: beside.openToOtherOrigins === undefined ? undefined : (realm, contents, page) => { beside.openToOtherOrigins?.(realm, contents, page) },
     first: () => windows[0],

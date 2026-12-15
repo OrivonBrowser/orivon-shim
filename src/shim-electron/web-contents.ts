@@ -229,7 +229,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
   getURL (): string {
     const { load, seat } = this[STATE]
     const { address } = load
-    // A page written from an `about:` or `data:` address is at the tab's address as far as the browser is concerned.
+    // The page of an `about:` or `data:` address answers that address: the `location` of the frame it was written into is not it.
     if (address === '' || /^(about|data):/i.test(address) || seat.host()?.held !== false) return address
     const hash = seat.realm()?.location?.hash
     if (hash === undefined) return address
