@@ -1,0 +1,236 @@
+// `WebContentsView` and `View`: a page of its own beside the tab's, in a frame of the tab's document, and the
+// `contentView` of a window that draws it. The tab is a happy-dom document whose frames have realms of their own, and
+// the runtime is the one a page with no boot starts, over the package's own parts (`factories.ts`).
+//
+// What this DOM cannot show, and only a browser can: that the site's policy lets the tab frame `about:blank` and its
+// own pages, what a frame laid out and never painted is given (animation frames, timers), and how a shown frame looks.
+
+import { afterEach, describe, expect, it } from 'vitest'
+import { REAL_FACTORIES, createPageHost } from '../factories.js'
+import { startPageRuntime, type ElectronModule } from '../runtime.js'
+import { VIEW_MARK } from '../view-frame.js'
+import { openPage, type HeldPage } from './support/held-page.js'
+import { pageOrivon } from './support/real-page.js'
+
+const pages: HeldPage[] = []
+
+afterEach(async () => {
+  for (const opened of pages.splice(0)) await opened.close()
+})
+
+interface Tab {
+  readonly held: HeldPage
+  readonly electron: ElectronModule
+  readonly reported: unknown[]
+}
+
+/** A page with no boot at `http://site.test`, whose runtime is composed over the package's own parts. */
+async function tab (): Promise<Tab> {
+  const held = await openPage({ html: '<!doctype html><html><head><title>Tab</title></head><body></body></html>', url: 'http://site.test/index.html' })
+  pages.push(held)
+  const reported: unknown[] = []
+  Object.assign(held.global, { orivon: pageOrivon(), reportError: (error: unknown) => { reported.push(error) } })
+  const runtime = startPageRuntime(REAL_FACTORIES, createPageHost, held.global)
+  return { held, electron: runtime.require('electron') as ElectronModule, reported }
+}
+
+/** The frame of the view whose `webContents` has `id`, or `null`. */
+const frameOf = (held: HeldPage, id: number): HTMLIFrameElement | null => held.document.querySelector(`iframe[${VIEW_MARK}="${String(id)}"]`)
+
+/** What a test compares of a frame's place: left, top, width, height, whether it is painted and takes the pointer. */
+function placeOf (frame: HTMLIFrameElement | null): [string, string, string, string, string, string] | undefined {
+  if (frame === null) return undefined
+  const read = (name: string): string => frame.style.getPropertyValue(name)
+  return [read('left'), read('top'), read('width'), read('height'), read('visibility'), read('pointer-events')]
+}
+
+const BLANK_PAGE = 'data:text/html,<!DOCTYPE html><html lang="en"><head><title></title></head><body></body></html>'
+
+describe('WebContentsView', () => {
+  it('is a View with a webContents of its own, in the session its webPreferences name, among every webContents of the app', async () => {
+    const { electron } = await tab()
+    const created: unknown[] = []
+    electron.app.on('web-contents-created', (_event: unknown, contents: unknown) => { created.push(contents) })
+    const window = new electron.BrowserWindow()
+    const view = new electron.WebContentsView()
+    expect(view).toBeInstanceOf(electron.View)
+    expect(view.webContents.id).toBeGreaterThan(window.webContents.id)
+    expect(view.webContents).not.toBe(window.webContents)
+    expect(view.webContents.session).toBe(electron.session.defaultSession)
+    expect(created.at(-1)).toBe(view.webContents)
+
+    const potoken = electron.session.fromPartition('potoken', { cache: false })
+    expect(new electron.WebContentsView({ webPreferences: { session: potoken } }).webContents.session).toBe(potoken)
+    expect(new electron.WebContentsView({ webPreferences: { partition: 'potoken' } }).webContents.session).toBe(potoken)
+
+    expect(electron.webContents.getAllWebContents()).toContain(view.webContents)
+    expect(electron.webContents.fromId(view.webContents.id)).toBe(view.webContents)
+    expect(view.webContents.isDestroyed()).toBe(false)
+    expect(view.children).toEqual([])
+    expect([view.getBounds(), view.getVisible()]).toEqual([{ x: 0, y: 0, width: 0, height: 0 }, true])
+  })
+
+  it('loads about:blank in a frame of its own, fires the load events in order, and runs code there in the frame\'s realm, which has no Node', async () => {
+    const { held, electron } = await tab()
+    const view = new electron.WebContentsView()
+    const { webContents } = view
+    const events: string[] = []
+    for (const name of ['did-start-loading', 'dom-ready', 'did-frame-finish-load', 'did-finish-load', 'did-stop-loading']) {
+      webContents.on(name, () => { events.push(name) })
+    }
+    await webContents.loadURL('about:blank')
+    expect(events).toEqual(['did-start-loading', 'dom-ready', 'did-frame-finish-load', 'did-finish-load', 'did-stop-loading'])
+    expect(webContents.getURL()).toBe('about:blank')
+
+    const frame = frameOf(held, webContents.id)
+    expect(frame?.parentNode).toBe(held.document.documentElement)
+    // Unattached: laid out at its bounds, never painted, out of reach.
+    expect(placeOf(frame)?.slice(4)).toEqual(['hidden', 'none'])
+    expect([frame?.getAttribute('aria-hidden'), frame?.getAttribute('tabindex')]).toEqual(['true', '-1'])
+
+    const answer = await webContents.executeJavaScript('document.title = "worker"; window.ran = 1; [typeof require, typeof process, window === top]')
+    expect(answer).toEqual(['undefined', 'undefined', false])
+    expect((frame?.contentWindow as unknown as { ran?: number }).ran).toBe(1)
+    expect((held.global as { ran?: number }).ran).toBeUndefined()
+    expect(webContents.getTitle()).toBe('worker')
+    await expect(webContents.executeJavaScript('Promise.resolve(6 * 7)')).resolves.toBe(42)
+    await expect(webContents.executeJavaScript('Promise.reject(new Error("no"))')).rejects.toThrow('no')
+  })
+
+  it('writes a data: address of HTML into its frame, with the baseURLForDataURL it was loaded with as the document\'s base', async () => {
+    const { held, electron } = await tab()
+    const view = new electron.WebContentsView()
+    await view.webContents.loadURL(BLANK_PAGE, { baseURLForDataURL: 'https://www.example.com/' })
+    expect(view.webContents.getURL()).toBe(BLANK_PAGE)
+    await expect(view.webContents.executeJavaScript('[document.documentElement.lang, document.baseURI, new URL("api/x", document.baseURI).href]'))
+      .resolves.toEqual(['en', 'https://www.example.com/', 'https://www.example.com/api/x'])
+    expect(frameOf(held, view.webContents.id)).not.toBeNull()
+
+    const encoded = new electron.WebContentsView()
+    await encoded.webContents.loadURL(`data:text/html;base64,${Buffer.from('<p id="said">héllo</p>').toString('base64')}`)
+    await expect(encoded.webContents.executeJavaScript('document.getElementById("said").textContent')).resolves.toBe('héllo')
+  })
+
+  it('refuses by name a page of another site, a data: address that is not HTML, and an address that is none of the pages the app lists', async () => {
+    const { held, electron } = await tab()
+    const refused = async (address: string): Promise<Record<string, unknown>> => {
+      const view = new electron.WebContentsView()
+      const error = await view.webContents.loadURL(address).catch((thrown: unknown) => thrown) as Record<string, unknown>
+      expect(frameOf(held, view.webContents.id)).toBeNull()
+      expect(view.webContents.getURL()).toBe('')
+      return error
+    }
+    const other = await refused('https://www.example.com/watch')
+    expect(other).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'webContents.loadURL' })
+    expect(String(other.message)).toContain('another site')
+    expect(String((await refused('data:image/png;base64,iVBORw0KGgo=')).message)).toContain('a data: address of HTML')
+    expect(String((await refused('file:///orivon/app/static/other.html')).message)).toContain('none of the pages this app lists')
+  })
+
+  it('is drawn over the tab\'s page at its bounds while it is in the first window\'s contentView and visible, and hidden otherwise', async () => {
+    const { held, electron } = await tab()
+    const window = new electron.BrowserWindow()
+    const { contentView } = window
+    expect(contentView).toBeInstanceOf(electron.WebContentsView)
+    expect(contentView.webContents).toBe(window.webContents)
+    expect(window.getContentView()).toBe(contentView)
+
+    const view = new electron.WebContentsView()
+    view.setBounds({ x: 10, y: 20, width: 300, height: 200 })
+    await view.webContents.loadURL('about:blank')
+    const frame = frameOf(held, view.webContents.id)
+    expect(placeOf(frame)).toEqual(['10px', '20px', '300px', '200px', 'hidden', 'none'])
+
+    contentView.addChildView(view)
+    expect(contentView.children).toEqual([view])
+    expect(placeOf(frame)).toEqual(['10px', '20px', '300px', '200px', 'visible', 'auto'])
+    expect(frame?.hasAttribute('aria-hidden')).toBe(false)
+
+    view.setVisible(false)
+    expect([view.getVisible(), placeOf(frame)?.[4]]).toEqual([false, 'hidden'])
+    view.setVisible(true)
+    view.setBounds({ x: 0, y: 0, width: 640, height: 480 })
+    expect(placeOf(frame)).toEqual(['0px', '0px', '640px', '480px', 'visible', 'auto'])
+
+    // A view inside a view sits at its parent's place plus its own, and is shown only while the parent is.
+    const panel = new electron.View()
+    panel.setBounds({ x: 5, y: 7, width: 800, height: 600 })
+    panel.addChildView(view)
+    expect(contentView.children).toEqual([])
+    contentView.addChildView(panel)
+    expect(placeOf(frame)).toEqual(['5px', '7px', '640px', '480px', 'visible', 'auto'])
+    panel.setVisible(false)
+    expect(placeOf(frame)?.[4]).toBe('hidden')
+    panel.setVisible(true)
+
+    // Stacked as Electron stacks them: a later child over an earlier one, and one added again goes to the top.
+    const other = new electron.WebContentsView()
+    await other.webContents.loadURL('about:blank')
+    panel.addChildView(other)
+    const z = (shown: HTMLIFrameElement | null): number => Number(shown?.style.getPropertyValue('z-index'))
+    const otherFrame = frameOf(held, other.webContents.id)
+    expect(z(otherFrame)).toBeGreaterThan(z(frame))
+    panel.addChildView(view)
+    expect(panel.children).toEqual([other, view])
+    expect(z(frame)).toBeGreaterThan(z(otherFrame))
+    expect(() => { view.addChildView(panel) }).toThrow('cannot be added to itself or to a view it holds')
+
+    panel.removeChildView(view)
+    expect(placeOf(frame)?.[4]).toBe('hidden')
+    panel.removeChildView(view)
+    expect(contentView.getBounds()).toEqual({ x: 0, y: 0, width: window.getContentSize()[0], height: window.getContentSize()[1] })
+  })
+
+  it('puts the windows its page asks for to its own window-open handler', async () => {
+    const { electron } = await tab()
+    const view = new electron.WebContentsView()
+    const asked: unknown[] = []
+    view.webContents.setWindowOpenHandler((details: unknown) => { asked.push(details); return { action: 'deny' } })
+    await view.webContents.loadURL('about:blank')
+    await expect(view.webContents.executeJavaScript('window.open("https://www.example.com/", "_blank")')).resolves.toBeNull()
+    expect(asked).toMatchObject([{ url: 'https://www.example.com/', frameName: '', disposition: 'foreground-tab' }])
+  })
+
+  it('close() takes the frame away and destroys the webContents; the tab\'s does nothing', async () => {
+    const { held, electron } = await tab()
+    const window = new electron.BrowserWindow()
+    const view = new electron.WebContentsView()
+    window.contentView.addChildView(view)
+    await view.webContents.loadURL('about:blank')
+    const { webContents } = view
+    let destroyed = 0
+    webContents.on('destroyed', () => { destroyed++ })
+    webContents.close({ waitForBeforeUnload: false })
+    webContents.close()
+    expect([frameOf(held, webContents.id), destroyed, webContents.isDestroyed()]).toEqual([null, 1, true])
+    await expect(webContents.executeJavaScript('1')).rejects.toMatchObject({ name: 'ElectronShimError', api: 'webContents.executeJavaScript' })
+    await expect(webContents.loadURL('about:blank')).rejects.toMatchObject({ name: 'ElectronShimError', api: 'webContents.loadURL' })
+    expect(electron.webContents.getAllWebContents()).not.toContain(webContents)
+
+    window.webContents.close()
+    expect(window.webContents.isDestroyed()).toBe(false)
+  })
+
+  it('a page written once refuses a later address, as a view is made anew for another page', async () => {
+    const { electron } = await tab()
+    const view = new electron.WebContentsView()
+    await view.webContents.loadURL('about:blank')
+    await expect(view.webContents.loadURL(BLANK_PAGE)).rejects.toMatchObject({ name: 'ElectronShimError', api: 'webContents.loadURL' })
+  })
+})
+
+describe('electron.View', () => {
+  it('holds views and keeps its bounds, which setBounds announces in a later task', async () => {
+    const { electron } = await tab()
+    const view = new electron.View()
+    const heard: unknown[] = []
+    view.on('bounds-changed', () => { heard.push(view.getBounds()) })
+    view.setBounds({ x: 1.4, y: 2, width: 30, height: 'tall' })
+    expect(view.getBounds()).toEqual({ x: 1, y: 2, width: 30, height: 0 })
+    expect(heard).toEqual([])
+    await new Promise<void>((resolve) => { setTimeout(resolve, 5) })
+    expect(heard).toEqual([{ x: 1, y: 2, width: 30, height: 0 }])
+    expect(() => { view.setBounds(null) }).toThrow(TypeError)
+    expect(() => { view.addChildView({}) }).toThrow(TypeError)
+  })
+})

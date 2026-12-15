@@ -26,8 +26,18 @@
 //
 // Each such request is shown to the app's `session.webRequest` hooks as a request of the page: `resourceType` `xhr`,
 // the window's `webContents`, and the page's origin as `initiatorOrigin`.
+//
+// The page of a view that no boot holds (`about:blank`, a `data:` address) is given the same `fetch` and
+// `XMLHttpRequest`, with `origin`: the origin the page has in Electron, where it is not the site's (`null`, or the origin
+// of the `baseURLForDataURL` the view was loaded with). Its requests are then sent as a page of that origin sends them:
+// one to that origin is the page's own, with the session's cookies; one to another origin carries `Origin` and the
+// session's cookies only with `credentials: 'include'`, and where the page keeps web security (`cors`) its answer is
+// read only if its `Access-Control-Allow-Origin`, as the session's hooks left it, allows that origin (and
+// `Access-Control-Allow-Credentials` allows the cookies), else the request fails as the browser's does; a `no-cors`
+// request answers an opaque response. No preflight request is sent: the check is made on the answer.
 
-import { clientFetch, type NodeLayer, type ResponseClasses } from './client-fetch.js'
+import { clientFetch, opaqueAnswer, type NodeLayer, type ResponseClasses } from './client-fetch.js'
+import type { Connections } from './connections.js'
 import { otherOriginXhr, type XhrDeps } from './other-origins-xhr.js'
 import type { RealmGlobal } from './seams.js'
 import type { CookieAccess } from './session-cookies.js'
@@ -42,8 +52,14 @@ export interface OtherOriginsDeps {
   readonly userAgent: () => string
   /** The session's `webRequest` hooks, read at each request. */
   readonly hooks?: (() => RequestHooks | undefined) | undefined
+  /** The connections the session holds open, read at each request. */
+  readonly connections?: (() => Connections | undefined) | undefined
   /** The `webContents` of the window whose page this is. */
   readonly webContents?: { readonly id: number } | undefined
+  /** The origin the page has in Electron, where it is not the site's: a view's page with no boot. */
+  readonly origin?: string | undefined
+  /** With `origin`: `true` where the page keeps web security, so an answer from another origin is read only as CORS allows it. */
+  readonly cors?: boolean | undefined
   readonly warn: (message: string) => void
 }
 
@@ -87,8 +103,16 @@ function isOther (realm: PageRealm, url: URL): boolean {
   return (url.protocol === 'http:' || url.protocol === 'https:') && url.origin !== realm.location?.origin
 }
 
+/** Whether an answer whose headers are `headers` lets a page of `origin` read it, as the browser's CORS check says. */
+function allows (headers: Headers, origin: string, credentials: boolean): boolean {
+  const allowed = headers.get('access-control-allow-origin')?.trim()
+  if (allowed === '*') return !credentials
+  if (allowed !== origin) return false
+  return !credentials || headers.get('access-control-allow-credentials')?.trim() === 'true'
+}
+
 /**
- * Gives `realm`, the page of a window without web security, the `fetch` and the `XMLHttpRequest` the comment at the
+ * Gives `realm`, the page of a window without web security, or of a view with no boot, the `fetch` and the `XMLHttpRequest` the comment at the
  * top of this file says. Once per realm.
  */
 export function openToOtherOrigins (realm: PageRealm, deps: OtherOriginsDeps): void {
@@ -105,25 +129,39 @@ export function openToOtherOrigins (realm: PageRealm, deps: OtherOriginsDeps): v
     const node = deps.node()
     if (node === undefined && !said) {
       said = true
-      deps.warn('fetch: this window was opened with webSecurity false, but its page has no Node layer to send a request to another origin with, ' +
+      const page = deps.origin === undefined ? 'this window was opened with webSecurity false, but its page' : 'the page of this view'
+      deps.warn(`fetch: ${page} has no Node layer to send a request to another origin with, ` +
         'so the request is the browser\'s own, under its CORS rules, and carries no cookie of the session.')
     }
     return node
   }
   const send = async (node: NodeLayer, request: Request): Promise<Response> => {
-    const access = request.credentials === 'omit' ? undefined : deps.cookies()
+    const url = new URL(request.url)
+    const { origin } = deps
+    const same = origin === undefined || url.origin === origin
+    const credentials = request.credentials === 'include' || (request.credentials !== 'omit' && same)
+    const access = credentials ? deps.cookies() : undefined
     const hooks = deps.hooks?.()
-    const asker = { resourceType: 'xhr', webContents: deps.webContents, initiatorOrigin: realm.location?.origin } as const
-    return await clientFetch({ node, access, userAgent: deps.userAgent(), classes, page: true, hooks: hooks === undefined ? undefined : { hooks, asker } }, new URL(request.url), request)
+    const asker = { resourceType: 'xhr', webContents: deps.webContents, initiatorOrigin: origin ?? realm.location?.origin } as const
+    // The header a browser adds for a page of that origin: to another origin, and to its own for a method that may change something.
+    const own = origin !== undefined && (!same || (request.method !== 'GET' && request.method !== 'HEAD')) ? new Headers([['origin', origin]]) : undefined
+    const connections = deps.connections?.()
+    const answer = await clientFetch({ node, access, userAgent: deps.userAgent(), classes, own, page: true, hooks: hooks === undefined ? undefined : { hooks, asker }, connections }, url, request)
+    if (origin === undefined || deps.cors !== true || new URL(answer.url || url.href).origin === origin) return answer
+    if (request.mode !== 'no-cors' && allows(answer.headers, origin, request.credentials === 'include')) return answer
+    await answer.body?.cancel().catch(() => {})
+    if (request.mode === 'no-cors') return opaqueAnswer(classes)
+    throw new TypeError('Failed to fetch')
   }
 
   realm.fetch = function fetch (input: unknown, ...rest: unknown[]): Promise<Response> {
     const url = addressOf(realm, input)
     const node = url !== undefined && isOther(realm, url) ? layer() : undefined
-    if (node === undefined) return browsers(input, rest)
+    if (node === undefined || url === undefined) return browsers(input, rest)
     return (async () => {
-      // The page's own Request reads the arguments as the browser's fetch would: what it refuses rejects here, and a header a page may not write is dropped.
-      return await send(node, new PageRequest(input as RequestInfo, rest[0] as RequestInit | undefined))
+      // The page's own Request reads the arguments as the browser's fetch would: what it refuses rejects here, and a header a page may not write is
+      // dropped. An address is given resolved against the document's base, as the browser's fetch resolves it.
+      return await send(node, new PageRequest(isRequest(input) ? input : url.href, rest[0] as RequestInit | undefined))
     })()
   }
 

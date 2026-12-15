@@ -66,6 +66,8 @@ export interface CookieJar {
   remove (url: string, name: string): CookieChange[]
   /** Removes every cookie, or, given a host, those whose domain is that host or a domain over it. */
   clear (host?: string): CookieChange[]
+  /** Removes the cookies `matches` answers `true` for, given a test of whether a cookie's domain is a host or a domain over it. */
+  clearWhere (matches: (covers: (host: string) => boolean) => boolean): CookieChange[]
   /** The value of the `Cookie` header `url` carries, or an empty string. */
   header (url: string | URL): string
   /** Stores what each `Set-Cookie` line of an answer from `url` says. A line that cannot be read or is refused is skipped. */
@@ -217,6 +219,16 @@ export function createCookieJar (clock: () => number = Date.now): CookieJar {
     return wanted
   }
 
+  const clearWhere: CookieJar['clearWhere'] = (matches) => {
+    const changes: CookieChange[] = []
+    for (const [key, { cookie }] of entries) {
+      if (!matches((host) => domainMatches(cookie, host))) continue
+      entries.delete(key)
+      changes.push({ cookie: copy(cookie), cause: 'explicit', removed: true })
+    }
+    return changes
+  }
+
   return {
     set (details) {
       const url = parse(details.url)
@@ -266,14 +278,10 @@ export function createCookieJar (clock: () => number = Date.now): CookieJar {
     },
 
     clear (host) {
-      const changes: CookieChange[] = []
-      for (const [key, { cookie }] of entries) {
-        if (host !== undefined && !domainMatches(cookie, host)) continue
-        entries.delete(key)
-        changes.push({ cookie: copy(cookie), cause: 'explicit', removed: true })
-      }
-      return changes
+      return clearWhere((covers) => host === undefined || covers(host))
     },
+
+    clearWhere,
 
     header (address) {
       const url = parse(address)

@@ -63,8 +63,8 @@ describe('the exports the package has nothing for', () => {
 
   it('for the rows of the package, are stand-ins and none of the specifiers that answer the module', () => {
     const missing = missingExports(SUPPORT_ROWS)
-    expect(missing).toEqual(expect.arrayContaining(['systemPreferences', 'contentTracing', 'WebContentsView', 'BaseWindow']))
-    expect(missing.filter((name) => ['app', 'BrowserWindow', 'session', 'Menu', 'Tray', 'net', 'nativeImage'].includes(name) || name.includes('/'))).toEqual([])
+    expect(missing).toEqual(expect.arrayContaining(['systemPreferences', 'contentTracing', 'BrowserView', 'Notification']))
+    expect(missing.filter((name) => ['app', 'BrowserWindow', 'session', 'Menu', 'Tray', 'net', 'nativeImage', 'WebContentsView', 'View', 'BaseWindow'].includes(name) || name.includes('/'))).toEqual([])
   })
 })
 

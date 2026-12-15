@@ -11,6 +11,7 @@
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
 import { createNavigationHistory, createPageHistory, type NavigationHistory, type PageHistory } from './navigation-history.js'
+import { createDebugger, type ElectronDebugger } from './web-contents-debugger.js'
 import type { CreateWindowModel, IpcMainLike, IpcSide, RealmGlobal, SenderFrame, WebContentsLike } from './seams.js'
 import { unimplementedMember } from './unimplemented.js'
 import { createPageLoad, fileAddress, type LoadFileOptions, type PageLoad, type PageSeat, type PageWindow } from './window-load.js'
@@ -40,6 +41,10 @@ interface State {
   zoom: number
   /** What `session` answers where the runtime has no session: every member of it throws by name. */
   noSession: object | undefined
+  /** `true` once `close()` took a view's page away. */
+  destroyed: boolean
+  /** `debugger`, made at the first read. */
+  debug: ReturnType<typeof createDebugger> | undefined
   /** The session the window's `webPreferences` names: `session` itself, or the `partition` it names; neither for the default one. */
   chosen: SessionChoice
 }
@@ -204,6 +209,8 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       userAgent: undefined,
       zoom: 1,
       noSession: undefined,
+      destroyed: false,
+      debug: undefined,
       chosen: {}
     }
     this[STATE] = state
@@ -222,7 +229,8 @@ export class WebContents extends EventEmitter implements WebContentsLike {
   getURL (): string {
     const { load, seat } = this[STATE]
     const { address } = load
-    if (address === '' || seat.host()?.held !== false) return address
+    // The page of an `about:` or `data:` address answers that address: the `location` of the frame it was written into is not it.
+    if (address === '' || /^(about|data):/i.test(address) || seat.host()?.held !== false) return address
     const hash = seat.realm()?.location?.hash
     if (hash === undefined) return address
     const at = address.indexOf('#')
@@ -245,15 +253,22 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     watchOpens(state)
   }
 
-  /** Loads the window's page under `url`, in the order `LOAD_EVENTS` states. The options are not read: nothing is fetched. */
-  loadURL (url: string, _options?: unknown): Promise<void> { return this[STATE].load.load(String(url)) }
+  /**
+   * Loads the window's page under `url`, in the order `LOAD_EVENTS` states. Nothing is fetched for a window. A view
+   * reads `baseURLForDataURL` of the options (`view-frame.ts`); no other option is read.
+   */
+  loadURL (url: string, options?: unknown): Promise<void> {
+    if (this[STATE].destroyed) return Promise.reject(destroyedError('webContents.loadURL'))
+    return this[STATE].load.load(String(url), options)
+  }
 
   /**
    * `loadURL` of the `file:` address of `path` under the app path, with the `query`, `search` and `hash` of `options`.
    * The app path is what `app.getAppPath()` answers, so the address agrees with one the app builds from it itself.
    */
   loadFile (path: string, options?: unknown): Promise<void> {
-    const { env, load } = this[STATE]
+    const { env, load, destroyed } = this[STATE]
+    if (destroyed) return Promise.reject(destroyedError('webContents.loadFile'))
     return load.load(fileAddress(env.app.app.getAppPath(), String(path), (options ?? {}) as LoadFileOptions))
   }
 
@@ -263,8 +278,33 @@ export class WebContents extends EventEmitter implements WebContentsLike {
   /** As `isLoading`: the page is one frame, the main one. */
   isLoadingMainFrame (): boolean { return this.isLoading() }
 
-  /** The page lives as long as the tab does. */
-  isDestroyed (): boolean { return false }
+  /** `true` once a view's `webContents` was closed. Every other page lives as long as the tab does. */
+  isDestroyed (): boolean { return this[STATE].destroyed }
+
+  /**
+   * Closes a view's page: its frame goes, `destroyed` fires, and the `webContents` answers `isDestroyed()` with
+   * `true` and refuses to load or run anything. The page of a window does nothing: a page cannot close its tab, and a
+   * later window's page lives as long as the tab. The options are not read: no page here can stop its close.
+   */
+  close (_options?: unknown): void {
+    const state = this[STATE]
+    if (state.seat.close === undefined || state.destroyed) return
+    state.destroyed = true
+    state.seat.close()
+    try {
+      state.debug?.closed()
+      this.emit('destroyed')
+    } catch (error) {
+      state.env.report(error)
+    }
+  }
+
+  /** The page's DevTools protocol, as far as a page in a tab carries it out (`web-contents-debugger.ts`). */
+  get debugger (): ElectronDebugger {
+    const state = this[STATE]
+    state.debug ??= createDebugger({ emulate: state.seat.emulate })
+    return state.debug.debugger
+  }
 
   /**
    * Runs `code` in the page's global scope with the page's own `eval`, in a later task, and once the page has
@@ -273,6 +313,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
    */
   async executeJavaScript (code: string, _userGesture?: boolean): Promise<unknown> {
     const { env, seat, load } = this[STATE]
+    if (this[STATE].destroyed) throw destroyedError('webContents.executeJavaScript')
     await new Promise<void>((resolve) => { env.task(resolve) })
     if (load.loading || seat.host()?.held !== false) await new Promise<void>((resolve) => { this.once('did-stop-loading', () => { resolve() }) })
     const page = seat.realm() as PageWindow | undefined
@@ -373,6 +414,11 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     state.noSession ??= unimplementedMember('webContents.session')
     return state.noSession
   }
+}
+
+/** What a closed view's `webContents` refuses with. */
+function destroyedError (api: string): Error {
+  return refuse(api, 'invalid-usage', 'this webContents was closed: its page is gone. A view that needs a page again is made anew.')
 }
 
 /** Puts `contents` in the session its window's `webPreferences` names (`session` or `partition`), as the window is constructed. */

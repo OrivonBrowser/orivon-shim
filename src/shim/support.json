@@ -2005,6 +2005,36 @@
           "side": "main"
         },
         {
+          "level": "partial",
+          "members": ["WebContentsView"],
+          "note": "A page of its own beside the tab's, in a frame of the tab, with the members of `View`. Its first load opens it: a page `orivon.json` lists, which has its own runtime and modules as a later window's page has; `about:blank`; or a `data:` address of HTML, written into the frame so main scripts it with `executeJavaScript`, with `baseURLForDataURL` as its base. Those two have no Node, and their requests leave as a page of the origin they have in Electron (`null`, or that of `baseURLForDataURL`) sends them, through the shim's `http` or `https` in the view's session, with its cookies and `webRequest` hooks: an answer of another origin is read only where CORS allows that origin, unless the view was made with `webSecurity: false`, and the host needs the network permission. A page of another site is refused with an error that names it: the Web3site frames only its own pages, and the tab could not script another site's. Added, through its parents, to the first window's `contentView`, with it and every view above it visible, a view is drawn over the tab's page at its bounds and takes the pointer, a later child over an earlier one; anywhere else, in a later window included, it is laid out at its bounds and never painted. The `webContents` option throws.",
+          "report": "a page in a frame of the tab; another site is refused",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["View"],
+          "note": "A view that holds others. Added, through its parents, to the first window's `contentView`, with it and every view above it visible, a view is drawn over the tab's page at its bounds and takes the pointer, a later child over an earlier one; anywhere else, in a later window included, it is laid out at its bounds and never painted. A view with no page of its own paints nothing, its background colour included.",
+          "report": "holds views; paints nothing of its own",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["BaseWindow"],
+          "note": "Throws an error that names it: the first window is the tab, a `BrowserWindow` whose page is the tab's, and a window with no page of its own has nothing to show. A `BrowserWindow`'s `contentView` holds views.",
+          "report": "throws: the first window is a BrowserWindow, the tab",
+          "absent": false,
+          "behaviour": "throws",
+          "kind": "static",
+          "side": "main"
+        },
+        {
           "level": "different",
           "members": ["remote"],
           "note": "The `electron` module itself, as `@electron/remote` is. Main and the page run in one realm here, so nothing crosses a process. Of the remote module's own members, `getCurrentWindow` answers the first window, the tab, and constructs it where main has not; `getCurrentWebContents` answers the tab's; `getGlobal` reads a global of the page, which main shares. In the page of a hidden window, the first two answer that window and its `webContents`, and every value of main's arrives as the page's own, as through Electron's remote module: data copied, and a function or another object a stand-in whose calls reach main's.",
@@ -3242,6 +3272,36 @@
           "side": "main"
         },
         {
+          "level": "partial",
+          "members": ["contentView"],
+          "note": "A `WebContentsView` whose `webContents` is the window's, at the window's content size, which holds the window's views. Added, through its parents, to the first window's `contentView`, with it and every view above it visible, a view is drawn over the tab's page at its bounds and takes the pointer, a later child over an earlier one; anywhere else, in a later window included, it is laid out at its bounds and never painted.",
+          "report": "holds views; the first window's are drawn over the tab",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["getContentView"],
+          "note": "A `WebContentsView` whose `webContents` is the window's, at the window's content size, which holds the window's views. Added, through its parents, to the first window's `contentView`, with it and every view above it visible, a view is drawn over the tab's page at its bounds and takes the pointer, a later child over an earlier one; anywhere else, in a later window included, it is laid out at its bounds and never painted.",
+          "report": "holds views; the first window's are drawn over the tab",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["setContentView"],
+          "note": "Throws an error that names it: a window's content is its page, the tab's or a hidden one, and views are added to its `contentView`.",
+          "report": "throws: add views to contentView",
+          "absent": false,
+          "behaviour": "throws",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
           "level": "different",
           "members": ["hide"],
           "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
@@ -4151,12 +4211,12 @@
     {
       "runtime": "electron",
       "name": "electron.webContents",
-      "about": "The page of a window, as main reaches it",
+      "about": "The page of a window or a view, as main reaches it",
       "rows": [
         {
           "level": "different",
           "members": ["getAllWebContents"],
-          "note": "Answer among the pages of the app's windows. The tab's exists from the start, whether or not main constructs a window.",
+          "note": "Answer among the pages of the app's windows and views that are not closed. The tab's exists from the start, whether or not main constructs a window.",
           "report": "answers among the pages of the app's windows",
           "absent": false,
           "behaviour": "different",
@@ -4166,7 +4226,7 @@
         {
           "level": "different",
           "members": ["fromId"],
-          "note": "Answer among the pages of the app's windows. The tab's exists from the start, whether or not main constructs a window.",
+          "note": "Answer among the pages of the app's windows and views that are not closed. The tab's exists from the start, whether or not main constructs a window.",
           "report": "answers among the pages of the app's windows",
           "absent": false,
           "behaviour": "different",
@@ -4176,7 +4236,7 @@
         {
           "level": "different",
           "members": ["getFocusedWebContents"],
-          "note": "Answer among the pages of the app's windows. The tab's exists from the start, whether or not main constructs a window.",
+          "note": "Answer among the pages of the app's windows and views that are not closed. The tab's exists from the start, whether or not main constructs a window.",
           "report": "answers among the pages of the app's windows",
           "absent": false,
           "behaviour": "different",
@@ -4266,7 +4326,7 @@
         {
           "level": "different",
           "members": ["loadURL"],
-          "note": "Fetch nothing: the page is already there. The first load keeps the address, lets the page run and fires the load events. A later one moves the page to another path, query or hash under the same scheme and host, with `history.pushState` and a `popstate` event, and rejects with an error that names it for any other address.",
+          "note": "Fetch nothing for a window: the page is already there. The first load keeps the address, lets the page run and fires the load events. A later one moves the page to another path, query or hash under the same scheme and host, with `history.pushState` and a `popstate` event, and rejects with an error that names it for any other address. A view's first load opens its frame on the page the address names (see `WebContentsView`), reading `baseURLForDataURL` of the options; a page of `about:blank` or a `data:` address takes no later address.",
           "report": "answers the page already open",
           "absent": false,
           "behaviour": "different",
@@ -4276,7 +4336,7 @@
         {
           "level": "different",
           "members": ["loadFile"],
-          "note": "Fetch nothing: the page is already there. The first load keeps the address, lets the page run and fires the load events. A later one moves the page to another path, query or hash under the same scheme and host, with `history.pushState` and a `popstate` event, and rejects with an error that names it for any other address.",
+          "note": "Fetch nothing for a window: the page is already there. The first load keeps the address, lets the page run and fires the load events. A later one moves the page to another path, query or hash under the same scheme and host, with `history.pushState` and a `popstate` event, and rejects with an error that names it for any other address. A view's first load opens its frame on the page the address names (see `WebContentsView`), reading `baseURLForDataURL` of the options; a page of `about:blank` or a `data:` address takes no later address.",
           "report": "answers the page already open",
           "absent": false,
           "behaviour": "different",
@@ -4306,84 +4366,84 @@
         {
           "level": "partial",
           "members": ["on"],
-          "note": "The load events fire, in Electron's order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and `did-stop-loading`; so do `ipc-message` and `ipc-message-sync`. A listener for any other event is kept and never called.",
-          "report": "only the load events and ipc-message fire",
+          "note": "The load events fire, in Electron's order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and `did-stop-loading`; so do `ipc-message` and `ipc-message-sync`, and `destroyed` when a view's page is closed. A listener for any other event is kept and never called.",
+          "report": "only the load events, ipc-message and destroyed fire",
           "absent": false,
           "behaviour": "partial",
           "kind": "instance",
           "events": [
             "did-start-loading", "dom-ready", "did-frame-finish-load", "did-finish-load", "did-stop-loading",
-            "ipc-message", "ipc-message-sync"
+            "ipc-message", "ipc-message-sync", "destroyed"
           ],
           "side": "main"
         },
         {
           "level": "partial",
           "members": ["once"],
-          "note": "The load events fire, in Electron's order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and `did-stop-loading`; so do `ipc-message` and `ipc-message-sync`. A listener for any other event is kept and never called.",
-          "report": "only the load events and ipc-message fire",
+          "note": "The load events fire, in Electron's order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and `did-stop-loading`; so do `ipc-message` and `ipc-message-sync`, and `destroyed` when a view's page is closed. A listener for any other event is kept and never called.",
+          "report": "only the load events, ipc-message and destroyed fire",
           "absent": false,
           "behaviour": "partial",
           "kind": "instance",
           "events": [
             "did-start-loading", "dom-ready", "did-frame-finish-load", "did-finish-load", "did-stop-loading",
-            "ipc-message", "ipc-message-sync"
+            "ipc-message", "ipc-message-sync", "destroyed"
           ],
           "side": "main"
         },
         {
           "level": "partial",
           "members": ["addListener"],
-          "note": "The load events fire, in Electron's order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and `did-stop-loading`; so do `ipc-message` and `ipc-message-sync`. A listener for any other event is kept and never called.",
-          "report": "only the load events and ipc-message fire",
+          "note": "The load events fire, in Electron's order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and `did-stop-loading`; so do `ipc-message` and `ipc-message-sync`, and `destroyed` when a view's page is closed. A listener for any other event is kept and never called.",
+          "report": "only the load events, ipc-message and destroyed fire",
           "absent": false,
           "behaviour": "partial",
           "kind": "instance",
           "events": [
             "did-start-loading", "dom-ready", "did-frame-finish-load", "did-finish-load", "did-stop-loading",
-            "ipc-message", "ipc-message-sync"
+            "ipc-message", "ipc-message-sync", "destroyed"
           ],
           "side": "main"
         },
         {
           "level": "partial",
           "members": ["removeListener"],
-          "note": "The load events fire, in Electron's order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and `did-stop-loading`; so do `ipc-message` and `ipc-message-sync`. A listener for any other event is kept and never called.",
-          "report": "only the load events and ipc-message fire",
+          "note": "The load events fire, in Electron's order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and `did-stop-loading`; so do `ipc-message` and `ipc-message-sync`, and `destroyed` when a view's page is closed. A listener for any other event is kept and never called.",
+          "report": "only the load events, ipc-message and destroyed fire",
           "absent": false,
           "behaviour": "partial",
           "kind": "instance",
           "events": [
             "did-start-loading", "dom-ready", "did-frame-finish-load", "did-finish-load", "did-stop-loading",
-            "ipc-message", "ipc-message-sync"
+            "ipc-message", "ipc-message-sync", "destroyed"
           ],
           "side": "main"
         },
         {
           "level": "partial",
           "members": ["off"],
-          "note": "The load events fire, in Electron's order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and `did-stop-loading`; so do `ipc-message` and `ipc-message-sync`. A listener for any other event is kept and never called.",
-          "report": "only the load events and ipc-message fire",
+          "note": "The load events fire, in Electron's order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and `did-stop-loading`; so do `ipc-message` and `ipc-message-sync`, and `destroyed` when a view's page is closed. A listener for any other event is kept and never called.",
+          "report": "only the load events, ipc-message and destroyed fire",
           "absent": false,
           "behaviour": "partial",
           "kind": "instance",
           "events": [
             "did-start-loading", "dom-ready", "did-frame-finish-load", "did-finish-load", "did-stop-loading",
-            "ipc-message", "ipc-message-sync"
+            "ipc-message", "ipc-message-sync", "destroyed"
           ],
           "side": "main"
         },
         {
           "level": "partial",
           "members": ["removeAllListeners"],
-          "note": "The load events fire, in Electron's order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and `did-stop-loading`; so do `ipc-message` and `ipc-message-sync`. A listener for any other event is kept and never called.",
-          "report": "only the load events and ipc-message fire",
+          "note": "The load events fire, in Electron's order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and `did-stop-loading`; so do `ipc-message` and `ipc-message-sync`, and `destroyed` when a view's page is closed. A listener for any other event is kept and never called.",
+          "report": "only the load events, ipc-message and destroyed fire",
           "absent": false,
           "behaviour": "partial",
           "kind": "instance",
           "events": [
             "did-start-loading", "dom-ready", "did-frame-finish-load", "did-finish-load", "did-stop-loading",
-            "ipc-message", "ipc-message-sync"
+            "ipc-message", "ipc-message-sync", "destroyed"
           ],
           "side": "main"
         },
@@ -4561,17 +4621,6 @@
         },
         {
           "level": "different",
-          "members": ["isDestroyed"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools or sound.",
-          "report": "always false",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": false,
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["isCrashed"],
           "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools or sound.",
           "report": "always false",
@@ -4623,6 +4672,66 @@
           "behaviour": "inert",
           "kind": "instance",
           "returns": false,
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["isDestroyed"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["close"],
+          "note": "Closes a view's page: its frame goes, `destroyed` fires, `isDestroyed()` answers `true`, and a load or `executeJavaScript` rejects with an error that names it. The page of a window does nothing: a page cannot close its tab. `waitForBeforeUnload` is not read.",
+          "report": "closes a view's page; a window's does nothing",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["debugger.attach"],
+          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view's page, laying it out at that `width` and `height` (its other fields are not applied: the page reads the tab's screen and pixel ratio), and `Emulation.clearDeviceMetricsOverride`; any other command, or either on a window's page, rejects with an error that names it.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["debugger.detach"],
+          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view's page, laying it out at that `width` and `height` (its other fields are not applied: the page reads the tab's screen and pixel ratio), and `Emulation.clearDeviceMetricsOverride`; any other command, or either on a window's page, rejects with an error that names it.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["debugger.isAttached"],
+          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view's page, laying it out at that `width` and `height` (its other fields are not applied: the page reads the tab's screen and pixel ratio), and `Emulation.clearDeviceMetricsOverride`; any other command, or either on a window's page, rejects with an error that names it.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["debugger.sendCommand"],
+          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view's page, laying it out at that `width` and `height` (its other fields are not applied: the page reads the tab's screen and pixel ratio), and `Emulation.clearDeviceMetricsOverride`; any other command, or either on a window's page, rejects with an error that names it.",
+          "report": "only Emulation.setDeviceMetricsOverride, of a view's page",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
           "side": "main"
         },
         {
@@ -4698,16 +4807,6 @@
         {
           "level": "different",
           "members": ["stop"],
-          "note": "Do nothing: a page cannot mute, throttle, stop or close its tab.",
-          "report": "does nothing",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["close"],
           "note": "Do nothing: a page cannot mute, throttle, stop or close its tab.",
           "report": "does nothing",
           "absent": false,
@@ -5026,6 +5125,186 @@
           "absent": false,
           "behaviour": "inert",
           "kind": "instance",
+          "side": "main"
+        }
+      ]
+    },
+    {
+      "runtime": "electron",
+      "name": "electron.WebContentsView",
+      "about": "A page of its own, in a frame of the tab",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["webContents"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        }
+      ]
+    },
+    {
+      "runtime": "electron",
+      "name": "electron.View",
+      "about": "Holds views and lays them out",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["children"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["addChildView"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["removeChildView"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["setBounds"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getBounds"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["setVisible"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getVisible"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["setBorderRadius"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["setBackgroundColor"],
+          "note": "Paints behind a view's page while the view is shown. A view with no page of its own paints nothing.",
+          "report": "paints only behind a view's page",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["on"],
+          "note": "`bounds-changed` fires in a later task after `setBounds`. A listener for any other event is kept and never called.",
+          "report": "only bounds-changed fires",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "events": ["bounds-changed"],
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["once"],
+          "note": "`bounds-changed` fires in a later task after `setBounds`. A listener for any other event is kept and never called.",
+          "report": "only bounds-changed fires",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "events": ["bounds-changed"],
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["addListener"],
+          "note": "`bounds-changed` fires in a later task after `setBounds`. A listener for any other event is kept and never called.",
+          "report": "only bounds-changed fires",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "events": ["bounds-changed"],
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["removeListener"],
+          "note": "`bounds-changed` fires in a later task after `setBounds`. A listener for any other event is kept and never called.",
+          "report": "only bounds-changed fires",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "events": ["bounds-changed"],
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["off"],
+          "note": "`bounds-changed` fires in a later task after `setBounds`. A listener for any other event is kept and never called.",
+          "report": "only bounds-changed fires",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "events": ["bounds-changed"],
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["removeAllListeners"],
+          "note": "`bounds-changed` fires in a later task after `setBounds`. A listener for any other event is kept and never called.",
+          "report": "only bounds-changed fires",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "events": ["bounds-changed"],
           "side": "main"
         }
       ]
@@ -6052,8 +6331,8 @@
         {
           "level": "unsupported",
           "members": ["clearCache"],
-          "note": "Reject with an error that names the function: the browser owns the site's cache, storage and connections. A page clears its own storage with `caches`, `localStorage` and `indexedDB`.",
-          "report": "rejects: the browser owns the cache and storage",
+          "note": "Reject with an error that names the function: the browser owns the site's caches. A page clears its own storage with `caches`, `localStorage` and `indexedDB`.",
+          "report": "rejects: the browser owns the cache",
           "absent": false,
           "behaviour": "rejects",
           "kind": "instance",
@@ -6062,8 +6341,8 @@
         {
           "level": "unsupported",
           "members": ["clearAuthCache"],
-          "note": "Reject with an error that names the function: the browser owns the site's cache, storage and connections. A page clears its own storage with `caches`, `localStorage` and `indexedDB`.",
-          "report": "rejects: the browser owns the cache and storage",
+          "note": "Reject with an error that names the function: the browser owns the site's caches. A page clears its own storage with `caches`, `localStorage` and `indexedDB`.",
+          "report": "rejects: the browser owns the cache",
           "absent": false,
           "behaviour": "rejects",
           "kind": "instance",
@@ -6072,8 +6351,8 @@
         {
           "level": "unsupported",
           "members": ["clearHostResolverCache"],
-          "note": "Reject with an error that names the function: the browser owns the site's cache, storage and connections. A page clears its own storage with `caches`, `localStorage` and `indexedDB`.",
-          "report": "rejects: the browser owns the cache and storage",
+          "note": "Reject with an error that names the function: the browser owns the site's caches. A page clears its own storage with `caches`, `localStorage` and `indexedDB`.",
+          "report": "rejects: the browser owns the cache",
           "absent": false,
           "behaviour": "rejects",
           "kind": "instance",
@@ -6082,30 +6361,30 @@
         {
           "level": "unsupported",
           "members": ["clearCodeCaches"],
-          "note": "Reject with an error that names the function: the browser owns the site's cache, storage and connections. A page clears its own storage with `caches`, `localStorage` and `indexedDB`.",
-          "report": "rejects: the browser owns the cache and storage",
+          "note": "Reject with an error that names the function: the browser owns the site's caches. A page clears its own storage with `caches`, `localStorage` and `indexedDB`.",
+          "report": "rejects: the browser owns the cache",
           "absent": false,
           "behaviour": "rejects",
           "kind": "instance",
           "side": "main"
         },
         {
-          "level": "unsupported",
-          "members": ["clearData"],
-          "note": "Reject with an error that names the function: the browser owns the site's cache, storage and connections. A page clears its own storage with `caches`, `localStorage` and `indexedDB`.",
-          "report": "rejects: the browser owns the cache and storage",
-          "absent": false,
-          "behaviour": "rejects",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "unsupported",
+          "level": "partial",
           "members": ["closeAllConnections"],
-          "note": "Reject with an error that names the function: the browser owns the site's cache, storage and connections. A page clears its own storage with `caches`, `localStorage` and `indexedDB`.",
-          "report": "rejects: the browser owns the cache and storage",
+          "note": "Closes the connections the shim's client holds open in the session, those of its `fetch` and of the pages in it whose requests that client sends, failing each request still in flight as aborted (`net::ERR_ABORTED`), and resolves once they are closed. A request the browser sends itself is no connection of the session's, and is left as it is.",
+          "report": "closes the shim's connections in this session",
           "absent": false,
-          "behaviour": "rejects",
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["clearData"],
+          "note": "Clears what the session holds, its cookies, where `dataTypes` lists `cookies` or is left out: with `origins`, those of each origin's host and of the domains over it (Electron takes the whole registrable domain), and with `excludeOrigins` every other. `origins` and `excludeOrigins` together throw, as in Electron. Every other data type (`localStorage`, `indexedDB`, `cache`, `serviceWorkers` and the rest) is the browser's storage of the site, which the session does not hold, and is left as it is.",
+          "report": "clears the session's cookies; other storage is left",
+          "absent": false,
+          "behaviour": "partial",
           "kind": "instance",
           "side": "main"
         },
@@ -7936,10 +8215,9 @@
       "readline/promises", "repl", "stream/consumers", "stream/web", "sys", "trace_events", "v8"
     ],
     "electron": [
-      "BaseWindow", "BrowserView", "ClipboardItem", "contentTracing", "ImageView", "inAppPurchase",
-      "IpcMainServiceWorker", "netLog", "Notification", "parentPort", "pushNotifications", "sharedTexture",
-      "ShareMenu", "systemPreferences", "TouchBar", "View", "WebContentsView", "webFrameMain", "WebSocket",
-      "webUtils"
+      "BrowserView", "ClipboardItem", "contentTracing", "ImageView", "inAppPurchase", "IpcMainServiceWorker",
+      "netLog", "Notification", "parentPort", "pushNotifications", "sharedTexture", "ShareMenu",
+      "systemPreferences", "TouchBar", "webFrameMain", "WebSocket", "webUtils"
     ]
   }
 }

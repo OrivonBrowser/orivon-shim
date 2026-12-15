@@ -7,6 +7,7 @@
 // browser's own answer. Any other member throws by name when called.
 
 import { refuse } from './errors.js'
+import type { Connections } from './connections.js'
 import { rewriteAppFileUrl } from './file-urls.js'
 import { createMainFetch, type NodeLayer } from './main-fetch.js'
 import { cookieAccess } from './session-cookies.js'
@@ -35,6 +36,8 @@ export interface MainNetwork {
   readonly userAgent: () => string
   /** The session's `webRequest` hooks, which a request the shim sends is shown to. */
   readonly hooks?: (() => RequestHooks | undefined) | undefined
+  /** The connections the session holds open, which `closeAllConnections` closes. */
+  readonly connections?: (() => Connections | undefined) | undefined
   readonly warn: (message: string) => void
 }
 
@@ -57,6 +60,7 @@ export function createSessionFetch (realm: NetRealm, api: string, main?: MainNet
       origin: () => realm.location?.origin,
       userAgent: main.userAgent,
       hooks: main.hooks,
+      connections: main.connections,
       warn: main.warn
     })
   return async (input, ...rest) => {

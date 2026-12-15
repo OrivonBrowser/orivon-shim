@@ -11,14 +11,16 @@
 // under it, as Electron keeps them, and a partition without `persist:` keeps none past the run. Its `webRequest`
 // hooks (`web-request.ts`), which the requests the shim sends in that session call. The user agent `setUserAgent` is
 // given, which `getUserAgent` answers and those requests carry (`appUserAgent`); every other request leaves with the
-// browser's own. Its `fetch`, main's network with the session's cookies, hooks and user agent. `clearStorageData`,
-// which empties its own cookie store; every other storage it names is the browser's storage of the site, the one
-// storage every page of the app has whatever its window's session, and is left as it is.
+// browser's own. Its `fetch`, main's network with the session's cookies, hooks and user agent. The connections the
+// shim's client holds open in it (`connections.ts`), which `closeAllConnections` closes. `clearStorageData` and
+// `clearData`, which empty its own cookie store; every other storage they name is the browser's storage of the site,
+// the one storage every page of the app has whatever its window's session, and is left as it is.
 //
 // Every session's `protocol` is the `protocol` module. A session is an emitter whose events never fire. What does
 // nothing, rejects or throws (`setProxy`, the handlers) is a row of `support-rows.ts`, which `inert.ts` puts on the
 // sessions' shared prototype, not a member here. Any other member throws by name when called.
 
+import { createConnections, type Connections } from './connections.js'
 import { EventEmitter } from './emitter.js'
 import { cookieAccess, createSessionCookies, type CookieStorage, type SessionCookies } from './session-cookies.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
@@ -65,6 +67,20 @@ export interface ElectronSession extends EventEmitter {
    * only the cookies of its host, a domain cookie over that host included. Every other storage is left as it is.
    */
   clearStorageData: (options?: { readonly origin?: unknown, readonly storages?: unknown }) => Promise<void>
+  /** Closes the connections the shim's client holds open in this session, failing what is in flight, and resolves once they are closed. */
+  closeAllConnections: () => Promise<void>
+  /**
+   * Clears what the session holds: its cookies, where `dataTypes` lists `cookies` or is left out; with `origins`,
+   * those of each origin's host and the domains over it, and with `excludeOrigins` every other. Throws for both.
+   */
+  clearData: (options?: ClearDataOptions) => Promise<void>
+}
+
+/** The options of `clearData` that are read. */
+export interface ClearDataOptions {
+  readonly dataTypes?: unknown
+  readonly origins?: unknown
+  readonly excludeOrigins?: unknown
 }
 
 export interface ElectronSessionModule {
@@ -76,6 +92,7 @@ export interface ElectronSessionModule {
 const refusing = <T extends object>(known: T, name: string): T => refusingProxy(known, (member) => notConsidered(`${name}.${member}`))
 
 const SET_AGENT = Symbol.for('orivon.electron.sessionUserAgent')
+const CONNECTIONS = Symbol.for('orivon.electron.sessionConnections')
 // Under a symbol, as the emitter keeps its listeners: a member called through the Proxy around a session still finds it.
 const STATE = Symbol('orivon.electron.session')
 
@@ -83,6 +100,24 @@ const STATE = Symbol('orivon.electron.session')
 export function appUserAgent (session: unknown): string | undefined {
   if (typeof session !== 'object' || session === null) return undefined
   return (session as { [SET_AGENT]?: () => string | undefined })[SET_AGENT]?.()
+}
+
+/** The connections the shim's client holds open in `session`, or `undefined` for anything that is no session of this module. */
+export function sessionConnections (session: unknown): Connections | undefined {
+  if (typeof session !== 'object' || session === null) return undefined
+  return (session as { [CONNECTIONS]?: Connections })[CONNECTIONS]
+}
+
+/** The hosts of `origins`, a list of origins; a TypeError names the first that is not one. */
+function hostsOf (origins: unknown): string[] {
+  if (!Array.isArray(origins)) throw new TypeError('clearData: origins and excludeOrigins are lists of origins')
+  return origins.map((origin) => {
+    try {
+      return new URL(String(origin)).hostname
+    } catch {
+      throw new TypeError(`clearData: '${String(origin)}' is not an origin`)
+    }
+  })
 }
 
 /** Characters Chromium escapes in a path, and `/` and `\`, so that a partition's name is one folder. */
@@ -116,6 +151,7 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     readonly [STATE]: State
     // Under a symbol: no listing of the session shows it, and the shim's client reads it through the Proxy around the session.
     readonly [SET_AGENT] = (): string | undefined => this[STATE].userAgent
+    readonly [CONNECTIONS] = createConnections()
 
     /** `folder`: where under the session folder its cookies with an expiry are kept, or `undefined` for a session that lasts the run. */
     constructor (folder: string | undefined) {
@@ -139,6 +175,26 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
         try { host = new URL(origin).hostname } catch { return }
       }
       await cookieAccess(this.cookies)?.clear(host)
+    }
+
+    async closeAllConnections (): Promise<void> { await this[CONNECTIONS].closeAll() }
+
+    /**
+     * Synchronous in what it refuses, as Electron's is. The cookies of an origin are those of its host and of the
+     * domains over it: Electron takes the whole registrable domain, which needs the public suffix list this package
+     * does not have. Every other data type is the browser's storage of the site, which this session does not hold.
+     */
+    clearData (options?: ClearDataOptions): Promise<void> {
+      const { dataTypes, origins, excludeOrigins } = options ?? {}
+      if (origins !== undefined && excludeOrigins !== undefined) throw new Error("Cannot provide both 'origins' and 'excludeOrigins'")
+      const only = origins === undefined ? undefined : hostsOf(origins)
+      const except = excludeOrigins === undefined ? undefined : hostsOf(excludeOrigins)
+      const cookies = dataTypes === undefined || (Array.isArray(dataTypes) && dataTypes.some((type) => String(type) === 'cookies'))
+      if (!cookies) return Promise.resolve()
+      const access = cookieAccess(this.cookies)
+      if (access === undefined) return Promise.resolve()
+      if (only === undefined && except === undefined) return access.clear()
+      return access.clearWhere((covers) => only !== undefined ? only.some(covers) : !(except ?? []).some(covers))
     }
   }
 

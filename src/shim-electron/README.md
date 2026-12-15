@@ -104,6 +104,24 @@ classes (bytes and errors among them, an error with its `code` and other own pro
 receiver's, a stream carries its chunks across, and a function or another object is a stand-in of the receiver's
 realm whose calls reach the original, each argument and answer crossing in turn.
 
+**A view's page runs in a frame of the tab too (`web-contents-view.ts`, `view-frame.ts`).** `View` and
+`WebContentsView` are the window model's: a view's `webContents` is a `webContents` as a window's is, numbered after
+the windows' and in the session its `webPreferences` name, and a window's `contentView` is a `WebContentsView` over the
+window's own `webContents`. A view's first load opens its frame. A page the build lists loads there with its boot and
+joins through `adopt`, as a later window's does, with a runtime of its own; `about:blank` is the frame's empty document;
+a `data:` address of HTML is written into that empty document, with `baseURLForDataURL` as its `<base>`, so main
+scripts it as Electron's main scripts any view. Any other address is refused by name: the site's policy frames only
+its own pages, and the tab could not script a page of another site if it did. A page with no boot has no Node, as a
+sandboxed view has none; before it is written the window model hands it to `openToOtherOrigins` with the origin the page
+has in Electron (`null`, or the origin of `baseURLForDataURL`), so its `fetch` and `XMLHttpRequest` reach other
+origins through the shim's client in the view's session, with its cookies and hooks, and read another origin's answer
+only where CORS allows that origin, unless the view was made with `webSecurity: false`. A view added, through its
+parents, to the first window's content view and visible with every view above it is drawn over the tab's page at its
+bounds and takes the pointer; any other view is laid out at its bounds and never painted. `webContents.close()`
+takes a view's frame away and destroys its `webContents`. Of the DevTools protocol, which is the browser's, a view's
+`webContents.debugger` carries out `Emulation.setDeviceMetricsOverride` (the frame's size) and its clear, and refuses
+every other command by name (`web-contents-debugger.ts`).
+
 **`support-rows.ts` holds, as rows, what a member of `electron` does here** where that is not simply the real thing,
 with `support-rows-modules.ts` (the rows of the modules beside the app, its windows and IPC) and `support-row.ts` (the
 shape of a row). The rows are the source of the `electron.*` modules of [`support.json`](../shim/support.json).
@@ -135,7 +153,10 @@ lower case and escaped, as Electron names the folder, `/` included), and any oth
 window opened with `webPreferences.session`, or else `webPreferences.partition`, is in that session: its
 `webContents.session` is that one, and its page's requests to another origin go with that session's cookies and pass its
 hooks. `fromPath` answers `defaultSession`. What a page keeps in the browser (`localStorage`, `indexedDB`, `caches`) is the
-site's one storage whatever its window's session. The rows that do nothing, reject or throw go on the sessions' shared
+site's one storage whatever its window's session. The connections the shim's client holds open for a session's requests
+are noted with it (`connections.ts`): `closeAllConnections` closes them, failing what is in flight as aborted, and
+resolves once they are closed; `clearData`, as `clearStorageData`, clears the session's cookies and leaves the
+browser's storage of the site. The rows that do nothing, reject or throw go on the sessions' shared
 prototype (`inert.ts`), so a partition's session has them too.
 
 **`session.cookies` is a store of the session's own, and only the shim's requests send it (`cookie-jar.ts`,

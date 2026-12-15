@@ -88,10 +88,19 @@ const SESSION_ROWS: readonly SupportRow[] = [
     'lists `cookies` or is left out; with `origin`, only the cookies of that origin\'s host. Every other storage is left as it is: `localstorage`, ' +
     '`indexdb`, `cachestorage`, `serviceworkers`, `filesystem`, `shadercache` and `websql` are the browser\'s storage of the site, which a page ' +
     'clears itself with `localStorage`, `indexedDB`, `caches` and `navigator.serviceWorker`.', 'clears the session\'s cookies; other storages are left'),
-  ...each('session')('rejects', 'clearCache clearAuthCache clearHostResolverCache clearCodeCaches clearData closeAllConnections',
-    'Reject with an error that names the function: the browser owns the site\'s cache, storage and connections. A page clears its own storage with ' +
-    '`caches`, `localStorage` and `indexedDB`.',
-    'rejects: the browser owns the cache and storage'),
+  ...each('session')('rejects', 'clearCache clearAuthCache clearHostResolverCache clearCodeCaches',
+    'Reject with an error that names the function: the browser owns the site\'s caches. A page clears its own storage with `caches`, ' +
+    '`localStorage` and `indexedDB`.',
+    'rejects: the browser owns the cache'),
+  ...each('session')('partial', 'closeAllConnections', 'Closes the connections the shim\'s client holds open in the session, those of its `fetch` and ' +
+    'of the pages in it whose requests that client sends, failing each request still in flight as aborted (`net::ERR_ABORTED`), and resolves once ' +
+    'they are closed. A request the browser sends itself is no connection of the session\'s, and is left as it is.',
+    'closes the shim\'s connections in this session'),
+  ...each('session')('partial', 'clearData', 'Clears what the session holds, its cookies, where `dataTypes` lists `cookies` or is left out: with ' +
+    '`origins`, those of each origin\'s host and of the domains over it (Electron takes the whole registrable domain), and with `excludeOrigins` ' +
+    'every other. `origins` and `excludeOrigins` together throw, as in Electron. Every other data type (`localStorage`, `indexedDB`, `cache`, ' +
+    '`serviceWorkers` and the rest) is the browser\'s storage of the site, which the session does not hold, and is left as it is.',
+    'clears the session\'s cookies; other storage is left'),
   ...each('session')('partial', 'webRequest.onBeforeRequest', `${HOOKED} \`cancel\` fails the request as one the browser blocked, and \`redirectURL\` ` +
     'sends it to that http or https address instead, with its method and body.', 'the shim\'s requests only; cancel, redirectURL apply'),
   ...each('session')('partial', 'webRequest.onBeforeSendHeaders', `${HOOKED} The request leaves with the \`requestHeaders\` given back, the ` +
