@@ -135,20 +135,21 @@ function respond (options: ClientOptions, answer: Answer, method: string, finalU
   let stream: ReadableStream<Uint8Array> | null = null
   if (empty) answer.body.destroy()
   else {
+    let done = false
+    // An abort after the answer came errors its body with the abort's reason, as the browser's `fetch` does.
+    const stop = (): void => {
+      end(signal.reason)
+      answer.body.destroy()
+    }
+    let end = (_error?: unknown): void => {}
     stream = new classes.ReadableStream<Uint8Array>({
       start (controller) {
-        let done = false
-        const end = (error?: unknown): void => {
+        end = (error) => {
           if (done) return
           done = true
           signal.removeEventListener('abort', stop)
           if (error === undefined) controller.close()
           else controller.error(error)
-        }
-        // An abort after the answer came errors its body with the abort's reason, as the browser's `fetch` does.
-        function stop (): void {
-          end(signal.reason)
-          answer.body.destroy()
         }
         signal.addEventListener('abort', stop, { once: true })
         source.on('data', (chunk: Uint8Array) => {
@@ -161,7 +162,12 @@ function respond (options: ClientOptions, answer: Answer, method: string, finalU
         answer.body.on('error', (error: unknown) => { end(signal.aborted ? signal.reason : error) })
       },
       pull () { source.resume() },
-      cancel () { answer.body.destroy() }
+      cancel () {
+        // The page let the body go: nothing more is read, and the abort has nothing left to stop.
+        done = true
+        signal.removeEventListener('abort', stop)
+        answer.body.destroy()
+      }
     })
   }
   const response = new classes.Response(stream, { status: answer.status, statusText: answer.statusText, headers })
