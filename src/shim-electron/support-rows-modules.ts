@@ -50,31 +50,40 @@ const DESKTOP_ROWS: readonly SupportRow[] = [
 ]
 
 /** What every `session.webRequest` row says first: which requests a listener hears. */
-const HOOKED = 'Called for each request the shim sends for the app: `net.fetch` and `session.fetch` where a cookie of the session applies, ' +
-  'and the `fetch` and asynchronous `XMLHttpRequest` of a window opened with `webSecurity: false` to another origin. Never for one the browser ' +
-  'sends itself: a page\'s `fetch` under web security, an image, a script, a frame. The filter\'s `urls`, `excludeUrls` and `types` apply; the ' +
-  'details are Electron\'s, without `frame` and `ip`.'
+const HOOKED = 'Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than ' +
+  'the site\'s, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. Never for ' +
+  'one the browser sends itself: one to the site\'s own origin, a page\'s `fetch` under web security, an image, a script, a frame. The filter\'s ' +
+  '`urls`, `excludeUrls` and `types` apply; the details are Electron\'s, without `frame` and `ip`.'
 
 const SESSION_ROWS: readonly SupportRow[] = [
-  ...of('session')('different', 'defaultSession fromPartition fromPath', 'A tab has one session, the browser\'s for this site, and no partition of ' +
-    'the app\'s: `fromPartition` and `fromPath` answer `defaultSession` whatever they are given.', 'answers the one session of the tab'),
+  ...of('session')('partial', 'defaultSession fromPartition', 'Each partition is a session of its own, as in Electron, with its own cookie store, ' +
+    '`webRequest` hooks, user agent, `clearStorageData` and `fetch`: the same name answers the same session, and `\'\'` answers `defaultSession`. ' +
+    'A `persist:` partition keeps its cookies with an expiry in the app\'s private files, back at the next start, and any other keeps them for the ' +
+    'run. What a page keeps in the browser (`localStorage`, `indexedDB`, `caches`) is the site\'s one storage, whatever the session of its window, ' +
+    'and the `cache` option is not read.', 'own cookies, hooks, user agent; page storage is shared'),
+  ...of('session')('different', 'fromPath', 'Answers `defaultSession` whatever path it is given.', 'answers defaultSession'),
   ...each('session')('different', 'getUserAgent setUserAgent', '`getUserAgent` answers the page\'s user agent until `setUserAgent` is given another, ' +
-    'then that one. A request the shim sends for the app (`net.fetch` with a cookie, the page of a window without web security) carries the one ' +
-    '`setUserAgent` was given; before it, and on every other request, the browser\'s own leaves.', 'kept; sent by the shim\'s requests only'),
-  ...each('session')('different', 'fetch', '`fetch` is `net.fetch`: the page\'s own `fetch`, except for an address a cookie of the session applies to, ' +
-    'and one of another origin once the first window turned web security off (see `net.fetch`).', 'the page\'s own fetch; sends the session\'s cookies'),
-  ...each('session')('different', 'protocol cookies webRequest', '`protocol` is the `protocol` module. `cookies` is a store of the session\'s own and ' +
-    '`webRequest` the app\'s hooks on the requests the shim sends: their rows say what each member does.', 'see the member'),
+    'then that one; each session keeps its own. A request the shim sends in the session (its `fetch` to another origin, the page of a window in ' +
+    'it without web security) carries the one `setUserAgent` was given; before it, and on every other request, the browser\'s own leaves.',
+    'kept; sent by the shim\'s requests only'),
+  ...each('session')('partial', 'fetch', 'Main\'s network in the session, as `net.fetch` is in the default session: a request to another origin than ' +
+    'the site\'s goes through the shim\'s `http` or `https` with this session\'s cookies, `webRequest` hooks and user agent, and one to the ' +
+    'site\'s own origin is the page\'s own `fetch` (see `net.fetch`).', 'main\'s network in this session; see net.fetch'),
+  ...each('session')('different', 'protocol cookies webRequest', '`protocol` is the `protocol` module, whatever the session. `cookies` is a store ' +
+    'of the session\'s own and `webRequest` the app\'s hooks on the requests the shim sends in it: their rows say what each member does.',
+    'see the member'),
   ...each('session')('partial', LISTEN, 'A listener is kept and never called: `will-download` and the session\'s other events do not fire in a tab.',
     'kept and never called', { events: [] }),
   ...each('session')('rejects', 'setProxy', 'Rejects with an error that names it: the route is Orivon\'s own setting. It never does nothing, so that ' +
     'nobody believes a proxy is in use when it is not.', 'the route is Orivon\'s own setting'),
-  ...each('session')('partial', 'cookies.get cookies.set cookies.remove cookies.flushStore', 'A store of the session\'s own, kept in the app\'s private ' +
-    'files and never the person\'s browser cookies: a cookie with an expiry is back at the next start and one without lasts until the page closes, ' +
-    'and `changed` fires. What differs is who sends them: `net.fetch`, `session.fetch` and the page of a window opened with `webSecurity: false` ' +
-    '(its `fetch` and `XMLHttpRequest` to another origin) carry the cookies that apply to an address, and keep the `Set-Cookie` of their answers. ' +
-    'The `fetch` of a page that keeps web security, images, frames and `document.cookie` neither send them nor change the store. Without the app\'s ' +
-    'private files, a cookie with an expiry lasts only until the page closes.', 'its own store; the shim\'s requests send it'),
+  ...each('session')('partial', 'cookies.get cookies.set cookies.remove cookies.flushStore', 'A store of the session\'s own, never the person\'s ' +
+    'browser cookies: in the default session and a `persist:` partition a cookie with an expiry is kept in the app\'s private files and is back at ' +
+    'the next start, one without lasts until the page closes, and in another partition every cookie lasts the run; `changed` fires. What differs ' +
+    'is who sends them: the session\'s `fetch` (`net.fetch` for the default session) and the page of a window in it opened with ' +
+    '`webSecurity: false` (its `fetch` and `XMLHttpRequest`) carry the cookies that apply to an address of another origin, and keep the ' +
+    '`Set-Cookie` of their answers. A request to the site\'s own origin, the `fetch` of a page that keeps web security, images, frames and ' +
+    '`document.cookie` neither send them nor change the store. Without the app\'s private files, a cookie with an expiry lasts only until the page ' +
+    'closes.', 'its own store; the shim\'s requests send it'),
   ...each('session')('partial', 'clearStorageData', 'Empties the session\'s own cookie store, the one `session.cookies` holds, where `storages` ' +
     'lists `cookies` or is left out; with `origin`, only the cookies of that origin\'s host. Every other storage is left as it is: `localstorage`, ' +
     '`indexdb`, `cachestorage`, `serviceworkers`, `filesystem`, `shadercache` and `websql` are the browser\'s storage of the site, which a page ' +
@@ -108,7 +117,7 @@ const SESSION_ROWS: readonly SupportRow[] = [
   ...each('session')('inert', 'setSpellCheckerLanguages setSpellCheckerEnabled setDownloadPath flushStorageData preconnect', 'Do nothing: spell ' +
     'checking, downloads and storage are the browser\'s.', 'does nothing'),
   ...each('session')('inert', 'getSpellCheckerLanguages', 'Answers an empty list.', 'always empty', { returns: [] }),
-  ...each('session')('inert', 'isPersistent', 'Answers `true`.', 'always true', { returns: true }),
+  ...each('session')('works', 'isPersistent', '', ''),
   ...of('protocol')('inert', 'handle', 'Does nothing: Orivon serves the site\'s own files. The handler is kept and never called, so the scheme is ' +
     'not served and a request to it fails.', 'does nothing: {0}:// is not served'),
   ...of('protocol')('inert', 'registerSchemesAsPrivileged unhandle', 'Do nothing: Orivon serves the site\'s own files, and no scheme of the app\'s.',
@@ -118,13 +127,14 @@ const SESSION_ROWS: readonly SupportRow[] = [
   ...of('protocol')('throws', 'registerFileProtocol registerBufferProtocol registerStringProtocol registerHttpProtocol registerStreamProtocol ' +
     'interceptFileProtocol interceptBufferProtocol interceptStringProtocol interceptHttpProtocol interceptStreamProtocol',
     'Throw an error that names the function: a page cannot serve or intercept a scheme.', 'throws: a page cannot serve a scheme'),
-  ...of('net')('different', 'fetch', 'The page\'s own `fetch`: the browser\'s rules apply (CORS, its own cookies and cache), and no proxy of the ' +
-    'app\'s. Where a cookie of the session (`session.cookies.set`) applies to the address, and for any address of another origin once the first ' +
-    'window was opened with `webSecurity: false`, the shim\'s `http` or `https` makes the request instead, with the session\'s cookies and the user ' +
-    'agent `setUserAgent` gave, if any: the host then needs the network permission, no CORS check applies, the `Set-Cookie` of the answer is ' +
-    'kept in the session, and the app\'s `session.webRequest` listeners see the request. A `file:` address of the app\'s own files is asked of the ' +
-    'site. In the page of a hidden window, `net` is the tab\'s: a request leaves from the tab\'s page.',
-    'the page\'s fetch; the shim\'s client for cookies, webSecurity'),
+  ...of('net')('partial', 'fetch', 'Main\'s network, as in Electron: a request to an http or https address of another origin than the site\'s ' +
+    'goes through the shim\'s `http` or `https`, with the default session\'s cookies, its `webRequest` listeners and the user agent ' +
+    '`setUserAgent` gave, if any. No cross-site rule applies, the host needs the site\'s network permission, the `Set-Cookie` of the answer is kept ' +
+    'in the session, `credentials: \'omit\'` sends no cookie, and the person\'s own browser cookies never go. A request body is read whole before ' +
+    'it leaves, and the browser\'s cache, `integrity` and `keepalive` are not applied. A request to the site\'s own origin is the page\'s own ' +
+    '`fetch`, under the browser\'s rules, and a `file:` address of the app\'s own files is asked of the site. In the page of a hidden window, `net` ' +
+    'is the tab\'s: a request leaves from the tab\'s page.',
+    'main\'s network for other origins; the page\'s for its own'),
   ...of('net')('works', 'isOnline online', 'Read `navigator.onLine` of the tab\'s page, from the page of a hidden window too.', ''),
   ...of('net')('throws', 'request', 'Throws an error that names it. Use `net.fetch`, or the page\'s `fetch`.', 'throws: use net.fetch'),
   ...of('net')('rejects', 'resolveHost', 'Rejects with an error that names it.', 'rejects by name')
