@@ -34,7 +34,7 @@ export interface OtherOriginsDeps {
   readonly node: () => NodeLayer | undefined
   /** The cookies of the session, read at each request. */
   readonly cookies: () => CookieAccess | undefined
-  /** The session's user agent, read at each request. */
+  /** The user agent a request carries, read at each request: the browser's own, or the one the app set. */
   readonly userAgent: () => string
   readonly warn: (message: string) => void
 }

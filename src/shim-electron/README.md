@@ -133,7 +133,7 @@ cannot send a `Cookie` header, so the cookies reach a server through the shim's 
 `Cookie` header itself, which a page drops); and the page of a window opened with `webSecurity: false` hands it every
 request to another origin (below). Every other request is the page's `fetch` untouched, and images, frames,
 `document.cookie` and the `fetch` of a page that keeps web security neither send these cookies nor change the jar. The
-client sends the session's user agent, asks for `identity` encoding and decodes an answer that comes compressed anyway; it
+client sends the browser's own user agent, or the one the app gave `session.setUserAgent`, asks for `identity` encoding and decodes an answer that comes compressed anyway; it
 does not know the public suffix list. Electron's `net.request` is not built, so nothing else sends.
 
 **A window opened with `webPreferences.webSecurity: false` has a page without the same-origin policy

@@ -75,8 +75,12 @@ const CONTENTS_FOCUS = '`focus` focuses the page as far as a browser lets a page
 
 const EXPORT_ROWS: readonly SupportRow[] = [
   ...of('')('partial', 'BrowserWindow',
-    'The first window constructed is the tab: its size, frame and other options are not applied, but for `show` and `backgroundColor`. ' +
-    'A later window throws an error that names it, unless `orivon.json` lists a page for it: that page runs hidden beside the tab.',
+    'The first window constructed is the tab: its size, frame and other options are not applied, but for `show`, `backgroundColor` and ' +
+    '`webPreferences.webSecurity`. A later window throws an error that names it, unless `orivon.json` lists a page for it: that page runs hidden ' +
+    'beside the tab. With `webSecurity: false` the window\'s page reads other sites\' answers, as in Electron: its `fetch`, and its asynchronous ' +
+    '`XMLHttpRequest`, send a request to another origin through the shim\'s `http` or `https`, which needs the network permission of the host and ' +
+    'carries the session\'s cookies, never the person\'s. A request body is read whole before it leaves, and `cache`, `integrity` and `keepalive` are ' +
+    'not applied. The tab\'s page is also main\'s, so main\'s `fetch` goes the same way.',
     'the first window is the tab, another one throws'),
   ...of('')('different', 'Menu', 'A menu is built and keeps its structure, and is never shown: a tab has no menu bar and no menu of the app\'s.',
     'built and never shown'),

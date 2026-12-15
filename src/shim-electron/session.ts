@@ -1,11 +1,12 @@
 // `session`: a tab has one session, the browser's for this site.
 //
 // `defaultSession` is that session, and `fromPartition` and `fromPath` answer it whatever they are given: there is no
-// partition of the app's. The session keeps a user agent and answers it, though requests leave with the browser's
-// own; its `fetch` is `net.fetch`; its `protocol` is the `protocol` module. It is an emitter whose events never fire.
-// Its `cookies` is a store of the session's own (`session-cookies.ts`), which nothing else on the computer shares:
-// never the person's browser cookies. `clearStorageData` empties that store; every other storage it names is the
-// browser's storage of the site, which it leaves as it is. `webRequest` is an object for the rows to hang its members on. What does
+// partition of the app's. The session keeps the user agent `setUserAgent` is given and answers it; the requests the
+// shim sends for the app carry it (`appUserAgent`), and every other leaves with the browser's own. Its `fetch` is
+// `net.fetch`; its `protocol` is the `protocol` module. It is an emitter whose events never fire. Its `cookies` is a
+// store of the session's own (`session-cookies.ts`), which nothing else on the computer shares: never the person's
+// browser cookies. `clearStorageData` empties that store; every other storage it names is the browser's storage of
+// the site, which it leaves as it is. `webRequest` is an object for the rows to hang its members on. What does
 // nothing, rejects or throws (`setProxy`, the handlers, `webRequest.onBeforeRequest`) is a row of `support-rows.ts`,
 // not a member here. Any other member throws by name when called.
 

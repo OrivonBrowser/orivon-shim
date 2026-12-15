@@ -19,7 +19,7 @@ export interface CookieFetchDeps {
   readonly node: () => NodeLayer | undefined
   /** The page's own `fetch`. */
   readonly page: (input: any, init?: any) => Promise<any>
-  /** The session's user agent, read at each request. */
+  /** The user agent the request carries, read at each request: the browser's own, or the one the app set. */
   readonly userAgent: () => string
   readonly warn: (message: string) => void
 }
