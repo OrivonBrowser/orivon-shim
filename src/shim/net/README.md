@@ -26,8 +26,9 @@ runs here, in Node's order, and a failing verdict closes the handle before the d
 queued write never reaches an unverified peer (`tls-options.ts`). One that throws instead of
 returning an error is, as in Node, the process's uncaught exception (the value as thrown), and the
 socket reports no error and never `'secureConnect'`, with `authorized` false and no
-`authorizationError`. Node leaves that socket open; the shim does too under
-`rejectUnauthorized: false`, and otherwise closes it with no `'error'`, for the same reason. STARTTLS and a prebuilt
+`authorizationError`. Node leaves that socket open, whatever `rejectUnauthorized` says, and so does
+the shim: a byte written before the check is written. A check that returns an error, or a verification that fails, emits
+`'connect'` and `'ready'` first (Node's connection was made), then `'error'` and `'close'`, and sends no byte. STARTTLS and a prebuilt
 `secureContext` refuse by name: the broker has no in-place upgrade (A226).
 
 **[`tls.ts`](tls.ts)'s `Server` is a `net.Server` whose listen call is `orivon.net.listenSecure`**, so the
