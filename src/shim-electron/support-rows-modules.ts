@@ -49,6 +49,12 @@ const DESKTOP_ROWS: readonly SupportRow[] = [
     'keeps the screen on while the page is visible')
 ]
 
+/** What every `session.webRequest` row says first: which requests a listener hears. */
+const HOOKED = 'Called for each request the shim sends for the app: `net.fetch` and `session.fetch` where a cookie of the session applies, ' +
+  'and the `fetch` and asynchronous `XMLHttpRequest` of a window opened with `webSecurity: false` to another origin. Never for one the browser ' +
+  'sends itself: a page\'s `fetch` under web security, an image, a script, a frame. The filter\'s `urls`, `excludeUrls` and `types` apply; the ' +
+  'details are Electron\'s, without `frame` and `ip`.'
+
 const SESSION_ROWS: readonly SupportRow[] = [
   ...of('session')('different', 'defaultSession fromPartition fromPath', 'A tab has one session, the browser\'s for this site, and no partition of ' +
     'the app\'s: `fromPartition` and `fromPath` answer `defaultSession` whatever they are given.', 'answers the one session of the tab'),
@@ -58,7 +64,7 @@ const SESSION_ROWS: readonly SupportRow[] = [
   ...each('session')('different', 'fetch', '`fetch` is `net.fetch`: the page\'s own `fetch`, except for an address a cookie of the session applies to, ' +
     'and one of another origin once the first window turned web security off (see `net.fetch`).', 'the page\'s own fetch; sends the session\'s cookies'),
   ...each('session')('different', 'protocol cookies webRequest', '`protocol` is the `protocol` module. `cookies` is a store of the session\'s own and ' +
-    '`webRequest` an object to hang listeners on: their rows say what each member does.', 'see the member'),
+    '`webRequest` the app\'s hooks on the requests the shim sends: their rows say what each member does.', 'see the member'),
   ...each('session')('partial', LISTEN, 'A listener is kept and never called: `will-download` and the session\'s other events do not fire in a tab.',
     'kept and never called', { events: [] }),
   ...each('session')('rejects', 'setProxy', 'Rejects with an error that names it: the route is Orivon\'s own setting. It never does nothing, so that ' +
@@ -77,9 +83,24 @@ const SESSION_ROWS: readonly SupportRow[] = [
     'Reject with an error that names the function: the browser owns the site\'s cache, storage and connections. A page clears its own storage with ' +
     '`caches`, `localStorage` and `indexedDB`.',
     'rejects: the browser owns the cache and storage'),
-  ...each('session')('inert', 'webRequest.onBeforeRequest webRequest.onBeforeSendHeaders webRequest.onSendHeaders webRequest.onHeadersReceived ' +
-    'webRequest.onResponseStarted webRequest.onBeforeRedirect webRequest.onCompleted webRequest.onErrorOccurred',
-    'The listener is never called: requests leave as the browser sends them, unchanged and unblocked.', 'never called: requests leave unchanged'),
+  ...each('session')('partial', 'webRequest.onBeforeRequest', `${HOOKED} \`cancel\` fails the request as one the browser blocked, and \`redirectURL\` ` +
+    'sends it to that http or https address instead, with its method and body.', 'the shim\'s requests only; cancel, redirectURL apply'),
+  ...each('session')('partial', 'webRequest.onBeforeSendHeaders', `${HOOKED} The request leaves with the \`requestHeaders\` given back, the ` +
+    'session\'s `Cookie` among them, and `cancel` fails it. Names are shown as HTTP/1.1 writes them (`User-Agent`) and read back in any case. The ' +
+    'browser\'s own headers (`Origin`, `Referer`, `Sec-Fetch-*`) are not among them unless the listener adds them.',
+    'the shim\'s requests only; headers and cancel apply'),
+  ...each('session')('partial', 'webRequest.onSendHeaders', `${HOOKED} It sees the headers as they leave.`, 'called for the shim\'s requests only'),
+  ...each('session')('partial', 'webRequest.onHeadersReceived', `${HOOKED} The answer carries the \`responseHeaders\` given back from then on, ` +
+    'so a `Set-Cookie` taken out is not kept in the session, and `statusLine` beside them sets its status; `cancel` fails the request. Names are ' +
+    'shown in lower case, as Chromium shows an answer that came over HTTP/2, and read back in any case.',
+    'the shim\'s requests only; headers, status, cancel apply'),
+  ...each('session')('partial', 'webRequest.onResponseStarted', HOOKED, 'called for the shim\'s requests only'),
+  ...each('session')('partial', 'webRequest.onBeforeRedirect', `${HOOKED} A \`redirectURL\` of \`onBeforeRequest\` is one too, a 307 Internal ` +
+    'Redirect.', 'called for the shim\'s requests only'),
+  ...each('session')('partial', 'webRequest.onCompleted', `${HOOKED} It is called once the body has been read whole.`,
+    'called for the shim\'s requests only'),
+  ...each('session')('partial', 'webRequest.onErrorOccurred', `${HOOKED} \`error\` is Chromium's name for why: \`net::ERR_BLOCKED_BY_CLIENT\` ` +
+    'for a request a hook cancelled, `net::ERR_ACCESS_DENIED` for a host the site was not granted.', 'called for the shim\'s requests only'),
   ...each('session')('inert', 'setPermissionRequestHandler setPermissionCheckHandler setDevicePermissionHandler setDisplayMediaRequestHandler ' +
     'setBluetoothPairingHandler setCertificateVerifyProc setUSBProtectedClassesHandler',
     'The handler is never called: permissions are the ones the person granted the site, and the browser checks certificates itself.', 'never called: ' +
@@ -100,9 +121,9 @@ const SESSION_ROWS: readonly SupportRow[] = [
   ...of('net')('different', 'fetch', 'The page\'s own `fetch`: the browser\'s rules apply (CORS, its own cookies and cache), and no proxy of the ' +
     'app\'s. Where a cookie of the session (`session.cookies.set`) applies to the address, and for any address of another origin once the first ' +
     'window was opened with `webSecurity: false`, the shim\'s `http` or `https` makes the request instead, with the session\'s cookies and the user ' +
-    'agent `setUserAgent` gave, if any: the host then needs the network permission, no CORS check applies, and the `Set-Cookie` of the answer is ' +
-    'kept in the session. A `file:` address of the app\'s own files is asked of the site. In the page of a hidden window, `net` is the tab\'s: a ' +
-    'request leaves from the tab\'s page.',
+    'agent `setUserAgent` gave, if any: the host then needs the network permission, no CORS check applies, the `Set-Cookie` of the answer is ' +
+    'kept in the session, and the app\'s `session.webRequest` listeners see the request. A `file:` address of the app\'s own files is asked of the ' +
+    'site. In the page of a hidden window, `net` is the tab\'s: a request leaves from the tab\'s page.',
     'the page\'s fetch; the shim\'s client for cookies, webSecurity'),
   ...of('net')('works', 'isOnline online', 'Read `navigator.onLine` of the tab\'s page, from the page of a hidden window too.', ''),
   ...of('net')('throws', 'request', 'Throws an error that names it. Use `net.fetch`, or the page\'s `fetch`.', 'throws: use net.fetch'),

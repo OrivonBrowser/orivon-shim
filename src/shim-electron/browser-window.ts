@@ -12,8 +12,9 @@
 // first window's runs on the tab's. Such a window is never visible.
 //
 // A window constructed with `webPreferences.webSecurity: false` has a page without the same-origin policy, as in
-// Electron: the model hands that page's realm to `openToOtherOrigins`, which it is given beside its env, before any
-// script of the page runs. The tab's as the first window is constructed; a later window's frame as it joins.
+// Electron: the model hands that page's realm, with the window's `webContents`, to `openToOtherOrigins`, which it is
+// given beside its env, before any script of the page runs. The tab's as the first window is constructed; a later
+// window's frame as it joins.
 
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
@@ -40,10 +41,11 @@ interface WindowOptions {
 /** What the window model is given beside its env. */
 export interface WindowModelOptions {
   /**
-   * Called once with the realm of the page of each window constructed with `webPreferences.webSecurity: false`,
-   * before any script of that page runs: the tab's, as the first window is constructed; a frame's, as it joins.
+   * Called once with the realm of the page of each window constructed with `webPreferences.webSecurity: false`, and
+   * that window's `webContents`, before any script of that page runs: the tab's, as the first window is constructed;
+   * a frame's, as it joins.
    */
-  readonly openToOtherOrigins?: (realm: RealmGlobal) => void
+  readonly openToOtherOrigins?: (realm: RealmGlobal, contents: WebContents) => void
 }
 
 export interface Rectangle { x: number, y: number, width: number, height: number }
@@ -162,7 +164,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       this.webContents = ordinal === 1 ? tab : new WebContents(env, ++contentsMade, seat)
       this[STATE] = { seat, preload: typeof preload === 'string' ? preload : undefined, webSecurity, shown: given.show !== false }
       windows.push(this)
-      if (!webSecurity && ordinal === 1) beside.openToOtherOrigins?.(env.global)
+      if (!webSecurity && ordinal === 1) beside.openToOtherOrigins?.(env.global, this.webContents)
       if (typeof given.backgroundColor === 'string') this.setBackgroundColor(given.backgroundColor)
       env.app.windowCreated(this)
     }
@@ -266,7 +268,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
         `a frame at '${pathname}' asked to join the app, and no window that loaded that page is waiting for one.`)
     }
     waiting.splice(at, 1)
-    if (!entry.window[STATE].webSecurity) beside.openToOtherOrigins?.(frame.global)
+    if (!entry.window[STATE].webSecurity) beside.openToOtherOrigins?.(frame.global, entry.window.webContents)
     entry.join(frame)
     return { window: entry.window, ipcRenderer: sideOf(entry.window.webContents).ipcRenderer }
   }

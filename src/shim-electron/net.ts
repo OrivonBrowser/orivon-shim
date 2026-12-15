@@ -9,6 +9,7 @@ import { refuse } from './errors.js'
 import { rewriteAppFileUrl } from './file-urls.js'
 import { cookieAccess } from './session-cookies.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
+import type { RequestHooks } from './web-request.js'
 
 export interface ElectronNet {
   fetch: (input: unknown, ...rest: any[]) => Promise<unknown>
@@ -28,6 +29,8 @@ export interface NetCookies {
   readonly cookies: () => unknown
   readonly node: () => NodeLayer | undefined
   readonly userAgent: () => string
+  /** The default session's `webRequest` hooks, which a request the shim sends is shown to. */
+  readonly hooks?: (() => RequestHooks | undefined) | undefined
   readonly warn: (message: string) => void
 }
 
@@ -46,6 +49,7 @@ export function createNet (realm: NetRealm, withCookies?: NetCookies): ElectronN
       node: withCookies.node,
       page: async (input, init) => init === undefined ? await page(input) : await page(input, init),
       userAgent: withCookies.userAgent,
+      hooks: withCookies.hooks,
       warn: withCookies.warn
     })
   const known: ElectronNet = {
