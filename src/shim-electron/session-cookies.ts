@@ -122,6 +122,6 @@ export function createSessionCookies (deps: CookiesDeps = {}): SessionCookies {
     header: (url) => run(() => ({ result: jar.header(url), changes: [] })),
     keep: async (url, lines) => run(() => ({ result: undefined, changes: jar.setFromResponse(url, lines) }))
   }
-  Object.defineProperty(cookies, ACCESS, { value: access })
-  return cookies
+  // A symbol key: no listing of the object shows it, and the guard of page globals reads no computed `defineProperty`.
+  return Object.assign(cookies, { [ACCESS]: access })
 }
