@@ -1,6 +1,6 @@
 // The hooks an app sets on `session.webRequest`, called for each request the shim's own client sends: the page of a
-// window opened with `webSecurity: false` (its `fetch` and `XMLHttpRequest` to another origin) and `net.fetch` where a
-// cookie of the session applies. Every request leaves the shim's `http` for a server on this computer; the page's own
+// window opened with `webSecurity: false` (its `fetch` and `XMLHttpRequest` to another origin) and `net.fetch` to
+// another origin. Every request leaves the shim's `http` for a server on this computer; the page's own
 // `fetch` is a stand-in that refuses another origin as the browser's CORS check would.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -191,7 +191,7 @@ describe('session.webRequest, for the requests the shim sends', () => {
     expect([alone.status, both.status, both.statusText, both.ok, both.headers.get('x-added')]).toEqual([200, 404, 'Not Found', false, 'yes'])
   })
 
-  it('net.fetch with a cookie of the session is a request of the browser process: type other, no webContents, held to the filter\'s types', async () => {
+  it('net.fetch is a request of the browser process: type other, no webContents, held to the filter\'s types', async () => {
     const other = await server(routes())
     const { electron } = page([other], true)
     const { defaultSession } = electron.session
@@ -248,7 +248,7 @@ describe('session.webRequest, for the requests the browser sends', () => {
     expect([asked, called, other.seen]).toEqual([[[`${other.origin}/x`], ['/own']], [], []])
   })
 
-  it('net.fetch where no cookie of the session applies, and a page without web security asking its own origin, are the browser\'s too', async () => {
+  it('net.fetch to the site\'s own origin, and a page without web security asking its own origin, are the browser\'s too', async () => {
     const other = await server(routes())
     const { electron, realm, asked } = page([other])
     const called = listenEverywhere(electron)

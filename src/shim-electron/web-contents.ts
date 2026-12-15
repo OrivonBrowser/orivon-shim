@@ -40,6 +40,14 @@ interface State {
   zoom: number
   /** What `session` answers where the runtime has no session: every member of it throws by name. */
   noSession: object | undefined
+  /** The session the window's `webPreferences` names: `session` itself, or the `partition` it names; neither for the default one. */
+  chosen: SessionChoice
+}
+
+/** What of a window's `webPreferences` names its session. */
+export interface SessionChoice {
+  readonly session?: unknown
+  readonly partition?: unknown
 }
 
 // An ordinary property under a symbol, as the emitter keeps its listeners: a member called through a Proxy around
@@ -195,7 +203,8 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       watched: undefined,
       userAgent: undefined,
       zoom: 1,
-      noSession: undefined
+      noSession: undefined,
+      chosen: {}
     }
     this[STATE] = state
     this.navigationHistory = createNavigationHistory(() => seat.realm())
@@ -348,16 +357,27 @@ export class WebContents extends EventEmitter implements WebContentsLike {
   }
 
   /**
-   * The default session of the realm's `electron` module, read at each access: every window is in the one session a
-   * tab has. Where the module has none, an object whose every member throws by name.
+   * The window's session, as Electron's: the one `webPreferences.session` is, else the partition
+   * `webPreferences.partition` names (`session.fromPartition`), else the default session; the two last read off the
+   * realm's `electron` module at each access. Where the module has none, an object whose every member throws by name.
    */
   get session (): unknown {
     const state = this[STATE]
-    const found = (electronOf(state.env)?.session as { defaultSession?: unknown } | null | undefined)?.defaultSession
+    const { session, partition } = state.chosen
+    if (typeof session === 'object' && session !== null) return session
+    const module = electronOf(state.env)?.session as { defaultSession?: unknown, fromPartition?: unknown } | null | undefined
+    const found = typeof partition === 'string' && partition !== '' && typeof module?.fromPartition === 'function'
+      ? (module.fromPartition as (name: string) => unknown)(partition)
+      : module?.defaultSession
     if (typeof found === 'object' && found !== null) return found
     state.noSession ??= unimplementedMember('webContents.session')
     return state.noSession
   }
+}
+
+/** Puts `contents` in the session its window's `webPreferences` names (`session` or `partition`), as the window is constructed. */
+export function chooseSession (contents: WebContents, preferences: SessionChoice | null | undefined): void {
+  contents[STATE].chosen = { session: preferences?.session, partition: preferences?.partition }
 }
 
 /** A `webContents`'s end of the IPC bus: its `ipcRenderer` is what the code of its page gets. */

@@ -15,12 +15,15 @@
 // Electron: the model hands that page's realm, with the window's `webContents`, to `openToOtherOrigins`, which it is
 // given beside its env, before any script of the page runs. The tab's as the first window is constructed; a later
 // window's frame as it joins.
+//
+// A window's `webPreferences.session`, or else its `webPreferences.partition`, puts its `webContents` in that session:
+// the first window's choice is the tab's.
 
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
 import { openHiddenFrame } from './hidden-frame.js'
 import type { BrowserWindowLike, CreateWindowModel, FrameJoin, FrameSeat, PageHost, RealmGlobal } from './seams.js'
-import { WebContents, sideOf, type WindowEnv } from './web-contents.js'
+import { WebContents, chooseSession, sideOf, type WindowEnv } from './web-contents.js'
 import { electronEvent, matchPage, type PageSeat, type PageWindow } from './window-load.js'
 
 /** The options a window reads. Every other one is accepted and has no effect: there is no window to shape. */
@@ -34,8 +37,11 @@ interface WindowOptions {
   /** The size of a later window's hidden frame. The first window's size is the tab's. */
   readonly width?: unknown
   readonly height?: unknown
-  /** `webSecurity: false` takes the same-origin policy off the window's page. Any other value keeps it. */
-  readonly webPreferences?: { readonly preload?: unknown, readonly webSecurity?: unknown } | null
+  /**
+   * `webSecurity: false` takes the same-origin policy off the window's page; any other value keeps it. `session`, or
+   * else the partition `partition` names, is the window's session.
+   */
+  readonly webPreferences?: { readonly preload?: unknown, readonly webSecurity?: unknown, readonly session?: unknown, readonly partition?: unknown } | null
 }
 
 /** What the window model is given beside its env. */
@@ -162,6 +168,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       const seat = ordinal === 1 ? tabSeat : frameSeat(this, given)
       this.id = ordinal
       this.webContents = ordinal === 1 ? tab : new WebContents(env, ++contentsMade, seat)
+      chooseSession(this.webContents, given.webPreferences)
       this[STATE] = { seat, preload: typeof preload === 'string' ? preload : undefined, webSecurity, shown: given.show !== false }
       windows.push(this)
       if (!webSecurity && ordinal === 1) beside.openToOtherOrigins?.(env.global, this.webContents)

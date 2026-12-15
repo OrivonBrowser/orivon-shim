@@ -1957,7 +1957,7 @@
         {
           "level": "partial",
           "members": ["BrowserWindow"],
-          "note": "The first window constructed is the tab: its size, frame and other options are not applied, but for `show`, `backgroundColor` and `webPreferences.webSecurity`. A later window throws an error that names it, unless `orivon.json` lists a page for it: that page runs hidden beside the tab. With `webSecurity: false` the window's page reads other sites' answers, as in Electron: its `fetch`, and its asynchronous `XMLHttpRequest`, send a request to another origin through the shim's `http` or `https`, which needs the network permission of the host and carries the session's cookies, never the person's. A request body is read whole before it leaves, and `cache`, `integrity` and `keepalive` are not applied. The tab's page is also main's, so main's `fetch` goes the same way.",
+          "note": "The first window constructed is the tab: its size, frame and other options are not applied, but for `show`, `backgroundColor` and `webPreferences.webSecurity`, `session` and `partition`. A later window throws an error that names it, unless `orivon.json` lists a page for it: that page runs hidden beside the tab. `webPreferences.session`, or else `partition`, puts the window in that session. With `webSecurity: false` the window's page reads other sites' answers, as in Electron: its `fetch`, and its asynchronous `XMLHttpRequest`, send a request to another origin through the shim's `http` or `https`, which needs the network permission of the host and carries the cookies of the window's session, never the person's, through its `webRequest` hooks. A request body is read whole before it leaves, and `cache`, `integrity` and `keepalive` are not applied. The tab's page is also main's, so main's `fetch` goes the same way.",
           "report": "the first window is the tab, another one throws",
           "absent": false,
           "behaviour": "partial",
@@ -4244,12 +4244,12 @@
           "side": "main"
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["session"],
-          "note": "The default session: every window is in the one session a tab has.",
-          "report": "the one session of the tab",
+          "note": "The window's session: the one `webPreferences.session` is, else the partition `webPreferences.partition` names, else the default session.",
+          "report": "",
           "absent": false,
-          "behaviour": "different",
+          "behaviour": "works",
           "kind": "instance",
           "side": "main"
         },
@@ -5831,33 +5831,33 @@
     {
       "runtime": "electron",
       "name": "electron.session",
-      "about": "The browser owns the session",
+      "about": "The app's sessions, each with its own cookies and hooks",
       "rows": [
         {
-          "level": "different",
+          "level": "partial",
           "members": ["defaultSession"],
-          "note": "A tab has one session, the browser's for this site, and no partition of the app's: `fromPartition` and `fromPath` answer `defaultSession` whatever they are given.",
-          "report": "answers the one session of the tab",
+          "note": "Each partition is a session of its own, as in Electron, with its own cookie store, `webRequest` hooks, user agent, `clearStorageData` and `fetch`: the same name answers the same session, and `''` answers `defaultSession`. A `persist:` partition keeps its cookies with an expiry in the app's private files, back at the next start, and any other keeps them for the run. What a page keeps in the browser (`localStorage`, `indexedDB`, `caches`) is the site's one storage, whatever the session of its window, and the `cache` option is not read.",
+          "report": "own cookies, hooks, user agent; page storage is shared",
           "absent": false,
-          "behaviour": "different",
+          "behaviour": "partial",
           "kind": "static",
           "side": "main"
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["fromPartition"],
-          "note": "A tab has one session, the browser's for this site, and no partition of the app's: `fromPartition` and `fromPath` answer `defaultSession` whatever they are given.",
-          "report": "answers the one session of the tab",
+          "note": "Each partition is a session of its own, as in Electron, with its own cookie store, `webRequest` hooks, user agent, `clearStorageData` and `fetch`: the same name answers the same session, and `''` answers `defaultSession`. A `persist:` partition keeps its cookies with an expiry in the app's private files, back at the next start, and any other keeps them for the run. What a page keeps in the browser (`localStorage`, `indexedDB`, `caches`) is the site's one storage, whatever the session of its window, and the `cache` option is not read.",
+          "report": "own cookies, hooks, user agent; page storage is shared",
           "absent": false,
-          "behaviour": "different",
+          "behaviour": "partial",
           "kind": "static",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["fromPath"],
-          "note": "A tab has one session, the browser's for this site, and no partition of the app's: `fromPartition` and `fromPath` answer `defaultSession` whatever they are given.",
-          "report": "answers the one session of the tab",
+          "note": "Answers `defaultSession` whatever path it is given.",
+          "report": "answers defaultSession",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -5866,7 +5866,7 @@
         {
           "level": "different",
           "members": ["getUserAgent"],
-          "note": "`getUserAgent` answers the page's user agent until `setUserAgent` is given another, then that one. A request the shim sends for the app (`net.fetch` with a cookie, the page of a window without web security) carries the one `setUserAgent` was given; before it, and on every other request, the browser's own leaves.",
+          "note": "`getUserAgent` answers the page's user agent until `setUserAgent` is given another, then that one; each session keeps its own. A request the shim sends in the session (its `fetch` to another origin, the page of a window in it without web security) carries the one `setUserAgent` was given; before it, and on every other request, the browser's own leaves.",
           "report": "kept; sent by the shim's requests only",
           "absent": false,
           "behaviour": "different",
@@ -5876,7 +5876,7 @@
         {
           "level": "different",
           "members": ["setUserAgent"],
-          "note": "`getUserAgent` answers the page's user agent until `setUserAgent` is given another, then that one. A request the shim sends for the app (`net.fetch` with a cookie, the page of a window without web security) carries the one `setUserAgent` was given; before it, and on every other request, the browser's own leaves.",
+          "note": "`getUserAgent` answers the page's user agent until `setUserAgent` is given another, then that one; each session keeps its own. A request the shim sends in the session (its `fetch` to another origin, the page of a window in it without web security) carries the one `setUserAgent` was given; before it, and on every other request, the browser's own leaves.",
           "report": "kept; sent by the shim's requests only",
           "absent": false,
           "behaviour": "different",
@@ -5884,19 +5884,19 @@
           "side": "main"
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["fetch"],
-          "note": "`fetch` is `net.fetch`: the page's own `fetch`, except for an address a cookie of the session applies to, and one of another origin once the first window turned web security off (see `net.fetch`).",
-          "report": "the page's own fetch; sends the session's cookies",
+          "note": "Main's network in the session, as `net.fetch` is in the default session: a request to another origin than the site's goes through the shim's `http` or `https` with this session's cookies, `webRequest` hooks and user agent, and one to the site's own origin is the page's own `fetch` (see `net.fetch`).",
+          "report": "main's network in this session; see net.fetch",
           "absent": false,
-          "behaviour": "different",
+          "behaviour": "partial",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["protocol"],
-          "note": "`protocol` is the `protocol` module. `cookies` is a store of the session's own and `webRequest` the app's hooks on the requests the shim sends: their rows say what each member does.",
+          "note": "`protocol` is the `protocol` module, whatever the session. `cookies` is a store of the session's own and `webRequest` the app's hooks on the requests the shim sends in it: their rows say what each member does.",
           "report": "see the member",
           "absent": false,
           "behaviour": "different",
@@ -5906,7 +5906,7 @@
         {
           "level": "different",
           "members": ["cookies"],
-          "note": "`protocol` is the `protocol` module. `cookies` is a store of the session's own and `webRequest` the app's hooks on the requests the shim sends: their rows say what each member does.",
+          "note": "`protocol` is the `protocol` module, whatever the session. `cookies` is a store of the session's own and `webRequest` the app's hooks on the requests the shim sends in it: their rows say what each member does.",
           "report": "see the member",
           "absent": false,
           "behaviour": "different",
@@ -5916,7 +5916,7 @@
         {
           "level": "different",
           "members": ["webRequest"],
-          "note": "`protocol` is the `protocol` module. `cookies` is a store of the session's own and `webRequest` the app's hooks on the requests the shim sends: their rows say what each member does.",
+          "note": "`protocol` is the `protocol` module, whatever the session. `cookies` is a store of the session's own and `webRequest` the app's hooks on the requests the shim sends in it: their rows say what each member does.",
           "report": "see the member",
           "absent": false,
           "behaviour": "different",
@@ -6002,7 +6002,7 @@
         {
           "level": "partial",
           "members": ["cookies.get"],
-          "note": "A store of the session's own, kept in the app's private files and never the person's browser cookies: a cookie with an expiry is back at the next start and one without lasts until the page closes, and `changed` fires. What differs is who sends them: `net.fetch`, `session.fetch` and the page of a window opened with `webSecurity: false` (its `fetch` and `XMLHttpRequest` to another origin) carry the cookies that apply to an address, and keep the `Set-Cookie` of their answers. The `fetch` of a page that keeps web security, images, frames and `document.cookie` neither send them nor change the store. Without the app's private files, a cookie with an expiry lasts only until the page closes.",
+          "note": "A store of the session's own, never the person's browser cookies: in the default session and a `persist:` partition a cookie with an expiry is kept in the app's private files and is back at the next start, one without lasts until the page closes, and in another partition every cookie lasts the run; `changed` fires. What differs is who sends them: the session's `fetch` (`net.fetch` for the default session) and the page of a window in it opened with `webSecurity: false` (its `fetch` and `XMLHttpRequest`) carry the cookies that apply to an address of another origin, and keep the `Set-Cookie` of their answers. A request to the site's own origin, the `fetch` of a page that keeps web security, images, frames and `document.cookie` neither send them nor change the store. Without the app's private files, a cookie with an expiry lasts only until the page closes.",
           "report": "its own store; the shim's requests send it",
           "absent": false,
           "behaviour": "partial",
@@ -6012,7 +6012,7 @@
         {
           "level": "partial",
           "members": ["cookies.set"],
-          "note": "A store of the session's own, kept in the app's private files and never the person's browser cookies: a cookie with an expiry is back at the next start and one without lasts until the page closes, and `changed` fires. What differs is who sends them: `net.fetch`, `session.fetch` and the page of a window opened with `webSecurity: false` (its `fetch` and `XMLHttpRequest` to another origin) carry the cookies that apply to an address, and keep the `Set-Cookie` of their answers. The `fetch` of a page that keeps web security, images, frames and `document.cookie` neither send them nor change the store. Without the app's private files, a cookie with an expiry lasts only until the page closes.",
+          "note": "A store of the session's own, never the person's browser cookies: in the default session and a `persist:` partition a cookie with an expiry is kept in the app's private files and is back at the next start, one without lasts until the page closes, and in another partition every cookie lasts the run; `changed` fires. What differs is who sends them: the session's `fetch` (`net.fetch` for the default session) and the page of a window in it opened with `webSecurity: false` (its `fetch` and `XMLHttpRequest`) carry the cookies that apply to an address of another origin, and keep the `Set-Cookie` of their answers. A request to the site's own origin, the `fetch` of a page that keeps web security, images, frames and `document.cookie` neither send them nor change the store. Without the app's private files, a cookie with an expiry lasts only until the page closes.",
           "report": "its own store; the shim's requests send it",
           "absent": false,
           "behaviour": "partial",
@@ -6022,7 +6022,7 @@
         {
           "level": "partial",
           "members": ["cookies.remove"],
-          "note": "A store of the session's own, kept in the app's private files and never the person's browser cookies: a cookie with an expiry is back at the next start and one without lasts until the page closes, and `changed` fires. What differs is who sends them: `net.fetch`, `session.fetch` and the page of a window opened with `webSecurity: false` (its `fetch` and `XMLHttpRequest` to another origin) carry the cookies that apply to an address, and keep the `Set-Cookie` of their answers. The `fetch` of a page that keeps web security, images, frames and `document.cookie` neither send them nor change the store. Without the app's private files, a cookie with an expiry lasts only until the page closes.",
+          "note": "A store of the session's own, never the person's browser cookies: in the default session and a `persist:` partition a cookie with an expiry is kept in the app's private files and is back at the next start, one without lasts until the page closes, and in another partition every cookie lasts the run; `changed` fires. What differs is who sends them: the session's `fetch` (`net.fetch` for the default session) and the page of a window in it opened with `webSecurity: false` (its `fetch` and `XMLHttpRequest`) carry the cookies that apply to an address of another origin, and keep the `Set-Cookie` of their answers. A request to the site's own origin, the `fetch` of a page that keeps web security, images, frames and `document.cookie` neither send them nor change the store. Without the app's private files, a cookie with an expiry lasts only until the page closes.",
           "report": "its own store; the shim's requests send it",
           "absent": false,
           "behaviour": "partial",
@@ -6032,7 +6032,7 @@
         {
           "level": "partial",
           "members": ["cookies.flushStore"],
-          "note": "A store of the session's own, kept in the app's private files and never the person's browser cookies: a cookie with an expiry is back at the next start and one without lasts until the page closes, and `changed` fires. What differs is who sends them: `net.fetch`, `session.fetch` and the page of a window opened with `webSecurity: false` (its `fetch` and `XMLHttpRequest` to another origin) carry the cookies that apply to an address, and keep the `Set-Cookie` of their answers. The `fetch` of a page that keeps web security, images, frames and `document.cookie` neither send them nor change the store. Without the app's private files, a cookie with an expiry lasts only until the page closes.",
+          "note": "A store of the session's own, never the person's browser cookies: in the default session and a `persist:` partition a cookie with an expiry is kept in the app's private files and is back at the next start, one without lasts until the page closes, and in another partition every cookie lasts the run; `changed` fires. What differs is who sends them: the session's `fetch` (`net.fetch` for the default session) and the page of a window in it opened with `webSecurity: false` (its `fetch` and `XMLHttpRequest`) carry the cookies that apply to an address of another origin, and keep the `Set-Cookie` of their answers. A request to the site's own origin, the `fetch` of a page that keeps web security, images, frames and `document.cookie` neither send them nor change the store. Without the app's private files, a cookie with an expiry lasts only until the page closes.",
           "report": "its own store; the shim's requests send it",
           "absent": false,
           "behaviour": "partial",
@@ -6112,7 +6112,7 @@
         {
           "level": "partial",
           "members": ["webRequest.onBeforeRequest"],
-          "note": "Called for each request the shim sends for the app: `net.fetch` and `session.fetch` where a cookie of the session applies, and the `fetch` and asynchronous `XMLHttpRequest` of a window opened with `webSecurity: false` to another origin. Never for one the browser sends itself: a page's `fetch` under web security, an image, a script, a frame. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. `cancel` fails the request as one the browser blocked, and `redirectURL` sends it to that http or https address instead, with its method and body.",
+          "note": "Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than the site's, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. Never for one the browser sends itself: one to the site's own origin, a page's `fetch` under web security, an image, a script, a frame. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. `cancel` fails the request as one the browser blocked, and `redirectURL` sends it to that http or https address instead, with its method and body.",
           "report": "the shim's requests only; cancel, redirectURL apply",
           "absent": false,
           "behaviour": "partial",
@@ -6122,7 +6122,7 @@
         {
           "level": "partial",
           "members": ["webRequest.onBeforeSendHeaders"],
-          "note": "Called for each request the shim sends for the app: `net.fetch` and `session.fetch` where a cookie of the session applies, and the `fetch` and asynchronous `XMLHttpRequest` of a window opened with `webSecurity: false` to another origin. Never for one the browser sends itself: a page's `fetch` under web security, an image, a script, a frame. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. The request leaves with the `requestHeaders` given back, the session's `Cookie` among them, and `cancel` fails it. Names are shown as HTTP/1.1 writes them (`User-Agent`) and read back in any case. The browser's own headers (`Origin`, `Referer`, `Sec-Fetch-*`) are not among them unless the listener adds them.",
+          "note": "Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than the site's, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. Never for one the browser sends itself: one to the site's own origin, a page's `fetch` under web security, an image, a script, a frame. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. The request leaves with the `requestHeaders` given back, the session's `Cookie` among them, and `cancel` fails it. Names are shown as HTTP/1.1 writes them (`User-Agent`) and read back in any case. The browser's own headers (`Origin`, `Referer`, `Sec-Fetch-*`) are not among them unless the listener adds them.",
           "report": "the shim's requests only; headers and cancel apply",
           "absent": false,
           "behaviour": "partial",
@@ -6132,7 +6132,7 @@
         {
           "level": "partial",
           "members": ["webRequest.onSendHeaders"],
-          "note": "Called for each request the shim sends for the app: `net.fetch` and `session.fetch` where a cookie of the session applies, and the `fetch` and asynchronous `XMLHttpRequest` of a window opened with `webSecurity: false` to another origin. Never for one the browser sends itself: a page's `fetch` under web security, an image, a script, a frame. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. It sees the headers as they leave.",
+          "note": "Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than the site's, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. Never for one the browser sends itself: one to the site's own origin, a page's `fetch` under web security, an image, a script, a frame. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. It sees the headers as they leave.",
           "report": "called for the shim's requests only",
           "absent": false,
           "behaviour": "partial",
@@ -6142,7 +6142,7 @@
         {
           "level": "partial",
           "members": ["webRequest.onHeadersReceived"],
-          "note": "Called for each request the shim sends for the app: `net.fetch` and `session.fetch` where a cookie of the session applies, and the `fetch` and asynchronous `XMLHttpRequest` of a window opened with `webSecurity: false` to another origin. Never for one the browser sends itself: a page's `fetch` under web security, an image, a script, a frame. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. The answer carries the `responseHeaders` given back from then on, so a `Set-Cookie` taken out is not kept in the session, and `statusLine` beside them sets its status; `cancel` fails the request. Names are shown in lower case, as Chromium shows an answer that came over HTTP/2, and read back in any case.",
+          "note": "Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than the site's, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. Never for one the browser sends itself: one to the site's own origin, a page's `fetch` under web security, an image, a script, a frame. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. The answer carries the `responseHeaders` given back from then on, so a `Set-Cookie` taken out is not kept in the session, and `statusLine` beside them sets its status; `cancel` fails the request. Names are shown in lower case, as Chromium shows an answer that came over HTTP/2, and read back in any case.",
           "report": "the shim's requests only; headers, status, cancel apply",
           "absent": false,
           "behaviour": "partial",
@@ -6152,7 +6152,7 @@
         {
           "level": "partial",
           "members": ["webRequest.onResponseStarted"],
-          "note": "Called for each request the shim sends for the app: `net.fetch` and `session.fetch` where a cookie of the session applies, and the `fetch` and asynchronous `XMLHttpRequest` of a window opened with `webSecurity: false` to another origin. Never for one the browser sends itself: a page's `fetch` under web security, an image, a script, a frame. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`.",
+          "note": "Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than the site's, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. Never for one the browser sends itself: one to the site's own origin, a page's `fetch` under web security, an image, a script, a frame. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`.",
           "report": "called for the shim's requests only",
           "absent": false,
           "behaviour": "partial",
@@ -6162,7 +6162,7 @@
         {
           "level": "partial",
           "members": ["webRequest.onBeforeRedirect"],
-          "note": "Called for each request the shim sends for the app: `net.fetch` and `session.fetch` where a cookie of the session applies, and the `fetch` and asynchronous `XMLHttpRequest` of a window opened with `webSecurity: false` to another origin. Never for one the browser sends itself: a page's `fetch` under web security, an image, a script, a frame. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. A `redirectURL` of `onBeforeRequest` is one too, a 307 Internal Redirect.",
+          "note": "Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than the site's, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. Never for one the browser sends itself: one to the site's own origin, a page's `fetch` under web security, an image, a script, a frame. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. A `redirectURL` of `onBeforeRequest` is one too, a 307 Internal Redirect.",
           "report": "called for the shim's requests only",
           "absent": false,
           "behaviour": "partial",
@@ -6172,7 +6172,7 @@
         {
           "level": "partial",
           "members": ["webRequest.onCompleted"],
-          "note": "Called for each request the shim sends for the app: `net.fetch` and `session.fetch` where a cookie of the session applies, and the `fetch` and asynchronous `XMLHttpRequest` of a window opened with `webSecurity: false` to another origin. Never for one the browser sends itself: a page's `fetch` under web security, an image, a script, a frame. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. It is called once the body has been read whole.",
+          "note": "Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than the site's, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. Never for one the browser sends itself: one to the site's own origin, a page's `fetch` under web security, an image, a script, a frame. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. It is called once the body has been read whole.",
           "report": "called for the shim's requests only",
           "absent": false,
           "behaviour": "partial",
@@ -6182,7 +6182,7 @@
         {
           "level": "partial",
           "members": ["webRequest.onErrorOccurred"],
-          "note": "Called for each request the shim sends for the app: `net.fetch` and `session.fetch` where a cookie of the session applies, and the `fetch` and asynchronous `XMLHttpRequest` of a window opened with `webSecurity: false` to another origin. Never for one the browser sends itself: a page's `fetch` under web security, an image, a script, a frame. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. `error` is Chromium's name for why: `net::ERR_BLOCKED_BY_CLIENT` for a request a hook cancelled, `net::ERR_ACCESS_DENIED` for a host the site was not granted.",
+          "note": "Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than the site's, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. Never for one the browser sends itself: one to the site's own origin, a page's `fetch` under web security, an image, a script, a frame. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. `error` is Chromium's name for why: `net::ERR_BLOCKED_BY_CLIENT` for a request a hook cancelled, `net::ERR_ACCESS_DENIED` for a host the site was not granted.",
           "report": "called for the shim's requests only",
           "absent": false,
           "behaviour": "partial",
@@ -6321,14 +6321,13 @@
           "side": "main"
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["isPersistent"],
-          "note": "Answers `true`.",
-          "report": "always true",
+          "note": "",
+          "report": "",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "works",
           "kind": "instance",
-          "returns": true,
           "side": "main"
         }
       ]
@@ -6483,15 +6482,15 @@
     {
       "runtime": "electron",
       "name": "electron.net",
-      "about": "Requests are the page's own",
+      "about": "Main's network, over the site's network permission",
       "rows": [
         {
-          "level": "different",
+          "level": "partial",
           "members": ["fetch"],
-          "note": "The page's own `fetch`: the browser's rules apply (CORS, its own cookies and cache), and no proxy of the app's. Where a cookie of the session (`session.cookies.set`) applies to the address, and for any address of another origin once the first window was opened with `webSecurity: false`, the shim's `http` or `https` makes the request instead, with the session's cookies and the user agent `setUserAgent` gave, if any: the host then needs the network permission, no CORS check applies, the `Set-Cookie` of the answer is kept in the session, and the app's `session.webRequest` listeners see the request. A `file:` address of the app's own files is asked of the site. In the page of a hidden window, `net` is the tab's: a request leaves from the tab's page.",
-          "report": "the page's fetch; the shim's client for cookies, webSecurity",
+          "note": "Main's network, as in Electron: a request to an http or https address of another origin than the site's goes through the shim's `http` or `https`, with the default session's cookies, its `webRequest` listeners and the user agent `setUserAgent` gave, if any. No cross-site rule applies, the host needs the site's network permission, the `Set-Cookie` of the answer is kept in the session, `credentials: 'omit'` sends no cookie, and the person's own browser cookies never go. A request body is read whole before it leaves, and the browser's cache, `integrity` and `keepalive` are not applied. A request to the site's own origin is the page's own `fetch`, under the browser's rules, and a `file:` address of the app's own files is asked of the site. In the page of a hidden window, `net` is the tab's: a request leaves from the tab's page.",
+          "report": "main's network for other origins; the page's for its own",
           "absent": false,
-          "behaviour": "different",
+          "behaviour": "partial",
           "kind": "static",
           "side": "main"
         },

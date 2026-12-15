@@ -276,14 +276,14 @@ describe('what the page reads, beside what the browser\'s fetch answers', () => 
     ])
   })
 
-  it('net.fetch, which asks the tab\'s page, takes the same way once the first window turned web security off, with the session\'s user agent', async () => {
+  it('net.fetch is main\'s, whatever the window: it reads another origin before and after, with the session\'s user agent, never asking the page', async () => {
     const other = await server(answerFrom('other'))
     const { electron, asked } = page([`127.0.0.1:${String(other.port)}`])
     electron.session.defaultSession.setUserAgent('Mozilla/5.0 Fixed')
-    await expect(electron.net.fetch(`${other.origin}/before`)).rejects.toThrow('Failed to fetch')
+    await expect(read(await electron.net.fetch(`${other.origin}/before`))).resolves.toEqual([200, 'other', 'hello from other'])
     void new electron.BrowserWindow({ webPreferences: { webSecurity: false } })
     await expect(read(await electron.net.fetch(`${other.origin}/after`))).resolves.toEqual([200, 'other', 'hello from other'])
-    expect([asked, other.seen.map((entry) => [entry.url, entry.headers['user-agent']])]).toEqual([[[`${other.origin}/before`]], [['/after', 'Mozilla/5.0 Fixed']]])
+    expect([asked, other.seen.map((entry) => [entry.url, entry.headers['user-agent']])]).toEqual([[], [['/before', 'Mozilla/5.0 Fixed'], ['/after', 'Mozilla/5.0 Fixed']]])
   })
 
   it('a page with no Node layer keeps the browser\'s fetch for another origin, and says so once', async () => {

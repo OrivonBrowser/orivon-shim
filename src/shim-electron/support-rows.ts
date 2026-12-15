@@ -41,9 +41,9 @@ export const MODULE_ABOUT: Readonly<Record<string, string>> = {
   safeStorage: 'Encryption with a key the browser keeps for the site',
   desktopCapturer: 'Sharing a screen, a window or a tab',
   powerSaveBlocker: 'Keeping the screen on',
-  session: 'The browser owns the session',
+  session: 'The app\'s sessions, each with its own cookies and hooks',
   protocol: 'Schemes of the desktop app',
-  net: 'Requests are the page\'s own',
+  net: 'Main\'s network, over the site\'s network permission',
   Menu: 'A tab has no menu bar',
   MenuItem: 'An item of a menu that is never shown',
   Tray: 'A tab has no tray icon',
@@ -79,11 +79,12 @@ const CONTENTS_FOCUS = '`focus` focuses the page as far as a browser lets a page
 const EXPORT_ROWS: readonly SupportRow[] = [
   ...of('')('partial', 'BrowserWindow',
     'The first window constructed is the tab: its size, frame and other options are not applied, but for `show`, `backgroundColor` and ' +
-    '`webPreferences.webSecurity`. A later window throws an error that names it, unless `orivon.json` lists a page for it: that page runs hidden ' +
-    'beside the tab. With `webSecurity: false` the window\'s page reads other sites\' answers, as in Electron: its `fetch`, and its asynchronous ' +
-    '`XMLHttpRequest`, send a request to another origin through the shim\'s `http` or `https`, which needs the network permission of the host and ' +
-    'carries the session\'s cookies, never the person\'s. A request body is read whole before it leaves, and `cache`, `integrity` and `keepalive` are ' +
-    'not applied. The tab\'s page is also main\'s, so main\'s `fetch` goes the same way.',
+    '`webPreferences.webSecurity`, `session` and `partition`. A later window throws an error that names it, unless `orivon.json` lists a page for ' +
+    'it: that page runs hidden beside the tab. `webPreferences.session`, or else `partition`, puts the window in that session. With ' +
+    '`webSecurity: false` the window\'s page reads other sites\' answers, as in Electron: its `fetch`, and its asynchronous `XMLHttpRequest`, send a ' +
+    'request to another origin through the shim\'s `http` or `https`, which needs the network permission of the host and carries the cookies of the ' +
+    'window\'s session, never the person\'s, through its `webRequest` hooks. A request body is read whole before it leaves, and `cache`, `integrity` ' +
+    'and `keepalive` are not applied. The tab\'s page is also main\'s, so main\'s `fetch` goes the same way.',
     'the first window is the tab, another one throws'),
   ...of('')('different', 'Menu', 'A menu is built and keeps its structure, and is never shown: a tab has no menu bar and no menu of the app\'s.',
     'built and never shown'),
@@ -218,7 +219,8 @@ const CONTENTS_ROWS: readonly SupportRow[] = [
   ...each('webContents')('works', 'id ipc getTitle isLoading isLoadingMainFrame', '', ''),
   ...each('webContents')('partial', 'mainFrame', 'Has `url`, `routingId` and `processId`; it is also `event.senderFrame`. Its other members read ' +
     '`undefined`.', 'has url, routingId and processId only'),
-  ...each('webContents')('different', 'session', 'The default session: every window is in the one session a tab has.', 'the one session of the tab'),
+  ...each('webContents')('works', 'session', 'The window\'s session: the one `webPreferences.session` is, else the partition ' +
+    '`webPreferences.partition` names, else the default session.', ''),
   ...each('webContents')('different', 'getURL',
     'Answers the address `loadURL` or `loadFile` was given, as it was given, with the page\'s live hash once the page runs. In a page with no ' +
     'main it answers the page\'s own address until a window loads another.',

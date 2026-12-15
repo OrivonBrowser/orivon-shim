@@ -1,14 +1,14 @@
 // The shim's own client, for a request an app makes that a page's `fetch` cannot make as Electron makes it: Node's
 // `http` or `https` of the realm, over `orivon.net`.
 //
-// Two callers hand it a request. `net.fetch` and `session.fetch` (`cookie-fetch.ts`), for an address a cookie of the
-// session applies to, which a page's `fetch` cannot send. The page of a window the app opened with
-// `webSecurity: false` (`other-origins.ts`), for every request to another origin, whose answer a page's `fetch` would
-// not let it read. Either way the request carries the cookies of the session that apply to each address, a redirect
-// is followed here, and each `Set-Cookie` of an answer is kept in the session. The host needs the network permission
-// of the site: a connection the site may not make is refused as the realm's `http` refuses any (Node's `EACCES`), and
-// the request rejects with a `TypeError` whose `cause` is that error. No CORS check stands between the app and the
-// answer, as none does in Electron's main process or in a window without web security.
+// Two callers hand it a request to another origin than the site's, whose answer a page's `fetch` would not let it read
+// and which it would send with the person's own cookies: `net.fetch` and `session.fetch` (`main-fetch.ts`), main's
+// network as in Electron; and the page of a window the app opened with `webSecurity: false` (`other-origins.ts`).
+// Either way the request carries the cookies of the session that apply to each address, a redirect is followed here,
+// and each `Set-Cookie` of an answer is kept in the session. The host needs the network permission of the site: a
+// connection the site may not make is refused as the realm's `http` refuses any (Node's `EACCES`), and the request
+// rejects with a `TypeError` whose `cause` is that error. No CORS check stands between the app and the answer, as none
+// does in Electron's main process or in a window without web security.
 //
 // The answer is a `Response` of the realm that asked. Its body streams, is decoded when the server compressed it
 // although no compression was asked for, and never shows `Set-Cookie`, as a page's never does.

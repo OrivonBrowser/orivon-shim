@@ -1,29 +1,44 @@
-// `session`: a tab has one session, the browser's for this site.
+// `session`: the app's sessions, as Electron's are.
 //
-// `defaultSession` is that session, and `fromPartition` and `fromPath` answer it whatever they are given: there is no
-// partition of the app's. The session keeps the user agent `setUserAgent` is given and answers it; the requests the
-// shim sends for the app carry it (`appUserAgent`), and every other leaves with the browser's own. Its `fetch` is
-// `net.fetch`; its `protocol` is the `protocol` module. It is an emitter whose events never fire. Its `cookies` is a
-// store of the session's own (`session-cookies.ts`), which nothing else on the computer shares: never the person's
-// browser cookies. `clearStorageData` empties that store; every other storage it names is the browser's storage of
-// the site, which it leaves as it is. Its `webRequest` holds the app's hooks, which the shim's own requests call
-// (`web-request.ts`). What does nothing, rejects or throws (`setProxy`, the handlers) is a row of `support-rows.ts`,
-// not a member here. Any other member throws by name when called.
+// `defaultSession` is the session of main's `net` and of a window opened with no `partition` or `session`. Each
+// partition is a session of its own, as in Electron: `fromPartition(name)` answers the same one for the same name, a
+// `persist:` name a persistent one and any other one that lasts the run, and `''` (or `persist:` alone)
+// `defaultSession`. `fromPath` answers `defaultSession` whatever it is given.
+//
+// What each session has of its own: a cookie store (`session-cookies.ts`), which nothing else on the computer shares,
+// never the person's browser cookies; the cookies with an expiry of a persistent session are kept in the app's
+// private files, the default session's in the session folder and a `persist:` partition's in `Partitions/<name>`
+// under it, as Electron keeps them, and a partition without `persist:` keeps none past the run. Its `webRequest`
+// hooks (`web-request.ts`), which the requests the shim sends in that session call. The user agent `setUserAgent` is
+// given, which `getUserAgent` answers and those requests carry (`appUserAgent`); every other request leaves with the
+// browser's own. Its `fetch`, main's network with the session's cookies, hooks and user agent. `clearStorageData`,
+// which empties its own cookie store; every other storage it names is the browser's storage of the site, the one
+// storage every page of the app has whatever its window's session, and is left as it is.
+//
+// Every session's `protocol` is the `protocol` module. A session is an emitter whose events never fire. What does
+// nothing, rejects or throws (`setProxy`, the handlers) is a row of `support-rows.ts`, which `inert.ts` puts on the
+// sessions' shared prototype, not a member here. Any other member throws by name when called.
 
 import { EventEmitter } from './emitter.js'
 import { cookieAccess, createSessionCookies, type CookieStorage, type SessionCookies } from './session-cookies.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 import { createWebRequest, type ElectronWebRequest } from './web-request.js'
 
+type Fetch = (...args: any[]) => Promise<unknown>
+
 export interface SessionDeps {
   /** The page's user agent, read at each call. */
   readonly userAgent: () => string
-  /** What `fetch` is: the page's own. */
-  readonly fetch: (...args: any[]) => Promise<unknown>
+  /** The `fetch` of `session`: main's network with that session's cookies, hooks and user agent. Asked once for each session. */
+  readonly fetchOf: (session: ElectronSession) => Fetch
   /** The `protocol` module of the realm, read at each access. */
   readonly protocol: () => unknown
-  /** Where the cookies with an expiry are kept between visits. Without it nothing outlives the page. */
-  readonly storage?: CookieStorage | undefined
+  /**
+   * Where a persistent session keeps its cookies with an expiry between visits, by the folder of its data under the
+   * session folder: `''` for the default session, `Partitions/<name>` for a `persist:` partition. Without it nothing
+   * outlives the page.
+   */
+  readonly storage?: ((folder: string) => CookieStorage) | undefined
   /** Where an error goes that no caller is left to catch (a throwing `changed` or `webRequest` listener). */
   readonly report?: ((error: unknown) => void) | undefined
   /** Where `webRequest` says a filter is written in a deprecated way. */
@@ -35,14 +50,16 @@ export interface SessionDeps {
 export interface ElectronSession extends EventEmitter {
   /** The session's own cookie store, and its `changed` event. */
   readonly cookies: SessionCookies
-  /** The app's hooks on the requests the shim sends for it. */
+  /** The app's hooks on the requests the shim sends in this session. */
   readonly webRequest: ElectronWebRequest
   readonly protocol: unknown
+  /** `false` for a partition without `persist:`, whose cookies last the run. */
+  isPersistent: () => boolean
   /** What `setUserAgent` was given, else the page's own. */
   getUserAgent: () => string
-  /** Kept, and answered by `getUserAgent`. The header the browser sends is the browser's. */
+  /** Kept, and answered by `getUserAgent`. The requests the shim sends in this session carry it. */
   setUserAgent: (userAgent: string, acceptLanguages?: string) => void
-  fetch: (...args: any[]) => Promise<unknown>
+  fetch: Fetch
   /**
    * Empties the session's cookie store where `storages` lists `cookies` or is left out; given an `origin`, takes out
    * only the cookies of its host, a domain cookie over that host included. Every other storage is left as it is.
@@ -59,6 +76,8 @@ export interface ElectronSessionModule {
 const refusing = <T extends object>(known: T, name: string): T => refusingProxy(known, (member) => notConsidered(`${name}.${member}`))
 
 const SET_AGENT = Symbol.for('orivon.electron.sessionUserAgent')
+// Under a symbol, as the emitter keeps its listeners: a member called through the Proxy around a session still finds it.
+const STATE = Symbol('orivon.electron.session')
 
 /** What `setUserAgent` of `session` was given, or `undefined` before it was given anything: the user agent a request the shim sends carries. */
 export function appUserAgent (session: unknown): string | undefined {
@@ -66,19 +85,52 @@ export function appUserAgent (session: unknown): string | undefined {
   return (session as { [SET_AGENT]?: () => string | undefined })[SET_AGENT]?.()
 }
 
+/** Characters Chromium escapes in a path, and `/` and `\`, so that a partition's name is one folder. */
+const ESCAPED = /[^\x21-\x7e]|["#%:<>?[\\\]^`{|}/]/
+
+/**
+ * The folder of a `persist:` partition's data, as Electron names it: the name in lower case, with every character
+ * Chromium escapes in a path written `%XX` (each byte of one outside ASCII), and `/` and `\` too. A name of dots alone is
+ * escaped whole, so no name leaves `Partitions`.
+ */
+export function partitionFolder (name: string): string {
+  const escape = (text: string): string => [...new TextEncoder().encode(text)].map((byte) => `%${byte.toString(16).toUpperCase().padStart(2, '0')}`).join('')
+  const lower = name.toLowerCase()
+  if (/^\.+$/.test(lower)) return escape(lower)
+  return [...lower].map((character) => ESCAPED.test(character) ? escape(character) : character).join('')
+}
+
 export function createSession (deps: SessionDeps): ElectronSessionModule {
-  let userAgent: string | undefined
   const report = deps.report ?? ((error: unknown) => { queueMicrotask(() => { throw error }) })
+  const warn = deps.warn ?? ((message: string) => { console.warn(message) })
+
+  interface State {
+    readonly persistent: boolean
+    readonly fetch: Fetch
+    userAgent: string | undefined
+  }
 
   class Session extends EventEmitter implements ElectronSession {
-    readonly cookies = refusing(createSessionCookies({ storage: deps.storage, report: deps.report }), 'session.cookies')
-    readonly webRequest = refusing(createWebRequest({ report, warn: deps.warn ?? ((message) => { console.warn(message) }), bytes: deps.bytes }), 'session.webRequest')
-    get protocol (): unknown { return deps.protocol() }
-    getUserAgent (): string { return userAgent ?? deps.userAgent() }
-    setUserAgent (value: string, _acceptLanguages?: string): void { userAgent = String(value) }
+    readonly cookies: SessionCookies
+    readonly webRequest: ElectronWebRequest
+    readonly [STATE]: State
     // Under a symbol: no listing of the session shows it, and the shim's client reads it through the Proxy around the session.
-    readonly [SET_AGENT] = (): string | undefined => userAgent
-    fetch (...args: unknown[]): Promise<unknown> { return deps.fetch(...args) }
+    readonly [SET_AGENT] = (): string | undefined => this[STATE].userAgent
+
+    /** `folder`: where under the session folder its cookies with an expiry are kept, or `undefined` for a session that lasts the run. */
+    constructor (folder: string | undefined) {
+      super()
+      const storage = folder === undefined ? undefined : deps.storage?.(folder)
+      this.cookies = refusing(createSessionCookies({ storage, report: deps.report }), 'session.cookies')
+      this.webRequest = refusing(createWebRequest({ report, warn, bytes: deps.bytes }), 'session.webRequest')
+      this[STATE] = { persistent: folder !== undefined, fetch: deps.fetchOf(this), userAgent: undefined }
+    }
+
+    get protocol (): unknown { return deps.protocol() }
+    isPersistent (): boolean { return this[STATE].persistent }
+    getUserAgent (): string { return this[STATE].userAgent ?? deps.userAgent() }
+    setUserAgent (value: string, _acceptLanguages?: string): void { this[STATE].userAgent = String(value) }
+    fetch (...args: unknown[]): Promise<unknown> { return this[STATE].fetch(...args) }
     async clearStorageData (options?: { readonly origin?: unknown, readonly storages?: unknown }): Promise<void> {
       const { origin, storages } = options ?? {}
       if (Array.isArray(storages) && !storages.some((storage) => String(storage).toLowerCase() === 'cookies')) return
@@ -90,6 +142,23 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     }
   }
 
-  const defaultSession = refusing(new Session(), 'session')
-  return refusing({ defaultSession, fromPartition: () => defaultSession, fromPath: () => defaultSession }, 'session')
+  const defaultSession = refusing(new Session(''), 'session')
+  /** The partitions asked for, by `persist:` and name or by name alone. */
+  const partitions = new Map<string, ElectronSession>()
+
+  const fromPartition = (partition: string, _options?: unknown): ElectronSession => {
+    if (typeof partition !== 'string') throw new TypeError(`session.fromPartition: the partition must be a string, not ${typeof partition}.`)
+    const persistent = partition.startsWith('persist:')
+    const name = persistent ? partition.slice('persist:'.length) : partition
+    if (name === '') return defaultSession
+    const key = `${persistent ? 'persist:' : 'run:'}${name}`
+    let found = partitions.get(key)
+    if (found === undefined) {
+      found = refusing(new Session(persistent ? `Partitions/${partitionFolder(name)}` : undefined), 'session')
+      partitions.set(key, found)
+    }
+    return found
+  }
+
+  return refusing({ defaultSession, fromPartition, fromPath: () => defaultSession }, 'session')
 }
