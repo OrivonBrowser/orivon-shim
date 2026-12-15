@@ -22,21 +22,21 @@ import { withRows } from './inert.js'
 import { createIpcBus, ipcModule } from './ipc.js'
 import { createMenus } from './menu.js'
 import { createNativeTheme, type ThemeRealm } from './native-theme.js'
-import { createNet, type ElectronNet, type NetRealm } from './net.js'
+import { createMainFetch, createNet, type MainNetwork, type NetRealm } from './net.js'
 import { openToOtherOrigins } from './other-origins.js'
 import { createPowerSaveBlocker } from './power-save-blocker.js'
 import { createProtocol } from './protocol.js'
 import { createSafeStorage } from './safe-storage.js'
 import { createScreen, type ScreenRealm } from './screen.js'
 import type { CreateWindowModel, ModuleFactory, RealmGlobal, RuntimeApi, RuntimeEnv, RuntimeFactories } from './seams.js'
-import { appUserAgent, createSession } from './session.js'
+import { appUserAgent, createSession, type ElectronSession } from './session.js'
 import { cookieAccess } from './session-cookies.js'
 import { createShell } from './shell.js'
 import { Tray } from './tray.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 import { utilityProcessModule } from './utility-process.js'
 import { createWebFrame } from './web-frame.js'
-import { webRequestHooks, type RequestHooks } from './web-request.js'
+import { webRequestHooks } from './web-request.js'
 
 export { createPageHost } from './page-hold.js'
 
@@ -119,12 +119,9 @@ function runtimeFs (global: RealmGlobal): CookieFs | undefined {
 }
 
 /** The default session of the realm's `electron`, read at each use; `undefined` while there is none. */
-function defaultSession (electron: RuntimeEnv['electron']): { cookies?: unknown, webRequest?: unknown } | undefined {
-  try { return (electron().session as { defaultSession?: { cookies?: unknown, webRequest?: unknown } } | undefined)?.defaultSession } catch { return undefined }
+function defaultSession (electron: RuntimeEnv['electron']): unknown {
+  try { return (electron().session as { defaultSession?: unknown } | undefined)?.defaultSession } catch { return undefined }
 }
-
-/** The hooks the app set on the default session's `webRequest`, which each request the shim's client sends is shown to. */
-const sessionHooks = (electron: RuntimeEnv['electron']): RequestHooks | undefined => webRequestHooks(defaultSession(electron)?.webRequest)
 
 /** A request body as a `webRequest` listener reads it: a `Buffer` of the realm's Node layer, or the bytes as they are where it has none. */
 function asBuffer (global: RealmGlobal, data: Uint8Array): unknown {
@@ -135,46 +132,59 @@ function asBuffer (global: RealmGlobal, data: Uint8Array): unknown {
 }
 
 /**
- * The user agent of a request the shim's client sends: what the app gave the session's `setUserAgent`, as Electron
- * sends it, and else the browser's own, which a server receives from every other request of the page.
+ * What a request the shim's client sends in `session` goes with, each read at the request: the session's cookies and
+ * its `webRequest` hooks; the user agent the app gave its `setUserAgent`, as Electron sends it, and else the browser's
+ * own, which a server receives from every other request of the page; and the realm's Node layer to send it with.
  */
-function sessionUserAgent (env: Pick<RuntimeEnv, 'electron' | 'global'>): string {
-  return appUserAgent(defaultSession(env.electron)) ?? browserUserAgent(env.global.navigator)
+function sessionNetwork (global: RealmGlobal, session: () => unknown): MainNetwork {
+  const of = (): { cookies?: unknown, webRequest?: unknown } | undefined => session() as { cookies?: unknown, webRequest?: unknown } | undefined
+  return {
+    cookies: () => of()?.cookies,
+    node: () => nodeLayer(global),
+    userAgent: () => appUserAgent(of()) ?? browserUserAgent(global.navigator),
+    hooks: () => webRequestHooks(of()?.webRequest),
+    warn: (message) => { warn(message) }
+  }
 }
 
 /**
  * The window model, given what the page of a window an app opens with `webSecurity: false` gets: a `fetch` that
- * sends a request to another origin through the shim's client, with the cookies of the session (`other-origins.ts`).
- * The Node layer is the tab's, whose modules a hidden window's page shares.
+ * sends a request to another origin through the shim's client, in the window's session (`other-origins.ts`). The Node
+ * layer is the tab's, whose modules a hidden window's page shares.
  */
 const windowModel: CreateWindowModel = (env) => createWindowModel(env, {
   openToOtherOrigins: (realm, contents) => {
+    const network = sessionNetwork(env.global, () => contents.session)
     openToOtherOrigins(realm, {
-      node: () => nodeLayer(env.global),
-      cookies: () => cookieAccess(defaultSession(env.electron)?.cookies),
-      userAgent: () => sessionUserAgent(env),
-      hooks: () => sessionHooks(env.electron),
+      node: network.node,
+      cookies: () => cookieAccess(network.cookies()),
+      userAgent: network.userAgent,
+      hooks: network.hooks,
       webContents: contents,
-      warn: (message) => { warn(message) }
+      warn: network.warn
     })
   }
 })
 
 /**
- * The session's `fetch` is `net.fetch`, and its `protocol` the `protocol` module: each is read off the realm's
- * `electron` when used. Its cookies with an expiry are kept in the session folder of the app's own files.
+ * Each session's `fetch` is main's network in that session, and its `protocol` the `protocol` module, read off the
+ * realm's `electron` when used. The cookies with an expiry of a persistent session are kept in the session folder of
+ * the app's own files, a partition's in its folder there.
  */
-const sessionModule: ModuleFactory = ({ global, electron, report }) => ({
-  session: createSession({
-    userAgent: () => global.navigator?.userAgent ?? '',
-    fetch: (...args: [unknown, ...unknown[]]) => (electron().net as ElectronNet).fetch(...args),
-    protocol: () => electron().protocol,
-    storage: createCookieStorage({ fs: () => runtimeFs(global), folder: () => (electron().app as { getPath: (name: string) => string }).getPath('sessionData') }),
-    report,
-    warn: (message) => { warn(message) },
-    bytes: (data) => asBuffer(global, data)
-  })
-})
+const sessionModule: ModuleFactory = ({ global, electron, report }) => {
+  const sessionData = (): string => (electron().app as { getPath: (name: string) => string }).getPath('sessionData').replace(/\/+$/, '')
+  return {
+    session: createSession({
+      userAgent: () => global.navigator?.userAgent ?? '',
+      fetchOf: (session: ElectronSession) => createMainFetch(global as NetRealm, 'session.fetch', sessionNetwork(global, () => session)),
+      protocol: () => electron().protocol,
+      storage: (folder) => createCookieStorage({ fs: () => runtimeFs(global), folder: () => folder === '' ? sessionData() : `${sessionData()}/${folder}` }),
+      report,
+      warn: (message) => { warn(message) },
+      bytes: (data) => asBuffer(global, data)
+    })
+  }
+}
 
 const protocolModule: ModuleFactory = () => ({ protocol: createProtocol() })
 
@@ -182,15 +192,9 @@ const nativeThemeModule: ModuleFactory = ({ global }) => ({ nativeTheme: createN
 
 const webFrameModule: ModuleFactory = ({ global }) => ({ webFrame: createWebFrame(global) })
 
-/** `net.fetch` carries the cookies of the default session, which are read off the realm's `electron` when a request is made, and its user agent. */
+/** `net.fetch` is main's network in the default session, which is read off the realm's `electron` when a request is made. */
 const netModule: ModuleFactory = ({ global, electron }) => ({
-  net: createNet(global as NetRealm, {
-    cookies: () => defaultSession(electron)?.cookies,
-    node: () => nodeLayer(global),
-    userAgent: () => sessionUserAgent({ electron, global }),
-    hooks: () => sessionHooks(electron),
-    warn: (message) => { warn(message) }
-  })
+  net: createNet(global as NetRealm, sessionNetwork(global, () => defaultSession(electron)))
 })
 
 const screenModule: ModuleFactory = ({ global }) => ({ screen: createScreen(global as ScreenRealm) })

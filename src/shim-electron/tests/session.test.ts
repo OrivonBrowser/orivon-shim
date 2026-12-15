@@ -1,7 +1,8 @@
-// `session`: one session, the tab's. What works is built here; what does nothing, rejects or throws comes from the rows.
+// `session`: the default session and one for each partition. What works is built here; what does nothing, rejects or
+// throws comes from the rows.
 
 import { describe, expect, it } from 'vitest'
-import { createSession } from '../session.js'
+import { createSession, partitionFolder } from '../session.js'
 
 function thrown (run: () => unknown): { name?: string, reason?: string, api?: string } {
   try { run() } catch (error) { return error as Record<string, string> }
@@ -10,32 +11,52 @@ function thrown (run: () => unknown): { name?: string, reason?: string, api?: st
 
 const deps = (given: Partial<Parameters<typeof createSession>[0]> = {}): Parameters<typeof createSession>[0] => ({
   userAgent: () => 'Mozilla/5.0 Page/1.0',
-  fetch: async () => { throw new Error('unused') },
+  fetchOf: () => async () => { throw new Error('unused') },
   protocol: () => undefined,
   ...given
 })
 
 describe('session', () => {
-  it('has one session: defaultSession, which fromPartition and fromPath answer whatever they are given', () => {
+  it('fromPartition answers a session of each partition\'s own, persistent for persist:; \'\' and persist: alone, and fromPath, answer defaultSession', () => {
     const session = createSession(deps())
-    expect(session.fromPartition('persist:other')).toBe(session.defaultSession)
-    expect(session.fromPartition('in-memory', { cache: false })).toBe(session.defaultSession)
-    expect(session.fromPath('/orivon/app/session')).toBe(session.defaultSession)
+    const kept = session.fromPartition('persist:other')
+    const run = session.fromPartition('other', { cache: false })
+    expect(new Set([session.defaultSession, kept, run]).size).toBe(3)
+    expect([session.fromPartition('persist:other'), session.fromPartition('other')]).toEqual([kept, run])
+    expect([kept.isPersistent(), run.isPersistent(), session.defaultSession.isPersistent()]).toEqual([true, false, true])
+    expect([session.fromPartition(''), session.fromPartition('persist:'), session.fromPath('/orivon/app/session')]).toEqual([
+      session.defaultSession, session.defaultSession, session.defaultSession
+    ])
+    expect(() => session.fromPartition(5 as unknown as string)).toThrow(TypeError)
   })
 
-  it('getUserAgent answers the page\'s user agent until setUserAgent is given another, then that one', () => {
-    const { defaultSession } = createSession(deps())
+  it('a persist: partition keeps its data in a folder of its own under Partitions, named as Electron names it, and never outside', () => {
+    const folders: string[] = []
+    const session = createSession(deps({ storage: (folder) => { folders.push(folder); return { load: async () => undefined, save: async () => {} } } }))
+    for (const name of ['persist:potoken', 'persist:My Store', 'temporary', 'persist:a/b', 'persist:..', 'persist:caf\u00e9']) session.fromPartition(name)
+    expect(folders).toEqual(['', 'Partitions/potoken', 'Partitions/my%20store', 'Partitions/a%2Fb', 'Partitions/%2E%2E', 'Partitions/caf%C3%A9'])
+    expect(partitionFolder('Q#1:2')).toBe('q%231%3A2')
+  })
+
+  it('getUserAgent answers the page\'s user agent until setUserAgent is given another, then that one, each session its own', () => {
+    const { defaultSession, fromPartition } = createSession(deps())
     expect(defaultSession.getUserAgent()).toBe('Mozilla/5.0 Page/1.0')
     defaultSession.setUserAgent('Mozilla/5.0 Changed/2.0', 'en-US')
-    expect(defaultSession.getUserAgent()).toBe('Mozilla/5.0 Changed/2.0')
+    expect([defaultSession.getUserAgent(), fromPartition('other').getUserAgent()]).toEqual(['Mozilla/5.0 Changed/2.0', 'Mozilla/5.0 Page/1.0'])
   })
 
-  it('fetch is the page\'s fetch, and protocol is the protocol module of the realm, read at each access', async () => {
+  it('fetch is the one made for each session, and protocol is the protocol module of the realm, read at each access', async () => {
     const asked: unknown[][] = []
     let protocol: unknown
-    const { defaultSession } = createSession(deps({ fetch: async (...args) => { asked.push(args); return 'answer' as never }, protocol: () => protocol }))
+    const made: unknown[] = []
+    const session = createSession(deps({
+      fetchOf: (owner) => { made.push(owner); return async (...args) => { asked.push([made.indexOf(owner), ...args]); return 'answer' } },
+      protocol: () => protocol
+    }))
+    const { defaultSession } = session
     await expect(defaultSession.fetch('https://example.com/', { method: 'HEAD' })).resolves.toBe('answer')
-    expect(asked).toEqual([['https://example.com/', { method: 'HEAD' }]])
+    await expect(session.fromPartition('other').fetch('https://example.com/x')).resolves.toBe('answer')
+    expect(asked).toEqual([[0, 'https://example.com/', { method: 'HEAD' }], [1, 'https://example.com/x']])
     protocol = { handle: () => {} }
     expect(defaultSession.protocol).toBe(protocol)
   })
@@ -46,12 +67,13 @@ describe('session', () => {
     expect([defaultSession.listenerCount('will-download'), typeof defaultSession.webRequest]).toEqual([1, 'object'])
   })
 
-  it('cookies is a store of the session\'s own: set, get, remove and flushStore work, changed fires, and every partition answers the same one', async () => {
+  it('cookies is a store of the session\'s own: set, get, remove and flushStore work, changed fires, and a partition has another', async () => {
     const { defaultSession, fromPartition } = createSession(deps())
     const heard: string[] = []
     defaultSession.cookies.on('changed', (_event: unknown, cookie: { name: string }, cause: string, removed: boolean) => { heard.push(`${cookie.name} ${cause} ${removed}`) })
     await defaultSession.cookies.set({ url: 'https://www.youtube.com', name: 'SOCS', value: 'CAI', sameSite: 'no_restriction' })
-    await expect(fromPartition('persist:other').cookies.get({ name: 'SOCS' })).resolves.toMatchObject([{ name: 'SOCS', value: 'CAI', domain: 'www.youtube.com', secure: true }])
+    await expect(defaultSession.cookies.get({ name: 'SOCS' })).resolves.toMatchObject([{ name: 'SOCS', value: 'CAI', domain: 'www.youtube.com', secure: true }])
+    await expect(fromPartition('persist:other').cookies.get()).resolves.toEqual([])
     await defaultSession.cookies.remove('https://www.youtube.com', 'SOCS')
     await expect(defaultSession.cookies.flushStore()).resolves.toBeUndefined()
     expect(heard).toEqual(['SOCS explicit false', 'SOCS explicit true'])
@@ -60,11 +82,11 @@ describe('session', () => {
   it('the cookies with an expiry go to the store the realm gives and come back from it; the ones without do not', async () => {
     let text: string | undefined
     const storage = { load: async () => text, save: async (given: string) => { text = given } }
-    const first = createSession(deps({ storage })).defaultSession
+    const first = createSession(deps({ storage: () => storage })).defaultSession
     await first.cookies.set({ url: 'https://a.test/', name: 'kept', value: '1', expirationDate: Date.now() / 1000 + 3600 })
     await first.cookies.set({ url: 'https://a.test/', name: 'lasts-the-visit', value: '2' })
     await first.cookies.flushStore()
-    const second = createSession(deps({ storage })).defaultSession
+    const second = createSession(deps({ storage: () => storage })).defaultSession
     await expect(second.cookies.get()).resolves.toMatchObject([{ name: 'kept', session: false }])
   })
 

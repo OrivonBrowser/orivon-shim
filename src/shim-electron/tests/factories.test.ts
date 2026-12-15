@@ -211,7 +211,7 @@ describe('the modules a tab backs, over the real parts', () => {
     await expect(electron.session.defaultSession.fetch('file:///orivon/app/static/data.json')).resolves.toBe('answer')
     expect(asked).toEqual(['https://example.com/a', '/orivon/app/static/data.json'])
     expect(electron.session.defaultSession.protocol).toBe(electron.protocol)
-    expect(electron.session.fromPartition('persist:other')).toBe(electron.session.defaultSession)
+    expect(electron.session.fromPartition('persist:other')).not.toBe(electron.session.defaultSession)
   })
 
   it('a webContents is in the default session, and its zoom is webFrame\'s', () => {

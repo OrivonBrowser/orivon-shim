@@ -105,7 +105,7 @@ describe('where a row\'s member is installed', () => {
       .toEqual([undefined, undefined, undefined, false])
   })
 
-  it('an instance row of session on the one session, and a dotted member on the object the path names, made when nothing built it', async () => {
+  it('an instance row of session on a default session that is a plain object, and a dotted member on the object the path names, made when nothing built it', async () => {
     const defaultSession = { cookies: new EventEmitter() }
     const electron = compose([() => ({ session: { defaultSession } })], [
       row('session.cookies.set', 'rejects', { kind: 'instance' }),
@@ -115,6 +115,18 @@ describe('where a row\'s member is installed', () => {
     await expect(electron.session.defaultSession.cookies.set({})).rejects.toMatchObject({ api: 'session.cookies.set' })
     expect(electron.session.defaultSession.webRequest.onBeforeRequest(() => {})).toBeUndefined()
     expect(electron.session.defaultSession.isPersistent()).toBe(true)
+  })
+
+  it('an instance row of session on the prototype every session of the module shares, a dotted member on the default session\'s own object', () => {
+    class Session extends EventEmitter { readonly cookies = new EventEmitter() }
+    const defaultSession = new Session()
+    const electron = compose([() => ({ session: { defaultSession, fromPartition: () => new Session() } })], [
+      row('session.setPermissionCheckHandler', 'inert', { kind: 'instance' }),
+      row('session.cookies.flushStore', 'rejects', { kind: 'instance' })
+    ])
+    const partition = electron.session.fromPartition('other')
+    expect([Object.hasOwn(Session.prototype, 'setPermissionCheckHandler'), partition.setPermissionCheckHandler(() => false)]).toEqual([true, undefined])
+    expect([typeof (defaultSession.cookies as unknown as Record<string, unknown>).flushStore, 'flushStore' in partition.cookies, 'cookies' in Session.prototype]).toEqual(['function', false, false])
   })
 })
 

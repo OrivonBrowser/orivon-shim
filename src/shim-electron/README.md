@@ -121,6 +121,17 @@ by `orivon.secrets`
 the sync trio cannot be (`safe-storage.ts` says why), and `false` is the signal Element Desktop's
 and AirGap Vault's documented non-keyring fallbacks check for.
 
+**Each partition is a session of its own (`session.ts`).** As in Electron, `session.fromPartition(name)` answers the
+same session for the same name, `defaultSession` for `''`, and otherwise a session with its own cookie store, its own
+`webRequest` hooks, its own user agent, its own `clearStorageData` and its own `fetch`. A `persist:` partition keeps its
+cookies with an expiry in `<sessionData>/Partitions/<name>/Network/Cookies.json` of the app's private files (the name in
+lower case and escaped, as Electron names the folder, `/` included), and any other partition keeps none past the run. A
+window opened with `webPreferences.session`, or else `webPreferences.partition`, is in that session: its
+`webContents.session` is that one, and its page's requests to another origin go with that session's cookies and pass its
+hooks. `fromPath` answers `defaultSession`. What a page keeps in the browser (`localStorage`, `indexedDB`, `caches`) is the
+site's one storage whatever its window's session. The rows that do nothing, reject or throw go on the sessions' shared
+prototype (`inert.ts`), so a partition's session has them too.
+
 **`session.cookies` is a store of the session's own, and only the shim's requests send it (`cookie-jar.ts`,
 `session-cookies.ts`, `cookie-fetch.ts`, `client-fetch.ts`, `cookie-storage.ts`).** In Electron an app's session has a
 cookie store that nothing else shares, and so it does here: the jar is never the person's browser cookies for the site or

@@ -2,14 +2,15 @@
 //
 // `withRows` wraps the module factories `factories.ts` lists. It calls each, then reads `SUPPORT_ROWS`: a row that
 // says a member does nothing, rejects or throws is given that member, on the object its `api` and `kind` name. The
-// export itself for a static row; for an instance row the prototype of the class, the prototype of a `webContents`,
-// or the one session. A member a file built always wins, so a row never changes what works, and a row that says
-// `works`, `partial` or `different` installs nothing: it describes what a file built. An export no file builds, and a
-// row names a member of, is made here: an object, an emitter when a row names its `on`, whose other members throw by
-// name. A row of an export itself (`BrowserWindow`, `Tray`) installs nothing either, but one: where the row says the
-// export throws and no file builds it, the export is made here so that every function of it throws by name for the
-// row's reason, and so does calling or constructing it where Electron's is a class or a function. A member is given
-// by plain assignment, so an app may replace it as it may any member.
+// export itself for a static row; for an instance row the prototype of the class, of a `webContents`, or of the
+// default session, which every session of the module shares, so a partition's has it too; a member of a member
+// (`session.cookies.set`) goes on the default session's own object. A member a file built always wins, so a row never
+// changes what works, and a row that says `works`, `partial` or `different` installs nothing: it describes what a file
+// built. An export no file builds, and a row names a member of, is made here: an object, an emitter when a row names
+// its `on`, whose other members throw by name. A row of an export itself (`BrowserWindow`, `Tray`) installs nothing
+// either, but one: where the row says the export throws and no file builds it, the export is made here so that every
+// function of it throws by name for the row's reason, and so does calling or constructing it where Electron's is a
+// class or a function. A member is given by plain assignment, so an app may replace it as it may any member.
 //
 // Then the rule of `UNLISTED` in `support-rows.ts`, for the members no row names. An object that refuses unknown
 // names itself (`refusingProxy`) already throws by name for them; a class does not, and neither knows which of
@@ -146,6 +147,18 @@ function refusesForAReason (standIn: unknown): boolean {
 }
 
 /**
+ * Where an instance row of the `session` module `module` puts its member: on the prototype of its default session,
+ * which every session of the module shares, or, for a member of a member (`nested`), on the default session itself,
+ * whose `cookies` and `webRequest` are its own. A default session that is a plain object holds both itself.
+ */
+function sessionHolder (module: unknown, nested: boolean): Holder | undefined {
+  const one = isHolder(module) ? module.defaultSession : undefined
+  if (!isHolder(one)) return undefined
+  const shared: unknown = Object.getPrototypeOf(one)
+  return nested || !isHolder(shared) || shared === Object.prototype ? one : shared
+}
+
+/**
  * One factory over `modules`: what they give, in order, a later one replacing an earlier one of the same name, with
  * every row of `rows` and every name of `functions` made true of it as the comment at the top of this file says.
  */
@@ -164,12 +177,13 @@ export function withRows (modules: readonly ModuleFactory[], rows: readonly Supp
       built[owner] = made[owner]
     }
 
-    /** The object the members of `owner` are read off. */
-    const holderOf = (owner: string, kind: SupportRow['kind']): Holder | undefined => {
+    /** The object the members of `owner` are read off; `nested` for the first object of a member of a member. */
+    const holderOf = (owner: string, kind: SupportRow['kind'], nested = false): Holder | undefined => {
       const value = built[owner]
       if (kind === 'static') return isHolder(value) ? value : undefined
       if (owner === 'webContents') return Object.getPrototypeOf(parts.windows.tab) as Holder
-      const instance = owner === 'session' ? (isHolder(value) ? value.defaultSession : undefined) : (typeof value === 'function' ? value.prototype as unknown : undefined)
+      if (owner === 'session') return sessionHolder(value, nested)
+      const instance = typeof value === 'function' ? value.prototype as unknown : undefined
       return isHolder(instance) ? instance : undefined
     }
 
@@ -177,7 +191,7 @@ export function withRows (modules: readonly ModuleFactory[], rows: readonly Supp
       if (row.behaviour !== 'inert' && row.behaviour !== 'rejects' && row.behaviour !== 'throws') continue
       const [owner = '', ...path] = row.api.split('.')
       const name = path.pop()
-      let holder = holderOf(owner, row.kind)
+      let holder = holderOf(owner, row.kind, path.length > 0)
       // A member of a member (`session.cookies.set`): each object on the way is made where nothing built it.
       for (const segment of path) {
         if (holder === undefined) break
