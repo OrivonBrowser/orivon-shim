@@ -7,6 +7,7 @@ import { Window } from 'happy-dom'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { openToOtherOrigins } from '../other-origins.js'
 import { cookieAccess, createSessionCookies } from '../session-cookies.js'
+import { createWebRequest, webRequestHooks } from '../web-request.js'
 import { grantedHttp, serve, type Served } from './support/granted-http.js'
 
 const servers: Served[] = []
@@ -161,5 +162,37 @@ describe('XMLHttpRequest in a page without web security', () => {
     sync.open('GET', `${other.origin}/`, false)
     expect(sync.readyState).toBe(1)
     expect([dials, other.seen]).toEqual([[], []])
+  })
+})
+
+describe('XMLHttpRequest and the session\'s webRequest hooks', () => {
+  it('shows an asynchronous request to another origin to the hooks, as a request of the window\'s page, and sends what they give back', async () => {
+    const other = await server((_request, response) => { response.writeHead(200, { 'set-cookie': 'track=1' }); response.end('ok') })
+    const window = new Window({ url: `${site.origin}/index.html` })
+    windows.push(window)
+    const { layer } = grantedHttp([`127.0.0.1:${String(other.port)}`])
+    const cookies = createSessionCookies()
+    const webRequest = createWebRequest({ report: (error) => { throw error }, warn: () => {} })
+    const heard: unknown[] = []
+    webRequest.onBeforeSendHeaders({ urls: [`${other.origin}/*`], types: ['xhr'] }, (details: { requestHeaders: Record<string, string> }, callback: (response: unknown) => void) => {
+      heard.push(details)
+      callback({ requestHeaders: { ...details.requestHeaders, Referer: 'https://app.example/' } })
+    })
+    webRequest.onHeadersReceived((details: { responseHeaders: Record<string, string[]> }, callback: (response: unknown) => void) => {
+      const { 'set-cookie': _dropped, ...kept } = details.responseHeaders
+      callback({ responseHeaders: kept })
+    })
+    const contents = { id: 7 }
+    openToOtherOrigins(window as never, {
+      node: () => layer, cookies: () => cookieAccess(cookies), userAgent: () => 'UA', warn: () => {}, hooks: () => webRequestHooks(webRequest), webContents: contents
+    })
+    const xhr = new (window.XMLHttpRequest as unknown as typeof XMLHttpRequest)()
+    xhr.open('GET', `${other.origin}/item`)
+    xhr.send()
+    await ended(xhr)
+    expect([xhr.status, xhr.responseText]).toEqual([200, 'ok'])
+    expect(heard).toMatchObject([{ resourceType: 'xhr', webContents: contents, webContentsId: 7, initiatorOrigin: site.origin, url: `${other.origin}/item` }])
+    expect(other.seen[0]?.headers.referer).toBe('https://app.example/')
+    await expect(cookies.get({ url: other.origin })).resolves.toEqual([])
   })
 })
