@@ -305,7 +305,7 @@ export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: Elect
   // Only a page with no boot runs app code before `load()` has resolved.
   const fetched = (api: string): Manifest => {
     if (manifest !== undefined) return manifest
-    throw refuse(api, 'not-ready', `${api} was called before the app's manifest arrived. In a page with no main the app fetches it as the ` +
+    throw refuse(api, 'not-ready', `${api} was called before the Web3site's manifest arrived. In a page with no main the app fetches it as the ` +
       'page starts: await app.whenReady() first.')
   }
   const beforeReady = (api: string): void => {

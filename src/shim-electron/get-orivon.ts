@@ -8,6 +8,6 @@ import { refuse } from './errors.js'
 /** The page's `window.orivon`, which the module runs on. Throws by name where the page has none. */
 export function getOrivon (): Orivon {
   const found = (globalThis as { orivon?: Orivon }).orivon
-  if (found === undefined) throw refuse('getOrivon', 'invalid-usage', 'The electron module needs window.orivon, which only exists inside an Orivon app tab.')
+  if (found === undefined) throw refuse('getOrivon', 'invalid-usage', 'The electron module needs window.orivon, which only exists inside a Web3site\'s tab.')
   return found
 }

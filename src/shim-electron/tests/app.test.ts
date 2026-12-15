@@ -490,6 +490,7 @@ describe('the app of a page with no main, as the runtime starts it over the real
     const error = thrown(() => app.getVersion())
     expect(error).toBeInstanceOf(ElectronShimError)
     expect([error.api, error.reason]).toEqual(['app.getVersion', 'not-ready'])
+    expect(error.message).toContain('was called before the Web3site\'s manifest arrived')
   })
 
   it('answers getPath at once, before whenReady resolves', () => {

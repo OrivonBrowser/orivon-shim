@@ -179,7 +179,7 @@ describe('createElectronRuntime', () => {
     expect(quiet.process('main').type).toBeUndefined()
     expect(quiet.process('main').argv).toEqual(['/orivon/electron'])
     const bare = createElectronRuntime(boot({ global: {} }).env, FAKE_FACTORIES)
-    expect(thrown(() => bare.process('page'))).toMatchObject({ name: 'ElectronShimError', api: 'process' })
+    expect(thrown(() => bare.process('page'))).toMatchObject({ name: 'ElectronShimError', api: 'process', message: expect.stringContaining('which Orivon gives a Web3site\'s tab before any of its scripts run') })
   })
 
   it("adopts a hidden frame: the frame's env and page, the same modules, and the frame's own ipcRenderer and current window", () => {
@@ -327,7 +327,7 @@ describe('startPageRuntime', () => {
     const shared = createElectronRuntime(boot().env, FAKE_FACTORIES)
     const global: RealmGlobal = { [RUNTIME_GLOBAL]: { env: boot().env, runtime: shared } }
     expect(startPageRuntime(FAKE_FACTORIES, openPageHost([]), global)).toBe(shared)
-    expect(thrown(() => startPageRuntime(FAKE_FACTORIES, openPageHost([]), {}))).toMatchObject({ name: 'ElectronShimError', message: expect.stringMatching(/window\.orivon/) })
+    expect(thrown(() => startPageRuntime(FAKE_FACTORIES, openPageHost([]), {}))).toMatchObject({ name: 'ElectronShimError', message: expect.stringMatching(/window\.orivon, which only exists inside a Web3site's tab\./) })
   })
 
   it('a load that fails is reported, and the app is never ready', async () => {

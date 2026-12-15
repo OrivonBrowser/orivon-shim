@@ -77,6 +77,7 @@ describe('the rest of shell', () => {
       expect(error).toBeInstanceOf(ElectronShimError)
       expect((error as ElectronShimError).reason).toBe('desktop-shell')
       expect((error as ElectronShimError).api).toBe(`shell.${member}`)
+      expect((error as ElectronShimError).message).toContain('out of scope for a Web3site by design')
     }
   })
 

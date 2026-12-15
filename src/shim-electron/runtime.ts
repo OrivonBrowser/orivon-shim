@@ -139,7 +139,7 @@ function roleProcesses (parts: RuntimeParts): RuntimeApi['process'] {
 function realmProcess (global: RealmGlobal): ProcessLike {
   const own = global.process
   if (own === undefined) {
-    throw refuse('process', 'invalid-usage', 'This page has no `process`, which Orivon gives an app tab before any of its scripts run; the Electron runtime runs only in such a tab.')
+    throw refuse('process', 'invalid-usage', 'This page has no `process`, which Orivon gives a Web3site\'s tab before any of its scripts run; the Electron runtime runs only in such a tab.')
   }
   return own
 }
@@ -223,7 +223,7 @@ export function startPageRuntime (factories: RuntimeFactories, createPageHost: C
   if (running != null) return running
   const { orivon } = global
   if (orivon === undefined) {
-    throw refuse('electron', 'invalid-usage', 'The electron module needs window.orivon, which only exists inside an Orivon app tab.')
+    throw refuse('electron', 'invalid-usage', 'The electron module needs window.orivon, which only exists inside a Web3site\'s tab.')
   }
   let page: PageHost | undefined
   const base = { orivon, config: null, global, task: realmTask(global), report: reporter(global, () => page) }
