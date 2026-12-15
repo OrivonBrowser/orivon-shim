@@ -1114,12 +1114,19 @@
             "isAnyArrayBuffer", "isArgumentsObject", "isArrayBuffer", "isArrayBufferView", "isBigInt64Array",
             "isBigIntObject", "isBigUint64Array", "isBooleanObject", "isBoxedPrimitive", "isDataView",
             "isDate", "isFloat32Array", "isFloat64Array", "isInt16Array", "isInt32Array", "isInt8Array",
-            "isMap", "isNumberObject", "isPromise", "isRegExp", "isSet", "isSharedArrayBuffer",
-            "isStringObject", "isSymbolObject", "isTypedArray", "isUint16Array", "isUint32Array",
-            "isUint8Array", "isUint8ClampedArray", "isWeakMap", "isWeakSet"
+            "isMap", "isNumberObject", "isRegExp", "isSet", "isSharedArrayBuffer", "isStringObject",
+            "isSymbolObject", "isTypedArray", "isUint16Array", "isUint32Array", "isUint8Array",
+            "isUint8ClampedArray", "isWeakMap", "isWeakSet"
           ],
           "note": "",
           "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["isPromise"],
+          "note": "Asking changes nothing about the promise, as in Node: a rejection nothing handles is still reported. A promise whose prototype was set to `null`, or whose `constructor` is not a function, answers `false` (Node: `true`), and a Proxy is asked for its prototype, which runs its `getPrototypeOf` trap (Node's check runs no trap).",
+          "report": "false for a promise with no prototype; runs a Proxy's trap",
           "absent": false
         },
         {
