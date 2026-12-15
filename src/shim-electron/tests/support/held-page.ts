@@ -70,6 +70,8 @@ export async function openPage (options: PageOptions): Promise<HeldPage> {
     settings: { disableJavaScriptFileLoading: true, disableCSSFileLoading: true }
   })
   const view = dom as unknown as PageView
+  // The IPC bus copies each message with the page's `structuredClone`, which every browser has and the test DOM lacks.
+  if (typeof (view as { structuredClone?: unknown }).structuredClone !== 'function') Object.assign(view, { structuredClone })
   const document = view.document
   dom.document.write(options.html)
   // happy-dom's own load events are over before a test registers anything.
