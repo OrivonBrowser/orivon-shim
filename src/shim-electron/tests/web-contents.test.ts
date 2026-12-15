@@ -241,6 +241,102 @@ describe('webContents: the page it shows', () => {
   })
 })
 
+describe('webContents: the focus and the history of the page', () => {
+  it('isFocused answers whether the page\'s document has the focus, as the window\'s own isFocused does', () => {
+    const { realm, contents } = make()
+    expect(contents.isFocused()).toBe(true)
+    realm.page.focused = false
+    expect(contents.isFocused()).toBe(false)
+  })
+
+  it('isFocused is false where the realm has no document to ask', () => {
+    const { realm, contents } = make()
+    delete (realm as { document?: unknown }).document
+    expect(contents.isFocused()).toBe(false)
+  })
+
+  /** A page whose site has three entries in the tab's history, the second the current one. */
+  function visited (): ReturnType<typeof make> {
+    const given = make()
+    given.realm.visited.splice(0, 1, 'https://app.example/a', 'https://app.example/b', 'https://app.example/c')
+    given.realm.at = 1
+    return given
+  }
+
+  const MOVES = [
+    ['webContents', (contents: WebContents) => contents],
+    ['webContents.navigationHistory', (contents: WebContents) => (contents as unknown as { navigationHistory: WebContents }).navigationHistory]
+  ] as const
+
+  describe.each(MOVES)('%s', (_name, read) => {
+    it('says whether the tab\'s history has an entry of the site to go to, back, forward or by an offset', () => {
+      const { contents } = visited()
+      const history = read(contents)
+      expect([history.canGoBack(), history.canGoForward()]).toEqual([true, true])
+      expect([-2, -1, 0, 1, 2].map((offset) => history.canGoToOffset(offset))).toEqual([false, true, true, true, false])
+      expect([history.canGoToOffset(0.5), history.canGoToOffset(Number.NaN), history.canGoToOffset('1' as unknown as number)]).toEqual([false, false, false])
+    })
+
+    it('goBack and goForward move the tab with history.back() and history.forward(), and do nothing where the site has no entry', () => {
+      const { realm, contents } = visited()
+      const history = read(contents)
+      expect([history.goBack(), realm.location?.href]).toEqual([undefined, 'https://app.example/a'])
+      history.goBack()
+      expect(realm.historyCalls).toEqual(['back'])
+      expect([history.canGoBack(), history.canGoForward()]).toEqual([false, true])
+      history.goForward()
+      history.goForward()
+      history.goForward()
+      expect(realm.historyCalls).toEqual(['back', 'forward', 'forward'])
+      expect(realm.location?.href).toBe('https://app.example/c')
+    })
+
+    it('goToOffset and goToIndex move with history.go(), by the offset, and do nothing for an entry the site does not have or for the page itself', () => {
+      const { realm, contents } = visited()
+      const history = read(contents)
+      history.goToOffset(-1)
+      history.goToOffset(5)
+      history.goToOffset(-3)
+      history.goToOffset(0)
+      history.goToOffset(0.5)
+      expect(realm.historyCalls).toEqual(['go -1'])
+      history.goToIndex(2)
+      history.goToIndex(3)
+      history.goToIndex(-1)
+      history.goToIndex(2)
+      expect(realm.historyCalls).toEqual(['go -1', 'go 2'])
+      expect(realm.location?.href).toBe('https://app.example/c')
+    })
+  })
+
+  it('navigationHistory counts the entries of the site and says which one is current', () => {
+    const { contents } = visited()
+    const { navigationHistory } = contents as unknown as { navigationHistory: Record<string, () => unknown> }
+    expect([navigationHistory.length?.(), navigationHistory.getActiveIndex?.()]).toEqual([3, 1])
+  })
+
+  it('answers as a page with no history of its own would where the realm has no Navigation API: nothing to go to, nothing moved', () => {
+    const { realm, contents } = make()
+    delete (realm as { navigation?: unknown }).navigation
+    const { navigationHistory } = contents as unknown as { navigationHistory: Record<string, (...args: unknown[]) => unknown> }
+    expect([contents.canGoBack(), contents.canGoForward(), contents.canGoToOffset(-1), navigationHistory.length?.(), navigationHistory.getActiveIndex?.()]).toEqual([false, false, false, 1, 0])
+    contents.goBack()
+    contents.goForward()
+    contents.goToOffset(1)
+    contents.goToIndex(0)
+    expect(realm.historyCalls).toEqual([])
+  })
+
+  it('leaves the entries themselves to the browser: the page cannot read, remove or restore one, or clear the history', async () => {
+    const { realm, contents } = visited()
+    const { navigationHistory } = contents as unknown as { navigationHistory: Record<string, (...args: unknown[]) => unknown> }
+    expect([navigationHistory.getEntryAtIndex?.(0), navigationHistory.getAllEntries?.(), navigationHistory.removeEntryAtIndex?.(0), navigationHistory.clear?.()])
+      .toEqual([null, [], false, undefined])
+    await expect(navigationHistory.restore?.({ index: 0, entries: [] })).rejects.toMatchObject({ name: 'ElectronShimError', api: 'webContents.navigationHistory.restore' })
+    expect(realm.visited).toHaveLength(3)
+  })
+})
+
 describe('webContents: zoom and session, through the realm\'s electron module where it has them', () => {
   it('zooms the document with CSS where the module has no webFrame, and while the runtime is still composing it', () => {
     const { realm, contents } = make()
