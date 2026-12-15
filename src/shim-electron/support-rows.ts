@@ -30,7 +30,9 @@ export const MODULE_ABOUT: Readonly<Record<string, string>> = {
     '`electron/common`, `electron/utility` or `@electron/remote`, which are one module here. ' + UNLISTED,
   app: 'The site\'s own details, its folders and the links it opens',
   BrowserWindow: 'The tab, and the hidden pages beside it',
-  webContents: 'The page of a window, as main reaches it',
+  webContents: 'The page of a window or a view, as main reaches it',
+  WebContentsView: 'A page of its own, in a frame of the tab',
+  View: 'Holds views and lays them out',
   ipcMain: 'Shares the page with ipcRenderer',
   ipcRenderer: 'Shares the page with ipcMain',
   contextBridge: 'The preload\'s API',
@@ -75,6 +77,14 @@ const HISTORY_LIST = 'The tab\'s history is the browser\'s. A page reads the ent
   'before and after the site.'
 const CONTENTS_FOCUS = '`focus` focuses the page as far as a browser lets a page take focus. `reload` reloads the tab, which starts the app ' +
   'over, main included.'
+const DEBUGGER = 'The DevTools protocol is the browser\'s, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app ' +
+  'holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view\'s page is closed. ' +
+  '`sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view\'s page, laying it out at that `width` and `height` (its other ' +
+  'fields are not applied: the page reads the tab\'s screen and pixel ratio), and `Emulation.clearDeviceMetricsOverride`; any other command, or ' +
+  'either on a window\'s page, rejects with an error that names it.'
+const VIEW_SHOWN = 'Added, through its parents, to the first window\'s `contentView`, with it and every view above it visible, a view is drawn over ' +
+  'the tab\'s page at its bounds and takes the pointer, a later child over an earlier one; anywhere else, in a later window included, it is ' +
+  'laid out at its bounds and never painted.'
 
 const EXPORT_ROWS: readonly SupportRow[] = [
   ...of('')('partial', 'BrowserWindow',
@@ -91,6 +101,21 @@ const EXPORT_ROWS: readonly SupportRow[] = [
   ...of('')('different', 'MenuItem', 'An item keeps what it was given. No menu is shown, so nothing calls its `click`.', 'kept and never shown'),
   ...of('')('different', 'Tray', 'Constructing one does nothing: a tab has no tray icon, so none is shown.', 'does nothing: a tab has no tray icon'),
   ...of('')('works', 'MessageChannelMain', '', ''),
+  ...of('')('partial', 'WebContentsView',
+    'A page of its own beside the tab\'s, in a frame of the tab, with the members of `View`. Its first load opens it: a page `orivon.json` lists, ' +
+    'which has its own runtime and modules as a later window\'s page has; `about:blank`; or a `data:` address of HTML, written into the frame so ' +
+    'main scripts it with `executeJavaScript`, with `baseURLForDataURL` as its base. Those two have no Node, and their requests leave as a page ' +
+    'of the origin they have in Electron (`null`, or that of `baseURLForDataURL`) sends them, through the shim\'s `http` or `https` in the ' +
+    'view\'s session, with its cookies and `webRequest` hooks: an answer of another origin is read only where CORS allows that origin, unless the ' +
+    'view was made with `webSecurity: false`, and the host needs the network permission. A page of another site is refused with an error that ' +
+    `names it: the Web3site frames only its own pages, and the tab could not script another site's. ${VIEW_SHOWN} The \`webContents\` option ` +
+    'throws.',
+    'a page in a frame of the tab; another site is refused'),
+  ...of('')('partial', 'View', `A view that holds others. ${VIEW_SHOWN} A view with no page of its own paints nothing, its background colour ` +
+    'included.', 'holds views; paints nothing of its own'),
+  ...of('')('throws', 'BaseWindow', 'Throws an error that names it: the first window is the tab, a `BrowserWindow` whose page is the tab\'s, and a ' +
+    'window with no page of its own has nothing to show. A `BrowserWindow`\'s `contentView` holds views.',
+    'throws: the first window is a BrowserWindow, the tab'),
   ...of('globalShortcut')('inert', 'register isRegistered', 'Answer `false`, as Electron\'s do for a key another program holds: a tab cannot take ' +
     'keys from other apps, so nothing is registered and the callback is never called. A page hears keys while it has the focus, through its own ' +
     '`keydown`.', 'always false: a tab cannot take keys from other apps', { returns: false }),
@@ -191,6 +216,10 @@ const WINDOW_ROWS: readonly SupportRow[] = [
     'to the window\'s `webContents`, whose rows say what each does.', 'as the same member of webContents'),
   ...each('BrowserWindow')('inert', 'close destroy', 'Do nothing: a page cannot close its tab, and `close` and `closed` never fire.', 'does nothing: ' +
     'a page cannot close its tab'),
+  ...each('BrowserWindow')('partial', 'contentView getContentView', `A \`WebContentsView\` whose \`webContents\` is the window's, at the window's ` +
+    `content size, which holds the window's views. ${VIEW_SHOWN}`, 'holds views; the first window\'s are drawn over the tab'),
+  ...each('BrowserWindow')('throws', 'setContentView', 'Throws an error that names it: a window\'s content is its page, the tab\'s or a hidden ' +
+    'one, and views are added to its `contentView`.', 'throws: add views to contentView'),
   ...each('BrowserWindow')('inert',
     'hide showInactive blur center maximize unmaximize minimize restore moveTop moveAbove flashFrame setSize setContentSize setBounds setContentBounds ' +
     'setPosition setMinimumSize setMaximumSize setResizable setMovable setMinimizable setMaximizable setFullScreenable setClosable setFocusable setEnabled ' +
@@ -214,8 +243,8 @@ const WINDOW_ROWS: readonly SupportRow[] = [
 ]
 
 const CONTENTS_ROWS: readonly SupportRow[] = [
-  ...of('webContents')('different', 'getAllWebContents fromId getFocusedWebContents', 'Answer among the pages of the app\'s windows. The tab\'s ' +
-    'exists from the start, whether or not main constructs a window.', 'answers among the pages of the app\'s windows'),
+  ...of('webContents')('different', 'getAllWebContents fromId getFocusedWebContents', 'Answer among the pages of the app\'s windows and views ' +
+    'that are not closed. The tab\'s exists from the start, whether or not main constructs a window.', 'answers among the pages of the app\'s windows'),
   ...each('webContents')('works', 'id ipc getTitle isLoading isLoadingMainFrame', '', ''),
   ...each('webContents')('partial', 'mainFrame', 'Has `url`, `routingId` and `processId`; it is also `event.senderFrame`. Its other members read ' +
     '`undefined`.', 'has url, routingId and processId only'),
@@ -226,9 +255,10 @@ const CONTENTS_ROWS: readonly SupportRow[] = [
     'main it answers the page\'s own address until a window loads another.',
     'the address the window was loaded with'),
   ...each('webContents')('different', 'loadURL loadFile',
-    'Fetch nothing: the page is already there. The first load keeps the address, lets the page run and fires the load events. A later one moves ' +
-    'the page to another path, query or hash under the same scheme and host, with `history.pushState` and a `popstate` event, and rejects with an ' +
-    'error that names it for any other address.',
+    'Fetch nothing for a window: the page is already there. The first load keeps the address, lets the page run and fires the load events. A ' +
+    'later one moves the page to another path, query or hash under the same scheme and host, with `history.pushState` and a `popstate` event, and ' +
+    'rejects with an error that names it for any other address. A view\'s first load opens its frame on the page the address names (see ' +
+    '`WebContentsView`), reading `baseURLForDataURL` of the options; a page of `about:blank` or a `data:` address takes no later address.',
     'answers the page already open'),
   ...each('webContents')('different', 'send postMessage',
     'Reach the page\'s `ipcRenderer` listeners of the channel in a later task, queued until the page\'s `dom-ready`. In the tab the arguments ' +
@@ -236,9 +266,10 @@ const CONTENTS_ROWS: readonly SupportRow[] = [
     'reaches the page\'s ipcRenderer listeners'),
   ...each('webContents')('partial', LISTEN,
     'The load events fire, in Electron\'s order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and ' +
-    '`did-stop-loading`; so do `ipc-message` and `ipc-message-sync`. A listener for any other event is kept and never called.',
-    'only the load events and ipc-message fire',
-    { events: ['did-start-loading', 'dom-ready', 'did-frame-finish-load', 'did-finish-load', 'did-stop-loading', 'ipc-message', 'ipc-message-sync'] }),
+    '`did-stop-loading`; so do `ipc-message` and `ipc-message-sync`, and `destroyed` when a view\'s page is closed. A listener for any other ' +
+    'event is kept and never called.',
+    'only the load events, ipc-message and destroyed fire',
+    { events: ['did-start-loading', 'dom-ready', 'did-frame-finish-load', 'did-finish-load', 'did-stop-loading', 'ipc-message', 'ipc-message-sync', 'destroyed'] }),
   ...each('webContents')('different', 'setWindowOpenHandler',
     'The windows the page asks for, with `window.open` or a link whose target is `_blank`, are put to the handler. `deny` opens nothing. `allow` ' +
     'leaves the window to the browser, which opens a tab: no `BrowserWindow` is made for it.',
@@ -253,13 +284,18 @@ const CONTENTS_ROWS: readonly SupportRow[] = [
   ...each('webContents')('different', 'reload', CONTENTS_FOCUS, 'reload starts the app over'),
   ...each('webContents')('inert', 'openDevTools closeDevTools toggleDevTools', 'Do nothing: the browser\'s DevTools are the person\'s to open.',
     'does nothing: DevTools are the person\'s to open'),
-  ...each('webContents')('inert', 'isDevToolsOpened isDevToolsFocused isDestroyed isCrashed isAudioMuted isCurrentlyAudible isBeingCaptured ' +
-    'isOffscreen',
+  ...each('webContents')('inert', 'isDevToolsOpened isDevToolsFocused isCrashed isAudioMuted isCurrentlyAudible isBeingCaptured isOffscreen',
     'Answer `false`: the page lives as long as the tab, and a page cannot see the tab\'s DevTools or sound.', 'always false', { returns: false }),
+  ...each('webContents')('works', 'isDestroyed', '', ''),
+  ...each('webContents')('different', 'close', 'Closes a view\'s page: its frame goes, `destroyed` fires, `isDestroyed()` answers `true`, and a load ' +
+    'or `executeJavaScript` rejects with an error that names it. The page of a window does nothing: a page cannot close its tab. ' +
+    '`waitForBeforeUnload` is not read.', 'closes a view\'s page; a window\'s does nothing'),
+  ...each('webContents')('works', 'debugger.attach debugger.detach debugger.isAttached', DEBUGGER, ''),
+  ...each('webContents')('partial', 'debugger.sendCommand', DEBUGGER, 'only Emulation.setDeviceMetricsOverride, of a view\'s page'),
   ...each('webContents')('different', 'isFocused', 'Answers whether the page\'s document has the focus, as `BrowserWindow.isFocused` does: a window and its ' +
     'page are one here.', 'reads the page\'s focus'),
   ...each('webContents')('inert', 'setAudioMuted setBackgroundThrottling setIgnoreMenuShortcuts setFrameRate setImageAnimationPolicy ' +
-    'setWebRTCIPHandlingPolicy stop close',
+    'setWebRTCIPHandlingPolicy stop',
     'Do nothing: a page cannot mute, throttle, stop or close its tab.', 'does nothing'),
   ...each('webContents')('different', 'canGoBack canGoForward canGoToOffset navigationHistory.canGoBack navigationHistory.canGoForward ' +
     'navigationHistory.canGoToOffset', HISTORY_LIST + ' Answer whether it has an entry to go back to, forward to, or by that offset.',
@@ -283,6 +319,15 @@ const CONTENTS_ROWS: readonly SupportRow[] = [
     { returns: [] }),
   ...each('webContents')('inert', 'undo redo cut copy paste pasteAndMatchStyle delete selectAll unselect',
     'Do nothing: main cannot drive the page\'s editing. The page\'s own shortcuts and `document.execCommand` do.', 'does nothing: the page edits itself')
+]
+
+const VIEW_ROWS: readonly SupportRow[] = [
+  ...each('WebContentsView')('works', 'webContents', '', ''),
+  ...each('View')('works', 'children addChildView removeChildView setBounds getBounds setVisible getVisible setBorderRadius', '', ''),
+  ...each('View')('partial', 'setBackgroundColor', 'Paints behind a view\'s page while the view is shown. A view with no page of its own paints ' +
+    'nothing.', 'paints only behind a view\'s page'),
+  ...each('View')('partial', LISTEN, '`bounds-changed` fires in a later task after `setBounds`. A listener for any other event is kept and never ' +
+    'called.', 'only bounds-changed fires', { events: ['bounds-changed'] })
 ]
 
 const IPC_ROWS: readonly SupportRow[] = [
@@ -309,7 +354,7 @@ const IPC_ROWS: readonly SupportRow[] = [
     'page\'s functions itself.', 'throws: there is one world')
 ]
 
-export const SUPPORT_ROWS: readonly SupportRow[] = [...EXPORT_ROWS, ...APP_ROWS, ...WINDOW_ROWS, ...CONTENTS_ROWS, ...IPC_ROWS, ...MODULE_ROWS]
+export const SUPPORT_ROWS: readonly SupportRow[] = [...EXPORT_ROWS, ...APP_ROWS, ...WINDOW_ROWS, ...CONTENTS_ROWS, ...VIEW_ROWS, ...IPC_ROWS, ...MODULE_ROWS]
 
 /** A module beside `electron` that code imports by a specifier of its own: each row's `api` is a member of it. */
 export interface ModuleRows {
