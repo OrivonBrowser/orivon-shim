@@ -17,8 +17,14 @@ README's "What it must never import".
 **Socket instances are not wrapped with `refusingProxy`.** A class prototype cannot be replaced by
 a proxy, so `socket.ts` and `dgram-socket.ts` give the Node members a porting app is likely to hit
 as real methods, present so feature detection (`typeof socket.setBroadcast === 'function'`) still
-works. `ref`/`unref` are no-ops returning `this`, as Node's contract allows. The dgram socket
-options throw when called: a silent no-op would report an option as applied that was not.
+works. `ref`/`unref` are no-ops returning `this`, as Node's contract allows. The options of a dgram socket
+are in [`dgram-options.ts`](dgram-options.ts): those that only tune how a datagram travels (`setTTL`, `setMulticastTTL`,
+`setMulticastLoopback`, `setBroadcast`, `setMulticastInterface`, the two buffer sizes) check their arguments and the socket's
+state as Node does, change nothing, and answer what Node answers. The browser sends and receives with its own settings and
+refuses every datagram to a multicast or broadcast address, so no setting could change what is sent. A membership of a
+multicast group would change what the socket receives, so `addMembership` and `addSourceSpecificMembership` refuse with
+`EACCES` and a reason, as a refused bind does, and `dropMembership` and `dropSourceSpecificMembership` throw what Node throws
+for a group never joined.
 
 **[`tls.ts`](tls.ts) passes Node's TLS options to `orivon.net.connectSecure`** (`d-0099`); the
 broker does the handshake and the verification it is asked for. A custom `checkServerIdentity`

@@ -3,7 +3,6 @@ import { Socket } from '../dgram-socket.js'
 import { createFakeUdpSocket } from '../../tests/support/fake-udp-socket.js'
 import { PageBuffer } from '../../tests/support/page-buffer.js'
 import type { Datagram, UdpSocket } from '../../../contracts/handles.js'
-import { OrivonShimError } from '../../errors.js'
 
 describe('dgram.Socket over a fake UdpSocket', () => {
   it('fires "listening" and reports a synchronous, real address() -- Handle rule 3', async () => {
@@ -208,23 +207,10 @@ describe('dgram.Socket -- named refusal without breaking duck-typing (A135)', ()
     expect(socket.ref()).toBe(socket)
   })
 
-  it.each([
-    ['setBroadcast', [true]],
-    ['setMulticastTTL', [64]],
-    ['setMulticastLoopback', [true]],
-    ['addMembership', ['230.185.192.108']],
-    ['dropMembership', ['230.185.192.108']]
-  ] as const)('%s is present (typeof check passes) but throws a named error when actually called', (method, args) => {
-    const fake = createFakeUdpSocket()
-    const socket = new Socket(async () => fake.socket)
-    expect(typeof socket[method]).toBe('function')
-    expect(() => (socket[method] as (...a: unknown[]) => void)(...args)).toThrow(OrivonShimError)
-    try {
-      ;(socket[method] as (...a: unknown[]) => void)(...args)
-    } catch (error) {
-      expect((error as OrivonShimError).api).toBe(`dgram.Socket#${method}`)
-      expect((error as OrivonShimError).reason).toBe('unimplemented')
-    }
+  it.each(['setBroadcast', 'setMulticastTTL', 'setMulticastLoopback', 'setTTL', 'setMulticastInterface', 'setRecvBufferSize', 'setSendBufferSize',
+    'addMembership', 'dropMembership', 'addSourceSpecificMembership', 'dropSourceSpecificMembership'])('%s is present, so a typeof check passes (the options are held to Node in dgram-options.test.ts)', (method) => {
+    const socket = new Socket(async () => createFakeUdpSocket().socket)
+    expect(typeof (socket as unknown as Record<string, unknown>)[method]).toBe('function')
   })
 })
 

@@ -27,6 +27,8 @@ import { toBytes, toBytesJoined } from '../stream-bytes.js'
 import { isIP } from './isip.js'
 import { validatePort } from './args.js'
 import { lookup } from './dns.js'
+import * as options from './dgram-options.js'
+import { notRunning, type SocketState } from './dgram-options.js'
 import { refusedOpen } from './refused.js'
 import { refuseShim } from '../errors.js'
 import { openAtScope, scopeForHost } from '../bind-scope.js'
@@ -109,10 +111,6 @@ function parseSendArgs (args: readonly unknown[]): { bytes: Uint8Array, port: nu
   }
 }
 
-function notRunning (): Error & { code: string } {
-  return codedError(Error, 'ERR_SOCKET_DGRAM_NOT_RUNNING', 'Not running')
-}
-
 /**
  * What `bind` failed with, as Node words it: with the address asked for (every interface when none was) and the port.
  * A taken port reads `bind EADDRINUSE 127.0.0.1:6881`, and a bind the browser refused is Node's `EACCES` with what
@@ -126,6 +124,9 @@ function bindError (error: unknown, host: string | undefined, port: number): Ret
   if (mapped.code === 'EADDRINUSE') mapped.message = `bind EADDRINUSE ${address}:${String(port)}`
   return mapped
 }
+
+const setReceiveSize = options.setBufferSize('uv_recv_buffer_size')
+const setSendSize = options.setBufferSize('uv_send_buffer_size')
 
 export class Socket extends EventEmitter {
   private readonly bindFn: UdpBindFn
@@ -295,19 +296,27 @@ export class Socket extends EventEmitter {
   ref (): this { return this }
   unref (): this { return this }
 
-  private socketOptionUnsupported (api: string): never {
-    throw refuseShim(
-      `dgram.Socket#${api}`, 'unimplemented',
-      `dgram.Socket#${api} is a real UDP socket option orivon.net.udpBind has no capability ` +
-      'surface for yet -- nothing has decided whether it will (compatibility-matrix.md Table 3). ' +
-      'Present (so a defensive typeof check still finds a function) but throwing when actually ' +
-      'called, rather than a silent no-op that would misreport the option as applied.'
-    )
+  // The options (dgram-options.ts): those that only tune delivery do nothing and answer as Node does, the
+  // memberships of a multicast group refuse as a call the caller has no right to make.
+
+  private optionState (): SocketState {
+    if (this.closing) return 'closed'
+    return this.handle === null ? 'unbound' : 'bound'
   }
 
-  setBroadcast (_flag: boolean): void { this.socketOptionUnsupported('setBroadcast') }
-  setMulticastTTL (_ttl: number): void { this.socketOptionUnsupported('setMulticastTTL') }
-  setMulticastLoopback (_flag: boolean): void { this.socketOptionUnsupported('setMulticastLoopback') }
-  addMembership (_multicastAddress: string, _multicastInterface?: string): void { this.socketOptionUnsupported('addMembership') }
-  dropMembership (_multicastAddress: string, _multicastInterface?: string): void { this.socketOptionUnsupported('dropMembership') }
+  setTTL (ttl: number): number { return options.setTTL(this.optionState(), ttl) }
+  setMulticastTTL (ttl: number): number { return options.setMulticastTTL(this.optionState(), ttl) }
+  setMulticastLoopback<T> (flag: T): T { return options.setMulticastLoopback(this.optionState(), flag) }
+  setBroadcast (_flag: boolean): void { options.setBroadcast(this.optionState()) }
+  setMulticastInterface (interfaceAddress: string): void { options.setMulticastInterface(this.optionState(), interfaceAddress) }
+  setRecvBufferSize (size: number): void { setReceiveSize(this.optionState(), size) }
+  setSendBufferSize (size: number): void { setSendSize(this.optionState(), size) }
+  addMembership (multicastAddress: string, _multicastInterface?: string): void { options.addMembership(this.optionState(), multicastAddress) }
+  dropMembership (multicastAddress: string, _multicastInterface?: string): void { options.dropMembership(this.optionState(), multicastAddress) }
+  addSourceSpecificMembership (sourceAddress: string, groupAddress: string, _multicastInterface?: string): void {
+    options.addSourceSpecificMembership(this.optionState(), sourceAddress, groupAddress)
+  }
+  dropSourceSpecificMembership (sourceAddress: string, groupAddress: string, _multicastInterface?: string): void {
+    options.dropSourceSpecificMembership(this.optionState(), sourceAddress, groupAddress)
+  }
 }
