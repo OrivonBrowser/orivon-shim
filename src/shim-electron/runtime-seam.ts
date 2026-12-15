@@ -6,7 +6,7 @@ import type { BootConfig } from './boot-contract.js'
 import type { Orivon } from '../contracts/capability-api.js'
 import type { IpcBus } from './ipc-seam.js'
 import type { AppCore, BundleRole, PageHost, ProcessLike, RealmGlobal } from './seams.js'
-import type { FrameJoin, WindowModel } from './window-seam.js'
+import type { FrameJoin, FrameSeat, WindowModel } from './window-seam.js'
 
 // ---- What a part is given, and what the parts add up to
 
@@ -133,9 +133,15 @@ export interface RuntimeApi {
    */
   process (role: BundleRole): ProcessLike
   /**
-   * Called by the boot of a hidden frame on its parent's runtime (`parent.__orivonElectron.runtime`). Answers the
-   * value that boot stores as the frame's own `__orivonElectron`: an env whose `global` and `page` are the frame's,
-   * and a runtime that answers the same modules, with the `ipcRenderer` of `electron` being `FrameSeat.ipcRenderer`.
+   * Seats a hidden frame in the app: called by the runtime script as it is evaluated in the frame, on the tab's
+   * runtime (`parent.__orivonElectron.runtime`), before the frame's runtime is written. The window model finds the
+   * window the frame is the page of and drives `frame.page` from here on; the answer is what the frame's runtime
+   * composes its `electron` from. On a frame's own runtime it is the tab's.
    */
-  adopt (frame: FrameJoin): RuntimeGlobal
+  adopt (frame: FrameJoin): FrameOffer
+}
+
+/** What the tab's runtime hands the runtime of a hidden frame it seats: the window's seat, and the members of the tab's `electron`, by export name. Every value is of the tab's realm. */
+export interface FrameOffer extends FrameSeat {
+  readonly electron: Readonly<Record<string, unknown>>
 }

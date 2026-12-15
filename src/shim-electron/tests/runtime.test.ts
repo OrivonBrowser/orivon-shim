@@ -182,10 +182,11 @@ describe('createElectronRuntime', () => {
     expect(thrown(() => bare.process('page'))).toMatchObject({ name: 'ElectronShimError', api: 'process' })
   })
 
-  it("adopts a hidden frame: the frame's env and page, the same modules, and the frame's own ipcRenderer and current window", () => {
+  it("composes a hidden frame's own runtime, seated by the tab's: its own modules and process, and the frame's own ipcRenderer and current window", () => {
     const { env, tasks } = boot()
-    const frameGlobal: RealmGlobal = { process: realmProcess() }
     const framePage = fakePageHost(tasks)
+    const frameGlobal: RealmGlobal = { process: realmProcess(), parent: env.global }
+    const frameEnv: BootEnv = { ...env, global: frameGlobal, page: framePage }
     let seatIpc: unknown
     /** The hidden window the frame is the page of. */
     const hidden = { id: 2, webContents: { id: 2 } } as unknown as BrowserWindowLike
@@ -201,13 +202,17 @@ describe('createElectronRuntime', () => {
     }
     /** What the remote module adds to `electron`, answering for the tab as it does in the tab's realm. */
     const current: ModuleFactory = () => ({ getCurrentWindow: () => 'the first window', getCurrentWebContents: () => "the tab's webContents", getGlobal: () => "main's global" })
-    const runtime = createElectronRuntime(env, { ...FAKE_FACTORIES, windows, modules: [current] })
+    env.global[RUNTIME_GLOBAL] = { env, runtime: null }
+    const runtime = startSharedRuntime({ ...FAKE_FACTORIES, windows, modules: [current] }, env.global)
     const fs = {}
     runtime.define('fs', fs)
-    const joined: RuntimeGlobal = runtime.adopt({ global: frameGlobal, page: framePage })
-    expect(joined.env).toMatchObject({ orivon: env.orivon, config: CONFIG, global: frameGlobal, page: framePage })
-    const frame = joined.runtime
-    if (frame === null) throw new Error('no frame runtime')
+
+    // As the runtime script evaluated in the frame composes it, over the env the frame's boot left.
+    frameGlobal[RUNTIME_GLOBAL] = { env: frameEnv, runtime: null }
+    const frame = startSharedRuntime(FAKE_FACTORIES, frameGlobal)
+    expect(frameGlobal[RUNTIME_GLOBAL]?.runtime).toBe(frame)
+    expect(seatIpc).toBeDefined()
+    expect(frame.parts).toMatchObject({ orivon: env.orivon, config: CONFIG, global: frameGlobal, page: framePage })
     const tab = runtime.require('electron') as ElectronModule
     const own = frame.require('electron') as ElectronModule
     expect(own).not.toBe(tab)
@@ -227,10 +232,14 @@ describe('createElectronRuntime', () => {
     const api = { ping: () => 'pong' }
     own.contextBridge.exposeInMainWorld('api', api)
     expect([frameGlobal.api, env.global.api]).toEqual([api, undefined])
-    expect(frame.require('node:fs')).toBe(fs)
+    // The frame's modules are its own: what the tab's runtime script defined is not among them, and the reverse.
+    expect(thrown(() => frame.require('node:fs'))).toMatchObject({ code: 'MODULE_NOT_FOUND' })
+    const frameFs = {}
+    frame.define('fs', frameFs)
+    expect([frame.require('node:fs'), runtime.require('node:fs')]).toEqual([frameFs, fs])
     expect(frame.process('page')).toBe(frameGlobal.process)
-    expect(frame.process('main')).toBe(runtime.process('main'))
-    expect(frame.parts.global).toBe(frameGlobal)
+    expect(Object.getPrototypeOf(frame.process('main'))).toBe(frameGlobal.process)
+    expect(frame.process('main').type).toBe('browser')
     expect(frame.parts.app).toBe(runtime.parts.app)
   })
 

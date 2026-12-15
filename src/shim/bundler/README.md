@@ -6,8 +6,9 @@ bundle's Node builtins (`fs`, `net`, `http`, `child_process`, `events`, ...) at 
 [`alias-table.generated.json`](alias-table.generated.json), the table it reads;
 [`shared-names.generated.json`](shared-names.generated.json), the names it gives an `import` of a shared module; and
 [`shared-runtime.ts`](shared-runtime.ts), the entry of the script those bundles share their modules through. The
-plugin is tied to no Electron API: it runs in the build tool's Node, never in a page. Three files here are what it
-puts in a page: `shared-runtime.ts`, and the stand-in modules `empty.cjs` and `remote-main.cjs`.
+plugin is tied to no Electron API: it runs in the build tool's Node, never in a page. Four files here are what it
+puts in a page: `shared-runtime.ts` and [`frame-globals.ts`](frame-globals.ts), its first module, and the stand-in
+modules `empty.cjs` and `remote-main.cjs`.
 
 ## Using it from a port
 
@@ -226,6 +227,11 @@ what `require()` answers in Node. `electron`, under each of its names, is the ru
 is evaluated as the script loads. `tests/shared-runtime.test.ts` holds the list equal to the table, and runs a main
 and a preload built with shared modules against the script.
 
+The boot of a hidden window's page loads the same script in the window's frame, which gets a runtime of its own: its
+first module, [`frame-globals.ts`](frame-globals.ts), gives the frame Node's globals before any builtin is evaluated
+(a browser gives a frame none), and the builtins the script then evaluates are the frame's own, as each window of
+Electron has its own.
+
 ## Design notes
 
 **The plugin loads without this repository's TypeScript setup.** It is erasable TypeScript, imports
@@ -315,7 +321,8 @@ object, and a copy of the namespace only when a module has no default.
 **What it may depend on.** Node's own modules, and `import type` from `esbuild`.
 **What it must never import.** Any other file of this repository, Orivon's [`src/broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker)
 or `electron`. `is-shim-source.ts` treats this directory as build tooling: a module here resolves
-`node:fs` to Node's own. [`shared-runtime.ts`](shared-runtime.ts) is the one file here that is not build tooling: it
-runs in the page, composes the Electron runtime with [`runtime.ts`](../../shim-electron/runtime.ts) over the real
-parts ([`factories.ts`](../../shim-electron/factories.ts)), and reaches every builtin by a `require()` that the plugin
-resolves. No test imports it; it is only ever bundled.
+`node:fs` to Node's own. [`shared-runtime.ts`](shared-runtime.ts) and [`frame-globals.ts`](frame-globals.ts) are the
+files here that are not build tooling: they run in the page. The first composes the Electron runtime with
+[`runtime.ts`](../../shim-electron/runtime.ts) over the real parts ([`factories.ts`](../../shim-electron/factories.ts)),
+and reaches every builtin by a `require()` that the plugin resolves; no test imports it, it is only ever bundled. The
+second gives a hidden window's frame Node's globals with [`../globals.ts`](../globals.ts) and the `buffer` package.

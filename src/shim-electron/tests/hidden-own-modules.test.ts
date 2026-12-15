@@ -108,11 +108,11 @@ afterAll(async () => {
 
 /** Each row and whether it holds here: every one holds in Electron. */
 const ROWS: ReadonlyArray<readonly [string, boolean]> = [
-  ['an array a module returns is an Array', false],
-  ['a plain object a module returns is an Object', false],
-  ['a promise a module returns is a Promise', false],
-  ["the page's modules are its own", false],
-  ["the page's process is its own", false],
+  ['an array a module returns is an Array', true],
+  ['a plain object a module returns is an Object', true],
+  ['a promise a module returns is a Promise', true],
+  ["the page's modules are its own", true],
+  ["the page's process is its own", true],
   ['the page is a renderer of Electron 44', true],
   ["the page's bytes are Objects", false],
   ["a change of the page's Uint8Array is not the tab's", false],

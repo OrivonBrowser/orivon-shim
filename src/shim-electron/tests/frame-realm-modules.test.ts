@@ -5,7 +5,7 @@
 // frame's own platform goes on making its values from.
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { BYTE_CLASSES, ERROR_CLASSES, joinTabRealm } from '../frame-realm.js'
+import { BYTE_CLASSES, ERROR_CLASSES, shareClasses } from '../frame-realm.js'
 import type { RealmGlobal } from '../seams.js'
 import type { Orivon } from '../../contracts/capability-api.js'
 import { loadBuiltin } from '../../shim/polyfills/cjs-builtins.js'
@@ -27,8 +27,8 @@ function frameRealm (join: boolean): TestRealm {
   const frame = bareRealm()
   frame.run(`globalThis.first = { ${[...BYTE_CLASSES, ...ERROR_CLASSES].join(', ')} }`)
   Object.assign(frame.global, { require: (name: string) => loadBuiltin(name), setTimeout })
-  if (join) joinTabRealm(frame.global, tabGlobal())
-  else frame.global.Buffer = tabGlobal().Buffer
+  frame.global.Buffer = tabGlobal().Buffer
+  if (join) shareClasses(frame.global, tabGlobal())
   return frame
 }
 

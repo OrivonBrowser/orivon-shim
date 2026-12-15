@@ -13,8 +13,8 @@
 //   -> main -> `AppCore.ready()` -> the first window's `loadURL` -> one task -> preload -> the held scripts and the
 //   replayed events.
 // In a page with no boot the `electron` module composes the same parts over a page host that holds nothing. In the
-// page of a hidden window the boot joins the tab's runtime (`RuntimeApi.adopt`), puts its held links back and sets
-// the identity, and starts nothing.
+// page of a hidden window the boot puts its held links back and loads the runtime script, which composes a runtime of
+// the frame's own and seats it through the tab's (`RuntimeApi.adopt`); then the identity, and nothing of the app.
 //
 // The declarations are in four files, by what they describe: this one (the emitter, the realm, the page host, the
 // app core), `runtime-seam.ts` (what a part is given, what the parts add up to, and the two globals), `ipc-seam.ts`

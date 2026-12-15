@@ -1,7 +1,8 @@
 // The one shared runtime of a built Electron app, as a script. A build bundles this file with the plugin into one
 // classic script, and the boot of a page loads it before the app's main. A bundle built with `modules: 'shared'`
 // holds no built-in and no `electron`: each is a stub that asks `globalThis.__orivonElectron.runtime.require` for it,
-// so main, the preload and the page share one instance of every module, and this script is where those instances are.
+// so main, the preload and the tab's page share one instance of every module, and this script is where those
+// instances are.
 //
 // As it is evaluated the script composes the runtime from the env the boot left at `globalThis.__orivonElectron.env`,
 // over the real parts, and writes it beside that env; then it gives the runtime its built-ins. In a page where no
@@ -13,8 +14,14 @@
 // the module object itself, a function for `assert` and `events`. A built-in goes under its bare name, which the
 // runtime answers for the `node:` form too, and which is the name a stub asks for.
 //
+// In the frame of a hidden window the boot loads this script too, and it gives that realm a runtime of its own:
+// `frame-globals.ts`, its first import, gives the frame Node's globals before any built-in is evaluated, and the runtime
+// it composes there answers built-ins evaluated in the frame, beside an `electron` over the app the tab runs.
+//
 // Unlike the plugin beside it, this file runs in the page.
 
+// First: a module below reads Node's globals as it loads.
+import './frame-globals.js'
 import { REAL_FACTORIES } from '../../shim-electron/factories.js'
 import { startSharedRuntime } from '../../shim-electron/runtime.js'
 import type { RuntimeApi } from '../../shim-electron/seams.js'

@@ -18,7 +18,8 @@ must not happen:
   and `src/shim/fs/` reads.
 - `bundler/shared-runtime.ts`, the one script a built Electron app's pages share, imports `runtime.ts`, `factories.ts`
   and `seams.ts` to compose the runtime and hand it the Node built-ins, and gives `utility-process.ts` the launch that
-  starts a utility process.
+  starts a utility process. Its first module, `bundler/frame-globals.ts`, reads `hidden-frame.ts` (`tabOf`) and
+  `seams.ts` to know the frame of a hidden window.
 - `child-process/utility.ts` and `utility-runtime.ts`, that launch and the half of a utility process that runs in its
   Worker, import `utility-process.ts`, `ipc.ts` (`MessagePortMain`), `emitter.ts` and `unimplemented.ts`.
 
@@ -83,20 +84,20 @@ answers, and the rule by which a path names a listed file. The launch and the Wo
 `src/shim/child-process/`, because they run the Node layer, which this folder cannot import; the runtime script
 (`src/shim/bundler/shared-runtime.ts`) registers the launch as it composes the runtime (`registerUtilityLaunch`).
 
-**A window after the first runs hidden.** The tab is the first window. A later one loads a page the build lists
-hidden, and `hidden-frame.ts` adds that page to the tab's document as an `<iframe>` that is laid out and never painted.
-The boot in the frame's page takes `orivon` and Node's globals from the tab and joins the tab's runtime
-(`RuntimeApi.adopt`). A frame is a realm of its own, to which the browser gives none of Node's globals, so
-`frame-realm.ts` gives it the tab's `process`, `Buffer`, `setImmediate` and `clearImmediate`, and makes `global` the
-frame's own window, before any script of the page runs. Every Node module the frame requires is the tab's, and each
-realm has built-in classes of its own, so the same file makes bytes and errors one kind in the two: the frame's names
-for `ArrayBuffer`, `SharedArrayBuffer`, `DataView`, the typed arrays and the error classes are the tab's classes, and
-the classes the frame began with inherit from them, so what the engine and the frame's own platform make (`fetch`,
-`TextEncoder`, a message's bytes, an error the engine throws) is an instance of the tab's class as well. Any other
-value, an array or a plain object or a promise, stays its realm's own, and nothing of the tab's realm changes. The
-frame gets an `electron` of its own over the same app: its `ipcRenderer`, its
+**A window after the first runs hidden, with a runtime of its own.** The tab is the first window. A later one loads a
+page the build lists hidden, and `hidden-frame.ts` adds that page to the tab's document as an `<iframe>` that is laid
+out and never painted. As in Electron, where each window is a renderer with a Node environment of its own, the boot in
+the frame's page loads the runtime script there: its first module (`src/shim/bundler/frame-globals.ts`) gives the frame
+Node's globals of its own (`process`, whose `env` begins as a copy of the tab's, `Buffer`, `setImmediate`,
+`clearImmediate`, and `global`, the frame's window) and the tab's `orivon`, and the runtime it composes there answers
+built-ins evaluated in the frame. So an array, a plain object or a promise a module hands the page is the page's own,
+and a module's state (its open files, sockets and listeners) is the window's. What stays one per tab is what the
+browser gives per tab: the origin and its grants, so a socket the frame opens is the site's. The frame's runtime is
+seated by the tab's (`RuntimeApi.adopt`), and its `electron` is over the same app: its `ipcRenderer`, its
 `contextBridge`, `getCurrentWindow()` and `getCurrentWebContents()` are the frame's, and every other member is the
-tab's. A message between the two realms is structured-cloned.
+tab's. A message between the two realms is structured-cloned. What `orivon` and the tab's `electron` hand the frame is
+made in the tab's realm, so the classes of bytes and of errors are one kind in the two (`frame-realm.ts`): the frame's
+names for them are the tab's, set before its runtime script runs.
 
 **`support-rows.ts` holds, as rows, what a member of `electron` does here** where that is not simply the real thing,
 with `support-rows-modules.ts` (the rows of the modules beside the app, its windows and IPC) and `support-row.ts` (the
