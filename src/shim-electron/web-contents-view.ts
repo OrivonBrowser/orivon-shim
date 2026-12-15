@@ -77,6 +77,8 @@ interface ViewState {
   window: BrowserWindowLike | undefined
   /** The frame of a `WebContentsView`'s page, once its first load made one. */
   frame: HTMLIFrameElement | undefined
+  /** The size the page is laid out at in place of its bounds' (`webContents.debugger`). */
+  emulated: { readonly width: number, readonly height: number } | undefined
 }
 
 // Under a symbol, as `web-contents.ts` keeps its state: a member called through a Proxy still finds it.
@@ -127,10 +129,11 @@ export function createViews (deps: ViewDeps): Views {
     let order = 0
     const walk = (view: ViewLike, x: number, y: number, shown: boolean): void => {
       for (const child of view[VIEW].children) {
-        const { bounds, visible, background, radius } = child[VIEW]
+        const { bounds, visible, background, radius, emulated } = child[VIEW]
         const left = x + bounds.x
         const top = y + bounds.y
-        places.set(child, { x: left, y: top, width: bounds.width, height: bounds.height, shown: shown && visible, order: ++order, background, radius })
+        const size = { width: emulated?.width || bounds.width, height: emulated?.height || bounds.height }
+        places.set(child, { x: left, y: top, ...size, shown: shown && visible, order: ++order, background, radius })
         walk(child, left, top, shown && visible)
       }
     }
@@ -138,9 +141,10 @@ export function createViews (deps: ViewDeps): Views {
     const root = first === undefined ? undefined : contentViews.get(first)
     if (root !== undefined) walk(root, 0, 0, root[VIEW].visible)
     for (const view of framed) {
-      const { frame, bounds, background, radius } = view[VIEW]
+      const { frame, bounds, background, radius, emulated } = view[VIEW]
       if (frame === undefined) continue
-      placeFrame(frame, places.get(view) ?? { ...bounds, shown: false, order: 0, background, radius })
+      const size = { width: emulated?.width || bounds.width, height: emulated?.height || bounds.height }
+      placeFrame(frame, places.get(view) ?? { ...bounds, ...size, shown: false, order: 0, background, radius })
     }
   }
 
@@ -151,7 +155,9 @@ export function createViews (deps: ViewDeps): Views {
   }
 
   class View extends EventEmitter implements ViewLike {
-    readonly [VIEW]: ViewState = { parent: undefined, children: [], bounds: { ...EMPTY }, visible: true, background: undefined, radius: 0, window: undefined, frame: undefined }
+    readonly [VIEW]: ViewState = {
+      parent: undefined, children: [], bounds: { ...EMPTY }, visible: true, background: undefined, radius: 0, window: undefined, frame: undefined, emulated: undefined
+    }
 
     /** The views added to this one, the lowest first. */
     get children (): ViewLike[] { return [...this[VIEW].children] }
@@ -265,6 +271,10 @@ export function createViews (deps: ViewDeps): Views {
         deps.openPage?.(frame, contents, { origin: page.kind === 'written' ? page.origin : 'null', cors: webSecurity })
         if (page.kind === 'written') writePage(frame, page.html, page.base)
         opened(frameHost(frame, deps.report))
+      },
+      emulate: (size) => {
+        view[VIEW].emulated = size
+        layout()
       },
       close: () => {
         const { frame } = view[VIEW]

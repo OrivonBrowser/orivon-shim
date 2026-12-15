@@ -11,6 +11,7 @@
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
 import { createNavigationHistory, createPageHistory, type NavigationHistory, type PageHistory } from './navigation-history.js'
+import { createDebugger, type ElectronDebugger } from './web-contents-debugger.js'
 import type { CreateWindowModel, IpcMainLike, IpcSide, RealmGlobal, SenderFrame, WebContentsLike } from './seams.js'
 import { unimplementedMember } from './unimplemented.js'
 import { createPageLoad, fileAddress, type LoadFileOptions, type PageLoad, type PageSeat, type PageWindow } from './window-load.js'
@@ -42,6 +43,8 @@ interface State {
   noSession: object | undefined
   /** `true` once `close()` took a view's page away. */
   destroyed: boolean
+  /** `debugger`, made at the first read. */
+  debug: ReturnType<typeof createDebugger> | undefined
   /** The session the window's `webPreferences` names: `session` itself, or the `partition` it names; neither for the default one. */
   chosen: SessionChoice
 }
@@ -207,6 +210,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       zoom: 1,
       noSession: undefined,
       destroyed: false,
+      debug: undefined,
       chosen: {}
     }
     this[STATE] = state
@@ -287,7 +291,19 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     if (state.seat.close === undefined || state.destroyed) return
     state.destroyed = true
     state.seat.close()
-    try { this.emit('destroyed') } catch (error) { state.env.report(error) }
+    try {
+      state.debug?.closed()
+      this.emit('destroyed')
+    } catch (error) {
+      state.env.report(error)
+    }
+  }
+
+  /** The page's DevTools protocol, as far as a page in a tab carries it out (`web-contents-debugger.ts`). */
+  get debugger (): ElectronDebugger {
+    const state = this[STATE]
+    state.debug ??= createDebugger({ emulate: state.seat.emulate })
+    return state.debug.debugger
   }
 
   /**

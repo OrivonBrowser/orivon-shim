@@ -46,6 +46,8 @@ export interface PageSeat {
   accept: (address: string, options?: unknown) => void
   /** Takes the page away, where its `webContents` can be closed: a view's. */
   close?: (() => void) | undefined
+  /** Lays the page out at a size other than its bounds, or back at them: a view's (`webContents.debugger`). */
+  emulate?: ((size: { readonly width: number, readonly height: number } | undefined) => void) | undefined
 }
 
 /** What Electron hands a listener first. */

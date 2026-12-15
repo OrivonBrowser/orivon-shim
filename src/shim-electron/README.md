@@ -117,7 +117,9 @@ origins through the shim's client in the view's session, with its cookies and ho
 only where CORS allows that origin, unless the view was made with `webSecurity: false`. A view added, through its
 parents, to the first window's content view and visible with every view above it is drawn over the tab's page at its
 bounds and takes the pointer; any other view is laid out at its bounds and never painted. `webContents.close()`
-takes a view's frame away and destroys its `webContents`.
+takes a view's frame away and destroys its `webContents`. Of the DevTools protocol, which is the browser's, a view's
+`webContents.debugger` carries out `Emulation.setDeviceMetricsOverride` (the frame's size) and its clear, and refuses
+every other command by name (`web-contents-debugger.ts`).
 
 **`support-rows.ts` holds, as rows, what a member of `electron` does here** where that is not simply the real thing,
 with `support-rows-modules.ts` (the rows of the modules beside the app, its windows and IPC) and `support-row.ts` (the
