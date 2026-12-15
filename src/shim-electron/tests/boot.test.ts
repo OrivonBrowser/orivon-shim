@@ -1,7 +1,8 @@
 // The boot, in a document: the order of a start across main, the preload and the page's scripts; the gate; what is
-// shown when an app stops before its first window; a main that opens none; a hidden frame; and the smallest whole
-// app. The runtime script of each page is the real composition (`runtime.ts`) over the real IPC bus and app core, and
-// over the fake window model or the real one. `support/held-page.ts` is the page and the browser around it.
+// shown when an app stops before its first window; a main that opens none; a frame that is no window of the app; and
+// the smallest whole app (a hidden window's frame is `boot-hidden-frame.test.ts`'s). The runtime script of each page
+// is the real composition (`runtime.ts`) over the real IPC bus and app core, and over the fake window model or the
+// real one. `support/held-page.ts` is the page and the browser around it.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createAppCore } from '../app.js'
@@ -14,8 +15,8 @@ import { installRecordPath, unpackingLine } from '../install-files.js'
 import { createIpcBus } from '../ipc.js'
 import { startSharedRuntime } from '../runtime.js'
 import {
-  BOOT_GLOBAL, HELD_LINK_REL, HELD_LINK_REL_ATTRIBUTE, RUNTIME_GLOBAL, type BootEnv, type FrameJoin, type ModuleFactory,
-  type ProcessLike, type RealmGlobal, type RuntimeApi, type RuntimeFactories, type RuntimeGlobal
+  BOOT_GLOBAL, HELD_LINK_REL, HELD_LINK_REL_ATTRIBUTE, RUNTIME_GLOBAL, type ModuleFactory,
+  type ProcessLike, type RealmGlobal, type RuntimeApi, type RuntimeFactories
 } from '../seams.js'
 import type { Orivon } from '../../contracts/capability-api.js'
 import { openPage, until, type HeldPage, type PageOptions } from './support/held-page.js'
@@ -346,22 +347,6 @@ describe('the links that fetch the held scripts', () => {
     held.loaded()
   })
 
-  it('are put back in a hidden frame as it joins the tab\'s runtime, and so are the ones its parser adds later', async () => {
-    const tab = await site()
-    const seat: RuntimeGlobal = { env: {} as BootEnv, runtime: null }
-    tab.held.global[RUNTIME_GLOBAL] = { env: {} as BootEnv, runtime: { adopt: () => seat } as unknown as RuntimeApi }
-    const frame = await openPage({ html, url: 'http://site.test/worker.html' })
-    pages.push(frame)
-    const frameView = frame.view
-    Object.defineProperty(frameView, 'parent', { configurable: true, value: tab.held.global })
-
-    startBoot(frame.global, { ...CONFIG, pages: [{ path: 'index.html', hidden: false, require: false }, { path: 'worker.html', hidden: true, require: false }] })
-    expect(frame.global[RUNTIME_GLOBAL]).toBe(seat)
-    expect(rels(frame)).toBe(PUT_BACK)
-    frame.document.body.insertAdjacentHTML('beforeend', LATE)
-    await until('the late link', () => frame.document.querySelector('link[href="late.js"]')?.getAttribute('rel') === 'preload')
-  })
-
   it('are left alone once a window has loaded the page', async () => {
     const { held, log, runtime } = await site({ html, files: { 'orivon-electron/main.js': "log('main: evaluated')" } })
     await startBoot(held.global, CONFIG).done
@@ -651,44 +636,7 @@ describe("the app's packed files", () => {
   })
 })
 
-describe('the boot in a hidden frame', () => {
-  it('takes orivon and process from the tab and joins its runtime, without running main', async () => {
-    const tab = await site()
-    const joined: FrameJoin[] = []
-    const seat: RuntimeGlobal = { env: {} as BootEnv, runtime: null }
-    tab.held.global[RUNTIME_GLOBAL] = { env: {} as BootEnv, runtime: { adopt: (frame: FrameJoin) => { joined.push(frame); return seat } } as unknown as RuntimeApi }
-
-    const html = '<html><head><script type="orivon/held" data-orivon-type="classic" src="worker.js"></script></head><body></body></html>'
-    const files = { 'orivon-electron/preload.js': "log('frame preload: readyState=' + document.readyState)", 'worker.js': "log('frame script: orivon=' + (typeof orivon))" }
-    const frame = await openPage({ html, files, url: 'http://site.test/worker.html' })
-    pages.push(frame)
-    const frameView = frame.view
-    Object.defineProperty(frameView, 'parent', { configurable: true, value: tab.held.global })
-
-    const booted = startBoot(frame.global, { ...CONFIG, pages: [{ path: 'index.html', hidden: false, require: false }, { path: 'worker.html', hidden: true, require: false }] })
-    // Joined before the boot returns: the frame's realm has its runtime from its first statement on.
-    expect(frame.global[RUNTIME_GLOBAL]).toBe(seat)
-    expect(frame.global.orivon).toBe(tab.held.global.orivon)
-    expect(frame.global.process).toBe(tab.held.global.process)
-    expect(joined).toHaveLength(1)
-    expect(joined[0]?.global).toBe(frame.global)
-    expect(joined[0]?.page).toBe(booted.env.page)
-    expect(joined[0]?.page.held).toBe(true)
-    expect(frame.document.readyState).toBe('loading')
-    await booted.done
-    expect(frame.requested).toEqual([])
-    expect(tab.log).toEqual([])
-    // The frame is a renderer of the app as the tab is: its own navigator names Electron once.
-    expect(String(frame.global.navigator?.userAgent).match(/Electron\//g)).toHaveLength(1)
-
-    // The tab's window model loads the frame's page through the frame's own host.
-    frame.parsed()
-    frame.loaded()
-    joined[0]?.page.release()
-    await joined[0]?.page.whenLoaded()
-    expect(frame.log).toEqual(['frame preload: readyState=loading', 'frame script: orivon=object'])
-  })
-
+describe('the boot in a frame', () => {
   it('is no frame of the app under a parent of another origin or one with no runtime', async () => {
     vi.spyOn(console, 'info').mockImplementation(() => {})
     const plain = await site({ orivon: false })
@@ -718,21 +666,6 @@ describe('a page whose scripts call require', () => {
     held.loaded()
     await until('the load', () => log.includes('main: loadURL resolved'))
     expect(log).toContain(line)
-  })
-
-  it.each([true, false])('in a hidden frame it is the require of the frame\'s own runtime, for the page the frame shows (%s)', async (wanted) => {
-    const tab = await site()
-    const frameRequire = (): unknown => ({})
-    const seat: RuntimeGlobal = { env: {} as BootEnv, runtime: { require: frameRequire } as unknown as RuntimeApi }
-    tab.held.global[RUNTIME_GLOBAL] = { env: {} as BootEnv, runtime: { adopt: () => seat } as unknown as RuntimeApi }
-    const frame = await openPage({ html: '<html><head></head><body></body></html>', url: 'http://site.test/windows/worker.html' })
-    pages.push(frame)
-    const frameView = frame.view
-    Object.defineProperty(frameView, 'parent', { configurable: true, value: tab.held.global })
-
-    // The tab's own page says the opposite, so the answer is the frame's page's and not the first page's.
-    startBoot(frame.global, { ...CONFIG, pages: [{ path: 'index.html', hidden: false, require: !wanted }, { path: 'windows/worker.html', hidden: true, require: wanted }] })
-    expect(frame.global.require).toBe(wanted ? frameRequire : undefined)
   })
 })
 

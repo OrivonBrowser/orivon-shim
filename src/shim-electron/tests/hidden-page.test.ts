@@ -10,6 +10,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest'
 import type { BootConfig } from '../boot-contract.js'
+import { crossingOf } from '../realm-crossing.js'
 import { RUNTIME_GLOBAL } from '../seams.js'
 import { until, type HeldPage } from './support/held-page.js'
 import { electronOf, frameOf, loadFrame, openTab, type Site } from './support/hidden-page.js'
@@ -136,15 +137,18 @@ describe('a window main opens on a page listed hidden', () => {
     expect([worker.isVisible(), worker.getTitle(), main.getTitle()]).toEqual([false, 'Hidden Worker Window', 'Main page'])
     expect(worker.webContents.getURL()).toBe(`file://${APP}/static/worker.html?mode=test#start`)
 
-    // Each realm has an `electron` of its own over the one app: the frame's answers for the frame's window.
+    // Each realm has an `electron` of its own over the one app: the frame's answers for the frame's window. What the
+    // frame reaches of the tab's is a stand-in of its own realm, which crosses back as the tab's object.
     const [inTab, inFrame] = [electronOf(tab), electronOf(frame)]
+    const { there } = crossingOf(frame.global, tab.global)
     expect(inFrame).not.toBe(inTab)
-    for (const shared of ['app', 'ipcMain', 'BrowserWindow']) expect(inFrame[shared]).toBe(inTab[shared])
+    for (const shared of ['app', 'ipcMain', 'BrowserWindow']) expect([shared, inFrame[shared] === inTab[shared], there(inFrame[shared]) === inTab[shared]]).toEqual([shared, false, true])
     expect(inTab.getCurrentWindow()).toBe(main)
     expect(inTab.getCurrentWebContents()).toBe(main.webContents)
-    expect(inFrame.getCurrentWindow()).toBe(worker)
-    expect(inFrame.getCurrentWebContents()).toBe(worker.webContents)
-    expect(inFrame.remote.getCurrentWindow()).toBe(worker)
+    expect(there(inFrame.getCurrentWindow())).toBe(worker)
+    expect(there(inFrame.getCurrentWebContents())).toBe(worker.webContents)
+    expect(inFrame.remote.getCurrentWindow()).toBe(inFrame.getCurrentWindow())
+    expect([inFrame.getCurrentWindow().id, inFrame.app.getAppPath()]).toEqual([2, inTab.app.getAppPath()])
     // The frame's contextBridge exposes on the frame's window, and refuses by name what the tab's refuses.
     expect(inFrame.contextBridge).not.toBe(inTab.contextBridge)
     inFrame.contextBridge.exposeInMainWorld('fromFrame', 1)

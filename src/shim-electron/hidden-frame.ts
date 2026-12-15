@@ -4,11 +4,12 @@
 // hidden, and that page runs in an `<iframe>` this file adds to the tab's document: of the app's own origin, laid
 // out at the size the window was given, never painted, and out of reach of the pointer, the keyboard and a screen
 // reader. The frame's page begins with the boot, as every page a build lists does. That boot finds the tab's runtime
-// through `parent` and joins it (`boot.ts`), and the window's load then runs on the frame's page
+// through `parent` (`tabOf`) and loads the runtime script in the frame, which gives the frame a runtime of its own and
+// seats it in the tab's window model (`boot.ts`, `runtime.ts`); the window's load then runs on the frame's page
 // (`browser-window.ts`).
 
 import { refuse } from './errors.js'
-import type { RealmGlobal } from './seams.js'
+import { RUNTIME_GLOBAL, type RealmGlobal, type RuntimeApi } from './seams.js'
 
 /** The attribute the frame of a window carries, its value the window's id: what tells it from a frame of the page's own. */
 export const FRAME_MARK = 'data-orivon-electron-window'
@@ -24,6 +25,22 @@ export interface HiddenFrame {
   /** `width` and `height` of the window's options, as given: a number above 0 is taken, anything else is `FRAME_SIZE`'s. */
   readonly width?: unknown
   readonly height?: unknown
+}
+
+/**
+ * The tab's realm and its runtime, when `global` is a frame of a page whose boot has loaded one: the realm of a later
+ * window's page. `undefined` for the tab itself, for a parent with no runtime, and for a parent of another origin.
+ */
+export function tabOf (global: RealmGlobal): { readonly tab: RealmGlobal, readonly runtime: RuntimeApi } | undefined {
+  try {
+    const tab = global.parent
+    if (tab === undefined || tab === global) return undefined
+    const runtime = tab[RUNTIME_GLOBAL]?.runtime
+    return runtime === undefined || runtime === null ? undefined : { tab, runtime }
+  } catch {
+    // A parent of another origin: nothing of it can be read, so this page is no frame of the app's.
+    return undefined
+  }
 }
 
 const pixels = (given: unknown, otherwise: number): string => {

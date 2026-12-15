@@ -3,8 +3,8 @@
 // the boot; `support/hidden-page.ts` is the app tab and the browser's part in a frame, and each window of the test
 // DOM is a realm with every built-in class of its own, as a browser's tab and frame are.
 //
-// What this DOM cannot show: a frame's own platform functions are Node's here, not a second set of the frame's
-// realm. `frame-realm.test.ts` holds that part between two bare realms.
+// What the frame's modules make, and what it finds of them with `instanceof`, is `hidden-own-modules.test.ts`'s: there
+// the runtime script a build places runs in each window's own realm.
 
 import { afterEach, describe, expect, it } from 'vitest'
 import type { BootConfig } from '../boot-contract.js'
@@ -37,20 +37,9 @@ const hiddenPage = (script: string): string => `<!doctype html>
 <body></body>
 </html>`
 
-/**
- * Main, and two modules of the tab's runtime, defined as the runtime script carries Node's: each makes its values in
- * the tab's realm, and tests what it is handed against the tab's own classes.
- */
+/** Main: it opens the main window and the hidden one, and hears the hidden page say it ran to its end. */
 const MAIN = `(() => {
   const runtime = ${RUNTIME_GLOBAL}.runtime
-  runtime.define('crypto', { randomBytes: (size) => Buffer.from('x'.repeat(size)) })
-  runtime.define('fs', {
-    writeFileSync: (path, data) => {
-      if (!(data instanceof Uint8Array)) throw Object.assign(new TypeError('The "data" argument must be an instance of Buffer, TypedArray, or DataView.'), { code: 'ERR_INVALID_ARG_TYPE' })
-      log('fs: wrote ' + data.length + ' bytes to ' + path)
-    },
-    readFileSync: (path) => { throw Object.assign(new Error("ENOENT: no such file or directory, open '" + path + "'"), { code: 'ENOENT' }) }
-  })
   const { app, BrowserWindow, ipcMain } = runtime.require('electron')
   ipcMain.on('hidden-ready', () => { log('main: the hidden page ran to its end') })
   app.whenReady().then(() => {
@@ -109,34 +98,12 @@ describe('a hidden page whose script was built for Node', () => {
       'hidden: an immediate ran, later',
       'main: the hidden page ran to its end'
     ])
-    // The tab's own, but for `global`.
-    for (const name of ['process', 'Buffer', 'setImmediate', 'clearImmediate']) expect([name, frame.global[name] === tab.global[name]]).toEqual([name, true])
+    // Each the frame's own, as each renderer of Electron has its own.
+    for (const name of ['process', 'Buffer', 'setImmediate', 'clearImmediate', 'global']) expect([name, typeof frame.global[name], frame.global[name] === tab.global[name]]).toEqual([name, expect.stringMatching(/^(object|function)$/), false])
     expect(frame.global.global).toBe(frame.global)
-    expect(frame.global.global).not.toBe(tab.global.global)
-  })
-
-  it('tests the bytes a module made with `instanceof Uint8Array`, and hands a module bytes it made itself', async () => {
-    const { log, errors } = await start(`
-      var id = require('crypto').randomBytes(20)
-      if (!(id instanceof Uint8Array)) throw new TypeError('the id a module made is not a Uint8Array')
-      log('hidden: an id of ' + id.length + ' bytes is a Uint8Array, and its buffer an ArrayBuffer: ' + (id.buffer instanceof ArrayBuffer))
-      var fs = require('fs')
-      fs.writeFileSync('/orivon/app/made-here.bin', new Uint8Array([1, 2, 3]))
-      fs.writeFileSync('/orivon/app/a-view.bin', new Uint8Array(new ArrayBuffer(8), 2, 4))
-      try { fs.readFileSync('/orivon/app/none') } catch (error) { log('hidden: what a module threw is an Error: ' + (error instanceof Error) + ', code ' + error.code) }
-      try { fs.writeFileSync('/orivon/app/text.bin', 'text') } catch (error) { log('hidden: and a TypeError: ' + (error instanceof TypeError)) }
-      require('electron').ipcRenderer.send('hidden-ready')
-    `)
-    await until('the hidden page', () => errors.length > 0 || log.includes('main: the hidden page ran to its end'))
-
-    expect(errors).toEqual([])
-    expect(log).toEqual([
-      'hidden: an id of 20 bytes is a Uint8Array, and its buffer an ArrayBuffer: true',
-      'fs: wrote 3 bytes to /orivon/app/made-here.bin',
-      'fs: wrote 4 bytes to /orivon/app/a-view.bin',
-      'hidden: what a module threw is an Error: true, code ENOENT',
-      'hidden: and a TypeError: true',
-      'main: the hidden page ran to its end'
-    ])
+    expect(Object.getOwnPropertyDescriptor(frame.global, 'Buffer')).toMatchObject({ writable: true, configurable: true, enumerable: false })
+    // The frame's `process.env` began as a copy of the tab's.
+    expect(frame.global.process?.env).toEqual(tab.global.process?.env)
+    expect(frame.global.process?.env).not.toBe(tab.global.process?.env)
   })
 })

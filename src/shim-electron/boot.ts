@@ -28,20 +28,20 @@
 // be slow: a built page is held from then under one plain line, and a page served by `start` shows it as an error,
 // for the developer.
 //
-// In a hidden frame of the app's own origin the boot holds the frame's page and starts nothing: it takes `orivon`
-// and `process` from the tab and joins the tab's runtime, which loads the frame's page when its window is loaded. A
-// frame whose page calls `require` is given the `require` of the runtime it joined. Its held links are put back as it
-// joins.
+// In a hidden frame of the app's own origin the boot holds the frame's page and starts nothing of the app: it puts the
+// held links back and loads the runtime script in the frame, which gives the frame Node's globals and modules of its
+// own and seats it in the tab's window model; then the identity, and the frame's `require` for a page that calls it.
+// The window's load may release the frame's page only once these are done.
 
 import { drawNotice } from './error-overlay.js'
-import { joinTabRealm } from './frame-realm.js'
+import { tabOf } from './hidden-frame.js'
 import { identityStep } from './identity.js'
 import { installFiles } from './install-files.js'
 import { createPageHost, loadBundle } from './page-hold.js'
 import { installPageRequire } from './require.js'
 import {
   BOOT_GLOBAL, HELD_LINK_REL, HELD_LINK_REL_ATTRIBUTE, RUNTIME_GLOBAL, type BootConfig, type BootEnv, type BootFunction,
-  type BootStep, type PageHost, type RealmGlobal, type RuntimeApi
+  type BootStep, type PageHost, type RealmGlobal
 } from './seams.js'
 import { matchPage } from './window-load.js'
 import type { Orivon } from '../contracts/capability-api.js'
@@ -118,16 +118,19 @@ function releaseLinks (global: RealmGlobal, page: PageHost): void {
   parser.observe(document, { childList: true, subtree: true })
 }
 
-/** The tab's realm and its runtime, when `global` is a frame of a page whose boot has loaded one. */
-function tabOf (global: RealmGlobal): { tab: RealmGlobal, runtime: RuntimeApi } | undefined {
-  try {
-    const tab = global.parent
-    if (tab === undefined || tab === global) return undefined
-    const runtime = tab[RUNTIME_GLOBAL]?.runtime
-    return runtime === undefined || runtime === null ? undefined : { tab, runtime }
-  } catch {
-    // A parent of another origin: nothing of it can be read, so this page is no frame of the app's.
-    return undefined
+/**
+ * `host`, whose `release` waits for `ready`: the window model may seat a hidden frame as its runtime script is
+ * evaluated, and the frame's page is let go only once the boot has given it what its scripts read first.
+ */
+function heldUntil (host: PageHost, ready: Promise<void>): PageHost {
+  return {
+    get held () { return host.held },
+    release: () => { void ready.then(() => { host.release() }) },
+    whenDomReady: () => host.whenDomReady(),
+    whenPainted: () => host.whenPainted(),
+    whenLoaded: () => host.whenLoaded(),
+    paint: (backgroundColor) => { host.paint(backgroundColor) },
+    showError: (error) => { host.showError(error) }
   }
 }
 
@@ -148,6 +151,9 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
   const before = booted.get(global)
   if (before !== undefined) return before
   const view = global as unknown as Window & typeof globalThis
+  const frame = tabOf(global)
+  let joined = (): void => {}
+  const ready = new Promise<void>((resolve) => { joined = resolve })
 
   const base = {
     // Read before the gate has answered for it; nothing reads the env's own until the gate has passed.
@@ -168,7 +174,8 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
       }
     }
   }
-  const page: PageHost = createPageHost(base)
+  const host = createPageHost(base)
+  const page: PageHost = frame === undefined ? host : heldUntil(host, ready)
   const env: BootEnv = { ...base, page }
 
   /** Shows what goes wrong in the page before its first window, from here until that window loads. */
@@ -203,18 +210,16 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
   const start = async (): Promise<void> => {
     if ((config as { schema?: unknown }).schema !== 1) throw new Error(`${BOOT_GLOBAL} was given a config of schema ${String((config as { schema?: unknown }).schema)}, and reads schema 1: the page was built for another version of this package.`)
 
-    const frame = tabOf(global)
     if (frame !== undefined) {
-      if (frame.tab.orivon !== undefined) global.orivon = frame.tab.orivon
-      if (frame.tab.process !== undefined) global.process = frame.tab.process
-      joinTabRealm(global, frame.tab)
-      const seat = frame.runtime.adopt({ global, page })
-      global[RUNTIME_GLOBAL] = seat
-      if (seat.runtime !== null && callsRequire(config, global, true)) installPageRequire(global, seat.runtime)
       releaseLinks(global, page)
-      // Every renderer of an Electron app carries the identity: the frame's own navigator takes the token here (the process it shares with
-      // the tab has the rest already). Last, so the frame has joined the runtime before anything is awaited.
+      global[RUNTIME_GLOBAL] = { env, runtime: null }
+      await loadBundle(global, { url: config.runtime, format: 'iife' })
+      const runtime = global[RUNTIME_GLOBAL]?.runtime
+      if (runtime === undefined || runtime === null) throw new Error(`${config.runtime} was evaluated in a hidden frame and left no runtime at globalThis.${RUNTIME_GLOBAL}.runtime.`)
+      // Every renderer of an Electron app carries the identity, on the frame's own navigator and `process`.
       await steps.identity?.(env)
+      if (callsRequire(config, global, true)) installPageRequire(global, runtime)
+      joined()
       return
     }
 

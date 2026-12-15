@@ -7,7 +7,8 @@
 // the boot has left the env at `globalThis.__orivonElectron.env`, and the runtime is written beside it. In a page that
 // imports `electron` and has no boot, the module `index.ts` imports first calls `startPageRuntime`, which builds an
 // env over a page host that holds nothing, keeps the runtime for the bundle, and loads the app and makes it ready
-// itself. `generated/exports.ts` then reads its named exports off `realmElectron()`.
+// itself. `generated/exports.ts` then reads its named exports off `realmElectron()`. In the frame of a hidden window
+// the shared-runtime script composes a runtime of the frame's own, seated through the tab's (`joinTab`).
 //
 // The `electron` module has every export name of Electron (`generated/electron-exports.json`). A name a part or a
 // module factory gives is that value. Any other is a stand-in: it can be imported, read and passed around, and it
@@ -19,13 +20,15 @@ import { createContextBridge } from './context-bridge.js'
 import EXPORT_DATA from './generated/electron-exports.json'
 import { ElectronShimError, refuse } from './errors.js'
 import { getOrivon } from './get-orivon.js'
+import { tabOf } from './hidden-frame.js'
+import { crossingOf } from './realm-crossing.js'
 import { addRemote, createRemoteMain, REMOTE_MAIN_SPECIFIER, REMOTE_SPECIFIERS } from './remote.js'
-import { createModuleTable, type ModuleTable } from './require.js'
+import { createModuleTable } from './require.js'
 import { notConsidered, refusingProxy, unimplementedMember } from './unimplemented.js'
 import {
   RUNTIME_GLOBAL,
-  type BootEnv, type CreatePageHost, type FrameJoin, type PageHost, type ProcessLike, type RealmGlobal, type RuntimeApi,
-  type RuntimeEnv, type RuntimeFactories, type RuntimeGlobal, type RuntimeParts, type RuntimeSeed
+  type BootEnv, type BrowserWindowLike, type CreatePageHost, type PageHost, type ProcessLike, type RealmGlobal, type RuntimeApi,
+  type RuntimeEnv, type RuntimeFactories, type RuntimeParts, type RuntimeSeed
 } from './seams.js'
 
 /** The `electron` module: one object per realm, which every export name of Electron is a member of. */
@@ -94,7 +97,10 @@ export function createElectronRuntime (seed: RuntimeSeed, factories: RuntimeFact
     require: table.require,
     define: table.define,
     process: roleProcesses(parts),
-    adopt: (frame) => adoptFrame(api, members, table, frame)
+    adopt: (frame) => {
+      if (parts.config === null) throw refuse('BrowserWindow', 'invalid-usage', 'A hidden frame joins the runtime a boot started, and this page has no boot.')
+      return { ...parts.windows.adopt(frame), electron: members }
+    }
   }
   return api
 }
@@ -159,45 +165,44 @@ function mainProcess (own: ProcessLike, parts: RuntimeParts): ProcessLike {
 }
 
 /**
- * `RuntimeApi.adopt`. The window model finds the hidden window the frame belongs to and seats it; the frame's
- * runtime answers the same modules, from the same table, but for an `electron` of its own. Its `ipcRenderer` is the
- * frame's; its `contextBridge` exposes on the frame's `window`, and has every other member of the tab's, those the
- * support rows gave among them; `getCurrentWindow()` and `getCurrentWebContents()`, which the remote module adds,
- * answer the frame's own window and that window's `webContents`. Every other member is the tab's. Its `process` for
- * main is main's, and for the other roles the frame's own, else the tab's.
+ * The runtime of a hidden frame's own realm, composed by the runtime script as it is evaluated there: a table of
+ * modules of the frame's own, which the script fills with the built-ins it evaluated in the frame, and an `electron`
+ * of the frame's own over the app the tab runs. `tab.adopt` seats the frame's window first. Of `electron`, the
+ * frame's own are `ipcRenderer` (the window's side of the bus), `contextBridge` (it exposes on the frame's `window`,
+ * and refuses what the tab's refuses), `getCurrentWindow()` and `getCurrentWebContents()` (the frame's window and
+ * its `webContents`), `getOrivon`, `ElectronShimError` and `remote`; every other member is the tab's. Each value of
+ * the tab's it reaches, those members and the window among them, is a stand-in of the frame's realm, and what passes
+ * through one crosses as `realm-crossing.ts` says: copied, never shared. Its `process` is the frame's own, and main's
+ * inherits from it.
  */
-function adoptFrame (tab: RuntimeApi, members: Readonly<Record<string, unknown>>, table: ModuleTable, frame: FrameJoin): RuntimeGlobal {
-  const { parts } = tab
-  const { config } = parts
-  if (config === null) throw refuse('BrowserWindow', 'invalid-usage', 'A hidden frame joins the runtime a boot started, and this page has no boot.')
-  const seat = parts.windows.adopt(frame)
-  const env: BootEnv = {
-    orivon: parts.orivon,
-    config,
-    global: frame.global,
-    page: frame.page,
-    task: parts.task,
-    report: reporter(frame.global, () => frame.page)
-  }
+function joinTab (env: BootEnv, tab: RuntimeApi): RuntimeApi {
+  const { global } = env
+  const offer = tab.adopt({ global, page: env.page })
+  const { standIn } = crossingOf(global, tab.parts.global)
+  const members: Record<string, unknown> = {}
+  for (const [name, member] of Object.entries(offer.electron)) members[name] = standIn(member)
+  const window = standIn(offer.window) as BrowserWindowLike
   const electron = electronModule({
     ...members,
-    ipcRenderer: seat.ipcRenderer,
-    // What the tab's refuses by name, the frame's refuses too.
-    contextBridge: { ...(members.contextBridge as object | undefined), ...createContextBridge(frame.global) },
-    getCurrentWindow: () => seat.window,
-    getCurrentWebContents: () => seat.window.webContents
+    getOrivon,
+    ElectronShimError,
+    ipcRenderer: standIn(offer.ipcRenderer),
+    contextBridge: { ...(members.contextBridge as object | undefined), ...createContextBridge(global) },
+    getCurrentWindow: () => window,
+    getCurrentWebContents: () => window.webContents
   })
-  const runtime: RuntimeApi = {
-    parts: { ...env, electron: electronOf(() => electron), ipc: parts.ipc, app: parts.app, windows: parts.windows },
-    require: (specifier) => ELECTRON_SPECIFIERS.includes(specifier) ? electron : table.require(specifier),
-    define: table.define,
-    process: (role) => role === 'main' ? tab.process('main') : frame.global.process ?? tab.process('page'),
-    adopt: tab.adopt
-  }
-  return { env, runtime }
+  const table = createModuleTable()
+  for (const specifier of ELECTRON_SPECIFIERS) table.define(specifier, electron)
+  table.define(REMOTE_MAIN_SPECIFIER, createRemoteMain())
+  const { ipc, app, windows } = tab.parts
+  const parts: RuntimeParts = { ...env, orivon: global.orivon ?? env.orivon, electron: electronOf(() => electron), ipc, app, windows }
+  return { parts, require: table.require, define: table.define, process: roleProcesses(parts), adopt: tab.adopt }
 }
 
-/** The shared-runtime script, as it evaluates: composes the env the boot left, and writes the runtime beside it. A second call answers the same runtime. */
+/**
+ * The shared-runtime script, as it evaluates: composes the env the boot left, and writes the runtime beside it. In the
+ * frame of a hidden window the runtime is the frame's own (`joinTab`). A second call answers the same runtime.
+ */
 export function startSharedRuntime (factories: RuntimeFactories, global: RealmGlobal = realm()): RuntimeApi {
   const slot = global[RUNTIME_GLOBAL]
   if (slot?.env === undefined) {
@@ -205,9 +210,11 @@ export function startSharedRuntime (factories: RuntimeFactories, global: RealmGl
       `The Electron runtime script composes the env the boot leaves at globalThis.${RUNTIME_GLOBAL}.env, and this page has none: ` +
         'a build places the boot first in the page, and the boot loads this script.')
   }
-  const runtime = slot.runtime ?? createElectronRuntime(slot.env, factories)
-  slot.runtime = runtime
-  return runtime
+  if (slot.runtime == null) {
+    const tab = tabOf(global)
+    slot.runtime = tab === undefined ? createElectronRuntime(slot.env, factories) : joinTab(slot.env, tab.runtime)
+  }
+  return slot.runtime
 }
 
 /** The runtime each realm started for a page with no boot. */

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ElectronShimError } from '../errors.js'
 import {
   BOOT_GLOBAL, HELD_KIND_ATTRIBUTE, HELD_SCRIPT_TYPE, LOAD_EVENTS, RUNTIME_GLOBAL,
-  type BootConfig, type BootEnv, type BootStep, type BundleRole, type ElectronExports, type FrameJoin, type IpcMainEvent,
+  type BootConfig, type BootEnv, type BootStep, type BundleRole, type ElectronExports, type FrameJoin, type FrameOffer, type IpcMainEvent,
   type ModuleFactory, type ProcessLike, type RealmGlobal, type RuntimeApi, type RuntimeFactories, type RuntimeGlobal,
   type RuntimeEnv, type RuntimeParts
 } from '../seams.js'
@@ -46,11 +46,7 @@ function fakeRuntimeApi (parts: RuntimeParts, modules: readonly ModuleFactory[])
     },
     define: (specifier, exports) => { table.set(specifier, exports) },
     process: (role: BundleRole) => role === 'main' ? main : own,
-    adopt: (frame: FrameJoin): RuntimeGlobal => {
-      const seat = parts.windows.adopt(frame)
-      const env: BootEnv = { ...parts, config: CONFIG, global: frame.global, page: frame.page }
-      return { env, runtime: { ...api, require: (specifier) => specifier === 'electron' ? { ...electron, ipcRenderer: seat.ipcRenderer } : api.require(specifier) } }
-    }
+    adopt: (frame: FrameJoin): FrameOffer => ({ ...parts.windows.adopt(frame), electron })
   }
   return api
 }

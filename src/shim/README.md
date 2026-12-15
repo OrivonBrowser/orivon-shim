@@ -57,7 +57,8 @@ the specs of the new pin are what show whether it breaks an app.
 module; provisional, settled by Orivon's open question A160), `picked-paths.ts`, the table of stand-in paths that `fs/` reads
 ([`fs/README.md`](fs/README.md)'s Design notes, "Picked paths"), the Electron runtime, which
 [`bundler/shared-runtime.ts`](bundler/README.md) composes from `runtime.ts`, `factories.ts` and `seams.ts` and hands the
-built-ins, and the utility process: `shared-runtime.ts` registers its launch with `utility-process.ts`, and
+built-ins (its first module, `frame-globals.ts`, reads `hidden-frame.ts` to know a hidden window's frame and
+`realm-crossing.ts` to reach the tab's `orivon` from it), and the utility process: `shared-runtime.ts` registers its launch with `utility-process.ts`, and
 `child-process/utility.ts` and `utility-runtime.ts`, the launch and the Worker's half, use `utility-process.ts`,
 `ipc.ts`'s `MessagePortMain`, `emitter.ts` and `unimplemented.ts`. Its npm dependencies are the polyfill packages,
 `@emnapi/core` and `@emnapi/runtime`, which `addon/` loads native addons' WebAssembly builds

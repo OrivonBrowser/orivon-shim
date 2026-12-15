@@ -59,7 +59,7 @@ export interface BrowserWindowLike extends Emitter {
   loadFile (path: string, options?: unknown): Promise<void>
 }
 
-/** What the boot of a hidden frame hands the tab's runtime: the frame's own `globalThis`, and its own page host, holding the frame's scripts. */
+/** What a hidden frame's runtime hands the tab's as it is seated: the frame's own `globalThis`, and its own page host, holding the frame's scripts. */
 export interface FrameJoin { readonly global: RealmGlobal, readonly page: PageHost }
 
 /** What the frame gets back. */
@@ -89,7 +89,7 @@ export interface WindowModel {
   /** Every window constructed, in the order constructed. Empty until main constructs one; the first is the tab's. */
   all (): readonly BrowserWindowLike[]
   /**
-   * Called for the boot of a hidden frame, from the frame's realm. Finds the window that made the frame (by the
+   * Called as a hidden frame's runtime is composed, from the frame's realm. Finds the window that made the frame (by the
    * element the frame says it is in, else by the listed path its address ends with), answers its side of the bus
    * the frame's realm from here on, and drives the frame's page host through `LOAD_EVENTS` as it does the tab's.
    * Throws for a frame no window is waiting for.

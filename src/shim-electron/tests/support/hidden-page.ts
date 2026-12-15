@@ -2,7 +2,13 @@
 // and the browser's part in a frame, which the test DOM leaves out. happy-dom would ask the network for the page a
 // frame's element names, so that is turned off, and `loadFrame` does what a browser does then: it opens the page
 // the element names, with the tab as its parent, and starts the boot a build placed first in it.
+//
+// The runtime script of each page composes the package's own parts from source, in the test's realm: the frame's is
+// given Node's globals first, as the runtime script's first module gives them (`frame-globals.ts`), and then
+// `Site.modules`, the built-ins a test gives each runtime. `support/two-windows.ts` runs the scripts a build places,
+// each in its own window's realm.
 
+import { giveFrameGlobals } from '../../../shim/bundler/frame-globals.js'
 import { startBoot } from '../../boot.js'
 import type { BootConfig } from '../../boot-contract.js'
 import { REAL_FACTORIES } from '../../factories.js'
@@ -45,7 +51,12 @@ export interface Site {
   readonly log: string[]
   /** Every page opened, for the test to close. */
   readonly pages: HeldPage[]
+  /** A script run in each page right after its runtime is composed, as the runtime script gives the runtime its built-ins: `runtime` is that page's. */
+  readonly modules?: string
 }
+
+/** The runtime script of a page of `site`: the composition, then the test's built-ins. */
+const runtimeScript = (site: Site): string => `startRuntime(); (() => { const runtime = __orivonElectron.runtime; ${site.modules ?? ''} })()`
 
 /** The `electron` module of a page's realm. */
 export function electronOf (held: HeldPage): ElectronModule {
@@ -57,7 +68,7 @@ export function electronOf (held: HeldPage): ElectronModule {
  * `before` runs where the browser's own code does, ahead of the boot: it gives the tab what a test needs there.
  */
 export async function openTab (site: Site, html: string, before?: (tab: HeldPage) => void): Promise<HeldPage> {
-  const files = { ...site.files, [site.config.runtime]: 'startRuntime()' }
+  const files = { ...site.files, [site.config.runtime]: runtimeScript(site) }
   const held = await openPage({ html, files, url: `http://site.test/${site.config.pages[0]?.path ?? ''}`, log: site.log })
   site.pages.push(held)
   withoutFrameLoading(held)
@@ -83,13 +94,20 @@ export function frameOf (tab: HeldPage, id: number): Element | null {
 export async function loadFrame (site: Site, tab: HeldPage, id: number, html: string): Promise<HeldPage> {
   await until(`the frame of window ${String(id)}`, () => frameOf(tab, id) !== null)
   const element = frameOf(tab, id)
-  const frame = await openPage({ html, files: site.files, url: element?.getAttribute('src') ?? '', log: site.log })
+  const files = { ...site.files, [site.config.runtime]: runtimeScript(site) }
+  const frame = await openPage({ html, files, url: element?.getAttribute('src') ?? '', log: site.log })
   site.pages.push(frame)
   const frameView = frame.view
   Object.defineProperty(frameView, 'parent', { configurable: true, value: tab.global })
   Object.defineProperty(frameView, 'frameElement', { configurable: true, value: element })
   // A browser gives a frame none of Node's globals; the test DOM gives every window Node's own `Buffer`.
   delete (frameView as { Buffer?: unknown }).Buffer
+  Object.assign(frameView, {
+    startRuntime: () => {
+      giveFrameGlobals(frame.global)
+      startSharedRuntime(REAL_FACTORIES, frame.global)
+    }
+  })
   startBoot(frame.global, site.config)
   frame.parsed()
   frame.loaded()

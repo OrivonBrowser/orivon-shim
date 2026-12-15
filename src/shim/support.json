@@ -2007,7 +2007,7 @@
         {
           "level": "different",
           "members": ["remote"],
-          "note": "The `electron` module itself, as `@electron/remote` is. Main and the page run in one realm here, so nothing crosses a process. Of the remote module's own members, `getCurrentWindow` answers the first window, the tab, and constructs it where main has not; `getCurrentWebContents` answers the tab's; `getGlobal` reads a global of the page, which main shares. In the page of a hidden window, the first two answer that window and its `webContents`.",
+          "note": "The `electron` module itself, as `@electron/remote` is. Main and the page run in one realm here, so nothing crosses a process. Of the remote module's own members, `getCurrentWindow` answers the first window, the tab, and constructs it where main has not; `getCurrentWebContents` answers the tab's; `getGlobal` reads a global of the page, which main shares. In the page of a hidden window, the first two answer that window and its `webContents`, and every value of main's arrives as the page's own, as through Electron's remote module: data copied, and a function or another object a stand-in whose calls reach main's.",
           "report": "the electron module itself",
           "absent": false,
           "behaviour": "different",
