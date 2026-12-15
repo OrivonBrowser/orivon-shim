@@ -284,6 +284,18 @@ describe('the modules a tab backs, over the real parts', () => {
       await expect(second.electron.session.defaultSession.cookies.get()).resolves.toMatchObject([{ name: 'kept' }])
     })
 
+    it('clearStorageData of the composed session empties the store, the file the next page reads included', async () => {
+      const first = withNodeLayer()
+      const { defaultSession } = first.electron.session
+      await defaultSession.cookies.set({ url: 'https://example.com/', name: 'kept', value: '1', expirationDate: Date.now() / 1000 + 3600 })
+      await defaultSession.cookies.flushStore()
+      await expect(defaultSession.clearStorageData({ storages: ['cookies'] })).resolves.toBeUndefined()
+      await defaultSession.cookies.flushStore()
+      const second = withNodeLayer()
+      for (const [path, text] of first.files) second.files.set(path, text)
+      await expect(second.electron.session.defaultSession.cookies.get()).resolves.toEqual([])
+    })
+
     it('a page with no Node layer keeps the cookies in memory and says once that the expiring ones are not kept', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const { electron } = realPage()

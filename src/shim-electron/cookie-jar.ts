@@ -64,6 +64,8 @@ export interface CookieJar {
   get (filter: CookieFilter): Cookie[]
   /** Removes the cookies named `name` that `url` would carry. */
   remove (url: string, name: string): CookieChange[]
+  /** Removes every cookie, or, given a host, those whose domain is that host or a domain over it. */
+  clear (host?: string): CookieChange[]
   /** The value of the `Cookie` header `url` carries, or an empty string. */
   header (url: string | URL): string
   /** Stores what each `Set-Cookie` line of an answer from `url` says. A line that cannot be read or is refused is skipped. */
@@ -259,6 +261,16 @@ export function createCookieJar (clock: () => number = Date.now): CookieJar {
         if (entry.cookie.name !== name) continue
         entries.delete(keyOf(entry.cookie))
         changes.push({ cookie: copy(entry.cookie), cause: 'explicit', removed: true })
+      }
+      return changes
+    },
+
+    clear (host) {
+      const changes: CookieChange[] = []
+      for (const [key, { cookie }] of entries) {
+        if (host !== undefined && !domainMatches(cookie, host)) continue
+        entries.delete(key)
+        changes.push({ cookie: copy(cookie), cause: 'explicit', removed: true })
       }
       return changes
     },

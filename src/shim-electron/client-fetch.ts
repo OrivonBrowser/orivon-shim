@@ -1,0 +1,237 @@
+// The shim's own client, for a request an app makes that a page's `fetch` cannot make as Electron makes it: Node's
+// `http` or `https` of the realm, over `orivon.net`.
+//
+// Two callers hand it a request. `net.fetch` and `session.fetch` (`cookie-fetch.ts`), for an address a cookie of the
+// session applies to, which a page's `fetch` cannot send. The page of a window the app opened with
+// `webSecurity: false` (`other-origins.ts`), for every request to another origin, whose answer a page's `fetch` would
+// not let it read. Either way the request carries the cookies of the session that apply to each address, a redirect
+// is followed here, and each `Set-Cookie` of an answer is kept in the session. The host needs the network permission
+// of the site: a connection the site may not make is refused as the realm's `http` refuses any (Node's `EACCES`), and
+// the request rejects with a `TypeError` whose `cause` is that error. No CORS check stands between the app and the
+// answer, as none does in Electron's main process or in a window without web security.
+//
+// The answer is a `Response` of the realm that asked. Its body streams, is decoded when the server compressed it
+// although no compression was asked for, and never shows `Set-Cookie`, as a page's never does.
+
+import type { CookieAccess } from './session-cookies.js'
+
+/** The slice of Node's `http` and `https` a request needs. */
+interface NodeRequest {
+  on: (event: string, listener: (...args: any[]) => void) => unknown
+  write: (chunk: Uint8Array) => unknown
+  end: () => unknown
+  destroy: (error?: Error) => unknown
+}
+interface NodeAnswer {
+  readonly statusCode?: number
+  readonly statusMessage?: string
+  readonly rawHeaders: readonly string[]
+  on: (event: string, listener: (...args: any[]) => void) => unknown
+  pipe: <T>(destination: T) => T
+  pause: () => unknown
+  resume: () => unknown
+  destroy: (error?: Error) => unknown
+}
+/** Node's `http` and `https` as far as a request reads them; their own types are wider than these. */
+interface NodeClient {
+  request: (options: any, listener: (answer: any) => void) => NodeRequest
+}
+interface NodeZlib {
+  createGunzip: () => any
+  createInflate: () => any
+  createBrotliDecompress?: () => any
+}
+
+export interface NodeLayer {
+  readonly http: NodeClient
+  readonly https: NodeClient
+  readonly zlib?: NodeZlib
+}
+
+/** The classes an answer is made of: the asking realm's, so that `instanceof Response` holds in the page of a hidden window. */
+export interface ResponseClasses {
+  readonly Response: typeof Response
+  readonly Headers: typeof Headers
+  readonly ReadableStream: typeof ReadableStream
+}
+
+export interface ClientOptions {
+  readonly node: NodeLayer
+  /** The session's cookies. `undefined`: none is sent and no `Set-Cookie` is kept. */
+  readonly access: CookieAccess | undefined
+  readonly userAgent: string
+  readonly classes: ResponseClasses
+  /** Headers the app wrote that a page's `Request` drops (`Cookie`, `Origin`), sent as written. `net.fetch` gives them; a page has none. */
+  readonly own?: Headers | undefined
+  /**
+   * `true` for a request of the page itself, which reads as the browser's `fetch` of a page of the address's origin:
+   * the answer's `type` is `basic`, `redirect: 'manual'` answers an opaque redirect, a request that cannot be made
+   * rejects with `Failed to fetch`, and the `Cookie` header is the session's alone.
+   */
+  readonly page: boolean
+}
+
+const MAX_REDIRECTS = 20
+const REDIRECTS = [301, 302, 303, 307, 308]
+const NO_BODY = [101, 204, 205, 304]
+const LOCAL_ADDRESS = /^\[?(.*?)\]?$/
+
+type Answer = { status: number, statusText: string, raw: readonly string[], body: NodeAnswer }
+
+const parse = (text: string): URL | undefined => { try { return new URL(text) } catch { return undefined } }
+const setCookieLines = (raw: readonly string[]): string[] => raw.filter((_, at) => at % 2 === 1 && raw[at - 1]?.toLowerCase() === 'set-cookie')
+
+/** One request, one answer: the realm's client with the headers as given. An abort destroys the request and rejects with its reason. */
+function send (node: NodeLayer, url: URL, method: string, headers: ReadonlyMap<string, string>, body: Uint8Array | undefined, signal: AbortSignal): Promise<Answer> {
+  return new Promise((resolve, reject) => {
+    const client = url.protocol === 'https:' ? node.https : node.http
+    const request = client.request({
+      protocol: url.protocol,
+      hostname: url.hostname.replace(LOCAL_ADDRESS, '$1'),
+      port: url.port === '' ? undefined : Number(url.port),
+      path: `${url.pathname}${url.search}`,
+      method,
+      headers: Object.fromEntries(headers)
+    }, (answer) => {
+      signal.removeEventListener('abort', stop)
+      resolve({ status: answer.statusCode ?? 0, statusText: answer.statusMessage ?? '', raw: answer.rawHeaders, body: answer })
+    })
+    function stop (): void {
+      reject(signal.reason)
+      request.destroy()
+    }
+    signal.addEventListener('abort', stop, { once: true })
+    request.on('error', (error: unknown) => {
+      signal.removeEventListener('abort', stop)
+      reject(error)
+    })
+    if (body !== undefined && body.length > 0) request.write(body)
+    request.end()
+  })
+}
+
+/** `response` with `fields` read off it, its clones too: a `Response` the realm makes carries no address and no type of its own. */
+function dress (response: Response, fields: Readonly<Record<string, unknown>>): Response {
+  const clone = response.clone.bind(response)
+  const own: PropertyDescriptorMap = { clone: { value: () => dress(clone(), fields), configurable: true, writable: true } }
+  for (const [name, value] of Object.entries(fields)) own[name] = { value, configurable: true }
+  return Object.defineProperties(response, own)
+}
+
+/** The answer as a page's `Response`: streamed, decoded if it came compressed, and with no `Set-Cookie` to show. */
+function respond (options: ClientOptions, answer: Answer, method: string, finalUrl: string, redirected: boolean, signal: AbortSignal): Response {
+  const { node, classes } = options
+  const headers = new classes.Headers()
+  for (let at = 0; at < answer.raw.length; at += 2) {
+    const name = answer.raw[at] ?? ''
+    if (/^set-cookie2?$/i.test(name)) continue
+    try { headers.append(name, answer.raw[at + 1] ?? '') } catch { /* a header a page's Headers refuses is not shown */ }
+  }
+  const encoding = (headers.get('content-encoding') ?? '').toLowerCase()
+  let source: NodeAnswer = answer.body
+  const decoder = encoding === 'gzip' || encoding === 'x-gzip' ? node.zlib?.createGunzip() : encoding === 'deflate' ? node.zlib?.createInflate() : encoding === 'br' ? node.zlib?.createBrotliDecompress?.() : undefined
+  if (decoder !== undefined) source = answer.body.pipe(decoder)
+  const empty = method === 'HEAD' || NO_BODY.includes(answer.status)
+  let stream: ReadableStream<Uint8Array> | null = null
+  if (empty) answer.body.destroy()
+  else {
+    let done = false
+    // An abort after the answer came errors its body with the abort's reason, as the browser's `fetch` does.
+    const stop = (): void => {
+      end(signal.reason)
+      answer.body.destroy()
+    }
+    let end = (_error?: unknown): void => {}
+    stream = new classes.ReadableStream<Uint8Array>({
+      start (controller) {
+        end = (error) => {
+          if (done) return
+          done = true
+          signal.removeEventListener('abort', stop)
+          if (error === undefined) controller.close()
+          else controller.error(error)
+        }
+        signal.addEventListener('abort', stop, { once: true })
+        source.on('data', (chunk: Uint8Array) => {
+          if (done) return
+          controller.enqueue(new Uint8Array(chunk))
+          if ((controller.desiredSize ?? 1) <= 0) source.pause()
+        })
+        source.on('end', () => { end() })
+        source.on('error', (error: unknown) => { end(signal.aborted ? signal.reason : error) })
+        answer.body.on('error', (error: unknown) => { end(signal.aborted ? signal.reason : error) })
+      },
+      pull () { source.resume() },
+      cancel () {
+        // The page let the body go: nothing more is read, and the abort has nothing left to stop.
+        done = true
+        signal.removeEventListener('abort', stop)
+        answer.body.destroy()
+      }
+    })
+  }
+  const response = new classes.Response(stream, { status: answer.status, statusText: answer.statusText, headers })
+  return dress(response, options.page ? { url: finalUrl, redirected, type: 'basic' } : { url: finalUrl, redirected })
+}
+
+/** What a page's `fetch` answers for a redirect it was told not to follow: no status, no header, no body. */
+function opaqueRedirect (classes: ResponseClasses, url: string): Response {
+  return dress(new classes.Response(null, { status: 200 }), { url, redirected: false, type: 'opaqueredirect', status: 0, statusText: '', ok: false })
+}
+
+/**
+ * Sends `request`, whose address is `first`, as the comment at the top of this file says, and answers what the last
+ * address answered. Rejects with the reason of the request's signal once it aborts.
+ */
+export async function clientFetch (options: ClientOptions, first: URL, request: Request): Promise<Response> {
+  const { node, access, page } = options
+  const { signal } = request
+  if (signal.aborted) throw signal.reason
+  let method = request.method
+  let body: Uint8Array | undefined = method === 'GET' || method === 'HEAD' ? undefined : new Uint8Array(await request.arrayBuffer())
+  const base = new Map<string, string>()
+  if (options.userAgent !== '') base.set('user-agent', options.userAgent)
+  base.set('accept', '*/*')
+  for (const [name, value] of request.headers) base.set(name.toLowerCase(), value)
+  for (const [name, value] of options.own ?? []) base.set(name.toLowerCase(), value)
+  base.set('accept-encoding', 'identity')
+  if (page) base.delete('cookie')
+  // A Cookie header the app wrote itself is sent as written, and the session's are not added to it.
+  const explicit = base.has('cookie')
+  const failed = (cause: unknown): TypeError => new TypeError(page ? 'Failed to fetch' : 'fetch failed', { cause })
+  let url = first
+  for (let hops = 0; ; hops++) {
+    if (signal.aborted) throw signal.reason
+    const headers = new Map(base)
+    if (!explicit) {
+      const cookie = access === undefined ? '' : await access.header(url.href)
+      if (cookie === '') headers.delete('cookie')
+      else headers.set('cookie', cookie)
+    }
+    if (body !== undefined) headers.set('content-length', String(body.length))
+    else headers.delete('content-length')
+    const answer = await send(node, url, method, headers, body, signal).catch((error: unknown) => {
+      throw signal.aborted ? signal.reason : failed(error)
+    })
+    if (access !== undefined) await access.keep(url.href, setCookieLines(answer.raw))
+    const location = answer.raw.findIndex((name, at) => at % 2 === 0 && name.toLowerCase() === 'location')
+    if (!REDIRECTS.includes(answer.status) || location === -1) return respond(options, answer, method, url.href, hops > 0, signal)
+    if (request.redirect === 'manual') {
+      if (!page) return respond(options, answer, method, url.href, hops > 0, signal)
+      answer.body.destroy()
+      return opaqueRedirect(options.classes, url.href)
+    }
+    answer.body.destroy()
+    if (request.redirect === 'error') throw failed(new Error(`redirect to ${answer.raw[location + 1]} refused: the request said redirect error`))
+    if (hops >= MAX_REDIRECTS) throw failed(new Error(`more than ${MAX_REDIRECTS} redirects`))
+    const next = parse(new URL(answer.raw[location + 1] ?? '', url).href)
+    if (next === undefined || (next.protocol !== 'http:' && next.protocol !== 'https:')) throw failed(new Error('a redirect to an address that is not http or https'))
+    if (answer.status === 303 ? method !== 'HEAD' : (answer.status === 301 || answer.status === 302) && method === 'POST') {
+      method = 'GET'
+      body = undefined
+      for (const name of ['content-type', 'content-encoding', 'content-language', 'content-location']) base.delete(name)
+    }
+    if (next.origin !== url.origin) base.delete('authorization')
+    url = next
+  }
+}

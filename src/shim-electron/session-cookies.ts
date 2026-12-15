@@ -36,10 +36,15 @@ export interface SessionCookies extends EventEmitter {
   flushStore: () => Promise<void>
 }
 
-/** What the shim's own requests (`net.fetch`) ask of the jar: the header an address carries, and keeping what an answer sets. */
+/**
+ * What the shim's own requests (`net.fetch`, a page without web security) ask of the jar: the header an address
+ * carries, and keeping what an answer sets; and what `session.clearStorageData` asks: taking every cookie out, or
+ * those of one host.
+ */
 export interface CookieAccess {
   header: (url: string) => Promise<string>
   keep: (url: string, lines: readonly string[]) => Promise<void>
+  clear: (host?: string) => Promise<void>
 }
 
 const ACCESS = Symbol.for('orivon.electron.cookieAccess')
@@ -120,7 +125,8 @@ export function createSessionCookies (deps: CookiesDeps = {}): SessionCookies {
 
   const access: CookieAccess = {
     header: (url) => run(() => ({ result: jar.header(url), changes: [] })),
-    keep: async (url, lines) => run(() => ({ result: undefined, changes: jar.setFromResponse(url, lines) }))
+    keep: async (url, lines) => run(() => ({ result: undefined, changes: jar.setFromResponse(url, lines) })),
+    clear: async (host) => run(() => ({ result: undefined, changes: jar.clear(host) }))
   }
   // A symbol key: no listing of the object shows it, and the guard of page globals reads no computed `defineProperty`.
   return Object.assign(cookies, { [ACCESS]: access })
