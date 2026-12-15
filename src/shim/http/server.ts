@@ -122,7 +122,9 @@ export class Server extends NetServer implements HttpServerHost {
     if (!super.listening || this.closeRequested) return super.close(callback)
     // The port is let go once the last request ends; a listen on it in this realm waits for that, where Node's binds at once.
     const port = super.address()?.port ?? 0
-    releasingPort('tcp', port, new Promise<void>((resolve) => { this.once('close', () => resolve()) }))
+    releasingPort('tcp', port, new Promise<void>((resolve) => { this.once('close', () => resolve()) }),
+      'A request of that server is still open: Node frees the port at close(), here it is free once the last request ends, ' +
+      'and an open event stream or upgraded socket keeps one open. server.closeAllConnections() ends them.')
     this.closeRequested = true
     if (callback !== undefined) this.once('close', () => callback())
     this.closeIdleConnections()

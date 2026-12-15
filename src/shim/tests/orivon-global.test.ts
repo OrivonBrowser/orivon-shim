@@ -25,7 +25,7 @@ describe('getOrivon', () => {
   })
 
   it('throws its own named error when neither globalThis.orivon nor an override is set', () => {
-    expect(() => getOrivon()).toThrow(/orivon-node-shim: window\.orivon is not present/)
+    expect(() => getOrivon()).toThrow(/orivon-node-shim: window\.orivon is not present -- this module only works inside a Web3site's tab, after the preload has run\./)
   })
 
   it('reads globalThis.orivon when no override was set (an ordinary page)', () => {

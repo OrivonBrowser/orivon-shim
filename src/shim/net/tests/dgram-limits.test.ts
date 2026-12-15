@@ -1,8 +1,8 @@
 // What the table says dgram does differently. `createSocket('udp6')` gives the same IPv4 socket as 'udp4': the type is
 // accepted and not read, and the bind asks the browser for a port and a scope, never a family. A send the browser's
 // permissions refuse is not reported to the app: the write is accepted, the callback gets no error and no 'error'
-// event follows, so a datagram can vanish without a word. `connect` and `setTTL` are not there, and the multicast and
-// broadcast options exist and refuse by name when called. Node's socket has every one of them.
+// event follows, so a datagram can vanish without a word. `connect`, `disconnect`, `remoteAddress`, `sendto` and the buffer getters are not there,
+// and Node's socket has every one of them. The options that tune delivery and the memberships are `dgram-options.test.ts`.
 
 import nodeDgram from 'node:dgram'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -100,9 +100,8 @@ describe('a send the browser refuses', () => {
   })
 })
 
-describe('the members dgram.Socket lacks or refuses', () => {
-  const MISSING = ['connect', 'disconnect', 'remoteAddress', 'setTTL', 'sendto', 'setMulticastInterface', 'addSourceSpecificMembership', 'dropSourceSpecificMembership', 'setRecvBufferSize', 'setSendBufferSize', 'getRecvBufferSize', 'getSendBufferSize', 'getSendQueueSize', 'getSendQueueCount']
-  const REFUSED = ['setBroadcast', 'setMulticastTTL', 'setMulticastLoopback', 'addMembership', 'dropMembership']
+describe('the members dgram.Socket lacks', () => {
+  const MISSING = ['connect', 'disconnect', 'remoteAddress', 'sendto', 'getRecvBufferSize', 'getSendBufferSize', 'getSendQueueSize', 'getSendQueueCount']
 
   it.each(MISSING)('%s reads undefined, where Node\'s socket has it', async (member) => {
     installBroker()
@@ -115,13 +114,5 @@ describe('the members dgram.Socket lacks or refuses', () => {
     } finally {
       ;(real.close as () => void)()
     }
-  })
-
-  it.each(REFUSED)('%s is there and refuses by name when called', async (member) => {
-    installBroker()
-    const dgram = await import('../dgram.js')
-    const socket = dgram.createSocket('udp4') as unknown as Record<string, (...args: unknown[]) => unknown>
-    expect(typeof socket[member]).toBe('function')
-    expect(() => socket[member]?.(true)).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: `dgram.Socket#${member}` }))
   })
 })

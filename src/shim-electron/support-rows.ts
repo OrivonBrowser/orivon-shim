@@ -36,6 +36,7 @@ export const MODULE_ABOUT: Readonly<Record<string, string>> = {
   contextBridge: 'The preload\'s API',
   dialog: 'The file pickers',
   shell: 'Opening a link',
+  globalShortcut: 'Keys that work in every program',
   clipboard: 'Text, copied after a click and read during a paste',
   safeStorage: 'Encryption with a key the browser keeps for the site',
   desktopCapturer: 'Sharing a screen, a window or a tab',
@@ -70,6 +71,8 @@ const WINDOW_SHOW = '`show` makes nothing appear, the tab being on screen alread
 const CONTENTS_CODE = '`executeJavaScript` runs the code in the page with the page\'s own `eval`, once it has stopped loading: there is one ' +
   'world, so the code sees what the preload and the page defined. `insertCSS` adds a `style` element to the page, and `removeInsertedCSS` ' +
   'removes it by the key `insertCSS` answered.'
+const HISTORY_LIST = 'The tab\'s history is the browser\'s. A page reads the entries of its own site in it, through the Navigation API, and not the ones ' +
+  'before and after the site.'
 const CONTENTS_FOCUS = '`focus` focuses the page as far as a browser lets a page take focus. `reload` reloads the tab, which starts the app ' +
   'over, main included.'
 
@@ -83,8 +86,12 @@ const EXPORT_ROWS: readonly SupportRow[] = [
   ...of('')('different', 'MenuItem', 'An item keeps what it was given. No menu is shown, so nothing calls its `click`.', 'kept and never shown'),
   ...of('')('different', 'Tray', 'Constructing one does nothing: a tab has no tray icon, so none is shown.', 'does nothing: a tab has no tray icon'),
   ...of('')('works', 'MessageChannelMain', '', ''),
-  ...of('')('throws', 'globalShortcut', 'Throws an error that names the function, whichever of its functions is called: a tab cannot take keys ' +
-    'from other apps. A page hears keys while it has the focus, through its own `keydown`.', 'a tab cannot take keys from other apps'),
+  ...of('globalShortcut')('inert', 'register isRegistered', 'Answer `false`, as Electron\'s do for a key another program holds: a tab cannot take ' +
+    'keys from other apps, so nothing is registered and the callback is never called. A page hears keys while it has the focus, through its own ' +
+    '`keydown`.', 'always false: a tab cannot take keys from other apps', { returns: false }),
+  ...of('globalShortcut')('inert', 'registerAll unregister unregisterAll setSuspended', 'Do nothing: no key is registered, so no callback is ' +
+    'called and none is left to unregister or suspend.', 'does nothing: a tab cannot take keys from other apps'),
+  ...of('globalShortcut')('inert', 'isSuspended', 'Answers `false`: nothing is registered, so nothing is suspended.', 'always false', { returns: false }),
   ...of('', 'renderer')('different', 'remote',
     `The \`electron\` module itself, as \`@electron/remote\` is. ${ONE_REALM} Of the remote module's own members, \`getCurrentWindow\` answers the first ` +
     'window, the tab, and constructs it where main has not; `getCurrentWebContents` answers the tab\'s; `getGlobal` reads a global of the page, which main shares. ' +
@@ -103,6 +110,12 @@ const APP_ROWS: readonly SupportRow[] = [
   ...of('app')('works', EMITTER, '', ''),
   ...of('app')('different', 'getVersion', NAME_AND_VERSION, 'answers from the manifest'),
   ...of('app')('different', 'getName', NAME_AND_VERSION, 'answers from package.json, else from the manifest'),
+  ...of('app')('different', 'name', '`getName()` and `setName()` as a property: it reads `productName` or `name` of the app\'s `package.json`, else the ' +
+    'name in the manifest, until it is assigned another. In a page with no main, reading it throws an error that names it until `whenReady()` has resolved.',
+    'answers from package.json, else from the manifest'),
+  ...of('app')('inert', 'dock', 'Reads `undefined`, as Electron\'s does on Windows and Linux: the dock is macOS only, and the platform here is Linux, so a ' +
+    'call such as `app.dock.setBadge()` throws a `TypeError` as it does there. An app that opens its dock on macOS only never reaches it.',
+    'always undefined: the dock is macOS only'),
   ...of('app')('different', 'getPath setPath setAppLogsPath getAppPath',
     'Every name `getPath` has on Linux answers at once, before `ready` too, with a folder inside the site\'s private folder: `userData`, ' +
     '`appData`, `home` and `sessionData` are that folder, and `temp`, `desktop`, `documents`, `downloads`, `music`, `pictures`, `videos`, ' +
@@ -234,23 +247,33 @@ const CONTENTS_ROWS: readonly SupportRow[] = [
   ...each('webContents')('inert', 'openDevTools closeDevTools toggleDevTools', 'Do nothing: the browser\'s DevTools are the person\'s to open.',
     'does nothing: DevTools are the person\'s to open'),
   ...each('webContents')('inert', 'isDevToolsOpened isDevToolsFocused isDestroyed isCrashed isAudioMuted isCurrentlyAudible isBeingCaptured ' +
-    'isOffscreen canGoBack canGoForward canGoToOffset',
-    'Answer `false`: the page lives as long as the tab, and a page cannot see the tab\'s DevTools, sound or history.', 'always false', { returns: false }),
-  ...each('webContents')('inert', 'isFocused', 'Answers `true`.', 'always true', { returns: true }),
+    'isOffscreen',
+    'Answer `false`: the page lives as long as the tab, and a page cannot see the tab\'s DevTools or sound.', 'always false', { returns: false }),
+  ...each('webContents')('different', 'isFocused', 'Answers whether the page\'s document has the focus, as `BrowserWindow.isFocused` does: a window and its ' +
+    'page are one here.', 'reads the page\'s focus'),
   ...each('webContents')('inert', 'setAudioMuted setBackgroundThrottling setIgnoreMenuShortcuts setFrameRate setImageAnimationPolicy ' +
     'setWebRTCIPHandlingPolicy stop close',
     'Do nothing: a page cannot mute, throttle, stop or close its tab.', 'does nothing'),
-  ...each('webContents')('inert', 'goBack goForward goToIndex goToOffset clearHistory navigationHistory.goBack navigationHistory.goForward ' +
-    'navigationHistory.goToIndex navigationHistory.goToOffset navigationHistory.clear',
-    'Do nothing: the tab\'s history is the browser\'s. The page moves in it itself, with `history.back()`.', 'does nothing: the history is the browser\'s'),
-  ...each('webContents')('inert', 'navigationHistory.canGoBack navigationHistory.canGoForward navigationHistory.canGoToOffset ' +
-    'navigationHistory.removeEntryAtIndex', 'Answer `false`.', 'always false', { returns: false }),
+  ...each('webContents')('different', 'canGoBack canGoForward canGoToOffset navigationHistory.canGoBack navigationHistory.canGoForward ' +
+    'navigationHistory.canGoToOffset', HISTORY_LIST + ' Answer whether it has an entry to go back to, forward to, or by that offset.',
+    'reads the site\'s entries in the tab\'s history'),
+  ...each('webContents')('different', 'goBack goForward goToIndex goToOffset navigationHistory.goBack navigationHistory.goForward ' +
+    'navigationHistory.goToIndex navigationHistory.goToOffset',
+    'Move the tab through its history with `history.back()`, `history.forward()` and `history.go()`, within the entries of the page\'s own site: where ' +
+    'the matching `canGo` call answers `false` nothing happens, so the page never leaves its site by one, and an offset of 0 does nothing. A move to ' +
+    'another document of the site loads that page, which starts the app over; a move between the entries of one document fires `popstate`.',
+    'moves in the tab\'s history, within the site'),
+  ...each('webContents')('different', 'navigationHistory.length navigationHistory.getActiveIndex', HISTORY_LIST + ' Answer how many entries it has, and the ' +
+    'position of the current one.', 'counts the site\'s entries in the tab\'s history'),
+  ...each('webContents')('inert', 'clearHistory navigationHistory.clear', 'Do nothing: the tab\'s history is the browser\'s, and a page cannot clear it.',
+    'does nothing: the history is the browser\'s'),
+  ...each('webContents')('inert', 'navigationHistory.removeEntryAtIndex', 'Answers `false`: a page cannot remove an entry of the tab\'s history.',
+    'always false', { returns: false }),
   ...each('webContents')('rejects', 'navigationHistory.restore', 'Rejects with an error that names it: the tab\'s history is the browser\'s.',
     'rejects: the history is the browser\'s'),
-  ...each('webContents')('inert', 'navigationHistory.length', 'Answers `1`.', 'always 1', { returns: 1 }),
-  ...each('webContents')('inert', 'navigationHistory.getActiveIndex', 'Answers `0`.', 'always 0', { returns: 0 }),
-  ...each('webContents')('inert', 'navigationHistory.getEntryAtIndex', 'Answers `null`.', 'always null', { returns: null }),
-  ...each('webContents')('inert', 'navigationHistory.getAllEntries', 'Answers an empty list.', 'always empty', { returns: [] }),
+  ...each('webContents')('inert', 'navigationHistory.getEntryAtIndex', 'Answers `null`: the web gives a page no title for an entry.', 'always null', { returns: null }),
+  ...each('webContents')('inert', 'navigationHistory.getAllEntries', 'Answers an empty list: the web gives a page no title for an entry.', 'always empty',
+    { returns: [] }),
   ...each('webContents')('inert', 'undo redo cut copy paste pasteAndMatchStyle delete selectAll unselect',
     'Do nothing: main cannot drive the page\'s editing. The page\'s own shortcuts and `document.execCommand` do.', 'does nothing: the page edits itself')
 ]

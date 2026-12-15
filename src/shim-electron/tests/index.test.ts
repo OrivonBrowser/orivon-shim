@@ -57,9 +57,9 @@ afterEach(() => {
 })
 
 describe('the electron module entry point', () => {
-  it('throws naming window.orivon when imported outside an Orivon app', async () => {
+  it('throws naming window.orivon when imported outside a Web3site', async () => {
     vi.stubGlobal('orivon', undefined)
-    await expect(import('../index.js')).rejects.toThrow(/window\.orivon/)
+    await expect(import('../index.js')).rejects.toThrow(/window\.orivon, which only exists inside a Web3site's tab\./)
   })
 
   it('resolves and exposes the whole surface when orivon is present', async () => {

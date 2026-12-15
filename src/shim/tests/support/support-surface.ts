@@ -168,13 +168,23 @@ export async function electronProblems (electron: Record<string, unknown>, row: 
   const owner = row.module === 'electron' ? '' : row.module.slice('electron.'.length)
   const exportName = owner === '' ? row.member : owner
   if (electron[exportName] === undefined || electron[exportName] === null) return [`${where}: the module has no export ${exportName}`]
-  const target = rowTarget(electron, { owner, member: row.member, kind: row.kind }).value
+  let found: ReturnType<typeof rowTarget>
+  try {
+    found = rowTarget(electron, { owner, member: row.member, kind: row.kind })
+  } catch (error) {
+    // A property read in a page whose app is not ready throws the error that names it, as `getName` does (`app.name`).
+    if ((error as { reason?: unknown } | null)?.reason === 'not-ready') return []
+    throw error
+  }
+  const target = found.value
   const whole = owner === '' && row.behaviour === 'throws' && typeof target === 'object' && target !== null
   const value = whole ? (target as Record<string, unknown>).anyFunctionOfIt : target
   if (row.behaviour === 'throws' || row.behaviour === 'rejects') {
     if (typeof value !== 'function') return [`${where}: marked ${row.behaviour} but reads ${typeof value}`]
     return await failsNaming(value as (...args: never[]) => unknown, row.member) ? [] : [`${where}: marked ${row.behaviour} but a call does not fail naming the member`]
   }
-  if (value === undefined) return [`${where}: marked ${row.behaviour ?? row.level} but reads undefined`]
+  // A property an inert row says reads `undefined` (a dock on Linux) is there when its object has it.
+  const present = row.behaviour === 'inert' && found.holder !== undefined && found.name in found.holder
+  if (value === undefined && !present) return [`${where}: marked ${row.behaviour ?? row.level} but reads undefined`]
   return bodyIsRefusal(value) ? [`${where}: marked ${row.behaviour ?? row.level} but it is a refusal`] : []
 }

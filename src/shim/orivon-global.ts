@@ -32,8 +32,8 @@ export function getOrivon (): Orivon {
   const found = override ?? (globalThis as { orivon?: Orivon }).orivon
   if (found === undefined) {
     throw new Error(
-      'orivon-node-shim: window.orivon is not present -- this module only works inside an ' +
-      'Orivon app tab, after the preload has run.'
+      'orivon-node-shim: window.orivon is not present -- this module only works inside a ' +
+      'Web3site\'s tab, after the preload has run.'
     )
   }
   return found

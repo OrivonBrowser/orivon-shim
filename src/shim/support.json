@@ -495,7 +495,7 @@
         {
           "level": "different",
           "members": ["createSocket", "Socket"],
-          "note": "`udp6` gives an IPv4 socket, and a send your permissions refuse is dropped silently. No multicast or broadcast, and `connect` and `setTTL` are missing.",
+          "note": "`udp6` gives an IPv4 socket, and a send your permissions refuse is dropped silently. There is no multicast: `addMembership` and the other membership calls throw, and the options that tune delivery (`setTTL`, `setMulticastTTL`, `setMulticastLoopback`, `setBroadcast`, `setMulticastInterface` and the buffer sizes) do nothing. `connect` is missing.",
           "report": "udp6 is IPv4, and a refused send is dropped",
           "absent": false
         },
@@ -2005,16 +2005,6 @@
           "side": "main"
         },
         {
-          "level": "unsupported",
-          "members": ["globalShortcut"],
-          "note": "Throws an error that names the function, whichever of its functions is called: a tab cannot take keys from other apps. A page hears keys while it has the focus, through its own `keydown`.",
-          "report": "a tab cannot take keys from other apps",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "main"
-        },
-        {
           "level": "different",
           "members": ["remote"],
           "note": "The `electron` module itself, as `@electron/remote` is. Main and the page run in one realm here, so nothing crosses a process. Of the remote module's own members, `getCurrentWindow` answers the first window, the tab, and constructs it where main has not; `getCurrentWebContents` answers the tab's; `getGlobal` reads a global of the page, which main shares. In the page of a hidden window, the first two answer that window and its `webContents`.",
@@ -2023,6 +2013,86 @@
           "behaviour": "different",
           "kind": "static",
           "side": "renderer"
+        }
+      ]
+    },
+    {
+      "runtime": "electron",
+      "name": "electron.globalShortcut",
+      "about": "Keys that work in every program",
+      "rows": [
+        {
+          "level": "different",
+          "members": ["register"],
+          "note": "Answer `false`, as Electron's do for a key another program holds: a tab cannot take keys from other apps, so nothing is registered and the callback is never called. A page hears keys while it has the focus, through its own `keydown`.",
+          "report": "always false: a tab cannot take keys from other apps",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "returns": false,
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isRegistered"],
+          "note": "Answer `false`, as Electron's do for a key another program holds: a tab cannot take keys from other apps, so nothing is registered and the callback is never called. A page hears keys while it has the focus, through its own `keydown`.",
+          "report": "always false: a tab cannot take keys from other apps",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "returns": false,
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["registerAll"],
+          "note": "Do nothing: no key is registered, so no callback is called and none is left to unregister or suspend.",
+          "report": "does nothing: a tab cannot take keys from other apps",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["unregister"],
+          "note": "Do nothing: no key is registered, so no callback is called and none is left to unregister or suspend.",
+          "report": "does nothing: a tab cannot take keys from other apps",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["unregisterAll"],
+          "note": "Do nothing: no key is registered, so no callback is called and none is left to unregister or suspend.",
+          "report": "does nothing: a tab cannot take keys from other apps",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setSuspended"],
+          "note": "Do nothing: no key is registered, so no callback is called and none is left to unregister or suspend.",
+          "report": "does nothing: a tab cannot take keys from other apps",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isSuspended"],
+          "note": "Answers `false`: nothing is registered, so nothing is suspended.",
+          "report": "always false",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "returns": false,
+          "side": "main"
         }
       ]
     },
@@ -2236,6 +2306,26 @@
           "report": "answers from package.json, else from the manifest",
           "absent": false,
           "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["name"],
+          "note": "`getName()` and `setName()` as a property: it reads `productName` or `name` of the app's `package.json`, else the name in the manifest, until it is assigned another. In a page with no main, reading it throws an error that names it until `whenReady()` has resolved.",
+          "report": "answers from package.json, else from the manifest",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["dock"],
+          "note": "Reads `undefined`, as Electron's does on Windows and Linux: the dock is macOS only, and the platform here is Linux, so a call such as `app.dock.setBadge()` throws a `TypeError` as it does there. An app that opens its dock on macOS only never reaches it.",
+          "report": "always undefined: the dock is macOS only",
+          "absent": false,
+          "behaviour": "inert",
           "kind": "static",
           "side": "main"
         },
@@ -4450,7 +4540,7 @@
         {
           "level": "different",
           "members": ["isDevToolsOpened"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools, sound or history.",
+          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools or sound.",
           "report": "always false",
           "absent": false,
           "behaviour": "inert",
@@ -4461,7 +4551,7 @@
         {
           "level": "different",
           "members": ["isDevToolsFocused"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools, sound or history.",
+          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools or sound.",
           "report": "always false",
           "absent": false,
           "behaviour": "inert",
@@ -4472,7 +4562,7 @@
         {
           "level": "different",
           "members": ["isDestroyed"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools, sound or history.",
+          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools or sound.",
           "report": "always false",
           "absent": false,
           "behaviour": "inert",
@@ -4483,7 +4573,7 @@
         {
           "level": "different",
           "members": ["isCrashed"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools, sound or history.",
+          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools or sound.",
           "report": "always false",
           "absent": false,
           "behaviour": "inert",
@@ -4494,7 +4584,7 @@
         {
           "level": "different",
           "members": ["isAudioMuted"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools, sound or history.",
+          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools or sound.",
           "report": "always false",
           "absent": false,
           "behaviour": "inert",
@@ -4505,7 +4595,7 @@
         {
           "level": "different",
           "members": ["isCurrentlyAudible"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools, sound or history.",
+          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools or sound.",
           "report": "always false",
           "absent": false,
           "behaviour": "inert",
@@ -4516,7 +4606,7 @@
         {
           "level": "different",
           "members": ["isBeingCaptured"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools, sound or history.",
+          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools or sound.",
           "report": "always false",
           "absent": false,
           "behaviour": "inert",
@@ -4527,40 +4617,7 @@
         {
           "level": "different",
           "members": ["isOffscreen"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools, sound or history.",
-          "report": "always false",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": false,
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["canGoBack"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools, sound or history.",
-          "report": "always false",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": false,
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["canGoForward"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools, sound or history.",
-          "report": "always false",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": false,
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["canGoToOffset"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools, sound or history.",
+          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools or sound.",
           "report": "always false",
           "absent": false,
           "behaviour": "inert",
@@ -4571,12 +4628,11 @@
         {
           "level": "different",
           "members": ["isFocused"],
-          "note": "Answers `true`.",
-          "report": "always true",
+          "note": "Answers whether the page's document has the focus, as `BrowserWindow.isFocused` does: a window and its page are one here.",
+          "report": "reads the page's focus",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
-          "returns": true,
           "side": "main"
         },
         {
@@ -4661,88 +4717,168 @@
         },
         {
           "level": "different",
-          "members": ["goBack"],
-          "note": "Do nothing: the tab's history is the browser's. The page moves in it itself, with `history.back()`.",
-          "report": "does nothing: the history is the browser's",
+          "members": ["canGoBack"],
+          "note": "The tab's history is the browser's. A page reads the entries of its own site in it, through the Navigation API, and not the ones before and after the site. Answer whether it has an entry to go back to, forward to, or by that offset.",
+          "report": "reads the site's entries in the tab's history",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["canGoForward"],
+          "note": "The tab's history is the browser's. A page reads the entries of its own site in it, through the Navigation API, and not the ones before and after the site. Answer whether it has an entry to go back to, forward to, or by that offset.",
+          "report": "reads the site's entries in the tab's history",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["canGoToOffset"],
+          "note": "The tab's history is the browser's. A page reads the entries of its own site in it, through the Navigation API, and not the ones before and after the site. Answer whether it has an entry to go back to, forward to, or by that offset.",
+          "report": "reads the site's entries in the tab's history",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["navigationHistory.canGoBack"],
+          "note": "The tab's history is the browser's. A page reads the entries of its own site in it, through the Navigation API, and not the ones before and after the site. Answer whether it has an entry to go back to, forward to, or by that offset.",
+          "report": "reads the site's entries in the tab's history",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["navigationHistory.canGoForward"],
+          "note": "The tab's history is the browser's. A page reads the entries of its own site in it, through the Navigation API, and not the ones before and after the site. Answer whether it has an entry to go back to, forward to, or by that offset.",
+          "report": "reads the site's entries in the tab's history",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["navigationHistory.canGoToOffset"],
+          "note": "The tab's history is the browser's. A page reads the entries of its own site in it, through the Navigation API, and not the ones before and after the site. Answer whether it has an entry to go back to, forward to, or by that offset.",
+          "report": "reads the site's entries in the tab's history",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["goBack"],
+          "note": "Move the tab through its history with `history.back()`, `history.forward()` and `history.go()`, within the entries of the page's own site: where the matching `canGo` call answers `false` nothing happens, so the page never leaves its site by one, and an offset of 0 does nothing. A move to another document of the site loads that page, which starts the app over; a move between the entries of one document fires `popstate`.",
+          "report": "moves in the tab's history, within the site",
+          "absent": false,
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["goForward"],
-          "note": "Do nothing: the tab's history is the browser's. The page moves in it itself, with `history.back()`.",
-          "report": "does nothing: the history is the browser's",
+          "note": "Move the tab through its history with `history.back()`, `history.forward()` and `history.go()`, within the entries of the page's own site: where the matching `canGo` call answers `false` nothing happens, so the page never leaves its site by one, and an offset of 0 does nothing. A move to another document of the site loads that page, which starts the app over; a move between the entries of one document fires `popstate`.",
+          "report": "moves in the tab's history, within the site",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["goToIndex"],
-          "note": "Do nothing: the tab's history is the browser's. The page moves in it itself, with `history.back()`.",
-          "report": "does nothing: the history is the browser's",
+          "note": "Move the tab through its history with `history.back()`, `history.forward()` and `history.go()`, within the entries of the page's own site: where the matching `canGo` call answers `false` nothing happens, so the page never leaves its site by one, and an offset of 0 does nothing. A move to another document of the site loads that page, which starts the app over; a move between the entries of one document fires `popstate`.",
+          "report": "moves in the tab's history, within the site",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["goToOffset"],
-          "note": "Do nothing: the tab's history is the browser's. The page moves in it itself, with `history.back()`.",
-          "report": "does nothing: the history is the browser's",
+          "note": "Move the tab through its history with `history.back()`, `history.forward()` and `history.go()`, within the entries of the page's own site: where the matching `canGo` call answers `false` nothing happens, so the page never leaves its site by one, and an offset of 0 does nothing. A move to another document of the site loads that page, which starts the app over; a move between the entries of one document fires `popstate`.",
+          "report": "moves in the tab's history, within the site",
           "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["clearHistory"],
-          "note": "Do nothing: the tab's history is the browser's. The page moves in it itself, with `history.back()`.",
-          "report": "does nothing: the history is the browser's",
-          "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["navigationHistory.goBack"],
-          "note": "Do nothing: the tab's history is the browser's. The page moves in it itself, with `history.back()`.",
-          "report": "does nothing: the history is the browser's",
+          "note": "Move the tab through its history with `history.back()`, `history.forward()` and `history.go()`, within the entries of the page's own site: where the matching `canGo` call answers `false` nothing happens, so the page never leaves its site by one, and an offset of 0 does nothing. A move to another document of the site loads that page, which starts the app over; a move between the entries of one document fires `popstate`.",
+          "report": "moves in the tab's history, within the site",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["navigationHistory.goForward"],
-          "note": "Do nothing: the tab's history is the browser's. The page moves in it itself, with `history.back()`.",
-          "report": "does nothing: the history is the browser's",
+          "note": "Move the tab through its history with `history.back()`, `history.forward()` and `history.go()`, within the entries of the page's own site: where the matching `canGo` call answers `false` nothing happens, so the page never leaves its site by one, and an offset of 0 does nothing. A move to another document of the site loads that page, which starts the app over; a move between the entries of one document fires `popstate`.",
+          "report": "moves in the tab's history, within the site",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["navigationHistory.goToIndex"],
-          "note": "Do nothing: the tab's history is the browser's. The page moves in it itself, with `history.back()`.",
-          "report": "does nothing: the history is the browser's",
+          "note": "Move the tab through its history with `history.back()`, `history.forward()` and `history.go()`, within the entries of the page's own site: where the matching `canGo` call answers `false` nothing happens, so the page never leaves its site by one, and an offset of 0 does nothing. A move to another document of the site loads that page, which starts the app over; a move between the entries of one document fires `popstate`.",
+          "report": "moves in the tab's history, within the site",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["navigationHistory.goToOffset"],
-          "note": "Do nothing: the tab's history is the browser's. The page moves in it itself, with `history.back()`.",
+          "note": "Move the tab through its history with `history.back()`, `history.forward()` and `history.go()`, within the entries of the page's own site: where the matching `canGo` call answers `false` nothing happens, so the page never leaves its site by one, and an offset of 0 does nothing. A move to another document of the site loads that page, which starts the app over; a move between the entries of one document fires `popstate`.",
+          "report": "moves in the tab's history, within the site",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["navigationHistory.length"],
+          "note": "The tab's history is the browser's. A page reads the entries of its own site in it, through the Navigation API, and not the ones before and after the site. Answer how many entries it has, and the position of the current one.",
+          "report": "counts the site's entries in the tab's history",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["navigationHistory.getActiveIndex"],
+          "note": "The tab's history is the browser's. A page reads the entries of its own site in it, through the Navigation API, and not the ones before and after the site. Answer how many entries it has, and the position of the current one.",
+          "report": "counts the site's entries in the tab's history",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["clearHistory"],
+          "note": "Do nothing: the tab's history is the browser's, and a page cannot clear it.",
           "report": "does nothing: the history is the browser's",
           "absent": false,
           "behaviour": "inert",
@@ -4752,7 +4888,7 @@
         {
           "level": "different",
           "members": ["navigationHistory.clear"],
-          "note": "Do nothing: the tab's history is the browser's. The page moves in it itself, with `history.back()`.",
+          "note": "Do nothing: the tab's history is the browser's, and a page cannot clear it.",
           "report": "does nothing: the history is the browser's",
           "absent": false,
           "behaviour": "inert",
@@ -4761,41 +4897,8 @@
         },
         {
           "level": "different",
-          "members": ["navigationHistory.canGoBack"],
-          "note": "Answer `false`.",
-          "report": "always false",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": false,
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["navigationHistory.canGoForward"],
-          "note": "Answer `false`.",
-          "report": "always false",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": false,
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["navigationHistory.canGoToOffset"],
-          "note": "Answer `false`.",
-          "report": "always false",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": false,
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["navigationHistory.removeEntryAtIndex"],
-          "note": "Answer `false`.",
+          "note": "Answers `false`: a page cannot remove an entry of the tab's history.",
           "report": "always false",
           "absent": false,
           "behaviour": "inert",
@@ -4815,30 +4918,8 @@
         },
         {
           "level": "different",
-          "members": ["navigationHistory.length"],
-          "note": "Answers `1`.",
-          "report": "always 1",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": 1,
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["navigationHistory.getActiveIndex"],
-          "note": "Answers `0`.",
-          "report": "always 0",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": 0,
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["navigationHistory.getEntryAtIndex"],
-          "note": "Answers `null`.",
+          "note": "Answers `null`: the web gives a page no title for an entry.",
           "report": "always null",
           "absent": false,
           "behaviour": "inert",
@@ -4849,7 +4930,7 @@
         {
           "level": "different",
           "members": ["navigationHistory.getAllEntries"],
-          "note": "Answers an empty list.",
+          "note": "Answers an empty list: the web gives a page no title for an entry.",
           "report": "always empty",
           "absent": false,
           "behaviour": "inert",

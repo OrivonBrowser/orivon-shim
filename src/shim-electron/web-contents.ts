@@ -10,6 +10,7 @@
 
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
+import { createNavigationHistory, createPageHistory, type NavigationHistory, type PageHistory } from './navigation-history.js'
 import type { CreateWindowModel, IpcMainLike, IpcSide, RealmGlobal, SenderFrame, WebContentsLike } from './seams.js'
 import { unimplementedMember } from './unimplemented.js'
 import { createPageLoad, fileAddress, type LoadFileOptions, type PageLoad, type PageSeat, type PageWindow } from './window-load.js'
@@ -28,6 +29,8 @@ interface State {
   readonly load: PageLoad
   /** `getURL()` of the `webContents`. */
   readonly url: () => string
+  /** The moves and counts of the page's history (`navigation-history.ts`). */
+  readonly history: PageHistory
   /** What `insertCSS` added, by the key it answered. */
   readonly styles: Map<string, { remove: () => void }>
   opener: OpenHandler | undefined
@@ -162,6 +165,8 @@ export class WebContents extends EventEmitter implements WebContentsLike {
   readonly ipc: IpcMainLike
   /** Also `event.senderFrame` of this page's messages. Its `url` is `getURL()`; one page is one frame, in a process of its own as far as an app can tell. */
   readonly mainFrame: SenderFrame
+  /** The entries of the site in the tab's history, and the moves through them. */
+  readonly navigationHistory: NavigationHistory
   readonly [STATE]: State
 
   constructor (env: WindowEnv, id: number, seat: PageSeat) {
@@ -183,6 +188,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       seat,
       side,
       url,
+      history: createPageHistory(() => seat.realm()),
       load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open }),
       styles: new Map(),
       opener: undefined,
@@ -192,6 +198,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       noSession: undefined
     }
     this[STATE] = state
+    this.navigationHistory = createNavigationHistory(() => seat.realm())
     // A page nothing holds loads by itself, whether or not main ever loads a window: what it is sent flows from its own DOM ready.
     const host = seat.host()
     if (host !== undefined && !host.held) void host.whenDomReady().then(open)
@@ -301,6 +308,18 @@ export class WebContents extends EventEmitter implements WebContentsLike {
 
   /** Focuses the page, as far as a browser lets a page take focus. */
   focus (): void { (this[STATE].seat.realm() as PageWindow | undefined)?.focus?.() }
+
+  /** Whether the page's document has the focus, as `BrowserWindow.isFocused` answers it: the window and its page are one here. */
+  isFocused (): boolean { return this[STATE].seat.realm()?.document?.hasFocus?.() === true }
+
+  /** The page's history, in the entries of its own site (`navigation-history.ts`): the moves are `navigationHistory`'s. */
+  canGoBack (): boolean { return this[STATE].history.canGoBack() }
+  canGoForward (): boolean { return this[STATE].history.canGoForward() }
+  canGoToOffset (offset: number): boolean { return this[STATE].history.canGoToOffset(offset) }
+  goBack (): void { this[STATE].history.goBack() }
+  goForward (): void { this[STATE].history.goForward() }
+  goToOffset (offset: number): void { this[STATE].history.goToOffset(offset) }
+  goToIndex (index: number): void { this[STATE].history.goToIndex(index) }
 
   /** Reloads the page. For the tab that starts the app over: main runs again. */
   reload (): void { this[STATE].seat.realm()?.location?.reload() }

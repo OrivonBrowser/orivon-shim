@@ -34,7 +34,7 @@ export function createShell (deps: ShellDeps): ElectronShell {
   }
   return refusingProxy(known, (prop) => DESKTOP_SHELL.has(prop)
     ? refuse(`shell.${prop}`, 'desktop-shell',
-      `shell.${prop} acts on the host's files or desktop, out of scope for an Orivon app by design ` +
+      `shell.${prop} acts on the host's files or desktop, out of scope for a Web3site by design ` +
       '(compatibility-matrix.md Table 2).')
     : notConsidered(`shell.${prop}`))
 }

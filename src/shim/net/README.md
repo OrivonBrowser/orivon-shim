@@ -17,8 +17,14 @@ README's "What it must never import".
 **Socket instances are not wrapped with `refusingProxy`.** A class prototype cannot be replaced by
 a proxy, so `socket.ts` and `dgram-socket.ts` give the Node members a porting app is likely to hit
 as real methods, present so feature detection (`typeof socket.setBroadcast === 'function'`) still
-works. `ref`/`unref` are no-ops returning `this`, as Node's contract allows. The dgram socket
-options throw when called: a silent no-op would report an option as applied that was not.
+works. `ref`/`unref` are no-ops returning `this`, as Node's contract allows. The options of a dgram socket
+are in [`dgram-options.ts`](dgram-options.ts): those that only tune how a datagram travels (`setTTL`, `setMulticastTTL`,
+`setMulticastLoopback`, `setBroadcast`, `setMulticastInterface`, the two buffer sizes) check their arguments and the socket's
+state as Node does, change nothing, and answer what Node answers. The browser sends and receives with its own settings and
+refuses every datagram to a multicast or broadcast address, so no setting could change what is sent. A membership of a
+multicast group would change what the socket receives, so `addMembership` and `addSourceSpecificMembership` refuse with
+`EACCES` and a reason, as a refused bind does, and `dropMembership` and `dropSourceSpecificMembership` throw what Node throws
+for a group never joined.
 
 **[`tls.ts`](tls.ts) passes Node's TLS options to `orivon.net.connectSecure`** (`d-0099`); the
 broker does the handshake and the verification it is asked for. A custom `checkServerIdentity`
@@ -100,8 +106,10 @@ UDP socket records its release, whether its listen was answered, still on its wa
 listen or bind on that port is sent once every release of it is answered, in the order they were made. A listen
 still waiting when its own server is closed is never sent, and after `close()` the same server may listen again
 at once. The table is per port (a loopback and an every-interface bind on one port refuse each other), per
-realm (a Worker has its own), holds only the releases under way, and runs no timer. Two servers that really
-share a port still get Node's `EADDRINUSE`.
+realm (a Worker has its own), and holds only the releases under way. A release ends when the broker answers, and no
+timer decides it; the one timer is the warning of a wait that lasts: after three seconds a listen or bind says once,
+on the console, which port it waits for and what holds it, and goes on waiting. Two servers that really share a
+port still get Node's `EADDRINUSE`.
 
 **[`dgram-socket.ts`](dgram-socket.ts) validates a send before the broker sees it**, as Node does:
 the broker's write path drops a malformed datagram silently.

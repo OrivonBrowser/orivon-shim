@@ -38,6 +38,9 @@ export interface FakeWindow extends RealmGlobal {
   screen: { availWidth: number, availHeight: number }
   /** Moves the page to `address`, as a click on a link inside it would: no reload, no event. */
   go: (address: string) => void
+  /** The entries of the site in the tab's history, in order, and the position of the current one: what the Navigation API lists. */
+  readonly visited: string[]
+  at: number
   /** Calls the listeners of `type` with `event`. */
   fire: (type: string, event: object) => void
 }
@@ -51,9 +54,19 @@ export function fakeWindow (address = 'https://app.example/index.html'): FakeWin
   const styles: FakeElement[] = []
   const dispatched: string[] = []
   const rootStyle: Record<string, string> = {}
+  const visited: string[] = [url.href]
+  let at = 0
   const move = (kind: string, to: string): void => {
     url = new URL(to, url)
     historyCalls.push(`${kind} ${url.pathname}${url.search}${url.hash}`)
+    if (kind === 'push') visited.splice(at + 1, visited.length, url.href)
+    else visited[at] = url.href
+    if (kind === 'push') at += 1
+  }
+  /** What a traversal does: the page is at the entry `to`, which the history keeps within its list. */
+  const traverse = (to: number): void => {
+    at = Math.max(0, Math.min(visited.length - 1, to))
+    url = new URL(visited[at] ?? url.href)
   }
 
   const window: FakeWindow = {
@@ -74,6 +87,9 @@ export function fakeWindow (address = 'https://app.example/index.html'): FakeWin
     screenY: 30,
     screen: { availWidth: 1920, availHeight: 1080 },
     go: (to) => { url = new URL(to, url) },
+    visited,
+    get at () { return at },
+    set at (value: number) { at = value },
     fire: (type, event) => { for (const listener of [...listeners.get(type) ?? []]) listener(event) },
     location: {
       get href () { return url.href },
@@ -85,7 +101,16 @@ export function fakeWindow (address = 'https://app.example/index.html'): FakeWin
     history: {
       state: { kept: true },
       pushState: (_state: unknown, _unused: string, to: string) => { move('push', to) },
-      replaceState: (_state: unknown, _unused: string, to: string) => { move('replace', to) }
+      replaceState: (_state: unknown, _unused: string, to: string) => { move('replace', to) },
+      back: () => { historyCalls.push('back'); traverse(at - 1) },
+      forward: () => { historyCalls.push('forward'); traverse(at + 1) },
+      go: (delta: number) => { historyCalls.push(`go ${String(delta)}`); traverse(at + delta) }
+    } as unknown as History,
+    navigation: {
+      get canGoBack () { return at > 0 },
+      get canGoForward () { return at < visited.length - 1 },
+      get currentEntry () { return { index: at, url: visited[at] } },
+      entries: () => visited.map((href, index) => ({ url: href, index }))
     },
     navigator: { userAgent: 'FakeBrowser/1.0' } as unknown as Navigator,
     document: {
