@@ -227,3 +227,33 @@ describe('session.webRequest, for the requests the shim sends', () => {
     expect(() => webRequest.onCompleted({ urls: ['example.com'] }, () => {})).toThrow(new TypeError('Invalid url pattern example.com: Missing scheme separator.'))
   })
 })
+
+describe('session.webRequest, for the requests the browser sends', () => {
+  /** A listener on each of the eight events that cancels where it can, and notes that it was called. */
+  function listenEverywhere (electron: ElectronModule): string[] {
+    const called: string[] = []
+    const { webRequest } = electron.session.defaultSession
+    for (const name of ['onBeforeRequest', 'onBeforeSendHeaders', 'onSendHeaders', 'onHeadersReceived', 'onResponseStarted', 'onBeforeRedirect', 'onCompleted', 'onErrorOccurred']) {
+      webRequest[name]((_details: unknown, callback?: (response: unknown) => void) => { called.push(name); callback?.({ cancel: true }) })
+    }
+    return called
+  }
+
+  it('the page of a window that keeps web security fetches with the browser\'s own fetch, which never shows a request to a hook', async () => {
+    const other = await server(routes())
+    const { electron, realm, asked } = page([other], true)
+    const called = listenEverywhere(electron)
+    await expect(realm.fetch(`${other.origin}/x`)).rejects.toThrow('Failed to fetch')
+    await expect((await realm.fetch('/own')).text()).resolves.toBe('from the site')
+    expect([asked, called, other.seen]).toEqual([[[`${other.origin}/x`], ['/own']], [], []])
+  })
+
+  it('net.fetch where no cookie of the session applies, and a page without web security asking its own origin, are the browser\'s too', async () => {
+    const other = await server(routes())
+    const { electron, realm, asked } = page([other])
+    const called = listenEverywhere(electron)
+    await expect((await electron.net.fetch(`${SITE}/main`)).text()).resolves.toBe('from the site')
+    await expect((await realm.fetch(`${SITE}/page`)).text()).resolves.toBe('from the site')
+    expect([asked, called]).toEqual([[[`${SITE}/main`], [`${SITE}/page`]], []])
+  })
+})
