@@ -37,6 +37,7 @@
 // request answers an opaque response. No preflight request is sent: the check is made on the answer.
 
 import { clientFetch, opaqueAnswer, type NodeLayer, type ResponseClasses } from './client-fetch.js'
+import type { Connections } from './connections.js'
 import { otherOriginXhr, type XhrDeps } from './other-origins-xhr.js'
 import type { RealmGlobal } from './seams.js'
 import type { CookieAccess } from './session-cookies.js'
@@ -51,6 +52,8 @@ export interface OtherOriginsDeps {
   readonly userAgent: () => string
   /** The session's `webRequest` hooks, read at each request. */
   readonly hooks?: (() => RequestHooks | undefined) | undefined
+  /** The connections the session holds open, read at each request. */
+  readonly connections?: (() => Connections | undefined) | undefined
   /** The `webContents` of the window whose page this is. */
   readonly webContents?: { readonly id: number } | undefined
   /** The origin the page has in Electron, where it is not the site's: a view's page with no boot. */
@@ -142,7 +145,8 @@ export function openToOtherOrigins (realm: PageRealm, deps: OtherOriginsDeps): v
     const asker = { resourceType: 'xhr', webContents: deps.webContents, initiatorOrigin: origin ?? realm.location?.origin } as const
     // The header a browser adds for a page of that origin: to another origin, and to its own for a method that may change something.
     const own = origin !== undefined && (!same || (request.method !== 'GET' && request.method !== 'HEAD')) ? new Headers([['origin', origin]]) : undefined
-    const answer = await clientFetch({ node, access, userAgent: deps.userAgent(), classes, own, page: true, hooks: hooks === undefined ? undefined : { hooks, asker } }, url, request)
+    const connections = deps.connections?.()
+    const answer = await clientFetch({ node, access, userAgent: deps.userAgent(), classes, own, page: true, hooks: hooks === undefined ? undefined : { hooks, asker }, connections }, url, request)
     if (origin === undefined || deps.cors !== true || new URL(answer.url || url.href).origin === origin) return answer
     if (request.mode !== 'no-cors' && allows(answer.headers, origin, request.credentials === 'include')) return answer
     await answer.body?.cancel().catch(() => {})

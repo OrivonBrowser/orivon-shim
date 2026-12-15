@@ -29,7 +29,7 @@ import { createProtocol } from './protocol.js'
 import { createSafeStorage } from './safe-storage.js'
 import { createScreen, type ScreenRealm } from './screen.js'
 import type { CreateWindowModel, ModuleFactory, RealmGlobal, RuntimeApi, RuntimeEnv, RuntimeFactories } from './seams.js'
-import { appUserAgent, createSession, type ElectronSession } from './session.js'
+import { appUserAgent, createSession, sessionConnections, type ElectronSession } from './session.js'
 import { cookieAccess } from './session-cookies.js'
 import { createShell } from './shell.js'
 import { Tray } from './tray.js'
@@ -134,7 +134,8 @@ function asBuffer (global: RealmGlobal, data: Uint8Array): unknown {
 /**
  * What a request the shim's client sends in `session` goes with, each read at the request: the session's cookies and
  * its `webRequest` hooks; the user agent the app gave its `setUserAgent`, as Electron sends it, and else the browser's
- * own, which a server receives from every other request of the page; and the realm's Node layer to send it with.
+ * own, which a server receives from every other request of the page; the session's open connections, where the
+ * request's is noted; and the realm's Node layer to send it with.
  */
 function sessionNetwork (global: RealmGlobal, session: () => unknown): MainNetwork {
   const of = (): { cookies?: unknown, webRequest?: unknown } | undefined => session() as { cookies?: unknown, webRequest?: unknown } | undefined
@@ -143,6 +144,7 @@ function sessionNetwork (global: RealmGlobal, session: () => unknown): MainNetwo
     node: () => nodeLayer(global),
     userAgent: () => appUserAgent(of()) ?? browserUserAgent(global.navigator),
     hooks: () => webRequestHooks(of()?.webRequest),
+    connections: () => sessionConnections(of()),
     warn: (message) => { warn(message) }
   }
 }
@@ -160,6 +162,7 @@ const windowModel: CreateWindowModel = (env) => createWindowModel(env, {
       cookies: () => cookieAccess(network.cookies()),
       userAgent: network.userAgent,
       hooks: network.hooks,
+      connections: network.connections,
       webContents: contents,
       origin: page?.origin,
       cors: page?.cors,

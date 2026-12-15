@@ -152,7 +152,10 @@ lower case and escaped, as Electron names the folder, `/` included), and any oth
 window opened with `webPreferences.session`, or else `webPreferences.partition`, is in that session: its
 `webContents.session` is that one, and its page's requests to another origin go with that session's cookies and pass its
 hooks. `fromPath` answers `defaultSession`. What a page keeps in the browser (`localStorage`, `indexedDB`, `caches`) is the
-site's one storage whatever its window's session. The rows that do nothing, reject or throw go on the sessions' shared
+site's one storage whatever its window's session. The connections the shim's client holds open for a session's requests
+are noted with it (`connections.ts`): `closeAllConnections` closes them, failing what is in flight as aborted, and
+resolves once they are closed; `clearData`, as `clearStorageData`, clears the session's cookies and leaves the
+browser's storage of the site. The rows that do nothing, reject or throw go on the sessions' shared
 prototype (`inert.ts`), so a partition's session has them too.
 
 **`session.cookies` is a store of the session's own, and only the shim's requests send it (`cookie-jar.ts`,

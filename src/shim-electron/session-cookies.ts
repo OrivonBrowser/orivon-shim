@@ -38,13 +38,15 @@ export interface SessionCookies extends EventEmitter {
 
 /**
  * What the shim's own requests (`net.fetch`, a page without web security) ask of the jar: the header an address
- * carries, and keeping what an answer sets; and what `session.clearStorageData` asks: taking every cookie out, or
- * those of one host.
+ * carries, and keeping what an answer sets; and what `session.clearStorageData` and `session.clearData` ask: taking
+ * every cookie out, those of one host, or those a test picks.
  */
 export interface CookieAccess {
   header: (url: string) => Promise<string>
   keep: (url: string, lines: readonly string[]) => Promise<void>
   clear: (host?: string) => Promise<void>
+  /** Takes out the cookies `matches` answers `true` for, given a test of whether a cookie's domain is a host or a domain over it. */
+  clearWhere: (matches: (covers: (host: string) => boolean) => boolean) => Promise<void>
 }
 
 const ACCESS = Symbol.for('orivon.electron.cookieAccess')
@@ -126,7 +128,8 @@ export function createSessionCookies (deps: CookiesDeps = {}): SessionCookies {
   const access: CookieAccess = {
     header: (url) => run(() => ({ result: jar.header(url), changes: [] })),
     keep: async (url, lines) => run(() => ({ result: undefined, changes: jar.setFromResponse(url, lines) })),
-    clear: async (host) => run(() => ({ result: undefined, changes: jar.clear(host) }))
+    clear: async (host) => run(() => ({ result: undefined, changes: jar.clear(host) })),
+    clearWhere: async (matches) => run(() => ({ result: undefined, changes: jar.clearWhere(matches) }))
   }
   // A symbol key: no listing of the object shows it, and the guard of page globals reads no computed `defineProperty`.
   return Object.assign(cookies, { [ACCESS]: access })

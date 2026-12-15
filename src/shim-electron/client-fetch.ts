@@ -18,6 +18,7 @@
 // answers is what is sent, and what the answer is taken to be: a `Set-Cookie` is kept only once `onHeadersReceived`
 // has had its say, and a request a hook cancels fails as one the browser blocked.
 
+import type { Connections } from './connections.js'
 import type { CookieAccess } from './session-cookies.js'
 import { internalRedirect, netError, type AnswerHead, type Asker, type HookTrip, type Outgoing, type RequestHooks } from './web-request.js'
 
@@ -78,6 +79,8 @@ export interface ClientOptions {
   readonly page: boolean
   /** The app's `session.webRequest` hooks, and who asks: each step of the request is shown to them. */
   readonly hooks?: { readonly hooks: RequestHooks, readonly asker: Asker } | undefined
+  /** The session's open connections: each request's is noted there until it is closed, so the session can close it. */
+  readonly connections?: Connections | undefined
 }
 
 const MAX_REDIRECTS = 20
@@ -90,9 +93,14 @@ type Answer = AnswerHead & { readonly body: NodeAnswer }
 const parse = (text: string): URL | undefined => { try { return new URL(text) } catch { return undefined } }
 const setCookieLines = (raw: readonly string[]): string[] => raw.filter((_, at) => at % 2 === 1 && raw[at - 1]?.toLowerCase() === 'set-cookie')
 
-/** One request, one answer: the realm's client with the headers as given. An abort destroys the request and rejects with its reason. */
-function send (node: NodeLayer, url: URL, method: string, headers: ReadonlyMap<string, string>, body: Uint8Array | undefined, signal: AbortSignal): Promise<Answer> {
+/**
+ * One request, one answer: the realm's client with the headers as given. An abort destroys the request and rejects with
+ * its reason. The connection is noted in `connections` until it is closed; closing it from there fails the request, or
+ * its answer's body, with the error it is given.
+ */
+function send (node: NodeLayer, url: URL, method: string, headers: ReadonlyMap<string, string>, body: Uint8Array | undefined, signal: AbortSignal, connections?: Connections): Promise<Answer> {
   return new Promise((resolve, reject) => {
+    let answered: NodeAnswer | undefined
     const client = url.protocol === 'https:' ? node.https : node.http
     const request = client.request({
       protocol: url.protocol,
@@ -103,8 +111,16 @@ function send (node: NodeLayer, url: URL, method: string, headers: ReadonlyMap<s
       headers: Object.fromEntries(headers)
     }, (answer) => {
       signal.removeEventListener('abort', stop)
+      answered = answer
       resolve({ status: answer.statusCode ?? 0, statusText: answer.statusMessage ?? '', httpVersion: answer.httpVersion ?? '1.1', raw: answer.rawHeaders, body: answer })
     })
+    if (connections !== undefined) {
+      const closed = connections.open((error) => {
+        answered?.destroy(error)
+        request.destroy(error)
+      })
+      request.on('close', closed)
+    }
     function stop (): void {
       reject(signal.reason)
       request.destroy()
@@ -258,7 +274,7 @@ export async function clientFetch (options: ClientOptions, first: URL, request: 
     }
     if (body !== undefined) headers.set('content-length', String(body.length))
     else headers.delete('content-length')
-    let answer: Answer = await send(node, url, method, headers, body, signal).catch((error: unknown) => { throw fail(error) })
+    let answer: Answer = await send(node, url, method, headers, body, signal, options.connections).catch((error: unknown) => { throw fail(error) })
     if (trip !== undefined) {
       const { body: stream } = answer
       const head = await trip.headersReceived(sent, answer).catch((error: unknown) => { stream.destroy(); throw fail(error) })

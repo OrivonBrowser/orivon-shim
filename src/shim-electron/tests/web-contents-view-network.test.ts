@@ -123,6 +123,23 @@ describe('the page of a view loaded from a data: address with baseURLForDataURL'
     expect(closed.seen.map((entry) => entry.url)).toEqual(['/x', '/ping'])
   })
 
+  it('a request of the page is one of the view\'s session\'s connections, which closeAllConnections closes', async () => {
+    const silent = await serve(() => {})
+    servers.push(silent)
+    const electron = await tab([silent])
+    const worker = electron.session.fromPartition('worker')
+    const view = new electron.WebContentsView({ webPreferences: { session: worker } })
+    await view.webContents.loadURL(PAGE, { baseURLForDataURL: `${silent.origin}/` })
+    const waiting = view.webContents.executeJavaScript(asked('/never'))
+    const pending = async (): Promise<unknown> => await Promise.race([waiting, new Promise((resolve) => { setTimeout(() => { resolve('pending') }, 20) })])
+    await expect(pending()).resolves.toBe('pending')
+    // Another session's connections are not the view's.
+    await electron.session.defaultSession.closeAllConnections()
+    await expect(pending()).resolves.toBe('pending')
+    await worker.closeAllConnections()
+    await expect(waiting).resolves.toBe('failed: Failed to fetch')
+  })
+
   it('its XMLHttpRequest asks its own origin with the session\'s cookies', async () => {
     const own = await server('own')
     const electron = await tab([own])
