@@ -231,8 +231,8 @@ const CONTENTS_ROWS: readonly SupportRow[] = [
     'error that names it for any other address.',
     'answers the page already open'),
   ...each('webContents')('different', 'send postMessage',
-    'Reach the page\'s `ipcRenderer` listeners of the channel in a later task, queued until the page\'s `dom-ready`. In the tab the arguments ' +
-    'arrive as the same objects, not copies.',
+    'Reach the page\'s `ipcRenderer` listeners of the channel in a later task, queued until the page\'s `dom-ready`. The arguments arrive ' +
+    'copied, as Electron\'s IPC copies them.',
     'reaches the page\'s ipcRenderer listeners'),
   ...each('webContents')('partial', LISTEN,
     'The load events fire, in Electron\'s order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and ' +
@@ -286,16 +286,18 @@ const CONTENTS_ROWS: readonly SupportRow[] = [
 ]
 
 const IPC_ROWS: readonly SupportRow[] = [
-  ...of('ipcMain')('different', `handle handleOnce removeHandler ${LISTEN}`,
-    `${ONE_REALM} In the tab, arguments and answers arrive as the same objects, not copies, so a function passes where Electron would throw; the ` +
-    'page of a hidden window gets copies. The event carries `sender`, `senderFrame`, `frameId`, `processId`, `reply`, `returnValue` and `ports`.',
-    'runs in the page; arguments are not copied'),
+  ...of('ipcMain')('works', `handle handleOnce removeHandler ${LISTEN}`,
+    `${ONE_REALM} Arguments and answers are copied all the same, as Electron's IPC copies them: an instance of a class arrives as a plain ` +
+    'object of its own data, a `Buffer` as a `Uint8Array`, and a function, a promise, a DOM node or a `Blob` throws ' +
+    '`An object could not be cloned.` at the send. The event carries `sender`, `senderFrame`, `frameId`, `processId`, `reply`, ' +
+    '`returnValue` and `ports`.',
+    ''),
   ...of('ipcMain')('works', EMITTER, 'A message from a page is delivered by calling `emit`, read at each delivery, so an app that replaces ' +
     '`ipcMain.emit` sees every one.', ''),
-  ...of('ipcRenderer', 'renderer')('different', `send invoke ${LISTEN}`,
+  ...of('ipcRenderer', 'renderer')('works', `send invoke ${LISTEN}`,
     '`send` reaches the main-side listeners of its channel in a later task, never the `ipcRenderer` ones. `invoke` rejects, as Electron\'s does, ' +
-    'on a channel with no handler.',
-    'runs in the page; arguments are not copied'),
+    'on a channel with no handler. Their arguments are copied as Electron\'s IPC copies them, in the tab as in a hidden window.',
+    ''),
   ...of('ipcRenderer', 'renderer')('different', 'sendSync', 'Delivers what the page sent earlier, then runs the channel\'s main-side listeners on the ' +
     'spot and answers what one set as `returnValue`. Throws an error that names it when none set it.', 'answers on the spot; throws when no listener answers'),
   ...of('ipcRenderer', 'renderer')('works', 'postMessage', '', ''),

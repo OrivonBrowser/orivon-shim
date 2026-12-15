@@ -171,7 +171,8 @@ describe('the smallest whole app, as a build starts it', () => {
     pages.push(held)
     held.global.orivon = toyOrivon()
     held.global.process = toyProcess()
-    Object.assign(held.view, { disk, steps })
+    // The IPC bus copies each message with the page's `structuredClone`, which every browser has and the test DOM lacks.
+    Object.assign(held.view, { disk, steps, structuredClone })
 
     boot(held)
     held.parsed()

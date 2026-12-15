@@ -1,6 +1,7 @@
-// What crosses realms on the IPC bus, and the MessagePorts that travel with a message. A hidden window's page lives
-// in a frame's realm: what it sends is copied into this realm, and what it is sent or answered is copied with the
-// frame's own `structuredClone`, so each side holds objects of its own realm.
+// What crosses realms on the IPC bus, and the MessagePorts that travel with a message. Every message is copied, as
+// Electron's IPC copies it (`ipc-copy.test.ts` says what arrives). A hidden window's page lives in a frame's realm:
+// what it sends is copied into this realm, and what it is sent or answered is copied with the frame's own
+// `structuredClone`, so each side holds objects of its own realm.
 
 import { describe, expect, it, vi } from 'vitest'
 import { MessageChannelMain, MessagePortMain, createIpcBus, ipcModule, type IpcEvent } from '../ipc.js'
@@ -26,7 +27,7 @@ function thrownBy (run: () => unknown): unknown {
 type PageEvent = IpcRendererEvent & { readonly ports: readonly MessagePort[] }
 
 describe('one realm', () => {
-  it('arguments and answers are the same objects, never copies', async () => {
+  it('arguments and answers are copies there too, as Electron\'s are, never the sender\'s own objects', async () => {
     const { tasks, bus, tab } = busWithTab()
     const value = { list: [1, 2] }
     const seen: unknown[] = []
@@ -40,7 +41,9 @@ describe('one realm', () => {
     tab.send('back', value)
     await tasks.drain()
     expect(seen).toHaveLength(4)
-    expect([...seen, answered, await invoked].every((each) => each === value)).toBe(true)
+    const all = [...seen, answered, await invoked]
+    expect(all).toEqual(Array(6).fill(value))
+    expect(all.some((each) => each === value)).toBe(false)
   })
 })
 
@@ -161,7 +164,7 @@ describe('ports', () => {
     for (const port of [a.port1, a.port2, b.port2, moved]) port.close()
   })
 
-  it('ipcRenderer.postMessage hands main its ports as MessagePortMain on event.ports, through webContents.ipc then ipcMain, the message unchanged in one realm', async () => {
+  it('ipcRenderer.postMessage hands main its ports as MessagePortMain on event.ports, through webContents.ipc then ipcMain, the message a copy in one realm too', async () => {
     const { tasks, bus, tab } = busWithTab()
     const channel = new MessageChannel()
     const message = { hello: 'main' }
@@ -173,7 +176,7 @@ describe('ports', () => {
     expect(events).toHaveLength(2)
     const [event, value] = events[0] as [IpcEvent, unknown]
     expect(events[1]?.[0]).toBe(event)
-    expect(value).toBe(message)
+    expect([value, value === message, events[1]?.[1]]).toEqual([message, false, value])
     expect(event.ports).toHaveLength(1)
     expect(event.ports[0]).toBeInstanceOf(MessagePortMain)
     const heard = new Promise((resolve) => { channel.port2.onmessage = (received) => { resolve(received.data) } })

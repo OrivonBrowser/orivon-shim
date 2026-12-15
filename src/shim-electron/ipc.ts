@@ -2,12 +2,15 @@
 // its `webContents.ipc`. Main and the pages are code of one tab (or of the tab and a hidden frame of the same
 // origin), so a message is a call inside the page: no capability is involved and nothing reaches the broker. The two
 // directions never meet, as in Electron: what a page sends reaches main-side listeners only, and what main sends to
-// a `webContents` reaches that page's `ipcRenderer` only. `seams.ts` gives the order every member keeps; this file
-// also gives what an app can read off Electron's own: its error messages, the `webContents` events `ipc-message` and
-// `ipc-message-sync`, an `error` listener on every `ipcMain`, and `MessageChannelMain`.
+// a `webContents` reaches that page's `ipcRenderer` only. Every argument and answer is copied at the send as
+// Electron's IPC copies it, in one realm as across two (`ipc-copy.ts`), so the receiver never holds the sender's
+// object. `seams.ts` gives the order every member keeps; this file also gives what an app can read off Electron's own:
+// its error messages, the `webContents` events `ipc-message` and `ipc-message-sync`, an `error` listener on every
+// `ipcMain`, and `MessageChannelMain`.
 
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
+import { copyPacket, NOT_CLONED, NOT_SERIALIZED, type Packet } from './ipc-copy.js'
 import type {
   CreateIpcBus, IpcBus, IpcHandler, IpcInvokeEvent, IpcMainEvent, IpcMainLike, IpcRendererEvent, IpcRendererLike,
   IpcSide, ModuleFactory, RealmGlobal, RuntimeEnv, SenderFrame, WebContentsLike
@@ -73,32 +76,6 @@ class IpcMain extends EventEmitter implements IpcMainLike {
   }
 
   removeHandler (channel: string): void { this[HANDLERS].delete(channel) }
-}
-
-// ---- Copies between realms
-
-/** One message's values: its arguments, and the ports it moves. Copied as one value, so arguments that share an object still share it. */
-interface Packet { readonly args: readonly unknown[], readonly ports: readonly unknown[] }
-type Clone = (value: unknown, options: { transfer: unknown[] }) => unknown
-
-/** Electron's errors for a value it cannot copy: what a page sends or answers, and what `webContents.send` sends. */
-const NOT_CLONED = 'An object could not be cloned.'
-const NOT_SERIALIZED = 'Failed to serialize arguments'
-
-/** The `structuredClone` of `realm`, which makes objects of that realm; this realm's own where it has none. */
-function clonerOf (realm: RealmGlobal | undefined): Clone {
-  const clone = realm?.structuredClone as Clone | undefined
-  if (clone === undefined) return (value, options) => structuredClone(value, options as StructuredSerializeOptions)
-  return (value, options) => clone.call(realm, value, options)
-}
-
-/** `packet` copied with `clone`, its ports moved; a value that cannot be copied throws `failure` as a plain `Error`, as Electron's does. */
-function carry (clone: Clone, packet: Packet, failure: string): Packet {
-  try {
-    return clone(packet, { transfer: [...packet.ports] }) as Packet
-  } catch {
-    throw new Error(failure)
-  }
 }
 
 // ---- Ports
@@ -222,10 +199,12 @@ function joinSide (env: BusEnv, ipcMain: IpcMain, sender: WebContentsLike, realm
       run()
     })
   }
-  /** What the page sends, as main holds it: the same values in one realm, copies made in this one from another. */
-  const toMain = (packet: Packet): Packet => realm === undefined ? packet : carry(clonerOf(env.global), packet, NOT_CLONED)
+  /** The page's realm: the frame's for a window whose page is not the tab's, else main's own. */
+  const page = (): RealmGlobal => realm?.() ?? env.global
+  /** What the page sends, as main holds it: Electron's copy, made in main's realm from the page's own values. */
+  const toMain = (packet: Packet): Packet => copyPacket(packet, env.global, page(), NOT_CLONED)
   /** One answer of main's, as the page holds it. */
-  const answerToPage = (value: unknown): unknown => realm === undefined ? value : carry(clonerOf(realm()), { args: [value], ports: [] }, NOT_CLONED).args[0]
+  const answerToPage = (value: unknown): unknown => copyPacket({ args: [value], ports: [] }, page(), env.global, NOT_CLONED).args[0]
 
   /** Delivers to main: the sender's own event when there is one, then `webContents.ipc`, then `ipcMain`, each `emit` read now. */
   const deliver = (own: string | null, channel: string, event: IpcEvent, args: readonly unknown[]): void => {
@@ -234,15 +213,15 @@ function joinSide (env: BusEnv, ipcMain: IpcMain, sender: WebContentsLike, realm
     guard(ipcMain, channel, event, ...args)
   }
 
-  /** Sends to the page. Copied at once into the frame's realm, or into this one until the frame exists, so a value that cannot be copied throws here. */
+  /** Sends to the page. Copied at once into the page's realm, or into main's until the frame exists, so a value that cannot be copied throws here. */
   const toPage = (channel: string, packet: Packet, failure: string): void => {
     const there = realm?.()
-    let copy = realm === undefined ? packet : carry(clonerOf(there ?? env.global), packet, failure)
+    let copy = copyPacket(packet, there ?? env.global, env.global, failure)
     const deliverToPage = (): void => {
       env.task(() => {
         if (realm !== undefined && there === undefined) {
           const now = realm()
-          try { if (now !== undefined) copy = carry(clonerOf(now), copy, failure) } catch (error) { env.report(error); return }
+          try { if (now !== undefined) copy = copyPacket(copy, now, env.global, failure) } catch (error) { env.report(error); return }
         }
         const event: PageEvent = { sender: ipcRenderer, ports: copy.ports as MessagePort[] }
         guard(ipcRenderer, channel, event, ...copy.args)

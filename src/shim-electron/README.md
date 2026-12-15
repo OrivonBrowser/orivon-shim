@@ -96,8 +96,9 @@ is what the browser gives per tab: the origin and its grants, so a socket the fr
 frame's `window.orivon` is the tab's, reached through the crossing below. The frame's runtime is seated by the tab's
 (`RuntimeApi.adopt`), and its `electron` is over the same app: its `ipcRenderer`, its `contextBridge`,
 `getCurrentWindow()` and `getCurrentWebContents()` are the frame's, and every other member is the tab's. Nothing of
-the tab's realm is shared by reference: a message between the two is structured-cloned (`ipc.ts`), as Electron's IPC
-copies it, and what the frame reaches of `orivon` and of the tab's `electron` passes through the crossing of the two
+the tab's realm is shared by reference: a message between the two is copied as Electron's IPC copies it (below), from
+the sender's own values, since the sends of the frame's `ipcRenderer` are handed what the page passes them as it is,
+and what the frame reaches of `orivon` and of the tab's `electron` passes through the crossing of the two
 realms (`realm-crossing.ts`), as `@electron/remote` reaches main's objects: data is copied into the receiver's
 classes (bytes and errors among them, an error with its `code` and other own properties), a promise is the
 receiver's, a stream carries its chunks across, and a function or another object is a stand-in of the receiver's
@@ -258,9 +259,13 @@ the channel's main-side listeners on the spot and answers the first `returnValue
 recommends always setting `returnValue` and gives an unanswered call no meaning, so that case throws an
 `ElectronShimError` (`invalid-usage`) naming the channel, telling no listener, a silent one and an async one apart: the
 answer has to be set before the listener's first `await`, and an app that needs a late answer calls `invoke`. `invoke`
-asks `webContents.ipc`'s handler first and rejects with Electron's `Error invoking remote method` message. In one realm
-arguments are the same objects; a hidden frame's are copied with `structuredClone`. `on`, `once`, `addListener`, `off`,
-`removeListener` and `removeAllListeners` return the emitter as Electron's do.
+asks `webContents.ipc`'s handler first and rejects with Electron's `Error invoking remote method` message. Every
+argument and answer is copied at the send as Electron's IPC copies it, in one realm as across two (`ipc-copy.ts`): the
+receiver realm's `structuredClone` of the sender's values, so an instance of a class arrives as a plain object of its
+own data and a `Buffer` as a `Uint8Array`, and Electron's error, `An object could not be cloned.` (`Failed to serialize
+arguments` for `webContents.send` and `event.reply`), for a function, a promise, a symbol, a weak collection, and an
+object of the platform or a `SharedArrayBuffer`, which Electron's main has no class for though a page's clone would copy
+it. `on`, `once`, `addListener`, `off`, `removeListener` and `removeAllListeners` return the emitter as Electron's do.
 
 **`powerSaveBlocker` is a counter over one `navigator.wakeLock` screen lock (`power-save-blocker.ts`).** The web offers
 only a `'screen'` lock, so both types map to it: `prevent-display-sleep` is exactly that, and `prevent-app-suspension`
