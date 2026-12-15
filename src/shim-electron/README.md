@@ -122,17 +122,30 @@ the sync trio cannot be (`safe-storage.ts` says why), and `false` is the signal 
 and AirGap Vault's documented non-keyring fallbacks check for.
 
 **`session.cookies` is a store of the session's own, and only the shim's requests send it (`cookie-jar.ts`,
-`session-cookies.ts`, `cookie-fetch.ts`, `cookie-storage.ts`).** In Electron an app's session has a cookie store that
-nothing else shares, and so it does here: the jar is never the person's browser cookies for the site or for any other (a
-page can write neither, and must not). `get`, `set`, `remove`, `flushStore` and the `changed` event
+`session-cookies.ts`, `cookie-fetch.ts`, `client-fetch.ts`, `cookie-storage.ts`).** In Electron an app's session has a
+cookie store that nothing else shares, and so it does here: the jar is never the person's browser cookies for the site or
+for any other (a page can write neither, and must not). `get`, `set`, `remove`, `flushStore` and the `changed` event
 (`event, cookie, cause, removed`) are Electron's; a cookie with an expiry is written to `<sessionData>/Network/Cookies.json`
 of the app's private files and is back at the next start, and one without lasts until the page goes. A page's `fetch`
-cannot send a `Cookie` header, so the cookies reach a server one way: `net.fetch` and `session.fetch` ask the jar, and when
-a cookie applies to the address (or the app wrote a `Cookie` header itself, which a page drops) the request is made by the
-realm's own `http` or `https` over `orivon.net`, redirects included, and each `Set-Cookie` of an answer is kept. Every other
-request is the page's `fetch` untouched, and the page's own `fetch`, images, frames and `document.cookie` neither send these
-cookies nor change the jar. The client asks for `identity` encoding and decodes an answer that comes compressed anyway; it
+cannot send a `Cookie` header, so the cookies reach a server through the shim's own client (`client-fetch.ts`): the realm's
+`http` or `https` over `orivon.net`, redirects included, with each `Set-Cookie` of an answer kept. Two callers use it.
+`net.fetch` and `session.fetch` ask the jar, and hand it a request a cookie applies to (or one where the app wrote a
+`Cookie` header itself, which a page drops); and the page of a window opened with `webSecurity: false` hands it every
+request to another origin (below). Every other request is the page's `fetch` untouched, and images, frames,
+`document.cookie` and the `fetch` of a page that keeps web security neither send these cookies nor change the jar. The
+client sends the session's user agent, asks for `identity` encoding and decodes an answer that comes compressed anyway; it
 does not know the public suffix list. Electron's `net.request` is not built, so nothing else sends.
+
+**A window opened with `webPreferences.webSecurity: false` has a page without the same-origin policy
+(`other-origins.ts`, `other-origins-xhr.ts`).** In Electron such a page reads any site's answers and its requests carry the
+session's cookies. The window model reads the option and hands the page's realm, before any of its scripts runs, to
+`openToOtherOrigins`, which `factories.ts` gives it: the tab's as the first window is constructed, a frame's as a later
+window's frame joins. That page's `fetch`, and its `XMLHttpRequest` for an asynchronous request, send a request to an http
+or https address of another origin through the shim's client: the host needs the site's network permission, the
+session's cookies that apply go with it and none of the person's, and the answer is readable, as a page's own of its origin
+is. A request to the page's own origin, any other address, a synchronous `XMLHttpRequest`, and every request of a page with
+no Node layer stay the browser's. The tab's realm is main's too, so main's `fetch` takes the same way once such a first
+window exists.
 
 **`app-links.ts` backs the links half of `app` on `orivon.app`, and answers differently from Electron where the person
 decides.** `setAsDefaultProtocolClient(scheme)` returns at once, as Electron's does, but the answer is `true` only when the

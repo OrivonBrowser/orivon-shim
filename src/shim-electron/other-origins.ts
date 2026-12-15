@@ -1,0 +1,133 @@
+// The page of a window an app opened with `webPreferences.webSecurity: false`.
+//
+// In Electron such a page has no same-origin policy: its `fetch` reads the answer of any site, with no CORS check,
+// and each request carries the cookies of the app's session (what main set with `session.cookies.set`, and what
+// earlier answers set). In a tab the page's `fetch` is the browser's, which applies CORS and sends only the person's
+// own browser cookies, never the app's. So the window model hands the page of such a window to `openToOtherOrigins`
+// before any script of it runs, and the page's `fetch` then gives a request to another origin, at an http or https
+// address, to the shim's client (`client-fetch.ts`): it leaves over the site's network permission, with the session's
+// cookies that apply and none of the person's, and the page reads the answer. A request to the page's own origin, or
+// at any other address (`data:`, `blob:`), is the browser's `fetch`, called with what the page gave, and so is every
+// request of a page with no Node layer to send with, which is said once. The page of a window that keeps web
+// security keeps the browser's `fetch`, untouched.
+//
+// Its `XMLHttpRequest` is the browser's class with the same choice made at `open` (`other-origins-xhr.ts`): an
+// asynchronous request to another origin is sent by the shim's client and read as the standard says, and any other is
+// the browser's own. A synchronous one cannot wait on that client, and stays the browser's, under its CORS rules.
+//
+// What the answer has of the browser's: a `Response` of the page's realm, of `type` `basic` as an answer a page may
+// read is, at the address it came from and `redirected` after a redirect, its body streamed. `redirect: 'manual'`
+// answers an opaque redirect and `'error'` rejects. An abort rejects with the signal's reason, or errors the body once
+// the answer has come. `credentials: 'omit'` sends no cookie and keeps none; with any other the session's are sent,
+// and every `mode` reads the answer, as in a page without web security. What it has not: the body of the request is
+// read whole before it is sent; the browser's own headers (`Origin`, `Referer`, `Accept-Language`, `Sec-Fetch-*`) are
+// not added, and the ones a page may not write are not sent; `cache`, `integrity`, `keepalive` and `priority` are not
+// applied, and no answer comes from the browser's cache.
+
+import { clientFetch, type NodeLayer, type ResponseClasses } from './client-fetch.js'
+import { otherOriginXhr, type XhrDeps } from './other-origins-xhr.js'
+import type { RealmGlobal } from './seams.js'
+import type { CookieAccess } from './session-cookies.js'
+
+export interface OtherOriginsDeps {
+  /** The realm's `http`, `https` and `zlib`, read at each request: `undefined` in a page with no Node layer. */
+  readonly node: () => NodeLayer | undefined
+  /** The cookies of the session, read at each request. */
+  readonly cookies: () => CookieAccess | undefined
+  /** The session's user agent, read at each request. */
+  readonly userAgent: () => string
+  readonly warn: (message: string) => void
+}
+
+type PageFetch = (input: unknown, ...rest: unknown[]) => Promise<Response>
+
+/** A page's realm, as much of it as is read here. A realm a test builds may lack the classes: the runtime's own are used then. */
+interface PageRealm extends RealmGlobal {
+  fetch?: PageFetch
+  readonly Request?: typeof Request
+  readonly Response?: typeof Response
+  readonly Headers?: typeof Headers
+  readonly ReadableStream?: typeof ReadableStream
+  XMLHttpRequest?: typeof XMLHttpRequest
+  readonly Event?: typeof Event
+  readonly ProgressEvent?: typeof ProgressEvent
+  readonly DOMException?: typeof DOMException
+  readonly AbortController?: typeof AbortController
+  readonly Blob?: typeof Blob
+  readonly DOMParser?: typeof DOMParser
+  readonly XMLSerializer?: typeof XMLSerializer
+}
+
+const opened = new WeakSet<object>()
+
+/** Whether `input` is a `Request`, of any realm. */
+const isRequest = (input: unknown): input is Request =>
+  typeof input === 'object' && input !== null && typeof (input as { url?: unknown }).url === 'string' && typeof (input as { method?: unknown }).method === 'string'
+
+/** The address `input` names, resolved as the page's `fetch` resolves it; `undefined` where it names none. */
+function addressOf (realm: PageRealm, input: unknown): URL | undefined {
+  try {
+    const text = isRequest(input) ? input.url : input instanceof URL ? input.href : String(input)
+    return new URL(text, realm.document?.baseURI ?? realm.location?.href)
+  } catch {
+    return undefined
+  }
+}
+
+/** Whether `url` is an http or https address of an origin other than the page's. */
+function isOther (realm: PageRealm, url: URL): boolean {
+  return (url.protocol === 'http:' || url.protocol === 'https:') && url.origin !== realm.location?.origin
+}
+
+/**
+ * Gives `realm`, the page of a window without web security, the `fetch` and the `XMLHttpRequest` the comment at the
+ * top of this file says. Once per realm.
+ */
+export function openToOtherOrigins (realm: PageRealm, deps: OtherOriginsDeps): void {
+  const own = realm.fetch
+  if (opened.has(realm) || typeof own !== 'function') return
+  opened.add(realm)
+  const classes: ResponseClasses = { Response: realm.Response ?? Response, Headers: realm.Headers ?? Headers, ReadableStream: realm.ReadableStream ?? ReadableStream }
+  const PageRequest = realm.Request ?? Request
+  let said = false
+  const browsers = (input: unknown, rest: readonly unknown[]): Promise<Response> => own.apply(realm, [input, ...rest])
+
+  /** The Node layer to send another origin's request with, or `undefined`, said once, where the page has none. */
+  const layer = (): NodeLayer | undefined => {
+    const node = deps.node()
+    if (node === undefined && !said) {
+      said = true
+      deps.warn('fetch: this window was opened with webSecurity false, but its page has no Node layer to send a request to another origin with, ' +
+        'so the request is the browser\'s own, under its CORS rules, and carries no cookie of the session.')
+    }
+    return node
+  }
+  const send = async (node: NodeLayer, request: Request): Promise<Response> => {
+    const access = request.credentials === 'omit' ? undefined : deps.cookies()
+    return await clientFetch({ node, access, userAgent: deps.userAgent(), classes, page: true }, new URL(request.url), request)
+  }
+
+  realm.fetch = function fetch (input: unknown, ...rest: unknown[]): Promise<Response> {
+    const url = addressOf(realm, input)
+    const node = url !== undefined && isOther(realm, url) ? layer() : undefined
+    if (node === undefined) return browsers(input, rest)
+    return (async () => {
+      // The page's own Request reads the arguments as the browser's fetch would: what it refuses rejects here, and a header a page may not write is dropped.
+      return await send(node, new PageRequest(input as RequestInfo, rest[0] as RequestInit | undefined))
+    })()
+  }
+
+  const { XMLHttpRequest: Native, Event: PageEvent, ProgressEvent: PageProgress, DOMException: PageException } = realm
+  if (typeof Native !== 'function' || PageEvent === undefined || PageProgress === undefined || PageException === undefined) return
+  const xhrRealm: XhrDeps['realm'] = { Request: PageRequest, AbortController: realm.AbortController ?? AbortController, Event: PageEvent, ProgressEvent: PageProgress, DOMException: PageException }
+  realm.XMLHttpRequest = otherOriginXhr(Native, {
+    resolve: (address) => addressOf(realm, address),
+    takes: (url) => isOther(realm, url) && layer() !== undefined,
+    send: async (request) => {
+      const node = deps.node()
+      if (node === undefined) throw new TypeError('Failed to fetch')
+      return await send(node, request)
+    },
+    realm: { ...xhrRealm, Blob: realm.Blob, DOMParser: realm.DOMParser, XMLSerializer: realm.XMLSerializer }
+  })
+}

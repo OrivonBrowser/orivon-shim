@@ -22,12 +22,14 @@ import { createIpcBus, ipcModule } from './ipc.js'
 import { createMenus } from './menu.js'
 import { createNativeTheme, type ThemeRealm } from './native-theme.js'
 import { createNet, type ElectronNet, type NetRealm } from './net.js'
+import { openToOtherOrigins } from './other-origins.js'
 import { createPowerSaveBlocker } from './power-save-blocker.js'
 import { createProtocol } from './protocol.js'
 import { createSafeStorage } from './safe-storage.js'
 import { createScreen, type ScreenRealm } from './screen.js'
-import type { ModuleFactory, RealmGlobal, RuntimeApi, RuntimeFactories } from './seams.js'
+import type { CreateWindowModel, ModuleFactory, RealmGlobal, RuntimeApi, RuntimeEnv, RuntimeFactories } from './seams.js'
 import { createSession } from './session.js'
+import { cookieAccess } from './session-cookies.js'
 import { createShell } from './shell.js'
 import { Tray } from './tray.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
@@ -114,6 +116,33 @@ function runtimeFs (global: RealmGlobal): CookieFs | undefined {
   try { return (runtimeOf(global)?.require('fs') as { promises?: CookieFs } | undefined)?.promises } catch { return undefined }
 }
 
+/** The default session of the realm's `electron`, read at each use; `undefined` while there is none. */
+function defaultSession (electron: RuntimeEnv['electron']): { cookies?: unknown, getUserAgent?: () => string } | undefined {
+  try { return (electron().session as { defaultSession?: { cookies?: unknown, getUserAgent?: () => string } } | undefined)?.defaultSession } catch { return undefined }
+}
+
+/** The user agent of a request the shim's client sends: the session's, which is the page's until the app sets another. */
+function sessionUserAgent (env: Pick<RuntimeEnv, 'electron' | 'global'>): string {
+  const session = defaultSession(env.electron)
+  return typeof session?.getUserAgent === 'function' ? session.getUserAgent() : env.global.navigator?.userAgent ?? ''
+}
+
+/**
+ * The window model, given what the page of a window an app opens with `webSecurity: false` gets: a `fetch` that
+ * sends a request to another origin through the shim's client, with the cookies of the session (`other-origins.ts`).
+ * The Node layer is the tab's, whose modules a hidden window's page shares.
+ */
+const windowModel: CreateWindowModel = (env) => createWindowModel(env, {
+  openToOtherOrigins: (realm) => {
+    openToOtherOrigins(realm, {
+      node: () => nodeLayer(env.global),
+      cookies: () => cookieAccess(defaultSession(env.electron)?.cookies),
+      userAgent: () => sessionUserAgent(env),
+      warn: (message) => { warn(message) }
+    })
+  }
+})
+
 /**
  * The session's `fetch` is `net.fetch`, and its `protocol` the `protocol` module: each is read off the realm's
  * `electron` when used. Its cookies with an expiry are kept in the session folder of the app's own files.
@@ -134,12 +163,12 @@ const nativeThemeModule: ModuleFactory = ({ global }) => ({ nativeTheme: createN
 
 const webFrameModule: ModuleFactory = ({ global }) => ({ webFrame: createWebFrame(global) })
 
-/** `net.fetch` carries the cookies of the default session, which are read off the realm's `electron` when a request is made. */
+/** `net.fetch` carries the cookies of the default session, which are read off the realm's `electron` when a request is made, and its user agent. */
 const netModule: ModuleFactory = ({ global, electron }) => ({
   net: createNet(global as NetRealm, {
-    cookies: () => (electron().session as { defaultSession?: { cookies?: unknown } } | undefined)?.defaultSession?.cookies,
+    cookies: () => defaultSession(electron)?.cookies,
     node: () => nodeLayer(global),
-    userAgent: () => global.navigator?.userAgent ?? '',
+    userAgent: () => sessionUserAgent({ electron, global }),
     warn: (message) => { warn(message) }
   })
 })
@@ -199,6 +228,6 @@ const MODULES: readonly ModuleFactory[] = [
 export const REAL_FACTORIES: RuntimeFactories = {
   ipc: createIpcBus,
   app: createAppCore,
-  windows: createWindowModel,
+  windows: windowModel,
   modules: [withRows(MODULES)]
 }

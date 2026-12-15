@@ -10,11 +10,15 @@
 // address ends with. The page is then given a hidden frame in the tab's document (`hidden-frame.ts`), and the window
 // waits for it: the frame's boot joins through `adopt`, and the window's load then runs on the frame's page as the
 // first window's runs on the tab's. Such a window is never visible.
+//
+// A window constructed with `webPreferences.webSecurity: false` has a page without the same-origin policy, as in
+// Electron: the model hands that page's realm to `openToOtherOrigins`, which it is given beside its env, before any
+// script of the page runs. The tab's as the first window is constructed; a later window's frame as it joins.
 
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
 import { openHiddenFrame } from './hidden-frame.js'
-import type { BrowserWindowLike, CreateWindowModel, FrameJoin, FrameSeat, PageHost } from './seams.js'
+import type { BrowserWindowLike, CreateWindowModel, FrameJoin, FrameSeat, PageHost, RealmGlobal } from './seams.js'
 import { WebContents, sideOf, type WindowEnv } from './web-contents.js'
 import { electronEvent, matchPage, type PageSeat, type PageWindow } from './window-load.js'
 
@@ -29,7 +33,17 @@ interface WindowOptions {
   /** The size of a later window's hidden frame. The first window's size is the tab's. */
   readonly width?: unknown
   readonly height?: unknown
-  readonly webPreferences?: { readonly preload?: unknown } | null
+  /** `webSecurity: false` takes the same-origin policy off the window's page. Any other value keeps it. */
+  readonly webPreferences?: { readonly preload?: unknown, readonly webSecurity?: unknown } | null
+}
+
+/** What the window model is given beside its env. */
+export interface WindowModelOptions {
+  /**
+   * Called once with the realm of the page of each window constructed with `webPreferences.webSecurity: false`,
+   * before any script of that page runs: the tab's, as the first window is constructed; a frame's, as it joins.
+   */
+  readonly openToOtherOrigins?: (realm: RealmGlobal) => void
 }
 
 export interface Rectangle { x: number, y: number, width: number, height: number }
@@ -38,6 +52,8 @@ interface State {
   readonly seat: PageSeat
   /** `webPreferences.preload` as given. The build has bundled the preload, so the path loads nothing. */
   readonly preload: string | undefined
+  /** `false` where the app turned the same-origin policy off for the page. */
+  readonly webSecurity: boolean
   shown: boolean
 }
 
@@ -46,7 +62,7 @@ const STATE = Symbol('orivon.electron.browserWindow')
 
 const whole = (value: unknown): number => typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : 0
 
-export const createWindowModel = ((env: WindowEnv) => {
+export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = {}) => {
   /** The pages a later window can be given: those listed hidden after the first, which is the tab's. */
   const spare = (env.config?.pages ?? []).slice(1).filter((page) => page.hidden)
   const windows: BrowserWindow[] = []
@@ -140,11 +156,13 @@ export const createWindowModel = ((env: WindowEnv) => {
           'A later window needs a page of its own, listed for it when the app was built, and then runs hidden; no such page is listed.')
       }
       const preload = given.webPreferences?.preload
+      const webSecurity = given.webPreferences?.webSecurity !== false
       const seat = ordinal === 1 ? tabSeat : frameSeat(this, given)
       this.id = ordinal
       this.webContents = ordinal === 1 ? tab : new WebContents(env, ++contentsMade, seat)
-      this[STATE] = { seat, preload: typeof preload === 'string' ? preload : undefined, shown: given.show !== false }
+      this[STATE] = { seat, preload: typeof preload === 'string' ? preload : undefined, webSecurity, shown: given.show !== false }
       windows.push(this)
+      if (!webSecurity && ordinal === 1) beside.openToOtherOrigins?.(env.global)
       if (typeof given.backgroundColor === 'string') this.setBackgroundColor(given.backgroundColor)
       env.app.windowCreated(this)
     }
@@ -248,6 +266,7 @@ export const createWindowModel = ((env: WindowEnv) => {
         `a frame at '${pathname}' asked to join the app, and no window that loaded that page is waiting for one.`)
     }
     waiting.splice(at, 1)
+    if (!entry.window[STATE].webSecurity) beside.openToOtherOrigins?.(frame.global)
     entry.join(frame)
     return { window: entry.window, ipcRenderer: sideOf(entry.window.webContents).ipcRenderer }
   }
