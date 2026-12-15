@@ -122,6 +122,75 @@ describe('http.createServer: listen, close, listen on one port', () => {
   })
 })
 
+describe('a listen that waits for a request of the closed server', () => {
+  /** The first server answers nothing until `finish` is called, as an event stream does; the second listens on its port. */
+  async function waiting (): Promise<{ finish: () => void, second: { close: () => unknown }, seen: string[], client: FakeTcpSocket }> {
+    const broker = install()
+    const http = (await import('../http.js')).default
+    const seen: string[] = []
+    let finish = (): void => {}
+    const first = http.createServer((_request, response) => { seen.push('s1 request'); finish = () => { response.end('one') } })
+    const second = http.createServer((_request, response) => { response.end('two') })
+    watch(seen, 's1', first)
+    watch(seen, 's2', second)
+    first.listen(8080, '127.0.0.1')
+    await vi.advanceTimersByTimeAsync(10)
+    const client = request(broker, 8080, '/events')
+    await vi.advanceTimersByTimeAsync(10)
+    expect(seen).toContain('s1 request')
+    first.close()
+    second.listen(8080, '127.0.0.1')
+    return { finish: () => { finish() }, second, seen, client }
+  }
+
+  it('says so once, after a few seconds, naming the port, and goes on waiting', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const { finish, second, seen, client } = await waiting()
+      await vi.advanceTimersByTimeAsync(2900)
+      expect(warn).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(200)
+      expect(warn).toHaveBeenCalledTimes(1)
+      const message = String(warn.mock.calls[0]?.[0])
+      expect(message).toContain('a listen on TCP port 8080 has waited 3 seconds for the server that held it to let go of it')
+      expect(message).toContain('A request of that server is still open')
+      expect(message).toContain('closeAllConnections()')
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(seen).not.toContain('s2 listening')
+      // The wait itself is as it was: the second server listens once the request ends.
+      finish()
+      await vi.advanceTimersByTimeAsync(10)
+      expect(wrote(client)).toContain('one')
+      expect(seen).toContain('s2 listening')
+      expect(warn).toHaveBeenCalledTimes(1)
+      second.close()
+    } finally {
+      vi.useRealTimers()
+      warn.mockRestore()
+    }
+  })
+
+  it('says nothing when the request ends within the few seconds', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const { finish, second, seen } = await waiting()
+      await vi.advanceTimersByTimeAsync(1000)
+      finish()
+      await vi.advanceTimersByTimeAsync(10)
+      expect(seen).toContain('s2 listening')
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(warn).not.toHaveBeenCalled()
+      second.close()
+    } finally {
+      vi.useRealTimers()
+      warn.mockRestore()
+    }
+  })
+})
+
 describe('https.createServer: listen, close, listen on one port', () => {
   it('ends with the second server listening, through the secure listener', async () => {
     const broker = install()

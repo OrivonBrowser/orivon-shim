@@ -106,8 +106,10 @@ UDP socket records its release, whether its listen was answered, still on its wa
 listen or bind on that port is sent once every release of it is answered, in the order they were made. A listen
 still waiting when its own server is closed is never sent, and after `close()` the same server may listen again
 at once. The table is per port (a loopback and an every-interface bind on one port refuse each other), per
-realm (a Worker has its own), holds only the releases under way, and runs no timer. Two servers that really
-share a port still get Node's `EADDRINUSE`.
+realm (a Worker has its own), and holds only the releases under way. A release ends when the broker answers, and no
+timer decides it; the one timer is the warning of a wait that lasts: after three seconds a listen or bind says once,
+on the console, which port it waits for and what holds it, and goes on waiting. Two servers that really share a
+port still get Node's `EADDRINUSE`.
 
 **[`dgram-socket.ts`](dgram-socket.ts) validates a send before the broker sees it**, as Node does:
 the broker's write path drops a malformed datagram silently.
