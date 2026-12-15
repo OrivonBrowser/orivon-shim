@@ -54,14 +54,19 @@ const SESSION_ROWS: readonly SupportRow[] = [
     'the app\'s: `fromPartition` and `fromPath` answer `defaultSession` whatever they are given.', 'answers the one session of the tab'),
   ...each('session')('different', 'getUserAgent setUserAgent', '`getUserAgent` answers the page\'s user agent until `setUserAgent` is given another, ' +
     'then that one. Requests leave with the browser\'s own.', 'kept; requests use the browser\'s user agent'),
-  ...each('session')('different', 'fetch protocol cookies webRequest', '`fetch` is the page\'s own `fetch` and `protocol` the `protocol` module. ' +
-    '`cookies` and `webRequest` are there to call: their rows say what each member does.', 'the page\'s own fetch'),
+  ...each('session')('different', 'fetch', '`fetch` is `net.fetch`: the page\'s own `fetch`, except for an address a cookie of the session applies to ' +
+    '(see `net.fetch`).', 'the page\'s own fetch; sends the session\'s cookies'),
+  ...each('session')('different', 'protocol cookies webRequest', '`protocol` is the `protocol` module. `cookies` is a store of the session\'s own and ' +
+    '`webRequest` an object to hang listeners on: their rows say what each member does.', 'see the member'),
   ...each('session')('partial', LISTEN, 'A listener is kept and never called: `will-download` and the session\'s other events do not fire in a tab.',
     'kept and never called', { events: [] }),
   ...each('session')('rejects', 'setProxy', 'Rejects with an error that names it: the route is Orivon\'s own setting. It never does nothing, so that ' +
     'nobody believes a proxy is in use when it is not.', 'the route is Orivon\'s own setting'),
-  ...each('session')('rejects', 'cookies.get cookies.set cookies.remove cookies.flushStore', 'Reject with an error that names the function: the ' +
-    'browser keeps the site\'s cookies, and a page reaches its own through `document.cookie`.', 'rejects: the browser keeps the cookies'),
+  ...each('session')('partial', 'cookies.get cookies.set cookies.remove cookies.flushStore', 'A store of the session\'s own, kept in the app\'s private ' +
+    'files and never the person\'s browser cookies: a cookie with an expiry is back at the next start and one without lasts until the page closes, ' +
+    'and `changed` fires. What differs is who sends them: `net.fetch` and `session.fetch` carry the cookies that apply to an address, and keep the ' +
+    '`Set-Cookie` of their answers, but the page\'s own `fetch`, images, frames and `document.cookie` neither send them nor change the store. Without ' +
+    'the app\'s private files, a cookie with an expiry lasts only until the page closes.', 'its own store; net.fetch and session.fetch send it'),
   ...each('session')('rejects', 'clearCache clearStorageData clearAuthCache clearHostResolverCache clearCodeCaches clearData closeAllConnections',
     'Reject with an error that names the function: the browser owns the site\'s cache, storage and connections. A page clears its own storage with ' +
     '`caches`, `localStorage` and `indexedDB`.',
@@ -86,9 +91,11 @@ const SESSION_ROWS: readonly SupportRow[] = [
   ...of('protocol')('throws', 'registerFileProtocol registerBufferProtocol registerStringProtocol registerHttpProtocol registerStreamProtocol ' +
     'interceptFileProtocol interceptBufferProtocol interceptStringProtocol interceptHttpProtocol interceptStreamProtocol',
     'Throw an error that names the function: a page cannot serve or intercept a scheme.', 'throws: a page cannot serve a scheme'),
-  ...of('net')('different', 'fetch', 'The page\'s own `fetch`: the browser\'s rules apply (CORS, its own cookies and cache), and no session or proxy ' +
-    'of the app\'s. A `file:` address of the app\'s own files is asked of the site. In the page of a hidden window, `net` is the tab\'s: a request ' +
-    'leaves from the tab\'s page.', 'the page\'s own fetch; the browser\'s rules apply'),
+  ...of('net')('different', 'fetch', 'The page\'s own `fetch`: the browser\'s rules apply (CORS, its own cookies and cache), and no proxy of the ' +
+    'app\'s. Where a cookie of the session (`session.cookies.set`) applies to the address, the shim\'s `http` or `https` makes the request instead, ' +
+    'with the cookie: the host then needs the network permission, no CORS check applies, and the `Set-Cookie` of the answer is kept in the session. ' +
+    'A `file:` address of the app\'s own files is asked of the site. In the page of a hidden window, `net` is the tab\'s: a request leaves from ' +
+    'the tab\'s page.', 'the page\'s fetch; the shim\'s client where a cookie applies'),
   ...of('net')('works', 'isOnline online', 'Read `navigator.onLine` of the tab\'s page, from the page of a hidden window too.', ''),
   ...of('net')('throws', 'request', 'Throws an error that names it. Use `net.fetch`, or the page\'s `fetch`.', 'throws: use net.fetch'),
   ...of('net')('rejects', 'resolveHost', 'Rejects with an error that names it.', 'rejects by name')

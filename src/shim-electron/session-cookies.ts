@@ -1,0 +1,127 @@
+// `session.cookies`: Electron's promise API and its `changed` event over a cookie jar the session keeps for itself.
+//
+// In Electron the session has a cookie store that nothing else on the computer shares. This is the same: the jar
+// (`cookie-jar.ts`) is the app's own, never the person's browser cookies. A cookie with an expiry is written to a store
+// the caller gives (the app's private files, `fs-cookie-storage.ts`) and is back at the next start; one without lasts
+// until the page goes. Every member waits for the store to be read once, so a `get` made at start sees what the last
+// visit kept.
+//
+// The members hold their state in closures and not in private fields: `this` is a Proxy when an app calls them
+// through the wrapper that refuses unknown members.
+
+import { createCookieJar, type Cookie, type CookieChange, type CookieDetails, type CookieFilter } from './cookie-jar.js'
+import { EventEmitter } from './emitter.js'
+
+/** Where the cookies with an expiry are kept between visits: one text, read once and written whole. */
+export interface CookieStorage {
+  /** The text last saved, or `undefined` where there is none. */
+  load (): Promise<string | undefined>
+  save (text: string): Promise<void>
+}
+
+export interface CookiesDeps {
+  /** Without one nothing outlives the page. */
+  readonly storage?: CookieStorage | undefined
+  readonly clock?: () => number
+  /** Where a store that cannot be written is said, once. */
+  readonly warn?: (message: string, error?: unknown) => void
+  /** Where an error goes that no caller is left to catch: a listener of `changed` that threw. */
+  readonly report?: ((error: unknown) => void) | undefined
+}
+
+export interface SessionCookies extends EventEmitter {
+  get: (filter?: CookieFilter) => Promise<Cookie[]>
+  set: (details: CookieDetails) => Promise<void>
+  remove: (url: string, name: string) => Promise<void>
+  flushStore: () => Promise<void>
+}
+
+/** What the shim's own requests (`net.fetch`) ask of the jar: the header an address carries, and keeping what an answer sets. */
+export interface CookieAccess {
+  header: (url: string) => Promise<string>
+  keep: (url: string, lines: readonly string[]) => Promise<void>
+}
+
+const ACCESS = Symbol.for('orivon.electron.cookieAccess')
+const STORE_VERSION = 1
+
+/** The access a session's `cookies` object gives the shim's requests, or `undefined` for anything else. */
+export function cookieAccess (cookies: unknown): CookieAccess | undefined {
+  if (typeof cookies !== 'object' || cookies === null) return undefined
+  return (cookies as { [ACCESS]?: CookieAccess })[ACCESS]
+}
+
+export function createSessionCookies (deps: CookiesDeps = {}): SessionCookies {
+  const { storage } = deps
+  const jar = createCookieJar(deps.clock)
+  const emitter = new EventEmitter()
+  const report = deps.report ?? ((error: unknown) => { queueMicrotask(() => { throw error }) })
+  const warn = deps.warn ?? ((message: string, error?: unknown) => { console.warn(message, error) })
+
+  let loading: Promise<void> | undefined
+  const ready = (): Promise<void> => {
+    loading ??= (async () => {
+      if (storage === undefined) return
+      try {
+        const text = await storage.load()
+        const kept = text === undefined ? undefined : (JSON.parse(text) as { cookies?: unknown } | null)?.cookies
+        if (Array.isArray(kept)) jar.load(kept)
+      } catch { /* a store that is missing, unreadable or not ours is an empty one */ }
+    })()
+    return loading
+  }
+
+  let dirty = false
+  let saving: Promise<void> | undefined
+  let said = false
+  async function drain (): Promise<void> {
+    // One turn first, so the changes of one task are one write.
+    await Promise.resolve()
+    try {
+      while (dirty) {
+        dirty = false
+        try { await storage?.save(JSON.stringify({ version: STORE_VERSION, cookies: jar.snapshot() })) } catch (error) {
+          if (!said) { said = true; warn('session.cookies: the cookies with an expiry could not be written, so they last only until this page closes.', error) }
+        }
+      }
+    } finally { saving = undefined }
+  }
+  const persist = (changes: readonly CookieChange[]): void => {
+    if (storage === undefined || !changes.some((change) => !change.cookie.session)) return
+    dirty = true
+    saving ??= drain()
+  }
+
+  const announce = (changes: readonly CookieChange[]): void => {
+    for (const { cookie, cause, removed } of changes) {
+      try { emitter.emit('changed', { defaultPrevented: false, preventDefault () {} }, cookie, cause, removed) } catch (error) { report(error) }
+    }
+  }
+
+  /** Waits for the store, takes out what has run out, runs `act`, and tells the app and the store of everything that changed. */
+  async function run<T> (act: () => { result: T, changes: CookieChange[] }): Promise<T> {
+    await ready()
+    const expired = jar.purge()
+    const { result, changes } = act()
+    persist([...expired, ...changes])
+    announce([...expired, ...changes])
+    return result
+  }
+
+  const cookies = Object.assign(emitter, {
+    get: (filter?: CookieFilter) => run(() => ({ result: jar.get(filter ?? {}), changes: [] })),
+    set: async (details: CookieDetails): Promise<void> => run(() => ({ result: undefined, changes: jar.set(details) })),
+    remove: async (url: string, name: string): Promise<void> => run(() => ({ result: undefined, changes: jar.remove(url, name) })),
+    flushStore: async (): Promise<void> => {
+      await ready()
+      await saving
+    }
+  })
+
+  const access: CookieAccess = {
+    header: (url) => run(() => ({ result: jar.header(url), changes: [] })),
+    keep: async (url, lines) => run(() => ({ result: undefined, changes: jar.setFromResponse(url, lines) }))
+  }
+  // A symbol key: no listing of the object shows it, and the guard of page globals reads no computed `defineProperty`.
+  return Object.assign(cookies, { [ACCESS]: access })
+}

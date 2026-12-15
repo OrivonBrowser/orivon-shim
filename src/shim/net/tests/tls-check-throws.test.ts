@@ -8,9 +8,9 @@
 //   'uncaughtException' (origin 'uncaughtException'). With no listener the process prints it and exits with 1.
 // - The socket emits no 'error' and never 'secureConnect'. It is not destroyed: `authorized` is false,
 //   `authorizationError` is null, `encrypted` is true, and a byte written before 'secureConnect' reached the server.
-// The shim reports it the same way. With `rejectUnauthorized: false` the socket stays open, as Node's does. With the
-// default it is closed with no 'error', so that no byte reaches a peer the check did not clear, as it is for a check
-// that returns an error (../tls-options.ts).
+// The shim reports it the same way, with the default `rejectUnauthorized` and with `false`: the socket stays open,
+// and what was written before the check is written. (A check that returns an error, or fails by default, is another
+// case: tls-identity-failure.test.ts holds every case to Node's measurements.)
 
 import { afterEach, describe, expect, it } from 'vitest'
 import { createFakeTcpSocket } from '../../tests/support/fake-tcp-socket.js'
@@ -66,12 +66,14 @@ describe('a checkServerIdentity that throws', () => {
     expect(events).not.toContain('error')
   })
 
-  it('with the default rejectUnauthorized closes the socket and writes nothing to the peer', async () => {
-    const { events, socket, fake } = await watched({ checkServerIdentity: () => { throw new Error('check threw') } })
-    expect(socket.destroyed).toBe(true)
-    expect(events).toContain('close')
-    expect(fake.written).toHaveLength(0)
-    expect(fake.closed()).toBe(true)
+  it('with the default rejectUnauthorized leaves the socket open and connected, and the byte written before the check reaches the peer', async () => {
+    const { events, socket, uncaught, fake } = await watched({ checkServerIdentity: () => { throw new Error('check threw') } })
+    expect(uncaught).toHaveLength(1)
+    expect(events).toEqual(['connect', 'ready'])
+    expect(socket.destroyed).toBe(false)
+    expect(fake.written.length).toBeGreaterThan(0)
+    expect(fake.closed()).toBe(false)
+    socket.destroy()
   })
 
   it('with rejectUnauthorized: false leaves the socket open and connected, as Node\'s is', async () => {

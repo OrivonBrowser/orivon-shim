@@ -1,9 +1,10 @@
-// The 34 `util/types` checks the table files as full, each read against Node's own over every kind of value a program
+// The 30 `util/types` checks the table files as full, and `isPromise`, each read against Node's own over every kind of value a program
 // hands one: a primitive, a plain object, a boxed primitive, each typed array, a buffer, a collection and its
 // iterators, a generator, a promise, a regular expression, a date and `arguments`, then over an object that only carries
 // the tag, the prototype or the Proxy of a kind (Node reads the internal slot: it answers false for all of them, and for
-// a Proxy of every kind, however the Proxy is made). The checks the table files as partial, different or unsupported are
-// held in src/shim/tests/support-claims.test.ts and the table test.
+// a Proxy of every kind, however the Proxy is made). The three it files as different (`isGeneratorObject`,
+// `isMapIterator`, `isSetIterator`) are held below to the note that says what passes them. The other checks the table
+// files as partial, different or unsupported are held in src/shim/tests/support-claims.test.ts and the table test.
 
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -14,7 +15,12 @@ import type { SupportTable } from '../../support-table.js'
 import types from '../util-types.js'
 
 const table = JSON.parse(readFileSync(fileURLToPath(new URL('../../support.json', import.meta.url)), 'utf8')) as SupportTable
-const fullChecks = table.modules.find((module) => module.name === 'util/types')?.rows.filter((row) => row.level === 'full').flatMap((row) => row.members) ?? []
+const typesRows = table.modules.find((module) => module.name === 'util/types')?.rows ?? []
+const fullChecks = typesRows.filter((row) => row.level === 'full').flatMap((row) => row.members)
+/** The checks held to Node's answers over every value: the full ones, and `isPromise`, whose few differences are named in its row. */
+const EXACT = [...fullChecks, 'isPromise']
+/** The three whose intrinsics have no method that leaves the value alone: filed as different. */
+const BY_ADVANCING = ['isGeneratorObject', 'isMapIterator', 'isSetIterator']
 
 function args (): IArguments {
   return (function (..._rest: unknown[]) { return arguments })(1, 2)
@@ -82,16 +88,22 @@ const IMPOSTORS: Record<string, unknown> = {
 }
 
 describe('util/types, the checks the table files as full', () => {
-  it('name the 34 the table lists, all functions', () => {
-    expect(fullChecks).toHaveLength(34)
+  it('name the 30 the table lists, all functions', () => {
+    expect(fullChecks).toHaveLength(30)
     expect(fullChecks.filter((name) => typeof (types as Record<string, unknown>)[name] !== 'function')).toEqual([])
   })
 
-  it.each(fullChecks)('%s answers as Node does for every kind of value', (name) => {
+  it.each(EXACT)('%s answers as Node does for every kind of value', (name) => {
     const shim = (types as unknown as Record<string, (value: unknown) => boolean>)[name]
     const real = (nodeTypes as unknown as Record<string, (value: unknown) => boolean>)[name]
     const differ = Object.entries(VALUES).filter(([, value]) => shim?.(value) !== real?.(value)).map(([kind]) => kind)
     expect(differ).toEqual([])
+  })
+
+  it.each(BY_ADVANCING)('%s, filed as different, still answers as Node does for every value of a real kind', (name) => {
+    const shim = (types as unknown as Record<string, (value: unknown) => boolean>)[name]
+    const real = (nodeTypes as unknown as Record<string, (value: unknown) => boolean>)[name]
+    expect(Object.entries(VALUES).filter(([, value]) => shim?.(value) !== real?.(value)).map(([kind]) => kind)).toEqual([])
   })
 
   it('answers true for a value of the kind each check names, which is what a probe set with no true proves nothing about', () => {
@@ -108,10 +120,26 @@ describe('util/types, a value that only looks like the kind', () => {
     expect(shim.isMap?.(new Map())).toBe(true)
   })
 
-  const BY_ADVANCING = ['isGeneratorObject', 'isMapIterator', 'isSetIterator']
+  it('files the three no call can tell without advancing the value as different, and the note says what passes them', () => {
+    const rows = typesRows.filter((row) => BY_ADVANCING.some((name) => row.members.includes(name)))
+    expect(rows.map((row) => [row.level, [...row.members].sort()])).toEqual([['different', [...BY_ADVANCING].sort()]])
+    expect(rows[0]?.note).toMatch(/anything that carries the (string )?tag/)
+    expect(rows[0]?.note).toContain('Proxy')
+    expect(fullChecks).not.toEqual(expect.arrayContaining(BY_ADVANCING))
+    expect(fullChecks).toHaveLength(30)
+  })
 
-  it('answers as Node does for an impostor of each of the 31 a slot can tell: a tag, a prototype or a Proxy of the kind is not one', () => {
-    const differ = fullChecks.filter((name) => !BY_ADVANCING.includes(name)).flatMap((name) => {
+  it('files isPromise as different, and the note names what answers otherwise: no prototype, a constructor that is no function, a Proxy\'s trap', () => {
+    const rows = typesRows.filter((row) => row.members.includes('isPromise'))
+    expect(rows.map((row) => [row.level, row.members])).toEqual([['different', ['isPromise']]])
+    expect(rows[0]?.note).toMatch(/prototype/)
+    expect(rows[0]?.note).toMatch(/`constructor`/)
+    expect(rows[0]?.note).toMatch(/getPrototypeOf/)
+    expect(rows[0]?.note).toMatch(/still reported/)
+  })
+
+  it('answers as Node does for an impostor of each of the 30 a slot can tell and for isPromise: a tag, a prototype or a Proxy of the kind is not one', () => {
+    const differ = EXACT.flatMap((name) => {
       const shim = (types as unknown as Record<string, (value: unknown) => boolean>)[name]
       const real = (nodeTypes as unknown as Record<string, (value: unknown) => boolean>)[name]
       return Object.entries(IMPOSTORS).filter(([, value]) => shim?.(value) !== real?.(value)).map(([kind]) => `${name}(${kind})`)
@@ -133,7 +161,7 @@ describe('util/types, a value that only looks like the kind', () => {
   })
 
   it('differs from Node for exactly those three, so a new difference is a new finding', () => {
-    const differing = fullChecks.filter((name) => {
+    const differing = [...EXACT, ...BY_ADVANCING].filter((name) => {
       const shim = (types as unknown as Record<string, (value: unknown) => boolean>)[name]
       const real = (nodeTypes as unknown as Record<string, (value: unknown) => boolean>)[name]
       return Object.values(IMPOSTORS).some((value) => shim?.(value) !== real?.(value))
@@ -187,16 +215,18 @@ describe('util/types, the checks that read an internal slot', () => {
     const getters = { get then () { throw new Error('a getter ran') }, get constructor (): never { throw new Error('a getter ran') } }
     const sticky = /a/y
     sticky.lastIndex = 3
-    const calls = ['isMap', 'isSet', 'isDate', 'isRegExp', 'isArrayBuffer', 'isAnyArrayBuffer', 'isPromise'].flatMap((name) => [shim[name]?.(new Proxy({}, trap)), shim[name]?.(getters)])
-    expect(calls).toEqual(Array(14).fill(false))
+    // `isPromise` asks a Proxy for its prototype and is held to that below: its slot cannot be read without a call that counts as a handler.
+    const calls = ['isMap', 'isSet', 'isDate', 'isRegExp', 'isArrayBuffer', 'isAnyArrayBuffer'].flatMap((name) => [shim[name]?.(new Proxy({}, trap)), shim[name]?.(getters)])
+    expect(calls).toEqual(Array(12).fill(false))
+    expect(shim.isPromise?.(getters)).toBe(false)
     expect(shim.isRegExp?.(sticky)).toBe(true)
     expect(sticky.lastIndex).toBe(3)
   })
 
-  /** The reasons of the unhandled rejections the process reported while `run` ran and a few turns after. */
-  async function unhandledDuring (run: () => Promise<void> | void): Promise<unknown[]> {
-    const seen: unknown[] = []
-    const listener = (reason: unknown): void => { seen.push(reason) }
+  /** The unhandled rejections the process reported while `run` ran and a few turns after: the reason, and the promise the report named. */
+  async function unhandledDuring (run: () => Promise<void> | void): Promise<Array<{ reason: unknown, promise: Promise<unknown> }>> {
+    const seen: Array<{ reason: unknown, promise: Promise<unknown> }> = []
+    const listener = (reason: unknown, promise: Promise<unknown>): void => { seen.push({ reason, promise }) }
     process.on('unhandledRejection', listener)
     try {
       await run()
@@ -207,6 +237,8 @@ describe('util/types, the checks that read an internal slot', () => {
     return seen
   }
 
+  // Node measured on 24.22.2: asking `util.types.isPromise` of a rejected promise changes nothing about it. The process
+  // still reports it as unhandled, naming that promise, and a promise the app handles is reported by nobody.
   it('isPromise of a rejected promise the app handles reports no rejection of its own', async () => {
     const seen = await unhandledDuring(async () => {
       const rejected = Promise.reject(new Error('boom'))
@@ -216,10 +248,75 @@ describe('util/types, the checks that read an internal slot', () => {
     expect(seen).toEqual([])
   })
 
-  // The one effect of the check: `then` is the only call that tells a promise, and it counts as a handler.
-  it('isPromise of a rejected promise nobody handles leaves it unreported, where Node\'s leaves it reported', async () => {
-    const seen = await unhandledDuring(() => { expect(shim.isPromise?.(Promise.reject(new Error('unseen')))).toBe(true) })
+  it('isPromise of a rejected promise nobody handles leaves it reported, naming that promise, as Node\'s does', async () => {
+    const asked = Promise.reject(new Error('unseen'))
+    const control = Promise.reject(new Error('unseen too'))
+    const seen = await unhandledDuring(() => { expect(shim.isPromise?.(asked)).toBe(true) })
+    expect(seen.map(({ reason }) => (reason as Error).message).sort()).toEqual(['unseen', 'unseen too'])
+    expect(seen.map(({ promise }) => promise).sort()).toEqual([asked, control].sort())
+  })
+
+  it('isPromise of a subclass\'s and of another realm\'s rejected promise leaves each reported, as Node\'s does', async () => {
+    const subclass = Promised.reject(new Error('subclass'))
+    const elsewhere = runInNewContext('Promise.reject(new Error("elsewhere"))') as Promise<unknown>
+    const seen = await unhandledDuring(() => { expect([shim.isPromise?.(subclass), shim.isPromise?.(elsewhere)]).toEqual([true, true]) })
+    expect(seen.map(({ promise }) => promise).sort()).toEqual([subclass, elsewhere].sort())
+  })
+
+  it('isPromise of a promise that is pending leaves its later rejection reported, and a handler added after it still handles it', async () => {
+    let reject: (reason: unknown) => void = () => {}
+    const pending = new Promise<void>((_, no) => { reject = no })
+    const seen = await unhandledDuring(() => { expect(shim.isPromise?.(pending)).toBe(true); reject(new Error('later')) })
+    expect(seen.map(({ promise }) => promise)).toEqual([pending])
+    const handled = await unhandledDuring(async () => {
+      let again: (reason: unknown) => void = () => {}
+      const other = new Promise<void>((_, no) => { again = no })
+      expect(shim.isPromise?.(other)).toBe(true)
+      other.catch(() => {})
+      again(new Error('handled'))
+    })
+    expect(handled).toEqual([])
+  })
+
+  it('what only looks like a promise answers false and leaves no rejection behind, and no thenable is asked to run its then', async () => {
+    const ran: string[] = []
+    class Lazy { then (): void { ran.push('Lazy#then') } }
+    const looks = {
+      thenable: { then () { ran.push('thenable') } },
+      lazy: new Lazy(),
+      'Object.create(Promise.prototype)': Object.create(Promise.prototype),
+      'Proxy of a promise': new Proxy(Promise.resolve(1), {}),
+      'Proxy of a rejected promise': (() => { const p = Promise.reject(new Error('inner')); p.catch(() => {}); return new Proxy(p, {}) })(),
+      'the tag alone': { [Symbol.toStringTag]: 'Promise', then () { ran.push('tagged') } },
+      'Promise.prototype': Promise.prototype
+    }
+    const seen = await unhandledDuring(async () => {
+      expect(Object.entries(looks).filter(([, value]) => shim.isPromise?.(value) !== real.isPromise?.(value)).map(([kind]) => kind)).toEqual([])
+      expect(Object.values(looks).map((value) => shim.isPromise?.(value))).toEqual(Array(Object.keys(looks).length).fill(false))
+      await Promise.resolve()
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    })
     expect(seen).toEqual([])
+    expect(ran).toEqual([])
+  })
+
+  // Node answers false for a Proxy of anything without calling a trap. The slot of a promise cannot be read without
+  // a call that counts as a handler, so `isPromise` asks the prototype chain first, which is a call to the Proxy's
+  // `getPrototypeOf` trap, and reads the slot only for a value whose chain says Promise.
+  it('isPromise asks a Proxy for its prototype and does nothing else with one that is not a promise', () => {
+    const ran: string[] = []
+    const handler = new Proxy({}, { get: (_target, name) => (...args: unknown[]) => { ran.push(String(name)); return (Reflect as unknown as Record<string, (...rest: unknown[]) => unknown>)[String(name)]?.(...args) } })
+    expect(shim.isPromise?.(new Proxy({}, handler))).toBe(false)
+    expect(ran).toEqual(['getPrototypeOf'])
+  })
+
+  // The cases Node answers true for and this answers false: the check goes by the prototype chain before it asks the
+  // slot, so a promise whose chain no longer names Promise, or whose `constructor` is no function, is not found.
+  it('answers false where Node answers true for a promise with no Promise in its prototype chain, or a constructor that is no function', () => {
+    const detached = Object.setPrototypeOf(Promise.resolve(1), null)
+    const replaced = Object.assign(Promise.resolve(1), { constructor: 5 })
+    expect([real.isPromise?.(detached), real.isPromise?.(replaced)]).toEqual([true, true])
+    expect([shim.isPromise?.(detached), shim.isPromise?.(replaced)]).toEqual([false, false])
   })
 
   it('is not taken in by an app that replaces a prototype method after the module loaded', () => {

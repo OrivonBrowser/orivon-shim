@@ -12,6 +12,8 @@ import { runInNewContext, Script } from 'node:vm'
 import { Window as DomWindow } from 'happy-dom'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { aliasesFor, buildDist, type DistResult } from '../build-dist.js'
+import { fakeEnv, manualTasks } from '../../src/shim-electron/tests/support/seam-fakes.js'
+import { pageOrivon } from '../../src/shim-electron/tests/support/real-page.js'
 import { installFakeOrivon } from './support/fake-orivon.js'
 import { ownRunTimeImports } from './support/run-time-imports.js'
 
@@ -286,9 +288,86 @@ describe('the Electron files', () => {
     const code = readFileSync(join(out, 'electron', 'runtime.js'), 'utf8')
     // A script compiles only where the file has no import and no export.
     expect(() => new Script(code)).not.toThrow()
-    expect(code).toContain('// src/shim/orivon-global.ts')
-    expect(code).toContain('// src/shim-electron/factories.ts')
+    // Minified, so no comment names a module: what the script holds is read from its strings.
+    expect(code).toContain('__orivonElectron')
+    expect(code).toContain('ElectronShimError')
+    expect(code).toContain('orivon.net.connectSecure')
     expect(code).toContain('@orivon/shim, MIT License.')
+  })
+
+  // The SDK copies these two scripts into every build of an Electron app, so their size is the app's. The shared runtime
+  // is minified whole. The Worker's script is minified but for its whitespace, because esbuild writes the comments
+  // inside an `import()` (the three marks a site's bundler reads, tested below) only while it leaves whitespace alone.
+  // Names are kept in both: `fs.readFile.name`, `socket.constructor.name` and the names of errors are what a program sees.
+  describe('the two scripts the SDK copies into a build', () => {
+    const read = (file: string): string => readFileSync(join(out, 'electron', file), 'utf8')
+
+    it('writes the shared runtime minified: well under its size as written, a few hundred lines, no module header', () => {
+      const code = read('runtime.js')
+      expect(code.length).toBeLessThan(3_000_000)
+      expect(code.split('\n').length).toBeLessThan(2000)
+      expect(code).not.toMatch(/^\/\/ src\/shim/m)
+    })
+
+    it('writes the script of a utility process\'s Worker with its names and syntax minified, and its marks kept', () => {
+      const code = read('utility-process.js')
+      expect(code.length).toBeLessThan(3_500_000)
+      expect(code).toContain('// src/shim/child-process/utility-worker.ts')
+      // `const`, `let` and the names of a module's own variables are short: the longest identifier a module declares at its top level is not written out.
+      expect(code).not.toContain('function launchUtilityProcess')
+    })
+
+    it.each(['runtime.js', 'utility-process.js'])('keeps the names of functions and classes in %s, as `name` answers them', (file) => {
+      const code = read(file)
+      expect(code).toMatch(/"TLSSocket"/)
+      expect(code).toMatch(/"readFile"/)
+      expect(code).toContain('@orivon/shim, MIT License.')
+    })
+
+    it.each(['runtime.js', 'utility-process.js'])('%s still runs: it compiles as a script with no import and no export', (file) => {
+      expect(() => new Script(read(file))).not.toThrow()
+      expect(read(file)).not.toMatch(/^(import|export)\s/m)
+    })
+
+    it.each(['runtime.js'])('%s, run as a boot leaves it, composes the runtime and answers a built-in with the names Node\'s modules have', () => {
+      const tasks = manualTasks()
+      const realm: Record<string, unknown> = {}
+      Object.assign(realm, {
+        console, setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, TextEncoder, TextDecoder, URL, URLSearchParams, AbortController, AbortSignal,
+        Event, EventTarget, structuredClone, performance, crypto: globalThis.crypto, atob, btoa, Blob, ReadableStream, WritableStream, TransformStream, Headers, Request, Response,
+        fetch: async () => new Response('page'), navigator: { userAgent: 'FakeBrowser/1.0' }, process: { env: {}, version: 'v24.11.1', versions: { node: '24.11.1' }, release: { name: 'node' }, execPath: '/node', title: 'node', platform: 'linux', arch: 'x64', pid: 1, argv: [], cwd: () => '/', nextTick: (run: () => void) => { queueMicrotask(run) }, emitWarning: () => {} }, Symbol, Promise, Proxy, Reflect, Map, Set, WeakMap, Error
+      })
+      realm.self = realm
+      realm.window = realm
+      realm.globalThis = realm
+      Object.assign(realm, { global: realm, Buffer, setImmediate, clearImmediate })
+      const config = {
+        schema: 1, runtime: 'orivon-electron/runtime.js', main: { url: 'orivon-electron/main.js', format: 'iife' }, preload: { url: 'orivon-electron/preload.js', format: 'iife' },
+        pages: [{ path: 'index.html', hidden: false, require: false }], processes: {}, dev: false, files: null, identity: { electron: '44.0.0', chrome: '146.0.0.0', identify: true },
+        appPath: '/orivon/app/.orivon/install/app', mainDirname: '/orivon/app/.orivon/install/app'
+      }
+      const env = fakeEnv(tasks, [], { orivon: pageOrivon(), config: config as never, global: realm as never })
+      realm.__orivonElectron = { env, runtime: null }
+      runInNewContext(read('runtime.js'), realm)
+      const runtime = (realm.__orivonElectron as { runtime: { require: (name: string) => Record<string, any> } | null }).runtime
+      expect(runtime).not.toBeNull()
+      const tls = runtime!.require('tls')
+      const fs = runtime!.require('fs')
+      const util = runtime!.require('util')
+      expect([tls.TLSSocket.name, tls.connect.name, fs.readFile.name, runtime!.require('events').name]).toEqual(['TLSSocket', 'connect', 'readFile', 'EventEmitter'])
+      expect(util.types.isPromise(Promise.resolve(1))).toBe(true)
+      expect(typeof runtime!.require('electron').session.defaultSession.cookies.set).toBe('function')
+    })
+
+    it('leaves the boot and the identity script as written: they are small, and a developer reads them', () => {
+      expect(read('boot.js').split('\n').length).toBeGreaterThan(300)
+      expect(read('identity.js')).toContain('// src/shim-electron/')
+    })
+
+    it('does not change the paths the package exports them at, which the SDK reads', () => {
+      const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { exports: Record<string, unknown> }
+      expect([manifest.exports['./electron/runtime'], manifest.exports['./electron/utility-process']]).toEqual(['./dist/electron/runtime.js', './dist/electron/utility-process.js'])
+    })
   })
 
   it('writes the script the Worker of a utility process starts from as one classic script, which the package exports', () => {

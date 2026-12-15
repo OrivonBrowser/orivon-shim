@@ -1113,13 +1113,27 @@
           "members": [
             "isAnyArrayBuffer", "isArgumentsObject", "isArrayBuffer", "isArrayBufferView", "isBigInt64Array",
             "isBigIntObject", "isBigUint64Array", "isBooleanObject", "isBoxedPrimitive", "isDataView",
-            "isDate", "isFloat32Array", "isFloat64Array", "isGeneratorObject", "isInt16Array", "isInt32Array",
-            "isInt8Array", "isMap", "isMapIterator", "isNumberObject", "isPromise", "isRegExp", "isSet",
-            "isSetIterator", "isSharedArrayBuffer", "isStringObject", "isSymbolObject", "isTypedArray",
-            "isUint16Array", "isUint32Array", "isUint8Array", "isUint8ClampedArray", "isWeakMap", "isWeakSet"
+            "isDate", "isFloat32Array", "isFloat64Array", "isInt16Array", "isInt32Array", "isInt8Array",
+            "isMap", "isNumberObject", "isRegExp", "isSet", "isSharedArrayBuffer", "isStringObject",
+            "isSymbolObject", "isTypedArray", "isUint16Array", "isUint32Array", "isUint8Array",
+            "isUint8ClampedArray", "isWeakMap", "isWeakSet"
           ],
           "note": "",
           "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["isPromise"],
+          "note": "Asking changes nothing about the promise, as in Node: a rejection nothing handles is still reported. A promise whose prototype was set to `null`, or whose `constructor` is not a function, answers `false` (Node: `true`), and a Proxy is asked for its prototype, which runs its `getPrototypeOf` trap (Node's check runs no trap).",
+          "report": "false for a promise with no prototype; runs a Proxy's trap",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["isGeneratorObject", "isMapIterator", "isSetIterator"],
+          "note": "Answer `true` for anything that carries the string tag of their kind, a plain object and a Proxy of one included (Node: `false`). No call tells these three from a look-alike without advancing the value.",
+          "report": "true for anything with the tag of the kind",
           "absent": false
         },
         {
@@ -5791,8 +5805,8 @@
         {
           "level": "different",
           "members": ["fetch"],
-          "note": "`fetch` is the page's own `fetch` and `protocol` the `protocol` module. `cookies` and `webRequest` are there to call: their rows say what each member does.",
-          "report": "the page's own fetch",
+          "note": "`fetch` is `net.fetch`: the page's own `fetch`, except for an address a cookie of the session applies to (see `net.fetch`).",
+          "report": "the page's own fetch; sends the session's cookies",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -5801,8 +5815,8 @@
         {
           "level": "different",
           "members": ["protocol"],
-          "note": "`fetch` is the page's own `fetch` and `protocol` the `protocol` module. `cookies` and `webRequest` are there to call: their rows say what each member does.",
-          "report": "the page's own fetch",
+          "note": "`protocol` is the `protocol` module. `cookies` is a store of the session's own and `webRequest` an object to hang listeners on: their rows say what each member does.",
+          "report": "see the member",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -5811,8 +5825,8 @@
         {
           "level": "different",
           "members": ["cookies"],
-          "note": "`fetch` is the page's own `fetch` and `protocol` the `protocol` module. `cookies` and `webRequest` are there to call: their rows say what each member does.",
-          "report": "the page's own fetch",
+          "note": "`protocol` is the `protocol` module. `cookies` is a store of the session's own and `webRequest` an object to hang listeners on: their rows say what each member does.",
+          "report": "see the member",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -5821,8 +5835,8 @@
         {
           "level": "different",
           "members": ["webRequest"],
-          "note": "`fetch` is the page's own `fetch` and `protocol` the `protocol` module. `cookies` and `webRequest` are there to call: their rows say what each member does.",
-          "report": "the page's own fetch",
+          "note": "`protocol` is the `protocol` module. `cookies` is a store of the session's own and `webRequest` an object to hang listeners on: their rows say what each member does.",
+          "report": "see the member",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -5905,42 +5919,42 @@
           "side": "main"
         },
         {
-          "level": "unsupported",
+          "level": "partial",
           "members": ["cookies.get"],
-          "note": "Reject with an error that names the function: the browser keeps the site's cookies, and a page reaches its own through `document.cookie`.",
-          "report": "rejects: the browser keeps the cookies",
+          "note": "A store of the session's own, kept in the app's private files and never the person's browser cookies: a cookie with an expiry is back at the next start and one without lasts until the page closes, and `changed` fires. What differs is who sends them: `net.fetch` and `session.fetch` carry the cookies that apply to an address, and keep the `Set-Cookie` of their answers, but the page's own `fetch`, images, frames and `document.cookie` neither send them nor change the store. Without the app's private files, a cookie with an expiry lasts only until the page closes.",
+          "report": "its own store; net.fetch and session.fetch send it",
           "absent": false,
-          "behaviour": "rejects",
+          "behaviour": "partial",
           "kind": "instance",
           "side": "main"
         },
         {
-          "level": "unsupported",
+          "level": "partial",
           "members": ["cookies.set"],
-          "note": "Reject with an error that names the function: the browser keeps the site's cookies, and a page reaches its own through `document.cookie`.",
-          "report": "rejects: the browser keeps the cookies",
+          "note": "A store of the session's own, kept in the app's private files and never the person's browser cookies: a cookie with an expiry is back at the next start and one without lasts until the page closes, and `changed` fires. What differs is who sends them: `net.fetch` and `session.fetch` carry the cookies that apply to an address, and keep the `Set-Cookie` of their answers, but the page's own `fetch`, images, frames and `document.cookie` neither send them nor change the store. Without the app's private files, a cookie with an expiry lasts only until the page closes.",
+          "report": "its own store; net.fetch and session.fetch send it",
           "absent": false,
-          "behaviour": "rejects",
+          "behaviour": "partial",
           "kind": "instance",
           "side": "main"
         },
         {
-          "level": "unsupported",
+          "level": "partial",
           "members": ["cookies.remove"],
-          "note": "Reject with an error that names the function: the browser keeps the site's cookies, and a page reaches its own through `document.cookie`.",
-          "report": "rejects: the browser keeps the cookies",
+          "note": "A store of the session's own, kept in the app's private files and never the person's browser cookies: a cookie with an expiry is back at the next start and one without lasts until the page closes, and `changed` fires. What differs is who sends them: `net.fetch` and `session.fetch` carry the cookies that apply to an address, and keep the `Set-Cookie` of their answers, but the page's own `fetch`, images, frames and `document.cookie` neither send them nor change the store. Without the app's private files, a cookie with an expiry lasts only until the page closes.",
+          "report": "its own store; net.fetch and session.fetch send it",
           "absent": false,
-          "behaviour": "rejects",
+          "behaviour": "partial",
           "kind": "instance",
           "side": "main"
         },
         {
-          "level": "unsupported",
+          "level": "partial",
           "members": ["cookies.flushStore"],
-          "note": "Reject with an error that names the function: the browser keeps the site's cookies, and a page reaches its own through `document.cookie`.",
-          "report": "rejects: the browser keeps the cookies",
+          "note": "A store of the session's own, kept in the app's private files and never the person's browser cookies: a cookie with an expiry is back at the next start and one without lasts until the page closes, and `changed` fires. What differs is who sends them: `net.fetch` and `session.fetch` carry the cookies that apply to an address, and keep the `Set-Cookie` of their answers, but the page's own `fetch`, images, frames and `document.cookie` neither send them nor change the store. Without the app's private files, a cookie with an expiry lasts only until the page closes.",
+          "report": "its own store; net.fetch and session.fetch send it",
           "absent": false,
-          "behaviour": "rejects",
+          "behaviour": "partial",
           "kind": "instance",
           "side": "main"
         },
@@ -6393,8 +6407,8 @@
         {
           "level": "different",
           "members": ["fetch"],
-          "note": "The page's own `fetch`: the browser's rules apply (CORS, its own cookies and cache), and no session or proxy of the app's. A `file:` address of the app's own files is asked of the site. In the page of a hidden window, `net` is the tab's: a request leaves from the tab's page.",
-          "report": "the page's own fetch; the browser's rules apply",
+          "note": "The page's own `fetch`: the browser's rules apply (CORS, its own cookies and cache), and no proxy of the app's. Where a cookie of the session (`session.cookies.set`) applies to the address, the shim's `http` or `https` makes the request instead, with the cookie: the host then needs the network permission, no CORS check applies, and the `Set-Cookie` of the answer is kept in the session. A `file:` address of the app's own files is asked of the site. In the page of a hidden window, `net` is the tab's: a request leaves from the tab's page.",
+          "report": "the page's fetch; the shim's client where a cookie applies",
           "absent": false,
           "behaviour": "different",
           "kind": "static",

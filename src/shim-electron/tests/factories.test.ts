@@ -1,5 +1,9 @@
 // `REAL_FACTORIES`: the real parts and every module of today, composed by `runtime.ts` into one `electron` module.
 
+import http from 'node:http'
+import https from 'node:https'
+import type { AddressInfo } from 'node:net'
+import zlib from 'node:zlib'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import EXPORT_DATA from '../generated/electron-exports.json'
 import { REAL_FACTORIES, createPageHost } from '../factories.js'
@@ -221,12 +225,72 @@ describe('the modules a tab backs, over the real parts', () => {
     expect([webContents.getZoomFactor(), realm.rootStyle.zoom]).toEqual([1, '1'])
   })
 
-  it('what a row says of a session holds on the composed one: setProxy and cookies.set reject by name, a handler and a webRequest listener are taken', async () => {
+  it('what a row says of a session holds on the composed one: setProxy rejects by name, cookies.set works, a handler and a webRequest listener are taken', async () => {
     const { electron } = realPage()
     const { defaultSession } = electron.session
     await expect(defaultSession.setProxy({ proxyRules: 'socks5://127.0.0.1:9050' })).rejects.toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'session.setProxy' })
-    await expect(defaultSession.cookies.set({ url: 'https://example.com', name: 'a', value: 'b' })).rejects.toMatchObject({ api: 'session.cookies.set' })
+    await expect(defaultSession.cookies.set({ url: 'https://example.com', name: 'a', value: 'b' })).resolves.toBeUndefined()
+    await expect(defaultSession.cookies.get({ url: 'https://example.com/x' })).resolves.toMatchObject([{ name: 'a', value: 'b', domain: 'example.com' }])
     expect([defaultSession.setPermissionRequestHandler(() => {}), defaultSession.webRequest.onBeforeSendHeaders({ urls: [] }, () => {})]).toEqual([undefined, undefined])
+  })
+
+  describe('the cookies of the session on the composed runtime', () => {
+    /** A realm whose runtime carries `http`, `https`, `zlib` and a memory `fs`, as a built app's does. */
+    function withNodeLayer (): { electron: ElectronModule, files: Map<string, string>, pageFetches: unknown[][] } {
+      const files = new Map<string, string>()
+      const pageFetches: unknown[][] = []
+      const modules: Record<string, unknown> = {
+        http, https, zlib,
+        fs: { promises: {
+          readFile: async (path: string) => { const text = files.get(path); if (text === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); return text },
+          writeFile: async (path: string, text: string) => { files.set(path, text) },
+          mkdir: async () => undefined
+        } }
+      }
+      const { electron, global } = realPage({ fetch: async (...args: unknown[]) => { pageFetches.push(args); return new Response('from the page') } })
+      // The runtime script writes its slot after the parts are composed, as it does here.
+      Object.assign(global, { __orivonElectron: { runtime: { require: (specifier: string) => modules[specifier] } } })
+      return { electron, files, pageFetches }
+    }
+
+    it('net.fetch and session.fetch send the cookie to an address it applies to, by the Node layer, and take the page\'s fetch for every other', async () => {
+      const seen: Array<string | undefined> = []
+      const server = http.createServer((request, response) => { seen.push(request.headers.cookie); response.end('from the server') })
+      await new Promise<void>((done) => { server.listen(0, '127.0.0.1', done) })
+      try {
+        const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+        const { electron, pageFetches } = withNodeLayer()
+        await electron.session.defaultSession.cookies.set({ url: origin, name: 'a', value: '1' })
+        await expect((await electron.net.fetch(`${origin}/one`)).text()).resolves.toBe('from the server')
+        await expect((await electron.session.defaultSession.fetch(`${origin}/two`)).text()).resolves.toBe('from the server')
+        await expect((await electron.net.fetch('https://other.test/')).text()).resolves.toBe('from the page')
+        expect([seen, pageFetches]).toEqual([['a=1', 'a=1'], [['https://other.test/']]])
+      } finally { await new Promise<void>((done) => { server.closeAllConnections(); server.close(() => { done() }) }) }
+    })
+
+    it('the cookies with an expiry are written under the session data folder, and read back by the next page', async () => {
+      const first = withNodeLayer()
+      await first.electron.session.defaultSession.cookies.set({ url: 'https://example.com/', name: 'kept', value: '1', expirationDate: Date.now() / 1000 + 3600 })
+      await first.electron.session.defaultSession.cookies.set({ url: 'https://example.com/', name: 'visit', value: '2' })
+      await first.electron.session.defaultSession.cookies.flushStore()
+      expect([...first.files.keys()]).toEqual(['/orivon/app/Network/Cookies.json'])
+
+      const second = withNodeLayer()
+      for (const [path, text] of first.files) second.files.set(path, text)
+      await expect(second.electron.session.defaultSession.cookies.get()).resolves.toMatchObject([{ name: 'kept' }])
+    })
+
+    it('a page with no Node layer keeps the cookies in memory and says once that the expiring ones are not kept', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const { electron } = realPage()
+      const { cookies } = electron.session.defaultSession
+      await cookies.set({ url: 'https://example.com/', name: 'kept', value: '1', expirationDate: Date.now() / 1000 + 3600 })
+      await cookies.flushStore()
+      await cookies.set({ url: 'https://example.com/', name: 'again', value: '2', expirationDate: Date.now() / 1000 + 3600 })
+      await cookies.flushStore()
+      await expect(cookies.get()).resolves.toHaveLength(2)
+      expect(warn.mock.calls.filter(([message]) => String(message).includes('cookies'))).toHaveLength(1)
+    })
   })
 })
 

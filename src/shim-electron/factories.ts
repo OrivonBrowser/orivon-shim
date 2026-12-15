@@ -11,6 +11,8 @@
 import { createAppCore } from './app.js'
 import { createWindowModel } from './browser-window.js'
 import { createClipboard } from './clipboard.js'
+import type { NodeLayer } from './cookie-fetch.js'
+import { createCookieStorage, type CookieFs } from './cookie-storage.js'
 import { contextBridgeModule } from './context-bridge.js'
 import { createDesktopCapturer, type LegacyNavigator } from './desktop-capturer.js'
 import { createDialog } from './dialog.js'
@@ -24,7 +26,7 @@ import { createPowerSaveBlocker } from './power-save-blocker.js'
 import { createProtocol } from './protocol.js'
 import { createSafeStorage } from './safe-storage.js'
 import { createScreen, type ScreenRealm } from './screen.js'
-import type { ModuleFactory, RuntimeFactories } from './seams.js'
+import type { ModuleFactory, RealmGlobal, RuntimeApi, RuntimeFactories } from './seams.js'
 import { createSession } from './session.js'
 import { createShell } from './shell.js'
 import { Tray } from './tray.js'
@@ -93,12 +95,36 @@ const menuModule: ModuleFactory = () => ({ ...createMenus() })
 
 const trayModule: ModuleFactory = () => ({ Tray })
 
-/** The session's `fetch` is `net.fetch`, and its `protocol` the `protocol` module: each is read off the realm's `electron` when used. */
-const sessionModule: ModuleFactory = ({ global, electron }) => ({
+/**
+ * The realm's Node layer: the `http`, `https`, `zlib` and `fs` a built app's runtime carries, which `require` answers
+ * once the runtime script has run. A realm with no runtime (a page that only imports `electron`) has none, and so
+ * has a runtime that lacks one of them: each read asks again, so a layer that arrives later is found.
+ */
+function runtimeOf (global: RealmGlobal): RuntimeApi | undefined {
+  return global.__orivonElectron?.runtime ?? undefined
+}
+
+function nodeLayer (global: RealmGlobal): NodeLayer | undefined {
+  const runtime = runtimeOf(global)
+  if (runtime === undefined) return undefined
+  try { return { http: runtime.require('http'), https: runtime.require('https'), zlib: runtime.require('zlib') } as NodeLayer } catch { return undefined }
+}
+
+function runtimeFs (global: RealmGlobal): CookieFs | undefined {
+  try { return (runtimeOf(global)?.require('fs') as { promises?: CookieFs } | undefined)?.promises } catch { return undefined }
+}
+
+/**
+ * The session's `fetch` is `net.fetch`, and its `protocol` the `protocol` module: each is read off the realm's
+ * `electron` when used. Its cookies with an expiry are kept in the session folder of the app's own files.
+ */
+const sessionModule: ModuleFactory = ({ global, electron, report }) => ({
   session: createSession({
     userAgent: () => global.navigator?.userAgent ?? '',
     fetch: (...args: [unknown, ...unknown[]]) => (electron().net as ElectronNet).fetch(...args),
-    protocol: () => electron().protocol
+    protocol: () => electron().protocol,
+    storage: createCookieStorage({ fs: () => runtimeFs(global), folder: () => (electron().app as { getPath: (name: string) => string }).getPath('sessionData') }),
+    report
   })
 })
 
@@ -108,7 +134,15 @@ const nativeThemeModule: ModuleFactory = ({ global }) => ({ nativeTheme: createN
 
 const webFrameModule: ModuleFactory = ({ global }) => ({ webFrame: createWebFrame(global) })
 
-const netModule: ModuleFactory = ({ global }) => ({ net: createNet(global as NetRealm) })
+/** `net.fetch` carries the cookies of the default session, which are read off the realm's `electron` when a request is made. */
+const netModule: ModuleFactory = ({ global, electron }) => ({
+  net: createNet(global as NetRealm, {
+    cookies: () => (electron().session as { defaultSession?: { cookies?: unknown } } | undefined)?.defaultSession?.cookies,
+    node: () => nodeLayer(global),
+    userAgent: () => global.navigator?.userAgent ?? '',
+    warn: (message) => { warn(message) }
+  })
+})
 
 const screenModule: ModuleFactory = ({ global }) => ({ screen: createScreen(global as ScreenRealm) })
 
