@@ -133,6 +133,29 @@ describe('a function and an object with behaviour', () => {
   })
 })
 
+describe('a function that copies its arguments itself, as each send of IPC does', () => {
+  it('is handed the caller\'s own values through its stand-in, never stand-ins of them; its answer and its error still cross', () => {
+    const [tab, frame] = [bareRealm(), bareRealm()]
+    const crossing = crossingOf(frame.global, tab.global)
+    const side = tab.run(`({
+      seen: [],
+      send (value) { this.seen.push(value); return [value] },
+      fail () { throw new TypeError('refused') },
+      other (value) { this.seen.push(value) }
+    })`) as { seen: unknown[], send: Function, fail: Function, other: Function }
+    for (const original of [side.send, side.fail]) crossing.copiesItsArguments(original)
+    const standIn = crossing.standIn(side) as { send: (value: unknown) => unknown, fail: () => never, other: (value: unknown) => void }
+    const instance = frame.run('new (class Field { constructor () { this.bytes = new Uint8Array(1) } get () {} })()')
+    const answer = standIn.send(instance) as unknown[]
+    standIn.other(instance)
+    expect(side.seen[0]).toBe(instance)
+    expect(side.seen[1]).not.toBe(instance)
+    expect([(frame.run('(value) => value instanceof Array') as (value: unknown) => boolean)(answer), answer[0] === instance]).toEqual([true, true])
+    const thrown = (() => { try { standIn.fail() } catch (error) { return error } })()
+    expect([(frame.run('(value) => value instanceof TypeError') as (value: unknown) => boolean)(thrown), (thrown as Error).message]).toEqual([true, 'refused'])
+  })
+})
+
 describe('an object that holds a function or a getter', () => {
   it('is a live stand-in, as each part of orivon crosses: a change of the original shows, and its calls answer the receiver\'s values', async () => {
     const { tab, here, is } = realms()

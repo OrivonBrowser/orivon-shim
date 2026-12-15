@@ -164,6 +164,9 @@ function mainProcess (own: ProcessLike, parts: RuntimeParts): ProcessLike {
   return main
 }
 
+/** The members of `ipcRenderer` that copy what they are sent, as Electron's IPC copies a message. */
+const IPC_SENDS = ['send', 'invoke', 'sendSync', 'postMessage'] as const
+
 /**
  * The runtime of a hidden frame's own realm, composed by the runtime script as it is evaluated there: a table of
  * modules of the frame's own, which the script fills with the built-ins it evaluated in the frame, and an `electron`
@@ -172,13 +175,16 @@ function mainProcess (own: ProcessLike, parts: RuntimeParts): ProcessLike {
  * and refuses what the tab's refuses), `getCurrentWindow()` and `getCurrentWebContents()` (the frame's window and
  * its `webContents`), `getOrivon`, `ElectronShimError` and `remote`; every other member is the tab's. Each value of
  * the tab's it reaches, those members and the window among them, is a stand-in of the frame's realm, and what passes
- * through one crosses as `realm-crossing.ts` says: copied, never shared. Its `process` is the frame's own, and main's
- * inherits from it.
+ * through one crosses as `realm-crossing.ts` says: copied, never shared. The sends of its `ipcRenderer` are the one
+ * exception: they are handed the page's own values, which the bus copies as Electron's IPC copies a message
+ * (`ipc-copy.ts`), so an instance of a class arrives as its plain data and never as a stand-in. Its `process` is the
+ * frame's own, and main's inherits from it.
  */
 function joinTab (env: BootEnv, tab: RuntimeApi): RuntimeApi {
   const { global } = env
   const offer = tab.adopt({ global, page: env.page })
-  const { standIn } = crossingOf(global, tab.parts.global)
+  const { standIn, copiesItsArguments } = crossingOf(global, tab.parts.global)
+  for (const name of IPC_SENDS) copiesItsArguments(Reflect.get(offer.ipcRenderer, name))
   const members: Record<string, unknown> = {}
   for (const [name, member] of Object.entries(offer.electron)) members[name] = standIn(member)
   const window = standIn(offer.window) as BrowserWindowLike

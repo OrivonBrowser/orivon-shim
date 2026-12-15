@@ -21,6 +21,8 @@
 //   removed through it.
 // - What a structured clone keeps whole crosses as it is: a `MessagePort`, a `Blob`, a `SharedArrayBuffer`.
 // A value already the receiver's crosses as it is. Two realms that are one (a test's plain objects) cross nothing.
+// One kind of function is handed its arguments as they are: one that copies them itself, as each send of IPC does
+// (`copiesItsArguments`), so a message reaches its copy as the sender's own values and never as stand-ins of them.
 //
 // What a page can still notice: a stand-in is no platform object of the receiver, so a platform function of the
 // receiver that checks its argument's class refuses one; and a copy is a snapshot, so a change made to the original
@@ -35,6 +37,11 @@ export interface Crossing {
   readonly there: (value: unknown) => unknown
   /** As `here`, but an object of the other realm is a stand-in of this realm's, never a copy. */
   readonly standIn: (value: unknown) => unknown
+  /**
+   * Marks `original`, a function of the other realm, as one that copies its arguments itself: called through its
+   * stand-in, it is handed this realm's values as they are, never crossed. What it answers or throws still crosses.
+   */
+  readonly copiesItsArguments: (original: unknown) => void
 }
 
 type Realm = Record<string, any>
@@ -121,6 +128,9 @@ class Membrane {
     { standIns: new WeakMap(), originals: new WeakMap(), intrinsics: new Map() },
     { standIns: new WeakMap(), originals: new WeakMap(), intrinsics: new Map() }
   ]
+
+  /** The functions, of either realm, that copy their arguments themselves. */
+  readonly copying = new WeakSet<object>()
 
   constructor (private readonly a: Realm, b: Realm) {
     const pair = (left: unknown, right: unknown): void => {
@@ -349,7 +359,7 @@ class Membrane {
         Reflect.setPrototypeOf(shadow, into(getPrototypeOf(original)) as object | null)
         return Reflect.preventExtensions(shadow)
       }),
-      apply: (_target, self, args) => guard(() => into(Reflect.apply(original as (...given: unknown[]) => unknown, back(self), args.map(back)))),
+      apply: (_target, self, args) => guard(() => into(Reflect.apply(original as (...given: unknown[]) => unknown, back(self), this.copying.has(original) ? args : args.map(back)))),
       construct: (_target, args, newTarget) => guard(() => into(Reflect.construct(original as new (...given: unknown[]) => object, args.map(back), newTarget === proxy ? original as () => void : back(newTarget) as () => void)) as object)
     })
     this.remember(original, proxy, to)
@@ -368,7 +378,7 @@ const membranes = new WeakMap<object, WeakMap<object, Membrane>>()
 /** The crossing between `here`, a realm's global, and `there`, another's: one per pair of realms, whichever asks first. */
 export function crossingOf (here: RealmGlobal, there: RealmGlobal): Crossing {
   const [mine, theirs] = [realmOf(here), realmOf(there)]
-  if (mine.Object.prototype === theirs.Object.prototype) return { here: (value) => value, there: (value) => value, standIn: (value) => value }
+  if (mine.Object.prototype === theirs.Object.prototype) return { here: (value) => value, there: (value) => value, standIn: (value) => value, copiesItsArguments: () => {} }
   let membrane = membranes.get(here)?.get(there)
   if (membrane === undefined) {
     membrane = new Membrane(mine, theirs)
@@ -382,6 +392,7 @@ export function crossingOf (here: RealmGlobal, there: RealmGlobal): Crossing {
   return {
     here: (value) => pair.cross(value, theirs, mine),
     there: (value) => pair.cross(value, mine, theirs),
-    standIn: (value) => pair.cross(value, theirs, mine, new Map(), true)
+    standIn: (value) => pair.cross(value, theirs, mine, new Map(), true),
+    copiesItsArguments: (original) => { if (typeof original === 'function') pair.copying.add(original) }
   }
 }
