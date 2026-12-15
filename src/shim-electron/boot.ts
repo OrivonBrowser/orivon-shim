@@ -29,13 +29,11 @@
 // for the developer.
 //
 // In a hidden frame of the app's own origin the boot holds the frame's page and starts nothing of the app: it puts the
-// held links back, makes the classes of bytes and errors the tab's (`frame-realm.ts`), and loads the runtime script
-// in the frame, which gives the frame Node's globals and modules of its own and seats it in the tab's window model;
-// then the identity, and the frame's `require` for a page that calls it. The window's load may release the frame's
-// page only once these are done.
+// held links back and loads the runtime script in the frame, which gives the frame Node's globals and modules of its
+// own and seats it in the tab's window model; then the identity, and the frame's `require` for a page that calls it.
+// The window's load may release the frame's page only once these are done.
 
 import { drawNotice } from './error-overlay.js'
-import { shareClasses } from './frame-realm.js'
 import { tabOf } from './hidden-frame.js'
 import { identityStep } from './identity.js'
 import { installFiles } from './install-files.js'
@@ -214,7 +212,6 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
 
     if (frame !== undefined) {
       releaseLinks(global, page)
-      shareClasses(global, frame.tab)
       global[RUNTIME_GLOBAL] = { env, runtime: null }
       await loadBundle(global, { url: config.runtime, format: 'iife' })
       const runtime = global[RUNTIME_GLOBAL]?.runtime

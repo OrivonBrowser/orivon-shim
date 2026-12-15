@@ -5,7 +5,9 @@
 //
 // The app is started as a build starts it (`support/two-windows.ts`): the package's own boot and runtime script, main
 // and the hidden page bundled with the modules shared, and the tab and the frame each a realm of its own. The hidden
-// page records each row as Electron would answer it, `true`, and the test reads the rows once.
+// page records each row as Electron would answer it, `true`, and the test reads the rows once. What a message between
+// the windows holds, and what the frame's own platform makes, is proven in a browser: the test DOM has no platform of
+// each window's own.
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { BootConfig } from '../boot-contract.js'
@@ -106,35 +108,32 @@ afterAll(async () => {
   await app?.tab.close()
 })
 
-/** Each row and whether it holds here: every one holds in Electron. */
-const ROWS: ReadonlyArray<readonly [string, boolean]> = [
-  ['an array a module returns is an Array', true],
-  ['a plain object a module returns is an Object', true],
-  ['a promise a module returns is a Promise', true],
-  ["the page's modules are its own", true],
-  ["the page's process is its own", true],
-  ['the page is a renderer of Electron 44', true],
-  ["the page's bytes are Objects", false],
-  ["a change of the page's Uint8Array is not the tab's", false],
-  ['an array the remote module answers is an Array', false],
-  ['bytes a module makes are a Uint8Array', true],
-  ["a module takes the page's bytes", true],
-  ['an error a module throws is a TypeError and an Error', true],
-  ["a module's assert.throws takes the page's TypeError", true],
-  ["a module throws the page's own error as it is", true],
-  ['bytes fs reads are a Uint8Array', true],
-  ['an error fs rejects with is an Error', true],
-  ['bytes orivon answers are a Uint8Array', true],
-  ['an error orivon rejects with is an Error', true]
+/** Every row the hidden page records: each holds in Electron, and here. */
+const ROWS: readonly string[] = [
+  'an array a module returns is an Array',
+  'a plain object a module returns is an Object',
+  'a promise a module returns is a Promise',
+  "the page's modules are its own",
+  "the page's process is its own",
+  'the page is a renderer of Electron 44',
+  "the page's bytes are Objects",
+  "a change of the page's Uint8Array is not the tab's",
+  'an array the remote module answers is an Array',
+  'bytes a module makes are a Uint8Array',
+  "a module takes the page's bytes",
+  'an error a module throws is a TypeError and an Error',
+  "a module's assert.throws takes the page's TypeError",
+  "a module throws the page's own error as it is",
+  'bytes fs reads are a Uint8Array',
+  'an error fs rejects with is an Error',
+  'bytes orivon answers are a Uint8Array',
+  'an error orivon rejects with is an Error'
 ]
 
 describe('the page of a hidden window, as the page of a second window of Electron', () => {
-  for (const [name, holds] of ROWS) {
-    if (holds) it(name, () => { expect(rows[name]).toBe(true) })
-    else it.fails(name, () => { expect(rows[name]).toBe(true) })
-  }
+  for (const name of ROWS) it(name, () => { expect(rows[name]).toBe(true) })
 
   it('records every row', () => {
-    expect(Object.keys(rows).sort()).toEqual(ROWS.map(([name]) => name).sort())
+    expect(Object.keys(rows).sort()).toEqual([...ROWS].sort())
   })
 })

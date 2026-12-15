@@ -21,12 +21,13 @@ import EXPORT_DATA from './generated/electron-exports.json'
 import { ElectronShimError, refuse } from './errors.js'
 import { getOrivon } from './get-orivon.js'
 import { tabOf } from './hidden-frame.js'
+import { crossingOf } from './realm-crossing.js'
 import { addRemote, createRemoteMain, REMOTE_MAIN_SPECIFIER, REMOTE_SPECIFIERS } from './remote.js'
 import { createModuleTable } from './require.js'
 import { notConsidered, refusingProxy, unimplementedMember } from './unimplemented.js'
 import {
   RUNTIME_GLOBAL,
-  type BootEnv, type CreatePageHost, type PageHost, type ProcessLike, type RealmGlobal, type RuntimeApi,
+  type BootEnv, type BrowserWindowLike, type CreatePageHost, type PageHost, type ProcessLike, type RealmGlobal, type RuntimeApi,
   type RuntimeEnv, type RuntimeFactories, type RuntimeParts, type RuntimeSeed
 } from './seams.js'
 
@@ -169,20 +170,26 @@ function mainProcess (own: ProcessLike, parts: RuntimeParts): ProcessLike {
  * of the frame's own over the app the tab runs. `tab.adopt` seats the frame's window first. Of `electron`, the
  * frame's own are `ipcRenderer` (the window's side of the bus), `contextBridge` (it exposes on the frame's `window`,
  * and refuses what the tab's refuses), `getCurrentWindow()` and `getCurrentWebContents()` (the frame's window and
- * its `webContents`), `getOrivon`, `ElectronShimError` and `remote`; every other member is the tab's. Its `process`
- * is the frame's own, and main's inherits from it.
+ * its `webContents`), `getOrivon`, `ElectronShimError` and `remote`; every other member is the tab's. Each value of
+ * the tab's it reaches, those members and the window among them, is a stand-in of the frame's realm, and what passes
+ * through one crosses as `realm-crossing.ts` says: copied, never shared. Its `process` is the frame's own, and main's
+ * inherits from it.
  */
 function joinTab (env: BootEnv, tab: RuntimeApi): RuntimeApi {
   const { global } = env
   const offer = tab.adopt({ global, page: env.page })
+  const { standIn } = crossingOf(global, tab.parts.global)
+  const members: Record<string, unknown> = {}
+  for (const [name, member] of Object.entries(offer.electron)) members[name] = standIn(member)
+  const window = standIn(offer.window) as BrowserWindowLike
   const electron = electronModule({
-    ...offer.electron,
+    ...members,
     getOrivon,
     ElectronShimError,
-    ipcRenderer: offer.ipcRenderer,
-    contextBridge: { ...(offer.electron.contextBridge as object | undefined), ...createContextBridge(global) },
-    getCurrentWindow: () => offer.window,
-    getCurrentWebContents: () => offer.window.webContents
+    ipcRenderer: standIn(offer.ipcRenderer),
+    contextBridge: { ...(members.contextBridge as object | undefined), ...createContextBridge(global) },
+    getCurrentWindow: () => window,
+    getCurrentWebContents: () => window.webContents
   })
   const table = createModuleTable()
   for (const specifier of ELECTRON_SPECIFIERS) table.define(specifier, electron)

@@ -19,7 +19,7 @@ must not happen:
 - `bundler/shared-runtime.ts`, the one script a built Electron app's pages share, imports `runtime.ts`, `factories.ts`
   and `seams.ts` to compose the runtime and hand it the Node built-ins, and gives `utility-process.ts` the launch that
   starts a utility process. Its first module, `bundler/frame-globals.ts`, reads `hidden-frame.ts` (`tabOf`) and
-  `seams.ts` to know the frame of a hidden window.
+  `seams.ts` to know the frame of a hidden window, and `realm-crossing.ts` to give it the tab's `orivon`.
 - `child-process/utility.ts` and `utility-runtime.ts`, that launch and the half of a utility process that runs in its
   Worker, import `utility-process.ts`, `ipc.ts` (`MessagePortMain`), `emitter.ts` and `unimplemented.ts`.
 
@@ -90,14 +90,18 @@ out and never painted. As in Electron, where each window is a renderer with a No
 the frame's page loads the runtime script there: its first module (`src/shim/bundler/frame-globals.ts`) gives the frame
 Node's globals of its own (`process`, whose `env` begins as a copy of the tab's, `Buffer`, `setImmediate`,
 `clearImmediate`, and `global`, the frame's window) and the tab's `orivon`, and the runtime it composes there answers
-built-ins evaluated in the frame. So an array, a plain object or a promise a module hands the page is the page's own,
-and a module's state (its open files, sockets and listeners) is the window's. What stays one per tab is what the
-browser gives per tab: the origin and its grants, so a socket the frame opens is the site's. The frame's runtime is
-seated by the tab's (`RuntimeApi.adopt`), and its `electron` is over the same app: its `ipcRenderer`, its
-`contextBridge`, `getCurrentWindow()` and `getCurrentWebContents()` are the frame's, and every other member is the
-tab's. A message between the two realms is structured-cloned. What `orivon` and the tab's `electron` hand the frame is
-made in the tab's realm, so the classes of bytes and of errors are one kind in the two (`frame-realm.ts`): the frame's
-names for them are the tab's, set before its runtime script runs.
+built-ins evaluated in the frame. So an array, a plain object, a promise, bytes or an error a module hands the page is
+the page's own, and a module's state (its open files, sockets and listeners) is the window's. What stays one per tab
+is what the browser gives per tab: the origin and its grants, so a socket the frame opens is the site's, and the
+frame's `window.orivon` is the tab's, reached through the crossing below. The frame's runtime is seated by the tab's
+(`RuntimeApi.adopt`), and its `electron` is over the same app: its `ipcRenderer`, its `contextBridge`,
+`getCurrentWindow()` and `getCurrentWebContents()` are the frame's, and every other member is the tab's. Nothing of
+the tab's realm is shared by reference: a message between the two is structured-cloned (`ipc.ts`), as Electron's IPC
+copies it, and what the frame reaches of `orivon` and of the tab's `electron` passes through the crossing of the two
+realms (`realm-crossing.ts`), as `@electron/remote` reaches main's objects: data is copied into the receiver's
+classes (bytes and errors among them, an error with its `code` and other own properties), a promise is the
+receiver's, a stream carries its chunks across, and a function or another object is a stand-in of the receiver's
+realm whose calls reach the original, each argument and answer crossing in turn.
 
 **`support-rows.ts` holds, as rows, what a member of `electron` does here** where that is not simply the real thing,
 with `support-rows-modules.ts` (the rows of the modules beside the app, its windows and IPC) and `support-row.ts` (the

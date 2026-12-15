@@ -7,16 +7,19 @@
 // renderer of Electron has its own: `process`, `global`, `setImmediate` and `clearImmediate` as `../globals.ts`
 // installs them in a tab, and `Buffer`, the `buffer` package's class evaluated in the frame, under Node's descriptor.
 // The frame's `process.env` starts as a copy of the tab's, as a renderer inherits the environment main has when its
-// window opens; a later change on either side is that side's own. `window.orivon` is the tab's.
+// window opens; a later change on either side is that side's own. `window.orivon` is the tab's, reached through the
+// crossing of the two realms (`src/shim-electron/realm-crossing.ts`), so what it answers is the frame's own: its bytes
+// and its errors are the frame's, as what one window of Electron receives is its own.
 //
 // In the tab, in a Worker, and in a frame that already has a `process`, it does nothing.
 
 import bufferPackage from 'buffer/'
 import { tabOf } from '../../shim-electron/hidden-frame.js'
+import { crossingOf } from '../../shim-electron/realm-crossing.js'
 import { RUNTIME_GLOBAL, type RealmGlobal } from '../../shim-electron/seams.js'
 import { installGlobals, NODE_IDENTITY, VIRTUAL_ROOT, VIRTUAL_TMPDIR, type GlobalsTarget, type ShimProcess } from '../globals.js'
 
-/** Gives `frame`, the realm of a hidden window's page whose boot has loaded the runtime script, Node's globals of its own and the tab's `orivon`. */
+/** Gives `frame`, the realm of a hidden window's page whose boot has loaded the runtime script, Node's globals of its own and the tab's `orivon`, crossed. */
 export function giveFrameGlobals (frame: RealmGlobal): void {
   if (frame[RUNTIME_GLOBAL]?.env === undefined || frame.process !== undefined) return
   const tab = tabOf(frame)?.tab
@@ -27,7 +30,7 @@ export function giveFrameGlobals (frame: RealmGlobal): void {
   // A literal of this module, which the frame evaluates: the frame's own object, holding the tab's strings.
   const own = frame.process as unknown as { env: ShimProcess['env'] }
   own.env = { ...tab.process?.env }
-  if (frame.orivon === undefined && tab.orivon !== undefined) frame.orivon = tab.orivon
+  if (frame.orivon === undefined && tab.orivon !== undefined) frame.orivon = crossingOf(frame, tab).here(tab.orivon) as NonNullable<RealmGlobal['orivon']>
 }
 
 giveFrameGlobals(globalThis as unknown as RealmGlobal)
