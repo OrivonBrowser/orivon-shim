@@ -97,9 +97,10 @@ export interface IpcSide {
  * - The two directions do not meet: what a renderer side sends reaches main-side listeners only, what main sends
  *   to a `webContents` reaches that page's `ipcRenderer` only.
  * - Messages of one side are delivered in the order sent, each in a task of its own (`RuntimeEnv.task`).
- * - In one realm the arguments and the answers are the same objects, not copies. A side that joined with a `realm`
- *   lives in another one: what it sends is copied with this realm's `structuredClone`, what it is sent or answered
- *   with that realm's, so each side gets objects of its own realm. A value that cannot be cloned throws at the sender.
+ * - Every argument and answer is copied at the send, as Electron's IPC copies it, in one realm as across two: what a
+ *   side sends is copied with this realm's `structuredClone`, what it is sent or answered with its page's realm's (the
+ *   frame's, for a side that joined with a `realm`), so each side gets objects of its own realm. A value Electron
+ *   cannot copy throws its error at the sender (`ipc-copy.ts`).
  * - A listener that throws stops the listeners after it on that emitter; the error goes to `RuntimeEnv.report`
  *   and the delivery goes on with the next emitter and the next message.
  */
