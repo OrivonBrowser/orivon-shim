@@ -133,20 +133,21 @@ site's one storage whatever its window's session. The rows that do nothing, reje
 prototype (`inert.ts`), so a partition's session has them too.
 
 **`session.cookies` is a store of the session's own, and only the shim's requests send it (`cookie-jar.ts`,
-`session-cookies.ts`, `cookie-fetch.ts`, `client-fetch.ts`, `cookie-storage.ts`).** In Electron an app's session has a
+`session-cookies.ts`, `main-fetch.ts`, `client-fetch.ts`, `cookie-storage.ts`).** In Electron an app's session has a
 cookie store that nothing else shares, and so it does here: the jar is never the person's browser cookies for the site or
 for any other (a page can write neither, and must not). `get`, `set`, `remove`, `flushStore` and the `changed` event
 (`event, cookie, cause, removed`) are Electron's; a cookie with an expiry is written to `<sessionData>/Network/Cookies.json`
 of the app's private files and is back at the next start, and one without lasts until the page goes. A page's `fetch`
 cannot send a `Cookie` header, so the cookies reach a server through the shim's own client (`client-fetch.ts`): the realm's
-`http` or `https` over `orivon.net`, redirects included, with each `Set-Cookie` of an answer kept. Two callers use it.
-`net.fetch` and `session.fetch` ask the jar, and hand it a request a cookie applies to (or one where the app wrote a
-`Cookie` header itself, which a page drops); and the page of a window opened with `webSecurity: false` hands it every
-request to another origin (below). Every other request is the page's `fetch` untouched, and images, frames,
-`document.cookie` and the `fetch` of a page that keeps web security neither send these cookies nor change the jar. The
-client sends the browser's own user agent, or the one the app gave `session.setUserAgent`, asks for `identity` encoding and decodes an answer that comes compressed anyway; it
-does not know the public suffix list. Electron's `net.request` is not built, so nothing else sends. Each request the client
-sends is shown to the app's `session.webRequest` hooks (below).
+`http` or `https` over `orivon.net`, redirects included, with each `Set-Cookie` of an answer kept. Two callers use it,
+each for every request to another origin than the site's. `net.fetch` and `session.fetch` (`main-fetch.ts`), which are
+main's network as in Electron: no cross-site rule, the session's cookies (none with `credentials: 'omit'`), its hooks,
+and the site's network permission for the host. And the page of a window opened with `webSecurity: false` (below). A
+request to the site's own origin is the page's `fetch` untouched, and images, frames, `document.cookie` and the `fetch`
+of a page that keeps web security neither send these cookies nor change the jar. The client sends the browser's own user
+agent, or the one the app gave `session.setUserAgent`, asks for `identity` encoding and decodes an answer that comes
+compressed anyway; it does not know the public suffix list. Electron's `net.request` is not built, so nothing else
+sends. Each request the client sends is shown to the session's `webRequest` hooks (below).
 
 **A window opened with `webPreferences.webSecurity: false` has a page without the same-origin policy
 (`other-origins.ts`, `other-origins-xhr.ts`).** In Electron such a page reads any site's answers and its requests carry the
@@ -164,11 +165,12 @@ window exists.
 `onBeforeRequest`, `onBeforeSendHeaders`, `onSendHeaders`, `onHeadersReceived`, `onResponseStarted`,
 `onBeforeRedirect`, `onCompleted` and `onErrorOccurred`, each held to its filter's `urls`, `excludeUrls` and `types`,
 and a listener may cancel a request, send it elsewhere, or rewrite its headers or the answer's. Here the requests that
-pass them are the ones `client-fetch.ts` sends (`net.fetch` with a cookie, the page of a window without web security),
-in Electron's order and with Electron's details: a cancelled one fails as one the browser blocked, a `Set-Cookie` is
-kept only once `onHeadersReceived` has had its say, and what the hooks leave is what is sent and read. The patterns are
-Chromium's match patterns. A request the browser sends itself (a page's `fetch` under web security, an image, a script,
-a frame) is never shown to the page, so it passes no hook. The client speaks HTTP/1.1 and reads a page's headers back in
+pass them are the ones `client-fetch.ts` sends in that session (`net.fetch` and `session.fetch` to another origin, the
+page of a window without web security), in Electron's order and with Electron's details: a cancelled one fails as one
+the browser blocked, a `Set-Cookie` is kept only once `onHeadersReceived` has had its say, and what the hooks leave is
+what is sent and read. The patterns are Chromium's match patterns. A request the browser sends itself (one to the site's
+own origin, a page's `fetch` under web security, an image, a script, a frame) is never shown to the page, so it passes
+no hook. The client speaks HTTP/1.1 and reads a page's headers back in
 lower case, so `requestHeaders` names are written as HTTP/1.1 writes them, `responseHeaders` names in lower case as
 Chromium shows an answer that came over HTTP/2, and what a hook gives back is read without regard to case.
 

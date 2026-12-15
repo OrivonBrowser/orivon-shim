@@ -1,13 +1,14 @@
-// `net.fetch` and `session.fetch` with a session's cookies: a request that a stored cookie applies to is made by the
-// shim's own client over loopback here (Node's `http` stands in for it), carries the cookie, and keeps what the answer
-// sets. Every other request is the page's own `fetch`, as before. Nothing leaves this computer.
+// `net.fetch` and `session.fetch`, main's network: a request to another origin than the site's is made by the shim's
+// own client over loopback here (Node's `http` stands in for it), carries the session's cookies that apply, and keeps
+// what the answer sets. A request to the site's own origin, or at an address that is not http or https, is the page's
+// own `fetch`. Nothing leaves this computer.
 
 import http from 'node:http'
 import https from 'node:https'
 import zlib from 'node:zlib'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createCookieFetch } from '../cookie-fetch.js'
+import { createMainFetch } from '../main-fetch.js'
 import { cookieAccess, createSessionCookies } from '../session-cookies.js'
 
 interface Seen { method: string, url: string, headers: http.IncomingHttpHeaders, body: string }
@@ -33,14 +34,17 @@ async function serve (answer: (request: http.IncomingMessage, response: http.Ser
   return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, seen }
 }
 
-function setup (extra: { node?: false } = {}): { fetch: ReturnType<typeof createCookieFetch>, cookies: ReturnType<typeof createSessionCookies>, page: unknown[][], warned: string[] } {
+const SITE = 'https://site.test'
+
+function setup (extra: { node?: false } = {}): { fetch: ReturnType<typeof createMainFetch>, cookies: ReturnType<typeof createSessionCookies>, page: unknown[][], warned: string[] } {
   const cookies = createSessionCookies()
   const page: unknown[][] = []
   const warned: string[] = []
-  const fetch = createCookieFetch({
+  const fetch = createMainFetch({
     access: () => cookieAccess(cookies),
     node: () => extra.node === false ? undefined : { http, https, zlib },
     page: async (...args) => { page.push(args); return new Response('from the page') },
+    origin: () => SITE,
     userAgent: () => 'Mozilla/5.0 Test',
     warn: (message) => { warned.push(message) }
   })
@@ -178,35 +182,48 @@ describe('a redirect', () => {
   })
 })
 
-describe('every other request', () => {
-  it('is the page\'s own fetch, called with what the app gave, when no cookie applies', async () => {
-    const { fetch, cookies, page } = setup()
-    await cookies.set({ url: 'https://example.com/', name: 'a', value: '1' })
-    const init = { method: 'POST', body: 'x' }
-    await expect((await fetch('https://other.test/a', init)).text()).resolves.toBe('from the page')
-    await fetch(new URL('https://other.test/b'))
-    expect(page).toEqual([['https://other.test/a', init], [new URL('https://other.test/b'), undefined]])
+describe('a request to another origin with no cookie of the session', () => {
+  it('is made by the shim\'s client all the same, and the page\'s fetch is not asked', async () => {
+    const { origin, seen } = await serve((_request, response) => { response.end('from the server') })
+    const { fetch, page } = setup()
+    await expect((await fetch(`${origin}/none`, { method: 'POST', body: 'x' })).text()).resolves.toBe('from the server')
+    expect([page, seen.map((entry) => [entry.method, entry.url, entry.headers.cookie, entry.body])]).toEqual([[], [['POST', '/none', undefined, 'x']]])
   })
 
-  it('is the page\'s own when the app asks for no credentials, or the address is not http or https', async () => {
-    const { origin, seen } = await serve((_request, response) => { response.end('') })
+  it('with credentials omit carries no cookie and keeps none', async () => {
+    const { origin, seen } = await serve((_request, response) => { response.writeHead(200, { 'set-cookie': 'k=v' }); response.end('') })
     const { fetch, cookies, page } = setup()
     await cookies.set({ url: origin, name: 'a', value: '1' })
     await fetch(`${origin}/`, { credentials: 'omit' })
+    expect([page, seen.map((entry) => entry.headers.cookie)]).toEqual([[], [undefined]])
+    await expect(cookies.get({ url: origin })).resolves.toMatchObject([{ name: 'a' }])
+  })
+})
+
+describe('every other request', () => {
+  it('is the page\'s own fetch, called with what the app gave, at the site\'s own origin, a cookie that applies notwithstanding', async () => {
+    const { fetch, cookies, page } = setup()
+    await cookies.set({ url: SITE, name: 'a', value: '1' })
+    const init = { method: 'POST', body: 'x' }
+    await expect((await fetch(`${SITE}/a`, init)).text()).resolves.toBe('from the page')
+    await fetch(new URL(`${SITE}/b`), { headers: { Cookie: 'mine=1' } })
+    expect(page).toEqual([[`${SITE}/a`, init], [new URL(`${SITE}/b`), { headers: { Cookie: 'mine=1' } }]])
+  })
+
+  it('is the page\'s own when the address is not http or https, or not an address', async () => {
+    const { fetch, page } = setup()
     await fetch('data:text/plain,hi')
     await fetch('/relative')
-    expect(page).toHaveLength(3)
-    expect(seen).toEqual([])
+    expect(page).toEqual([['data:text/plain,hi', undefined], ['/relative', undefined]])
   })
 
   it('is the page\'s own, and says so once, where the realm has no Node layer to make the request with', async () => {
-    const { fetch, cookies, page, warned } = setup({ node: false })
-    await cookies.set({ url: 'https://example.com/', name: 'a', value: '1' })
+    const { fetch, page, warned } = setup({ node: false })
     await fetch('https://example.com/a')
     await fetch('https://example.com/b')
     expect(page).toHaveLength(2)
     expect(warned).toHaveLength(1)
-    expect(warned[0]).toMatch(/cookie/)
+    expect(warned[0]).toMatch(/no Node layer/)
   })
 })
 

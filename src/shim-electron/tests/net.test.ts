@@ -1,4 +1,4 @@
-// `net`: requests are the page's own.
+// `net`: main's network; without a session behind it, the page's own `fetch`.
 
 import { describe, expect, it } from 'vitest'
 import { createNet } from '../net.js'
@@ -38,31 +38,28 @@ describe('net', () => {
   })
 })
 
-describe('net with the session\'s cookies', () => {
-  it('a request no cookie applies to, and a file: address, are the page\'s fetch as before, with what the app gave', async () => {
+describe('net as main\'s network', () => {
+  const unused = { request: () => { throw new Error('the shim\'s client was asked') } }
+
+  it('a request to the site\'s own origin, and a file: address, are the page\'s fetch with what the app gave, a cookie that applies notwithstanding', async () => {
     const asked: unknown[][] = []
     const cookies = createSessionCookies()
-    await cookies.set({ url: 'https://example.com/', name: 'a', value: '1' })
-    const net = createNet({ fetch: async (...args: unknown[]) => { asked.push(args); return 'answer' } }, {
-      cookies: () => cookies, node: () => undefined, userAgent: () => 'UA', warn: () => {}
-    })
-    await net.fetch('https://other.test/', { method: 'POST' })
+    await cookies.set({ url: 'https://site.test/', name: 'a', value: '1' })
+    const realm = { fetch: async (...args: unknown[]) => { asked.push(args); return 'answer' }, location: { origin: 'https://site.test' } }
+    const net = createNet(realm, { cookies: () => cookies, node: () => ({ http: unused, https: unused }), userAgent: () => 'UA', warn: () => {} })
+    await net.fetch('https://site.test/data', { method: 'POST' })
     await net.fetch('file:///orivon/app/static/index.html')
-    expect(asked).toEqual([['https://other.test/', { method: 'POST' }], ['/orivon/app/static/index.html']])
+    expect(asked).toEqual([['https://site.test/data', { method: 'POST' }], ['/orivon/app/static/index.html']])
   })
 
-  it('a request a cookie applies to, in a realm with no Node layer, is the page\'s fetch too, and warns once', async () => {
+  it('a request to another origin, in a realm with no Node layer, is the page\'s fetch with what the app gave, and warns once', async () => {
     const warned: string[] = []
-    const cookies = createSessionCookies()
-    await cookies.set({ url: 'https://example.com/', name: 'a', value: '1' })
-    const net = createNet({ fetch: async () => 'answer' }, { cookies: () => cookies, node: () => undefined, userAgent: () => 'UA', warn: (message) => { warned.push(message) } })
-    await expect(net.fetch('https://example.com/x')).resolves.toBe('answer')
+    const asked: unknown[][] = []
+    const net = createNet({ fetch: async (...args: unknown[]) => { asked.push(args); return 'answer' } }, {
+      cookies: () => undefined, node: () => undefined, userAgent: () => 'UA', warn: (message) => { warned.push(message) }
+    })
+    await expect(net.fetch('https://example.com/x', { method: 'POST' })).resolves.toBe('answer')
     await net.fetch('https://example.com/y')
-    expect(warned).toHaveLength(1)
-  })
-
-  it('with no cookies of the session behind it, net is what it was', async () => {
-    const net = createNet({ fetch: async () => 'answer' }, { cookies: () => undefined, node: () => undefined, userAgent: () => 'UA', warn: () => {} })
-    await expect(net.fetch('https://example.com/')).resolves.toBe('answer')
+    expect([asked, warned.length]).toEqual([[['https://example.com/x', { method: 'POST' }], ['https://example.com/y']], 1])
   })
 })

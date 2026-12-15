@@ -204,8 +204,9 @@ describe('electron.webContents', () => {
 })
 
 describe('the modules a tab backs, over the real parts', () => {
-  it('session.fetch and net.fetch are the page\'s fetch, and the session\'s protocol is the protocol module', async () => {
+  it('in a page with no Node layer session.fetch and net.fetch are the page\'s fetch, and the session\'s protocol is the protocol module', async () => {
     const asked: unknown[] = []
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { electron } = realPage({ fetch: async (input: unknown) => { asked.push(input); return 'answer' } })
     await expect(electron.net.fetch('https://example.com/a')).resolves.toBe('answer')
     await expect(electron.session.defaultSession.fetch('file:///orivon/app/static/data.json')).resolves.toBe('answer')
@@ -237,6 +238,8 @@ describe('the modules a tab backs, over the real parts', () => {
   describe('the cookies of the session on the composed runtime', () => {
     /** A realm whose runtime carries `http`, `https`, `zlib` and a memory `fs`, as a built app's does. */
     function withNodeLayer (): { electron: ElectronModule, files: Map<string, string>, pageFetches: unknown[][] } {
+      // The site's own origin, whose requests stay the page's.
+      const location = new URL('http://site.test/index.html') as unknown as Location
       const files = new Map<string, string>()
       const pageFetches: unknown[][] = []
       const modules: Record<string, unknown> = {
@@ -247,13 +250,13 @@ describe('the modules a tab backs, over the real parts', () => {
           mkdir: async () => undefined
         } }
       }
-      const { electron, global } = realPage({ fetch: async (...args: unknown[]) => { pageFetches.push(args); return new Response('from the page') } })
+      const { electron, global } = realPage({ fetch: async (...args: unknown[]) => { pageFetches.push(args); return new Response('from the page') }, location })
       // The runtime script writes its slot after the parts are composed, as it does here.
       Object.assign(global, { __orivonElectron: { runtime: { require: (specifier: string) => modules[specifier] } } })
       return { electron, files, pageFetches }
     }
 
-    it('net.fetch and session.fetch send the cookie to an address it applies to, by the Node layer, and take the page\'s fetch for every other', async () => {
+    it('net.fetch and session.fetch send another origin\'s request by the Node layer, with the cookie that applies, and the site\'s own by the page\'s fetch', async () => {
       const seen: Array<string | undefined> = []
       const server = http.createServer((request, response) => { seen.push(request.headers.cookie); response.end('from the server') })
       await new Promise<void>((done) => { server.listen(0, '127.0.0.1', done) })
@@ -263,8 +266,8 @@ describe('the modules a tab backs, over the real parts', () => {
         await electron.session.defaultSession.cookies.set({ url: origin, name: 'a', value: '1' })
         await expect((await electron.net.fetch(`${origin}/one`)).text()).resolves.toBe('from the server')
         await expect((await electron.session.defaultSession.fetch(`${origin}/two`)).text()).resolves.toBe('from the server')
-        await expect((await electron.net.fetch('https://other.test/')).text()).resolves.toBe('from the page')
-        expect([seen, pageFetches]).toEqual([['a=1', 'a=1'], [['https://other.test/']]])
+        await expect((await electron.net.fetch('http://site.test/own')).text()).resolves.toBe('from the page')
+        expect([seen, pageFetches]).toEqual([['a=1', 'a=1'], [['http://site.test/own']]])
       } finally { await new Promise<void>((done) => { server.closeAllConnections(); server.close(() => { done() }) }) }
     })
 

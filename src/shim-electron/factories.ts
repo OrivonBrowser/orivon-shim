@@ -11,7 +11,6 @@
 import { createAppCore } from './app.js'
 import { createWindowModel } from './browser-window.js'
 import { createClipboard } from './clipboard.js'
-import type { NodeLayer } from './cookie-fetch.js'
 import { createCookieStorage, type CookieFs } from './cookie-storage.js'
 import { contextBridgeModule } from './context-bridge.js'
 import { createDesktopCapturer, type LegacyNavigator } from './desktop-capturer.js'
@@ -20,9 +19,10 @@ import { installFileUrlRewrite, type FileUrlScope } from './file-urls.js'
 import { browserUserAgent } from './identity.js'
 import { withRows } from './inert.js'
 import { createIpcBus, ipcModule } from './ipc.js'
+import type { NodeLayer } from './main-fetch.js'
 import { createMenus } from './menu.js'
 import { createNativeTheme, type ThemeRealm } from './native-theme.js'
-import { createMainFetch, createNet, type MainNetwork, type NetRealm } from './net.js'
+import { createNet, createSessionFetch, type MainNetwork, type NetRealm } from './net.js'
 import { openToOtherOrigins } from './other-origins.js'
 import { createPowerSaveBlocker } from './power-save-blocker.js'
 import { createProtocol } from './protocol.js'
@@ -176,7 +176,7 @@ const sessionModule: ModuleFactory = ({ global, electron, report }) => {
   return {
     session: createSession({
       userAgent: () => global.navigator?.userAgent ?? '',
-      fetchOf: (session: ElectronSession) => createMainFetch(global as NetRealm, 'session.fetch', sessionNetwork(global, () => session)),
+      fetchOf: (session: ElectronSession) => createSessionFetch(global as NetRealm, 'session.fetch', sessionNetwork(global, () => session)),
       protocol: () => electron().protocol,
       storage: (folder) => createCookieStorage({ fs: () => runtimeFs(global), folder: () => folder === '' ? sessionData() : `${sessionData()}/${folder}` }),
       report,
