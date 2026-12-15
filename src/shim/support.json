@@ -2005,16 +2005,6 @@
           "side": "main"
         },
         {
-          "level": "unsupported",
-          "members": ["globalShortcut"],
-          "note": "Throws an error that names the function, whichever of its functions is called: a tab cannot take keys from other apps. A page hears keys while it has the focus, through its own `keydown`.",
-          "report": "a tab cannot take keys from other apps",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "main"
-        },
-        {
           "level": "different",
           "members": ["remote"],
           "note": "The `electron` module itself, as `@electron/remote` is. Main and the page run in one realm here, so nothing crosses a process. Of the remote module's own members, `getCurrentWindow` answers the first window, the tab, and constructs it where main has not; `getCurrentWebContents` answers the tab's; `getGlobal` reads a global of the page, which main shares. In the page of a hidden window, the first two answer that window and its `webContents`.",
@@ -2023,6 +2013,86 @@
           "behaviour": "different",
           "kind": "static",
           "side": "renderer"
+        }
+      ]
+    },
+    {
+      "runtime": "electron",
+      "name": "electron.globalShortcut",
+      "about": "Keys that work in every program",
+      "rows": [
+        {
+          "level": "different",
+          "members": ["register"],
+          "note": "Answer `false`, as Electron's do for a key another program holds: a tab cannot take keys from other apps, so nothing is registered and the callback is never called. A page hears keys while it has the focus, through its own `keydown`.",
+          "report": "always false: a tab cannot take keys from other apps",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "returns": false,
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isRegistered"],
+          "note": "Answer `false`, as Electron's do for a key another program holds: a tab cannot take keys from other apps, so nothing is registered and the callback is never called. A page hears keys while it has the focus, through its own `keydown`.",
+          "report": "always false: a tab cannot take keys from other apps",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "returns": false,
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["registerAll"],
+          "note": "Do nothing: no key is registered, so no callback is called and none is left to unregister or suspend.",
+          "report": "does nothing: a tab cannot take keys from other apps",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["unregister"],
+          "note": "Do nothing: no key is registered, so no callback is called and none is left to unregister or suspend.",
+          "report": "does nothing: a tab cannot take keys from other apps",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["unregisterAll"],
+          "note": "Do nothing: no key is registered, so no callback is called and none is left to unregister or suspend.",
+          "report": "does nothing: a tab cannot take keys from other apps",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setSuspended"],
+          "note": "Do nothing: no key is registered, so no callback is called and none is left to unregister or suspend.",
+          "report": "does nothing: a tab cannot take keys from other apps",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isSuspended"],
+          "note": "Answers `false`: nothing is registered, so nothing is suspended.",
+          "report": "always false",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "returns": false,
+          "side": "main"
         }
       ]
     },

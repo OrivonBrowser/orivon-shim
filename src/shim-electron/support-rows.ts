@@ -36,6 +36,7 @@ export const MODULE_ABOUT: Readonly<Record<string, string>> = {
   contextBridge: 'The preload\'s API',
   dialog: 'The file pickers',
   shell: 'Opening a link',
+  globalShortcut: 'Keys that work in every program',
   clipboard: 'Text, copied after a click and read during a paste',
   safeStorage: 'Encryption with a key the browser keeps for the site',
   desktopCapturer: 'Sharing a screen, a window or a tab',
@@ -83,8 +84,12 @@ const EXPORT_ROWS: readonly SupportRow[] = [
   ...of('')('different', 'MenuItem', 'An item keeps what it was given. No menu is shown, so nothing calls its `click`.', 'kept and never shown'),
   ...of('')('different', 'Tray', 'Constructing one does nothing: a tab has no tray icon, so none is shown.', 'does nothing: a tab has no tray icon'),
   ...of('')('works', 'MessageChannelMain', '', ''),
-  ...of('')('throws', 'globalShortcut', 'Throws an error that names the function, whichever of its functions is called: a tab cannot take keys ' +
-    'from other apps. A page hears keys while it has the focus, through its own `keydown`.', 'a tab cannot take keys from other apps'),
+  ...of('globalShortcut')('inert', 'register isRegistered', 'Answer `false`, as Electron\'s do for a key another program holds: a tab cannot take ' +
+    'keys from other apps, so nothing is registered and the callback is never called. A page hears keys while it has the focus, through its own ' +
+    '`keydown`.', 'always false: a tab cannot take keys from other apps', { returns: false }),
+  ...of('globalShortcut')('inert', 'registerAll unregister unregisterAll setSuspended', 'Do nothing: no key is registered, so no callback is ' +
+    'called and none is left to unregister or suspend.', 'does nothing: a tab cannot take keys from other apps'),
+  ...of('globalShortcut')('inert', 'isSuspended', 'Answers `false`: nothing is registered, so nothing is suspended.', 'always false', { returns: false }),
   ...of('', 'renderer')('different', 'remote',
     `The \`electron\` module itself, as \`@electron/remote\` is. ${ONE_REALM} Of the remote module's own members, \`getCurrentWindow\` answers the first ` +
     'window, the tab, and constructs it where main has not; `getCurrentWebContents` answers the tab\'s; `getGlobal` reads a global of the page, which main shares. ' +

@@ -112,13 +112,17 @@ describe('REAL_FACTORIES', () => {
     expect(thrown(() => electron.powerMonitor.somethingElse())).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'powerMonitor.somethingElse' })
   })
 
-  it('globalShortcut, whose own row says it throws: it reads as an object, and every function of it throws by name and says why', () => {
+  it('globalShortcut answers as Electron does for a key it cannot take: register false, the rest quiet, and no member throws', () => {
     const { electron } = realPage()
-    expect([typeof electron.globalShortcut, typeof electron.globalShortcut.register]).toEqual(['object', 'function'])
-    for (const call of [() => electron.globalShortcut.register('CmdOrCtrl+P', () => {}), () => electron.globalShortcut.unregisterAll()]) {
-      expect(thrown(call)).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', message: expect.stringContaining('a tab cannot take keys from other apps') })
-    }
-    expect(thrown(() => electron.globalShortcut.register('CmdOrCtrl+P', () => {})).api).toBe('globalShortcut.register')
+    const keys = electron.globalShortcut
+    let pressed = 0
+    expect([typeof keys, typeof keys.register]).toEqual(['object', 'function'])
+    expect([keys.register('MediaPlayPause', () => { pressed += 1 }), keys.isRegistered('MediaPlayPause')]).toEqual([false, false])
+    expect([keys.registerAll(['MediaNextTrack', 'MediaPreviousTrack'], () => { pressed += 1 }), keys.unregister('MediaPlayPause'), keys.unregisterAll()])
+      .toEqual([undefined, undefined, undefined])
+    expect([keys.isSuspended(), keys.setSuspended(true)]).toEqual([false, undefined])
+    expect(pressed).toBe(0)
+    expect(thrown(() => keys.somethingElse())).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'globalShortcut.somethingElse' })
   })
 
   it('a member of app, a window or a webContents that no row names throws by name, or rejects by name where Electron answers a promise', async () => {
