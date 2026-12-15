@@ -108,6 +108,12 @@ const APP_ROWS: readonly SupportRow[] = [
   ...of('app')('works', EMITTER, '', ''),
   ...of('app')('different', 'getVersion', NAME_AND_VERSION, 'answers from the manifest'),
   ...of('app')('different', 'getName', NAME_AND_VERSION, 'answers from package.json, else from the manifest'),
+  ...of('app')('different', 'name', '`getName()` and `setName()` as a property: it reads `productName` or `name` of the app\'s `package.json`, else the ' +
+    'name in the manifest, until it is assigned another. In a page with no main, reading it throws an error that names it until `whenReady()` has resolved.',
+    'answers from package.json, else from the manifest'),
+  ...of('app')('inert', 'dock', 'Reads `undefined`, as Electron\'s does on Windows and Linux: the dock is macOS only, and the platform here is Linux, so a ' +
+    'call such as `app.dock.setBadge()` throws a `TypeError` as it does there. An app that opens its dock on macOS only never reaches it.',
+    'always undefined: the dock is macOS only'),
   ...of('app')('different', 'getPath setPath setAppLogsPath getAppPath',
     'Every name `getPath` has on Linux answers at once, before `ready` too, with a folder inside the site\'s private folder: `userData`, ' +
     '`appData`, `home` and `sessionData` are that folder, and `temp`, `desktop`, `documents`, `downloads`, `music`, `pictures`, `videos`, ' +

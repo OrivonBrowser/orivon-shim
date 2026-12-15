@@ -133,8 +133,8 @@ describe('the Electron modules of the table', () => {
     }
   })
 
-  const row = (members: string[], behaviour: 'works' | 'throws', kind: 'static' | 'instance' = 'static') =>
-    ({ level: behaviour === 'works' ? 'full' : 'unsupported', members, note: 'n', report: 'r', absent: false, behaviour, kind, side: 'main' }) as const
+  const row = (members: string[], behaviour: 'works' | 'throws' | 'inert' | 'different', kind: 'static' | 'instance' = 'static') =>
+    ({ level: behaviour === 'works' ? 'full' : behaviour === 'throws' ? 'unsupported' : 'different', members, note: 'n', report: 'r', absent: false, behaviour, kind, side: 'main' }) as const
   const fake = {
     app: { getPath: () => '/x', quit: (): never => { throw new Error('app.quit is not built') } },
     BrowserWindow: class { show (): void {} },
@@ -159,6 +159,19 @@ describe('the Electron modules of the table', () => {
 
   it('accepts a refusal that names the member, as a throws row', async () => {
     expect(await electronReport(fake, [module('electron.app', row(['quit'], 'throws'))] as unknown as SupportModule[], new Set())).toEqual([])
+  })
+
+  it('takes a property an object has and that reads undefined (a dock on Linux) as there, and still finds one it lacks', async () => {
+    const linux = { app: { dock: undefined } } as unknown as Record<string, unknown>
+    const modules = [module('electron.app', row(['dock'], 'inert'), row(['tray'], 'inert'))] as unknown as SupportModule[]
+    expect(await electronReport(linux, modules, new Set())).toEqual(['electron.app.tray: marked inert but reads undefined'])
+  })
+
+  it('takes a property that throws the error that names it until the app is ready (`app.name`) as there, and fails on any other throw', async () => {
+    const notReady = Object.assign(new Error('app.getName was called before the Web3site\'s manifest arrived'), { reason: 'not-ready' })
+    const waiting = { app: { get name (): never { throw notReady }, get broken (): never { throw new Error('boom') } } } as unknown as Record<string, unknown>
+    expect(await electronReport(waiting, [module('electron.app', row(['name'], 'different'))] as unknown as SupportModule[], new Set())).toEqual([])
+    await expect(electronReport(waiting, [module('electron.app', row(['broken'], 'different'))] as unknown as SupportModule[], new Set())).rejects.toThrow('boom')
   })
 
   it('lets a listed member fail, and fails when a listed member passes or names no row', async () => {
