@@ -12,6 +12,10 @@
 //   as the remote module copies one. Each crossing makes a fresh copy, and keeps what a value shares or cycles through
 //   within it. A primitive is itself.
 // - A promise is the receiver's, settled with what the original settles with, crossed.
+// - An `AbortSignal` is a signal of the receiver that is aborted when the original is, with the original's reason
+//   crossed, at once if the original already was. A signal is what a browser checks by its class (`instanceof`, the
+//   brand of its `aborted`), so a stand-in of one is refused where a signal of the receiver is taken. One original has
+//   one such signal, held for as long as the original lives and listening to it once.
 // - A `ReadableStream` or a `WritableStream` is a stream of the receiver's, whose chunks cross one by one.
 // - A function, and any other object (one that holds a function or a getter, as `orivon` and each of its parts do, an
 //   instance of a class, a platform object), is a live stand-in of the receiver's: a proxy whose chain of prototypes
@@ -25,8 +29,9 @@
 // (`copiesItsArguments`), so a message reaches its copy as the sender's own values and never as stand-ins of them.
 //
 // What a page can still notice: a stand-in is no platform object of the receiver, so a platform function of the
-// receiver that checks its argument's class refuses one; and a copy is a snapshot, so a change made to the original
-// after it crossed is not seen. Proxy targets here are never globals: they are defined with `Reflect`.
+// receiver that checks its argument's class refuses one (a `Response`, a `Headers`, an event target other than a
+// signal); and a copy is a snapshot, so a change made to the original after it crossed is not seen. Proxy targets
+// here are never globals: they are defined with `Reflect`.
 
 import type { RealmGlobal } from './seams.js'
 
@@ -163,6 +168,8 @@ class Membrane {
     if (Array.isArray(value)) return this.copyArray(value, from, to, seen)
     if (ArrayBuffer.isView(value)) return this.copyView(value, from, to, seen)
     if (tag === '[object ArrayBuffer]' && BUFFER_LENGTH !== undefined && branded(value, (made) => BUFFER_LENGTH.call(made))) return this.copyBuffer(value as ArrayBuffer, to)
+    const signal = tag === '[object AbortSignal]' ? this.signal(value as AbortSignal, from, to) : undefined
+    if (signal !== undefined) return signal
     if (tag === '[object Error]') return this.copyError(value, from, to, seen)
     if (tag === '[object DOMException]' && typeof to.DOMException === 'function') return this.copyDomException(value, from, to, seen)
     const promise = tag === '[object Promise]' ? this.promise(value as Promise<unknown>, from, to) : undefined
@@ -252,6 +259,28 @@ class Membrane {
     return copy
   }
 
+  /**
+   * A signal of `to`'s that aborts when `original`, a signal of `from`'s, does, its reason crossed; aborted already when
+   * `original` is. `undefined` where `original` is not a signal of `from`'s own class (a stand-in made of one) or `to` has no
+   * `AbortController`: it crosses as any other object then.
+   */
+  private signal (original: AbortSignal, from: Realm, to: Realm): AbortSignal | undefined {
+    if (typeof from.AbortSignal !== 'function' || typeof to.AbortController !== 'function') return undefined
+    let aborted: boolean
+    try {
+      if (!(original instanceof from.AbortSignal)) return undefined
+      aborted = original.aborted
+    } catch {
+      return undefined
+    }
+    const controller = new to.AbortController() as AbortController
+    this.remember(original, controller.signal, to)
+    const abort = (): void => { controller.abort(this.cross(original.reason, from, to)) }
+    if (aborted) abort()
+    else original.addEventListener('abort', abort, { once: true })
+    return controller.signal
+  }
+
   /** A promise of `to`'s that settles as `value` does, with what it settles with crossed; `undefined` where `value` is no promise. */
   private promise (value: Promise<unknown>, from: Realm, to: Realm): Promise<unknown> | undefined {
     let settle: { resolve: (value: unknown) => void, reject: (error: unknown) => void } | undefined
@@ -300,7 +329,7 @@ class Membrane {
     return stream
   }
 
-  /** Keeps `standIn`, made in `to`'s realm, as the one of `original`. */
+  /** Keeps `standIn`, what `to`'s realm holds in the place of `original` (a stand-in, a stream or a signal), as the one of `original`. */
   private remember (original: object, standIn: object, to: Realm): void {
     this.side(to).standIns.set(original, standIn)
     this.side(to).originals.set(standIn, original)
@@ -331,7 +360,12 @@ class Membrane {
     const proxy: object = new Proxy(target, {
       // A getter or a setter of the original is called on the original, also for an object that inherits from the
       // stand-in: crossing that object would read it through the stand-in again.
-      get: (_target, key) => guard(() => into(Reflect.get(original, key))),
+      get: (shadow, key) => guard(() => {
+        // A property the original cannot change is held by the shadow once it has been described (`descriptor`), and a proxy must answer it again as held.
+        const held = Reflect.getOwnPropertyDescriptor(shadow, key)
+        if (held !== undefined && held.configurable === false && held.writable === false && 'value' in held) return held.value
+        return into(Reflect.get(original, key))
+      }),
       set: (_target, key, value, receiver) => guard(() => {
         if (receiver === proxy || setterOf(original, key) !== undefined) return Reflect.set(original, key, back(value))
         // An assignment to an object that inherits from the stand-in makes a property of that object's own, as an ordinary one's does.

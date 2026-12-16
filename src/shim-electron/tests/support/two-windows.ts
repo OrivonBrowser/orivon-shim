@@ -5,8 +5,9 @@
 // installs them, and an `orivon` made in the tab's realm. A frame is given nothing.
 //
 // What the test DOM lacks, each window takes from the test's realm: `MessageChannel` (Node's globals schedule
-// `setImmediate` on one) and `structuredClone`. A value either of those makes is of the test's realm and neither
-// window's, so what a message or an IPC copy holds is proven in a browser, not here.
+// `setImmediate` on one), `structuredClone` and a working `WritableStream` (the DOM's has no writer). A value any of
+// those makes is of the test's realm and neither window's, so what a message or an IPC copy holds is proven in a
+// browser, not here.
 
 import esbuild from 'esbuild'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -109,7 +110,7 @@ export interface TwoWindows {
 
 /** The platform the test DOM lacks, from the test's realm. */
 function givePlatform (held: HeldPage): void {
-  Object.assign(held.view, { MessageChannel, structuredClone })
+  Object.assign(held.view, { MessageChannel, structuredClone, WritableStream })
 }
 
 function heard (held: HeldPage, errors: string[], name: string): void {
@@ -119,9 +120,10 @@ function heard (held: HeldPage, errors: string[], name: string): void {
 /**
  * Starts the app: the tab at `config.pages[0]`, its boot run as a built page's first script, and then, once main's
  * window model has added the frame of window 2, the page that frame names, in a window whose parent is the tab, its
- * boot run the same way. `files` are the site's files, the runtime script among them.
+ * boot run the same way. `files` are the site's files, the runtime script among them. `tabScripts` run in the tab
+ * after its `orivon`, to give that object more of the browser's surface.
  */
-export async function openTwoWindows (config: BootConfig, scripts: Scripts, html: { tab: string, frame: string }, files: Readonly<Record<string, string>>): Promise<TwoWindows> {
+export async function openTwoWindows (config: BootConfig, scripts: Scripts, html: { tab: string, frame: string }, files: Readonly<Record<string, string>>, tabScripts: readonly string[] = []): Promise<TwoWindows> {
   const errors: string[] = []
   const site = { ...files, [config.runtime]: scripts.runtime }
   const tab = await openPage({ html: html.tab, files: site, url: `http://site.test/${config.pages[0]?.path ?? ''}` })
@@ -130,6 +132,7 @@ export async function openTwoWindows (config: BootConfig, scripts: Scripts, html
   heard(tab, errors, 'tab')
   tab.view.eval(scripts.nodeGlobals)
   tab.view.eval(TAB_ORIVON)
+  for (const script of tabScripts) tab.view.eval(script)
   tab.view.eval(scripts.boot)
   ;(tab.global[BOOT_GLOBAL] as BootFunction)(config)
   tab.parsed()
