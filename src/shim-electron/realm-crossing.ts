@@ -360,7 +360,12 @@ class Membrane {
     const proxy: object = new Proxy(target, {
       // A getter or a setter of the original is called on the original, also for an object that inherits from the
       // stand-in: crossing that object would read it through the stand-in again.
-      get: (_target, key) => guard(() => into(Reflect.get(original, key))),
+      get: (shadow, key) => guard(() => {
+        // A property the original cannot change is held by the shadow once it has been described (`descriptor`), and a proxy must answer it again as held.
+        const held = Reflect.getOwnPropertyDescriptor(shadow, key)
+        if (held !== undefined && held.configurable === false && held.writable === false && 'value' in held) return held.value
+        return into(Reflect.get(original, key))
+      }),
       set: (_target, key, value, receiver) => guard(() => {
         if (receiver === proxy || setterOf(original, key) !== undefined) return Reflect.set(original, key, back(value))
         // An assignment to an object that inherits from the stand-in makes a property of that object's own, as an ordinary one's does.

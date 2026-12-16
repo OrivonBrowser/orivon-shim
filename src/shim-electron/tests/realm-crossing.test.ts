@@ -173,6 +173,20 @@ describe('an object that holds a function or a getter', () => {
   })
 })
 
+describe('a frozen object that holds a function, as each handle the browser answers is', () => {
+  it('is spread, listed and stringified as its original is, and answers the same value to every read', () => {
+    const { tab, here, is } = realms()
+    tab.run("globalThis.handle = Object.freeze({ id: 'a', cert: Object.freeze({ cn: 'x', raw: new Uint8Array([1]) }), list: Object.freeze([1, 2]), close () {} })")
+    const handle = here(tab.global.handle) as { id: string, cert: { cn: string, raw: Uint8Array }, list: number[], close: () => void }
+    const spread = { ...handle }
+    expect([spread.id, spread.cert.cn, is(spread.cert.raw, 'Uint8Array'), spread.list.length]).toEqual(['a', 'x', true, 2])
+    expect(Object.getOwnPropertyDescriptor(handle, 'cert')?.value).toBe(handle.cert)
+    expect(handle.cert).toBe(handle.cert)
+    expect(Object.keys(handle)).toEqual(['id', 'cert', 'list', 'close'])
+    expect(JSON.parse(JSON.stringify(handle))).toEqual({ id: 'a', cert: { cn: 'x', raw: { 0: 1 } }, list: [1, 2] })
+  })
+})
+
 describe('what crosses as it is', () => {
   it('is a value already the receiver\'s, a primitive, and what a structured clone keeps whole (a Blob, a MessagePort)', () => {
     const { frame, here } = realms()
