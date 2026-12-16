@@ -101,8 +101,10 @@ the sender's own values, since the sends of the frame's `ipcRenderer` are handed
 and what the frame reaches of `orivon` and of the tab's `electron` passes through the crossing of the two
 realms (`realm-crossing.ts`), as `@electron/remote` reaches main's objects: data is copied into the receiver's
 classes (bytes and errors among them, an error with its `code` and other own properties), a promise is the
-receiver's, a stream carries its chunks across, and a function or another object is a stand-in of the receiver's
-realm whose calls reach the original, each argument and answer crossing in turn.
+receiver's, a stream carries its chunks across, an `AbortSignal` is a signal of the receiver's that aborts when the
+original does (the browser takes a call's `signal` by its own realm's class, so a stand-in of one is refused), and a
+function or another object is a stand-in of the receiver's realm whose calls reach the original, each argument and
+answer crossing in turn.
 
 **A view's page runs in a frame of the tab too (`web-contents-view.ts`, `view-frame.ts`).** `View` and
 `WebContentsView` are the window model's: a view's `webContents` is a `webContents` as a window's is, numbered after

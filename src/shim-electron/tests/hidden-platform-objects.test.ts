@@ -108,9 +108,9 @@ const abandoned = async (connect) => {
     const record = await abandoned(() => tls.connect({ host: '127.0.0.1', port: ${String(HOLD)} }))
     return record !== null && record.ended !== null && record.secure === true && record.listening === false
   })
-  await row("the reason of an abandoned dial is the tab's own AbortError", async () => {
+  await row("the reason of an abandoned dial is an error of the tab named AbortError", async () => {
     const record = await abandoned(() => net.connect(${String(HOLD)}, '127.0.0.1'))
-    return record !== null && record.ended !== null && record.ended.reason instanceof tab.DOMException && record.ended.reason.name === 'AbortError'
+    return record !== null && record.ended !== null && record.ended.reason instanceof tab.Error && record.ended.reason.name === 'AbortError'
   })
 
   await row("a signal the page aborts while its call dials aborts the tab's, with the page's reason", async () => {
@@ -147,6 +147,20 @@ const abandoned = async (connect) => {
     return error instanceof Error && error.code === 'closed'
   })
 
+  await row("a server of the page accepts a socket the tab hands it, and talks to it", async () => {
+    const server = net.createServer()
+    server.listen(8000, '127.0.0.1')
+    await once(server, 'listening')
+    const accepted = once(server, 'connection')
+    tab.loopback.accept(8000)
+    const socket = await accepted
+    const answer = once(socket, 'data')
+    socket.write('hi')
+    const text = String(await answer)
+    socket.destroy()
+    server.close()
+    return text === 'echo:hi'
+  })
   await row("a file stream takes the page's bytes, a Buffer among them", async () => {
     const file = await orivon.fs.open('w.bin', 'w')
     const writer = file.writable().getWriter()
@@ -190,33 +204,18 @@ const ROWS: readonly string[] = [
   'what the server answers a secure socket arrives',
   "destroying a socket while it dials aborts the tab's signal",
   "destroying a tls socket while it dials aborts the tab's signal",
-  "the reason of an abandoned dial is the tab's own AbortError",
+  "the reason of an abandoned dial is an error of the tab named AbortError",
   "a signal the page aborts while its call dials aborts the tab's, with the page's reason",
   'a signal aborted before the call reaches the tab aborted, with its reason',
   'a dial that fails is an Error of the page with the browser code',
   "orivon.fetch takes the page's signal and its answer reads",
   'orivon.fetch with a signal the page aborted is refused as closed, not as invalid',
+  'a server of the page accepts a socket the tab hands it, and talks to it',
   "a file stream takes the page's bytes, a Buffer among them"
 ]
 
-/** The rows that fail before a value of the frame crosses as the tab's own. */
-const RED = new Set<string>([
-  'net.connect reaches a loopback server',
-  'what the server answers arrives',
-  "a socket's chunks are a Buffer and a Uint8Array of the page",
-  'tls.connect reaches a loopback server',
-  'what the server answers a secure socket arrives',
-  "destroying a socket while it dials aborts the tab's signal",
-  "destroying a tls socket while it dials aborts the tab's signal",
-  "the reason of an abandoned dial is the tab's own AbortError",
-  "a signal the page aborts while its call dials aborts the tab's, with the page's reason",
-  'a signal aborted before the call reaches the tab aborted, with its reason',
-  "orivon.fetch takes the page's signal and its answer reads",
-  'orivon.fetch with a signal the page aborted is refused as closed, not as invalid'
-])
-
 describe('a hidden window hands the browser values of the tab, as the page of a tab does', () => {
-  for (const name of ROWS) (RED.has(name) ? it.fails : it)(name, () => { expect(rows[name]).toBe(true) })
+  for (const name of ROWS) it(name, () => { expect(rows[name]).toBe(true) })
 
   it('records every row', () => {
     expect(Object.keys(rows).sort()).toEqual([...ROWS].sort())
