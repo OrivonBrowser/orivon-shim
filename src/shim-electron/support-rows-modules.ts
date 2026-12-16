@@ -6,6 +6,10 @@
 
 import { LISTEN, each, of, type SupportRow } from './support-row.ts'
 
+/** What the members of `shell` that act on the desktop say: the note, then the report line. */
+const DESKTOP_THROWS = ['Throw an error that names the function: each acts on the desktop or on the person\'s files, which a tab does not reach.',
+  'throws: a tab does not reach the desktop'] as const
+
 const DESKTOP_ROWS: readonly SupportRow[] = [
   ...of('dialog')('partial', 'showOpenDialog',
     'Opens Orivon\'s picker, and needs a click or a key press just before. The paths it answers are stand-ins (`/orivon/picked/...`) that `fs` ' +
@@ -25,8 +29,12 @@ const DESKTOP_ROWS: readonly SupportRow[] = [
     'Opens a web address in a new tab, and asks the person before handing any other address (`mailto:`, `magnet:`) to another program. The ' +
     'promise resolves either way, and `options` is ignored.',
     'opens a new tab; options are ignored'),
-  ...of('shell', 'both')('throws', 'openPath showItemInFolder trashItem beep readShortcutLink writeShortcutLink', 'Throw an error that names the ' +
-    'function: each acts on the desktop or on the person\'s files, which a tab does not reach.', 'throws: a tab does not reach the desktop'),
+  ...of('shell', 'both')('throws', 'openPath showItemInFolder', ...DESKTOP_THROWS),
+  ...of('shell', 'both')('different', 'trashItem',
+    'Deletes the file, or the folder with what it holds, for good: a Web3site\'s files have no trash, so nothing can be restored. It reaches the ' +
+    'site\'s own files only: a path with nothing there, a path outside them, one the person picked and the site\'s own folder reject.',
+    'deletes for good: the site\'s files have no trash'),
+  ...of('shell', 'both')('throws', 'beep readShortcutLink writeShortcutLink', ...DESKTOP_THROWS),
   ...of('clipboard', 'both')('partial', 'writeText', 'Works after a click, on a page that has the focus. A refused copy is a warning in the console, ' +
     'never an error.', 'copies only after a click'),
   ...of('clipboard', 'both')('different', 'readText', 'Answers the text being pasted while a paste is in progress, and `\'\'` at any other time. A ' +

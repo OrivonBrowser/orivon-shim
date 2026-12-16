@@ -37,7 +37,7 @@ export const MODULE_ABOUT: Readonly<Record<string, string>> = {
   ipcRenderer: 'Shares the page with ipcMain',
   contextBridge: 'The preload\'s API',
   dialog: 'The file pickers',
-  shell: 'Opening a link',
+  shell: 'Opening a link, and deleting a file of the site\'s own',
   globalShortcut: 'Keys that work in every program',
   clipboard: 'Text, copied after a click and read during a paste',
   safeStorage: 'Encryption with a key the browser keeps for the site',
