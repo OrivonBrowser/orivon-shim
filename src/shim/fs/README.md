@@ -42,8 +42,9 @@ and `EACCES` to create, and nothing in it can be removed or renamed. A rename be
 the app's files, is `EXDEV`. An `fs.open` of a picked file shares the pick's one handle: closing it flushes (`sync`) when it was
 opened to write and leaves the pick open, so the next call works; `'w'` empties the file first and `'wx'` is `EEXIST`. `readFile` reads in
 megabyte chunks and `writeFile` writes in them, over the handle's positional calls. The synchronous family has no wire to a
-pick: `toConfinedPath` throws `ENOSYS` for a picked path, so every `*Sync` export, `fs.watch` and a sandbox preopen meet it, and
-`existsSync` answers `true` for a live pick's own path (the table is in memory) and `false` for anything deeper or stale. A write to a pick is not announced to `fs.watch` (`notices.ts`). An id no pick answers (the page reloaded,
+pick: `toConfinedPath` throws `ENOSYS` for a picked path, so every built `*Sync` export but two, `fs.watch` and a sandbox preopen meet it. The two answer
+from the table of picks: `existsSync` says `true` for a live pick's own path (the table is in memory) and `false` for anything deeper or stale, and
+`readlinkSync` is below. A `*Sync` member the shim has not built throws its own refusal naming it, for a picked path as for any other. A write to a pick is not announced to `fs.watch` (`notices.ts`). An id no pick answers (the page reloaded,
 or it is a Worker whose shim holds a table of its own) is `ENOENT` and says to pick again, not another pick's file.
 
 **The directories above the app's files are answered locally** ([`ancestors.ts`](ancestors.ts)). Provisional, AI recommendation: `/` and
