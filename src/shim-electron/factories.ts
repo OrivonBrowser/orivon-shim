@@ -31,7 +31,7 @@ import { createScreen, type ScreenRealm } from './screen.js'
 import type { CreateWindowModel, ModuleFactory, RealmGlobal, RuntimeApi, RuntimeEnv, RuntimeFactories } from './seams.js'
 import { appUserAgent, createSession, sessionConnections, type ElectronSession } from './session.js'
 import { cookieAccess } from './session-cookies.js'
-import { createShell } from './shell.js'
+import { createShell, type TrashFs } from './shell.js'
 import { Tray } from './tray.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 import { utilityProcessModule } from './utility-process.js'
@@ -62,7 +62,8 @@ const clipboardModule: ModuleFactory = ({ global }) => ({
  * of the app runs. The window model replaces `window.open` once an app sets a window-open handler, to put the
  * windows the page asks for to that handler; an address the app itself hands to `shell.openExternal` is not one of
  * those, so it never passes through the handler: a handler that denies every window does not block it, and one that
- * answers by calling `shell.openExternal` is not asked again.
+ * answers by calling `shell.openExternal` is not asked again. `shell.trashItem` deletes through the `fs` of the
+ * realm's Node layer, read at each call, which is the site's own files.
  */
 const shellModule: ModuleFactory = ({ global }) => {
   const own = global.open
@@ -71,7 +72,8 @@ const shellModule: ModuleFactory = ({ global }) => {
       open: (url, target, features) => {
         if (typeof own !== 'function') throw new TypeError('this realm has no window.open')
         return (own as (...args: string[]) => unknown).call(global, url, target, features)
-      }
+      },
+      fs: () => runtimeFs(global)
     })
   }
 }
@@ -114,8 +116,8 @@ function nodeLayer (global: RealmGlobal): NodeLayer | undefined {
   try { return { http: runtime.require('http'), https: runtime.require('https'), zlib: runtime.require('zlib') } as NodeLayer } catch { return undefined }
 }
 
-function runtimeFs (global: RealmGlobal): CookieFs | undefined {
-  try { return (runtimeOf(global)?.require('fs') as { promises?: CookieFs } | undefined)?.promises } catch { return undefined }
+function runtimeFs (global: RealmGlobal): (CookieFs & TrashFs) | undefined {
+  try { return (runtimeOf(global)?.require('fs') as { promises?: CookieFs & TrashFs } | undefined)?.promises } catch { return undefined }
 }
 
 /** The default session of the realm's `electron`, read at each use; `undefined` while there is none. */

@@ -271,8 +271,18 @@ system's handler: an `http(s)` address opens a tab (in front, as a click on a `t
 another program handles (`mailto:`, `magnet:`) meets the external-link question, which the window-open handler raises
 exactly as a clicked link does. `noopener` makes `window.open` return `null` whether the tab opened or the browser
 declined, so the returned window says nothing and the promise resolves once the call returns; a string that is not an
-absolute URL rejects with `invalid-usage` before any window is asked for. Electron's `options` are ignored. `openPath`,
-`showItemInFolder`, `trashItem` and `beep` refuse as `desktop-shell`; every other member as `unimplemented`.
+absolute URL rejects with `invalid-usage` before any window is asked for. Electron's `options` are ignored.
+
+**`shell.trashItem` deletes a file or folder of the site's own files, for good.** A site's files have no trash, so there
+is nothing to restore it from. It calls `fs.promises.rm(path, { recursive: true })` of the runtime's Node layer, read at
+each call (`factories.ts`'s `runtimeFs`, the way the session's cookie file is reached), so it deletes what `fs.rm`
+deletes under the site's root and takes the folder with what it holds. It always answers a promise. A path with nothing
+there, a path outside the site's files (`/home/...`, `/etc/...`, `..`), the site's own root, and a path a person picked
+(`/orivon/picked/...`: `fs` could delete it through the pick's handle, but it is the person's file) reject with Electron's
+own message, `Failed to move item to trash`, followed by `: ` and the reason, `fs`'s own where `fs` refused (`ENOENT: no
+such file or directory, lstat '...'`, `EACCES: permission denied ...`), and that error as `cause`. A page that has no
+runtime with an `fs` rejects the same way. An argument that is not a path rejects with `invalid-usage`. `openPath`,
+`showItemInFolder` and `beep` refuse as `desktop-shell`; every other member as `unimplemented`.
 
 **IPC is two-sided, as in Electron (`ipc.ts`).** A page's `send`, `invoke`, `sendSync` and `postMessage` reach its
 `webContents`, `webContents.ipc`, then `ipcMain` (through `ipcMain.emit` as it stands at delivery), never the page's own
