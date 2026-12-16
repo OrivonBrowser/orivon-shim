@@ -12,8 +12,10 @@ const DESKTOP_THROWS = ['Throw an error that names the function: each acts on th
 
 const DESKTOP_ROWS: readonly SupportRow[] = [
   ...of('dialog')('partial', 'showOpenDialog',
-    'Opens Orivon\'s picker, and needs a click or a key press just before. The paths it answers are stand-ins (`/orivon/picked/...`) that `fs` ' +
-    'reads and writes. `filters`, `defaultPath`, `title`, `buttonLabel` and `message` are not applied.',
+    'Opens Orivon\'s picker, and needs a click or a key press just before. The paths it answers are stand-ins (`/orivon/picked/...`) that the ' +
+    'asynchronous `fs` calls read and write. The synchronous ones throw `ENOSYS`, apart from `existsSync`, which says `true` for the picked path ' +
+    'and `false` for any other, and `readlinkSync` of the picked path, which answers `EINVAL`, as Node does for a file, or `ENOENT` once the ' +
+    'pick is gone. `filters`, `defaultPath`, `title`, `buttonLabel` and `message` are not applied.',
     'opens Orivon\'s picker; needs a click just before'),
   ...of('dialog')('partial', 'showSaveDialog',
     'Opens the browser\'s save dialog, with the last part of `defaultPath` as the name and `filters` as file types, and answers a stand-in path ' +
