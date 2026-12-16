@@ -2007,8 +2007,8 @@
         {
           "level": "partial",
           "members": ["WebContentsView"],
-          "note": "A page of its own beside the tab's, in a frame of the tab, with the members of `View`. Its first load opens it: a page `orivon.json` lists, which has its own runtime and modules as a later window's page has; `about:blank`; or a `data:` address of HTML, written into the frame so main scripts it with `executeJavaScript`, with `baseURLForDataURL` as its base. Those two have no Node, and their requests leave as a page of the origin they have in Electron (`null`, or that of `baseURLForDataURL`) sends them, through the shim's `http` or `https` in the view's session, with its cookies and `webRequest` hooks: an answer of another origin is read only where CORS allows that origin, unless the view was made with `webSecurity: false`, and the host needs the network permission. A page of another site is refused with an error that names it: the Web3site frames only its own pages, and the tab could not script another site's. Added, through its parents, to the first window's `contentView`, with it and every view above it visible, a view is drawn over the tab's page at its bounds and takes the pointer, a later child over an earlier one; anywhere else, in a later window included, it is laid out at its bounds and never painted. The `webContents` option throws.",
-          "report": "a page in a frame of the tab; another site is refused",
+          "note": "A page in a frame of the tab, not a page of its own, with the members of `View`. Its first load opens it: a page `orivon.json` lists, which has its own runtime and modules as a later window's page has; `about:blank`; or a `data:` address of HTML, written into the frame so main scripts it with `executeJavaScript`. A written page has the Web3site's address and origin, and its `window.top` and `window.parent` are the tab's: `baseURLForDataURL` gives it only a `<base>` and the origin its requests are sent as. An `about:blank` page's requests are sent as origin `null`, those to the Web3site's own origin too. An `about:blank` page and a written page have no Node: their requests leave through the shim's `http` or `https` in the view's session, with its cookies and `webRequest` hooks, and the host needs the network permission: an answer of another origin is read only where CORS allows that origin, unless the view was made with `webSecurity: false`. A request carries `Origin` as the page's origin in Electron (to another origin, and to its own with a method other than GET or HEAD), the `User-Agent` of the session (the browser's own until `setUserAgent`), `Accept: */*`, `Accept-Encoding: identity` and the headers the page set, and no `Referer`, `Sec-Fetch-*`, `Accept-Language` or client hints unless a hook adds them. Of `webPreferences` only `session`, `partition` and `webSecurity` are read: `offscreen`, `sandbox`, `contextIsolation` and `backgroundThrottling` are not. A page of another site is refused with an error that names it: the Web3site frames only its own pages, and the tab could not script another site's. Added, through its parents, to the first window's `contentView`, with it and every view above it visible, a view is drawn over the tab's page at its bounds and takes the pointer, a later child over an earlier one; anywhere else, in a later window included, it is laid out at its bounds and never painted. The `webContents` option throws.",
+          "report": "a frame of the tab; a data: page has the tab's address",
           "absent": false,
           "behaviour": "partial",
           "kind": "static",
@@ -4326,8 +4326,8 @@
         {
           "level": "different",
           "members": ["loadURL"],
-          "note": "Fetch nothing for a window: the page is already there. The first load keeps the address, lets the page run and fires the load events. A later one moves the page to another path, query or hash under the same scheme and host, with `history.pushState` and a `popstate` event, and rejects with an error that names it for any other address. A view's first load opens its frame on the page the address names (see `WebContentsView`), reading `baseURLForDataURL` of the options; a page of `about:blank` or a `data:` address takes no later address.",
-          "report": "answers the page already open",
+          "note": "A window's page is already there, so a load fetches nothing for it. The first load keeps the address, lets the page run and fires the load events. A later one moves the page to another path, query or hash under the same scheme and host, with `history.pushState` and a `popstate` event, and rejects with an error that names it for any other address. A view's first load opens its frame (see `WebContentsView`): a page `orivon.json` lists, `about:blank`, or a `data:` address of HTML written into the frame; `loadFile` of a view takes a listed page, and any other address is refused. Of the options only `baseURLForDataURL` is read, for a `data:` address: it is the written page's `<base>` and the origin its requests are sent as, never the page's own origin or address, which are the Web3site's. A page of `about:blank` or a `data:` address takes no later address.",
+          "report": "a window's page is open; a view's first load opens it",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -4336,8 +4336,8 @@
         {
           "level": "different",
           "members": ["loadFile"],
-          "note": "Fetch nothing for a window: the page is already there. The first load keeps the address, lets the page run and fires the load events. A later one moves the page to another path, query or hash under the same scheme and host, with `history.pushState` and a `popstate` event, and rejects with an error that names it for any other address. A view's first load opens its frame on the page the address names (see `WebContentsView`), reading `baseURLForDataURL` of the options; a page of `about:blank` or a `data:` address takes no later address.",
-          "report": "answers the page already open",
+          "note": "A window's page is already there, so a load fetches nothing for it. The first load keeps the address, lets the page run and fires the load events. A later one moves the page to another path, query or hash under the same scheme and host, with `history.pushState` and a `popstate` event, and rejects with an error that names it for any other address. A view's first load opens its frame (see `WebContentsView`): a page `orivon.json` lists, `about:blank`, or a `data:` address of HTML written into the frame; `loadFile` of a view takes a listed page, and any other address is refused. Of the options only `baseURLForDataURL` is read, for a `data:` address: it is the written page's `<base>` and the origin its requests are sent as, never the page's own origin or address, which are the Web3site's. A page of `about:blank` or a `data:` address takes no later address.",
+          "report": "a window's page is open; a view's first load opens it",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -4460,8 +4460,8 @@
         {
           "level": "different",
           "members": ["executeJavaScript"],
-          "note": "`executeJavaScript` runs the code in the page with the page's own `eval`, once it has stopped loading: there is one world, so the code sees what the preload and the page defined. `insertCSS` adds a `style` element to the page, and `removeInsertedCSS` removes it by the key `insertCSS` answered.",
-          "report": "runs in the page's one world",
+          "note": "`executeJavaScript` runs the code in the page with the page's own `eval`, once it has stopped loading, and answers the value as that page made it, with no copy. In a window's page there is one world, so the code sees what the preload and the page defined. A view's `about:blank` or written page is a realm of its own, with no preload and no Node, so the code sees only what that page defined. `insertCSS` adds a `style` element to the page, and `removeInsertedCSS` removes it by the key `insertCSS` answered.",
+          "report": "a window's one world; a view's page has a world of its own",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -4470,7 +4470,7 @@
         {
           "level": "different",
           "members": ["insertCSS"],
-          "note": "`executeJavaScript` runs the code in the page with the page's own `eval`, once it has stopped loading: there is one world, so the code sees what the preload and the page defined. `insertCSS` adds a `style` element to the page, and `removeInsertedCSS` removes it by the key `insertCSS` answered.",
+          "note": "`executeJavaScript` runs the code in the page with the page's own `eval`, once it has stopped loading, and answers the value as that page made it, with no copy. In a window's page there is one world, so the code sees what the preload and the page defined. A view's `about:blank` or written page is a realm of its own, with no preload and no Node, so the code sees only what that page defined. `insertCSS` adds a `style` element to the page, and `removeInsertedCSS` removes it by the key `insertCSS` answered.",
           "report": "a style element of the page",
           "absent": false,
           "behaviour": "different",
@@ -4480,7 +4480,7 @@
         {
           "level": "different",
           "members": ["removeInsertedCSS"],
-          "note": "`executeJavaScript` runs the code in the page with the page's own `eval`, once it has stopped loading: there is one world, so the code sees what the preload and the page defined. `insertCSS` adds a `style` element to the page, and `removeInsertedCSS` removes it by the key `insertCSS` answered.",
+          "note": "`executeJavaScript` runs the code in the page with the page's own `eval`, once it has stopped loading, and answers the value as that page made it, with no copy. In a window's page there is one world, so the code sees what the preload and the page defined. A view's `about:blank` or written page is a realm of its own, with no preload and no Node, so the code sees only what that page defined. `insertCSS` adds a `style` element to the page, and `removeInsertedCSS` removes it by the key `insertCSS` answered.",
           "report": "a style element of the page",
           "absent": false,
           "behaviour": "different",
@@ -4697,7 +4697,7 @@
         {
           "level": "full",
           "members": ["debugger.attach"],
-          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view's page, laying it out at that `width` and `height` (its other fields are not applied: the page reads the tab's screen and pixel ratio), and `Emulation.clearDeviceMetricsOverride`; any other command, or either on a window's page, rejects with an error that names it.",
+          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view's page, laying it out at that `width` and `height` and nothing more: `deviceScaleFactor`, `mobile`, `screenWidth`, `screenHeight`, `positionX`, `positionY` and `screenOrientation` are not applied, so the page reads the tab's screen and pixel ratio. It also carries out `Emulation.clearDeviceMetricsOverride`; any other command, or either on a window's page, rejects with an error that names it.",
           "report": "",
           "absent": false,
           "behaviour": "works",
@@ -4707,7 +4707,7 @@
         {
           "level": "full",
           "members": ["debugger.detach"],
-          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view's page, laying it out at that `width` and `height` (its other fields are not applied: the page reads the tab's screen and pixel ratio), and `Emulation.clearDeviceMetricsOverride`; any other command, or either on a window's page, rejects with an error that names it.",
+          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view's page, laying it out at that `width` and `height` and nothing more: `deviceScaleFactor`, `mobile`, `screenWidth`, `screenHeight`, `positionX`, `positionY` and `screenOrientation` are not applied, so the page reads the tab's screen and pixel ratio. It also carries out `Emulation.clearDeviceMetricsOverride`; any other command, or either on a window's page, rejects with an error that names it.",
           "report": "",
           "absent": false,
           "behaviour": "works",
@@ -4717,7 +4717,7 @@
         {
           "level": "full",
           "members": ["debugger.isAttached"],
-          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view's page, laying it out at that `width` and `height` (its other fields are not applied: the page reads the tab's screen and pixel ratio), and `Emulation.clearDeviceMetricsOverride`; any other command, or either on a window's page, rejects with an error that names it.",
+          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view's page, laying it out at that `width` and `height` and nothing more: `deviceScaleFactor`, `mobile`, `screenWidth`, `screenHeight`, `positionX`, `positionY` and `screenOrientation` are not applied, so the page reads the tab's screen and pixel ratio. It also carries out `Emulation.clearDeviceMetricsOverride`; any other command, or either on a window's page, rejects with an error that names it.",
           "report": "",
           "absent": false,
           "behaviour": "works",
@@ -4727,8 +4727,8 @@
         {
           "level": "partial",
           "members": ["debugger.sendCommand"],
-          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view's page, laying it out at that `width` and `height` (its other fields are not applied: the page reads the tab's screen and pixel ratio), and `Emulation.clearDeviceMetricsOverride`; any other command, or either on a window's page, rejects with an error that names it.",
-          "report": "only Emulation.setDeviceMetricsOverride, of a view's page",
+          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view's page, laying it out at that `width` and `height` and nothing more: `deviceScaleFactor`, `mobile`, `screenWidth`, `screenHeight`, `positionX`, `positionY` and `screenOrientation` are not applied, so the page reads the tab's screen and pixel ratio. It also carries out `Emulation.clearDeviceMetricsOverride`; any other command, or either on a window's page, rejects with an error that names it.",
+          "report": "only width and height of setDeviceMetricsOverride, on a view",
           "absent": false,
           "behaviour": "partial",
           "kind": "instance",
@@ -5132,7 +5132,7 @@
     {
       "runtime": "electron",
       "name": "electron.WebContentsView",
-      "about": "A page of its own, in a frame of the tab",
+      "about": "A page in a frame of the tab",
       "rows": [
         {
           "level": "full",
@@ -6145,7 +6145,7 @@
         {
           "level": "different",
           "members": ["getUserAgent"],
-          "note": "`getUserAgent` answers the page's user agent until `setUserAgent` is given another, then that one; each session keeps its own. A request the shim sends in the session (its `fetch` to another origin, the page of a window in it without web security) carries the one `setUserAgent` was given; before it, and on every other request, the browser's own leaves.",
+          "note": "`getUserAgent` answers the page's user agent until `setUserAgent` is given another, then that one; each session keeps its own. A request the shim sends in the session (its `fetch` to another origin, the page of a window in it without web security) carries the one `setUserAgent` was given; before it, and on every other request, the browser's own leaves. A view's `about:blank` or `data:` page in it is among those requests, to any origin but the one its `location` reads, and so is a page `orivon.json` lists when the view was made with `webSecurity: false`. The `setUserAgent` of a `webContents` is kept and read back, and no request carries it.",
           "report": "kept; sent by the shim's requests only",
           "absent": false,
           "behaviour": "different",
@@ -6155,7 +6155,7 @@
         {
           "level": "different",
           "members": ["setUserAgent"],
-          "note": "`getUserAgent` answers the page's user agent until `setUserAgent` is given another, then that one; each session keeps its own. A request the shim sends in the session (its `fetch` to another origin, the page of a window in it without web security) carries the one `setUserAgent` was given; before it, and on every other request, the browser's own leaves.",
+          "note": "`getUserAgent` answers the page's user agent until `setUserAgent` is given another, then that one; each session keeps its own. A request the shim sends in the session (its `fetch` to another origin, the page of a window in it without web security) carries the one `setUserAgent` was given; before it, and on every other request, the browser's own leaves. A view's `about:blank` or `data:` page in it is among those requests, to any origin but the one its `location` reads, and so is a page `orivon.json` lists when the view was made with `webSecurity: false`. The `setUserAgent` of a `webContents` is kept and read back, and no request carries it.",
           "report": "kept; sent by the shim's requests only",
           "absent": false,
           "behaviour": "different",
@@ -6391,7 +6391,7 @@
         {
           "level": "partial",
           "members": ["webRequest.onBeforeRequest"],
-          "note": "Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than the site's, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. Never for one the browser sends itself: one to the site's own origin, a page's `fetch` under web security, an image, a script, a frame. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. `cancel` fails the request as one the browser blocked, and `redirectURL` sends it to that http or https address instead, with its method and body.",
+          "note": "Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than the site's, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. So are those of a view in it: its `about:blank` or `data:` page, to any origin but the one its `location` reads, whatever its `webSecurity`, and a page `orivon.json` lists when the view was made with `webSecurity: false`. A hook sees each as an `xhr` request of the page's `webContents`. Never for one the browser sends itself: one to the site's own origin, a page's `fetch` under web security, an image, a script, a frame, as a view's written page loads with its own tags. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. `cancel` fails the request as one the browser blocked, and `redirectURL` sends it to that http or https address instead, with its method and body.",
           "report": "the shim's requests only; cancel, redirectURL apply",
           "absent": false,
           "behaviour": "partial",
@@ -6401,7 +6401,7 @@
         {
           "level": "partial",
           "members": ["webRequest.onBeforeSendHeaders"],
-          "note": "Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than the site's, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. Never for one the browser sends itself: one to the site's own origin, a page's `fetch` under web security, an image, a script, a frame. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. The request leaves with the `requestHeaders` given back, the session's `Cookie` among them, and `cancel` fails it. Names are shown as HTTP/1.1 writes them (`User-Agent`) and read back in any case. The browser's own headers (`Origin`, `Referer`, `Sec-Fetch-*`) are not among them unless the listener adds them.",
+          "note": "Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than the site's, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. So are those of a view in it: its `about:blank` or `data:` page, to any origin but the one its `location` reads, whatever its `webSecurity`, and a page `orivon.json` lists when the view was made with `webSecurity: false`. A hook sees each as an `xhr` request of the page's `webContents`. Never for one the browser sends itself: one to the site's own origin, a page's `fetch` under web security, an image, a script, a frame, as a view's written page loads with its own tags. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. The request leaves with the `requestHeaders` given back, the session's `Cookie` among them, and `cancel` fails it. Names are shown as HTTP/1.1 writes them (`User-Agent`) and read back in any case. The browser's own headers (`Origin`, `Referer`, `Sec-Fetch-*`) are not among them unless the listener adds them.",
           "report": "the shim's requests only; headers and cancel apply",
           "absent": false,
           "behaviour": "partial",
@@ -6411,7 +6411,7 @@
         {
           "level": "partial",
           "members": ["webRequest.onSendHeaders"],
-          "note": "Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than the site's, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. Never for one the browser sends itself: one to the site's own origin, a page's `fetch` under web security, an image, a script, a frame. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. It sees the headers as they leave.",
+          "note": "Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than the site's, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. So are those of a view in it: its `about:blank` or `data:` page, to any origin but the one its `location` reads, whatever its `webSecurity`, and a page `orivon.json` lists when the view was made with `webSecurity: false`. A hook sees each as an `xhr` request of the page's `webContents`. Never for one the browser sends itself: one to the site's own origin, a page's `fetch` under web security, an image, a script, a frame, as a view's written page loads with its own tags. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. It sees the headers as they leave.",
           "report": "called for the shim's requests only",
           "absent": false,
           "behaviour": "partial",
@@ -6421,7 +6421,7 @@
         {
           "level": "partial",
           "members": ["webRequest.onHeadersReceived"],
-          "note": "Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than the site's, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. Never for one the browser sends itself: one to the site's own origin, a page's `fetch` under web security, an image, a script, a frame. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. The answer carries the `responseHeaders` given back from then on, so a `Set-Cookie` taken out is not kept in the session, and `statusLine` beside them sets its status; `cancel` fails the request. Names are shown in lower case, as Chromium shows an answer that came over HTTP/2, and read back in any case.",
+          "note": "Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than the site's, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. So are those of a view in it: its `about:blank` or `data:` page, to any origin but the one its `location` reads, whatever its `webSecurity`, and a page `orivon.json` lists when the view was made with `webSecurity: false`. A hook sees each as an `xhr` request of the page's `webContents`. Never for one the browser sends itself: one to the site's own origin, a page's `fetch` under web security, an image, a script, a frame, as a view's written page loads with its own tags. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. The answer carries the `responseHeaders` given back from then on, so a `Set-Cookie` taken out is not kept in the session, and `statusLine` beside them sets its status; `cancel` fails the request. Names are shown in lower case, as Chromium shows an answer that came over HTTP/2, and read back in any case.",
           "report": "the shim's requests only; headers, status, cancel apply",
           "absent": false,
           "behaviour": "partial",
@@ -6431,7 +6431,7 @@
         {
           "level": "partial",
           "members": ["webRequest.onResponseStarted"],
-          "note": "Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than the site's, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. Never for one the browser sends itself: one to the site's own origin, a page's `fetch` under web security, an image, a script, a frame. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`.",
+          "note": "Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than the site's, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. So are those of a view in it: its `about:blank` or `data:` page, to any origin but the one its `location` reads, whatever its `webSecurity`, and a page `orivon.json` lists when the view was made with `webSecurity: false`. A hook sees each as an `xhr` request of the page's `webContents`. Never for one the browser sends itself: one to the site's own origin, a page's `fetch` under web security, an image, a script, a frame, as a view's written page loads with its own tags. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`.",
           "report": "called for the shim's requests only",
           "absent": false,
           "behaviour": "partial",
@@ -6441,7 +6441,7 @@
         {
           "level": "partial",
           "members": ["webRequest.onBeforeRedirect"],
-          "note": "Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than the site's, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. Never for one the browser sends itself: one to the site's own origin, a page's `fetch` under web security, an image, a script, a frame. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. A `redirectURL` of `onBeforeRequest` is one too, a 307 Internal Redirect.",
+          "note": "Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than the site's, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. So are those of a view in it: its `about:blank` or `data:` page, to any origin but the one its `location` reads, whatever its `webSecurity`, and a page `orivon.json` lists when the view was made with `webSecurity: false`. A hook sees each as an `xhr` request of the page's `webContents`. Never for one the browser sends itself: one to the site's own origin, a page's `fetch` under web security, an image, a script, a frame, as a view's written page loads with its own tags. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. A `redirectURL` of `onBeforeRequest` is one too, a 307 Internal Redirect.",
           "report": "called for the shim's requests only",
           "absent": false,
           "behaviour": "partial",
@@ -6451,7 +6451,7 @@
         {
           "level": "partial",
           "members": ["webRequest.onCompleted"],
-          "note": "Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than the site's, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. Never for one the browser sends itself: one to the site's own origin, a page's `fetch` under web security, an image, a script, a frame. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. It is called once the body has been read whole.",
+          "note": "Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than the site's, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. So are those of a view in it: its `about:blank` or `data:` page, to any origin but the one its `location` reads, whatever its `webSecurity`, and a page `orivon.json` lists when the view was made with `webSecurity: false`. A hook sees each as an `xhr` request of the page's `webContents`. Never for one the browser sends itself: one to the site's own origin, a page's `fetch` under web security, an image, a script, a frame, as a view's written page loads with its own tags. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. It is called once the body has been read whole.",
           "report": "called for the shim's requests only",
           "absent": false,
           "behaviour": "partial",
@@ -6461,7 +6461,7 @@
         {
           "level": "partial",
           "members": ["webRequest.onErrorOccurred"],
-          "note": "Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than the site's, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. Never for one the browser sends itself: one to the site's own origin, a page's `fetch` under web security, an image, a script, a frame. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. `error` is Chromium's name for why: `net::ERR_BLOCKED_BY_CLIENT` for a request a hook cancelled, `net::ERR_ACCESS_DENIED` for a host the site was not granted.",
+          "note": "Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than the site's, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. So are those of a view in it: its `about:blank` or `data:` page, to any origin but the one its `location` reads, whatever its `webSecurity`, and a page `orivon.json` lists when the view was made with `webSecurity: false`. A hook sees each as an `xhr` request of the page's `webContents`. Never for one the browser sends itself: one to the site's own origin, a page's `fetch` under web security, an image, a script, a frame, as a view's written page loads with its own tags. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. `error` is Chromium's name for why: `net::ERR_BLOCKED_BY_CLIENT` for a request a hook cancelled, `net::ERR_ACCESS_DENIED` for a host the site was not granted.",
           "report": "called for the shim's requests only",
           "absent": false,
           "behaviour": "partial",
