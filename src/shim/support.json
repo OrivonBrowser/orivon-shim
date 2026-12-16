@@ -5730,7 +5730,7 @@
     {
       "runtime": "electron",
       "name": "electron.shell",
-      "about": "Opening a link",
+      "about": "Opening a link, and deleting a file of the site's own",
       "rows": [
         {
           "level": "partial",
@@ -5763,12 +5763,12 @@
           "side": "both"
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["trashItem"],
-          "note": "Throw an error that names the function: each acts on the desktop or on the person's files, which a tab does not reach.",
-          "report": "throws: a tab does not reach the desktop",
+          "note": "Deletes the file, or the folder with what it holds, for good: a Web3site's files have no trash, so nothing can be restored. It reaches the site's own files only: a path with nothing there, a path outside them, one the person picked and the site's own folder reject.",
+          "report": "deletes for good: the site's files have no trash",
           "absent": false,
-          "behaviour": "throws",
+          "behaviour": "different",
           "kind": "static",
           "side": "both"
         },
