@@ -95,14 +95,20 @@ describe('the synchronous calls on a picked path', () => {
   })
 })
 
-describe('the note of dialog.showOpenDialog', () => {
+describe('the notes of dialog.showOpenDialog and dialog.showSaveDialog', () => {
   const table = JSON.parse(readFileSync(fileURLToPath(new URL('../../support.json', import.meta.url)), 'utf8')) as SupportTable
-  const note = table.modules.find((module) => module.name === 'electron.dialog')?.rows.find((row) => row.members.includes('showOpenDialog'))?.note ?? ''
+  const noteOf = (member: string): string =>
+    table.modules.find((module) => module.name === 'electron.dialog')?.rows.find((row) => row.members.includes(member))?.note ?? ''
 
-  it('says the asynchronous calls serve a pick, the synchronous ones throw ENOSYS, and which two answer', () => {
+  it('say the asynchronous calls serve a pick, the synchronous ones throw ENOSYS, and which two answer', () => {
+    const note = noteOf('showOpenDialog')
     expect(note).toMatch(/asynchronous `fs` calls read and write/)
     expect(note).toMatch(/synchronous ones throw `ENOSYS`/)
     expect(note).toMatch(/`existsSync`/)
     expect(note).toMatch(/`readlinkSync`/)
+  })
+
+  it('say of the path a save answers that the asynchronous calls write it', () => {
+    expect(noteOf('showSaveDialog')).toMatch(/stand-in path that the asynchronous `fs` calls write/)
   })
 })
