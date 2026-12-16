@@ -51,9 +51,11 @@ const DESKTOP_ROWS: readonly SupportRow[] = [
 
 /** What every `session.webRequest` row says first: which requests a listener hears. */
 const HOOKED = 'Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than ' +
-  'the site\'s, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. Never for ' +
-  'one the browser sends itself: one to the site\'s own origin, a page\'s `fetch` under web security, an image, a script, a frame. The filter\'s ' +
-  '`urls`, `excludeUrls` and `types` apply; the details are Electron\'s, without `frame` and `ip`.'
+  'the site\'s, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. So are those ' +
+  'of a view in it: its `about:blank` or `data:` page, to any origin but the one its `location` reads, whatever its `webSecurity`, and a page ' +
+  '`orivon.json` lists when the view was made with `webSecurity: false`. A hook sees each as an `xhr` request of the page\'s `webContents`. Never for ' +
+  'one the browser sends itself: one to the site\'s own origin, a page\'s `fetch` under web security, an image, a script, a frame, as a view\'s ' +
+  'written page loads with its own tags. The filter\'s `urls`, `excludeUrls` and `types` apply; the details are Electron\'s, without `frame` and `ip`.'
 
 const SESSION_ROWS: readonly SupportRow[] = [
   ...of('session')('partial', 'defaultSession fromPartition', 'Each partition is a session of its own, as in Electron, with its own cookie store, ' +
@@ -64,7 +66,9 @@ const SESSION_ROWS: readonly SupportRow[] = [
   ...of('session')('different', 'fromPath', 'Answers `defaultSession` whatever path it is given.', 'answers defaultSession'),
   ...each('session')('different', 'getUserAgent setUserAgent', '`getUserAgent` answers the page\'s user agent until `setUserAgent` is given another, ' +
     'then that one; each session keeps its own. A request the shim sends in the session (its `fetch` to another origin, the page of a window in ' +
-    'it without web security) carries the one `setUserAgent` was given; before it, and on every other request, the browser\'s own leaves.',
+    'it without web security) carries the one `setUserAgent` was given; before it, and on every other request, the browser\'s own leaves. A view\'s ' +
+    '`about:blank` or `data:` page in it is among those requests, to any origin but the one its `location` reads, and so is a page `orivon.json` ' +
+    'lists when the view was made with `webSecurity: false`. The `setUserAgent` of a `webContents` is kept and read back, and no request carries it.',
     'kept; sent by the shim\'s requests only'),
   ...each('session')('partial', 'fetch', 'Main\'s network in the session, as `net.fetch` is in the default session: a request to another origin than ' +
     'the site\'s goes through the shim\'s `http` or `https` with this session\'s cookies, `webRequest` hooks and user agent, and one to the ' +

@@ -31,7 +31,7 @@ export const MODULE_ABOUT: Readonly<Record<string, string>> = {
   app: 'The site\'s own details, its folders and the links it opens',
   BrowserWindow: 'The tab, and the hidden pages beside it',
   webContents: 'The page of a window or a view, as main reaches it',
-  WebContentsView: 'A page of its own, in a frame of the tab',
+  WebContentsView: 'A page in a frame of the tab',
   View: 'Holds views and lays them out',
   ipcMain: 'Shares the page with ipcRenderer',
   ipcRenderer: 'Shares the page with ipcMain',
@@ -70,18 +70,20 @@ const WINDOW_BOUNDS = 'Answer the page\'s inner size, at the browser window\'s p
 const WINDOW_SHOW = '`show` makes nothing appear, the tab being on screen already; a window created with `show: false` turns visible and ' +
   'emits `show`. `focus` focuses the page as far as a browser lets a page take focus. `setBackgroundColor` paints the page until it runs, as ' +
   'the option does.'
-const CONTENTS_CODE = '`executeJavaScript` runs the code in the page with the page\'s own `eval`, once it has stopped loading: there is one ' +
-  'world, so the code sees what the preload and the page defined. `insertCSS` adds a `style` element to the page, and `removeInsertedCSS` ' +
-  'removes it by the key `insertCSS` answered.'
+const CONTENTS_CODE = '`executeJavaScript` runs the code in the page with the page\'s own `eval`, once it has stopped loading, and answers the value as ' +
+  'that page made it, with no copy. In a window\'s page there is one world, so the code sees what the preload and the page defined. A view\'s ' +
+  '`about:blank` or written page is a realm of its own, with no preload and no Node, so the code sees only what that page defined. `insertCSS` ' +
+  'adds a `style` element to the page, and `removeInsertedCSS` removes it by the key `insertCSS` answered.'
 const HISTORY_LIST = 'The tab\'s history is the browser\'s. A page reads the entries of its own site in it, through the Navigation API, and not the ones ' +
   'before and after the site.'
 const CONTENTS_FOCUS = '`focus` focuses the page as far as a browser lets a page take focus. `reload` reloads the tab, which starts the app ' +
   'over, main included.'
 const DEBUGGER = 'The DevTools protocol is the browser\'s, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app ' +
   'holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view\'s page is closed. ' +
-  '`sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view\'s page, laying it out at that `width` and `height` (its other ' +
-  'fields are not applied: the page reads the tab\'s screen and pixel ratio), and `Emulation.clearDeviceMetricsOverride`; any other command, or ' +
-  'either on a window\'s page, rejects with an error that names it.'
+  '`sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view\'s page, laying it out at that `width` and `height` and nothing more: ' +
+  '`deviceScaleFactor`, `mobile`, `screenWidth`, `screenHeight`, `positionX`, `positionY` and `screenOrientation` are not applied, so the page ' +
+  'reads the tab\'s screen and pixel ratio. It also carries out `Emulation.clearDeviceMetricsOverride`; any other command, or either on a ' +
+  'window\'s page, rejects with an error that names it.'
 const VIEW_SHOWN = 'Added, through its parents, to the first window\'s `contentView`, with it and every view above it visible, a view is drawn over ' +
   'the tab\'s page at its bounds and takes the pointer, a later child over an earlier one; anywhere else, in a later window included, it is ' +
   'laid out at its bounds and never painted.'
@@ -102,15 +104,20 @@ const EXPORT_ROWS: readonly SupportRow[] = [
   ...of('')('different', 'Tray', 'Constructing one does nothing: a tab has no tray icon, so none is shown.', 'does nothing: a tab has no tray icon'),
   ...of('')('works', 'MessageChannelMain', '', ''),
   ...of('')('partial', 'WebContentsView',
-    'A page of its own beside the tab\'s, in a frame of the tab, with the members of `View`. Its first load opens it: a page `orivon.json` lists, ' +
+    'A page in a frame of the tab, not a page of its own, with the members of `View`. Its first load opens it: a page `orivon.json` lists, ' +
     'which has its own runtime and modules as a later window\'s page has; `about:blank`; or a `data:` address of HTML, written into the frame so ' +
-    'main scripts it with `executeJavaScript`, with `baseURLForDataURL` as its base. Those two have no Node, and their requests leave as a page ' +
-    'of the origin they have in Electron (`null`, or that of `baseURLForDataURL`) sends them, through the shim\'s `http` or `https` in the ' +
-    'view\'s session, with its cookies and `webRequest` hooks: an answer of another origin is read only where CORS allows that origin, unless the ' +
-    'view was made with `webSecurity: false`, and the host needs the network permission. A page of another site is refused with an error that ' +
-    `names it: the Web3site frames only its own pages, and the tab could not script another site's. ${VIEW_SHOWN} The \`webContents\` option ` +
-    'throws.',
-    'a page in a frame of the tab; another site is refused'),
+    'main scripts it with `executeJavaScript`. A written page has the Web3site\'s address and origin, and its `window.top` and `window.parent` are ' +
+    'the tab\'s: `baseURLForDataURL` gives it only a `<base>` and the origin its requests are sent as. An `about:blank` page\'s requests are sent ' +
+    'as origin `null`, those to the Web3site\'s own origin too. An `about:blank` page and a written page have no Node: their requests leave ' +
+    'through the shim\'s `http` or `https` in the view\'s session, with its cookies and `webRequest` hooks, and the host needs the network ' +
+    'permission: an answer of another origin is read only where CORS allows that origin, unless the view was made with `webSecurity: false`. A ' +
+    'request carries `Origin` as the page\'s origin in Electron (to another origin, and to its own with a method other than GET or HEAD), the ' +
+    '`User-Agent` of the session (the browser\'s own until `setUserAgent`), `Accept: */*`, `Accept-Encoding: identity` and the headers the page ' +
+    'set, and no `Referer`, `Sec-Fetch-*`, `Accept-Language` or client hints unless a hook adds them. Of `webPreferences` only `session`, ' +
+    '`partition` and `webSecurity` are read: `offscreen`, `sandbox`, `contextIsolation` and `backgroundThrottling` are not. A page of another site ' +
+    'is refused with an error that names it: the Web3site frames only its own pages, and the tab could not script another site\'s. ' +
+    `${VIEW_SHOWN} The \`webContents\` option throws.`,
+    'a frame of the tab; a data: page has the tab\'s address'),
   ...of('')('partial', 'View', `A view that holds others. ${VIEW_SHOWN} A view with no page of its own paints nothing, its background colour ` +
     'included.', 'holds views; paints nothing of its own'),
   ...of('')('throws', 'BaseWindow', 'Throws an error that names it: the first window is the tab, a `BrowserWindow` whose page is the tab\'s, and a ' +
@@ -255,11 +262,14 @@ const CONTENTS_ROWS: readonly SupportRow[] = [
     'main it answers the page\'s own address until a window loads another.',
     'the address the window was loaded with'),
   ...each('webContents')('different', 'loadURL loadFile',
-    'Fetch nothing for a window: the page is already there. The first load keeps the address, lets the page run and fires the load events. A ' +
-    'later one moves the page to another path, query or hash under the same scheme and host, with `history.pushState` and a `popstate` event, and ' +
-    'rejects with an error that names it for any other address. A view\'s first load opens its frame on the page the address names (see ' +
-    '`WebContentsView`), reading `baseURLForDataURL` of the options; a page of `about:blank` or a `data:` address takes no later address.',
-    'answers the page already open'),
+    'A window\'s page is already there, so a load fetches nothing for it. The first load keeps the address, lets the page run and fires the load ' +
+    'events. A later one moves the page to another path, query or hash under the same scheme and host, with `history.pushState` and a `popstate` ' +
+    'event, and rejects with an error that names it for any other address. A view\'s first load opens its frame (see `WebContentsView`): a page ' +
+    '`orivon.json` lists, `about:blank`, or a `data:` address of HTML written into the frame; `loadFile` of a view takes a listed page, and any other ' +
+    'address is refused. Of the options only `baseURLForDataURL` is read, for a `data:` address: it is the written page\'s `<base>` and the origin ' +
+    'its requests are sent as, never the page\'s own origin or address, which are the Web3site\'s. A page of `about:blank` or a `data:` address takes ' +
+    'no later address.',
+    'a window\'s page is open; a view\'s first load opens it'),
   ...each('webContents')('different', 'send postMessage',
     'Reach the page\'s `ipcRenderer` listeners of the channel in a later task, queued until the page\'s `dom-ready`. The arguments arrive ' +
     'copied, as Electron\'s IPC copies them.',
@@ -274,7 +284,7 @@ const CONTENTS_ROWS: readonly SupportRow[] = [
     'The windows the page asks for, with `window.open` or a link whose target is `_blank`, are put to the handler. `deny` opens nothing. `allow` ' +
     'leaves the window to the browser, which opens a tab: no `BrowserWindow` is made for it.',
     'allow opens a browser tab, not a BrowserWindow'),
-  ...each('webContents')('different', 'executeJavaScript', CONTENTS_CODE, 'runs in the page\'s one world'),
+  ...each('webContents')('different', 'executeJavaScript', CONTENTS_CODE, 'a window\'s one world; a view\'s page has a world of its own'),
   ...each('webContents')('different', 'insertCSS removeInsertedCSS', CONTENTS_CODE, 'a style element of the page'),
   ...each('webContents')('different', 'getUserAgent setUserAgent', '`setUserAgent` is kept and answered by `getUserAgent`; requests leave with the ' +
     'browser\'s own user agent.', 'kept; requests use the browser\'s user agent'),
@@ -291,7 +301,7 @@ const CONTENTS_ROWS: readonly SupportRow[] = [
     'or `executeJavaScript` rejects with an error that names it. The page of a window does nothing: a page cannot close its tab. ' +
     '`waitForBeforeUnload` is not read.', 'closes a view\'s page; a window\'s does nothing'),
   ...each('webContents')('works', 'debugger.attach debugger.detach debugger.isAttached', DEBUGGER, ''),
-  ...each('webContents')('partial', 'debugger.sendCommand', DEBUGGER, 'only Emulation.setDeviceMetricsOverride, of a view\'s page'),
+  ...each('webContents')('partial', 'debugger.sendCommand', DEBUGGER, 'only width and height of setDeviceMetricsOverride, on a view'),
   ...each('webContents')('different', 'isFocused', 'Answers whether the page\'s document has the focus, as `BrowserWindow.isFocused` does: a window and its ' +
     'page are one here.', 'reads the page\'s focus'),
   ...each('webContents')('inert', 'setAudioMuted setBackgroundThrottling setIgnoreMenuShortcuts setFrameRate setImageAnimationPolicy ' +
