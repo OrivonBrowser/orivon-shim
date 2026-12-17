@@ -1,0 +1,140 @@
+// Type definitions for Electron 44.9.3
+//
+// The part of the electron.d.ts of the electron package that scripts/electron-exports.mjs reads: the value declarations
+// of the namespaces that hold the exports of each process, and the blocks that name those namespaces as modules. Each
+// line is the file's own. Do not edit: rewrite with `node scripts/electron-exports.mjs <path to electron.d.ts>`.
+
+declare namespace Electron {
+  namespace Common {
+    const crashReporter: CrashReporter;
+    const nativeImage: typeof NativeImage;
+    const sharedTexture: SharedTexture;
+    const shell: Shell;
+  }
+
+  namespace Main {
+    const app: App;
+    const autoUpdater: AutoUpdater;
+    class BaseWindow extends Electron.BaseWindow {}
+    class BrowserView extends Electron.BrowserView {}
+    class BrowserWindow extends Electron.BrowserWindow {}
+    const clipboard: Clipboard;
+    class ClipboardItem extends Electron.ClipboardItem {}
+    const contentTracing: ContentTracing;
+    const desktopCapturer: DesktopCapturer;
+    const dialog: Dialog;
+    const globalShortcut: GlobalShortcut;
+    class ImageView extends Electron.ImageView {}
+    const inAppPurchase: InAppPurchase;
+    const ipcMain: IpcMain;
+    class IpcMainServiceWorker extends Electron.IpcMainServiceWorker {}
+    class Menu extends Electron.Menu {}
+    class MenuItem extends Electron.MenuItem {}
+    class MessageChannelMain extends Electron.MessageChannelMain {}
+    const nativeTheme: NativeTheme;
+    const net: Net;
+    const netLog: NetLog;
+    class Notification extends Electron.Notification {}
+    const powerMonitor: PowerMonitor;
+    const powerSaveBlocker: PowerSaveBlocker;
+    const protocol: Protocol;
+    const pushNotifications: PushNotifications;
+    const safeStorage: SafeStorage;
+    const screen: Screen;
+    const session: typeof Session;
+    class ShareMenu extends Electron.ShareMenu {}
+    const systemPreferences: SystemPreferences;
+    class TouchBar extends Electron.TouchBar {}
+    class Tray extends Electron.Tray {}
+    const utilityProcess: typeof UtilityProcess;
+    class View extends Electron.View {}
+    const webContents: typeof WebContents;
+    class WebContentsView extends Electron.WebContentsView {}
+    const webFrameMain: typeof WebFrameMain;
+    class WebSocket extends Electron.WebSocket {}
+  }
+
+  namespace Renderer {
+    const contextBridge: ContextBridge;
+    const ipcRenderer: IpcRenderer;
+    const webFrame: WebFrame;
+    const webUtils: WebUtils;
+  }
+
+  namespace Utility {
+    const net: Net;
+    const parentPort: ParentPort;
+    const systemPreferences: SystemPreferences;
+  }
+
+  namespace CrossProcessExports {
+    const app: App;
+    const autoUpdater: AutoUpdater;
+    class BaseWindow extends Electron.BaseWindow {}
+    class BrowserView extends Electron.BrowserView {}
+    class BrowserWindow extends Electron.BrowserWindow {}
+    const clipboard: Clipboard;
+    class ClipboardItem extends Electron.ClipboardItem {}
+    const contentTracing: ContentTracing;
+    const contextBridge: ContextBridge;
+    const crashReporter: CrashReporter;
+    const desktopCapturer: DesktopCapturer;
+    const dialog: Dialog;
+    const globalShortcut: GlobalShortcut;
+    class ImageView extends Electron.ImageView {}
+    const inAppPurchase: InAppPurchase;
+    const ipcMain: IpcMain;
+    class IpcMainServiceWorker extends Electron.IpcMainServiceWorker {}
+    const ipcRenderer: IpcRenderer;
+    class Menu extends Electron.Menu {}
+    class MenuItem extends Electron.MenuItem {}
+    class MessageChannelMain extends Electron.MessageChannelMain {}
+    const nativeImage: typeof NativeImage;
+    const nativeTheme: NativeTheme;
+    const net: Net;
+    const netLog: NetLog;
+    class Notification extends Electron.Notification {}
+    const parentPort: ParentPort;
+    const powerMonitor: PowerMonitor;
+    const powerSaveBlocker: PowerSaveBlocker;
+    const protocol: Protocol;
+    const pushNotifications: PushNotifications;
+    const safeStorage: SafeStorage;
+    const screen: Screen;
+    const session: typeof Session;
+    const sharedTexture: SharedTexture;
+    class ShareMenu extends Electron.ShareMenu {}
+    const shell: Shell;
+    const systemPreferences: SystemPreferences;
+    class TouchBar extends Electron.TouchBar {}
+    class Tray extends Electron.Tray {}
+    const utilityProcess: typeof UtilityProcess;
+    class View extends Electron.View {}
+    const webContents: typeof WebContents;
+    class WebContentsView extends Electron.WebContentsView {}
+    const webFrame: WebFrame;
+    const webFrameMain: typeof WebFrameMain;
+    class WebSocket extends Electron.WebSocket {}
+    const webUtils: WebUtils;
+  }
+}
+
+declare module 'electron' {
+  export = Electron.CrossProcessExports;
+}
+
+declare module 'electron/main' {
+  export = Electron.Main;
+}
+
+declare module 'electron/common' {
+  export = Electron.Common;
+}
+
+declare module 'electron/renderer' {
+  export = Electron.Renderer;
+}
+
+declare module 'electron/utility' {
+  export = Electron.Utility;
+}
