@@ -96,13 +96,17 @@ describe('dialog.showOpenDialog', () => {
     expect(warnings[1]).toMatch(/showHiddenFiles are not applied/)
   })
 
-  it('a refused picker (no click, or no fs) rejects naming the click, instead of looking like a cancel', async () => {
-    const denied = Object.assign(new Error('needs a user gesture'), { code: 'denied' })
-    const { dialog } = setup(async () => { throw denied })
-    const error = await dialog.showOpenDialog({}).catch((caught: unknown) => caught) as ElectronShimError
-    expect(error).toBeInstanceOf(ElectronShimError)
-    expect(error.reason).toBe('invalid-usage')
-    expect(error.message).toMatch(/click or key press/)
+  it('a refused picker rejects with the one thing the browser asks for, a click and one picker at a time, and never an fs capability', async () => {
+    for (const message of ['orivon.fs.userSelected needs a user gesture (a click or keypress) to show a picker', 'a picker is already open for this origin']) {
+      const denied = Object.assign(new Error(message), { code: 'denied' })
+      const { dialog } = setup(async () => { throw denied })
+      const error = await dialog.showOpenDialog({}).catch((caught: unknown) => caught) as ElectronShimError
+      expect(error).toBeInstanceOf(ElectronShimError)
+      expect(error.reason).toBe('invalid-usage')
+      expect(error.api).toBe('dialog.showOpenDialog')
+      expect(error.message).toBe('Orivon refused to show the picker: it needs a click or key press a moment before the call, and a Web3site has one picker open at a time.')
+      expect(error.message).not.toMatch(/\bfs\b|capabilit|permission/)
+    }
   })
 
   it('any other failure of the picker passes through untouched', async () => {
@@ -158,12 +162,17 @@ describe('dialog.showSaveDialog', () => {
     expect(await dialog.showSaveDialog({})).toEqual({ canceled: true, filePath: '' })
   })
 
-  it('without a click the browser refuses, and that rejects naming the click instead of looking like a cancel', async () => {
-    const refused = Object.assign(new Error('must be handling a user gesture'), { name: 'SecurityError' })
-    const { dialog } = setup(async () => [], () => async () => { throw refused })
-    const error = await dialog.showSaveDialog({}).catch((caught: unknown) => caught) as ElectronShimError
-    expect(error).toBeInstanceOf(ElectronShimError)
-    expect(error.reason).toBe('invalid-usage')
+  it('without a click the browser refuses, and that rejects naming the click and nothing else instead of looking like a cancel', async () => {
+    for (const name of ['SecurityError', 'NotAllowedError']) {
+      const refused = Object.assign(new Error('must be handling a user gesture'), { name })
+      const { dialog } = setup(async () => [], () => async () => { throw refused })
+      const error = await dialog.showSaveDialog({}).catch((caught: unknown) => caught) as ElectronShimError
+      expect(error).toBeInstanceOf(ElectronShimError)
+      expect(error.reason).toBe('invalid-usage')
+      expect(error.api).toBe('dialog.showSaveDialog')
+      expect(error.message).toBe('the browser refused to show the save dialog: it needs a click or key press a moment before the call.')
+      expect(error.message).not.toMatch(/\bfs\b|capabilit|permission/)
+    }
   })
 
   it('a page with no showSaveFilePicker rejects by name', async () => {

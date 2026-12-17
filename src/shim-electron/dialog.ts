@@ -70,7 +70,9 @@ export interface DialogDeps {
 export const PICKED_FILE_NAME = 'picked-file'
 
 const OPEN_MAPPED = new Set(['openFile', 'openDirectory', 'multiSelections'])
-const REQUEST_REFUSED = 'it needs a click or key press a moment before the call, and an app that holds the fs capability'
+// Orivon's picker answers `denied` to a call with no click or key press just before it, and to a second call while the
+// site's first picker is still open. It asks for no permission: the pick is the permission.
+const REQUEST_REFUSED = 'it needs a click or key press a moment before the call, and a Web3site has one picker open at a time'
 
 function optionsOf (args: readonly unknown[]): Record<string, unknown> {
   const options = args.length >= 2 ? args[1] : args[0]
