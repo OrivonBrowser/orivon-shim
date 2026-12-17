@@ -120,6 +120,24 @@ describe('support.json', () => {
   })
 })
 
+describe('the row of child_process.fork', () => {
+  const row = table.modules.find((module) => module.runtime === 'node' && module.name === 'child_process')?.rows.find((r) => r.members.includes('fork'))
+
+  it('stays partial', () => {
+    expect(row?.level).toBe('partial')
+  })
+
+  it('says what orivon-sdk does for the module, and what a site built without it must do', () => {
+    expect(row?.note).toContain('orivon-sdk bundles it for Orivon, serves it at the address the fork writes and lists it in the manifest\'s assets')
+    expect(row?.note).toContain('A site built without orivon-sdk needs an ES module already bundled for the browser, served at its path on the site and listed in the manifest\'s assets')
+  })
+
+  it('reports what is partial for a site built with orivon-sdk, not what the tool already does', () => {
+    expect(row?.report).toMatch(/Web Worker/)
+    expect(row?.report).not.toMatch(/bundled|listed|manifest/)
+  })
+})
+
 describe('a row of src/shim-electron/support-rows.ts', () => {
   it('holds every Electron field of a table row under the same name and type', () => {
     // Checked by the compiler: the script that writes the `electron.*` modules copies these fields as they are.
