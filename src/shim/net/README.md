@@ -71,11 +71,14 @@ sockets close with the server, unlike Node: the broker closes derived handles wi
 handle ([`handle-contracts.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/architecture/handle-contracts.md) section TcpServer).
 
 **A taken port is Node's `EADDRINUSE`, worded as Node words it.** The broker answers `limit` with
-`platformCode: 'EADDRINUSE'` when every port the grant covers is held; the `'error'` event carries
-`code`, `errno` -98, `syscall: 'listen'`, the address and port, and the message `listen EADDRINUSE:
-address already in use 127.0.0.1:9000`, since a program decides "another copy already runs" by
-matching that text. A `dgram` bind's carries `syscall: 'bind'` and reads `bind EADDRINUSE
-127.0.0.1:6881`. It comes in the turn the broker's refusal arrives, as Node's comes in the turn the
+`platformCode: 'EADDRINUSE'` when every port the grant covers is held; the `'error'` event is an `Error` (not the
+broker's `OrivonError`) carrying `code`, `errno` -98, `syscall: 'listen'`, the address and port, and the message
+`listen EADDRINUSE: address already in use 127.0.0.1:9000`, since a program decides "another copy already runs" by
+matching that text. A `dgram` bind's carries `syscall: 'bind'` and reads `bind EADDRINUSE 127.0.0.1:6881`. Every
+other failed call of a socket, a server, a datagram socket or `dns` is worded the same way
+([`../node-errors.ts`](../node-errors.ts)): `connect ECONNREFUSED 127.0.0.1:8080`, `read ECONNRESET`, `write EPIPE`,
+`getaddrinfo ENOTFOUND example.test`, with `orivonCode` holding the broker's code. The `address` of a connect is the
+host the app passed, where Node's is the address the name resolved to. It comes in the turn the broker's refusal arrives, as Node's comes in the turn the
 bind fails: `net.createServer` asks the broker again while its limiter is busy
 ([`../limit-retry.ts`](../limit-retry.ts)), and a taken port is an answer, never asked again.
 
