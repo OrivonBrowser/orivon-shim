@@ -34,7 +34,7 @@ export interface BootConfig {
   processRuntime?: string
   /** `true` while the developer's `start` serves the page: a main that opens no window is then shown in the page, not only warned of in the console. */
   dev: boolean
-  /** The files the app packed: the URL of their index (a `FilesIndex`, as JSON) and the stamp that index carries. `null` for an app that packs none. */
+  /** The files the app packed: the URL of their index (a `FilesIndex`, as JSON) and the stamp that index carries. `null` for an app that packs none. The boot holds the page until the site holds `fs` for an app that packs files, and for one that packs none only when its manifest declares `fs`. */
   files: { index: string, stamp: string } | null
   /**
    * The Electron identity, set before the runtime script: `process.versions.electron` and `.chrome`, `process.type`
