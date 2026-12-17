@@ -1577,8 +1577,8 @@
         {
           "level": "partial",
           "members": ["fork"],
-          "note": "The module runs in a Web Worker with a Node-shaped `process`. It must be an ES module already bundled for the browser, served at its path on the site and listed in the manifest's assets.",
-          "report": "the module must be bundled and listed in the manifest",
+          "note": "The module runs in a Web Worker with a Node-shaped `process`. orivon-sdk bundles it for Orivon, serves it at the address the fork writes and lists it in the manifest's assets. A site built without orivon-sdk needs an ES module already bundled for the browser, served at its path on the site and listed in the manifest's assets.",
+          "report": "runs in a Web Worker, not in a process of its own",
           "absent": false
         },
         {
