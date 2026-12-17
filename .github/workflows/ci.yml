@@ -69,7 +69,8 @@ jobs:
       - name: support.json follows from the support rows
         run: npm run check:support
 
-      # The named exports of the electron module are generated from the list of Electron's exports.
+      # The named exports of the electron module are generated from the list of Electron's exports, which follows from the
+      # committed excerpt of electron.d.ts.
       - name: The electron module's exports follow from electron-exports.json
         run: npm run check:electron-exports
 

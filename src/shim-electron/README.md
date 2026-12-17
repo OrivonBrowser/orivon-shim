@@ -237,6 +237,11 @@ exports are generated from Electron's own type file, one per export of the Elect
 the realm's one module. A name Electron does not have is refused only where it can be: read off the default export
 (or off `require('electron')`), it is a function that throws by that name when called.
 
+`electron` is no dependency here, so what the tests read of Electron's type file is the excerpt committed as
+`scripts/data/electron-dts-excerpt.txt`: the lines the writer reads, in the file's own words. The list of exports, the
+runtime's `electron` module and the Electron rows of `support.json` are each held to it in every run, and the excerpt to
+the real file where `ORIVON_ELECTRON_DTS` names one.
+
 **`file-urls.ts` rewrites `file:///orivon/app/<path>` where a page sets a media or image address.** An Electron
 app builds `'file://' + path` for its own files, and Chromium refuses a `file:` URL on an http(s) page before a
 request leaves. The rewrite turns that address into `/orivon/app/<path>`, which the app's origin answers from its
