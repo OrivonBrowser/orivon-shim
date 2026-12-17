@@ -66,6 +66,13 @@ own tag (`IdentityScriptAttributes` of `boot-contract.ts`). Only what the page r
 a server receives is the browser's own. A tab with no `process` yet (its site not granted its permissions) gets the
 user agent token alone.
 
+**The boot holds the page for the site's private folder only when the app needs it before its main runs.** A page with no
+`window.orivon`, or with no `process` yet (its site not granted its permissions), stays held under one line, and the reload
+that follows the grant starts it over. So does a page whose app has files packed for it (`BootConfig.files`) or whose
+manifest declares `fs`, until the site holds the `fs` permission: main may read those at its first line. An app that packed
+none and declares no `fs` starts as soon as the page has its process, so it asks the person for no folder; a call of its code
+that needs one is refused as any call without its permission is. A manifest the boot cannot read counts as declaring `fs`.
+
 **An Electron object that has events is an `EventEmitter` of `emitter.ts`**, this folder's own, which behaves as
 Node's does: listeners run at once and in order, and one that throws stops the rest and the error leaves `emit`.
 

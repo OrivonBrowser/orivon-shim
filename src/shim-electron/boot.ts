@@ -7,8 +7,11 @@
 // 1. The hold, at once: the page host is made (`page-hold.ts`), so no script of the page runs, and nothing that
 //    listens from here on hears the document load, until a window loads the page. What listened before the boot,
 //    as the browser's own code does, goes on hearing it.
-// 2. The gate: with no `orivon`, no `process` or no grant of the app's files, nothing more runs. The page stays held
-//    under one line that says so, and the reload that follows the grant starts over.
+// 2. The gate: with no `orivon` or no `process`, nothing more runs. Nor does it when the app needs the Web3site's private
+//    folder before its main runs and the folder is not granted: an app whose build packed files for it (`config.files`),
+//    or whose manifest declares `fs`. An app that needs neither starts as soon as the page has its process; its code
+//    that asks for files later is a use like any other, and the manifest it declares says so. The page stays held under
+//    one line that says why, and the reload that follows the grant starts over.
 // 3. The held links are put back: a build holds the link that fetches each held script's file too, so a page waiting
 //    at the gate fetches nothing it cannot use yet. From here each fetches its file, and so does each the parser adds
 //    while the page is held.
@@ -74,10 +77,26 @@ const booted = new WeakMap<object, Booted>()
 
 const AFTER_GRANT = 'It starts over when the page is reloaded after the grant.'
 
+/**
+ * Whether the app needs the private folder before its main runs: the build packed files for it, or the manifest declares
+ * `fs`. A manifest that cannot be read leaves the answer yes: the start waits for the folder as it would for an app that
+ * declares it.
+ */
+async function needsFiles (global: RealmGlobal, config: BootConfig): Promise<boolean> {
+  if (config.files !== null) return true
+  try {
+    const { capabilities } = await (global.orivon as Orivon).app.manifest()
+    return capabilities.fs !== undefined
+  } catch {
+    return true
+  }
+}
+
 /** Why the gate holds the page, as the console says it after "the page is held, for", or `undefined` when the app can start. */
-async function heldFor (global: RealmGlobal): Promise<string | undefined> {
+async function heldFor (global: RealmGlobal, config: BootConfig): Promise<string | undefined> {
   if (global.orivon === undefined) return 'it is not open in Orivon (it has no window.orivon). It starts when Orivon opens it.'
   if (global.process === undefined) return `this Web3site has no process until its permissions are granted. ${AFTER_GRANT}`
+  if (!await needsFiles(global, config)) return undefined
   const grants = await global.orivon.app.grants()
   return grants.some((grant) => grant.capability === 'fs') ? undefined : `this Web3site has not been granted the fs permission. ${AFTER_GRANT}`
 }
@@ -223,7 +242,7 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
       return
     }
 
-    const why = await heldFor(global)
+    const why = await heldFor(global, config)
     if (why !== undefined) {
       console.info(`${BOOT_GLOBAL}: the page is held, for ${why}`)
       if (global.document !== undefined) drawNotice(global.document, WAITING)

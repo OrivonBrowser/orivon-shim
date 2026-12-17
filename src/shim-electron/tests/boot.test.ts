@@ -103,13 +103,17 @@ function realmProcess (): ProcessLike {
   return { type: 'renderer', versions: { node: '24.11.1' }, argv: [], execPath: '/orivon/app/.orivon/toy', env: {}, platform: 'linux' }
 }
 
-/** The slice of `orivon` a start reads: the grants for the gate, the manifest and the app's folder for the app core. */
-function fakeOrivon (log: string[], grants: readonly string[]): Orivon {
+/** What a manifest declares, or `'unreadable'`: it cannot be fetched. */
+type Declared = Readonly<Record<string, unknown>> | 'unreadable'
+
+/** The slice of `orivon` a start reads: the grants and the declared capabilities for the gate, the manifest and the app's folder for the app core. */
+function fakeOrivon (log: string[], grants: readonly string[], declared: Declared): Orivon {
   const app = {
     manifest: async () => {
       await new Promise((resolve) => { setTimeout(resolve, 10) })
       log.push('app: manifest fetched')
-      return { orivonApiVersion: 0, id: 'com.example.toy', name: 'Toy', version: '1.0.0', entry: 'index.html', capabilities: {} }
+      if (declared === 'unreadable') throw new Error('the manifest cannot be fetched')
+      return { orivonApiVersion: 0, id: 'com.example.toy', name: 'Toy', version: '1.0.0', entry: 'index.html', capabilities: declared }
     },
     grants: async () => grants.map((capability, at) => ({ id: String(at), origin: 'http://site.test', capability, patterns: [], grantedAt: 0 })),
     requestGrant: async () => false,
@@ -128,13 +132,13 @@ interface Site {
   readonly runtime: () => RuntimeApi
 }
 
-/** A built page in an app tab: `orivon` with the grants given, `process`, and a runtime script that starts the real composition. */
-async function site (options: Partial<PageOptions> & { grants?: readonly string[], orivon?: false, process?: false, without?: readonly string[], factories?: RuntimeFactories } = {}): Promise<Site> {
+/** A built page in an app tab: `orivon` with the grants given and a manifest that declares nothing unless `declares` says, `process`, and a runtime script that starts the real composition. */
+async function site (options: Partial<PageOptions> & { grants?: readonly string[], declares?: Declared, orivon?: false, process?: false, without?: readonly string[], factories?: RuntimeFactories } = {}): Promise<Site> {
   const log: string[] = []
   const files = Object.fromEntries(Object.entries({ ...SITE, ...options.files }).filter(([path]) => options.without?.includes(path) !== true))
   const held = await openPage({ html: options.html ?? PAGE, ...options, files, log })
   pages.push(held)
-  if (options.orivon !== false) held.global.orivon = fakeOrivon(log, options.grants ?? ['fs'])
+  if (options.orivon !== false) held.global.orivon = fakeOrivon(log, options.grants ?? ['fs'], options.declares ?? {})
   if (options.process !== false) held.global.process = realmProcess()
   Object.assign(held.view, { startRuntime: () => { startSharedRuntime(options.factories ?? FACTORIES, held.global) } })
   return { held, log, runtime: () => held.global[RUNTIME_GLOBAL]?.runtime as RuntimeApi }
@@ -245,37 +249,86 @@ describe('a start', () => {
 
 describe('the gate', () => {
   const GRANT = 'It starts over when the page is reloaded after the grant.'
-  it.each([
-    ['no orivon', { orivon: false }, 'it is not open in Orivon (it has no window.orivon). It starts when Orivon opens it.'],
-    ['no process', { process: false }, `this Web3site has no process until its permissions are granted. ${GRANT}`],
-    ['no grant of the app\'s files', { grants: ['tcp.connect'] }, `this Web3site has not been granted the fs permission. ${GRANT}`]
-  ] as const)('with %s nothing runs, and the page stays held under one line', async (_name, options, why) => {
-    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
-    const { held, log } = await site(options)
+  const PACKED = { index: 'orivon-electron/files.json', stamp: 'a1' }
+  const NO_FS = `this Web3site has not been granted the fs permission. ${GRANT}`
+  const NO_PROCESS = `this Web3site has no process until its permissions are granted. ${GRANT}`
+  const NO_ORIVON = 'it is not open in Orivon (it has no window.orivon). It starts when Orivon opens it.'
+  /** A tab with every step spied on, started with `config` and let load. */
+  async function held (options: Parameters<typeof site>[0], config: BootConfig): Promise<{ page: HeldPage, log: string[], steps: { install: ReturnType<typeof vi.fn>, identity: ReturnType<typeof vi.fn> }, booted: ReturnType<typeof startBoot> }> {
+    const { held: page, log } = await site(options)
     const steps = { install: vi.fn(), identity: vi.fn() }
     // What listened before the boot goes on hearing the document load: the browser learns of the site from it.
     const early: string[] = []
-    held.document.addEventListener('DOMContentLoaded', () => { early.push('DOMContentLoaded') })
-    held.view.addEventListener('load', () => { early.push('load') })
-    const booted = startBoot(held.global, { ...CONFIG, files: { index: 'orivon-electron/files.json', stamp: 'a1' } }, steps)
-    held.parsed()
-    held.loaded()
+    page.document.addEventListener('DOMContentLoaded', () => { early.push('DOMContentLoaded') })
+    page.view.addEventListener('load', () => { early.push('load') })
+    const booted = startBoot(page.global, config, steps)
+    page.parsed()
+    page.loaded()
     await booted.done
-
     expect(early).toEqual(['DOMContentLoaded', 'load'])
+    return { page, log, steps, booted }
+  }
+
+  it.each([
+    ['no orivon', { orivon: false }, { ...CONFIG, files: PACKED }, NO_ORIVON],
+    ['no process', { process: false }, { ...CONFIG, files: PACKED }, NO_PROCESS],
+    ['no grant of the app\'s files, which the build packed', { grants: ['tcp.connect'] }, { ...CONFIG, files: PACKED }, NO_FS],
+    ['no grant of the app\'s files, which the manifest declares', { grants: ['tcp.connect'], declares: { fs: {} } }, CONFIG, NO_FS],
+    ['a manifest that cannot be read, so that fs is not known to be left out', { grants: [], declares: 'unreadable' }, CONFIG, NO_FS],
+    ['no orivon, in an app that needs no files', { orivon: false }, CONFIG, NO_ORIVON],
+    ['no process, in an app that needs no files', { process: false }, CONFIG, NO_PROCESS]
+  ] as const)('with %s nothing runs, and the page stays held under one line', async (_name, options, config, why) => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    const { page, log, steps, booted } = await held(options, config)
+
     // Word for word the first sentence of the visitor page that holds a built Web3site for its permissions.
-    expect(overlayText(held)).toBe('This Web3site is waiting for its permissions')
+    expect(overlayText(page)).toBe('This Web3site is waiting for its permissions')
     expect(WAITING).toBe('This Web3site is waiting for its permissions')
-    expect(held.document.querySelector('[data-orivon-electron-overlay]')?.getAttribute('data-orivon-electron-overlay')).toBe('notice')
+    expect(page.document.querySelector('[data-orivon-electron-overlay]')?.getAttribute('data-orivon-electron-overlay')).toBe('notice')
     expect(booted.env.page.held).toBe(true)
-    expect(held.document.readyState).toBe('loading')
-    expect(held.requested).toEqual([])
-    expect(log).toEqual([])
+    expect(page.document.readyState).toBe('loading')
+    expect(page.requested).toEqual([])
+    expect(log.filter((line) => line !== 'app: manifest fetched')).toEqual([])
     expect(steps.install).not.toHaveBeenCalled()
     expect(steps.identity).not.toHaveBeenCalled()
-    expect(held.global[RUNTIME_GLOBAL]).toBeUndefined()
-    expect(held.document.querySelectorAll('script[type="orivon/held"]')).toHaveLength(5)
+    expect(page.global[RUNTIME_GLOBAL]).toBeUndefined()
+    expect(page.document.querySelectorAll('script[type="orivon/held"]')).toHaveLength(5)
     expect(info.mock.calls).toEqual([[`__orivonElectronBoot: the page is held, for ${why}`]])
+  })
+
+  describe('an app that packed no files and whose manifest declares no fs', () => {
+    it.each([['no grant at all', []], ['a grant of another permission', ['tcp.connect']]] as const)('starts with %s: it asks the person for no folder', async (_name, grants) => {
+      const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+      const { held: page, log } = await site({ grants })
+      const steps = { install: vi.fn() }
+      startBoot(page.global, CONFIG, steps)
+      page.parsed()
+      page.loaded()
+      await until('the load', () => log.includes('main: loadURL resolved'))
+      expect(overlayText(page)).toBeUndefined()
+      expect(log).toContain('main: ready')
+      expect(steps.install).not.toHaveBeenCalled()
+      expect(info).not.toHaveBeenCalled()
+    })
+
+    it('does not read the manifest for the gate when files are packed: they need the folder', async () => {
+      vi.spyOn(console, 'info').mockImplementation(() => {})
+      const { log } = await held({ grants: [] }, { ...CONFIG, files: PACKED })
+      expect(log).toEqual([])
+    })
+  })
+
+  it.each([
+    ['declares fs and holds it', { declares: { fs: {} }, grants: ['fs'] }, CONFIG],
+    ['declares fs with a quota and holds it', { declares: { fs: { quotaBytes: 1024 } }, grants: ['fs'] }, CONFIG],
+    ['packed files and holds the grant', { grants: ['fs'] }, { ...CONFIG, files: PACKED }]
+  ] as const)('an app that %s starts as it did', async (_name, options, config) => {
+    const { held: page, log } = await site(options)
+    startBoot(page.global, config, { install: () => {} })
+    page.parsed()
+    page.loaded()
+    await until('the load', () => log.includes('main: loadURL resolved'))
+    expect(overlayText(page)).toBeUndefined()
   })
 })
 
@@ -318,7 +371,7 @@ describe('the links that fetch the held scripts', () => {
 
   it('stay held while the gate holds the page', async () => {
     vi.spyOn(console, 'info').mockImplementation(() => {})
-    const { held } = await site({ html, grants: [] })
+    const { held } = await site({ html, grants: [], declares: { fs: {} } })
     const given = relsGiven(held)
     const booted = startBoot(held.global, CONFIG)
     held.parsed()
@@ -337,7 +390,8 @@ describe('the links that fetch the held scripts', () => {
     const booted = startBoot(held.global, CONFIG, { identity: () => { log.push(`identity: ${rels(held)}`) } })
     expect(rels(held)).toBe(HELD)
     await booted.done
-    expect(log).toEqual([`identity: ${PUT_BACK}`, 'runtime: env=object readyState=loading', 'app: manifest fetched', `main: ${PUT_BACK}`])
+    // The gate reads the manifest first, to know whether the app needs the private folder; the app core reads it again.
+    expect(log).toEqual(['app: manifest fetched', `identity: ${PUT_BACK}`, 'runtime: env=object readyState=loading', 'app: manifest fetched', `main: ${PUT_BACK}`])
     expect(given).toEqual(['classic.js:preload', 'module.js:modulepreload'])
 
     // The parser is still at work: a held link it adds now is put back too.
@@ -380,7 +434,7 @@ describe('an app that stops before its first window', () => {
     expect(shown).toContain('TypeError: the database is not there')
     expect(shown).toContain('at openDatabase')
     expect(held.document.querySelector('[data-orivon-electron-overlay]')?.getAttribute('data-orivon-electron-overlay')).toBe('error')
-    expect(log).toEqual(['runtime: env=object readyState=loading', 'app: manifest fetched'])
+    expect(log).toEqual(['app: manifest fetched', 'runtime: env=object readyState=loading', 'app: manifest fetched'])
     expect(booted.env.page.held).toBe(true)
     expect(held.document.readyState).toBe('loading')
     expect(held.document.querySelectorAll('script[type="orivon/held"]')).toHaveLength(5)
@@ -503,7 +557,7 @@ describe('a main that opens no window', () => {
     vi.spyOn(console, 'info').mockImplementation(() => {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    const gated = await site({ grants: [] })
+    const gated = await site({ grants: [], declares: { fs: {} } })
     const none = holdTimer(gated.held)
     await startBoot(gated.held.global, CONFIG).done
     expect(none).toEqual([])
