@@ -112,17 +112,14 @@ function parseSendArgs (args: readonly unknown[]): { bytes: Uint8Array, port: nu
 }
 
 /**
- * What `bind` failed with, as Node words it: with the address asked for (every interface when none was) and the port.
- * A taken port reads `bind EADDRINUSE 127.0.0.1:6881`, and a bind the browser refused is Node's `EACCES` with what
- * was asked (`refused.ts`).
+ * What `bind` failed with, as Node words it (`toNodeError` does): with the address asked for (every interface when none
+ * was) and the port. A taken port reads `bind EADDRINUSE 127.0.0.1:6881`, and a bind the browser refused is Node's
+ * `EACCES` with what was asked (`refused.ts`).
  */
 function bindError (error: unknown, host: string | undefined, port: number): ReturnType<typeof toNodeError> {
   const refused = refusedOpen(error, 'bind', host, port)
   if (refused !== undefined) return refused
-  const address = host ?? '0.0.0.0'
-  const mapped = toNodeError(error, { syscall: 'bind', address, port })
-  if (mapped.code === 'EADDRINUSE') mapped.message = `bind EADDRINUSE ${address}:${String(port)}`
-  return mapped
+  return toNodeError(error, { syscall: 'bind', address: host ?? '0.0.0.0', port })
 }
 
 const setReceiveSize = options.setBufferSize('uv_recv_buffer_size')

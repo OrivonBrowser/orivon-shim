@@ -150,6 +150,17 @@ the window's 'error' event alone. What the app's `checkServerIdentity` throws is
 **`node-errors.ts` synthesises errnos in Linux numbering** (`d-0078`). Node's differ on macOS and
 Windows, but code branches on `err.code`, and the renderer has no platform table to read.
 
+**An error that stands for a Node error is `Error`, as Node's is.** The browser names its own errors `OrivonError`, and
+an app may print, compare or switch on `error.name` and `String(error)`, so `toNodeError` never copies that name: the
+error an app reads for a failed socket, server, datagram, lookup or file call has `name` `Error`, `code`, `errno`,
+`syscall`, `address`, `port` or `hostname` as Node sets them, and for a call Node words as `<syscall> <code> <where>` the
+message Node writes (`connect ECONNREFUSED 127.0.0.1:8080`, `read ECONNRESET`, `getaddrinfo ENOTFOUND example.test`),
+so the first line of its stack reads as Node's too. The browser's code stays on `orivonCode`. What keeps an Orivon name
+has no Node twin: `OrivonShimError` and `OrivonFsUnsupportedError` (a Node member the shim does not build),
+`ElectronShimError`, and the `OrivonError` that `window.orivon` itself, and a Worker's mirror of it, throw to an app
+that calls the browser's object directly. [`tests/error-names.test.ts`](tests/error-names.test.ts) holds the
+messages to the Node that runs the tests.
+
 **One virtual root: `/orivon/app` ([`virtual-root.ts`](virtual-root.ts)).** Provisional
 (`d-0073`). `process.cwd()`, `os.homedir()`, `$HOME`, `$APPDATA` and Electron's
 `app.getPath('userData')` all name it; `tmpdir` is `/orivon/app/tmp`, created on first use.

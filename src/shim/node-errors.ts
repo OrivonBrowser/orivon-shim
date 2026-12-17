@@ -4,7 +4,13 @@
 // ERR_* / system errors Node itself would have thrown. Shared by net, http,
 // tls, dgram, dns and fs.
 //
-// THREE DELIBERATE CHOICES in toNodeError:
+// What an app reads of such an error is Node's: `name` is `Error`, and for a failed call of a socket, a server or the
+// resolver the `message` is the text Node puts there (`connect ECONNREFUSED 127.0.0.1:8080`, `read ECONNRESET`,
+// `getaddrinfo ENOTFOUND example.test`, `listen EADDRINUSE: address already in use 127.0.0.1:8080`), so `String(error)`
+// and the first line of the stack read as Node's. What the browser answered stays on `orivonCode`. The browser's own
+// name for its errors, `OrivonError`, stays with the calls an app makes on `orivon.*` itself.
+//
+// FOUR DELIBERATE CHOICES in toNodeError:
 //
 // 1. 'denied' never becomes a fake errno -- Node code commonly retries on
 //    ECONNREFUSED/ETIMEDOUT, and a permission refusal disguised as one
@@ -21,6 +27,8 @@
 //    while never being `instanceof Error` here. Still fails closed:
 //    `code` must be one of the closed enum's own values, or toNodeError's
 //    'internal' fallback fires instead.
+// 4. The name is never copied from the browser's error. An app may print, compare or switch on `error.name` and
+//    `String(error)`, and Node has no `OrivonError`: an error that stands for a Node error has Node's name.
 
 import type { OrivonError, OrivonErrorCode } from '../contracts/errors.js'
 
@@ -93,6 +101,24 @@ function synthesiseCode (orivonCode: OrivonErrorCode, syscall: string | undefine
   }
 }
 
+/** The calls Node words as `<syscall> <code> <where>`: a socket's, a server's, a datagram socket's and the resolver's. A file's failure is worded by `fs/errors.ts`. */
+const WORDED_SYSCALLS: ReadonlySet<string> = new Set(['connect', 'listen', 'bind', 'send', 'read', 'write', 'shutdown', 'accept', 'getaddrinfo'])
+
+/** libuv's sentence for the codes a `listen` fails with; Node puts it after the code. */
+const LISTEN_SENTENCE: Readonly<Record<string, string>> = {
+  EADDRINUSE: 'address already in use', EACCES: 'permission denied', EADDRNOTAVAIL: 'address not available'
+}
+
+/** Node's text for a system error: `connect ECONNREFUSED 127.0.0.1:8080`, `read ECONNRESET`, `listen EADDRINUSE: address already in use 127.0.0.1:8080`. */
+function systemText (code: string, syscall: string, context: ErrorContext): string {
+  const target = context.hostname ?? (context.address !== undefined
+    ? `${context.address}${context.port !== undefined ? `:${String(context.port)}` : ''}`
+    : undefined)
+  const sentence = syscall === 'listen' ? LISTEN_SENTENCE[code] : undefined
+  const head = sentence === undefined ? `${syscall} ${code}` : `${syscall} ${code}: ${sentence}`
+  return target === undefined ? head : `${head} ${target}`
+}
+
 /** Adds errno and the context fields, never replacing a value the error already has. */
 function decorate<E extends Error & { code?: string, errno?: number }> (error: E, context: ErrorContext): E {
   const target = error as Error & Record<string, unknown>
@@ -120,10 +146,11 @@ export function toNodeError (value: unknown, context: ErrorContext = {}): NodeSh
     ? `orivon: connection denied by capability grant (${value.message})`
     : value.message
 
-  const error = new Error(message) as NodeShapedError
+  // The message is made before the error, so the stack's first line holds the text the app reads.
+  const worded = context.syscall !== undefined && WORDED_SYSCALLS.has(context.syscall) && ERRNO[code] !== undefined
+  const error = new Error(worded ? systemText(code, context.syscall as string, context) : message) as NodeShapedError
   error.code = code
   error.orivonCode = orivonCode
-  error.name = value.name
   return decorate(error, context)
 }
 
@@ -134,10 +161,7 @@ export function codedError<C extends new (message: string) => Error> (Ctor: C, c
 
 /** A system error Node would have produced itself, message and all: `send EMSGSIZE 1.2.3.4:6881`. */
 export function systemError (code: string, syscall: string, context: ErrorContext = {}): Error & { code: string, errno?: number } {
-  const target = context.hostname ?? (context.address !== undefined
-    ? `${context.address}${context.port !== undefined ? `:${String(context.port)}` : ''}`
-    : undefined)
-  const error = Object.assign(new Error(`${syscall} ${code}${target !== undefined ? ` ${target}` : ''}`), { code })
+  const error = Object.assign(new Error(systemText(code, syscall, context)), { code })
   return decorate(error, { ...context, syscall })
 }
 

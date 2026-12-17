@@ -25,7 +25,8 @@ through, puts Node's words back: where Node has a sentence for the errno, the er
 (`ENOENT: no such file or directory, open 'data.json'`, `name` `Error`, with `errno`, `syscall`, `path` and, for
 `rename` and `copyFile`, `dest`), and `orivonCode` keeps the broker's code. The path is the argument as the app
 passed it (a string as written, a `Buffer`'s text, a `file:` URL's path), never the confined one. A code with no
-sentence (`denied`, a `limit` with no errno) keeps the broker's words and gains `syscall` and `path`. A call on a
+sentence (`denied`, a `limit` with no errno) keeps the broker's words, is an `Error` with the broker's code as `code` and
+`orivonCode`, and gains `syscall` and `path`. A call on a
 descriptor names its syscall and no path, as Node does. Each call names the syscall Node names for it on a
 missing path: `open` for `readFile` and `writeFile`, `scandir` for `readdir`, `lstat` for `rm` and `realpath`.
 `realpath` quotes the path as passed, where Node quotes it resolved to an absolute one. Not yet: an error of a

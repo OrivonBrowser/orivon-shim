@@ -158,7 +158,7 @@ export class TLSSocket extends Socket {
     const mapped = refusedConnect(error, host, port, true) ?? super.connectFailure(error, host, port)
     const { code, orivonCode } = mapped as { code?: unknown, orivonCode?: unknown }
     if (!isVerificationCode(code)) return mapped
-    // The broker's message is fixed and its name is OrivonError; an app prints Node's text instead.
+    // The broker's message is a fixed sentence; an app prints Node's text instead.
     return Object.assign(verificationError(code), { orivonCode })
   }
 

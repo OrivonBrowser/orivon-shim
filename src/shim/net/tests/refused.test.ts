@@ -202,12 +202,12 @@ describe('a connect the browser refuses', () => {
     expect(asked.map(([name]) => name)).toEqual(['connectSecure'])
   })
 
-  it('leaves a failure that is no refusal as it was', async () => {
+  it('words a failure that is no refusal as Node words it', async () => {
     const { Socket, kDial } = await import('../socket.js')
     const socket = new Socket({ [kDial]: async () => { throw Object.assign(new Error('nobody answered'), { name: 'OrivonError', code: 'unreachable' }) } })
     const refused = failure(socket)
     socket.connect({ host: 'peer.example', port: 6881 })
 
-    expect(await refused).toMatchObject({ code: 'ECONNREFUSED', syscall: 'connect', address: 'peer.example', port: 6881, orivonCode: 'unreachable', message: 'nobody answered' })
+    expect(await refused).toMatchObject({ name: 'Error', code: 'ECONNREFUSED', syscall: 'connect', address: 'peer.example', port: 6881, orivonCode: 'unreachable', message: 'connect ECONNREFUSED peer.example:6881' })
   })
 })
