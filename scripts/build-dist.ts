@@ -34,7 +34,7 @@
 // the end of the file that holds the code.
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, posix, relative, resolve, sep } from 'node:path'
+import hostPath, { dirname, join, posix, resolve, type PlatformPath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, type Metafile, type Plugin } from 'esbuild'
 import { orivonShimPlugin, shimAssets } from '../src/shim/bundler/index.js'
@@ -94,8 +94,18 @@ function readJson<T> (path: string): T {
   return JSON.parse(readFileSync(join(ROOT, path), 'utf8')) as T
 }
 
-function posixRelative (from: string, to: string): string {
-  return relative(from, to).split(sep).join('/')
+function posixRelative (from: string, to: string, host: PlatformPath = hostPath): string {
+  return host.relative(from, to).split(host.sep).join('/')
+}
+
+/**
+ * The place under `outDir`, with `/`, of an output file esbuild's metafile names. The metafile writes a path relative to
+ * the build's working directory (`root`), and the absolute path where there is no relative one: an output folder on
+ * another drive than the checkout, as a temporary folder is on Windows. `resolve` takes either, where joining `root` to
+ * an absolute path would run the two together. `host` is the path module of the machine the paths belong to.
+ */
+export function outputInOutDir (root: string, outDir: string, output: string, host: PlatformPath = hostPath): string {
+  return posixRelative(outDir, host.resolve(root, output), host)
 }
 
 /** A row the Electron module answers (`electron`, and what aliases it): its implementation is a file of src/shim-electron/. */
@@ -298,8 +308,9 @@ export async function buildDist (outDir: string = join(ROOT, 'dist')): Promise<D
   })
   const exportsOf: Record<string, readonly string[]> = {}
   for (const [path, output] of Object.entries(modules.metafile.outputs)) {
-    written.push(posixRelative(outDir, join(ROOT, path)))
-    if (output.entryPoint !== undefined) exportsOf[posixRelative(outDir, join(ROOT, path)).replace(/\.js$/, '')] = [...output.exports].sort()
+    const file = outputInOutDir(ROOT, outDir, path)
+    written.push(file)
+    if (output.entryPoint !== undefined) exportsOf[file.replace(/\.js$/, '')] = [...output.exports].sort()
   }
 
   for (const out of Object.keys(nodeEntries)) {
@@ -331,7 +342,7 @@ export async function buildDist (outDir: string = join(ROOT, 'dist')): Promise<D
   const engine = outputHolding(modules.metafile, (input) => input.includes('@sqlite.org/sqlite-wasm/'))
   if (engine !== undefined) {
     for (const asset of shimAssets()) {
-      const to = posix.join(posix.dirname(posixRelative(outDir, join(ROOT, engine))), asset.name)
+      const to = posix.join(posix.dirname(outputInOutDir(ROOT, outDir, engine)), asset.name)
       copyFileSync(asset.path, join(outDir, to))
       written.push(to)
     }

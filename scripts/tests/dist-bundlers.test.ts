@@ -3,7 +3,7 @@
 // hold the shim's modules themselves, never an empty stand-in, with one copy of a module two entries share, and run.
 // The config each bundler needs is written here once, in `BUNDLERS`, and nowhere else.
 
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -29,7 +29,11 @@ let project: string
 let aliases: Record<string, string>
 
 beforeAll(async () => {
-  project = mkdtempSync(join(tmpdir(), 'orivon-dist-bundlers-'))
+  // The project's root is its real path. Vite 7 resolves the page and the files it serves to their real paths, so a root
+  // reached through a link (macOS's temporary folder, `/var`, is `/private/var`; a Windows short name such as `RUNNER~1`
+  // is the same kind) puts the page outside the root: the build stops, and the dev server serves the page as written.
+  // Any Vite 7 project does that, whatever it aliases.
+  project = realpathSync.native(mkdtempSync(join(tmpdir(), 'orivon-dist-bundlers-')))
   const shim = join(project, 'node_modules', '@orivon', 'shim')
   mkdirSync(shim, { recursive: true })
   writeFileSync(join(shim, 'package.json'), readFileSync(join(ROOT, 'package.json')))
@@ -170,6 +174,8 @@ describe.each([['vite 7', 'vite'], ['vite 8', 'vite-8']])('%s, serving the page 
       const queue = ['page-dev.js']
       while (queue.length > 0) {
         const url = new URL(queue.shift()!, base)
+        // An import the server left as written (`node:fs`) is no address of its own: say so, rather than fail in fetch().
+        expect(url.origin, `${url.href} is no address of the dev server: it is an import the page's code kept as written`).toBe(new URL(base).origin)
         if (served.has(url.pathname)) continue
         const response = await fetch(url)
         expect(response.status, url.pathname).toBe(200)
