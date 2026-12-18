@@ -94,22 +94,81 @@ export interface ShimProcess {
 }
 
 /**
- * What setImmediate returns and clearImmediate consumes: a number, treated
- * as opaque. Never `ReturnType<typeof setTimeout>`: with `"types": ["node"]`
- * that is NodeJS.Timeout, whose `.unref()` would typecheck and then throw on
- * a number at runtime.
+ * What `setTimeout` and `setInterval` return: Node's `Timeout`. On a page there is no event loop to hold open, so
+ * `ref` and `unref` change only what `hasRef` answers. `[Symbol.toPrimitive]` answers the id `clearTimeout` also
+ * takes, and it is the same after `refresh`. Declared here and not taken from `@types/node`, whose `NodeJS.Timeout`
+ * would stand for any `setTimeout` a build resolves, including one that returns a number.
  */
-export type ImmediateHandle = number
+export interface TimeoutHandle {
+  ref: () => this
+  unref: () => this
+  hasRef: () => boolean
+  /** Starts the wait again with the same callback and delay, also for a timeout that already fired. A cleared one stays cleared. */
+  refresh: () => this
+  /** Clears the timer. */
+  close: () => this
+  [Symbol.toPrimitive]: () => number
+  [Symbol.dispose]: () => void
+}
+
+/** What `setImmediate` returns and `clearImmediate` consumes: Node's `Immediate`, which `ref` and `unref` leave running on a page as they do a `Timeout`. */
+export interface ImmediateHandle {
+  ref: () => this
+  unref: () => this
+  hasRef: () => boolean
+  [Symbol.dispose]: () => void
+}
+
+/** The native timer functions a target (else the global object) holds when installGlobals runs: the ones the handles drive. */
+export interface NativeTimers {
+  setTimeout?: (callback: () => void, delay?: number) => unknown
+  clearTimeout?: (handle: unknown) => void
+  setInterval?: (callback: () => void, delay?: number) => unknown
+  clearInterval?: (handle: unknown) => void
+}
+
+/** What a `Timeout` stands for, kept apart from the handle so nothing but installGlobals reads it. */
+export interface TimeoutState {
+  readonly id: number
+  readonly handle: TimeoutHandle
+  readonly callback: (...args: unknown[]) => void
+  readonly args: readonly unknown[]
+  readonly delay: number | undefined
+  readonly repeats: boolean
+  /** What the native function returned for the wait now running, which is what clears it. */
+  native: unknown
+  pending: boolean
+  refed: boolean
+  /** Set by `clearTimeout` and `close`, never by firing: `refresh` brings a fired timeout back and leaves a cleared one cleared, as Node does. */
+  cleared: boolean
+}
+
+/** What an `Immediate` stands for. */
+export interface ImmediateState {
+  readonly id: number
+  readonly handle: ImmediateHandle
+  readonly callback: (...args: unknown[]) => void
+  readonly args: readonly unknown[]
+  refed: boolean
+}
 
 /**
  * What installGlobals writes onto: the page's window in production, a
  * throwaway object in a test. `reportError` is read, never written: it is
  * the page's own, the default destination for an uncaught callback error.
+ * The timer functions are written, and read first: the ones already on the
+ * target (else the global object's) are the native ones the handles drive.
  */
 export interface GlobalsTarget {
   process?: ShimProcess
   global?: unknown
+  setTimeout?: <Args extends readonly unknown[]>(callback: (...args: Args) => void, delay?: number, ...args: Args) => TimeoutHandle
+  /** A handle, its id as a number or a string, or a number the native `setTimeout` issued; `null` and `undefined` do nothing. */
+  clearTimeout?: (handle?: unknown) => void
+  setInterval?: <Args extends readonly unknown[]>(callback: (...args: Args) => void, delay?: number, ...args: Args) => TimeoutHandle
+  clearInterval?: (handle?: unknown) => void
   setImmediate?: <Args extends readonly unknown[]>(callback: (...args: Args) => void, ...args: Args) => ImmediateHandle
-  clearImmediate?: (handle: ImmediateHandle) => void
+  /** An `Immediate`, or the number an earlier `setImmediate` of the shim returned. */
+  clearImmediate?: (handle?: unknown) => void
   reportError?: (error: unknown) => void
 }

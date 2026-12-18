@@ -6,12 +6,12 @@ import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join, posix } from 'node:path'
+import { dirname, join, posix, win32 } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runInNewContext, Script } from 'node:vm'
 import { Window as DomWindow } from 'happy-dom'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { aliasesFor, buildDist, type DistResult } from '../build-dist.js'
+import { aliasesFor, buildDist, outputInOutDir, type DistResult } from '../build-dist.js'
 import { fakeEnv, manualTasks } from '../../src/shim-electron/tests/support/seam-fakes.js'
 import { pageOrivon } from '../../src/shim-electron/tests/support/real-page.js'
 import { installFakeOrivon } from './support/fake-orivon.js'
@@ -135,6 +135,23 @@ describe('the Node modules', () => {
   it('marks the ES files as ES modules for Node and every bundler, and the types as CommonJS declarations', () => {
     expect(JSON.parse(readFileSync(join(out, 'package.json'), 'utf8'))).toEqual({ type: 'module', private: true })
     expect(JSON.parse(readFileSync(join(out, 'types', 'package.json'), 'utf8'))).toEqual({ type: 'commonjs', private: true })
+  })
+})
+
+describe('where an output file of the build sits', () => {
+  // esbuild's metafile names an output relative to the checkout, or by its absolute path where no relative one exists (an
+  // output folder on another drive than the checkout, as a temporary folder is on Windows). Each is read on the path
+  // module of the machine it belongs to, so Windows paths are tried here too.
+  const CHUNK = 'chunks/sqlite-X.js'
+  it.each([
+    ['posix, in the checkout', posix, '/home/a/shim', '/home/a/shim/dist', 'dist/chunks/sqlite-X.js'],
+    ['posix, out of the checkout', posix, '/home/a/shim', '/var/folders/T/dist', '../../../var/folders/T/dist/chunks/sqlite-X.js'],
+    ['Windows, in the checkout', win32, 'D:\\a\\shim', 'D:\\a\\shim\\dist', 'dist/chunks/sqlite-X.js'],
+    ['Windows, on the same drive as the checkout', win32, 'D:\\a\\shim', 'D:\\tmp\\dist', '../../tmp/dist/chunks/sqlite-X.js'],
+    ['Windows, on another drive, written with \\', win32, 'D:\\a\\shim', 'C:\\Users\\RUNNER~1\\Temp\\dist', 'C:\\Users\\RUNNER~1\\Temp\\dist\\chunks\\sqlite-X.js'],
+    ['Windows, on another drive, written with /', win32, 'D:\\a\\shim', 'C:\\Users\\RUNNER~1\\Temp\\dist', 'C:/Users/RUNNER~1/Temp/dist/chunks/sqlite-X.js']
+  ] as const)('is the path under the out dir, with /, for %s', (_name, host, root, outDir, output) => {
+    expect(outputInOutDir(root, outDir, output, host)).toBe(CHUNK)
   })
 })
 

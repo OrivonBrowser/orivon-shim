@@ -2,7 +2,8 @@
 // line of the stack are the ones Node 24 gives, and `code`, `errno`, `syscall`, `address`, `port` and `hostname` are
 // Node's fields. What the browser answered stays on `orivonCode`. The tests that name a real Node error build it
 // with this file's own `node:*` imports (a test file gets Node's builtins, the shim's modules get the page's), so
-// the expected text is what the running Node says, not what this file believes it says.
+// the expected text is what the running Node says, not what this file believes it says. The shim answers as Node on
+// Linux, so on a host that is not Linux the expected `errno` is Linux's number for the code the running Node raised.
 
 import { createServer as realNetServer, connect as realConnect, type Server as RealServer } from 'node:net'
 import { createServer as realHttpServer } from 'node:http'
@@ -15,6 +16,7 @@ import { Socket as DgramSocket } from '../net/dgram-socket.js'
 import { Server as HttpServer, kListen } from '../http/server.js'
 import { toNodeError } from '../node-errors.js'
 import { createFakeTcpSocket } from './support/fake-tcp-socket.js'
+import { asLinuxErrno } from './support/linux-errno.js'
 
 type Emitter = { once: (event: 'error', listener: (error: Error) => void) => unknown }
 
@@ -34,6 +36,12 @@ function view (error: unknown): Record<string, unknown> {
     port: e.port,
     hostname: e.hostname
   }
+}
+
+/** `view` of an error the host's Node raised, its errno numbered as Node on Linux numbers it: the shim answers as Node on Linux, and libuv numbers a code by the host system. Every other field stays the host's own. */
+function nodeView (error: unknown): Record<string, unknown> {
+  const seen = view(error)
+  return { ...seen, errno: asLinuxErrno(seen.code, seen.errno) }
 }
 
 const failure = async (emitter: Emitter): Promise<Error> => await new Promise((resolve) => { emitter.once('error', resolve) })
@@ -75,7 +83,7 @@ describe('a listen or a bind on a port that is taken', () => {
     server.listen(port, '127.0.0.1')
     const error = await shim
 
-    expect(view(error)).toEqual(view(real))
+    expect(view(error)).toEqual(nodeView(real))
     expect(String(error)).toBe(`Error: listen EADDRINUSE: address already in use 127.0.0.1:${String(port)}`)
     expect((error as { orivonCode?: string }).orivonCode).toBe('limit')
   })
@@ -88,7 +96,7 @@ describe('a listen or a bind on a port that is taken', () => {
     server.listen(port, '127.0.0.1')
     const error = await shim
 
-    expect(view(error)).toEqual(view(real))
+    expect(view(error)).toEqual(nodeView(real))
     expect(error.name).toBe('Error')
     expect((error as { orivonCode?: string }).orivonCode).toBe('limit')
   })
@@ -109,7 +117,7 @@ describe('a listen or a bind on a port that is taken', () => {
       socket.bind(port, '127.0.0.1')
       const error = await shim
 
-      expect(view(error)).toEqual(view(expected))
+      expect(view(error)).toEqual(nodeView(expected))
       expect((error as { orivonCode?: string }).orivonCode).toBe('limit')
     } finally {
       holder.close()
@@ -126,7 +134,7 @@ describe('a connect that is refused', () => {
     socket.connect(port, '127.0.0.1')
     const error = await shim
 
-    expect(view(error)).toEqual(view(real))
+    expect(view(error)).toEqual(nodeView(real))
     expect(String(error)).toBe(`Error: connect ECONNREFUSED 127.0.0.1:${String(port)}`)
     expect((error as { orivonCode?: string }).orivonCode).toBe('unreachable')
   })
@@ -151,7 +159,7 @@ describe('a connect that is refused', () => {
     const request = http.get({ host: '127.0.0.1', port })
     const error = await failure(request)
 
-    expect(view(error)).toEqual(view(real))
+    expect(view(error)).toEqual(nodeView(real))
   })
 })
 

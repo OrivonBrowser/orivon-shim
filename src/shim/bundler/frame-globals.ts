@@ -4,8 +4,8 @@
 // A browser gives an app tab Node's globals and `window.orivon` before its first script, and gives a frame of the tab
 // neither. The page of a window after the first runs in such a frame (`src/shim-electron/hidden-frame.ts`), and its
 // boot loads the runtime script there. In that realm this module gives the frame Node's globals of its own, as each
-// renderer of Electron has its own: `process`, `global`, `setImmediate` and `clearImmediate` as `../globals.ts`
-// installs them in a tab, and `Buffer`, the `buffer` package's class evaluated in the frame, under Node's descriptor.
+// renderer of Electron has its own: `process`, `global` and the timer functions (`setTimeout`, `setInterval`, `setImmediate`
+// and their clear functions) as `../globals.ts` installs them in a tab, and `Buffer`, the `buffer` package's class evaluated in the frame, under Node's descriptor.
 // The frame's `process.env` starts as a copy of the tab's, as a renderer inherits the environment main has when its
 // window opens; a later change on either side is that side's own. `window.orivon` is the tab's, reached through the
 // crossing of the two realms (`src/shim-electron/realm-crossing.ts`), so what it answers is the frame's own: its bytes

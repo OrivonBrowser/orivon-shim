@@ -1,6 +1,7 @@
 // The Node globals a renderer-hosted Node library reads straight off the
 // global object rather than importing: `process`, `global`, and the free
-// functions `setImmediate`/`clearImmediate`. Installed onto a TARGET the
+// functions `setTimeout`/`setInterval`/`setImmediate` and their `clear*`
+// partners, which return Node's `Timeout` and `Immediate` objects. Installed onto a TARGET the
 // caller passes in, never onto the real globalThis by itself, which is what
 // makes this unit testable: a test installs onto a throwaway object.
 //
@@ -11,19 +12,20 @@
 // binding requirements before changing this file; it exists for requirement 2.
 
 import type {
-  EmitWarningOptions, GlobalsErrorOrigin, GlobalsTarget, ImmediateHandle, InstallGlobalsOptions, ProcessListener,
-  ShimProcess, ShimStdio
+  EmitWarningOptions, GlobalsErrorOrigin, GlobalsTarget, ImmediateHandle, ImmediateState, InstallGlobalsOptions,
+  NativeTimers, ProcessListener, ShimProcess, ShimStdio, TimeoutHandle, TimeoutState
 } from './globals-types.js'
 
 export type {
   EmitWarningOptions, GlobalsErrorOrigin, GlobalsErrorReporter, GlobalsTarget, ImmediateHandle, InstallGlobalsOptions,
-  ShimProcess
+  ShimProcess, TimeoutHandle
 } from './globals-types.js'
 export { NODE_IDENTITY } from './node-identity.js'
 export { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from './virtual-root.js'
 
 /**
- * Installs process, global, setImmediate and clearImmediate onto `target`.
+ * Installs process, global, the timer functions (setTimeout, setInterval,
+ * setImmediate and their clear partners) onto `target`.
  * `target` is the trailing, defaulted parameter so the preload can pass only
  * `options` and let it default to the page's own `window`.
  */
@@ -93,33 +95,222 @@ export function installGlobals (
   // A MessageChannel task, not setTimeout(0): timers are clamped to 4 ms once
   // nested and to 1 s in a hidden tab, and schedulers that adopt
   // setImmediate when present (React's among them) would inherit both.
-  const immediates = new Map<number, () => void>()
+  const immediates = new Map<number, ImmediateState>()
+  const immediateStates = new WeakMap<object, ImmediateState>()
   let nextImmediate = 1
   const channel = new MessageChannel()
   channel.port1.onmessage = (event: MessageEvent<number>) => {
-    const run = immediates.get(event.data)
+    const state = immediates.get(event.data)
+    if (state === undefined) return
     immediates.delete(event.data)
-    run?.()
+    try {
+      Reflect.apply(state.callback, state.handle, state.args)
+    } catch (error) {
+      report(error, 'setImmediate')
+    }
   }
   // Node's MessagePort holds its event loop open once listened to; a
   // browser's has no unref and needs none.
   ;(channel.port1 as { unref?: () => void }).unref?.()
 
-  function shimSetImmediate<Args extends readonly unknown[]> (callback: (...args: Args) => void, ...args: Args): ImmediateHandle {
-    const handle = nextImmediate++
-    immediates.set(handle, () => {
-      try {
-        callback(...args)
-      } catch (error) {
-        report(error, 'setImmediate')
+  // NODE'S TIMER HANDLES. setTimeout and setInterval return a Timeout and
+  // setImmediate an Immediate, objects whose `unref()` a Node library calls
+  // without looking (a server may do so on every incoming connection), where the
+  // page's own functions return numbers. These drive the native functions,
+  // captured once here, and hand back objects. A page has no event loop to
+  // hold open, so ref and unref change only hasRef(); a forked child counts
+  // what is pending itself, over these functions (worker/liveness.ts).
+  //
+  // The ids `+handle` and clearTimeout take come from a counter of our own,
+  // far above anything the native functions issue, so a primitive that
+  // reaches the page's native clearTimeout clears nothing instead of another
+  // timer.
+  const FIRST_TIMEOUT_ID = 2 ** 30
+  const ambient = globalThis as unknown as NativeTimers
+  const own = target as unknown as NativeTimers
+  const nativeSetTimeout = (own.setTimeout ?? ambient.setTimeout) as NonNullable<NativeTimers['setTimeout']>
+  const nativeClearTimeout = (own.clearTimeout ?? ambient.clearTimeout) as NonNullable<NativeTimers['clearTimeout']>
+  const nativeSetInterval = (own.setInterval ?? ambient.setInterval) as NonNullable<NativeTimers['setInterval']>
+  const nativeClearInterval = (own.clearInterval ?? ambient.clearInterval) as NonNullable<NativeTimers['clearInterval']>
+  const timeouts = new WeakMap<object, TimeoutState>()
+  const pendingTimeouts = new Map<number, TimeoutState>()
+  let nextTimeoutId = FIRST_TIMEOUT_ID
+  // Symbol.dispose where the realm has it, else a symbol nothing looks for.
+  const dispose: symbol = typeof Symbol.dispose === 'symbol' ? Symbol.dispose : Symbol('dispose')
+
+  // Node's own wording, as arg-errors.ts words it: this function may not import it.
+  function invalidCallback (value: unknown): TypeError & { code: string } {
+    const received = value === undefined || value === null
+      ? `Received ${String(value)}`
+      : typeof value === 'function'
+        ? `Received function ${value.name}`
+        : typeof value === 'object'
+          ? `Received an instance of ${value.constructor?.name ?? 'Object'}`
+          : `Received type ${typeof value} (${typeof value === 'string' ? `'${value}'` : String(value)})`
+    return Object.assign(new TypeError(`The "callback" argument must be of type function. ${received}`), { code: 'ERR_INVALID_ARG_TYPE' })
+  }
+
+  function timeoutState (handle: unknown): TimeoutState {
+    const state = typeof handle === 'object' && handle !== null ? timeouts.get(handle) : undefined
+    if (state === undefined) throw new TypeError('Illegal invocation')
+    return state
+  }
+
+  function immediateState (handle: unknown): ImmediateState {
+    const state = typeof handle === 'object' && handle !== null ? immediateStates.get(handle) : undefined
+    if (state === undefined) throw new TypeError('Illegal invocation')
+    return state
+  }
+
+  function startTimeout (state: TimeoutState): void {
+    state.pending = true
+    pendingTimeouts.set(state.id, state)
+    const fire = (): void => {
+      if (!state.repeats) {
+        state.pending = false
+        pendingTimeouts.delete(state.id)
       }
-    })
-    channel.port2.postMessage(handle)
+      Reflect.apply(state.callback, state.handle, state.args)
+    }
+    state.native = state.repeats ? nativeSetInterval(fire, state.delay) : nativeSetTimeout(fire, state.delay)
+  }
+
+  function stopTimeout (state: TimeoutState): void {
+    if (!state.pending) return
+    state.pending = false
+    pendingTimeouts.delete(state.id)
+    if (state.repeats) nativeClearInterval(state.native)
+    else nativeClearTimeout(state.native)
+  }
+
+  function clearState (state: TimeoutState): void {
+    state.cleared = true
+    stopTimeout(state)
+  }
+
+  class Timeout {
+    ref (): this {
+      timeoutState(this).refed = true
+      return this
+    }
+
+    unref (): this {
+      timeoutState(this).refed = false
+      return this
+    }
+
+    hasRef (): boolean {
+      return timeoutState(this).refed
+    }
+
+    // Node restarts a timeout that already fired and leaves a cleared one cleared.
+    refresh (): this {
+      const state = timeoutState(this)
+      if (!state.cleared) {
+        stopTimeout(state)
+        startTimeout(state)
+      }
+      return this
+    }
+
+    close (): this {
+      clearState(timeoutState(this))
+      return this
+    }
+
+    [Symbol.toPrimitive] (): number {
+      return timeoutState(this).id
+    }
+
+    [dispose] (): void {
+      clearState(timeoutState(this))
+    }
+  }
+
+  class Immediate {
+    ref (): this {
+      immediateState(this).refed = true
+      return this
+    }
+
+    unref (): this {
+      immediateState(this).refed = false
+      return this
+    }
+
+    hasRef (): boolean {
+      return immediateState(this).refed
+    }
+
+    [dispose] (): void {
+      immediates.delete(immediateState(this).id)
+    }
+  }
+
+  function createTimeout (repeats: boolean, callback: unknown, delay: number | undefined, args: readonly unknown[]): TimeoutHandle {
+    if (typeof callback !== 'function') throw invalidCallback(callback)
+    const handle = new Timeout() as unknown as TimeoutHandle
+    const state: TimeoutState = {
+      id: nextTimeoutId++, handle, callback: callback as TimeoutState['callback'], args, delay, repeats,
+      native: undefined, pending: false, refed: true, cleared: false
+    }
+    timeouts.set(handle, state)
+    startTimeout(state)
     return handle
   }
 
-  function shimClearImmediate (handle: ImmediateHandle): void {
-    immediates.delete(handle)
+  function shimSetTimeout<Args extends readonly unknown[]> (callback: (...args: Args) => void, delay?: number, ...args: Args): TimeoutHandle {
+    return createTimeout(false, callback, delay, args)
+  }
+
+  function shimSetInterval<Args extends readonly unknown[]> (callback: (...args: Args) => void, delay?: number, ...args: Args): TimeoutHandle {
+    return createTimeout(true, callback, delay, args)
+  }
+
+  // clearTimeout and clearInterval are one function in Node: either takes a
+  // handle, its id as a number or a string, or (here) what the native
+  // functions issued, which goes back to them.
+  function clearTimer (handle: unknown, nativeClear: (native: unknown) => void): void {
+    if (handle === undefined || handle === null) return
+    if (typeof handle === 'object') {
+      const state = timeouts.get(handle)
+      if (state !== undefined) clearState(state)
+      else nativeClear(handle)
+      return
+    }
+    if (typeof handle === 'string') {
+      const state = pendingTimeouts.get(Number(handle))
+      if (state !== undefined) clearState(state)
+      return
+    }
+    if (typeof handle !== 'number') return
+    const state = pendingTimeouts.get(handle)
+    if (state !== undefined) clearState(state)
+    else if (handle < FIRST_TIMEOUT_ID) nativeClear(handle)
+  }
+
+  function shimClearTimeout (handle?: unknown): void {
+    clearTimer(handle, nativeClearTimeout)
+  }
+
+  function shimClearInterval (handle?: unknown): void {
+    clearTimer(handle, nativeClearInterval)
+  }
+
+  function shimSetImmediate<Args extends readonly unknown[]> (callback: (...args: Args) => void, ...args: Args): ImmediateHandle {
+    if (typeof callback !== 'function') throw invalidCallback(callback)
+    const handle = new Immediate() as unknown as ImmediateHandle
+    const state: ImmediateState = { id: nextImmediate++, handle, callback: callback as unknown as ImmediateState['callback'], args, refed: true }
+    immediateStates.set(handle, state)
+    immediates.set(state.id, state)
+    channel.port2.postMessage(state.id)
+    return handle
+  }
+
+  // An Immediate, or the number an earlier setImmediate of the shim returned.
+  function shimClearImmediate (handle?: unknown): void {
+    const state = typeof handle === 'object' && handle !== null ? immediateStates.get(handle) : typeof handle === 'number' ? immediates.get(handle) : undefined
+    if (state !== undefined) immediates.delete(state.id)
   }
 
   // Both of Node's forms: emitWarning(warning[, type[, code]]) and
@@ -224,6 +415,10 @@ export function installGlobals (
   // shadow or replace any of these (README.md's Design notes).
   target.process = process
   target.global = target
+  target.setTimeout = shimSetTimeout
+  target.clearTimeout = shimClearTimeout
+  target.setInterval = shimSetInterval
+  target.clearInterval = shimClearInterval
   target.setImmediate = shimSetImmediate
   target.clearImmediate = shimClearImmediate
 }

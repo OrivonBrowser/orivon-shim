@@ -110,7 +110,9 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: orivon/package-lock.json
+          cache-dependency-path: |
+            orivon/package-lock.json
+            shim/package-lock.json
 
       # Runs Orivon's guard against native modules and fetches Electron's binary. Keep ELECTRON_SKIP_BINARY_DOWNLOAD
       # unset: the specs launch Electron.
@@ -118,10 +120,17 @@ jobs:
         working-directory: orivon
         run: npm ci
 
+      # `npm pack` runs this package's `prepack`, which builds dist/ with its development dependencies (esbuild).
+      - name: Install this commit's development dependencies
+        working-directory: shim
+        run: npm ci
+
       - name: Pack this commit
         id: pack
         run: |
-          npm pack ./shim --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/pack.json"
+          npm pack ./shim --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/pack.out"
+          # prepack's build prints a line of its own before npm's JSON, which starts at the first line opening with `[`.
+          sed -n '/^\[/,$p' "$RUNNER_TEMP/pack.out" > "$RUNNER_TEMP/pack.json"
           echo "tarball=$RUNNER_TEMP/$(node -p 'require(process.argv[1])[0].filename' "$RUNNER_TEMP/pack.json")" >> "$GITHUB_OUTPUT"
 
       # --no-save leaves Orivon's package.json and lockfile as they are: the pinned copy is replaced for this run only.
@@ -166,7 +175,7 @@ jobs:
 
       - name: Build Orivon with the developer-only hooks the specs need
         working-directory: orivon
-        run: node scripts/build-e2e.mjs
+        run: node scripts/build/build-e2e.mjs
 
       - name: Specs of this shard
         working-directory: orivon
@@ -174,7 +183,7 @@ jobs:
           FILES: ${{ matrix.files }}
           # A missing device fails the spec here instead of skipping it, unless the runner could not load uhid.
           ORIVON_REQUIRE_VIRTUAL_HID: ${{ steps.uhid.outputs.require }}
-        run: xvfb-run -a node scripts/run-headless.mjs npx vitest run --config test/vitest.e2e.config.ts $FILES
+        run: xvfb-run -a node scripts/run/run-headless.mjs npx vitest run --config test/vitest.e2e.config.ts $FILES
 
       # Screenshots, console logs and the main-process log of every failed spec; absent when the shard passes.
       - name: Upload failure evidence
