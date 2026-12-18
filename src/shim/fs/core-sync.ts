@@ -16,34 +16,56 @@ import { NodeDirent, toNodeStats, type NodeStats } from './stats.js'
 import {
   assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootReaddirError, rootStat
 } from './root.js'
-import { asReadlinkError, confineSync, fsError, noSuchLinkError, notALinkError, pathText, type PathLike } from './paths.js'
+import { asReadlinkError, confineSync, fsError, noSuchLinkError, notALinkError, pathText, toConfinedPath, type PathLike } from './paths.js'
+import {
+  addLink, dropLink, dropLinksUnder, flushTableSync, forgetMissing, keyOf, linkAt, linkTargetOfSync, meetsNewLinkSync, moveLinks,
+  touchesLinks
+} from './links.js'
 import { ancestorOf, ancestorStat, assertAncestorMkdirAllowed } from './ancestors.js'
 import { pickedExistsSync, pickedPresenceSync } from './picked.js'
 import { openHandleSync } from './handle.js'
 import { announce, announceWrite, watchersExist } from './notices.js'
-import { guardedSync, syncFs, tryStatSync, type SyncOrivonFs } from './sync-orivon.js'
+import { guardedSync, syncFs, trySyncFs, tryStatSync, type SyncOrivonFs } from './sync-orivon.js'
 import { toNodeError } from '../node-errors.js'
 import { encode, encodingOf } from '../encoding.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
-import type { MkdirOptions, ReaddirOptions, RmdirOptions, RmOptions, WriteFileOptions } from './core.js'
+import { assertLinkEncoding, linkTargetResult } from './core.js'
+import type { MkdirOptions, ReaddirOptions, ReadFileOptions, RmdirOptions, RmOptions, WriteFileOptions } from './core.js'
+import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
+import type { FileStat } from '../../contracts/handles.js'
 import { Buffer } from 'buffer'
-import { join } from 'path/posix'
+import { dirname, join } from 'path/posix'
 
 export function doStatSync (path: PathLike): NodeStats {
   const ancestor = ancestorOf(pathText(path))
   if (ancestor !== undefined) return toNodeStats(ancestorStat(), ancestor.path)
-  const confined = confineSync(path, 'stat', 'fs.statSync')
+  let confined = confineSync(path, 'stat', 'fs.statSync')
   if (isRootPath(confined)) return toNodeStats(rootStat(), confined)
-  return toNodeStats(guardedSync(() => syncFs('fs.statSync').stat(confined), { syscall: 'stat', path }), confined)
+  const statAt = (at: string): FileStat => guardedSync(() => syncFs('fs.statSync').stat(at), { syscall: 'stat', path })
+  let stat = statAt(confined)
+  if (meetsNewLinkSync(keyOf(confined), stat)) {
+    // The empty file is a link another realm made: follow it now that the table names it.
+    confined = confineSync(path, 'stat', 'fs.statSync')
+    if (isRootPath(confined)) return toNodeStats(rootStat(), confined)
+    stat = statAt(confined)
+  }
+  return toNodeStats(stat, confined)
 }
 
-/** `lstat` and `stat` never differ here: orivon.fs resolves a symlink that stays inside the confined root transparently and denies one that would not (README.md's own "never reports a symlink as its own kind"), so there is no separate primitive for this to call. */
+/** doStat's `lstat`, blocking: the last component is not followed, so a link answers as one. */
 export function doLstatSync (path: PathLike): NodeStats {
   const ancestor = ancestorOf(pathText(path))
   if (ancestor !== undefined) return toNodeStats(ancestorStat(), ancestor.path)
-  const confined = confineSync(path, 'lstat', 'fs.lstatSync')
+  const confined = confineSync(path, 'lstat', 'fs.lstatSync', false)
   if (isRootPath(confined)) return toNodeStats(rootStat(), confined)
-  return toNodeStats(guardedSync(() => syncFs('fs.lstatSync').stat(confined), { syscall: 'lstat', path }), confined)
+  let stat: FileStat
+  try {
+    stat = guardedSync(() => syncFs('fs.lstatSync').stat(confined), { syscall: 'lstat', path })
+  } catch (error) {
+    forgetMissing(keyOf(confined))
+    throw error
+  }
+  return toNodeStats(stat, confined, linkTargetOfSync(keyOf(confined), stat))
 }
 
 export function doWriteFileSync (path: PathLike, data: unknown, options: WriteFileOptions | string | null | undefined): void {
@@ -103,16 +125,16 @@ export function doReaddirSync (path: PathLike, options: ReaddirOptions | string 
   if (typeof options === 'object' && options?.withFileTypes === true) {
     const parentPath = typeof path === 'string' ? path : confined
     return names.map((name) => {
-      let stat
+      let stat: FileStat | undefined
       try { stat = fs.stat(join(confined, name)) } catch { stat = undefined }
-      return new NodeDirent(name, parentPath, stat)
+      return new NodeDirent(name, parentPath, stat, stat !== undefined && linkTargetOfSync(keyOf(join(confined, name)), stat) !== undefined)
     })
   }
   return encodingOf(options) === 'buffer' ? names.map((name) => Buffer.from(name)) : names
 }
 
 export function doRmSync (path: PathLike, opts: RmOptions | undefined): void {
-  const confined = confineSync(path, 'rm', 'fs.rmSync')
+  const confined = confineSync(path, 'rm', 'fs.rmSync', false)
   if (isRootPath(confined)) rootNotRemovableError('rm')
   const brokerOpts = opts?.recursive === undefined ? undefined : { recursive: opts.recursive }
   try {
@@ -122,7 +144,16 @@ export function doRmSync (path: PathLike, opts: RmOptions | undefined): void {
     if (opts?.force === true && (error as { code?: string }).code === 'ENOENT') return
     throw error
   }
+  forgetLinksUnder(confined)
   announce(confined, 'rename')
+}
+
+/** A removal took `confined` and what was inside it: the links the table kept there go too. */
+function forgetLinksUnder (confined: string): void {
+  const key = keyOf(confined)
+  if (!touchesLinks(key)) return
+  dropLinksUnder(key)
+  try { flushTableSync('fs.rmSync') } catch { /* kept for the next write of the table */ }
 }
 
 /**
@@ -136,12 +167,13 @@ export function doRmSync (path: PathLike, opts: RmOptions | undefined): void {
  * `{ recursive: true }` skips every check and removes the whole tree.
  */
 export function doRmdirSync (path: PathLike, opts: RmdirOptions | undefined): void {
-  const confined = confineSync(path, 'rmdir', 'fs.rmdirSync')
+  const confined = confineSync(path, 'rmdir', 'fs.rmdirSync', false)
   if (isRootPath(confined)) rootNotRemovableError('rmdir')
   const fs = syncFs('fs.rmdirSync')
   const call = { syscall: 'rmdir', path }
   if (opts?.recursive === true) {
     guardedSync(() => { fs.rm(confined, { recursive: true }) }, call)
+    forgetLinksUnder(confined)
     announce(confined, 'rename')
     return
   }
@@ -150,10 +182,11 @@ export function doRmdirSync (path: PathLike, opts: RmdirOptions | undefined): vo
   const entries = guardedSync(() => fs.readdir(confined), call)
   if (entries.length > 0) throw fsError('ENOTEMPTY', 'directory not empty', 'rmdir', pathText(path))
   guardedSync(() => { fs.rm(confined, { recursive: true }) }, call)
+  forgetLinksUnder(confined)
   announce(confined, 'rename')
 }
 
-/** doRealpath's synchronous twin (core.ts's own doc comment has the detail): confirms the confined path exists (over the twin's `stat`), then returns its normalised absolute path under the virtual root -- no other broker call, since orivon.fs never reports a symlink as its own kind. */
+/** doRealpath's synchronous twin (core.ts's own doc comment has the detail): confirms the confined path, its links already followed, exists (over the twin's `stat`), then returns its normalised absolute path under the virtual root. */
 export function doRealpathSync (path: PathLike): string {
   const ancestor = ancestorOf(pathText(path))
   if (ancestor !== undefined) return ancestor.path
@@ -163,18 +196,29 @@ export function doRealpathSync (path: PathLike): string {
 }
 
 export function doRenameSync (from: PathLike, to: PathLike): void {
-  const source = confineSync(from, 'rename', 'fs.renameSync')
-  const target = confineSync(to, 'rename', 'fs.renameSync')
+  toConfinedPath(from, 'rename')
+  toConfinedPath(to, 'rename')
+  const source = confineSync(from, 'rename', 'fs.renameSync', false)
+  const target = confineSync(to, 'rename', 'fs.renameSync', false)
   if (isRootPath(source) || isRootPath(target)) rootNotRemovableError('rename')
   guardedSync(() => { syncFs('fs.renameSync').rename(source, target) }, { syscall: 'rename', path: from, dest: to })
+  const [oldKey, newKey] = [keyOf(source), keyOf(target)]
+  if (touchesLinks(oldKey) || touchesLinks(newKey)) {
+    moveLinks(oldKey, newKey)
+    try { flushTableSync('fs.renameSync') } catch { /* kept for the next write of the table */ }
+  }
   announce(source, 'rename')
   announce(target, 'rename')
 }
 
 export function doUnlinkSync (path: PathLike): void {
-  const confined = confineSync(path, 'unlink', 'fs.unlinkSync')
+  const confined = confineSync(path, 'unlink', 'fs.unlinkSync', false)
   if (isRootPath(confined)) rootNotRemovableError('unlink')
   guardedSync(() => { syncFs('fs.unlinkSync').rm(confined) }, { syscall: 'unlink', path })
+  if (linkAt(keyOf(confined)) !== undefined) {
+    dropLink(keyOf(confined))
+    try { flushTableSync('fs.unlinkSync') } catch { /* kept for the next write of the table */ }
+  }
   announce(confined, 'rename')
 }
 
@@ -186,21 +230,78 @@ export function doAccessSync (path: PathLike, syscall = 'access', api = 'fs.acce
 }
 
 /**
- * doReadlink's synchronous twin (core.ts's own doc comment has the detail): existence is doAccessSync's. A pick has no
- * synchronous wire, so the table of picks answers what it can (its own paths are present, a stale pick or another name
- * in a picked file's folder is absent) and the rest meets the same ENOSYS every *Sync call on a pick does.
+ * doReadlink's synchronous twin (core.ts's own doc comment has the detail). A pick has no synchronous wire, so the table
+ * of picks answers what it can (its own paths are present, a stale pick or another name in a picked file's folder is
+ * absent) and the rest meets the same ENOSYS every *Sync call on a pick does.
  */
-export function doReadlinkSync (path: PathLike): never {
+export function doReadlinkSync (path: PathLike, options?: ReadFileOptions | string | null): string | Buffer {
   const text = pathText(path)
+  const encoding = encodingOf(options)
+  assertLinkEncoding(encoding)
   const presence = pickedPresenceSync(path)
   if (presence === 'present') throw notALinkError(text)
   if (presence === 'absent') throw noSuchLinkError(text)
   try {
-    doAccessSync(path, 'readlink', 'fs.readlinkSync')
+    if (ancestorOf(text) !== undefined) throw notALinkError(text)
+    const confined = confineSync(path, 'readlink', 'fs.readlinkSync', false)
+    if (isRootPath(confined)) throw notALinkError(text)
+    let stat: FileStat
+    try {
+      stat = guardedSync(() => syncFs('fs.readlinkSync').stat(confined), { syscall: 'readlink', path })
+    } catch (error) {
+      forgetMissing(keyOf(confined))
+      throw error
+    }
+    const target = linkTargetOfSync(keyOf(confined), stat)
+    if (target === undefined) throw notALinkError(text)
+    return linkTargetResult(target, encoding)
   } catch (error) {
     throw asReadlinkError(error, text)
   }
-  throw notALinkError(text)
+}
+
+/** doSymlink's synchronous twin (core.ts's own doc comment has the detail). The empty file is made exclusively where the twin can open one (a Worker's), and written where it cannot (the page's). */
+export function doSymlinkSync (target: PathLike, path: PathLike): void {
+  const to = pathText(target)
+  const at = pathText(path)
+  const refuse = (code: string, description: string): Error => fsError(code, description, 'symlink', to, at)
+  if (to === '') throw refuse('ENOENT', 'no such file or directory')
+  if (resolvePickedPath(at) !== undefined) throw refuse('EPERM', 'operation not permitted')
+  if (ancestorOf(at) !== undefined) throw refuse('EEXIST', 'file already exists')
+  const confined = confineSync(path, 'symlink', 'fs.symlinkSync', false)
+  if (isRootPath(confined)) throw refuse('EEXIST', 'file already exists')
+  const fs = syncFs('fs.symlinkSync')
+  const call = { syscall: 'symlink', path: target, dest: path }
+  const present = (where: string): FileStat | undefined => {
+    try {
+      return guardedSync(() => fs.stat(where), call)
+    } catch (error) {
+      if ((error as { code?: string }).code === 'ENOENT') return undefined
+      throw error
+    }
+  }
+  if (present(confined) !== undefined) throw refuse('EEXIST', 'file already exists')
+  const folder = dirname(confined)
+  if (!isRootPath(folder)) {
+    const parent = present(folder)
+    if (parent === undefined) throw refuse('ENOENT', 'no such file or directory')
+    if (!parent.isDirectory) throw refuse('ENOTDIR', 'not a directory')
+  }
+  const key = keyOf(confined)
+  addLink(key, to)
+  try {
+    flushTableSync('fs.symlinkSync')
+    guardedSync(() => {
+      const twin = trySyncFs()
+      if (twin?.open === undefined) fs.writeFile(confined, new Uint8Array(0))
+      else twin.open(confined, 'wx').close()
+    }, call)
+  } catch (error) {
+    dropLink(key)
+    try { flushTableSync('fs.symlinkSync') } catch { /* kept for the next write of the table */ }
+    throw error
+  }
+  announce(confined, 'rename')
 }
 
 const COPYFILE_EXCL = 1
@@ -208,6 +309,8 @@ const COPYFILE_EXCL = 1
 /** copyFileSync over the twin's readFile/writeFile -- orivon.fs has no copy primitive of its own, sync or async. `mode`'s only bit this can honour is COPYFILE_EXCL: a stat-then-write race (fs/fs.ts's own "fs.access's mode" note has the same shape of gap), not atomic, but this fs has no exclusive-create flag to ask the broker for instead. */
 export function doCopyFileSync (src: PathLike, dest: PathLike, mode: number | undefined): void {
   const fs = syncFs('fs.copyFileSync')
+  toConfinedPath(src, 'copyfile')
+  toConfinedPath(dest, 'copyfile')
   const from = confineSync(src, 'copyfile', 'fs.copyFileSync')
   const to = confineSync(dest, 'copyfile', 'fs.copyFileSync')
   if (isRootPath(from)) rootIsDirectoryError('open')

@@ -77,6 +77,8 @@ export function createMemorySyncFs (): MemorySyncFs {
   })
 
   const fs = {
+    /** The shim reads its table of symbolic links at the first path call (fs/links.ts): there is none here, and the read is not a call the database made, so it is not recorded. */
+    readFile: (_path: string) => { throw orivonError('notFound', 'ENOENT') },
     stat: (given: string) => {
       record(`stat:${given}`)
       const path = canonical(given)

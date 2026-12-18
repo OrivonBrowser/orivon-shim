@@ -9,6 +9,7 @@ import type { Orivon } from '../../../contracts/capability-api.js'
 import type { FileStat } from '../../../contracts/handles.js'
 import { createFakeFileHandle } from '../../tests/support/fake-file-handle.js'
 import { capturing, expectUncaught } from '../../tests/support/uncaught-capture.js'
+import { withNoLinksOrivon } from '../../tests/support/link-table.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 type Fs = typeof import('../fs.js')
@@ -25,7 +26,7 @@ function notFound (): Error {
 function installFakeOrivon (): void {
   const files = new Map<string, Uint8Array>([['x', new Uint8Array([1])], ['a', new Uint8Array([1])]])
   const directories = new Set(['d'])
-  ;(globalThis as GlobalWithOrivon).orivon = {
+  ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
     fs: {
       readFile: async (path: string) => files.get(path) ?? await Promise.reject(notFound()),
       writeFile: async (path: string, data: Uint8Array) => { files.set(path, data) },
@@ -36,7 +37,7 @@ function installFakeOrivon (): void {
       rename: async (from: string, to: string) => { files.set(to, files.get(from) ?? new Uint8Array(0)); files.delete(from) },
       open: async (path: string) => createFakeFileHandle(files.get(path) ?? new Uint8Array(0)).handle
     }
-  } as unknown as Orivon
+  } as unknown as Orivon)
 }
 
 afterEach(() => {

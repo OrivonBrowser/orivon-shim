@@ -6,12 +6,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { createFakeFileHandle } from '../../tests/support/fake-file-handle.js'
 import { captureUncaught } from '../../tests/support/uncaught-capture.js'
+import { withNoLinksOrivon } from '../../tests/support/link-table.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 
 function installFakeOrivon (initial?: Uint8Array): void {
   const fake = createFakeFileHandle(initial)
-  ;(globalThis as GlobalWithOrivon).orivon = { fs: { open: async () => fake.handle } } as unknown as Orivon
+  ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({ fs: { open: async () => fake.handle } } as unknown as Orivon)
 }
 
 afterEach(() => {

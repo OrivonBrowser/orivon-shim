@@ -74,7 +74,7 @@ function namedImportRefusals (module: string): string[] {
   return [...(row?.members ?? [])]
 }
 
-describe.each([['fs/promises', 10], ['dns/promises', 21]] as const)('a named import of an unsupported member of %s', (module, count) => {
+describe.each([['fs/promises', 9], ['dns/promises', 21]] as const)('a named import of an unsupported member of %s', (module, count) => {
   const members = namedImportRefusals(module)
 
   it(`is one of the ${String(count)} the table lists`, () => {

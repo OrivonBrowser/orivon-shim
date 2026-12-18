@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { isRootPath } from '../root.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
+import { withNoLinksOrivon } from '../../tests/support/link-table.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 
@@ -25,7 +26,7 @@ function deniedIsRoot (): Error {
 function installRootRefusingOrivon (): { openCalls: Array<{ path: string, flags: string }>, mkdirCalls: Array<{ path: string, opts: unknown }> } {
   const openCalls: Array<{ path: string, flags: string }> = []
   const mkdirCalls: Array<{ path: string, opts: unknown }> = []
-  ;(globalThis as GlobalWithOrivon).orivon = {
+  ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
     fs: {
       open: async (path: string, flags: string) => {
         if (isRootPath(path)) throw deniedIsRoot()
@@ -41,7 +42,7 @@ function installRootRefusingOrivon (): { openCalls: Array<{ path: string, flags:
         throw new Error('not used in this test')
       }
     }
-  } as unknown as Orivon
+  } as unknown as Orivon)
   return { openCalls, mkdirCalls }
 }
 
@@ -177,9 +178,9 @@ describe('stat(\'.\')/readdir(\'.\') -- answered locally, never the broker\'s re
   })
 
   it('readdir fails EACCES, naming what the broker cannot list', async () => {
-    (globalThis as GlobalWithOrivon).orivon = {
+    (globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
       fs: { readdir: async (path: string) => { if (isRootPath(path)) throw deniedIsRoot(); return [] } }
-    } as unknown as Orivon
+    } as unknown as Orivon)
     const { promises } = await import('../promises.js')
     await expect(promises.readdir('.')).rejects.toMatchObject({ code: 'EACCES', syscall: 'scandir' })
   })

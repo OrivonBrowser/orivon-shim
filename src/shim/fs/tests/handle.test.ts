@@ -5,14 +5,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { createFakeFileHandle, type FakeFileHandle } from '../../tests/support/fake-file-handle.js'
+import { withNoLinksOrivon } from '../../tests/support/link-table.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 
 function installFakeOrivon (initial?: Uint8Array): FakeFileHandle {
   const fake = createFakeFileHandle(initial)
-  ;(globalThis as GlobalWithOrivon).orivon = {
+  ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
     fs: { open: async () => fake.handle }
-  } as unknown as Orivon
+  } as unknown as Orivon)
   return fake
 }
 
@@ -156,9 +157,9 @@ describe('fs.promises.open -- opening a directory path for fsync, not a regular 
     // toNodeError then prefers platformCode over the closed-enum code
     // (node-errors.ts rule 2), so this shim sees 'EISDIR', not
     // 'internal'.
-    (globalThis as GlobalWithOrivon).orivon = {
+    (globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
       fs: { open: async () => { throw Object.assign(new Error('is a directory'), { code: 'internal', platformCode: 'EISDIR' }) } }
-    } as unknown as Orivon
+    } as unknown as Orivon)
     const { openHandle } = await import('../handle.js')
     await expect(openHandle('torrents', 'r')).rejects.toMatchObject({ code: 'EISDIR' })
   })
@@ -317,7 +318,7 @@ describe('the *Sync fd family (openSync/readSync/writeSync/fstatSync/closeSync)'
 
   /** Both families' `open` on the same fake orivon, so a single test can open through either one. */
   function installBothFamilies (bytes: Uint8Array): void {
-    ;(globalThis as GlobalWithOrivon & Record<symbol, unknown>).orivon = {
+    ;(globalThis as GlobalWithOrivon & Record<symbol, unknown>).orivon = withNoLinksOrivon({
       fs: { open: async () => createFakeFileHandle(bytes).handle },
       [SYNCHRONOUS]: {
         fs: {
@@ -331,7 +332,7 @@ describe('the *Sync fd family (openSync/readSync/writeSync/fstatSync/closeSync)'
           })
         }
       }
-    } as unknown as Orivon
+    } as unknown as Orivon)
   }
 
   it('openSync/readSync/writeSync/fstatSync/closeSync round-trip over the synchronous twin, on their own table', async () => {

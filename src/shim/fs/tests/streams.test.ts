@@ -8,17 +8,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { createFakeFileHandle, type FakeFileHandle } from '../../tests/support/fake-file-handle.js'
+import { withNoLinksOrivon } from '../../tests/support/link-table.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 
 function installFakeOrivon (initial?: Uint8Array): { fake: FakeFileHandle, openCalls: Array<{ path: string, flags: string }> } {
   const fake = createFakeFileHandle(initial)
   const openCalls: Array<{ path: string, flags: string }> = []
-  ;(globalThis as GlobalWithOrivon).orivon = {
+  ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
     fs: {
       open: async (path: string, flags: string) => { openCalls.push({ path, flags }); return fake.handle }
     }
-  } as unknown as Orivon
+  } as unknown as Orivon)
   return { fake, openCalls }
 }
 
@@ -104,9 +105,9 @@ describe('fs.createReadStream', () => {
   })
 
   it('a failed open surfaces as a Node-shaped \'error\' event, never an unhandled rejection', async () => {
-    (globalThis as GlobalWithOrivon).orivon = {
+    (globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
       fs: { open: async () => { throw orivonError('notFound', 'no such file') } }
-    } as unknown as Orivon
+    } as unknown as Orivon)
     const { createReadStream } = await import('../streams.js')
     const stream = createReadStream('missing')
     const error = await new Promise<Error & { code?: string }>((resolve) => stream.once('error', resolve))

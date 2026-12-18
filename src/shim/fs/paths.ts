@@ -1,9 +1,11 @@
 // Every fs path a caller passes, turned into the confined relative path
 // orivon.fs takes: an absolute path under the virtual root (virtual-root.ts)
 // is stripped to what follows it, a relative one passes through exactly as
-// written, and one outside the root fails EACCES here. README.md's Design
-// notes, "One virtual root", says why. The errors are errors.ts's: `guarded`
-// maps a failed orivon.fs call through its toFsError.
+// written, and one outside the root fails EACCES here. The links of the app's
+// files (links.ts) are followed first, in the same step, so every call that
+// confines a path follows them and the confinement judges where they lead.
+// README.md's Design notes, "One virtual root", says why. The errors are
+// errors.ts's: `guarded` maps a failed orivon.fs call through its toFsError.
 
 import { isAbsolute, normalize } from 'path/posix'
 import { getOrivon } from '../orivon-global.js'
@@ -13,10 +15,11 @@ import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../virtual-root.js'
 import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
 import { syncFs } from './sync-orivon.js'
 import { fsError, pathText, toFsError, type FsCall, type NodeFsError, type PathLike } from './errors.js'
+import { followLinks, hasLinks, loadTable, loadTableSync, namesAnything } from './links.js'
 
 export { fsError, pathText, type FsCall, type NodeFsError, type PathLike }
 
-/** `readlink` of a path that exists: orivon.fs has no symbolic links, so nothing it holds is one, and Node answers EINVAL for a path that is not a link. */
+/** `readlink` of a path that exists and is not a link: Node answers EINVAL. */
 export function notALinkError (path: string): NodeFsError {
   return fsError('EINVAL', 'invalid argument', 'readlink', path)
 }
@@ -59,7 +62,11 @@ function normalized (text: string): string {
   return normalize(text).replace(/(.)\/+$/, '$1')
 }
 
-/** The path orivon.fs takes for `path`: `.` for the root itself. Throws EACCES, naming `syscall`, for one outside the root, and ENOSYS for a picked path, which has no synchronous wire. */
+function outsideError (syscall: string, text: string): NodeFsError {
+  return fsError('EACCES', `permission denied (outside this app's files, which live under ${VIRTUAL_ROOT})`, syscall, text)
+}
+
+/** The path orivon.fs takes for `path`: `.` for the root itself. Throws EACCES, naming `syscall`, for one outside the root, and ENOSYS for a picked path, which has no synchronous wire. Links are not followed: `confine` and `confineSync` do that. */
 export function toConfinedPath (path: PathLike, syscall: string): string {
   const text = pathText(path)
   if (resolvePickedPath(text) !== undefined) throw pickedSyncError(syscall, text)
@@ -70,7 +77,43 @@ export function toConfinedPath (path: PathLike, syscall: string): string {
   } else if (resolved !== '..' && !resolved.startsWith('../')) {
     return text
   }
-  throw fsError('EACCES', `permission denied (outside this app's files, which live under ${VIRTUAL_ROOT})`, syscall, text)
+  throw outsideError(syscall, text)
+}
+
+/** A confined path, and whether it lies in os.tmpdir(), which is made the first time it is used. */
+interface Confined { readonly confined: string, readonly inTmpdir: boolean }
+
+/**
+ * `lexical` (what toConfinedPath made of `path`) with the app's links followed, `followLast` saying whether the last
+ * component is one of them: `lstat`, `readlink`, `symlink`, `unlink`, `rm` and `rename` leave it alone. A link that leads
+ * outside the app's files, or into a picked path, fails as any path there fails, naming the path as the app passed it.
+ * The table must be loaded; with no link in it this answers `lexical`, as before links existed.
+ */
+function follow (path: PathLike, syscall: string, followLast: boolean, lexical: string): Confined {
+  const text = pathText(path)
+  const followed = hasLinks() ? followLinks(text, followLast, syscall) : undefined
+  if (followed === undefined) return { confined: lexical, inTmpdir: isInTmpdir(path) }
+  if ('outside' in followed) {
+    if (resolvePickedPath(followed.outside) !== undefined) throw pickedLinkError(syscall, text)
+    throw outsideError(syscall, text)
+  }
+  return { confined: followed.inside, inTmpdir: isInTmpdir(followed.inside === '.' ? VIRTUAL_ROOT : `${VIRTUAL_ROOT}/${followed.inside}`) }
+}
+
+/** A link in the app's files whose target is a picked path: the pick answers through its own handle, which the path a link was resolved to cannot reach. */
+function pickedLinkError (syscall: string, path: string): NodeFsError {
+  return fsError('EACCES', "permission denied (a link in this app's files that leads to a picked path is not followed: use the picked path itself)", syscall, path)
+}
+
+/** `toConfinedPath` after the links in `path` are followed (links.ts), the table read by the synchronous twin, or by the page's `readFileSync` where there is none. */
+function linkedSync (path: PathLike, syscall: string, followLast: boolean): Confined {
+  const lexical = toConfinedPath(path, syscall)
+  if (namesAnything(pathText(path))) loadTableSync()
+  return follow(path, syscall, followLast, lexical)
+}
+
+export function toLinkedConfinedPath (path: PathLike, syscall: string, followLast = true): string {
+  return linkedSync(path, syscall, followLast).confined
 }
 
 export const TMPDIR_CONFINED = VIRTUAL_TMPDIR.slice(VIRTUAL_ROOT.length + 1)
@@ -83,14 +126,17 @@ export function isInTmpdir (path: PathLike): boolean {
 }
 
 /**
- * toConfinedPath, plus making os.tmpdir() exist the first time a path inside
- * it is used: Node's tmpdir always exists, the app's files root starts empty.
- * A failed mkdir is not reported here; the call that needed it reports its
- * own failure instead, and the next one tries again.
+ * toConfinedPath, plus following the app's links and making os.tmpdir() exist the first time a path inside
+ * it is used: Node's tmpdir always exists, the app's files root starts empty. A failed mkdir is not reported
+ * here; the call that needed it reports its own failure instead, and the next one tries again. The first path
+ * call of a realm reads the link table (links.ts); a path outside the root fails before anything is asked.
+ * `followLast` is false for the calls that act on a link itself.
  */
-export async function confine (path: PathLike, syscall: string): Promise<string> {
-  const confined = toConfinedPath(path, syscall)
-  if (isInTmpdir(path)) {
+export async function confine (path: PathLike, syscall: string, followLast = true): Promise<string> {
+  const lexical = toConfinedPath(path, syscall)
+  if (namesAnything(pathText(path))) await loadTable()
+  const { confined, inTmpdir } = follow(path, syscall, followLast, lexical)
+  if (inTmpdir) {
     tmpdirReady ??= getOrivon().fs.mkdir(TMPDIR_CONFINED, { recursive: true }).catch(() => { tmpdirReady = undefined })
     await tmpdirReady
   }
@@ -106,9 +152,9 @@ export async function confine (path: PathLike, syscall: string): Promise<string>
  * `api` names the call for `syncFs`'s own refusal outside a Worker, where
  * the mkdir attempt below throws and is swallowed the same "best effort" way.
  */
-export function confineSync (path: PathLike, syscall: string, api: string): string {
-  const confined = toConfinedPath(path, syscall)
-  if (!tmpdirReadySync && isInTmpdir(path)) {
+export function confineSync (path: PathLike, syscall: string, api: string, followLast = true): string {
+  const { confined, inTmpdir } = linkedSync(path, syscall, followLast)
+  if (!tmpdirReadySync && inTmpdir) {
     try {
       syncFs(api).mkdir(TMPDIR_CONFINED, { recursive: true })
       tmpdirReadySync = true

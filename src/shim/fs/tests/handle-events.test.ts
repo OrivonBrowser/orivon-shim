@@ -11,6 +11,7 @@ import { EventEmitter as PageEmitter } from 'events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { createFakeFileHandle, type FakeFileHandle } from '../../tests/support/fake-file-handle.js'
+import { withNoLinksOrivon } from '../../tests/support/link-table.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 interface Handle { close: () => Promise<void>, on: NodeEmitter['on'], once: NodeEmitter['once'], off: NodeEmitter['off'], listenerCount: NodeEmitter['listenerCount'], emit: NodeEmitter['emit'], eventNames: NodeEmitter['eventNames'] }
@@ -35,7 +36,7 @@ const sides: Array<[string, () => Promise<Side>]> = [
   }],
   ['the package\'s', async () => {
     const fake: FakeFileHandle = createFakeFileHandle(new Uint8Array([1, 2, 3]))
-    ;(globalThis as GlobalWithOrivon).orivon = { fs: { open: async () => fake.handle } } as unknown as Orivon
+    ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({ fs: { open: async () => fake.handle } } as unknown as Orivon)
     const fs = await import('../promises.js')
     const handle = await (fs.default as unknown as { open: (path: string, flags: string) => Promise<Handle> }).open('f', 'r')
     return { emitter: PageEmitter as typeof NodeEmitter, handle, log: [], closing: () => fake.closed(), done: async () => { await handle.close() } }

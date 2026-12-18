@@ -11,7 +11,7 @@ import { doChmod } from './permissions.js'
 import { watchPromise } from './watch.js'
 import {
   doAccess, doAppendFile, doMkdir, doReaddir, doReadFile, doReadlink, doRealpath, doRename, doRm, doRmdir, doStat,
-  doUnlink, doWriteFile,
+  doSymlink, doUnlink, doWriteFile,
   type MkdirOptions, type ReaddirOptions, type ReadFileOptions, type RmdirOptions, type RmOptions, type WriteFileOptions
 } from './core.js'
 import type { NodeDirent, NodeStats } from './stats.js'
@@ -80,9 +80,14 @@ async function realpath (path: PathLike, options?: { encoding?: string | null } 
   return encodingOf(options) === 'buffer' ? Buffer.from(result) : result
 }
 
-/** Takes Node's `encoding` for the signature; there is never a link target to encode (core.ts's doReadlink). */
-async function readlink (path: PathLike, _options?: { encoding?: string | null } | string | null): Promise<string | Buffer> {
-  return await doReadlink(path)
+/** The target of a link the shim keeps (links.ts), in `encoding` (`'buffer'` for a Buffer). */
+async function readlink (path: PathLike, options?: { encoding?: string | null } | string | null): Promise<string | Buffer> {
+  return await doReadlink(path, options)
+}
+
+/** `type` is accepted and changes nothing, since a link here leads to a file or a folder alike. */
+async function symlink (target: PathLike, path: PathLike, _type?: string | null): Promise<void> {
+  await doSymlink(target, path)
 }
 
 async function copyFile (src: PathLike, dest: PathLike, mode?: number): Promise<void> {
@@ -130,6 +135,7 @@ export const promises = refusingProxy({
   rmdir,
   realpath,
   readlink,
+  symlink,
   mkdir,
   readdir,
   stat,
@@ -145,6 +151,6 @@ export const promises = refusingProxy({
 
 // The `fs/promises` module target (module-map.ts) is this file itself: the
 // same object as fs.promises, as default export and as named members.
-export { openHandle as open, opendir, access, chmod, chmod as lchmod, watchPromise as watch, readFile, writeFile, appendFile, rename, unlink, rmdir, realpath, readlink, mkdir, readdir, stat, lstat, rm, copyFile, cp, mkdtemp }
+export { openHandle as open, opendir, access, chmod, chmod as lchmod, watchPromise as watch, readFile, writeFile, appendFile, rename, unlink, rmdir, realpath, readlink, symlink, mkdir, readdir, stat, lstat, rm, copyFile, cp, mkdtemp }
 export const constants = FS_CONSTANTS
 export default promises

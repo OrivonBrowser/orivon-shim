@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
+import { withNoLinksOrivon } from '../../tests/support/link-table.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 
@@ -11,7 +12,7 @@ function notFound (): Error { return Object.assign(new Error('no such file'), { 
 
 function install (): void {
   const present = new Set(['users', 'users/a.json'])
-  ;(globalThis as GlobalWithOrivon).orivon = {
+  ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
     fs: {
       stat: async (path: string) => {
         if (!present.has(path)) throw notFound()
@@ -26,7 +27,7 @@ function install (): void {
         return { read: async () => new Uint8Array(0), write: async () => 0, close: async () => undefined, stat: async () => ({ size: 0, isFile: true, isDirectory: false, mtimeMs: 0 }), truncate: async () => undefined, sync: async () => undefined }
       }
     }
-  } as unknown as Orivon
+  } as unknown as Orivon)
 }
 
 afterEach(() => {

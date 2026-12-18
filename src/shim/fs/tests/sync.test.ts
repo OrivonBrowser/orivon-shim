@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../../virtual-root.js'
 import { Buffer } from 'buffer'
+import { withNoLinksOrivon } from '../../tests/support/link-table.js'
 
 const SYNCHRONOUS = Symbol.for('orivon.synchronous')
 
@@ -23,7 +24,7 @@ function orivonError (code: string, platformCode?: string): Error {
 /** `entries` maps a confined path to its bytes, or to the error the broker would throw for it. */
 function installFakeOrivon (entries: Record<string, Uint8Array | Error>): string[] {
   const reads: string[] = []
-  ;(globalThis as GlobalWithOrivon).orivon = {
+  ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
     fs: {
       readFileSync: (path: string) => {
         reads.push(path)
@@ -33,7 +34,7 @@ function installFakeOrivon (entries: Record<string, Uint8Array | Error>): string
         return entry
       }
     }
-  } as unknown as Orivon
+  } as unknown as Orivon)
   return reads
 }
 
@@ -44,7 +45,7 @@ function installSyncTwin (fs: Record<string, (...args: never[]) => unknown>): Ar
   for (const [member, run] of Object.entries(fs)) {
     recording[member] = (...args: unknown[]) => { calls.push({ member, args }); return (run as (...a: unknown[]) => unknown)(...args) }
   }
-  ;(globalThis as GlobalWithOrivon).orivon = { [SYNCHRONOUS]: { fs: recording } } as unknown as Orivon
+  ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({ [SYNCHRONOUS]: { fs: recording } } as unknown as Orivon)
   return calls
 }
 

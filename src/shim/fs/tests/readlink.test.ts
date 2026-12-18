@@ -8,6 +8,7 @@ import type { Orivon } from '../../../contracts/capability-api.js'
 import { createFakeDirectoryHandle } from '../../tests/support/fake-directory-handle.js'
 import { createFakeFileHandle } from '../../tests/support/fake-file-handle.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
+import { withNoLinksOrivon } from '../../tests/support/link-table.js'
 
 const SYNCHRONOUS = Symbol.for('orivon.synchronous')
 
@@ -28,10 +29,10 @@ function install (present: readonly string[] = ['users', 'users/a.json'], failWi
     return { size: 0, isFile: path.endsWith('.json'), isDirectory: !path.endsWith('.json'), mtimeMs: 0 }
   }
   const members = { stat: async (path: string) => stat(path) }
-  ;(globalThis as GlobalWithOrivon).orivon = {
+  ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
     fs: members,
     [SYNCHRONOUS]: { fs: { stat } }
-  } as unknown as Orivon
+  } as unknown as Orivon)
   return asked
 }
 

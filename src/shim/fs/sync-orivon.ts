@@ -41,7 +41,7 @@ export interface SyncOrivonFs {
 }
 
 /** `undefined` outside a Worker with shared memory -- never throws, for existsSync's own fallback to the page's whole-file-read route. */
-function trySyncFs (): SyncOrivonFs | undefined {
+export function trySyncFs (): SyncOrivonFs | undefined {
   return (getOrivon() as unknown as Record<symbol, { fs: SyncOrivonFs } | undefined>)[SYNCHRONOUS]?.fs
 }
 

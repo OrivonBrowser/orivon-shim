@@ -8,6 +8,7 @@ import { getSystemErrorMap } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { SYNCHRONOUS } from '../../worker/sync-channel.js'
+import { withNoLinksOrivon } from '../../tests/support/link-table.js'
 import { HOST_IS_LINUX, linuxErrno } from '../../tests/support/linux-errno.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
@@ -29,7 +30,7 @@ function installFailingOrivon (failure: () => Error): { asked: string[] } {
   asyncFs.readFileSync = fail('readFileSync')
   const syncFs: Record<string, unknown> = {}
   for (const member of SYNC_MEMBERS) syncFs[member] = fail(member)
-  ;(globalThis as GlobalWithOrivon).orivon = { fs: asyncFs, [SYNCHRONOUS]: { fs: syncFs } } as unknown as Orivon
+  ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({ fs: asyncFs, [SYNCHRONOUS]: { fs: syncFs } } as unknown as Orivon)
   return { asked }
 }
 
@@ -127,9 +128,9 @@ describe('the path in the error is the app\'s own argument', () => {
 
   it('rmdir of a file named by a URL names the URL\'s path, not the confined one', async () => {
     const fs = await (async () => {
-      ;(globalThis as GlobalWithOrivon).orivon = {
+      ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
         fs: { stat: async () => ({ size: 1, isFile: true, isDirectory: false, mtimeMs: 0 }) }
-      } as unknown as Orivon
+      } as unknown as Orivon)
       return await loadFs()
     })()
     const error = await failureOf(async () => { await fs.promises.rmdir(new URL('file:///orivon/app/data/file.txt') as unknown as string) })

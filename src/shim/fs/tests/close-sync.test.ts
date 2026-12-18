@@ -10,6 +10,7 @@ import type { FileHandle } from '../../../contracts/handles.js'
 import { createFakeFileHandle } from '../../tests/support/fake-file-handle.js'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
 import { capturing, expectUncaught } from '../../tests/support/uncaught-capture.js'
+import { withNoLinksOrivon } from '../../tests/support/link-table.js'
 
 const SYNCHRONOUS = Symbol.for('orivon.synchronous')
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
@@ -139,7 +140,7 @@ describe('closeSync of a descriptor from fs.open, behind the calls already start
 
   it('closes the handle only after the write started before it has finished', async () => {
     const gated = gatedHandle()
-    ;(globalThis as GlobalWithOrivon).orivon = { fs: { open: async () => gated.handle } } as unknown as Orivon
+    ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({ fs: { open: async () => gated.handle } } as unknown as Orivon)
     const fs = await import('../fs.js')
     const fd = await open(fs, 'gated.txt', 'w')
     const answer = new Promise<{ error: Error | null, written: number }>((resolve) => { fs.write(fd, bytes('data'), (error, written) => { resolve({ error, written }) }) })
@@ -161,7 +162,7 @@ describe('closeSync of a descriptor from fs.open, behind the calls already start
       ...fake.handle,
       close: async () => { throw Object.assign(new Error('the filesystem operation failed'), { name: 'OrivonError', code: 'internal', platformCode: 'EIO' }) }
     }
-    ;(globalThis as GlobalWithOrivon).orivon = { fs: { open: async () => failing } } as unknown as Orivon
+    ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({ fs: { open: async () => failing } } as unknown as Orivon)
     const fs = await import('../fs.js')
     const fd = await open(fs, 'failing.txt', 'w')
     const capture = await capturing(async () => {
