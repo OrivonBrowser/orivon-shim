@@ -9,12 +9,13 @@ import type { Orivon } from '../../../contracts/capability-api.js'
 import { createFakeFileHandle } from '../../tests/support/fake-file-handle.js'
 import { capturing, expectUncaught } from '../../tests/support/uncaught-capture.js'
 import { FORK_LIVENESS_SYMBOL } from '../../worker/symbols.js'
+import { withNoLinksOrivon } from '../../tests/support/link-table.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 
 function installFakeOrivon (): void {
   const files = new Map<string, Uint8Array>()
-  ;(globalThis as GlobalWithOrivon).orivon = {
+  ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
     fs: {
       stat: async (path: string) => {
         if (path === 'users') return { size: 0, isFile: false, isDirectory: true, mtimeMs: 0 }
@@ -27,7 +28,7 @@ function installFakeOrivon (): void {
       writeFile: async (path: string, data: Uint8Array) => { files.set(path, data) },
       open: async () => createFakeFileHandle().handle
     }
-  } as unknown as Orivon
+  } as unknown as Orivon)
 }
 
 afterEach(() => {

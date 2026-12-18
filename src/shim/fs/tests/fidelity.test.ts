@@ -7,6 +7,7 @@ import type { Orivon } from '../../../contracts/capability-api.js'
 import type { FileStat } from '../../../contracts/handles.js'
 import { createFakeFileHandle } from '../../tests/support/fake-file-handle.js'
 import { PageBuffer } from '../../tests/support/page-buffer.js'
+import { withNoLinksOrivon } from '../../tests/support/link-table.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 
@@ -21,7 +22,7 @@ function installFakeOrivon (files: Map<string, Uint8Array> = new Map()) {
   const openCalls: Array<{ path: string, flags: string }> = []
   const rmCalls: string[] = []
   const writeFileCalls: string[] = []
-  ;(globalThis as GlobalWithOrivon).orivon = {
+  ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
     fs: {
       readdir: async (path: string) => { if (path !== 'data') throw orivonError('notFound', 'ENOENT'); return ['a.txt', 'sub'] },
       stat: async (path: string) => {
@@ -39,7 +40,7 @@ function installFakeOrivon (files: Map<string, Uint8Array> = new Map()) {
         return fake.handle
       }
     }
-  } as unknown as Orivon
+  } as unknown as Orivon)
   return { files, openCalls, rmCalls, writeFileCalls }
 }
 

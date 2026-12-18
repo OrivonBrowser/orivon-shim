@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../../virtual-root.js'
 import { createFakeFileHandle } from '../../tests/support/fake-file-handle.js'
+import { withNoLinksOrivon } from '../../tests/support/link-table.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 
@@ -15,7 +16,7 @@ interface Call { readonly op: string, readonly args: readonly unknown[] }
 function installFakeOrivon (): Call[] {
   const calls: Call[] = []
   const record = (op: string) => async (...args: unknown[]) => { calls.push({ op, args }) }
-  ;(globalThis as GlobalWithOrivon).orivon = {
+  ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
     fs: {
       readFile: async (...args: unknown[]) => { calls.push({ op: 'readFile', args }); return new Uint8Array([1]) },
       readFileSync: (...args: unknown[]) => { calls.push({ op: 'readFileSync', args }); return new Uint8Array([1]) },
@@ -27,7 +28,7 @@ function installFakeOrivon (): Call[] {
       stat: async (...args: unknown[]) => { calls.push({ op: 'stat', args }); return { size: 1, isFile: true, isDirectory: false, mtimeMs: 0 } },
       open: async (...args: unknown[]) => { calls.push({ op: 'open', args }); return createFakeFileHandle().handle }
     }
-  } as unknown as Orivon
+  } as unknown as Orivon)
   return calls
 }
 

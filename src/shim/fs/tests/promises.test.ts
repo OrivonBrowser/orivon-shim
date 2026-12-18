@@ -10,6 +10,7 @@ import type { FileStat } from '../../../contracts/handles.js'
 import { createFakeFileHandle } from '../../tests/support/fake-file-handle.js'
 import { PageBuffer } from '../../tests/support/page-buffer.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
+import { withNoLinksOrivon } from '../../tests/support/link-table.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 
@@ -26,7 +27,7 @@ function installFakeOrivon (): {
   const stats = new Map<string, FileStat>()
   const openCalls: Array<{ path: string, flags: string }> = []
 
-  ;(globalThis as GlobalWithOrivon).orivon = {
+  ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
     fs: {
       readFile: async (path: string) => {
         const data = files.get(path)
@@ -51,7 +52,7 @@ function installFakeOrivon (): {
         return fake.handle
       }
     }
-  } as unknown as Orivon
+  } as unknown as Orivon)
 
   return { files, stats, openCalls }
 }

@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
+import { withNoLinksOrivon } from '../../tests/support/link-table.js'
 
 const SYNCHRONOUS = Symbol.for('orivon.synchronous')
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
@@ -27,7 +28,7 @@ function installPage (): { asked: string[], stored: Map<string, Uint8Array> } {
       stored.set(path, data)
     }
   }
-  ;(globalThis as GlobalWithOrivon).orivon = {
+  ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
     fs: {
       readFileSync: (path: string) => {
         asked.push(`readFileSync ${path}`)
@@ -38,7 +39,7 @@ function installPage (): { asked: string[], stored: Map<string, Uint8Array> } {
       }
     },
     [SYNCHRONOUS]: { fs: twin }
-  } as unknown as Orivon
+  } as unknown as Orivon)
   return { asked, stored }
 }
 

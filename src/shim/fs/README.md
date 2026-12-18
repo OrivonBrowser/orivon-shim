@@ -2,7 +2,8 @@
 
 **What lives here.** Callback `fs`, `fs.promises`, `FileHandle`, `Dir` and the `fs` streams, all over
 one shared async core (`core.ts`) so the two surfaces cannot drift. `handle.ts` rebuilds Node's
-implicit file position (`cursor.ts` holds it), which `orivon.fs` deliberately lacks.
+implicit file position (`cursor.ts` holds it), which `orivon.fs` deliberately lacks. `links.ts` keeps the symbolic links
+`orivon.fs` has none of, and `paths.ts` follows them in the one step every path goes through.
 
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
 [`../encoding.ts`](../encoding.ts), [`../unimplemented.ts`](../unimplemented.ts),
@@ -87,8 +88,8 @@ synchronous twin of [`core.ts`](core.ts)'s `do*()` functions, sharing confinemen
 ([`stats.ts`](stats.ts)) with them; only the "await or not" itself cannot be shared, so each
 function is written twice, once per execution model. `realpathSync`/`realpath`/`fs.promises.realpath`
 answer entirely locally, over a `stat` to confirm existence: `orivon.fs` never reports a symlink as
-its own kind (`core-sync.ts`'s `doRealpathSync` doc comment), so the real path of anything this
-shim can stat is just its own normalised absolute path under the virtual root.
+its own kind, and the shim's own links are already followed by `paths.ts`'s confinement step, so the real path
+of anything this shim can stat is its confined path under the virtual root.
 `openSync`/`readSync`/`writeSync`/`fstatSync`/`closeSync` keep their own fd table, separate from
 `fs.open`'s: not because the broker could not address the same handle either way (it can,
 `worker/orivon-server.ts` keeps one generic handle table regardless of which side asked for it),
@@ -129,14 +130,48 @@ streams; `@seald-io/nedb` calls both on every load and compaction (`streams.ts`)
 64 KiB round trip per chunk. **Open:** whether this is permanent; once a port carries a file's
 bytes to the page, `streams.ts` can move onto the handle's streams with no app-facing change.
 
-**`readlink` answers as Node does on a disk with no links** (`core.ts`'s `doReadlink`, `core-sync.ts`'s `doReadlinkSync`). `orivon.fs` has no
-symbolic links (it follows one inside the root and denies one that leaves it), so a path that exists is not a link, `EINVAL`, and
-one that does not is `ENOENT`, both in Node's shape (`code`, `errno`, `syscall` `readlink`, `path` as written); a path beside the
-files is the `EACCES` every call gives. Existence is `doAccess`'s (`doAccessSync`'s), so confinement, picks, the root and the directories
-above it answer exactly as for `access`, and the callback, promise and synchronous forms cannot drift. The async forms never throw: a
-caller's `readlink(path).catch(() => null)` is how a write helper learns that a new file is not a link. `options` (an encoding) is
-accepted and ignored, since there is never a target to encode. On a pick the synchronous form has no wire, so it answers from the table
-of picks alone (`picked.ts`'s `pickedPresenceSync`: a pick's own paths are `EINVAL`, a stale pick or another name in a picked file's
+**Symbolic links are kept by the shim, in a table, and followed where a path is confined** (`links.ts`, `paths.ts`; provisional). `orivon.fs`
+has no `symlink`, `readlink` or link-aware `lstat`, and a library that makes a link and reads it back (a drive or sync library) needs
+all three. Real links through new `orivon.fs` members would settle it, and are a change to `src/contracts/`; until then nothing
+there changes, only the shim's `fs` sees a link, and a WASI program, a child process and the disk see an empty file.
+
+- *A link is two things:* a zero-length regular file at its path, and an entry in a table, one JSON file at the app's root,
+  `.orivon-shim-links.json`, `{ "version": 1, "links": { "<path from the root>": "<target as written>" } }`. The file keeps the
+  parent's listing, a `rename` and a removal working through `orivon.fs` untouched. A path is a link while both exist: `lstat`,
+  `readlink` and a listing check the file, and an entry whose file is missing or no longer empty is dropped with the next write
+  of the table. The root cannot be listed (`readdir` of it is `EACCES`, below), so the table file is never in a listing.
+- *Each realm* (the page, a Worker) reads the table once, at its first path call, and keeps it in memory; a call on the root alone,
+  or on a path outside the app's files, asks nothing. A realm with no link resolves a path with no broker call of its own. Writes
+  go through a queue, one realm at a time, and write the whole file after reading it again and making the realm's own changes on
+  what it finds; the file is read once more and the changes made again if another realm wrote in between. The synchronous family reads and
+  writes over the synchronous twin (the page's `readFileSync` for a call that works without one). A realm learns of a link another
+  realm made when a `stat` or `lstat`, or a listing with file types, meets an empty file its table does not name: it reads the table
+  again, once for each such path until the table changes. A call that is not a `stat` does not look, so a `readFile` of a link
+  nobody has `stat`ed reads the empty file.
+- *Following* is one step in `confine` and `confineSync` (and `toLinkedConfinedPath`, for `readFileSync`), before the path is confined, never
+  call by call. Each link in the path is replaced by its target from the table in memory, left to right: a relative target resolves
+  against the link's folder, an absolute one is a guest path, a `..` is the folder the path has reached (after a link, its target's
+  parent), and a path through more than 40 links is `ELOOP`. The result is then confined as any path is, so a link whose target leaves the
+  app's files, or leads to a picked path (which only the pick's own handle answers), fails as such a path fails and nothing outside
+  becomes reachable. Every call that takes a path follows every component, the last included, except `lstat`, `readlink`, `symlink`, `unlink`,
+  `rm`, `rmdir` and `rename`, which leave the last alone: `unlink` and `rm` remove the link and never its target, and `rename` moves it.
+- *The calls.* `symlink(target, path)` stores the target as written (a Buffer or URL as its text), is `EEXIST` when the path exists
+  (a link included) and `ENOENT` when its folder does not, and is `EPERM` under `/orivon/picked`, since a pick holds no table; `type` changes
+  nothing. It writes the table entry first and the empty file second, so an empty file another realm finds already has its entry. `readlink`
+  answers the target in the encoding asked, `EINVAL` for a path that is not a link and `ENOENT` for a missing one, in Node's shape. `lstat` of a link has
+  `isSymbolicLink()`, the byte length of the target as `size` and mode `0o120777`; `Dirent`s say the same. `rm -r` and `rmdir -r` drop the entries
+  under the folder, and `rename` moves a link's entry, those under a folder with it, and drops any at the destination. `copyFile` and `cp` read their
+  source through the following calls, so a link copies as its target's content. `link` and `linkSync` (hard links) stay refused by name.
+- *Limits.* The table is read and written by this shim only: a link made by a program outside it (the broker's own, which it follows inside the root
+  and denies outside it) is not one here. A realm that makes links through the asynchronous and the synchronous family in the same instant can lose
+  one. `mkdir` of a dangling link makes its target where Node says `EEXIST`, and `open` with `wx` on a link follows it where Node says `EEXIST`.
+
+**`readlink` of a path that is not a link answers as Node does** (`core.ts`'s `doReadlink`, `core-sync.ts`'s `doReadlinkSync`): a path that exists is
+`EINVAL` and one that does not is `ENOENT`, both in Node's shape (`code`, `errno`, `syscall` `readlink`, `path` as written); a path beside the
+files is the `EACCES` every call gives. Existence is the `stat` of the path's own file, and the directories above the root, the root and a
+pick answer as for `access`, so the callback, promise and synchronous forms cannot drift. The async forms never throw: a
+caller's `readlink(path).catch(() => null)` is how a write helper learns that a new file is not a link. On a pick the synchronous form has no wire, so it answers
+from the table of picks alone (`picked.ts`'s `pickedPresenceSync`: a pick's own paths are `EINVAL`, a stale pick or another name in a picked file's
 folder is `ENOENT`) and is `ENOSYS` for anything deeper in a picked folder, as every `*Sync` call on a pick is.
 
 **`FileHandle#readFile` reads over `read`, and `appendFile` is `writeFile`** (`handle.ts`). `readFile` is the handle's own positional

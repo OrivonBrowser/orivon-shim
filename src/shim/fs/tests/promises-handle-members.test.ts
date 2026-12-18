@@ -11,6 +11,7 @@ import { EventEmitter } from 'node:events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { createFakeFileHandle } from '../../tests/support/fake-file-handle.js'
+import { withNoLinksOrivon } from '../../tests/support/link-table.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 
@@ -25,7 +26,7 @@ afterEach(() => {
 
 async function shimHandle (): Promise<Record<string, unknown>> {
   const fake = createFakeFileHandle(new Uint8Array([1, 2, 3]))
-  ;(globalThis as GlobalWithOrivon).orivon = { fs: { open: async () => fake.handle } } as unknown as Orivon
+  ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({ fs: { open: async () => fake.handle } } as unknown as Orivon)
   const fs = await import('../promises.js')
   return await (fs.default as unknown as { open: (path: string, flags: string) => Promise<Record<string, unknown>> }).open('f', 'r')
 }

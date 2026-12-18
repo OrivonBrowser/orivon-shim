@@ -114,21 +114,21 @@
         {
           "level": "different",
           "members": ["stat", "lstat", "fstat"],
-          "note": "Only `size`, `mtime`, `isFile` and `isDirectory` are real. Every other field is a fixed value.",
+          "note": "Only `size`, `mtime`, `isFile` and `isDirectory` are real. Every other field is a fixed value. `stat` follows a link the shim keeps, and `lstat` reports it as one: `isSymbolicLink()` is true and `size` is the length of its target.",
           "report": "most Stats fields are fixed answers",
           "absent": false
         },
         {
           "level": "different",
           "members": ["statSync", "lstatSync"],
-          "note": "Only `size`, `mtime`, `isFile` and `isDirectory` are real. Every other field is a fixed value. In a Worker it needs `crossOriginIsolated`.",
+          "note": "Only `size`, `mtime`, `isFile` and `isDirectory` are real. Every other field is a fixed value. `statSync` follows a link the shim keeps, and `lstatSync` reports it as one: `isSymbolicLink()` is true and `size` is the length of its target. In a Worker it needs `crossOriginIsolated`.",
           "report": "most Stats fields are fixed answers",
           "absent": false
         },
         {
           "level": "different",
           "members": ["access", "realpath"],
-          "note": "`access` only checks that the path exists, whatever the mode. `realpath` answers the confined path and never resolves a link.",
+          "note": "`access` only checks that the path exists, whatever the mode. `realpath` follows the links the shim keeps and answers the confined path.",
           "report": "only checks that the path exists",
           "absent": false
         },
@@ -163,8 +163,15 @@
         {
           "level": "different",
           "members": ["readlink"],
-          "note": "Always answers as a disk with no links would.",
-          "report": "no link is ever read",
+          "note": "Answers the target of a link the shim keeps, as written (`symlink` says where those live). A path that exists and is not one is `EINVAL`, and a link made outside the shim is not one.",
+          "report": "only links made through this fs are read",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["symlink", "symlinkSync"],
+          "note": "The shim keeps a link itself, as an empty file and an entry in `.orivon-shim-links.json` at the site's root, so only the shim's own `fs` sees it: a WASI program, a child process and the disk see an empty file. A link that leads outside the site's files fails `EACCES` when it is followed, one that leads to a picked path is refused when followed, and none can be made under `/orivon/picked` (`EPERM`). `type` is accepted and changes nothing. A link another Worker or the page made is learnt when a `stat` or `lstat` meets its empty file. `symlinkSync` works on the page, and in a Worker it needs `crossOriginIsolated`.",
+          "report": "links exist only for this site's own fs calls",
           "absent": false
         },
         {
@@ -197,9 +204,9 @@
         },
         {
           "level": "unsupported",
-          "members": ["link", "symlink", "linkSync", "symlinkSync"],
-          "note": "Links.",
-          "report": "links cannot be made",
+          "members": ["link", "linkSync"],
+          "note": "Hard links.",
+          "report": "hard links cannot be made",
           "absent": false
         },
         {
@@ -225,7 +232,7 @@
           "members": [
             "Dirent", "Stats", "ReadStream", "WriteStream", "FileReadStream", "FileWriteStream", "Utf8Stream"
           ],
-          "note": "Classes. A `Stats` or `Dirent` a function returns is a plain object, so `instanceof` fails.",
+          "note": "Classes. A `Stats` or `Dirent` a function returns is a plain object, so `instanceof` fails. Its `isSymbolicLink()` is true for a link the shim keeps (see `symlink`) and false for everything else.",
           "report": "the class is not built",
           "absent": false
         }
@@ -288,14 +295,14 @@
         {
           "level": "different",
           "members": ["stat", "lstat"],
-          "note": "Only `size`, `mtime`, `isFile` and `isDirectory` are real. Every other field is a fixed value.",
+          "note": "Only `size`, `mtime`, `isFile` and `isDirectory` are real. Every other field is a fixed value. `stat` follows a link the shim keeps, and `lstat` reports it as one: `isSymbolicLink()` is true and `size` is the length of its target.",
           "report": "most Stats fields are fixed answers",
           "absent": false
         },
         {
           "level": "different",
           "members": ["access", "realpath"],
-          "note": "`access` only checks that the path exists, whatever the mode. `realpath` answers the confined path and never resolves a link.",
+          "note": "`access` only checks that the path exists, whatever the mode. `realpath` follows the links the shim keeps and answers the confined path.",
           "report": "only checks that the path exists",
           "absent": false
         },
@@ -330,8 +337,15 @@
         {
           "level": "different",
           "members": ["readlink"],
-          "note": "Always answers as a disk with no links would.",
-          "report": "no link is ever read",
+          "note": "Answers the target of a link the shim keeps, as written (`symlink` says where those live). A path that exists and is not one is `EINVAL`, and a link made outside the shim is not one.",
+          "report": "only links made through this fs are read",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["symlink"],
+          "note": "The shim keeps a link itself, as an empty file and an entry in `.orivon-shim-links.json` at the site's root, so only the shim's own `fs` sees it: a WASI program, a child process and the disk see an empty file. A link that leads outside the site's files fails `EACCES` when it is followed, one that leads to a picked path is refused when followed, and none can be made under `/orivon/picked` (`EPERM`). `type` is accepted and changes nothing. A link another Worker or the page made is learnt when a `stat` or `lstat` meets its empty file.",
+          "report": "links exist only for this site's own fs calls",
           "absent": false
         },
         {
@@ -344,8 +358,7 @@
         {
           "level": "unsupported",
           "members": [
-            "chown", "lchown", "link", "symlink", "utimes", "lutimes", "truncate", "glob", "statfs",
-            "mkdtempDisposable"
+            "chown", "lchown", "link", "utimes", "lutimes", "truncate", "glob", "statfs", "mkdtempDisposable"
           ],
           "note": "Called through `fs.promises` each refuses by name. A named import of one of these fails the build.",
           "report": "not built: a named import fails the build",
@@ -5674,7 +5687,7 @@
         {
           "level": "partial",
           "members": ["showOpenDialog"],
-          "note": "Opens Orivon's picker, and needs a click or a key press just before. The paths it answers are stand-ins (`/orivon/picked/...`) that the asynchronous `fs` calls read and write. The synchronous ones throw `ENOSYS`, apart from `existsSync`, which says `true` for the picked path and `false` for any other, and `readlinkSync` of the picked path, which answers `EINVAL`, as Node does for a file, or `ENOENT` once the pick is gone. `filters`, `defaultPath`, `title`, `buttonLabel` and `message` are not applied.",
+          "note": "Opens Orivon's picker, and needs a click or a key press just before. The paths it answers are stand-ins (`/orivon/picked/...`) that the asynchronous `fs` calls read and write. The synchronous ones throw `ENOSYS`, apart from `existsSync`, which says `true` for the picked path and `false` for any other, and `readlinkSync` of the picked path, which answers `EINVAL`, as Node does for a file, or `ENOENT` once the pick is gone, and `symlinkSync` on a picked path, which is `EPERM`, since a pick holds no links. `filters`, `defaultPath`, `title`, `buttonLabel` and `message` are not applied.",
           "report": "opens Orivon's picker; needs a click just before",
           "absent": false,
           "behaviour": "partial",

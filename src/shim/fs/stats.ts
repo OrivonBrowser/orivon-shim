@@ -36,6 +36,7 @@ export interface NodeStats {
 
 const S_IFREG = 0o100000
 const S_IFDIR = 0o040000
+const S_IFLNK = 0o120000
 const BLOCK_SIZE = 4096
 
 /** FNV-1a over the confined path, kept below 2^53 so it stays a safe integer. */
@@ -53,21 +54,24 @@ function inodeOf (identity: string): number {
  * `identity` is the confined path the stat was taken of: two stats of one path
  * agree on `ino`, and two paths differ. orivon.fs reports only size, kind and
  * mtime, so every other field is a fixed, plausible answer (README.md's Design
- * notes has the list) and atime, ctime and birthtime all follow mtime.
+ * notes has the list) and atime, ctime and birthtime all follow mtime. `linkTarget` is given for the stat of a symbolic link
+ * (links.ts): the entry reads as a link whose size is its target's byte length, with the mode `lstat` gives a link.
  */
-export function toNodeStats (stat: FileStat, identity = ''): NodeStats {
+export function toNodeStats (stat: FileStat, identity = '', linkTarget?: string): NodeStats {
   const mtime = () => new Date(stat.mtimeMs)
+  const link = linkTarget !== undefined
+  const size = link ? new TextEncoder().encode(linkTarget).length : stat.size
   return {
     dev: 1,
     ino: inodeOf(identity),
-    mode: stat.isDirectory ? S_IFDIR | 0o700 : S_IFREG | 0o600,
+    mode: link ? S_IFLNK | 0o777 : stat.isDirectory ? S_IFDIR | 0o700 : S_IFREG | 0o600,
     nlink: 1,
     uid: 0,
     gid: 0,
     rdev: 0,
-    size: stat.size,
+    size,
     blksize: BLOCK_SIZE,
-    blocks: Math.ceil(stat.size / BLOCK_SIZE) * (BLOCK_SIZE / 512),
+    blocks: link ? 0 : Math.ceil(size / BLOCK_SIZE) * (BLOCK_SIZE / 512),
     atimeMs: stat.mtimeMs,
     mtimeMs: stat.mtimeMs,
     ctimeMs: stat.mtimeMs,
@@ -76,13 +80,13 @@ export function toNodeStats (stat: FileStat, identity = ''): NodeStats {
     mtime: mtime(),
     ctime: mtime(),
     birthtime: mtime(),
-    isFile: () => stat.isFile,
-    isDirectory: () => stat.isDirectory,
+    isFile: () => !link && stat.isFile,
+    isDirectory: () => !link && stat.isDirectory,
     // orivon.fs never reports a symlink as its own kind (handle-contracts.md's
     // FileHandle section: symlinks that would escape confinement are denied
     // before any access, and one that does not escape resolves transparently
-    // to whatever it points at) -- so this is always false, never absent.
-    isSymbolicLink: () => false,
+    // to whatever it points at); only a link the shim keeps itself (links.ts) is one.
+    isSymbolicLink: () => link,
     isBlockDevice: () => false,
     isCharacterDevice: () => false,
     isFIFO: () => false,
@@ -101,17 +105,20 @@ export class NodeDirent {
   /** Node's older name for parentPath, still read by ported code. */
   readonly path: string
   private readonly stat: FileStat | undefined
+  /** The entry is a symbolic link the shim keeps (links.ts): it is neither a file nor a folder, whatever its own file is. */
+  private readonly link: boolean
 
-  constructor (name: string, parentPath: string, stat: FileStat | undefined) {
+  constructor (name: string, parentPath: string, stat: FileStat | undefined, link = false) {
     this.name = name
     this.parentPath = parentPath
     this.path = parentPath
     this.stat = stat
+    this.link = link
   }
 
-  isFile (): boolean { return this.stat?.isFile === true }
-  isDirectory (): boolean { return this.stat?.isDirectory === true }
-  isSymbolicLink (): boolean { return false }
+  isFile (): boolean { return !this.link && this.stat?.isFile === true }
+  isDirectory (): boolean { return !this.link && this.stat?.isDirectory === true }
+  isSymbolicLink (): boolean { return this.link }
   isBlockDevice (): boolean { return false }
   isCharacterDevice (): boolean { return false }
   isFIFO (): boolean { return false }

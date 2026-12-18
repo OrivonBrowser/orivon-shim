@@ -8,6 +8,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { createFakeFileHandle } from '../../tests/support/fake-file-handle.js'
+import { withNoLinksOrivon } from '../../tests/support/link-table.js'
 
 const SYNCHRONOUS = Symbol.for('orivon.synchronous')
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
@@ -16,14 +17,14 @@ const unsupported = { code: 'ERR_ORIVON_FS_SYNC_UNSUPPORTED' }
 
 /** A Worker with no shared memory: no synchronous channel at all, and a page `orivon` that holds no synchronous fs. */
 function installNoChannel (): void {
-  ;(globalThis as GlobalWithOrivon).orivon = { fs: {} } as unknown as Orivon
+  ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({ fs: {} } as unknown as Orivon)
 }
 
 /** The page's channel: the path-based members and no `open`. */
 function installPageChannel (): void {
-  ;(globalThis as GlobalWithOrivon).orivon = {
+  ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
     [SYNCHRONOUS]: { fs: { stat: () => ({ size: 1, isFile: true, isDirectory: false, mtimeMs: 0 }), readFile: () => new Uint8Array(1), writeFile: () => {} } }
-  } as unknown as Orivon
+  } as unknown as Orivon)
 }
 
 /** A Worker's channel, with an `open` that hands back a handle whose methods answer at once. */
@@ -35,9 +36,9 @@ function installWorkerChannel (): void {
     stat: () => ({ size: fake.bytes().length, isFile: true, isDirectory: false, mtimeMs: 0 }),
     truncate: () => {}, sync: () => {}, close: () => {}
   }
-  ;(globalThis as GlobalWithOrivon).orivon = {
+  ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
     [SYNCHRONOUS]: { fs: { stat: () => ({ size: 4, isFile: true, isDirectory: false, mtimeMs: 0 }), open: () => wire } }
-  } as unknown as Orivon
+  } as unknown as Orivon)
 }
 
 afterEach(() => {

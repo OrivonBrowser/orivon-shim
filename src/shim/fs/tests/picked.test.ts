@@ -7,6 +7,7 @@ import type { Orivon } from '../../../contracts/capability-api.js'
 import type { FileHandle } from '../../../contracts/handles.js'
 import { createFakeDirectoryHandle } from '../../tests/support/fake-directory-handle.js'
 import { createFakeFileHandle } from '../../tests/support/fake-file-handle.js'
+import { withNoLinksOrivon } from '../../tests/support/link-table.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 
@@ -290,7 +291,7 @@ describe('a picked folder', () => {
   it('a .. out of the folder and into the app root reads the app root, not the pick', async () => {
     const { promises, root } = await folder()
     const readFile = vi.fn(async () => new TextEncoder().encode('from the app'))
-    ;(globalThis as GlobalWithOrivon).orivon = { fs: { readFile } } as unknown as Orivon
+    ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({ fs: { readFile } } as unknown as Orivon)
     expect(await promises.readFile(`${root}/../../app/notes.txt`, 'utf8')).toBe('from the app')
     expect(readFile).toHaveBeenCalledWith('notes.txt')
   })

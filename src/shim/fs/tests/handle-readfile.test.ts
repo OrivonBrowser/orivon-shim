@@ -9,6 +9,7 @@ import type { FileHandle } from '../../../contracts/handles.js'
 import { createFakeDirectoryHandle } from '../../tests/support/fake-directory-handle.js'
 import { createFakeFileHandle, type FakeFileHandle } from '../../tests/support/fake-file-handle.js'
 import { PageBuffer } from '../../tests/support/page-buffer.js'
+import { withNoLinksOrivon } from '../../tests/support/link-table.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 type Coded = Error & { code?: string }
@@ -19,7 +20,7 @@ const text = (value: string): Uint8Array => new TextEncoder().encode(value)
 /** An orivon whose `open` hands back `handle`, or a fake over `initial` when none is given. */
 function install (initial?: Uint8Array, handle?: FileHandle): FakeFileHandle {
   const fake = createFakeFileHandle(initial)
-  ;(globalThis as GlobalWithOrivon).orivon = { fs: { open: async () => handle ?? fake.handle } } as unknown as Orivon
+  ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({ fs: { open: async () => handle ?? fake.handle } } as unknown as Orivon)
   return fake
 }
 

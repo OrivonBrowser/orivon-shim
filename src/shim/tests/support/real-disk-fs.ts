@@ -19,7 +19,8 @@
 // recognise as an OrivonError at all.
 
 import {
-  closeSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, statSync, writeSync
+  closeSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync,
+  writeFileSync, writeSync
 } from 'node:fs'
 import { mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -96,8 +97,14 @@ function wrapHandle (real: Awaited<ReturnType<typeof open>>): FileHandle {
   }
 }
 
+/** What a Worker's synchronous twin of orivon.fs adds to the WASI host's driver: whole-file reads and writes. */
+export type SyncDiskFs = SyncWasiFs & {
+  readFile: (path: string) => Uint8Array
+  writeFile: (path: string, data: Uint8Array) => void
+}
+
 /** The same disk, answered synchronously: what a Worker's bridge gives the WASI host's synchronous driver. */
-function syncFsOver (resolve: (path: string) => string): SyncWasiFs {
+function syncFsOver (resolve: (path: string) => string): SyncDiskFs {
   const guard = <T>(run: () => T): T => { try { return run() } catch (error) { mapError(error) } }
   const handleOf = (fd: number): SyncFileHandle => ({
     read: ({ position, length }) => guard(() => {
@@ -111,6 +118,8 @@ function syncFsOver (resolve: (path: string) => string): SyncWasiFs {
     close: () => { guard(() => { closeSync(fd) }) }
   })
   return {
+    readFile: (path) => { denyIfRoot(path); return guard(() => new Uint8Array(readFileSync(resolve(path)))) },
+    writeFile: (path, data) => { denyIfRoot(path); guard(() => { writeFileSync(resolve(path), data) }) },
     open: (path, flags) => { denyIfRoot(path); return handleOf(guard(() => openSync(resolve(path), flags))) },
     stat: (path) => { denyIfRoot(path); return guard(() => toFileStat(statSync(resolve(path)))) },
     readdir: (path) => { denyIfRoot(path); return guard(() => readdirSync(resolve(path))) },
@@ -123,7 +132,7 @@ function syncFsOver (resolve: (path: string) => string): SyncWasiFs {
 export interface RealDiskFs {
   readonly orivon: Orivon
   /** The synchronous twin, over the same directory. */
-  readonly syncFs: SyncWasiFs
+  readonly syncFs: SyncDiskFs
   readonly root: string
   /** Reads a file directly off the real filesystem, bypassing the shim entirely -- for asserting the actual on-disk bytes. */
   readRealFile: (relativePath: string) => Promise<string>
@@ -136,11 +145,12 @@ export interface RealDiskFs {
 export async function createRealDiskFs (): Promise<RealDiskFs> {
   const root = await mkdtemp(join(tmpdir(), 'orivon-shim-nedb-'))
   const resolve = (path: string): string => join(root, path)
+  const guard = <T>(run: () => T): T => { try { return run() } catch (error) { mapError(error) } }
 
   const fs: Orivon['fs'] = {
     readFile: async (path) => { denyIfRoot(path); try { return new Uint8Array(await readFile(resolve(path))) } catch (error) { mapError(error) } },
     writeFile: async (path, data) => { denyIfRoot(path); try { await writeFile(resolve(path), data) } catch (error) { mapError(error) } },
-    readFileSync: () => { throw new Error('not used by nedb-storage.test.ts') },
+    readFileSync: (path) => { denyIfRoot(path); return guard(() => new Uint8Array(readFileSync(resolve(path)))) },
     open: async (path, flags) => { denyIfRoot(path); try { return wrapHandle(await open(resolve(path), flags)) } catch (error) { mapError(error) } },
     mkdir: async (path, opts) => { denyIfRoot(path); try { await mkdir(resolve(path), { recursive: opts?.recursive }) } catch (error) { mapError(error) } },
     readdir: async (path) => { denyIfRoot(path); try { return await readdir(resolve(path)) } catch (error) { mapError(error) } },

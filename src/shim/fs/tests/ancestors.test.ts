@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { ancestorOf } from '../ancestors.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
+import { withNoLinksOrivon } from '../../tests/support/link-table.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 
@@ -124,12 +125,12 @@ describe('readdir of an ancestor lists only the next segment toward the files ro
 describe('a walk from "/" that makes the folder it needs reaches the files root and goes no further', () => {
   it('stats and makes each ancestor, then writes only below the root', async () => {
     const written: string[] = []
-    ;(globalThis as GlobalWithOrivon).orivon = {
+    ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
       fs: {
         mkdir: async (path: string) => { written.push(`mkdir ${path}`) },
         stat: async (path: string) => { throw Object.assign(new Error('missing'), { name: 'OrivonError', code: 'notFound', platformCode: 'ENOENT', path }) }
       }
-    } as unknown as Orivon
+    } as unknown as Orivon)
     const { promises } = await import('../fs.js')
     const target = `${VIRTUAL_ROOT}/wiki/tiddlers`
     const parts = target.split('/').slice(1)

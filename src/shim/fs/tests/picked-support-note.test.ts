@@ -10,6 +10,7 @@ import type { Orivon } from '../../../contracts/capability-api.js'
 import type { SupportTable } from '../../support-table.js'
 import { createFakeDirectoryHandle } from '../../tests/support/fake-directory-handle.js'
 import { createFakeFileHandle } from '../../tests/support/fake-file-handle.js'
+import { withNoLinksOrivon } from '../../tests/support/link-table.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 
@@ -24,7 +25,7 @@ afterEach(() => {
 function installPageTwin (): void {
   const wire = (): never => { throw new Error('reached the synchronous wire') }
   const twin = { stat: wire, readFile: wire, writeFile: wire, mkdir: wire, readdir: wire, rm: wire, rename: wire }
-  ;(globalThis as GlobalWithOrivon).orivon = { fs: { readFileSync: wire }, [SYNCHRONOUS]: { fs: twin } } as unknown as Orivon
+  ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({ fs: { readFileSync: wire }, [SYNCHRONOUS]: { fs: twin } } as unknown as Orivon)
 }
 
 /** The `*Sync` calls that take a file descriptor: `openSync` of a pick throws, so no descriptor ever names one. */
@@ -67,7 +68,7 @@ const notENOSYS = (answers: Record<string, Answer>): Record<string, Answer> =>
   Object.fromEntries(Object.entries(answers).filter(([, answer]) => answer !== 'ENOSYS' && answer !== 'named refusal'))
 
 describe('the synchronous calls on a picked path', () => {
-  it('throw ENOSYS or name an fs member the shim lacks, except existsSync and readlinkSync, on a file the person picked', async () => {
+  it('throw ENOSYS or name an fs member the shim lacks, except existsSync, readlinkSync and symlinkSync, on a file the person picked', async () => {
     installPageTwin()
     const { registerPickedFile } = await import('../../../shim-electron/picked-paths.js')
     const file = registerPickedFile(createFakeFileHandle(new TextEncoder().encode('x')).handle, 'a.txt')
@@ -75,22 +76,22 @@ describe('the synchronous calls on a picked path', () => {
     expect(answers.readFileSync).toBe('ENOSYS')
     expect(answers.copyFileSync).toBe('ENOSYS')
     expect(answers.mkdtempSync).toBe('ENOSYS')
-    expect(notENOSYS(answers)).toEqual({ existsSync: 'answers true', readlinkSync: 'answers EINVAL' })
+    expect(notENOSYS(answers)).toEqual({ existsSync: 'answers true', readlinkSync: 'answers EINVAL', symlinkSync: 'answers EPERM' })
   })
 
-  it('and on a folder the person picked, the same two', async () => {
+  it('and on a folder the person picked, the same three', async () => {
     installPageTwin()
     const { registerPickedDirectory } = await import('../../../shim-electron/picked-paths.js')
     const folder = registerPickedDirectory(createFakeDirectoryHandle().handle)
-    expect(notENOSYS(await syncAnswers(folder))).toEqual({ existsSync: 'answers true', readlinkSync: 'answers EINVAL' })
-    expect(notENOSYS(await syncAnswers(`${folder}/inside.txt`))).toEqual({ existsSync: 'answers false' })
+    expect(notENOSYS(await syncAnswers(folder))).toEqual({ existsSync: 'answers true', readlinkSync: 'answers EINVAL', symlinkSync: 'answers EPERM' })
+    expect(notENOSYS(await syncAnswers(`${folder}/inside.txt`))).toEqual({ existsSync: 'answers false', symlinkSync: 'answers EPERM' })
   })
 
   it('answer for a pick that is gone as they do for a path that is not there', async () => {
     installPageTwin()
     await import('../../../shim-electron/picked-paths.js')
     expect(notENOSYS(await syncAnswers('/orivon/picked/aaaaaaaaaaaaaaaaaaaaaaaa/a.txt'))).toEqual({
-      existsSync: 'answers false', readlinkSync: 'answers ENOENT'
+      existsSync: 'answers false', readlinkSync: 'answers ENOENT', symlinkSync: 'answers EPERM'
     })
   })
 })
@@ -100,12 +101,13 @@ describe('the notes of dialog.showOpenDialog and dialog.showSaveDialog', () => {
   const noteOf = (member: string): string =>
     table.modules.find((module) => module.name === 'electron.dialog')?.rows.find((row) => row.members.includes(member))?.note ?? ''
 
-  it('say the asynchronous calls serve a pick, the synchronous ones throw ENOSYS, and which two answer', () => {
+  it('say the asynchronous calls serve a pick, the synchronous ones throw ENOSYS, and which three answer', () => {
     const note = noteOf('showOpenDialog')
     expect(note).toMatch(/asynchronous `fs` calls read and write/)
     expect(note).toMatch(/synchronous ones throw `ENOSYS`/)
     expect(note).toMatch(/`existsSync`/)
     expect(note).toMatch(/`readlinkSync`/)
+    expect(note).toMatch(/`symlinkSync`/)
   })
 
   it('say of the path a save answers that the asynchronous calls write it', () => {

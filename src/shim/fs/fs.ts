@@ -12,7 +12,9 @@
 // (fs/handle.ts) and fs.createReadStream/createWriteStream
 // (fs/streams.ts, over that same local FileHandle) are real, and so are
 // writev (fs/handle.ts) and opendir with Dir (fs/dir.ts); see each
-// file's own header. FileHandle#createReadStream/createWriteStream -- a
+// file's own header. symlink, readlink and a link-aware lstat answer for the
+// symbolic links the shim keeps itself (fs/links.ts; orivon.fs has none), and
+// every call that takes a path follows them (fs/paths.ts). FileHandle#createReadStream/createWriteStream -- a
 // different surface -- still refuses.
 //
 // SYNCHRONOUS EXPORTS: readFileSync/existsSync work everywhere (ADR-0016);
@@ -38,17 +40,18 @@ import { FS_CONSTANTS } from './constants.js'
 import { getOrivon } from '../orivon-global.js'
 import {
   doAccess, doAppendFile, doMkdir, doReaddir, doReadFile, doReadlink, doRealpath, doRename, doRm, doRmdir, doStat,
-  doUnlink, doWriteFile,
+  doSymlink, doUnlink, doWriteFile,
   type MkdirOptions, type ReaddirOptions, type ReadFileOptions, type RmdirOptions, type RmOptions, type WriteFileOptions
 } from './core.js'
 import {
   doAccessSync, doAppendFileSync, doCopyFileSync, doLstatSync, doMkdirSync, doMkdtempSync, doReaddirSync,
-  doReadlinkSync, doRealpathSync, doRenameSync, doRmSync, doRmdirSync, doStatSync, doUnlinkSync, doWriteFileSync, existsSyncCore
+  doReadlinkSync, doRealpathSync, doRenameSync, doRmSync, doRmdirSync, doStatSync, doSymlinkSync, doUnlinkSync, doWriteFileSync,
+  existsSyncCore
 } from './core-sync.js'
 import type { NodeDirent } from './stats.js'
 import { Buffer } from 'buffer'
 import { decode, encodingOf } from '../encoding.js'
-import { toConfinedPath, type PathLike } from './paths.js'
+import { toLinkedConfinedPath, type PathLike } from './paths.js'
 import { isRootPath, rootIsDirectoryError } from './root.js'
 import { guardedSync, retriedSync } from './sync-orivon.js'
 import { refusingProxy } from '../unimplemented.js'
@@ -105,7 +108,7 @@ export function readFileSync (path: PathLike, options?: ReadFileOptions | string
   // synchronous orivon.fs entry point, so there is no async do*() version
   // of this call for fs/core.ts to hold -- decode() is shared, the
   // orivon.fs call underneath it is not.
-  const confined = toConfinedPath(path, 'open')
+  const confined = toLinkedConfinedPath(path, 'open')
   if (isRootPath(confined)) rootIsDirectoryError('read')
   const bytes = guardedSync(() => getOrivon().fs.readFileSync(confined), { syscall: 'open', path })
   return decode(bytes, encodingOf(options))
@@ -369,16 +372,34 @@ export function mkdtemp (prefix: PathLike, ...args: readonly unknown[]): void {
 
 export interface ReadlinkOptions { encoding?: string | null }
 
-/** Takes Node's `encoding` for the signature; there is never a link target to encode (core.ts's doReadlink). */
+/** `readlink(path[, options], callback)`: the target of a link the shim keeps (links.ts); `options` is an encoding, `'buffer'` for a Buffer. */
 export function readlink (path: PathLike, callback: NodeCallback<string | Buffer>): void
 export function readlink (path: PathLike, options: ReadlinkOptions | string | null, callback: NodeCallback<string | Buffer>): void
 export function readlink (path: PathLike, ...args: readonly unknown[]): void {
   const done = callbackOf(args.at(-1))
-  doReadlink(path).catch((error) => { fromEventLoop(() => { done(error as Error) }) })
+  doReadlink(path, args.length > 1 ? args[0] as ReadlinkOptions | string | null : undefined).then(
+    (target) => { fromEventLoop(() => { done(null, target) }) },
+    (error) => { fromEventLoop(() => { done(error as Error) }) }
+  )
 }
 
-export function readlinkSync (path: PathLike, _options?: ReadlinkOptions | string | null): string | Buffer {
-  return doReadlinkSync(path)
+export function readlinkSync (path: PathLike, options?: ReadlinkOptions | string | null): string | Buffer {
+  return doReadlinkSync(path, options)
+}
+
+/** `symlink(target, path[, type], callback)`: `type` is accepted and changes nothing, since a link here leads to a file or a folder alike. */
+export function symlink (target: PathLike, path: PathLike, callback: NodeCallback<void>): void
+export function symlink (target: PathLike, path: PathLike, type: string | null, callback: NodeCallback<void>): void
+export function symlink (target: PathLike, path: PathLike, ...args: readonly unknown[]): void {
+  const done = callbackOf(args.at(-1))
+  doSymlink(target, path).then(
+    () => { fromEventLoop(() => { done(null) }) },
+    (error) => { fromEventLoop(() => { done(error as Error) }) }
+  )
+}
+
+export function symlinkSync (target: PathLike, path: PathLike, _type?: string | null): void {
+  doSymlinkSync(target, path)
 }
 
 export type { NodeStats }
@@ -411,10 +432,10 @@ export * from './generated/fs.js'
 
 export default refusingProxy({
   readFile, readFileSync, writeFile, writeFileSync, appendFile, unlink, access,
-  mkdir, readdir, stat, lstat, rm, rmdir, rename, realpath, readlink, open, close, read, write, writev, fstat, ftruncate, fsync, promises, opendir, Dir,
+  mkdir, readdir, stat, lstat, rm, rmdir, rename, realpath, readlink, symlink, open, close, read, write, writev, fstat, ftruncate, fsync, promises, opendir, Dir,
   createReadStream, createWriteStream,
   statSync, lstatSync, mkdirSync, readdirSync, rmSync, rmdirSync, renameSync, existsSync, accessSync,
-  copyFile, cp, mkdtemp, appendFileSync, unlinkSync, copyFileSync, mkdtempSync, realpathSync, readlinkSync, openSync, closeSync, readSync, writeSync, writevSync, opendirSync, fstatSync,
+  copyFile, cp, mkdtemp, appendFileSync, unlinkSync, copyFileSync, mkdtempSync, realpathSync, readlinkSync, symlinkSync, openSync, closeSync, readSync, writeSync, writevSync, opendirSync, fstatSync,
   chmod, chmodSync, lchmod, lchmodSync, fchmod, fchmodSync, watch, FSWatcher,
   // fs.constants is data (POSIX flag numbers), not a function -- a
   // throwing-function refusal (A169) would misreport its own type, so this

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { FORK_LIVENESS_SYMBOL } from '../../worker/symbols.js'
 import { createFakeFileHandle } from '../../tests/support/fake-file-handle.js'
+import { withNoLinksOrivon } from '../../tests/support/link-table.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 type Event = [string, string]
@@ -17,7 +18,7 @@ function orivonError (code: string, platformCode: string): Error {
 function installFakeOrivon (): { files: Map<string, Uint8Array>, dirs: Set<string> } {
   const files = new Map<string, Uint8Array>()
   const dirs = new Set<string>(['users'])
-  ;(globalThis as GlobalWithOrivon).orivon = {
+  ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
     fs: {
       stat: async (path: string) => {
         if (files.has(path)) return { size: files.get(path)!.length, isFile: true, isDirectory: false, mtimeMs: 0 }
@@ -43,7 +44,7 @@ function installFakeOrivon (): { files: Map<string, Uint8Array>, dirs: Set<strin
         return fake.handle
       }
     }
-  } as unknown as Orivon
+  } as unknown as Orivon)
   return { files, dirs }
 }
 
