@@ -105,7 +105,7 @@ function pickedLinkError (syscall: string, path: string): NodeFsError {
   return fsError('EACCES', "permission denied (a link in this app's files that leads to a picked path is not followed: use the picked path itself)", syscall, path)
 }
 
-/** `toConfinedPath` after the links in `path` are followed (links.ts), the table read by the synchronous twin, or by the page's `readFileSync` where there is none. */
+/** `toConfinedPath` after the links in `path` are followed (links.ts), the entries listed and read by the synchronous twin (with none, the links this realm already holds). */
 function linkedSync (path: PathLike, syscall: string, followLast: boolean): Confined {
   const lexical = toConfinedPath(path, syscall)
   if (namesAnything(pathText(path))) loadTableSync()
@@ -129,7 +129,7 @@ export function isInTmpdir (path: PathLike): boolean {
  * toConfinedPath, plus following the app's links and making os.tmpdir() exist the first time a path inside
  * it is used: Node's tmpdir always exists, the app's files root starts empty. A failed mkdir is not reported
  * here; the call that needed it reports its own failure instead, and the next one tries again. The first path
- * call of a realm reads the link table (links.ts); a path outside the root fails before anything is asked.
+ * call of a realm lists the link entries (links.ts); a path outside the root fails before anything is asked.
  * `followLast` is false for the calls that act on a link itself.
  */
 export async function confine (path: PathLike, syscall: string, followLast = true): Promise<string> {

@@ -18,7 +18,7 @@ import {
 } from './root.js'
 import { asReadlinkError, confineSync, fsError, noSuchLinkError, notALinkError, pathText, toConfinedPath, type PathLike } from './paths.js'
 import {
-  addLink, dropLink, dropLinksUnder, flushTableSync, forgetMissing, keyOf, linkAt, linkTargetOfSync, meetsNewLinkSync, moveLinks,
+  dropLink, dropLinksUnder, flushTableSync, forgetMissing, keyOf, linkAt, linkTargetOfSync, makeLinkSync, meetsNewLinkSync, moveLinks,
   touchesLinks
 } from './links.js'
 import { ancestorOf, ancestorStat, assertAncestorMkdirAllowed } from './ancestors.js'
@@ -288,9 +288,8 @@ export function doSymlinkSync (target: PathLike, path: PathLike): void {
     if (!parent.isDirectory) throw refuse('ENOTDIR', 'not a directory')
   }
   const key = keyOf(confined)
-  addLink(key, to)
+  if (!makeLinkSync('fs.symlinkSync', key, to)) throw refuse('EEXIST', 'file already exists')
   try {
-    flushTableSync('fs.symlinkSync')
     guardedSync(() => {
       const twin = trySyncFs()
       if (twin?.open === undefined) fs.writeFile(confined, new Uint8Array(0))

@@ -1,41 +1,45 @@
 // Symbolic links, kept by the shim itself: orivon.fs has none. A link is two things, a zero-length regular file at the
-// link's path (so the parent's listing, a rename and a removal work through orivon.fs untouched) and an entry in a table
-// kept in one JSON file at the app's root. A path is a link only while both exist. `followLinks` substitutes the table's
+// link's path (so the parent's listing, a rename and a removal work through orivon.fs untouched) and an entry file of its
+// own in a folder at the app's root (link-store.ts). A path is a link only while both exist. `followLinks` substitutes the
 // links into a path component by component, in memory, before paths.ts confines the result, so a link whose target
 // leaves the app's files fails as any such path fails. README.md's Design notes, "Symbolic links", has the rest.
 //
-// Each realm (the page, a Worker) holds the table in memory, reads it at its first fs call, and writes it back whole
-// through a queue, over the same orivon.fs calls the rest of `fs` uses. A write reads the file again and applies this
-// realm's own changes to what it finds, so a link another realm made in the meantime is kept.
+// Each realm (the page, a Worker) holds the links in memory, lists the folder at its first fs call and reads the entries it
+// finds, over the same orivon.fs calls the rest of `fs` uses. A change writes or removes only the entry files of its own
+// links, so no realm ever rewrites another realm's: two realms making links at once keep them all. A realm learns of a link
+// another realm made when a `stat` or `lstat` meets an empty file it has no entry for, and then reads only the entry files
+// it has not read.
 
 import { normalize } from 'path/posix'
 import type { FileStat } from '../../contracts/handles.js'
-import { getOrivon } from '../orivon-global.js'
-import { fsQueue, retryLimited } from '../limit-retry.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
-import { fsError, toFsError } from './errors.js'
-import { retriedSync, syncFs, trySyncFs } from './sync-orivon.js'
-
-/** The table, at the app's root. Nothing lists the root, so no listing shows it. */
-export const LINK_TABLE = '.orivon-shim-links.json'
+import { fsError } from './errors.js'
+import {
+  createEntry, createEntrySync, listEntries, listEntriesSync, readEntry, readEntrySync, removeEntry, removeEntrySync,
+  type LinkEntry
+} from './link-store.js'
+import { syncFs, trySyncFs, type SyncOrivonFs } from './sync-orivon.js'
 
 /** Node's own bound on the links one path may pass through (Linux's). */
 const MAX_FOLLOWED = 40
-/** The empty files this realm has looked at since the table last changed; past this many it forgets them. */
+/** The empty files this realm has looked at since its links last changed; past this many it forgets them. */
 const SEEN_LIMIT = 4096
 
-/** Every change can be made twice with the same result, so a write that lost a race can be made again over what the file holds. */
+/** A change to the entry files that can be made twice with the same result, so one that failed halfway is made again from the start. */
 type Change =
   | { readonly kind: 'set', readonly key: string, readonly target: string }
   | { readonly kind: 'drop', readonly key: string }
   | { readonly kind: 'dropUnder', readonly key: string }
 
-let entries = new Map<string, string>()
+/** The links this realm holds: key (a path from the app's root) to target as written. */
+const entries = new Map<string, string>()
+/** The entry files this realm has read or made, by name, to the key each holds: a listing's other names are the ones to read. */
+const entryNames = new Map<string, string>()
 let loaded = false
 let loading: Promise<void> | undefined
-/** Changes made in memory that the file does not hold yet. */
+/** Changes made in memory that the entry files do not hold yet. */
 let pending: Change[] = []
-/** Paths whose empty file this realm has seen and found no link for since the table last changed. */
+/** Paths whose empty file this realm has seen and found no link for since its links last changed. */
 const seenPlain = new Set<string>()
 let writing: Promise<unknown> = Promise.resolve()
 let rereading: Promise<void> | undefined
@@ -55,131 +59,76 @@ function applyChange (links: Map<string, string>, change: Change): void {
   }
 }
 
-function sameLinks (a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
-  if (a.size !== b.size) return false
-  for (const [key, target] of a) if (b.get(key) !== target) return false
-  return true
-}
-
-/** Makes `links` (the file's content with this realm's unwritten changes on it) what this realm holds. */
-function adopt (links: Map<string, string>): void {
-  if (sameLinks(entries, links)) return
-  entries = links
-  seenPlain.clear()
-}
-
 function commit (change: Change): void {
   applyChange(entries, change)
   pending.push(change)
   seenPlain.clear()
 }
 
-// ---- The file -----------------------------------------------------------------------------------------------------
+// ---- Reading the entry files --------------------------------------------------------------------------------------
 
-function parseTable (bytes: Uint8Array): Map<string, string> {
-  const links = new Map<string, string>()
-  try {
-    const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes))
-    const table = (parsed as { version?: unknown, links?: unknown } | null)
-    if (table?.version !== 1 || typeof table.links !== 'object' || table.links === null) return links
-    for (const [key, target] of Object.entries(table.links)) if (typeof target === 'string') links.set(key, target)
-  } catch {
-    // A file that is not the table reads as no links; the next write replaces it.
-  }
-  return links
-}
-
-function serializeTable (links: ReadonlyMap<string, string>): Uint8Array {
-  const sorted = [...links].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-  return new TextEncoder().encode(`${JSON.stringify({ version: 1, links: Object.fromEntries(sorted) }, null, 2)}\n`)
-}
-
-/** The table's own failures, worded as Node's but saying where they come from, since the app never named this file. */
-function tableError (error: unknown): unknown {
-  const mapped = toFsError(error, { syscall: 'open', path: LINK_TABLE })
-  mapped.message = `${mapped.message} (the file where the shim keeps this app's symbolic links)`
-  return mapped
-}
-
-/** The table is not there: Node's ENOENT, or the broker's own word for it before it was mapped. */
-function isMissing (error: unknown): boolean {
-  const code = (error as { code?: unknown } | null)?.code
-  return code === 'ENOENT' || code === 'notFound'
-}
-
-async function asked<T> (run: () => Promise<T>): Promise<T> {
-  return await fsQueue(async () => await retryLimited(run))
-}
-
-async function readTable (): Promise<Map<string, string>> {
-  try {
-    return parseTable(await asked(async () => await getOrivon().fs.readFile(LINK_TABLE)))
-  } catch (error) {
-    const mapped = tableError(error)
-    if (isMissing(error) || isMissing(mapped)) return new Map()
-    throw mapped
-  }
-}
-
-async function writeTable (links: ReadonlyMap<string, string>): Promise<void> {
-  try {
-    await asked(async () => { await getOrivon().fs.writeFile(LINK_TABLE, serializeTable(links)) })
-  } catch (error) {
-    throw tableError(error)
-  }
-}
-
-/** The page's `readFileSync`, the one synchronous read a realm without a twin has (ADR-0016), or `undefined` where the broker has none. */
-function plainReadSync (): (() => Uint8Array) | undefined {
-  const fs = getOrivon().fs as { readFileSync?: (path: string) => Uint8Array } | undefined
-  const read = fs?.readFileSync
-  return typeof read === 'function' ? () => read.call(fs, LINK_TABLE) : undefined
+interface Found {
+  readonly name: string
+  readonly entry: LinkEntry
 }
 
 /**
- * The table through the synchronous twin's `readFile`, or through `readFileSync` where there is no twin. A broker with
- * neither holds no table to read: its synchronous calls refuse by name.
+ * Adds what entry files say to the links this realm holds, then puts its own unwritten changes back on top. The files are
+ * remembered either way; a key `leaving` picks is one a removal is about to take away, so it is not added.
  */
-function readTableSync (): Map<string, string> {
-  const twin = trySyncFs()
-  const read = twin === undefined ? plainReadSync() : () => twin.readFile(LINK_TABLE)
-  if (read === undefined) return new Map()
-  try {
-    return parseTable(retriedSync(read))
-  } catch (error) {
-    const mapped = tableError(error)
-    if (isMissing(error) || isMissing(mapped)) return new Map()
-    throw mapped
+function learn (found: readonly Found[], leaving?: (key: string) => boolean): void {
+  let added = false
+  for (const { name, entry } of found) {
+    entryNames.set(name, entry.path)
+    if (leaving?.(entry.path) === true || entries.has(entry.path)) continue
+    entries.set(entry.path, entry.target)
+    added = true
   }
+  if (!added) return
+  for (const change of pending) applyChange(entries, change)
+  seenPlain.clear()
 }
 
-function writeTableSync (api: string, links: ReadonlyMap<string, string>): void {
-  const twin = syncFs(api)
-  try {
-    retriedSync(() => { twin.writeFile(LINK_TABLE, serializeTable(links)) })
-  } catch (error) {
-    throw tableError(error)
-  }
+/** The entry files in the folder this realm has not read, read. One that is gone, or not yet written whole, is not among them. */
+async function readNew (): Promise<Found[]> {
+  const fresh = (await listEntries()).filter((name) => !entryNames.has(name))
+  const read = await Promise.all(fresh.map(async (name) => ({ name, entry: await readEntry(name) })))
+  return read.flatMap(({ name, entry }) => (entry === undefined ? [] : [{ name, entry }]))
 }
 
-// ---- Loading and writing ------------------------------------------------------------------------------------------
+function readNewSync (twin: SyncOrivonFs): Found[] {
+  const found: Found[] = []
+  for (const name of listEntriesSync(twin)) {
+    if (entryNames.has(name)) continue
+    const entry = readEntrySync(twin, name)
+    if (entry !== undefined) found.push({ name, entry })
+  }
+  return found
+}
 
-/** Reads the table once, at this realm's first path call. */
+/** Lists the folder once, at this realm's first path call, and reads what is in it. */
 export async function loadTable (): Promise<void> {
   if (loaded) return
-  loading ??= readTable().then(
-    (links) => {
-      if (!loaded) { entries = links; loaded = true }
+  loading ??= readNew().then(
+    (found) => {
+      learn(found)
+      loaded = true
     },
     (error: unknown) => { loading = undefined; throw error }
   )
   await loading
 }
 
-/** loadTable's synchronous twin, over the synchronous channel or the page's `readFileSync`. */
+/**
+ * loadTable's synchronous twin, over the synchronous channel. Without one the folder cannot be listed: the realm goes on
+ * with the links it already holds (an asynchronous call loads them), and `readFileSync` and `existsSync`, the two calls
+ * that work without a channel, follow those.
+ */
 export function loadTableSync (): void {
   if (loaded) return
-  entries = readTableSync()
+  const twin = trySyncFs()
+  if (twin === undefined) return
+  learn(readNewSync(twin))
   loaded = true
 }
 
@@ -188,68 +137,13 @@ export function hasLinks (): boolean {
   return entries.size > 0
 }
 
-/** How many times a write that another realm's overwrote is made again over what the file then holds. */
-const WRITE_ROUNDS = 4
-
-/**
- * Writes this realm's changes into the file, after the writes queued before: the file is read again and the changes go
- * onto what it holds. Another realm may write between the read and the write, so the file is read once more and the
- * changes are made again over what it holds when it is not what was written.
- */
-export async function flushTable (): Promise<void> {
-  const run = async (): Promise<void> => {
-    if (pending.length === 0) return
-    const batch = pending
-    pending = []
-    try {
-      let links = new Map<string, string>()
-      for (let round = 0; round < WRITE_ROUNDS; round += 1) {
-        links = await readTable()
-        for (const change of batch) applyChange(links, change)
-        await writeTable(links)
-        if (sameLinks(await readTable(), links)) break
-      }
-      for (const change of pending) applyChange(links, change)
-      adopt(links)
-    } catch (error) {
-      pending = [...batch, ...pending]
-      throw error
-    }
-  }
-  const result = writing.then(run, run)
-  writing = result.catch(() => {})
-  await result
-}
-
-/** flushTable's synchronous twin: it runs at once, so a change made by an asynchronous call still waiting is written with it. */
-export function flushTableSync (api: string): void {
-  if (pending.length === 0) return
-  const batch = pending
-  pending = []
-  try {
-    let links = new Map<string, string>()
-    for (let round = 0; round < WRITE_ROUNDS; round += 1) {
-      links = readTableSync()
-      for (const change of batch) applyChange(links, change)
-      writeTableSync(api, links)
-      if (sameLinks(readTableSync(), links)) break
-    }
-    adopt(links)
-  } catch (error) {
-    pending = [...batch, ...pending]
-    throw error
-  }
-}
-
-/** Reads the file again, for an empty file the table does not name: another realm may have made the link since. A failure leaves what is known as it is. */
+/** Reads the folder again, for an empty file this realm has no entry for: another realm may have made the link since. A failure leaves what is known as it is. */
 async function reread (): Promise<void> {
   rereading ??= (async () => {
     try {
-      const links = await readTable()
-      for (const change of pending) applyChange(links, change)
-      adopt(links)
+      learn(await readNew())
     } catch {
-      // The stat that asked still answers; the table is asked again at the next empty file.
+      // The stat that asked still answers; the folder is asked again at the next empty file.
     } finally {
       rereading = undefined
     }
@@ -258,18 +152,142 @@ async function reread (): Promise<void> {
 }
 
 function rereadSync (): void {
+  const twin = trySyncFs()
+  if (twin === undefined) return
   try {
-    const links = readTableSync()
-    for (const change of pending) applyChange(links, change)
-    adopt(links)
+    learn(readNewSync(twin))
   } catch {
-    // As reread: the table is asked again at the next empty file.
+    // As reread: the folder is asked again at the next empty file.
   }
+}
+
+// ---- Writing the entry files --------------------------------------------------------------------------------------
+
+/** The entry files this realm knows for the keys `matches` picks, as name and key. */
+function filesOf (matches: (key: string) => boolean): Array<readonly [string, string]> {
+  return [...entryNames].filter(([, key]) => matches(key))
+}
+
+const matchesChange = (change: Change & { readonly kind: 'drop' | 'dropUnder' }): ((key: string) => boolean) =>
+  change.kind === 'drop' ? (key) => key === change.key : (key) => under(key, change.key)
+
+/** Makes one change on the entry files. A `dropUnder` first learns of the entries other realms made under the folder since this one looked, so they go too. */
+async function applyOp (op: Change): Promise<void> {
+  if (op.kind === 'set') {
+    const made = await createEntry(op.key, op.target, false)
+    if (made !== 'taken') entryNames.set(made.name, op.key)
+    return
+  }
+  if (op.kind === 'dropUnder') learn(await readNew(), (key) => under(key, op.key))
+  for (const [name, key] of filesOf(matchesChange(op))) {
+    await removeEntry(name, key)
+    entryNames.delete(name)
+  }
+}
+
+function applyOpSync (twin: SyncOrivonFs, op: Change): void {
+  if (op.kind === 'set') {
+    const made = createEntrySync(twin, op.key, op.target, false)
+    if (made !== 'taken') entryNames.set(made.name, op.key)
+    return
+  }
+  if (op.kind === 'dropUnder') learn(readNewSync(twin), (key) => under(key, op.key))
+  for (const [name, key] of filesOf(matchesChange(op))) {
+    removeEntrySync(twin, name, key)
+    entryNames.delete(name)
+  }
+}
+
+/** Makes the pending changes, in order. One that fails stops there, and it and those after it stay pending for the next write. */
+async function applyPending (): Promise<void> {
+  if (pending.length === 0) return
+  const batch = pending
+  pending = []
+  let done = 0
+  try {
+    for (const op of batch) {
+      await applyOp(op)
+      done += 1
+    }
+  } catch (error) {
+    pending = [...batch.slice(done), ...pending]
+    throw error
+  }
+}
+
+function applyPendingSync (twin: SyncOrivonFs): void {
+  const batch = pending
+  pending = []
+  let done = 0
+  try {
+    for (const op of batch) {
+      applyOpSync(twin, op)
+      done += 1
+    }
+  } catch (error) {
+    pending = [...batch.slice(done), ...pending]
+    throw error
+  }
+}
+
+/** Runs `task` after the writes this realm queued before it. */
+async function afterWrites<T> (task: () => Promise<T>): Promise<T> {
+  const result = writing.then(task, task)
+  writing = result.catch(() => {})
+  return await result
+}
+
+/** Writes this realm's pending changes to the entry files, after the writes queued before. */
+export async function flushTable (): Promise<void> {
+  await afterWrites(applyPending)
+}
+
+/** flushTable's synchronous twin: it runs at once, so a change made by an asynchronous call still waiting is written with it. */
+export function flushTableSync (api: string): void {
+  if (pending.length === 0) return
+  applyPendingSync(syncFs(api))
+}
+
+/**
+ * Makes the entry of a new link, after the changes pending: its own file, made exclusively where the call allows it, so a
+ * link another realm made is never overwritten. `false` when another realm already holds an entry for `key`. An entry this
+ * realm itself still holds for `key` belongs to a link whose file is gone (the caller found the path free), and is replaced.
+ */
+export async function makeLink (key: string, target: string): Promise<boolean> {
+  return await afterWrites(async () => {
+    await applyPending()
+    if (entries.has(key)) {
+      await applyOp({ kind: 'drop', key })
+      entries.delete(key)
+    }
+    const made = await createEntry(key, target, true)
+    if (made === 'taken') return false
+    entryNames.set(made.name, key)
+    entries.set(key, target)
+    seenPlain.clear()
+    return true
+  })
+}
+
+/** makeLink, blocking. */
+export function makeLinkSync (api: string, key: string, target: string): boolean {
+  const twin = syncFs(api)
+  if (pending.length > 0) applyPendingSync(twin)
+  if (entries.has(key)) {
+    applyOpSync(twin, { kind: 'drop', key })
+    entries.delete(key)
+  }
+  const made = createEntrySync(twin, key, target, true)
+  if (made === 'taken') return false
+  entryNames.set(made.name, key)
+  entries.set(key, target)
+  seenPlain.clear()
+  return true
 }
 
 // ---- Changes ------------------------------------------------------------------------------------------------------
 
-/** `confined` as the table names it: no `./`, no trailing slash, and not the root. */
+/** `confined` as the entries name it: no `./`, no trailing slash, and not the root. */
 export function keyOf (confined: string): string {
   return normalize(confined).replace(/^\.\//, '').replace(/(.)\/+$/, '$1')
 }
@@ -278,14 +296,10 @@ export function linkAt (key: string): string | undefined {
   return entries.get(key)
 }
 
-/** Whether the table names `key` or anything inside it. */
+/** Whether this realm holds a link at `key` or anything inside it. */
 export function touchesLinks (key: string): boolean {
   for (const name of entries.keys()) if (under(name, key)) return true
   return false
-}
-
-export function addLink (key: string, target: string): void {
-  commit({ kind: 'set', key, target })
 }
 
 export function dropLink (key: string): void {
@@ -297,12 +311,13 @@ export function dropLinksUnder (key: string): void {
   commit({ kind: 'dropUnder', key })
 }
 
-/** A rename: the links at and inside `from` go to `to`, and any at or inside `to` are gone. */
+/** A rename: the links at and inside `from` go to `to`, and any at or inside `to` are gone. The new entries are made before the old ones are removed. */
 export function moveLinks (from: string, to: string): void {
+  if (from === to) return
   const moved = [...entries].filter(([key]) => under(key, from))
   commit({ kind: 'dropUnder', key: to })
-  commit({ kind: 'dropUnder', key: from })
   for (const [key, target] of moved) commit({ kind: 'set', key: `${to}${key.slice(from.length)}`, target })
+  commit({ kind: 'dropUnder', key: from })
 }
 
 // ---- Telling a link from a file -----------------------------------------------------------------------------------
@@ -317,9 +332,10 @@ function remember (key: string): void {
 }
 
 /**
- * The target of the link whose file at `key` has this `stat`, or `undefined` when it is not one. The table naming a
- * path whose file is not empty any more is stale, and is dropped (written with the next change). An empty file the table
- * does not name may be a link another realm made, so the table is read again, once for each such path until it changes.
+ * The target of the link whose file at `key` has this `stat`, or `undefined` when it is not one. An entry for a path whose
+ * file is not empty any more is stale, and is dropped (its file removed with the next change). An empty file this realm has
+ * no entry for may be a link another realm made, so the folder is read again for entries it has not read, once for each such
+ * path until the links change.
  */
 export async function linkTargetOf (key: string, stat: FileStat): Promise<string | undefined> {
   if (!isEmptyFile(stat)) {
@@ -345,7 +361,7 @@ export function linkTargetOfSync (key: string, stat: FileStat): string | undefin
   return entries.get(key)
 }
 
-/** A path that was followed ended at an empty file: whether the table, read again, now names it, so the path is resolved once more. */
+/** A path that was followed ended at an empty file: whether the entries, read again, now name it, so the path is resolved once more. */
 export async function meetsNewLink (key: string, stat: FileStat): Promise<boolean> {
   if (!isEmptyFile(stat) || entries.has(key) || seenPlain.has(key)) return false
   return (await linkTargetOf(key, stat)) !== undefined
@@ -356,7 +372,7 @@ export function meetsNewLinkSync (key: string, stat: FileStat): boolean {
   return linkTargetOfSync(key, stat) !== undefined
 }
 
-/** A path's file is gone: the table need not keep it. */
+/** A path's file is gone: its entry need not be kept. */
 export function forgetMissing (key: string): void {
   if (entries.has(key)) dropLink(key)
 }
