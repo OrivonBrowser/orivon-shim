@@ -95,8 +95,8 @@ answers, and the rule by which a path names a listed file. The launch and the Wo
 page the build lists hidden, and `hidden-frame.ts` adds that page to the tab's document as an `<iframe>` that is laid
 out and never painted. As in Electron, where each window is a renderer with a Node environment of its own, the boot in
 the frame's page loads the runtime script there: its first module (`src/shim/bundler/frame-globals.ts`) gives the frame
-Node's globals of its own (`process`, whose `env` begins as a copy of the tab's, `Buffer`, `setImmediate`,
-`clearImmediate`, and `global`, the frame's window) and the tab's `orivon`, and the runtime it composes there answers
+Node's globals of its own (`process`, whose `env` begins as a copy of the tab's, `Buffer`, the timer functions
+(`setTimeout`, `setInterval`, `setImmediate` and their clear functions), and `global`, the frame's window) and the tab's `orivon`, and the runtime it composes there answers
 built-ins evaluated in the frame. So an array, a plain object, a promise, bytes or an error a module hands the page is
 the page's own, and a module's state (its open files, sockets and listeners) is the window's. What stays one per tab
 is what the browser gives per tab: the origin and its grants, so a socket the frame opens is the site's, and the

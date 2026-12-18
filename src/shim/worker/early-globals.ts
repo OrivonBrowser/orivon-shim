@@ -1,4 +1,4 @@
-// Installs the shim's process, global and setImmediate on the Worker before
+// Installs the shim's process, global and timer functions on the Worker before
 // any other module of the runtime evaluates: runtime.ts imports this first,
 // because polyfills in its graph read `process` while they load, as they do
 // in an app tab, where the preload installs it before any app script runs.
