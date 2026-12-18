@@ -11,7 +11,6 @@ import { otherFsMember } from '../fs.js'
 
 const classify = otherFsMember
 
-export const Dir = refusingExport('Dir', classify)
 export const Dirent = refusingExport('Dirent', classify)
 export const FileReadStream = refusingExport('FileReadStream', classify)
 export const FileWriteStream = refusingExport('FileWriteStream', classify)
@@ -42,8 +41,6 @@ export const lutimes = refusingExport('lutimes', classify)
 export const lutimesSync = refusingExport('lutimesSync', classify)
 export const mkdtempDisposableSync = refusingExport('mkdtempDisposableSync', classify)
 export const openAsBlob = refusingExport('openAsBlob', classify)
-export const opendir = refusingExport('opendir', classify)
-export const opendirSync = refusingExport('opendirSync', classify)
 export const readv = refusingExport('readv', classify)
 export const readvSync = refusingExport('readvSync', classify)
 export const statfs = refusingExport('statfs', classify)
@@ -56,8 +53,6 @@ export const unwatchFile = refusingExport('unwatchFile', classify)
 export const utimes = refusingExport('utimes', classify)
 export const utimesSync = refusingExport('utimesSync', classify)
 export const watchFile = refusingExport('watchFile', classify)
-export const writev = refusingExport('writev', classify)
-export const writevSync = refusingExport('writevSync', classify)
 
 /**
  * Node `fs` members this file has no stand-in for: real Node exposes each

@@ -5,6 +5,7 @@
 // `fs.promises.constants`.
 
 import { openHandle } from './handle.js'
+import { doOpendir, type Dir, type OpendirOptions } from './dir.js'
 import { doCopyFile, doCp, doMkdtemp, type CpOptions } from './copy.js'
 import { doChmod } from './permissions.js'
 import { watchPromise } from './watch.js'
@@ -43,6 +44,10 @@ async function readdir (path: PathLike, options: ReaddirOptions & { encoding: 'b
 async function readdir (path: PathLike, options?: ReaddirOptions | string | null): Promise<readonly string[]>
 async function readdir (path: PathLike, options?: ReaddirOptions | string | null): Promise<ReadonlyArray<string | Uint8Array | NodeDirent>> {
   return await doReaddir(path, options)
+}
+
+async function opendir (path: PathLike, options?: OpendirOptions | string | null): Promise<Dir> {
+  return await doOpendir(path, options)
 }
 
 async function stat (path: PathLike): Promise<NodeStats> {
@@ -112,6 +117,7 @@ function otherFsPromisesMember (prop: string) {
 
 export const promises = refusingProxy({
   open: openHandle,
+  opendir,
   access,
   chmod,
   lchmod: chmod,
@@ -139,6 +145,6 @@ export const promises = refusingProxy({
 
 // The `fs/promises` module target (module-map.ts) is this file itself: the
 // same object as fs.promises, as default export and as named members.
-export { openHandle as open, access, chmod, chmod as lchmod, watchPromise as watch, readFile, writeFile, appendFile, rename, unlink, rmdir, realpath, readlink, mkdir, readdir, stat, lstat, rm, copyFile, cp, mkdtemp }
+export { openHandle as open, opendir, access, chmod, chmod as lchmod, watchPromise as watch, readFile, writeFile, appendFile, rename, unlink, rmdir, realpath, readlink, mkdir, readdir, stat, lstat, rm, copyFile, cp, mkdtemp }
 export const constants = FS_CONSTANTS
 export default promises

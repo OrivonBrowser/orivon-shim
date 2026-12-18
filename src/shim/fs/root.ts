@@ -33,9 +33,9 @@ export function rootStat (): FileStat { return ROOT_STAT }
 /** readFile/writeFile/appendFile/readFileSync on the root: a directory is not a file, as in Node. */
 export function rootIsDirectoryError (syscall: string): never { throw fsError('EISDIR', 'illegal operation on a directory', syscall) }
 
-/** The one root call with no local answer: listing it needs the broker, which refuses the root. */
-export function rootReaddirError (): never {
-  throw fsError('EACCES', "permission denied (orivon.fs cannot list the app's root directory itself; list a folder inside it)", 'scandir')
+/** The one root call with no local answer: listing it needs the broker, which refuses the root. `syscall` is the call that asked (`scandir` for `readdir`, `opendir`). */
+export function rootReaddirError (syscall = 'scandir'): never {
+  throw fsError('EACCES', "permission denied (orivon.fs cannot list the app's root directory itself; list a folder inside it)", syscall)
 }
 
 /** rm/rmdir/unlink/rename of the root: it is where the app's files live, and nothing may remove or move it. */

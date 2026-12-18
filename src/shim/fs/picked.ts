@@ -17,7 +17,8 @@ export const READ_CHUNK = 1024 * 1024
 
 interface PickedOps {
   readonly stat: (rel: string) => Promise<FileStat>
-  readonly readdir: (rel: string) => Promise<readonly string[]>
+  /** `syscall` names the call that asked (`scandir` for `readdir`, `opendir`) in the errors a pick raises itself. */
+  readonly readdir: (rel: string, syscall?: string) => Promise<readonly string[]>
   readonly mkdir: (rel: string, opts: { recursive?: boolean } | undefined) => Promise<void>
   readonly rm: (rel: string, opts: { recursive?: boolean } | undefined) => Promise<void>
   readonly rename: (from: string, to: string) => Promise<void>
@@ -137,9 +138,9 @@ function fileOps (entry: Extract<PickedEntry, { kind: 'file' }>): PickedOps {
       if (rel === name) return await guarded(async () => await handle.stat())
       throw missing('stat', rel)
     },
-    readdir: async (rel) => {
+    readdir: async (rel, syscall = 'scandir') => {
       if (rel === '') return [name]
-      throw rel === name ? fsError('ENOTDIR', 'not a directory', 'scandir', rel) : missing('scandir', rel)
+      throw rel === name ? fsError('ENOTDIR', 'not a directory', syscall, rel) : missing(syscall, rel)
     },
     mkdir: async (rel, opts) => {
       if (rel === '') { assertRootMkdirAllowed(opts); return }
@@ -206,8 +207,8 @@ export async function pickedStat (target: PickedTarget): Promise<FileStat> {
   return await target.ops.stat(target.rel)
 }
 
-export async function pickedReaddir (target: PickedTarget): Promise<readonly string[]> {
-  return await target.ops.readdir(target.rel)
+export async function pickedReaddir (target: PickedTarget, syscall = 'scandir'): Promise<readonly string[]> {
+  return await target.ops.readdir(target.rel, syscall)
 }
 
 export async function pickedMkdir (target: PickedTarget, opts: { recursive?: boolean } | undefined): Promise<void> {

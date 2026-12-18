@@ -110,8 +110,14 @@ export async function doMkdir (path: PathLike, opts: MkdirOptions | undefined): 
   if (!existed) announce(confined, 'rename')
 }
 
-export async function doReaddir (path: PathLike, options: ReaddirOptions | string | null | undefined): Promise<ReadonlyArray<string | Uint8Array | NodeDirent>> {
-  const picked = pickedTarget(path, 'scandir')
+/**
+ * `readdir`'s listing, and `opendir`'s: `syscall` is the call Node names in the errors of the one that asked (`scandir`
+ * for `readdir`, `opendir`), so a missing path, a file and the root read as Node's for either.
+ */
+export async function doReaddir (path: PathLike, options: ReaddirOptions & { withFileTypes: true }, syscall?: string): Promise<readonly NodeDirent[]>
+export async function doReaddir (path: PathLike, options: ReaddirOptions | string | null | undefined, syscall?: string): Promise<ReadonlyArray<string | Uint8Array | NodeDirent>>
+export async function doReaddir (path: PathLike, options: ReaddirOptions | string | null | undefined, syscall = 'scandir'): Promise<ReadonlyArray<string | Uint8Array | NodeDirent>> {
+  const picked = pickedTarget(path, syscall)
   let confined = ''
   let names: readonly string[]
   let statOf: (name: string) => Promise<FileStat | undefined>
@@ -121,13 +127,13 @@ export async function doReaddir (path: PathLike, options: ReaddirOptions | strin
     names = [ancestor.child]
     statOf = async () => ancestorStat()
   } else if (picked !== undefined) {
-    names = await pickedReaddir(picked)
+    names = await pickedReaddir(picked, syscall)
     statOf = async (name) => await picked.ops.stat(join(picked.rel, name)).catch(() => undefined)
   } else {
-    confined = await confine(path, 'scandir')
-    if (isRootPath(confined)) rootReaddirError()
+    confined = await confine(path, syscall)
+    if (isRootPath(confined)) rootReaddirError(syscall)
     const inApp = confined
-    names = await guarded(async () => await getOrivon().fs.readdir(inApp), { syscall: 'scandir', path })
+    names = await guarded(async () => await getOrivon().fs.readdir(inApp), { syscall, path })
     statOf = async (name) => await getOrivon().fs.stat(join(inApp, name)).catch(() => undefined)
   }
   if (typeof options === 'object' && options?.withFileTypes === true) {

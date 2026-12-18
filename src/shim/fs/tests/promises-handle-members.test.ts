@@ -1,5 +1,5 @@
 // The `FileHandle` that `fs.promises.open` returns carries the members of Node's that the package can honour over
-// `orivon.fs`. The table names the ones it lacks: `readLines`, `readv`, `writev`, `utimes`, `chown`, `getAsyncId` and
+// `orivon.fs`. The table names the ones it lacks: `readLines`, `readv`, `utimes`, `chown`, `getAsyncId` and
 // `readableWebStream` read `undefined` (a library that probes for one takes its fallback), and `createReadStream` and
 // `createWriteStream` exist and refuse by name. Each is read beside the handle Node's `fs/promises` gives.
 
@@ -14,9 +14,9 @@ import { createFakeFileHandle } from '../../tests/support/fake-file-handle.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 
-const ABSENT = ['readLines', 'readv', 'writev', 'utimes', 'chown', 'getAsyncId', 'readableWebStream']
+const ABSENT = ['readLines', 'readv', 'utimes', 'chown', 'getAsyncId', 'readableWebStream']
 const REFUSED = ['createReadStream', 'createWriteStream']
-const HELD = ['appendFile', 'chmod', 'close', 'datasync', 'read', 'readFile', 'stat', 'sync', 'truncate', 'write', 'writeFile']
+const HELD = ['appendFile', 'chmod', 'close', 'datasync', 'read', 'readFile', 'stat', 'sync', 'truncate', 'write', 'writeFile', 'writev']
 
 afterEach(() => {
   delete (globalThis as GlobalWithOrivon).orivon
@@ -83,13 +83,13 @@ describe('the FileHandle of fs.promises.open', () => {
     }
   }
 
-  it('lacks, of the members Node\'s carries beside its event emitter\'s, only the seven', async () => {
+  it('lacks, of the members Node\'s carries beside its event emitter\'s, only the six', async () => {
     const { node, shim } = await bothNames()
     const emitter = new Set(Object.getOwnPropertyNames(EventEmitter.prototype).concat(['_events', '_eventsCount', '_maxListeners']))
     expect(node.filter((name) => !shim.includes(name) && !emitter.has(name)).sort()).toEqual([...ABSENT].sort())
   })
 
-  it('lacks only the seven the table names, the members of the event emitter it is among them that it has', async () => {
+  it('lacks only the six the table names, the members of the event emitter it is among them that it has', async () => {
     const { node, shim } = await bothNames()
     expect(node.filter((name) => !shim.includes(name)).sort()).toEqual([...ABSENT].sort())
   })
