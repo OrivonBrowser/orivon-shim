@@ -170,7 +170,7 @@
         {
           "level": "different",
           "members": ["symlink", "symlinkSync"],
-          "note": "The shim keeps a link itself, as an empty file and an entry in `.orivon-shim-links.json` at the site's root, so only the shim's own `fs` sees it: a WASI program, a child process and the disk see an empty file. A link that leads outside the site's files fails `EACCES` when it is followed, one that leads to a picked path is refused when followed, and none can be made under `/orivon/picked` (`EPERM`). `type` is accepted and changes nothing. A link another Worker or the page made is learnt when a `stat` or `lstat` meets its empty file. `symlinkSync` works on the page, and in a Worker it needs `crossOriginIsolated`.",
+          "note": "The shim keeps a link itself, as an empty file and an entry file of its own in `.orivon-shim-links/` at the site's root, so only the shim's own `fs` sees it: a WASI program, a child process and the disk see an empty file. A link that leads outside the site's files fails `EACCES` when it is followed, one that leads to a picked path is refused when followed, and none can be made under `/orivon/picked` (`EPERM`). `type` is accepted and changes nothing. A link another Worker or the page made is learnt when a `stat` or `lstat` meets its empty file. `symlinkSync` works on the page, and in a Worker it needs `crossOriginIsolated`.",
           "report": "links exist only for this site's own fs calls",
           "absent": false
         },
@@ -344,7 +344,7 @@
         {
           "level": "different",
           "members": ["symlink"],
-          "note": "The shim keeps a link itself, as an empty file and an entry in `.orivon-shim-links.json` at the site's root, so only the shim's own `fs` sees it: a WASI program, a child process and the disk see an empty file. A link that leads outside the site's files fails `EACCES` when it is followed, one that leads to a picked path is refused when followed, and none can be made under `/orivon/picked` (`EPERM`). `type` is accepted and changes nothing. A link another Worker or the page made is learnt when a `stat` or `lstat` meets its empty file.",
+          "note": "The shim keeps a link itself, as an empty file and an entry file of its own in `.orivon-shim-links/` at the site's root, so only the shim's own `fs` sees it: a WASI program, a child process and the disk see an empty file. A link that leads outside the site's files fails `EACCES` when it is followed, one that leads to a picked path is refused when followed, and none can be made under `/orivon/picked` (`EPERM`). `type` is accepted and changes nothing. A link another Worker or the page made is learnt when a `stat` or `lstat` meets its empty file.",
           "report": "links exist only for this site's own fs calls",
           "absent": false
         },
