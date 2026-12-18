@@ -3,7 +3,7 @@
 **What lives here.** Callback `fs`, `fs.promises`, `FileHandle`, `Dir` and the `fs` streams, all over
 one shared async core (`core.ts`) so the two surfaces cannot drift. `handle.ts` rebuilds Node's
 implicit file position (`cursor.ts` holds it), which `orivon.fs` deliberately lacks. `links.ts` keeps the symbolic links
-`orivon.fs` has none of, and `paths.ts` follows them in the one step every path goes through.
+`orivon.fs` has none of (`link-store.ts` reads and writes their entry files), and `paths.ts` follows them in the one step every path goes through.
 
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
 [`../encoding.ts`](../encoding.ts), [`../unimplemented.ts`](../unimplemented.ts),
@@ -130,41 +130,53 @@ streams; `@seald-io/nedb` calls both on every load and compaction (`streams.ts`)
 64 KiB round trip per chunk. **Open:** whether this is permanent; once a port carries a file's
 bytes to the page, `streams.ts` can move onto the handle's streams with no app-facing change.
 
-**Symbolic links are kept by the shim, in a table, and followed where a path is confined** (`links.ts`, `paths.ts`; provisional). `orivon.fs`
+**Symbolic links are kept by the shim, one entry file each, and followed where a path is confined** (`links.ts`, `link-store.ts`, `paths.ts`; provisional). `orivon.fs`
 has no `symlink`, `readlink` or link-aware `lstat`, and a library that makes a link and reads it back (a drive or sync library) needs
 all three. Real links through new `orivon.fs` members would settle it, and are a change to `src/contracts/`; until then nothing
 there changes, only the shim's `fs` sees a link, and a WASI program, a child process and the disk see an empty file.
 
-- *A link is two things:* a zero-length regular file at its path, and an entry in a table, one JSON file at the app's root,
-  `.orivon-shim-links.json`, `{ "version": 1, "links": { "<path from the root>": "<target as written>" } }`. The file keeps the
-  parent's listing, a `rename` and a removal working through `orivon.fs` untouched. A path is a link while both exist: `lstat`,
-  `readlink` and a listing check the file, and an entry whose file is missing or no longer empty is dropped with the next write
-  of the table. The root cannot be listed (`readdir` of it is `EACCES`, below), so the table file is never in a listing.
-- *Each realm* (the page, a Worker) reads the table once, at its first path call, and keeps it in memory; a call on the root alone,
-  or on a path outside the app's files, asks nothing. A realm with no link resolves a path with no broker call of its own. Writes
-  go through a queue, one realm at a time, and write the whole file after reading it again and making the realm's own changes on
-  what it finds; the file is read once more and the changes made again if another realm wrote in between. The synchronous family reads and
-  writes over the synchronous twin (the page's `readFileSync` for a call that works without one). A realm learns of a link another
-  realm made when a `stat` or `lstat`, or a listing with file types, meets an empty file its table does not name: it reads the table
-  again, once for each such path until the table changes. A call that is not a `stat` does not look, so a `readFile` of a link
-  nobody has `stat`ed reads the empty file.
+- *A link is two things:* a zero-length regular file at its path, and an entry file of its own in the folder `.orivon-shim-links/` at the
+  app's root, `{"version":1,"path":"<path from the root>","target":"<target as written>"}`. The entry's name is the 16 lowercase hex digits of
+  the FNV-1a 64-bit hash of the path's UTF-8 bytes (`link-entry-name.ts`): safe on Windows and on a disk that ignores case, and as short as
+  it is for a path of any depth. Where another path already holds a name, the next free `<name>-1`, `<name>-2`, ... is used, and the
+  file's `path` says whose it is. The empty file keeps the parent's listing, a `rename` and a removal working through `orivon.fs`
+  untouched. A path is a link while both exist: `lstat`, `readlink` and a listing check the file, and an entry whose file is missing or no
+  longer empty is dropped (its file removed) with the next change. The root cannot be listed (`readdir` of it is `EACCES`, below), so the
+  folder is never in a listing.
+- *Each realm* (the page, a Worker) lists the folder once, at its first path call, reads each entry and keeps the links in memory; a missing
+  folder is no links and costs that one call, and a call on the root alone, or on a path outside the app's files, asks nothing. A realm
+  with no link resolves a path with no broker call of its own. *A change touches only its own entry files*, so no realm rewrites another's
+  and the links two realms make at the same moment are all kept: `symlink` makes the entry with `open` and `wx` (making the folder when it
+  is missing), then the empty file; a removal removes the entry, and only when the file still holds that link's path, so a name another
+  path took meanwhile is left alone; `rename` makes the new entry before it removes the old one, a folder's links with it; `rm -r` and
+  `rmdir -r` remove the entries under the folder, those another realm made there since this one looked included. A realm learns of a
+  link another realm made when a `stat` or `lstat`, or a listing with file types, meets an empty file it holds no entry for: it lists the
+  folder again and reads only the entries it has not read, once for each such path until its links change. A file in the folder that is
+  not named as an entry is never read, and one that is not yet a whole entry (another realm is between making it and writing it) is read
+  again at the next listing. A call that is not a `stat` does not look, so a `readFile` of a link nobody has `stat`ed reads the empty file.
+  The synchronous family lists and reads over the synchronous twin. Without a twin the folder cannot be listed, so a realm follows the
+  links an asynchronous call has loaded, and `readFileSync` and `existsSync`, the two calls that work without a twin, otherwise read the
+  empty file.
 - *Following* is one step in `confine` and `confineSync` (and `toLinkedConfinedPath`, for `readFileSync`), before the path is confined, never
-  call by call. Each link in the path is replaced by its target from the table in memory, left to right: a relative target resolves
+  call by call. Each link in the path is replaced by its target from the links in memory, left to right: a relative target resolves
   against the link's folder, an absolute one is a guest path, a `..` is the folder the path has reached (after a link, its target's
   parent), and a path through more than 40 links is `ELOOP`. The result is then confined as any path is, so a link whose target leaves the
   app's files, or leads to a picked path (which only the pick's own handle answers), fails as such a path fails and nothing outside
   becomes reachable. Every call that takes a path follows every component, the last included, except `lstat`, `readlink`, `symlink`, `unlink`,
   `rm`, `rmdir` and `rename`, which leave the last alone: `unlink` and `rm` remove the link and never its target, and `rename` moves it.
 - *The calls.* `symlink(target, path)` stores the target as written (a Buffer or URL as its text), is `EEXIST` when the path exists
-  (a link included) and `ENOENT` when its folder does not, and is `EPERM` under `/orivon/picked`, since a pick holds no table; `type` changes
-  nothing. It writes the table entry first and the empty file second, so an empty file another realm finds already has its entry. `readlink`
+  (a link included) and `ENOENT` when its folder does not, and is `EPERM` under `/orivon/picked`, since a pick holds no entry files; `type` changes
+  nothing. It makes the entry file first and the empty file second, so an empty file another realm finds already has its entry; when another realm already holds an entry for the path, the call is `EEXIST` and that link is left as it is. `readlink`
   answers the target in the encoding asked, `EINVAL` for a path that is not a link and `ENOENT` for a missing one, in Node's shape. `lstat` of a link has
   `isSymbolicLink()`, the byte length of the target as `size` and mode `0o120777`; `Dirent`s say the same. `rm -r` and `rmdir -r` drop the entries
   under the folder, and `rename` moves a link's entry, those under a folder with it, and drops any at the destination. `copyFile` and `cp` read their
   source through the following calls, so a link copies as its target's content. `link` and `linkSync` (hard links) stay refused by name.
-- *Limits.* The table is read and written by this shim only: a link made by a program outside it (the broker's own, which it follows inside the root
-  and denies outside it) is not one here. A realm that makes links through the asynchronous and the synchronous family in the same instant can lose
-  one. `mkdir` of a dangling link makes its target where Node says `EEXIST`, and `open` with `wx` on a link follows it where Node says `EEXIST`.
+- *Limits.* The entries are read and written by this shim only: a link made by a program outside it (the broker's own, which it follows inside the root
+  and denies outside it) is not one here. Two realms that make the *same* link at the same instant race: through `open` with `wx` one makes the
+  entry and the other is `EEXIST`, but the page's synchronous channel has no `wx` for a write, so there the call looks for the entry and then
+  writes it, and both may pass the look, as two processes on one disk would. A realm that changes one path through the asynchronous and the
+  synchronous family in the same instant can leave the entry and the file out of step. `mkdir` of a dangling link makes its target where Node
+  says `EEXIST`, and `open` with `wx` on a link follows it where Node says `EEXIST`.
 
 **`readlink` of a path that is not a link answers as Node does** (`core.ts`'s `doReadlink`, `core-sync.ts`'s `doReadlinkSync`): a path that exists is
 `EINVAL` and one that does not is `ENOENT`, both in Node's shape (`code`, `errno`, `syscall` `readlink`, `path` as written); a path beside the

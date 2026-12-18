@@ -1,13 +1,15 @@
-// Symbolic links kept by the shim itself (fs/links.ts): a zero-length file at the link's path and an entry in a table at
-// the app's root. These run the shim's `fs` over a real temporary directory (tests/support/real-disk-fs.ts), so what a
-// link leaves on disk is read back off the disk, and a second module instance over the same directory is a second realm.
+// Symbolic links kept by the shim itself (fs/links.ts): a zero-length file at the link's path and an entry file of its own
+// in a folder at the app's root. These run the shim's `fs` over a real temporary directory (tests/support/real-disk-fs.ts),
+// so what a link leaves on disk is read back off the disk, and a second module instance over the same directory is a
+// second realm.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { createFakeDirectoryHandle } from '../../tests/support/fake-directory-handle.js'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
-import { LINK_TABLE } from '../links.js'
+import { entryNameFor } from '../link-entry-name.js'
+import { LINK_DIR } from '../link-store.js'
 
 const SYNCHRONOUS = Symbol.for('orivon.synchronous')
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
@@ -18,6 +20,7 @@ let disk: RealDiskFs | undefined
 
 afterEach(async () => {
   delete (globalThis as GlobalWithOrivon).orivon
+  vi.doUnmock('../link-entry-name.js')
   vi.resetModules()
   await disk?.cleanup()
   disk = undefined
@@ -49,7 +52,7 @@ async function load (twin?: 'worker' | 'page'): Promise<Loaded> {
   return { fs: await import('../fs.js'), disk: made, calls }
 }
 
-/** A second realm: a new instance of the shim over the same orivon, with a table of its own in memory. */
+/** A second realm: a new instance of the shim over the same orivon, with the links of its own in memory. */
 async function anotherRealm (): Promise<Fs> {
   vi.resetModules()
   return await import('../fs.js')
@@ -64,9 +67,87 @@ async function failure (run: () => unknown): Promise<Coded> {
   throw new Error('did not fail')
 }
 
-/** The links the table file holds, read off the disk. */
-async function tableOnDisk (made: RealDiskFs): Promise<Record<string, string>> {
-  return (JSON.parse(await made.readRealFile(LINK_TABLE)) as { links: Record<string, string> }).links
+/** The entry files of the links folder, read off the disk, by name. */
+async function entryFilesOnDisk (made: RealDiskFs): Promise<Record<string, string>> {
+  const found: Record<string, string> = {}
+  let names: readonly string[]
+  try {
+    names = await made.orivon.fs.readdir(LINK_DIR)
+  } catch {
+    return found
+  }
+  for (const name of names) found[name] = await made.readRealFile(`${LINK_DIR}/${name}`)
+  return found
+}
+
+/** The links the entry files hold, each key with its target. */
+async function linksOnDisk (made: RealDiskFs): Promise<Record<string, string>> {
+  const links: Record<string, string> = {}
+  for (const content of Object.values(await entryFilesOnDisk(made))) {
+    const entry = JSON.parse(content) as { path: string, target: string }
+    links[entry.path] = entry.target
+  }
+  return links
+}
+
+/** Every key gets this one name, so two keys always meet on it: the series of names after it is what keeps them apart. */
+const SHARED_NAME = '00000000000000ff'
+
+function everyKeyOneName (): void {
+  vi.doMock('../link-entry-name.js', () => ({ entryNameFor: () => SHARED_NAME }))
+}
+
+/**
+ * Parks the first `count` attempts to create an entry file at a gate, so a test, not timing, decides in which order the
+ * realms write: a realm is parked after it listed the folder and before it wrote anything. A later attempt (one made again
+ * once the folder exists) goes through.
+ */
+function holdEntryCreation (count: number): { whenParked: (count: number) => Promise<void>, release: (index: number) => void } {
+  const global = globalThis as GlobalWithOrivon
+  const real = global.orivon as Orivon
+  const parked: Array<() => void> = []
+  const watchers: Array<{ count: number, resolve: () => void }> = []
+  global.orivon = {
+    ...real,
+    fs: {
+      ...real.fs,
+      open: async (path: string, flags: never) => {
+        if (path.startsWith(`${LINK_DIR}/`) && parked.length < count) {
+          await new Promise<void>((resolve) => {
+            parked.push(resolve)
+            for (const watcher of watchers) if (parked.length >= watcher.count) watcher.resolve()
+          })
+        }
+        return await real.fs.open(path, flags)
+      }
+    }
+  } as unknown as Orivon
+  return {
+    whenParked: async (count) => {
+      if (parked.length >= count) return
+      await new Promise<void>((resolve) => { watchers.push({ count, resolve }) })
+    },
+    release: (index) => { parked[index]?.() }
+  }
+}
+
+/** Runs `hook` once, just before the synchronous twin first touches an entry file: the instant between a realm's listing and its write. */
+function beforeFirstEntryWrite (hook: () => void): void {
+  const twin = (globalThis as GlobalWithOrivon).orivon as unknown as Record<symbol, { fs: Record<string, ((path: string, ...rest: unknown[]) => unknown) | undefined> }>
+  const channel = twin[SYNCHRONOUS]?.fs
+  if (channel === undefined) throw new Error('no synchronous twin to hook')
+  let armed = true
+  for (const name of ['open', 'stat', 'writeFile']) {
+    const real = channel[name]
+    if (real === undefined) continue
+    channel[name] = (path: string, ...rest: unknown[]) => {
+      if (armed && path.startsWith(`${LINK_DIR}/`)) {
+        armed = false
+        hook()
+      }
+      return real(path, ...rest)
+    }
+  }
 }
 
 const text = async (fs: Fs, path: string): Promise<string> => await fs.promises.readFile(path, 'utf8') as string
@@ -100,15 +181,15 @@ describe("a program's way with links: the sequence a drive library makes", () =>
     expect(await text(fs, 'drive/docs/a.txt')).toBe('alpha')
     expect(await made.existsOnDisk('drive/latest')).toBe(false)
     expect(await failure(async () => await fs.promises.lstat('drive/latest'))).toMatchObject({ code: 'ENOENT' })
-    expect(await tableOnDisk(made)).toEqual({})
+    expect(await linksOnDisk(made)).toEqual({})
   })
 
-  it('leaves a zero-length file where the link is, and the table at the app\'s root, for everything else to see', async () => {
+  it('leaves a zero-length file where the link is, and its entry file in a folder at the app\'s root, for everything else to see', async () => {
     const { fs, disk: made } = await load()
     await fs.promises.symlink('elsewhere', 'l')
     expect(await made.readRealFile('l')).toBe('')
-    expect(await tableOnDisk(made)).toEqual({ l: 'elsewhere' })
-    // The app's root cannot be listed, so the table that lives there is never in a listing.
+    expect(await linksOnDisk(made)).toEqual({ l: 'elsewhere' })
+    // The app's root cannot be listed, so the folder that lives there is never in a listing.
     expect(await failure(async () => await fs.promises.readdir('.'))).toMatchObject({ code: 'EACCES' })
     expect(await failure(async () => await fs.promises.readdir(VIRTUAL_ROOT))).toMatchObject({ code: 'EACCES' })
     expect(await failure(async () => await fs.promises.opendir('.'))).toMatchObject({ code: 'EACCES' })
@@ -417,7 +498,7 @@ describe('removing, renaming and replacing', () => {
     await fs.promises.rm('l3', { recursive: true })
     expect(await made.readRealFile('target.txt')).toBe('kept')
     expect(await made.readRealFile('folder/in.txt')).toBe('kept too')
-    expect(await tableOnDisk(made)).toEqual({})
+    expect(await linksOnDisk(made)).toEqual({})
     // The names are free again.
     await fs.promises.writeFile('l1', 'a plain file now')
     expect((await fs.promises.lstat('l1')).isSymbolicLink()).toBe(false)
@@ -442,7 +523,7 @@ describe('removing, renaming and replacing', () => {
     expect(await failure(async () => await fs.promises.lstat('l'))).toMatchObject({ code: 'ENOENT' })
     await fs.promises.rename('moved', 'taken')
     expect(await fs.promises.readlink('taken')).toBe('target.txt')
-    expect(await tableOnDisk(made)).toEqual({ taken: 'target.txt' })
+    expect(await linksOnDisk(made)).toEqual({ taken: 'target.txt' })
 
     await fs.promises.mkdir('dir/sub', { recursive: true })
     await fs.promises.writeFile('dir/f.txt', 'in dir')
@@ -451,7 +532,7 @@ describe('removing, renaming and replacing', () => {
     await fs.promises.rename('dir', 'renamed')
     expect(await text(fs, 'renamed/link')).toBe('in dir')
     expect(await text(fs, 'renamed/sub/deeper')).toBe('in dir')
-    expect(await tableOnDisk(made)).toEqual({ taken: 'target.txt', 'renamed/link': 'f.txt', 'renamed/sub/deeper': '../f.txt' })
+    expect(await linksOnDisk(made)).toEqual({ taken: 'target.txt', 'renamed/link': 'f.txt', 'renamed/sub/deeper': '../f.txt' })
   })
 
   it('a file renamed over a link replaces it', async () => {
@@ -471,16 +552,16 @@ describe('removing, renaming and replacing', () => {
     await fs.promises.symlink('y', 'dir/sub/b')
     await fs.promises.symlink('keep.txt', 'outside')
     await fs.promises.rm('dir', { recursive: true })
-    expect(await tableOnDisk(made)).toEqual({ outside: 'keep.txt' })
+    expect(await linksOnDisk(made)).toEqual({ outside: 'keep.txt' })
     await fs.promises.mkdir('dir')
     expect(await failure(async () => await fs.promises.readlink('dir/a'))).toMatchObject({ code: 'ENOENT' })
     await fs.promises.mkdir('gone')
     await fs.promises.symlink('z', 'gone/c')
     await fs.promises.rmdir('gone', { recursive: true })
-    expect(await tableOnDisk(made)).toEqual({ outside: 'keep.txt' })
+    expect(await linksOnDisk(made)).toEqual({ outside: 'keep.txt' })
   })
 
-  it('a table entry whose file was made non-empty or removed outside the shim is not a link', async () => {
+  it('an entry whose file was made non-empty or removed outside the shim is not a link', async () => {
     const { fs, disk: made } = await load()
     await fs.promises.symlink('t', 'filled')
     await fs.promises.symlink('t', 'gone')
@@ -491,18 +572,18 @@ describe('removing, renaming and replacing', () => {
     expect(await failure(async () => await fs.promises.readlink('filled'))).toMatchObject({ code: 'EINVAL' })
     expect(await failure(async () => await fs.promises.lstat('gone'))).toMatchObject({ code: 'ENOENT' })
     expect(await failure(async () => await fs.promises.readlink('gone'))).toMatchObject({ code: 'ENOENT' })
-    // Both are dropped with the next write of the table.
+    // Both entry files are removed with the next change.
     await fs.promises.symlink('u', 'fresh')
-    expect(await tableOnDisk(made)).toEqual({ fresh: 'u' })
+    expect(await linksOnDisk(made)).toEqual({ fresh: 'u' })
   })
 })
 
 describe('realms', () => {
-  it('a fresh realm sees the links the table holds', async () => {
+  it('a fresh realm sees the links the entry files hold', async () => {
     const { fs, disk: made } = await load()
     await fs.promises.writeFile('target.txt', 'shared')
     await fs.promises.symlink('target.txt', 'l')
-    expect(await tableOnDisk(made)).toEqual({ l: 'target.txt' })
+    expect(await linksOnDisk(made)).toEqual({ l: 'target.txt' })
     const second = await anotherRealm()
     expect(second).not.toBe(fs)
     expect((await second.promises.lstat('l')).isSymbolicLink()).toBe(true)
@@ -510,7 +591,7 @@ describe('realms', () => {
     expect(second.readlinkSync).toBeDefined()
   })
 
-  it('a link made after a realm cached the table is seen once a stat meets its empty file', async () => {
+  it('a link made after a realm loaded its links is seen once a stat meets its empty file', async () => {
     const { fs, calls } = await load()
     await fs.promises.writeFile('target.txt', 'late')
     await fs.promises.stat('target.txt')
@@ -518,7 +599,7 @@ describe('realms', () => {
     await second.promises.symlink('target.txt', 'made-elsewhere')
     calls.length = 0
     expect((await fs.promises.lstat('made-elsewhere')).isSymbolicLink()).toBe(true)
-    expect(calls).toContain(`readFile ${LINK_TABLE}`)
+    expect(calls).toContain(`readdir ${LINK_DIR}`)
     expect(await text(fs, 'made-elsewhere')).toBe('late')
     expect((await fs.promises.stat('made-elsewhere')).size).toBe(4)
   })
@@ -532,7 +613,7 @@ describe('realms', () => {
     expect((await fs.promises.stat('made-elsewhere')).size).toBe(4)
   })
 
-  it('an empty file that is not a link asks for the table once, not each time', async () => {
+  it('an empty file that is not a link asks for the entries once, not each time', async () => {
     const { fs, calls } = await load()
     await fs.promises.writeFile('empty', '')
     await fs.promises.stat('empty')
@@ -542,13 +623,13 @@ describe('realms', () => {
     expect(calls).toEqual(['stat empty', 'stat empty'])
   })
 
-  it('links made by two realms, one after the other, are all kept: a write goes onto what the file holds', async () => {
+  it('links made by two realms, one after the other, are all kept', async () => {
     const { fs, disk: made } = await load()
     const second = await anotherRealm()
     await fs.promises.symlink('one', 'a')
     await second.promises.symlink('two', 'b')
     await fs.promises.symlink('three', 'c')
-    expect(await tableOnDisk(made)).toEqual({ a: 'one', b: 'two', c: 'three' })
+    expect(await linksOnDisk(made)).toEqual({ a: 'one', b: 'two', c: 'three' })
   })
 
   it('links made by two realms at the same moment are all kept', async () => {
@@ -558,24 +639,24 @@ describe('realms', () => {
       fs.promises.symlink('one', 'a'), second.promises.symlink('two', 'b'),
       fs.promises.symlink('three', 'c'), second.promises.symlink('four', 'd')
     ])
-    expect(await tableOnDisk(made)).toEqual({ a: 'one', b: 'two', c: 'three', d: 'four' })
+    expect(await linksOnDisk(made)).toEqual({ a: 'one', b: 'two', c: 'three', d: 'four' })
   })
 
   it('a read that cannot be answered stops the call and says where the words came from, never reading as no links', async () => {
     const { fs } = await load()
     const denied = Object.assign(new Error('the filesystem operation failed'), { name: 'OrivonError', code: 'denied' })
     const real = (globalThis as GlobalWithOrivon).orivon as Orivon
-    ;(globalThis as GlobalWithOrivon).orivon = { ...real, fs: { ...real.fs, readFile: async () => { throw denied } } } as unknown as Orivon
+    ;(globalThis as GlobalWithOrivon).orivon = { ...real, fs: { ...real.fs, readdir: async () => { throw denied } } } as unknown as Orivon
     const error = await failure(async () => await fs.promises.readFile('a.txt'))
     expect(error.message).toMatch(/symbolic links/)
   })
 })
 
 describe('with no link, nothing more is asked of the broker', () => {
-  it('the table is read once, at the first path call, and every call after makes the calls it always did', async () => {
+  it('the folder is listed once, at the first path call, and every call after makes the calls it always did', async () => {
     const { fs, calls } = await load()
     await fs.promises.mkdir('d')
-    expect(calls).toEqual([`readFile ${LINK_TABLE}`, 'mkdir d'])
+    expect(calls).toEqual([`readdir ${LINK_DIR}`, 'mkdir d'])
     calls.length = 0
     await fs.promises.writeFile('d/a.txt', 'x')
     await fs.promises.readFile('d/a.txt')
@@ -592,7 +673,7 @@ describe('with no link, nothing more is asked of the broker', () => {
     ])
   })
 
-  it('a path outside the app\'s files and the root itself are answered without reading the table', async () => {
+  it('a path outside the app\'s files and the root itself are answered without listing the links folder', async () => {
     const { fs, calls } = await load()
     await fs.promises.stat('.')
     await fs.promises.stat(VIRTUAL_ROOT)
@@ -649,12 +730,12 @@ describe('the synchronous family', () => {
     fs.unlinkSync('renamed-link')
     fs.rmSync('dangling')
     expect(fs.readFileSync('real/inner/f.txt', 'utf8')).toBe('sync')
-    expect(await tableOnDisk(made)).toEqual({ 'folder-link': 'real' })
+    expect(await linksOnDisk(made)).toEqual({ 'folder-link': 'real' })
     fs.rmSync('folder-link')
-    expect(await tableOnDisk(made)).toEqual({})
+    expect(await linksOnDisk(made)).toEqual({})
   })
 
-  it('a link made through one family is the other\'s, and the readers of a realm share one table', async () => {
+  it('a link made through one family is the other\'s, and the readers of a realm share its links', async () => {
     const { fs } = await load('worker')
     await fs.promises.writeFile('t.txt', 'shared')
     await fs.promises.symlink('t.txt', 'async-made')
@@ -665,7 +746,7 @@ describe('the synchronous family', () => {
     expect(await failure(async () => await fs.promises.readlink('async-made'))).toMatchObject({ code: 'ENOENT' })
   })
 
-  it('a link made after a realm cached the table is seen by a synchronous stat that meets its empty file', async () => {
+  it('a link made after a realm loaded its links is seen by a synchronous stat that meets its empty file', async () => {
     const { fs } = await load('worker')
     fs.writeFileSync('t.txt', 'late')
     fs.statSync('t.txt')
@@ -681,5 +762,234 @@ describe('the synchronous family', () => {
     expect(() => fs.statSync('up')).toThrow(expect.objectContaining({ code: 'EACCES', path: 'up' }) as Error)
     expect(() => fs.readFileSync('up')).toThrow(expect.objectContaining({ code: 'EACCES', path: 'up' }) as Error)
     expect(fs.existsSync('up')).toBe(false)
+  })
+})
+
+describe('the entry files', () => {
+  it('each link is one file named by the hash of its key, holding the key and the target as written', async () => {
+    const { fs, disk: made } = await load()
+    await fs.promises.symlink('../elsewhere', 'a')
+    await fs.promises.mkdir('d')
+    await fs.promises.symlink('t', 'd/ü')
+    expect(await entryFilesOnDisk(made)).toEqual({
+      [entryNameFor('a')]: '{"version":1,"path":"a","target":"../elsewhere"}',
+      [entryNameFor('d/ü')]: '{"version":1,"path":"d/ü","target":"t"}'
+    })
+    expect(entryNameFor('a')).toBe('af63dc4c8601ec8c')
+    expect(await made.existsOnDisk('.orivon-shim-links.json')).toBe(false)
+  })
+
+  it('a removal takes only its own file, and the folder stays for the next link', async () => {
+    const { fs, disk: made } = await load()
+    await fs.promises.symlink('x', 'one')
+    await fs.promises.symlink('y', 'two')
+    await fs.promises.unlink('one')
+    expect(Object.keys(await entryFilesOnDisk(made))).toEqual([entryNameFor('two')])
+    await fs.promises.unlink('two')
+    expect(await entryFilesOnDisk(made)).toEqual({})
+    await fs.promises.symlink('z', 'three')
+    expect(await linksOnDisk(made)).toEqual({ three: 'z' })
+  })
+
+  it('a rename makes the new entry and removes the old one, a folder\'s links with it', async () => {
+    const { fs, disk: made } = await load()
+    await fs.promises.mkdir('dir/sub', { recursive: true })
+    await fs.promises.symlink('x', 'dir/a')
+    await fs.promises.symlink('y', 'dir/sub/b')
+    await fs.promises.rename('dir', 'moved')
+    expect(await entryFilesOnDisk(made)).toEqual({
+      [entryNameFor('moved/a')]: '{"version":1,"path":"moved/a","target":"x"}',
+      [entryNameFor('moved/sub/b')]: '{"version":1,"path":"moved/sub/b","target":"y"}'
+    })
+  })
+
+  it('files in the folder that are not entries are left alone, and an entry not yet written whole is read when it is', async () => {
+    const { fs, disk: made, calls } = await load()
+    await made.orivon.fs.mkdir(LINK_DIR)
+    await made.orivon.fs.writeFile(`${LINK_DIR}/notes.txt`, bytes('hello'))
+    await made.orivon.fs.writeFile(`${LINK_DIR}/0123456789abcdef`, bytes('{"version":'))
+    // Another realm has made the entry file and not written it yet, and made the empty file.
+    await made.orivon.fs.writeFile(`${LINK_DIR}/${entryNameFor('m')}`, new Uint8Array(0))
+    await made.orivon.fs.writeFile('m', new Uint8Array(0))
+    expect(await failure(async () => await fs.promises.stat('nothing'))).toMatchObject({ code: 'ENOENT' })
+    expect(calls.filter((call) => call.includes('notes.txt'))).toEqual([])
+    await made.orivon.fs.writeFile(`${LINK_DIR}/${entryNameFor('m')}`, bytes('{"version":1,"path":"m","target":"later"}'))
+    expect(await fs.promises.readlink('m')).toBe('later')
+  })
+
+  it('a link whose file was removed outside the shim is replaced by a new link at the same path', async () => {
+    const { fs, disk: made } = await load()
+    await fs.promises.symlink('old', 'x')
+    await made.orivon.fs.rm('x')
+    await fs.promises.symlink('new', 'x')
+    expect(await linksOnDisk(made)).toEqual({ x: 'new' })
+    expect(await fs.promises.readlink('x')).toBe('new')
+  })
+
+  it('removing a folder drops the entries under it, those another realm made since this one looked too', async () => {
+    const { fs, disk: made } = await load()
+    await fs.promises.mkdir('dir')
+    await fs.promises.symlink('x', 'dir/mine')
+    const second = await anotherRealm()
+    await second.promises.symlink('y', 'dir/theirs')
+    await second.promises.symlink('z', 'kept')
+    await fs.promises.rm('dir', { recursive: true })
+    expect(await linksOnDisk(made)).toEqual({ kept: 'z' })
+  })
+})
+
+describe('reading only what is needed', () => {
+  it('lists the folder once and reads each entry once, and a reread reads only the entries it has not read', async () => {
+    const { fs, calls } = await load()
+    await fs.promises.writeFile('t', 'x')
+    await fs.promises.symlink('t', 'l1')
+    await fs.promises.symlink('t', 'l2')
+    const second = await anotherRealm()
+    calls.length = 0
+    await second.promises.stat('t')
+    expect(calls.filter((call) => call.startsWith('readdir'))).toEqual([`readdir ${LINK_DIR}`])
+    expect(calls.filter((call) => call.startsWith('readFile')).sort()).toEqual(
+      [`readFile ${LINK_DIR}/${entryNameFor('l1')}`, `readFile ${LINK_DIR}/${entryNameFor('l2')}`].sort())
+
+    await fs.promises.symlink('t', 'l3')
+    calls.length = 0
+    expect((await second.promises.lstat('l3')).isSymbolicLink()).toBe(true)
+    expect(calls).toEqual(['stat l3', `readdir ${LINK_DIR}`, `readFile ${LINK_DIR}/${entryNameFor('l3')}`])
+  })
+
+  it('without a synchronous channel a realm follows the links an asynchronous call loaded, and reads a link it knows nothing of as the empty file', async () => {
+    const { fs } = await load()
+    await fs.promises.writeFile('target.txt', 'content')
+    await fs.promises.symlink('target.txt', 'lk')
+    expect(fs.readFileSync('lk', 'utf8')).toBe('content')
+    const second = await anotherRealm()
+    expect(second.readFileSync('lk', 'utf8')).toBe('')
+    await second.promises.stat('lk')
+    expect(second.readFileSync('lk', 'utf8')).toBe('content')
+  })
+})
+
+describe('two realms around each other', () => {
+  it('both list the folder, then both write: every link is kept', async () => {
+    const { fs, disk: made } = await load()
+    const second = await anotherRealm()
+    const held = holdEntryCreation(2)
+    const first = fs.promises.symlink('one', 'a')
+    const other = second.promises.symlink('two', 'b')
+    await held.whenParked(2)
+    held.release(0)
+    held.release(1)
+    await Promise.all([first, other])
+    expect(await linksOnDisk(made)).toEqual({ a: 'one', b: 'two' })
+    const third = await anotherRealm()
+    expect(await third.promises.readlink('a')).toBe('one')
+    expect(await third.promises.readlink('b')).toBe('two')
+  })
+
+  it('one writes and finishes while the other waits to write: every link is kept', async () => {
+    const { fs, disk: made } = await load()
+    const second = await anotherRealm()
+    const held = holdEntryCreation(2)
+    const first = fs.promises.symlink('one', 'a')
+    const other = second.promises.symlink('two', 'b')
+    await held.whenParked(2)
+    held.release(1)
+    await other
+    held.release(0)
+    await first
+    expect(await linksOnDisk(made)).toEqual({ a: 'one', b: 'two' })
+  })
+
+  it('a link removed while another realm makes one removes only its own entry', async () => {
+    const { fs, disk: made } = await load()
+    await fs.promises.symlink('old', 'gone')
+    const second = await anotherRealm()
+    await second.promises.lstat('gone')
+    const held = holdEntryCreation(1)
+    const making = fs.promises.symlink('new', 'made')
+    await held.whenParked(1)
+    await second.promises.unlink('gone')
+    held.release(0)
+    await making
+    expect(await linksOnDisk(made)).toEqual({ made: 'new' })
+  })
+
+  it('two realms making the same link at once: one makes it, the other is EEXIST and leaves it as it is', async () => {
+    const { fs, disk: made } = await load()
+    const second = await anotherRealm()
+    const settle = async (promise: Promise<void>): Promise<string> => await promise.then(() => 'made', (error: Coded) => error.code ?? 'failed')
+    const held = holdEntryCreation(2)
+    const results = [settle(fs.promises.symlink('mine', 'x')), settle(second.promises.symlink('yours', 'x'))]
+    await held.whenParked(2)
+    held.release(0)
+    const winner = await Promise.race(results.map(async (result, index) => [index, await result] as const))
+    held.release(1)
+    expect((await Promise.all(results)).sort()).toEqual(['EEXIST', 'made'])
+    expect(await linksOnDisk(made)).toEqual({ x: winner[0] === 0 ? 'mine' : 'yours' })
+  })
+
+  it.each(['worker', 'page'] as const)('in the synchronous family, a realm that listed before another wrote keeps both links, on %s', async (channel) => {
+    const { fs, disk: made } = await load(channel)
+    const second = await anotherRealm()
+    // The second realm lists the folder after the first listed it and before the first writes, and writes after it.
+    beforeFirstEntryWrite(() => { second.statSync('nothing', { throwIfNoEntry: false }) })
+    fs.symlinkSync('one', 'a')
+    second.symlinkSync('two', 'b')
+    expect(await linksOnDisk(made)).toEqual({ a: 'one', b: 'two' })
+    expect(fs.lstatSync('b')?.isSymbolicLink()).toBe(true)
+    expect(second.lstatSync('a')?.isSymbolicLink()).toBe(true)
+  })
+})
+
+describe('two keys that hash to one name', () => {
+  const entry = (path: string, target: string): string => JSON.stringify({ version: 1, path, target })
+
+  it('take the next free names of the series, and a lookup reads them all', async () => {
+    everyKeyOneName()
+    const { fs, disk: made } = await load()
+    for (const key of ['a', 'b', 'c']) await fs.promises.symlink(`to-${key}`, key)
+    expect(await entryFilesOnDisk(made)).toEqual({
+      [SHARED_NAME]: entry('a', 'to-a'),
+      [`${SHARED_NAME}-1`]: entry('b', 'to-b'),
+      [`${SHARED_NAME}-2`]: entry('c', 'to-c')
+    })
+    const second = await anotherRealm()
+    for (const key of ['a', 'b', 'c']) expect(await second.promises.readlink(key)).toBe(`to-${key}`)
+  })
+
+  it('a removal takes the entry of its own key, and the name it frees is used again', async () => {
+    everyKeyOneName()
+    const { fs, disk: made } = await load()
+    for (const key of ['a', 'b', 'c']) await fs.promises.symlink(`to-${key}`, key)
+    await fs.promises.unlink('a')
+    expect(await entryFilesOnDisk(made)).toEqual({ [`${SHARED_NAME}-1`]: entry('b', 'to-b'), [`${SHARED_NAME}-2`]: entry('c', 'to-c') })
+    await fs.promises.symlink('to-d', 'd')
+    expect(await entryFilesOnDisk(made)).toEqual({
+      [SHARED_NAME]: entry('d', 'to-d'),
+      [`${SHARED_NAME}-1`]: entry('b', 'to-b'),
+      [`${SHARED_NAME}-2`]: entry('c', 'to-c')
+    })
+    await fs.promises.rename('b', 'moved')
+    expect(await linksOnDisk(made)).toEqual({ d: 'to-d', c: 'to-c', moved: 'to-b' })
+  })
+
+  it('a removal leaves a name another key took after this realm read it', async () => {
+    everyKeyOneName()
+    const { fs, disk: made } = await load()
+    await fs.promises.symlink('t', 'k')
+    await made.orivon.fs.writeFile(`${LINK_DIR}/${SHARED_NAME}`, bytes(entry('j', 'u')))
+    await fs.promises.unlink('k')
+    expect(await entryFilesOnDisk(made)).toEqual({ [SHARED_NAME]: entry('j', 'u') })
+  })
+
+  it.each(['worker', 'page'] as const)('hold in the synchronous family too, on %s', async (channel) => {
+    everyKeyOneName()
+    const { fs, disk: made } = await load(channel)
+    for (const key of ['a', 'b', 'c']) fs.symlinkSync(`to-${key}`, key)
+    expect(Object.keys(await entryFilesOnDisk(made)).sort()).toEqual([SHARED_NAME, `${SHARED_NAME}-1`, `${SHARED_NAME}-2`])
+    fs.unlinkSync('a')
+    fs.renameSync('b', 'moved')
+    expect(await linksOnDisk(made)).toEqual({ c: 'to-c', moved: 'to-b' })
+    expect(fs.readlinkSync('moved')).toBe('to-b')
   })
 })

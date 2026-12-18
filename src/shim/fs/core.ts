@@ -31,7 +31,7 @@ import {
 import { asReadlinkError, confine, fsError, guarded, notALinkError, pathText, toConfinedPath, type PathLike } from './paths.js'
 import { ancestorOf, ancestorStat, assertAncestorMkdirAllowed } from './ancestors.js'
 import {
-  addLink, dropLink, dropLinksUnder, flushTable, forgetMissing, keyOf, linkAt, linkTargetOf, meetsNewLink, moveLinks, touchesLinks
+  dropLink, dropLinksUnder, flushTable, forgetMissing, keyOf, linkAt, linkTargetOf, makeLink, meetsNewLink, moveLinks, touchesLinks
 } from './links.js'
 import { decode, encode, encodingOf } from '../encoding.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
@@ -356,10 +356,10 @@ export async function doReadlink (path: PathLike, options?: ReadFileOptions | st
 }
 
 /**
- * `symlink(target, path)`: the link is an entry in the table (links.ts) written first, so an empty file another realm
- * finds already has its entry, and then the empty file at `path`. `target` is stored as written. A path that exists, a
+ * `symlink(target, path)`: the link's entry file (links.ts) is made first, so an empty file another realm finds already has
+ * its entry, and then the empty file at `path`. `target` is stored as written. A path that exists, a
  * link included, is `EEXIST`, a folder that does not is `ENOENT`, and a path under the picked namespace is `EPERM`:
- * a pick has no table. The link may point anywhere; where it leads is judged each time it is followed.
+ * a pick holds no entry files. The link may point anywhere; where it leads is judged each time it is followed.
  */
 export async function doSymlink (target: PathLike, path: PathLike): Promise<void> {
   const to = pathText(target)
@@ -381,9 +381,8 @@ export async function doSymlink (target: PathLike, path: PathLike): Promise<void
     if (!parent.isDirectory) throw refuse('ENOTDIR', 'not a directory')
   }
   const key = keyOf(confined)
-  addLink(key, to)
+  if (!await makeLink(key, to)) throw refuse('EEXIST', 'file already exists')
   try {
-    await flushTable()
     await guarded(async () => { await (await getOrivon().fs.open(confined, 'wx')).close() }, call)
   } catch (error) {
     dropLink(key)

@@ -1,38 +1,36 @@
-// A fake orivon.fs, or its synchronous twin, as an app that has made no symbolic link sees it. The shim keeps its links in
-// one file at the app's root (fs/links.ts) and reads that file at a realm's first path call; a test that fakes only the
-// calls it is about answers that read as a missing file through these, and every other call stays the fake's own.
+// A fake orivon.fs, or its synchronous twin, as an app that has made no symbolic link sees it. The shim keeps its links as
+// entry files in a folder at the app's root (fs/link-store.ts) and lists that folder at a realm's first path call; a test
+// that fakes only the calls it is about answers that listing as a missing folder through these, and every other call stays
+// the fake's own.
 
-import { LINK_TABLE } from '../../fs/links.js'
+import { LINK_DIR } from '../../fs/link-store.js'
 
 function absent (): Error {
   return Object.assign(new Error('the filesystem operation failed'), { name: 'OrivonError', code: 'notFound', platformCode: 'ENOENT' })
 }
 
-type Reader = (path: string, ...rest: unknown[]) => unknown
+type Lister = (path: string, ...rest: unknown[]) => unknown
 
-/** `orivon.fs`: the asynchronous `readFile` and the page's `readFileSync`. A fake without one gets one that finds nothing. */
+/** `orivon.fs`: its asynchronous `readdir`. A fake without one gets one that finds nothing. */
 export function withNoLinks<T extends object> (fs: T): T {
-  const own = fs as { readFile?: Reader, readFileSync?: Reader }
+  const own = fs as { readdir?: Lister }
   return {
     ...fs,
-    readFile: async (path: string, ...rest: unknown[]) => {
-      if (path === LINK_TABLE || own.readFile === undefined) throw absent()
-      return await own.readFile(path, ...rest)
-    },
-    ...(own.readFileSync === undefined
-      ? {}
-      : { readFileSync: (path: string, ...rest: unknown[]) => { if (path === LINK_TABLE) throw absent(); return own.readFileSync?.(path, ...rest) } })
+    readdir: async (path: string, ...rest: unknown[]) => {
+      if (path === LINK_DIR || own.readdir === undefined) throw absent()
+      return await own.readdir(path, ...rest)
+    }
   }
 }
 
-/** The synchronous twin: its `readFile` blocks. A twin without one gets one that finds nothing. */
+/** The synchronous twin: its `readdir` blocks. A twin without one gets one that finds nothing. */
 export function withNoLinksSync<T extends object> (twin: T): T {
-  const own = twin as { readFile?: Reader }
+  const own = twin as { readdir?: Lister }
   return {
     ...twin,
-    readFile: (path: string, ...rest: unknown[]) => {
-      if (path === LINK_TABLE || own.readFile === undefined) throw absent()
-      return own.readFile(path, ...rest)
+    readdir: (path: string, ...rest: unknown[]) => {
+      if (path === LINK_DIR || own.readdir === undefined) throw absent()
+      return own.readdir(path, ...rest)
     }
   }
 }

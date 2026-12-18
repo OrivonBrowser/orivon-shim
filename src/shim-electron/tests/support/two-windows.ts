@@ -51,7 +51,9 @@ export const TAB_ORIVON = `(() => {
       readFile: async (path) => { const data = files.get(path); if (data === undefined) throw notFound(path); return data.slice() },
       writeFile: async (path, data) => { files.set(path, data) },
       mkdir: async () => {},
-      stat: async (path) => { throw notFound(path) }
+      stat: async (path) => { throw notFound(path) },
+      // The shim lists the folder of its symbolic links' entry files at its first path call: there is none.
+      readdir: async (path) => { throw notFound(path) }
     }
   }
 })()`
