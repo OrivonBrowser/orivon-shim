@@ -110,12 +110,19 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: orivon/package-lock.json
+          cache-dependency-path: |
+            orivon/package-lock.json
+            shim/package-lock.json
 
       # Runs Orivon's guard against native modules and fetches Electron's binary. Keep ELECTRON_SKIP_BINARY_DOWNLOAD
       # unset: the specs launch Electron.
       - name: Install Orivon
         working-directory: orivon
+        run: npm ci
+
+      # `npm pack` runs this package's `prepack`, which builds dist/ with its development dependencies (esbuild).
+      - name: Install this commit's development dependencies
+        working-directory: shim
         run: npm ci
 
       - name: Pack this commit
