@@ -225,7 +225,8 @@ describe('where a member works but not as Node does', () => {
   it('url.pathToFileURL drops a trailing slash, and fileURLToPath ignores { windows: true }', async () => {
     const shim = await import('../polyfills/url.js')
     expect(shim.pathToFileURL('/tmp/').href).toBe('file:///tmp')
-    expect(nodePathToFileURL('/tmp/').href).toBe('file:///tmp/')
+    // `windows: false` is Node's answer for a POSIX path on every host; the default takes the host's own (`file:///D:/tmp/` on Windows).
+    expect(nodePathToFileURL('/tmp/', { windows: false }).href).toBe('file:///tmp/')
     expect((shim.fileURLToPath as (url: string, options: object) => string)('file:///C:/x/y', { windows: true })).toBe('/C:/x/y')
   })
 
