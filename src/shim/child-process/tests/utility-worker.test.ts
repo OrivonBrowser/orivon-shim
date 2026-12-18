@@ -121,8 +121,16 @@ async function processBundle (source: string, format: 'iife' | 'esm', out: strin
   })
 }
 
-/** A file of the scratch site as a build names one: from the site's root, which for a `file:` page is the root of the disk. */
-const fromRoot = (...parts: string[]): string => join(scratch, 'site', ...parts).replace(/^\/+/, '')
+/**
+ * A file of the scratch site as a build names one: its address from the site's root, which for a `file:` page is the
+ * root of the disk (`file:///`, and `file:///C:/` for a file on a drive). The page resolves that name against the same
+ * root (`siteUrl`), so it is the file's own address on every host: a host path would not be, as `C:\...` reads as the
+ * address of a scheme `c:`.
+ */
+const fromRoot = (...parts: string[]): string => {
+  const file = pathToFileURL(join(scratch, 'site', ...parts)).href
+  return file.slice(new URL('/', file).href.length)
+}
 
 beforeAll(async () => {
   scratch = mkdtempSync(join(tmpdir(), 'orivon-utility-'))

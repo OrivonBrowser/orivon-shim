@@ -18,9 +18,10 @@ export const MAIN_DIRNAME = `${APP_PATH}/dist`
  * A `RuntimeGlobal` as `seams.ts` types it, as much of it as a bundle reads: `env.config`, and a `runtime` whose
  * `require` answers from a table that `define` fills, and whose `process` answers one object per role. `electron`
  * and its aliases are one object, and `@electron/remote/main` another, of two functions that do nothing, as the
- * runtime defines its own. With `nodeBuiltins`, the table starts with Node's own `fs`, `path` and `events`,
- * for a test with no runtime script to define them. `asked` is every specifier `require` was called with, and
- * `defined` every one `define` was.
+ * runtime defines its own. With `nodeBuiltins`, the table starts with Node's own `fs` and `events`, and its POSIX
+ * `path`, for a test with no runtime script to define them: the runtime's `path` is the shim's, which joins with `/`
+ * whatever the host, so the host's own `path` (backslashes on Windows) would be the wrong stand-in. `asked` is every
+ * specifier `require` was called with, and `defined` every one `define` was.
  */
 function runtimeStandIn (nodeBuiltins: boolean): string {
   return `{
@@ -28,7 +29,7 @@ function runtimeStandIn (nodeBuiltins: boolean): string {
     const electron = { app: { name: 'stand-in app' }, ipcRenderer: { send () {} } }
     for (const name of ['electron', 'electron/main', 'electron/renderer', 'electron/common', 'electron/utility', '@electron/remote', '@electron/remote/renderer']) table.set(name, electron)
     table.set('@electron/remote/main', { initialize () {}, enable () {} })
-    if (${String(nodeBuiltins)}) for (const name of ['fs', 'path', 'events']) table.set(name, nodeRequire('node:' + name))
+    if (${String(nodeBuiltins)}) for (const [name, module] of [['fs', 'fs'], ['path', 'path/posix'], ['events', 'events']]) table.set(name, nodeRequire('node:' + module))
     const own = Object.assign(Object.create(process), { type: 'renderer' })
     const main = Object.assign(Object.create(own), { type: 'browser', resourcesPath: '/orivon/app/.orivon/install', argv: [process.execPath] })
     const utility = Object.assign(Object.create(own), { type: 'utility' })
@@ -52,10 +53,18 @@ function runtimeStandIn (nodeBuiltins: boolean): string {
 }
 
 /**
+ * The members of Node's `process` that a page's `process` does not have, and that the host's has off Windows: its POSIX
+ * identity. A page's `process` is the shim's own (`globals.ts`), which has none, so a test that stands the host's
+ * `process` in for it removes them, and runs the same on every host (docs/compatibility/table-3a-globals-and-process.md).
+ */
+export const PAGE_PROCESS_LACKS = ['getegid', 'geteuid', 'getgid', 'getgroups', 'getuid', 'initgroups', 'setegid', 'seteuid', 'setgid', 'setgroups', 'setuid'] as const
+
+/**
  * What a boot leaves before it loads the runtime script: a `RuntimeGlobal` whose `env` is a boot's, over a page that
  * stays held, and whose `runtime` is `null`. The script that composes the runtime writes it there; from then on
  * `asked` is every specifier its `require` was called with, and `defined` every one its `define` was. The realm's
- * `process` reads `'renderer'`, as the identity step leaves it.
+ * `process` is the host's, as a page's is: it reads `'renderer'`, as the identity step leaves it, and has none of
+ * `PAGE_PROCESS_LACKS`.
  */
 function bootEnv (): string {
   return `{
@@ -71,6 +80,7 @@ function bootEnv (): string {
     const orivon = { version: 0, app: { manifest: async () => ({ name: 'Env app', version: '1.0.0', capabilities: {} }), grants: async () => [], requestGrant: async () => false, onOpenUrl: () => () => {}, requestSchemeHandler: async () => false, isSchemeHandler: async () => false } }
     const page = { held: true, release () {}, whenDomReady: () => never, whenPainted: () => never, whenLoaded: () => never, paint () {}, showError (error) { throw error } }
     process.type = 'renderer'
+    for (const name of ${JSON.stringify(PAGE_PROCESS_LACKS)}) delete process[name]
     let runtime = null
     globalThis.__orivonElectron = {
       env: { orivon, config, global: globalThis, page, task: (run) => { setImmediate(run) }, report: (error) => { throw error } },
@@ -119,7 +129,7 @@ export interface Ran {
 /**
  * Evaluates `bundles` in order in one fresh Node and answers what they left and what the runtime was asked for.
  * `runtime` says what stands at the runtime's global before the first bundle: `'with-node-builtins'` and `'empty'`
- * are the stand-in above, with and without Node's `fs`, `path` and `events` in its table; `'env'` is a boot's env
+ * are the stand-in above, with and without Node's `fs`, POSIX `path` and `events` in its table; `'env'` is a boot's env
  * and no runtime, for a first bundle that composes one; `'none'` leaves no global.
  */
 export function runBundles (dir: string, bundles: readonly Bundle[], runtime: 'with-node-builtins' | 'empty' | 'env' | 'none' = 'with-node-builtins'): Ran {

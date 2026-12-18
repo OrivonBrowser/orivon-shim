@@ -14,7 +14,7 @@ import { NODE_BUILTIN_EXPORTS } from '../../node-builtin-exports.js'
 import { orivonShimPlugin } from '../esbuild-plugin.js'
 import type { ShimPluginOptions } from '../esbuild-plugin.js'
 import { REPOSITORY_ROOT } from './installed-layout.js'
-import { runBundles } from './run-bundles.js'
+import { PAGE_PROCESS_LACKS, runBundles } from './run-bundles.js'
 import type { Ran } from './run-bundles.js'
 
 type Format = 'iife' | 'esm'
@@ -245,6 +245,8 @@ function readsApart (specifier: string, name: string): string | undefined {
   if (nodeNames(specifier)?.has(name) === false) return 'a name Node\'s module does not have'
   // An import of `process` reads the process of the bundle's role, and Node's has these only in a child with a channel to its parent.
   if (specifier === 'process' && ['send', 'disconnect', '_send', '_disconnect'].includes(name)) return 'a member of a forked child\'s process alone'
+  // And a page's process has none of Node's POSIX identity members, where the module a bundle carries exports each as a function that refuses by name.
+  if (specifier === 'process' && (PAGE_PROCESS_LACKS as readonly string[]).includes(name)) return 'a member a page\'s process does not have'
   return undefined
 }
 
@@ -259,7 +261,7 @@ describe('every name a module\'s namespace exports', () => {
     expect(names.electron).toContain('BrowserWindow')
     for (const specifier of SPECIFIERS) expect(names[specifier]?.length, specifier).toBeGreaterThan(0)
 
-    // As a page's own script: the realm's `process`, which is the one a bundle that carries the module reads.
+    // As a page's own script: the realm's `process` (the host's, less what a page's lacks: `PAGE_PROCESS_LACKS`), which is the one a bundle that carries the module reads.
     const source = probeSource(names)
     const carried = run([[await bundle(`probe-carried-${format}`, { 'main.js': source }, 'main.js', undefined, format), format]])
     expect(carried.status, carried.stderr).toBe(0)
@@ -292,8 +294,9 @@ describe('every name a module\'s namespace exports', () => {
     }
     expect(read).toBeGreaterThan(1000)
     expect(differing, `${String(differing.length)} readings of ${String(read)} names differ`).toEqual([])
-    // Of the names Node's module has, these alone are read apart.
-    expect([...apart].filter((entry) => nodeNames(entry.split(' ')[0] ?? '')?.has(entry.split(' ')[1] ?? '') === true).sort()).toEqual(['process _disconnect', 'process _send', 'process disconnect', 'process send'])
+    // Of the names Node's module has, these alone are read apart: the four of a forked child's process, and the members a page's process lacks.
+    expect([...apart].filter((entry) => nodeNames(entry.split(' ')[0] ?? '')?.has(entry.split(' ')[1] ?? '') === true).sort())
+      .toEqual(['_disconnect', '_send', 'disconnect', 'send', ...PAGE_PROCESS_LACKS].map((name) => `process ${name}`).sort())
   }, 240_000)
 
   it.each([[false, 'iife'], [false, 'esm'], [true, 'iife'], [true, 'esm']] as const)('reads through import() as through an import statement (lowered to require(): %s, %s)', async (lowered, format) => {
