@@ -27,18 +27,20 @@ import { announce, canCreate, watchersExist } from './notices.js'
 import { normalizeOpenFlags, openFlagged, openFlaggedSync } from './flags.js'
 import { assertMode, confine, confineSync, fsError, guarded, type PathLike } from './paths.js'
 import { refuseShim } from '../errors.js'
+import { invalidArgType, outOfRangeError } from '../arg-errors.js'
 import { isAppendFlag, LocalCursor, SyncLocalCursor } from './cursor.js'
 import {
   assertRootOpenAllowed, isRootPath, rootDirectoryHandle, rootDirectoryHandleSync, rootReadError, rootTruncateError, rootWriteError
 } from './root.js'
 import { guardedSync, syncFsWithOpen, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
 import { pickedOpen, pickedTarget, READ_CHUNK } from './picked.js'
-import { fromEventLoop, throwUncaught } from '../uncaught.js'
+import { fromEventLoop, queueFromEventLoop, throwUncaught } from '../uncaught.js'
 
 export type NodeCallback<T> = (error: Error | null, result?: T) => void
 
 export interface NodeFsReadResult { bytesRead: number, buffer: Uint8Array }
 export interface NodeFsWriteResult { bytesWritten: number, buffer: Uint8Array }
+export interface NodeFsWritevResult { bytesWritten: number, buffers: readonly ArrayBufferView[] }
 
 
 async function initialCursor (handle: FileHandle, flags: string): Promise<number> {
@@ -52,7 +54,7 @@ const openByFd = new Map<number, NodeFileHandle>()
  * fd -> handle for the *Sync family (SyncNodeFileHandle, below), a SEPARATE table from openByFd: an async-opened handle has no
  * blocking method to give a *Sync caller, and a Worker with no synchronous twin could never have produced a SyncFileHandleWire,
  * so a fd real only in the other table is a genuine EBADF, which badFdAsync/badFdSync name. `nextFd` is shared, so a number
- * never collides between the tables. README.md's Design notes has the summary.
+ * never collides between the tables. `closeSync` is the one call that takes a descriptor of either. README.md's Design notes has the summary.
  */
 const openByFdSync = new Map<number, SyncNodeFileHandle>()
 let nextFd = 4
@@ -98,6 +100,8 @@ export class NodeFileHandle extends EventEmitter {
   /** The confined path, which `stat()` derives `ino` from so it agrees with a stat of the same path. */
   private readonly identity: string
   private closeEmitted = false
+  /** The calls started on this handle that have not settled: what `closeSync` closes behind. */
+  private readonly pending = new Set<Promise<unknown>>()
 
   private constructor (fd: number, handle: FileHandle, cursor: LocalCursor, identity: string, isRoot = false) {
     super()
@@ -139,22 +143,38 @@ export class NodeFileHandle extends EventEmitter {
     }, { syscall: 'open', path })
   }
 
+  /** Records `operation` as in flight until it settles, and hands it back untouched. */
+  private track<T> (operation: Promise<T>): Promise<T> {
+    this.pending.add(operation)
+    const settled = (): void => { this.pending.delete(operation) }
+    operation.then(settled, settled)
+    return operation
+  }
+
   async read (buffer: Uint8Array, offset = 0, length: number = buffer.length - offset, position: number | null = null): Promise<NodeFsReadResult> {
     if (this.isRoot) rootReadError()
-    const bytesRead = await guarded(async () => await this.cursor.run(position, async (at) => {
+    const bytesRead = await this.track(guarded(async () => await this.cursor.run(position, async (at) => {
       const bytes = await this.handle.read({ position: at, length })
       buffer.set(bytes, offset)
       return bytes.length
-    }), { syscall: 'read' })
+    }), { syscall: 'read' }))
     return { bytesRead, buffer }
   }
 
   async write (buffer: Uint8Array, offset = 0, length: number = buffer.length - offset, position: number | null = null): Promise<NodeFsWriteResult> {
     if (this.isRoot) rootWriteError()
     const data = offset === 0 && length === buffer.length ? buffer : buffer.subarray(offset, offset + length)
-    const bytesWritten = await guarded(async () => await this.cursor.run(position, async (at) => await this.handle.write({ position: at, data })), { syscall: 'write' })
+    const bytesWritten = await this.track(guarded(async () => await this.cursor.run(position, async (at) => await this.handle.write({ position: at, data })), { syscall: 'write' }))
     announce(this.identity, 'change')
     return { bytesWritten, buffer }
+  }
+
+  /** Real Node's FileHandle#writev: the views, in order, as one `write` -- so a null position writes at the cursor and moves it, as `write` does. */
+  async writev (buffers: readonly ArrayBufferView[], position?: number | null): Promise<NodeFsWritevResult> {
+    assertBufferArray(buffers)
+    const joined = joinedViews(buffers)
+    const { bytesWritten } = await this.write(joined, 0, joined.length, typeof position === 'number' ? position : null)
+    return { bytesWritten, buffers }
   }
 
   /** Real Node's FileHandle#writeFile: the bytes go in at the current position, never truncating first, so a second call continues after the first. */
@@ -183,11 +203,11 @@ export class NodeFileHandle extends EventEmitter {
     return decode(toBytesJoined(parts), encoding)
   }
 
-  async stat (): Promise<NodeStats> { return await guarded(async () => toNodeStats(await this.handle.stat(), this.identity), { syscall: 'fstat' }) }
+  async stat (): Promise<NodeStats> { return await this.track(guarded(async () => toNodeStats(await this.handle.stat(), this.identity), { syscall: 'fstat' })) }
 
   async truncate (length = 0): Promise<void> {
     if (this.isRoot) rootTruncateError()
-    await guarded(async () => { await this.handle.truncate(length) }, { syscall: 'ftruncate' })
+    await this.track(guarded(async () => { await this.handle.truncate(length) }, { syscall: 'ftruncate' }))
     announce(this.identity, 'change')
   }
 
@@ -195,10 +215,10 @@ export class NodeFileHandle extends EventEmitter {
   // (fsync of a directory works on Linux/macOS and is EISDIR on some others) is exactly what this passes through, and
   // @seald-io/nedb's directory fsync already tolerates the platforms where opening one fails. For the ROOT (this.isRoot),
   // `this.handle` is fs/root.ts's own fake, whose sync() already resolves.
-  async sync (): Promise<void> { await guarded(async () => { await this.handle.sync() }, { syscall: 'fsync' }) }
+  async sync (): Promise<void> { await this.track(guarded(async () => { await this.handle.sync() }, { syscall: 'fsync' })) }
 
   /** Real Node's FileHandle#datasync -- fdatasync, a lighter-weight sync. orivon.fs's FileHandle contract has one durability primitive, not two (handles.ts's own FileHandle doc), so this is the same call as sync() under a second name, matching what a ported dependency expects to find. */
-  async datasync (): Promise<void> { await guarded(async () => { await this.handle.sync() }, { syscall: 'fdatasync' }) }
+  async datasync (): Promise<void> { await this.track(guarded(async () => { await this.handle.sync() }, { syscall: 'fdatasync' })) }
 
   /** No mode to set (permissions.ts): succeeds while the descriptor is open. */
   async chmod (mode: unknown): Promise<void> { assertMode(mode) }
@@ -207,11 +227,26 @@ export class NodeFileHandle extends EventEmitter {
   close (): Promise<void> {
     openByFd.delete(this.fd)
     const closing = guarded(async () => { await this.handle.close() }, { syscall: 'close' })
-    if (!this.closeEmitted) {
-      this.closeEmitted = true
-      this.emit('close')
-    }
+    this.emitClose()
     return closing
+  }
+
+  /**
+   * `fs.closeSync`'s close: the descriptor leaves the table and `'close'` is emitted at once, and the handle closes only when every
+   * call already started on it has settled, so a write begun before the close is on disk when the handle goes. The wait is outside
+   * `guarded`: a pending call needs a slot of the queue, and the close must not hold one while it waits for it.
+   */
+  closeBehindPending (): Promise<void> {
+    openByFd.delete(this.fd)
+    const closing = Promise.allSettled([...this.pending]).then(async () => { await guarded(async () => { await this.handle.close() }, { syscall: 'close' }) })
+    this.emitClose()
+    return closing
+  }
+
+  private emitClose (): void {
+    if (this.closeEmitted) return
+    this.closeEmitted = true
+    this.emit('close')
   }
 
   /** Real Node's own FileHandle stream methods: no Node stream is built over the handle's readable()/writable() yet, so these refuse by name rather than return one that moves no byte. */
@@ -261,10 +296,15 @@ function throwFailure (error: Error | null): void {
   if (error !== null) throwUncaught(error)
 }
 
+/** Tells `callback`, from the event loop, how `closing` ended. */
+function reportClose (closing: Promise<void>, callback: NodeCallback<void>): void {
+  closing.then(() => { fromEventLoop(() => { callback(null) }) }, (error) => { fromEventLoop(() => { callback(error as Error) }) })
+}
+
 export function close (fd: number, callback: NodeCallback<void> = throwFailure): void {
   const handle = openByFd.get(fd)
   if (handle === undefined) { callback(badFdAsync(fd, 'close')); return }
-  handle.close().then(() => { fromEventLoop(() => { callback(null) }) }, (error) => { fromEventLoop(() => { callback(error as Error) }) })
+  reportClose(handle.close(), callback)
 }
 
 export function read (
@@ -319,6 +359,48 @@ export function write (fd: number, data: Uint8Array | string, ...args: readonly 
   handle.write(buffer, offset, length, position).then(
     (result) => { fromEventLoop(() => { callback(null, result.bytesWritten, result.buffer) }) },
     (error) => { fromEventLoop(() => { callback(error as Error, 0, buffer) }) }
+  )
+}
+
+/** Node's own check of a descriptor argument (`validateInt32(fd, 'fd', 0)`): a number, an integer, not negative. */
+function assertFd (fd: unknown): void {
+  if (typeof fd !== 'number') throw invalidArgType('fd', 'of type number', fd)
+  if (!Number.isInteger(fd)) throw outOfRangeError('fd', 'an integer', fd)
+  if (fd < 0 || fd > 0x7fffffff) throw outOfRangeError('fd', '>= 0 && <= 2147483647', fd)
+}
+
+/** Node's `validateBufferArray`: an array of ArrayBufferViews. */
+function assertBufferArray (buffers: unknown): asserts buffers is readonly ArrayBufferView[] {
+  if (!Array.isArray(buffers) || !buffers.every((view) => ArrayBuffer.isView(view))) throw invalidArgType('buffers', 'an ArrayBufferView[]', buffers)
+}
+
+/** The bytes of every view, one after another: a typed array or a DataView is its own bytes, not its elements. */
+function joinedViews (buffers: readonly ArrayBufferView[]): Uint8Array {
+  return toBytesJoined(buffers.map((view) => encode(view, null)))
+}
+
+type WritevCallback = (error: Error | null, bytesWritten: number, buffers: readonly ArrayBufferView[]) => void
+
+/**
+ * `fs.writev(fd, buffers[, position], callback)`: the views as one positional write, through the same `NodeFileHandle#write` that
+ * `fs.write` takes, so a missing or non-number `position` writes at the descriptor's cursor and moves it. Node checks the
+ * descriptor, the array and the callback before it does anything (and calls it `cb`); the callback hears `(error, bytesWritten,
+ * buffers)`, `bytesWritten` 0 on a failure.
+ */
+export function writev (fd: number, buffers: readonly ArrayBufferView[], callback: WritevCallback): void
+export function writev (fd: number, buffers: readonly ArrayBufferView[], position: number | null, callback: WritevCallback): void
+export function writev (fd: number, buffers: readonly ArrayBufferView[], ...args: readonly unknown[]): void {
+  assertFd(fd)
+  assertBufferArray(buffers)
+  const callback = args[1] ?? args[0]
+  if (typeof callback !== 'function') throw invalidArgType('cb', 'of type function', callback)
+  const done = callback as WritevCallback
+  const position = typeof args[0] === 'number' ? args[0] : null
+  const handle = openByFd.get(fd)
+  if (handle === undefined) { queueFromEventLoop(() => { done(badFdAsync(fd, 'write'), 0, buffers) }); return }
+  handle.writev(buffers, position).then(
+    (result) => { fromEventLoop(() => { done(null, result.bytesWritten, buffers) }) },
+    (error) => { fromEventLoop(() => { done(error as Error, 0, buffers) }) }
   )
 }
 
@@ -440,9 +522,20 @@ export function openSync (path: PathLike, flags: string | number | null = DEFAUL
   return openHandleSync(path, flags).fd
 }
 
+/**
+ * `fs.closeSync(fd)` closes a descriptor of either family. One from `openSync` closes over the synchronous twin, as it always did
+ * (a Worker only). One from `fs.open` or `fs.promises.open` has no blocking close to make, so the descriptor leaves the table now,
+ * and any later call on it is EBADF, while its handle closes behind the calls already started on it; a close that fails is the
+ * process's uncaught exception, as for `fs.close` with no callback. Works on the page and in a Worker alike. Any other number is EBADF.
+ */
 export function closeSync (fd: number): void {
+  const asynchronous = openByFd.get(fd)
+  if (asynchronous !== undefined) {
+    reportClose(asynchronous.closeBehindPending(), throwFailure)
+    return
+  }
   const handle = openByFdSync.get(fd)
-  if (handle === undefined) throw badFdSync(fd, 'close')
+  if (handle === undefined) throw badFd('close')
   handle.close()
 }
 
@@ -469,6 +562,14 @@ export function writeSync (fd: number, data: Uint8Array | string, a?: number | n
   const length = typeof b === 'number' ? b : data.length - offset
   const position = c === undefined ? null : c
   return handle.write(data, offset, length, position).bytesWritten
+}
+
+/** `fs.writevSync(fd, buffers[, position])`: the views as one `writeSync`, so it works where `writeSync` works and refuses where that refuses. */
+export function writevSync (fd: number, buffers: readonly ArrayBufferView[], position?: number | null): number {
+  assertFd(fd)
+  assertBufferArray(buffers)
+  const joined = joinedViews(buffers)
+  return writeSync(fd, joined, 0, joined.length, typeof position === 'number' ? position : null)
 }
 
 export function fstatSync (fd: number): NodeStats {

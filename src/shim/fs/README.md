@@ -1,6 +1,6 @@
 # `src/shim/fs/`: Node's `fs` over `orivon.fs`
 
-**What lives here.** Callback `fs`, `fs.promises`, `FileHandle` and the `fs` streams, all over
+**What lives here.** Callback `fs`, `fs.promises`, `FileHandle`, `Dir` and the `fs` streams, all over
 one shared async core (`core.ts`) so the two surfaces cannot drift. `handle.ts` rebuilds Node's
 implicit file position (`cursor.ts` holds it), which `orivon.fs` deliberately lacks.
 
@@ -96,8 +96,31 @@ but because the two client-side wrappers this shim builds over it never expose a
 an asynchronous face of the SAME handle (`handle.ts`'s `openByFdSync` doc comment has the detail).
 An fd real only in the other family fails `EBADF`, naming which family actually holds it, rather
 than reading as though it had never been opened at all.
+`closeSync` is the one call that takes a descriptor of either table. A descriptor from `fs.open` or `fs.promises.open` has no blocking
+close to make, so `closeSync` takes it out of the table at once (any later call on it is `EBADF`) and closes its handle behind every
+call already started on it (`NodeFileHandle#closeBehindPending`), which is how a write begun before the close is on disk when the handle
+goes. It needs no synchronous channel, so it works on the page and in a Worker. A close that fails cannot be thrown by a call that has
+returned, so it is the process's uncaught exception, as `fs.close` with no callback raises it. A descriptor from `openSync` closes over
+the synchronous twin as before, in a Worker only.
 Elsewhere -- the page, or a Worker with no `SharedArrayBuffer` -- every one of these calls throws
 the same named refusal it always has ([`unsupported.ts`](unsupported.ts)).
+
+**`fs.writev` is one `write` of the views joined** (`handle.ts`). The bytes of each view (a typed array or a `DataView` is its own
+bytes, not its elements) are joined into one buffer and written by `NodeFileHandle#write`, the path `fs.write` takes, so a missing,
+`null` or non-number `position` writes at the descriptor's cursor and moves it, and one positional write reaches the broker where Node
+makes one `writev`. `FileHandle#writev` is that call resolving `{ bytesWritten, buffers }`, and `fs.writevSync` is the same bytes over
+`writeSync`, so it works where `writeSync` works and is `EBADF` where no descriptor can exist. Node's checks come first, in its words (a
+descriptor that is a number, `buffers` an array of views, the callback named `cb`), and a descriptor that is not open is `EBADF`
+naming `write`. `readv` is not built.
+
+**A `Dir` holds the one listing made when it opened** (`dir.ts`). `orivon.fs` has no open directory, so `opendir`, `fs.promises.opendir` and
+`opendirSync` list the folder through `doReaddir` and `doReaddirSync` with `withFileTypes` (the syscall they name is `opendir`) and
+hand the `Dirent` objects out in order. A path that is missing, a file, the root, one above the root or a pick therefore fails at open
+as `readdir` fails it, and the synchronous form works where `readdirSync` does. A change made to the folder after the open is not
+seen. `recursive` is ignored, as `readdir` ignores it, `bufferSize` changes nothing, and `encoding` is read as `readdir` reads it with
+`withFileTypes`: the names stay strings. A read or close after a close is `ERR_DIR_CLOSED`: the promise forms reject, the synchronous
+forms throw, and the callback form of `read` throws where the callback form of `close` calls back, as Node's do. The async iterator
+closes the `Dir` when the loop ends or breaks, so closing it inside the loop makes that close fail, as in Node.
 
 **`fs.createReadStream`/`fs.createWriteStream` run over the local cursor, not the handle's
 `readable()`/`writable()`.** Provisional, AI recommendation: the page's streams are positional

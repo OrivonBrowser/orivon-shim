@@ -10,7 +10,8 @@
 // (fs/promises.ts) calls, so the two surfaces cannot drift
 // (code-guidelines.md Rule 3). fs.open
 // (fs/handle.ts) and fs.createReadStream/createWriteStream
-// (fs/streams.ts, over that same local FileHandle) are real; see each
+// (fs/streams.ts, over that same local FileHandle) are real, and so are
+// writev (fs/handle.ts) and opendir with Dir (fs/dir.ts); see each
 // file's own header. FileHandle#createReadStream/createWriteStream -- a
 // different surface -- still refuses.
 //
@@ -24,9 +25,10 @@
 
 import { type NodeStats } from './stats.js'
 import {
-  open, openHandle, openSync, close, closeSync, read, readSync, write, writeSync, fstat, fstatSync, fchmod, fchmodSync,
+  open, openHandle, openSync, close, closeSync, read, readSync, write, writeSync, writev, writevSync, fstat, fstatSync, fchmod, fchmodSync,
   ftruncate, fsync, type NodeCallback
 } from './handle.js'
+import { Dir, opendir, opendirSync } from './dir.js'
 import { createReadStream, createWriteStream } from './streams.js'
 import { chmod, lchmod, chmodSyncWith } from './permissions.js'
 import { watch, FSWatcher } from './watch.js'
@@ -55,7 +57,8 @@ import { toNodeError } from '../node-errors.js'
 import { invalidArgType } from '../arg-errors.js'
 import { fromEventLoop } from '../uncaught.js'
 
-export { open, close, read, write, fstat, ftruncate, fsync, openSync, closeSync, readSync, writeSync, fstatSync, fchmod, fchmodSync } from './handle.js'
+export { open, close, read, write, writev, fstat, ftruncate, fsync, openSync, closeSync, readSync, writeSync, writevSync, fstatSync, fchmod, fchmodSync } from './handle.js'
+export { Dir, opendir, opendirSync } from './dir.js'
 export { chmod, lchmod } from './permissions.js'
 export { watch, FSWatcher } from './watch.js'
 export { createReadStream, createWriteStream } from './streams.js'
@@ -408,10 +411,10 @@ export * from './generated/fs.js'
 
 export default refusingProxy({
   readFile, readFileSync, writeFile, writeFileSync, appendFile, unlink, access,
-  mkdir, readdir, stat, lstat, rm, rmdir, rename, realpath, readlink, open, close, read, write, fstat, ftruncate, fsync, promises,
+  mkdir, readdir, stat, lstat, rm, rmdir, rename, realpath, readlink, open, close, read, write, writev, fstat, ftruncate, fsync, promises, opendir, Dir,
   createReadStream, createWriteStream,
   statSync, lstatSync, mkdirSync, readdirSync, rmSync, rmdirSync, renameSync, existsSync, accessSync,
-  copyFile, cp, mkdtemp, appendFileSync, unlinkSync, copyFileSync, mkdtempSync, realpathSync, readlinkSync, openSync, closeSync, readSync, writeSync, fstatSync,
+  copyFile, cp, mkdtemp, appendFileSync, unlinkSync, copyFileSync, mkdtempSync, realpathSync, readlinkSync, openSync, closeSync, readSync, writeSync, writevSync, opendirSync, fstatSync,
   chmod, chmodSync, lchmod, lchmodSync, fchmod, fchmodSync, watch, FSWatcher,
   // fs.constants is data (POSIX flag numbers), not a function -- a
   // throwing-function refusal (A169) would misreport its own type, so this

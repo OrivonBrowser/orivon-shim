@@ -360,16 +360,19 @@ describe('the *Sync fd family (openSync/readSync/writeSync/fstatSync/closeSync)'
     expect(new TextDecoder().decode(readBack)).toBe('hello')
   })
 
-  it('an fd opened by fs.open fails EBADF over fs.closeSync, naming fs.open as the family that actually holds it', async () => {
+  // closeSync is the one call that takes a descriptor of either table (close-sync.test.ts holds the rest of what it does).
+  it('an fd opened by fs.open is closed by fs.closeSync, and is then EBADF for every call', async () => {
     installBothFamilies(new Uint8Array(0))
     const fs = await import('../handle.js')
     const fd = await new Promise<number>((resolve, reject) => {
       fs.open('piece-0', 'r+', (err, result) => (err !== null ? reject(err) : resolve(result as number)))
     })
-    let caught: (Error & { code?: string }) | undefined
-    try { fs.closeSync(fd) } catch (error) { caught = error as Error & { code?: string } }
-    expect(caught?.code).toBe('EBADF')
-    expect(caught?.message).toMatch(/fs\.open\b/)
+    expect(() => fs.closeSync(fd)).not.toThrow()
+    const error = await new Promise<Error & { code?: string }>((resolve) => {
+      fs.fstat(fd, (err) => resolve(err as Error & { code?: string }))
+    })
+    expect(error.code).toBe('EBADF')
+    expect(() => fs.closeSync(fd)).toThrow(expect.objectContaining({ code: 'EBADF', syscall: 'close' }))
   })
 
   it('an fd opened by fs.openSync fails EBADF over the callback fs.close, naming fs.openSync as the family that actually holds it', async () => {

@@ -84,7 +84,10 @@ export function doMkdirSync (path: PathLike, opts: MkdirOptions | undefined): vo
   if (!existed) announce(confined, 'rename')
 }
 
-export function doReaddirSync (path: PathLike, options: ReaddirOptions | string | null | undefined): ReadonlyArray<string | Uint8Array | NodeDirent> {
+/** core.ts's doReaddir, blocking: `syscall` and `api` name the call that asked (`readdirSync`, `opendirSync`) in its errors and in the refusal where there is no synchronous channel. */
+export function doReaddirSync (path: PathLike, options: ReaddirOptions & { withFileTypes: true }, syscall?: string, api?: string): readonly NodeDirent[]
+export function doReaddirSync (path: PathLike, options: ReaddirOptions | string | null | undefined, syscall?: string, api?: string): ReadonlyArray<string | Uint8Array | NodeDirent>
+export function doReaddirSync (path: PathLike, options: ReaddirOptions | string | null | undefined, syscall = 'scandir', api = 'fs.readdirSync'): ReadonlyArray<string | Uint8Array | NodeDirent> {
   const ancestor = ancestorOf(pathText(path))
   if (ancestor !== undefined) {
     const entry = ancestor.child
@@ -93,10 +96,10 @@ export function doReaddirSync (path: PathLike, options: ReaddirOptions | string 
     }
     return encodingOf(options) === 'buffer' ? [Buffer.from(entry)] : [entry]
   }
-  const confined = confineSync(path, 'scandir', 'fs.readdirSync')
-  if (isRootPath(confined)) rootReaddirError()
-  const fs = syncFs('fs.readdirSync')
-  const names = guardedSync(() => fs.readdir(confined), { syscall: 'scandir', path })
+  const confined = confineSync(path, syscall, api)
+  if (isRootPath(confined)) rootReaddirError(syscall)
+  const fs = syncFs(api)
+  const names = guardedSync(() => fs.readdir(confined), { syscall, path })
   if (typeof options === 'object' && options?.withFileTypes === true) {
     const parentPath = typeof path === 'string' ? path : confined
     return names.map((name) => {

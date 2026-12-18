@@ -46,8 +46,15 @@
         {
           "level": "partial",
           "members": ["open", "write"],
-          "note": "Descriptors start at 4 and belong to the callback functions only: one from `openSync` fails `EBADF` here. `open` ignores `mode`, and `write` has no options-object form.",
+          "note": "Descriptors start at 4 and belong to the callback functions only: one from `openSync` fails `EBADF` here, except in `closeSync`, which takes either. `open` ignores `mode`, and `write` has no options-object form.",
           "report": "descriptors are not shared with openSync",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["writev"],
+          "note": "Works on a descriptor from `open`, not one from `openSync`. The buffers are joined into one write, so they are held in memory a second time.",
+          "report": "the buffers are joined into one write",
           "absent": false
         },
         {
@@ -84,10 +91,24 @@
         {
           "level": "partial",
           "members": [
-            "appendFileSync", "openSync", "closeSync", "readSync", "writeSync", "fstatSync", "fchmodSync"
+            "appendFileSync", "openSync", "readSync", "writeSync", "writevSync", "fstatSync", "fchmodSync"
           ],
-          "note": "Works only in a Worker of a site whose manifest sets `crossOriginIsolated`.",
+          "note": "Works only in a Worker of a site whose manifest sets `crossOriginIsolated`. `writevSync` joins the buffers into one write.",
           "report": "works only in a cross-origin isolated Worker",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["closeSync"],
+          "note": "Closes a descriptor from `open` on the page and in a Worker, at once: the descriptor is gone, and the file closes behind the calls already started on it. A failed close is raised later as an uncaught error, not thrown. A descriptor from `openSync` closes in a Worker of a site whose manifest sets `crossOriginIsolated`.",
+          "report": "a failed close is raised later, not thrown",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["opendir", "opendirSync", "Dir"],
+          "note": "The folder is listed whole when it opens, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive` is ignored, as in `readdir`, `bufferSize` changes nothing, and `encoding` does not change the names, which stay strings. A `Dir` yields plain objects, so `instanceof fs.Dirent` fails. `opendirSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does.",
+          "report": "the folder is listed whole when it opens",
           "absent": false
         },
         {
@@ -192,9 +213,8 @@
           "level": "unsupported",
           "members": [
             "truncate", "truncateSync", "ftruncateSync", "fsyncSync", "fdatasync", "fdatasyncSync", "cpSync",
-            "exists", "glob", "globSync", "opendir", "opendirSync", "readv", "readvSync", "writev",
-            "writevSync", "statfs", "statfsSync", "watchFile", "unwatchFile", "openAsBlob",
-            "mkdtempDisposableSync", "_toUnixTimestamp"
+            "exists", "glob", "globSync", "readv", "readvSync", "statfs", "statfsSync", "watchFile",
+            "unwatchFile", "openAsBlob", "mkdtempDisposableSync", "_toUnixTimestamp"
           ],
           "note": "The last one is a Node internal.",
           "report": "not built: a call throws by name",
@@ -203,8 +223,7 @@
         {
           "level": "unsupported",
           "members": [
-            "Dir", "Dirent", "Stats", "ReadStream", "WriteStream", "FileReadStream", "FileWriteStream",
-            "Utf8Stream"
+            "Dirent", "Stats", "ReadStream", "WriteStream", "FileReadStream", "FileWriteStream", "Utf8Stream"
           ],
           "note": "Classes. A `Stats` or `Dirent` a function returns is a plain object, so `instanceof` fails.",
           "report": "the class is not built",
@@ -255,8 +274,15 @@
         {
           "level": "partial",
           "members": ["open"],
-          "note": "The `FileHandle` lacks `readLines`, `readv`, `writev`, `utimes`, `chown`, `getAsyncId` and `readableWebStream`, and refuses `createReadStream` and `createWriteStream`.",
+          "note": "The `FileHandle` lacks `readLines`, `readv`, `utimes`, `chown`, `getAsyncId` and `readableWebStream`, and refuses `createReadStream` and `createWriteStream`. Its `writev` joins the buffers into one write.",
           "report": "the FileHandle lacks readLines and other methods",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["opendir"],
+          "note": "As `fs.opendir`: the folder is listed whole when it opens, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive` is ignored, as in `readdir`, `bufferSize` changes nothing, and `encoding` does not change the names, which stay strings. The `Dir` yields plain objects, so `instanceof fs.Dirent` fails.",
+          "report": "the folder is listed whole when it opens",
           "absent": false
         },
         {
@@ -318,8 +344,8 @@
         {
           "level": "unsupported",
           "members": [
-            "chown", "lchown", "link", "symlink", "utimes", "lutimes", "truncate", "glob", "opendir",
-            "statfs", "mkdtempDisposable"
+            "chown", "lchown", "link", "symlink", "utimes", "lutimes", "truncate", "glob", "statfs",
+            "mkdtempDisposable"
           ],
           "note": "Called through `fs.promises` each refuses by name. A named import of one of these fails the build.",
           "report": "not built: a named import fails the build",
