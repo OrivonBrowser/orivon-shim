@@ -28,24 +28,25 @@ describe('installGlobals', () => {
     expect(() => installGlobals({ reportError: vi.fn<GlobalsErrorReporter>(), ...PATHS })).not.toThrow()
   })
 
-  it('writes process, setImmediate and clearImmediate onto the target object, not globalThis', () => {
+  it('writes process and the timer functions onto the target object, not globalThis', () => {
     // Captured BEFORE the install, and compared by identity after. The
     // earlier version of this test only checked that globalThis.process was
     // not the same object as target.process -- which passes even if
     // installGlobals clobbered globalThis with some OTHER object, and never
     // looked at setImmediate/clearImmediate at all.
-    const ambient = globalThis as { process?: unknown, setImmediate?: unknown, clearImmediate?: unknown }
-    const before = { process: ambient.process, setImmediate: ambient.setImmediate, clearImmediate: ambient.clearImmediate }
+    const names = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate'] as const
+    const ambient = globalThis as Record<string, unknown>
+    const before: Record<string, unknown> = { process: ambient['process'], ...Object.fromEntries(names.map((name) => [name, ambient[name]])) }
 
     const { target } = install()
 
     expect(target.process).toBeDefined()
-    expect(typeof target.setImmediate).toBe('function')
-    expect(typeof target.clearImmediate).toBe('function')
-
-    expect(ambient.process).toBe(before.process)
-    expect(ambient.setImmediate).toBe(before.setImmediate)
-    expect(ambient.clearImmediate).toBe(before.clearImmediate)
+    for (const name of names) {
+      expect(typeof target[name]).toBe('function')
+      expect(target[name]).not.toBe(before[name])
+      expect(ambient[name]).toBe(before[name])
+    }
+    expect(ambient['process']).toBe(before['process'])
   })
 
   describe('process surface', () => {
@@ -238,34 +239,23 @@ describe('installGlobals', () => {
       expect(callback).not.toHaveBeenCalled()
     })
 
-    // A TYPE-LEVEL regression test, enforced by `npm run typecheck` rather
-    // than at runtime: if ImmediateHandle ever goes back to being
-    // `ReturnType<typeof setTimeout>`, tsc resolves that to NodeJS.Timeout
-    // (this repo sets `"types": ["node"]` globally), `.unref` becomes a
-    // legal property access, and the @ts-expect-error below turns into an
-    // "unused directive" error that fails the build.
-    //
-    // Why that matters: in the sandboxed renderer this shim actually runs
-    // in, setTimeout returns a NUMBER, which has no .unref(). Typing the
-    // handle as NodeJS.Timeout lets `setImmediate(fn).unref()` compile
-    // clean and throw at runtime -- a silent-at-review, loud-at-3am bug of
-    // exactly the shape this file exists to prevent.
-    it('treats the immediate handle as opaque, exposing no Node Timeout methods', () => {
+    // The handle is Node's Immediate: ref, unref and hasRef, which on a page change only what hasRef answers. It has no
+    // Timeout members (refresh, close), which Node's Immediate lacks too: the type says so, and `npm run typecheck`
+    // fails the directive below if a Timeout member ever reaches it.
+    it('returns an Immediate, which has ref, unref and hasRef and none of a Timeout\'s other members', () => {
       const { target } = install()
       const handle = target.setImmediate?.(() => {})
 
-      // The assertion here is the DIRECTIVE, checked by `npm run typecheck`,
-      // not anything at runtime: under vitest this executes in Node, where
-      // setTimeout really does return a Timeout that has .unref(). The
-      // renderer -- where it is a bare number and .unref() throws -- is the
-      // host that matters, and no unit test in this process can stand in for
-      // it. Keeping the handle opaque in the TYPE is what closes that gap,
-      // so the type is what this test pins.
-      // @ts-expect-error the handle is opaque; .unref() is not part of its type
-      void handle?.unref
+      expect(typeof handle).toBe('object')
+      expect(handle?.hasRef()).toBe(true)
+      expect(handle?.unref()).toBe(handle)
+      expect(handle?.hasRef()).toBe(false)
+      expect(handle?.ref()).toBe(handle)
+      expect(handle?.hasRef()).toBe(true)
+      // @ts-expect-error an Immediate cannot be refreshed
+      void handle?.refresh
+      expect((handle as unknown as { refresh?: unknown }).refresh).toBeUndefined()
 
-      // What a caller may legitimately do with it: hand it straight back.
-      expect(handle).toBeDefined()
       if (handle !== undefined) target.clearImmediate?.(handle)
     })
   })
@@ -360,7 +350,7 @@ describe('the descriptors it installs', () => {
   // kill any bundle that ponyfills it -- mid-evaluation, naming no cause.
   // scripts/check-page-globals.mjs catches that in the source text; this
   // catches it in the behaviour, which is the half a text scan cannot see.
-  it.each(['process', 'global', 'setImmediate', 'clearImmediate'] as const)('installs %s as a property an app can replace', (name) => {
+  it.each(['process', 'global', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate'] as const)('installs %s as a property an app can replace', (name) => {
     const { target } = install()
 
     expect(Object.getOwnPropertyDescriptor(target, name)).toMatchObject({
@@ -404,5 +394,13 @@ describe('installGlobals -- serialisation safety', () => {
     expect(() => { reconstructed({ reportError: vi.fn<GlobalsErrorReporter>(), ...PATHS }, target) }).not.toThrow()
     expect(typeof target.setImmediate).toBe('function')
     expect(typeof target.process?.nextTick).toBe('function')
+    // The handles' classes and the tables behind them live inside the body too, so they come through the same text.
+    const timer = target.setTimeout?.(() => {}, 60_000)
+    expect(timer?.unref()).toBe(timer)
+    expect(timer?.hasRef()).toBe(false)
+    target.clearTimeout?.(timer)
+    const immediate = target.setImmediate?.(() => {})
+    expect(immediate?.unref()).toBe(immediate)
+    target.clearImmediate?.(immediate)
   })
 })

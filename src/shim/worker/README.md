@@ -130,7 +130,8 @@ the unwrapped `setTimeout` that `trackScope` returns.
 return a value with `ref`, `unref`, `hasRef`, `refresh` (timers) and `close`, which reports a number when
 asked, and `clearTimeout` takes the object or that number. A server library calls `refresh()` on its ping
 timer and `unref()` on a keep-alive, so a bare id would end the child with a `TypeError`. An unref'd timer
-does not keep the child alive.
+does not keep the child alive. `trackScope` wraps the functions `../globals.ts` installed first, which return
+the same kind of object on a page, where nothing is counted and `ref` and `unref` change only `hasRef()`.
 
 **A thread ends on its own the same way, minus the IPC channel** (`runtime-thread.ts`): what
 keeps it alive instead is a ref'd `parentPort` listener. `node-port.ts`'s wrapper calls back only

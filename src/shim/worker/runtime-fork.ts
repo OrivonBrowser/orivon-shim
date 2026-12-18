@@ -22,10 +22,6 @@ import type { ForkStart, StreamName, ToWorker } from './protocol.js'
 export interface ForkScope extends GlobalsTarget {
   orivon?: unknown
   Buffer?: unknown
-  setTimeout?: (handler: () => void, ms?: number, ...args: unknown[]) => unknown
-  clearTimeout?: (id: unknown) => void
-  setInterval?: (handler: () => void, ms?: number, ...args: unknown[]) => unknown
-  clearInterval?: (id: unknown) => void
   fetch?: (...args: never[]) => Promise<unknown>
   require?: unknown
   console?: Record<string, unknown>
