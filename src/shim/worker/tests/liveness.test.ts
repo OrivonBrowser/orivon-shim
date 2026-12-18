@@ -1,6 +1,7 @@
 // trackScope: the timers a forked child or thread gets are Node's, objects with ref, unref, refresh and
 // close, and the child stays alive exactly as long as one ref'd timer, immediate or fetch is pending.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { installGlobals, NODE_IDENTITY, VIRTUAL_ROOT, VIRTUAL_TMPDIR, type GlobalsTarget } from '../../globals.js'
 import { Liveness, trackScope } from '../liveness.js'
 
 type Timer = { ref: () => Timer, unref: () => Timer, hasRef: () => boolean, refresh: () => Timer, close: () => Timer, [Symbol.toPrimitive]: () => number }
@@ -119,5 +120,73 @@ describe('the timers of a child', () => {
     scope.setImmediate(handler)
     await sleep(10)
     expect(handler).toHaveBeenCalledTimes(1)
+  })
+})
+
+// A Worker's globals are installGlobals' (early-globals.ts), so the functions trackScope wraps return Node's handles.
+describe('the timers of a child, over the handles installGlobals installs', () => {
+  function installed (): ReturnType<typeof tracked> {
+    const idle = vi.fn()
+    const liveness = new Liveness(idle, (run) => { queueMicrotask(run) })
+    const scope = {} as GlobalsTarget
+    installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }, scope)
+    trackScope(scope as never, liveness)
+    return { scope: scope as never, liveness, idle }
+  }
+
+  it('an unref\'d timer does not keep the child alive, a ref\'d one does, and a fired one lets it end', async () => {
+    const { scope, liveness, idle } = installed()
+    const handler = vi.fn()
+    const timer = scope.setTimeout(handler, 30)
+    expect(liveness.idle).toBe(false)
+    expect(timer.unref()).toBe(timer)
+    expect(liveness.idle).toBe(true)
+    expect(timer.ref()).toBe(timer)
+    expect(liveness.idle).toBe(false)
+    await sleep(40)
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect(liveness.idle).toBe(true)
+    expect(idle).toHaveBeenCalledTimes(1)
+  })
+
+  it('refresh() and clearTimeout by the number still work, and a cleared timer releases the child', async () => {
+    const { scope, liveness } = installed()
+    const handler = vi.fn()
+    const timer = scope.setTimeout(handler, 30)
+    await sleep(20)
+    timer.refresh()
+    await sleep(20)
+    expect(handler).not.toHaveBeenCalled()
+    scope.clearTimeout(Number(timer))
+    expect(liveness.idle).toBe(true)
+    await sleep(40)
+    expect(handler).not.toHaveBeenCalled()
+  })
+
+  it('an interval keeps the child alive until it is cleared, and unref\'d does not', async () => {
+    const { scope, liveness } = installed()
+    const handler = vi.fn()
+    const interval = scope.setInterval(handler, 10)
+    await sleep(35)
+    expect(handler).toHaveBeenCalledTimes(3)
+    expect(liveness.idle).toBe(false)
+    interval.unref()
+    expect(liveness.idle).toBe(true)
+    scope.clearInterval(interval)
+    await sleep(30)
+    expect(handler).toHaveBeenCalledTimes(3)
+  })
+
+  it('an immediate keeps the child alive until it runs, and clearImmediate releases it', async () => {
+    const { scope, liveness } = installed()
+    const handler = vi.fn()
+    scope.clearImmediate(scope.setImmediate(handler))
+    expect(liveness.idle).toBe(true)
+    const kept = scope.setImmediate(handler)
+    expect(typeof kept.unref).toBe('function')
+    expect(liveness.idle).toBe(false)
+    await new Promise<void>((resolve) => { scope.setImmediate(resolve) })
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect(liveness.idle).toBe(true)
   })
 })

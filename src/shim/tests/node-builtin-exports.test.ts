@@ -1,6 +1,7 @@
 // node-builtin-exports.generated.json is a snapshot, not a live probe: CI's
-// Node is not guaranteed to be the version it was written from, so this
-// checks its SHAPE only and never diffs it against a fresh `require()`.
+// `check` job runs the release it names (the last test holds the two
+// together), but a developer's Node may be another, so this checks its SHAPE
+// only and never diffs it against a fresh `require()`.
 // Regenerate deliberately with ORIVON_WRITE_NODE_BUILTIN_EXPORTS=1 (a Node
 // bump, or a new module-map.ts specifier).
 
@@ -47,3 +48,10 @@ it('node-builtin-exports.generated.json names every module-map.ts specifier, sor
     expect(overlap, `${specifier} names one member as both callable and data`).toEqual([])
   }
 }, 30_000)
+
+it('names the Node release CI\'s check job runs on, so the tests that compare the shim with Node\'s own answers compare with it', () => {
+  const ci = readFileSync(fileURLToPath(new URL('../../../.github/workflows/ci.yml', import.meta.url)), 'utf8')
+  const check = ci.slice(ci.indexOf('\n  check:'), ci.indexOf('\n  pack-smoke:'))
+  const onDisk = JSON.parse(readFileSync(GENERATED, 'utf8')) as RawExports
+  expect(check.match(/node-version: '([^']+)'/)?.[1]).toBe(onDisk.nodeVersion)
+})

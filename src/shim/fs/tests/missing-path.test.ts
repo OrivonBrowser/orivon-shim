@@ -5,11 +5,11 @@
 // of each call. Fields Node has none of stay: `orivonCode` keeps the broker's code.
 
 import { getSystemErrorMap } from 'node:util'
-import { constants } from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { SYNCHRONOUS } from '../../worker/sync-channel.js'
 import { withNoLinksOrivon } from '../../tests/support/link-table.js'
+import { HOST_IS_LINUX, linuxErrno } from '../../tests/support/linux-errno.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 
@@ -173,8 +173,10 @@ describe('the sentences', () => {
     const { NODE_FS_ERRORS } = await import('../errors.js')
     const nodeMap = getSystemErrorMap()
     for (const [code, { errno, description }] of Object.entries(NODE_FS_ERRORS)) {
-      expect(-(constants.errno as Record<string, number>)[code]!, code).toBe(errno)
-      expect(nodeMap.get(errno), code).toEqual([code, description])
+      expect(linuxErrno(code), code).toBe(errno)
+      // libuv's table is keyed by the host's numbers, which are Linux's only on Linux; its sentences are the same everywhere.
+      const entry = HOST_IS_LINUX ? nodeMap.get(errno) : [...nodeMap.values()].find(([name]) => name === code)
+      expect(entry, code).toEqual([code, description])
     }
   })
 })

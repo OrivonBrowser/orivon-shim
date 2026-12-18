@@ -1410,8 +1410,8 @@
         {
           "level": "different",
           "members": ["setTimeout", "setInterval", "setImmediate"],
-          "note": "Return numbers as handles, so `.unref()` throws.",
-          "report": "handles are numbers: unref() throws",
+          "note": "Return Node's `Timeout` and `Immediate`, but `ref` and `unref` change only `hasRef()`: a page has no event loop to hold open, so an unref'd timer still fires. A forked child counts what is pending itself, and there an unref'd timer does not keep it alive.",
+          "report": "unref() changes only hasRef(): nothing to hold open",
           "absent": false
         },
         {

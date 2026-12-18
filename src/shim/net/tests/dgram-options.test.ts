@@ -1,12 +1,15 @@
 // The options of a datagram socket, held to what Node 24 answers: the ones that only tune how a datagram travels do
 // nothing and answer as Node does (the browser sends with its own settings), and the membership calls, which would
 // change what the socket receives, refuse in Node's shape. Each answer here is compared with a real socket of Node's,
-// bound to the loopback address, to which nothing is sent.
+// bound to the loopback address, to which nothing is sent. The shim answers as Node on Linux: on another host the
+// running Node's errno is read as Linux's number for its code, and a call that the host's kernel answers otherwise
+// than Linux's is compared on Linux only.
 
 import nodeDgram from 'node:dgram'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Socket } from '../dgram-socket.js'
 import { createFakeUdpSocket } from '../../tests/support/fake-udp-socket.js'
+import { HOST_IS_LINUX, asLinuxErrno } from '../../tests/support/linux-errno.js'
 
 type Call = (socket: any) => unknown
 interface Outcome { answer?: unknown, threw?: Record<string, unknown> }
@@ -21,6 +24,20 @@ function outcome (socket: unknown, call: Call): Outcome {
   } catch (error) {
     const { name, code, errno, syscall, message, info } = error as Record<string, unknown>
     return { threw: { name, code, errno, syscall, message, info } }
+  }
+}
+
+/** `outcome` of a call on the host's Node socket, its errno numbered as Node on Linux numbers it; a system error nested in `info` is numbered by its own code. */
+function nodeOutcome (socket: unknown, call: Call): Outcome {
+  const { answer, threw } = outcome(socket, call)
+  if (threw === undefined) return { answer }
+  const info = threw.info as Record<string, unknown> | undefined
+  return {
+    threw: {
+      ...threw,
+      errno: asLinuxErrno(info?.code ?? threw.code, threw.errno),
+      info: info === undefined ? undefined : { ...info, errno: asLinuxErrno(info.code, info.errno) }
+    }
   }
 }
 
@@ -111,10 +128,26 @@ const MEMBERSHIP_ERRORS: ReadonlyArray<readonly [string, Call]> = [
   ['dropSourceSpecificMembership("10.0.0.1", "232.1.1.1", "127.0.0.1")', (s) => s.dropSourceSpecificMembership('10.0.0.1', '232.1.1.1', '127.0.0.1')]
 ]
 
+/**
+ * Calls the host's libuv and kernel answer, not Node's own argument checks, and another system answers otherwise than
+ * Linux: -1 is a multicast TTL on Windows, a socket not bound yet is ENOTSOCK there, and a group no interface holds is
+ * EINVAL on one system and EADDRNOTAVAIL on another. The shim answers as Node on Linux, so these are compared with the
+ * running Node on Linux only.
+ */
+const KERNEL_BOUND: ReadonlySet<string> = new Set(['setMulticastTTL(-1)'])
+const KERNEL_UNBOUND: ReadonlySet<string> = new Set(['setMulticastTTL(-1)', 'setRecvBufferSize(65536)', 'setRecvBufferSize(0)', 'setSendBufferSize(65536)'])
+const KERNEL_MEMBERSHIP: ReadonlySet<string> = new Set([
+  'addMembership("1.2.3.4")', 'dropMembership("1.2.3.4")',
+  'addSourceSpecificMembership("10.0.0.1", "1.2.3.4", "127.0.0.1")', 'dropSourceSpecificMembership("10.0.0.1", "232.1.1.1", "127.0.0.1")'
+])
+const linuxOnly = (kernel: ReadonlySet<string>, label: string): boolean => !HOST_IS_LINUX && kernel.has(label)
+
 describe('the options of a bound dgram socket that tune delivery answer as Node 24 does', () => {
-  it.each(TUNING)('%s', async (_label, call) => {
-    expect(outcome(await shimSocket(true), call)).toEqual(outcome(await nodeSocket(true), call))
-  })
+  for (const [label, call] of TUNING) {
+    it.skipIf(linuxOnly(KERNEL_BOUND, label))(label, async () => {
+      expect(outcome(await shimSocket(true), call)).toEqual(nodeOutcome(await nodeSocket(true), call))
+    })
+  }
 
   it('an answer is the value the call was given, where Node answers it, and nothing otherwise', async () => {
     const socket = await shimSocket(true)
@@ -124,9 +157,11 @@ describe('the options of a bound dgram socket that tune delivery answer as Node 
 })
 
 describe('the same options before the socket is bound: the errors of a socket that does not exist yet', () => {
-  it.each(TUNING)('%s', async (_label, call) => {
-    expect(outcome(await shimSocket(false), call)).toEqual(outcome(await nodeSocket(false), call))
-  })
+  for (const [label, call] of TUNING) {
+    it.skipIf(linuxOnly(KERNEL_UNBOUND, label))(label, async () => {
+      expect(outcome(await shimSocket(false), call)).toEqual(nodeOutcome(await nodeSocket(false), call))
+    })
+  }
 
   it('a bind still on its way counts as not bound', async () => {
     const socket = await shimSocket(false)
@@ -138,9 +173,11 @@ describe('the same options before the socket is bound: the errors of a socket th
 })
 
 describe('the membership calls', () => {
-  it.each(MEMBERSHIP_ERRORS)('%s throws what Node throws', async (_label, call) => {
-    expect(outcome(await shimSocket(true), call)).toEqual(outcome(await nodeSocket(true), call))
-  })
+  for (const [label, call] of MEMBERSHIP_ERRORS) {
+    it.skipIf(linuxOnly(KERNEL_MEMBERSHIP, label))(`${label} throws what Node throws`, async () => {
+      expect(outcome(await shimSocket(true), call)).toEqual(nodeOutcome(await nodeSocket(true), call))
+    })
+  }
 
   it.each([
     ['addMembership', ['224.0.0.251']],
