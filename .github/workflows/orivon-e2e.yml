@@ -175,7 +175,7 @@ jobs:
 
       - name: Build Orivon with the developer-only hooks the specs need
         working-directory: orivon
-        run: node scripts/build-e2e.mjs
+        run: node scripts/build/build-e2e.mjs
 
       - name: Specs of this shard
         working-directory: orivon
@@ -183,7 +183,7 @@ jobs:
           FILES: ${{ matrix.files }}
           # A missing device fails the spec here instead of skipping it, unless the runner could not load uhid.
           ORIVON_REQUIRE_VIRTUAL_HID: ${{ steps.uhid.outputs.require }}
-        run: xvfb-run -a node scripts/run-headless.mjs npx vitest run --config test/vitest.e2e.config.ts $FILES
+        run: xvfb-run -a node scripts/run/run-headless.mjs npx vitest run --config test/vitest.e2e.config.ts $FILES
 
       # Screenshots, console logs and the main-process log of every failed spec; absent when the shard passes.
       - name: Upload failure evidence

@@ -73,8 +73,12 @@ describe('net.Server#close() and the port', () => {
     const real = createRealServer()
     closed.push(real)
     await new Promise<void>((resolve) => real.listen(0, '127.0.0.1', resolve))
+    // The client's connect can come before the server accepts; a connection still waiting to be accepted when the
+    // server closes is reset (macOS does so), and the row is about the sockets it accepted.
+    const accepted = once(real, 'connection')
     const client = connect((real.address() as { port: number }).port, '127.0.0.1')
     await once(client, 'connect')
+    await accepted
     real.close()
     await sleep(40)
     expect(client.destroyed).toBe(false)

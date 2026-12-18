@@ -110,6 +110,8 @@ describe('a window main opens on a page listed hidden', () => {
     const tab = await openTab(app, MAIN_PAGE)
     const frame = await loadFrame(app, tab, 2, workerPage(WORKER_SCRIPT))
     await until('the job', () => log.some((line) => line.startsWith('main: job-done')) && log.some((line) => line.startsWith('main: the worker finished')))
+    // The tab's own script runs beside the worker, not before it.
+    await until('the page', () => log.some((line) => line.startsWith('page: ')))
 
     // The frame is the window's: at the listed page, of the window's size, and no part of what the tab shows.
     const element = frameOf(tab, 2) as HTMLIFrameElement
