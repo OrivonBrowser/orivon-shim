@@ -1221,13 +1221,13 @@
           "absent": false
         },
         {
-          "level": "full",
+          "level": "different",
           "members": [
             "BrotliCompress", "BrotliDecompress", "createBrotliCompress", "createBrotliDecompress",
             "brotliCompress", "brotliDecompress"
           ],
-          "note": "",
-          "report": "",
+          "note": "Node's bytes, options, flushes and errors, from the reference Brotli library as WebAssembly. One order of events differs: a decompressor made with `rejectGarbageAfterEnd` that is given bytes after the end of its stream emits `finish`, `error`, `close` and then `end`, where Node emits `error` and `close` only. The order is the page's stream package's (readable-stream 3 in this build, which runs `finish` and pushes the end after a write error), and is read again when that package changes.",
+          "report": "events after refused trailing bytes come in another order",
           "absent": false
         },
         {

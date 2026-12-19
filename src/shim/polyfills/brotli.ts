@@ -35,7 +35,7 @@ export interface BrotliOptions extends ZlibBaseOptions {
 /** A Brotli stream: the base stream, and the `Zlib` fields `params()` keeps. */
 export type BrotliStream = ZlibBaseStream & { _level?: number, _strategy?: number }
 
-/** What `Zlib` is in Node: the class between a codec's stream and `ZlibBase`, which holds `params()`. Brotli's `params(key, value)` reaches the encoder's own parameter setter. */
+/** What `Zlib` is in Node: the class between a codec's stream and `ZlibBase`, which holds `params()`. A Brotli handle does nothing with it, as Node's binding does. */
 function Zlib (this: BrotliStream): void {}
 Object.setPrototypeOf(Zlib.prototype, ZlibBase.prototype)
 Object.setPrototypeOf(Zlib, ZlibBase)

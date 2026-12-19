@@ -12,6 +12,7 @@ import { format as nodeFormat, inspect as nodeInspect, types as nodeTypes } from
 import { pathToFileURL as nodePathToFileURL } from 'node:url'
 import nodeAssert from 'node:assert'
 import nodeOs from 'node:os'
+import nodeZlib from 'node:zlib'
 import nodePath from 'node:path'
 import { StringDecoder as NodeStringDecoder } from 'node:string_decoder'
 import { setTimeout as nodeSleep } from 'node:timers/promises'
@@ -24,6 +25,7 @@ import { listenViaRealSocket } from './support/real-tcp-listen.js'
 import { fetchFrom, rawExchange, stopServers } from './support/http-server-harness.js'
 import { pageStream } from './support/page-stream.js'
 import { loadSurface } from './support/support-surface.js'
+import type { SupportTable, SupportTableRow } from '../support-table.js'
 
 const require = createRequire(import.meta.url)
 const sleep = async (ms: number): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, ms)) }
@@ -292,5 +294,37 @@ describe('where a member works but not as Node does', () => {
     ;(def.on as (name: string, listener: (code: number) => void) => void)('exit', (code) => seen.push(code))
     expect(() => (def.exit as (code: number) => void)(3)).toThrow(/cannot end its own process/)
     expect(seen).toEqual([3])
+  })
+})
+
+/** The row of `zlib` in support.json that lists `member`. */
+function zlibRow (member: string): SupportTableRow {
+  const table = JSON.parse(readFileSync(join(dirname(new URL(import.meta.url).pathname), '..', 'support.json'), 'utf8')) as SupportTable
+  const row = table.modules.find((module) => module.runtime === 'node' && module.name === 'zlib')?.rows.find((candidate) => candidate.members.includes(member))
+  if (row === undefined) throw new Error(`support.json has no zlib row for ${member}`)
+  return row
+}
+
+describe('the zlib rows', () => {
+  it('Brotli streams: a decompressor with rejectGarbageAfterEnd emits its events in another order than Node, and the row says so', async () => {
+    const shim = (await import('../polyfills/zlib.js')).default as unknown as typeof nodeZlib
+    const sequence = async (zlib: typeof nodeZlib): Promise<string[]> => {
+      const stream = zlib.createBrotliDecompress({ rejectGarbageAfterEnd: true } as never)
+      const seen: string[] = []
+      stream.resume()
+      for (const event of ['finish', 'end', 'error', 'close'] as const) stream.on(event, () => seen.push(event))
+      stream.end(Buffer.concat([nodeZlib.brotliCompressSync('hello'), Buffer.from('junk')]))
+      await sleep(150)
+      return seen
+    }
+    expect(await sequence(nodeZlib)).toEqual(['error', 'close'])
+    expect(await sequence(shim)).toEqual(['finish', 'error', 'close', 'end'])
+    for (const name of ['BrotliCompress', 'BrotliDecompress', 'createBrotliCompress', 'createBrotliDecompress', 'brotliCompress', 'brotliDecompress']) {
+      const row = zlibRow(name)
+      expect(row.level, name).toBe('different')
+      expect(row.note, name).toContain('rejectGarbageAfterEnd')
+      expect(row.note, name).toContain('`finish`, `error`, `close` and then `end`')
+      expect(row.report, name).toContain('events')
+    }
   })
 })

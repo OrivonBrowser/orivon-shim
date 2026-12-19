@@ -298,19 +298,52 @@ describe('streams', () => {
     }
   })
 
-  it('rejectGarbageAfterEnd, as Node', async () => {
+  it('rejectGarbageAfterEnd: Node\'s error, and the events around it in the order the page\'s stream package gives them', async () => {
     const good = nodeZlib.brotliCompressSync(Buffer.from('hello'))
     const input = Buffer.concat([good, Buffer.from('junk')])
-    const run = async (make: () => nodeZlib.BrotliDecompress): Promise<string> => {
+    const run = async (make: () => nodeZlib.BrotliDecompress): Promise<string[]> => {
       const stream = make()
+      const seen: string[] = []
       stream.resume()
-      return await new Promise((resolve) => {
-        stream.on('error', (error: Error & { code: string }) => resolve(`${error.code}: ${error.message}`))
-        stream.on('end', () => resolve('end'))
-        stream.end(input)
-      })
+      for (const event of ['finish', 'end', 'close'] as const) stream.on(event, () => seen.push(event))
+      stream.on('error', (error: Error & { code: string }) => seen.push(`error ${error.code}: ${error.message}`))
+      await new Promise<void>((resolve) => { stream.on('close', resolve); stream.end(input) })
+      // `end` can come after `close`, so the stream is given time to say everything it will.
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      return seen
     }
-    expect(await run(() => shimZlib.createBrotliDecompress({ rejectGarbageAfterEnd: true } as never))).toBe(await run(() => nodeZlib.createBrotliDecompress({ rejectGarbageAfterEnd: true } as never)))
+    const theirs = await run(() => nodeZlib.createBrotliDecompress({ rejectGarbageAfterEnd: true } as never))
+    const ours = await run(() => shimZlib.createBrotliDecompress({ rejectGarbageAfterEnd: true } as never))
+    const error = theirs.find((event) => event.startsWith('error'))
+    expect(error).toMatch(/^error ERR_TRAILING_JUNK_AFTER_STREAM_END/)
+    expect(ours.find((event) => event.startsWith('error'))).toBe(error)
+    expect(theirs.map((event) => event.split(' ')[0])).toEqual(['error', 'close'])
+    // The difference the support table names for the Brotli streams: readable-stream 3 runs `finish` before the error and
+    // pushes `end` after it. When the two sequences are equal this test fails, and the six names go back to `full`.
+    expect(ours.map((event) => event.split(' ')[0])).toEqual(['finish', 'error', 'close', 'end'])
+  })
+
+  it('params(level, strategy) does nothing to the stream and calls back, as Node\'s Brotli binding does', async () => {
+    const run = async (make: () => Stream, level: number, strategy: number, then: 'nothing' | 'end'): Promise<string> => {
+      const seen: string[] = []
+      const stream = make()
+      stream.on('data', () => {})
+      stream.on('error', (error: Error & { code: string }) => seen.push(`error ${error.code}`))
+      stream.on('end', () => seen.push('end'))
+      ;(stream as unknown as { params: (level: number, strategy: number, callback: () => void) => void }).params(level, strategy, () => {
+        seen.push('callback')
+        if (then === 'end') stream.end('after params')
+      })
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      return seen.join(',')
+    }
+    for (const [level, strategy, then] of [[1, 0, 'nothing'], [5, 0, 'end'], [0, 0, 'nothing'], [9, 3, 'end']] as const) {
+      const theirs = await run(() => nodeZlib.createBrotliCompress(), level, strategy, then)
+      expect(theirs, `Node, level ${String(level)}`).toContain('callback')
+      expect(await run(() => shimZlib.createBrotliCompress(), level, strategy, then), `level ${String(level)}, strategy ${String(strategy)}, then ${then}`).toBe(theirs)
+    }
+    // A decompressor takes the same call.
+    expect(await run(() => shimZlib.createBrotliDecompress() as unknown as Stream, 1, 0, 'nothing')).toBe(await run(() => nodeZlib.createBrotliDecompress() as unknown as Stream, 1, 0, 'nothing'))
   })
 
   it('close() while a write is in flight still lets it call back, then frees the engine; _handle is null afterwards', async () => {

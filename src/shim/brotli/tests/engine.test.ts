@@ -159,13 +159,33 @@ describe('the engine starts where the platform does not compile it synchronously
     expect(Buffer.concat(out).toString('hex')).toBe(bytes.toString('hex'))
   })
 
-  it('a parameter the library refuses is an error event of the stream, not a throw, when the engine starts late', async () => {
+  it('a parameter the library refuses throws from the constructor when the engine starts late, as Node\'s constructor throws', () => {
     forgetBrotliEngine()
     refuseSynchronousStart(true)
-    const stream = new (shimDefault as unknown as typeof nodeZlib).BrotliDecompress({ params: { 2: 1 } })
-    const error = await new Promise<Error & { code: string }>((resolve) => stream.on('error', resolve))
-    expect(error.code).toBe('ERR_ZLIB_INITIALIZATION_FAILED')
-    expect(error.message).toBe('Initialization failed')
+    const ours = shimDefault as unknown as typeof nodeZlib
+    const thrown = (make: () => unknown): string => {
+      try { make(); return 'no throw' } catch (error) { return `${(error as Error).name} ${String((error as { code?: unknown }).code)} ${(error as Error).message}` }
+    }
+    expect(thrown(() => new ours.BrotliDecompress({ params: { 2: 1 } }))).toBe('Error ERR_ZLIB_INITIALIZATION_FAILED Initialization failed')
+    // Every parameter of both codecs, a refused value and a taken one, as Node answers it.
+    const values = [0, 1, 2, 5, 99, 2 ** 31 - 1, 2 ** 32 - 2]
+    const answers: string[] = []
+    const theirsAnswers: string[] = []
+    for (let key = 0; key <= 8; key++) {
+      for (const value of values) {
+        for (const [make, makeNode] of [
+          [(p: Record<number, number>) => new ours.BrotliCompress({ params: p }), (p: Record<number, number>) => new nodeZlib.BrotliCompress({ params: p })],
+          [(p: Record<number, number>) => new ours.BrotliDecompress({ params: p }), (p: Record<number, number>) => new nodeZlib.BrotliDecompress({ params: p })]
+        ] as const) {
+          answers.push(`${String(key)}=${String(value)} ${thrown(() => { make({ [key]: value }).close() })}`)
+          theirsAnswers.push(`${String(key)}=${String(value)} ${thrown(() => { makeNode({ [key]: value }).close() })}`)
+        }
+      }
+    }
+    expect(answers).toEqual(theirsAnswers)
+    expect(answers.some((answer) => answer.includes('ERR_ZLIB_INITIALIZATION_FAILED'))).toBe(true)
+    expect(answers.some((answer) => answer.endsWith('no throw'))).toBe(true)
+    forgetBrotliEngine()
   })
 
   it('loadBrotliEngine() is the same engine for every caller and again after it has started', async () => {

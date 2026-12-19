@@ -20,6 +20,10 @@ const Z_BUF_ERROR = -5
 /** What a stream's `init` is given for a parameter it does not set: the array is filled with it first. */
 const UNSET = 0xFFFFFFFF
 
+/** The first parameter of the library's decoder that does not exist (`BROTLI_DECODER_PARAM_DISABLE_RING_BUFFER_REALLOCATION` and `BROTLI_DECODER_PARAM_LARGE_WINDOW` are the two it has), and the encoder's one switch that takes only 0 or 1 (`BROTLI_PARAM_DISABLE_LITERAL_CONTEXT_MODELING`). */
+const DECODER_PARAMETERS = 2
+const ENCODER_SWITCH = 4
+
 /** How much input one call into the library is given; a larger write is fed in slices, so the module's memory holds a slice, never the whole input. */
 const SLICE_BYTES = 1 << 20
 
@@ -41,6 +45,16 @@ function failureOfThrown (error: unknown): Failure {
 
 function initializationFailed (): Error & { code: string } {
   return codedError(Error, 'ERR_ZLIB_INITIALIZATION_FAILED', 'Initialization failed')
+}
+
+/** Whether the library refuses a parameter the stream was given, whatever else is set: a decoder has no parameter from `DECODER_PARAMETERS` on, and the encoder's switch is 0 or 1. */
+function refusedByLibrary (mode: number, params: Uint32Array): boolean {
+  for (let key = 0; key < params.length; key++) {
+    const value = params[key] as number
+    if (value === UNSET) continue
+    if (mode === BROTLI_ENCODE ? key === ENCODER_SWITCH && value > 1 : key >= DECODER_PARAMETERS) return true
+  }
+  return false
 }
 
 /** Runs `task` after the current one, as the completion of work done on another thread arrives. */
@@ -101,7 +115,9 @@ export class BrotliHandle implements ZlibHandle {
       this.start(engine, params)
       return
     }
-    // The platform does not compile the module at this point: wait for it, and report a failure as the stream's error.
+    // The platform does not compile the module at this point: wait for it. A parameter the library refuses is refused
+    // now, as Node's constructor does, because it does not depend on the engine.
+    if (refusedByLibrary(this.mode, params)) throw initializationFailed()
     const kept = Uint32Array.from(params)
     this.ready = loadBrotliEngine().then((loaded) => {
       if (this.closed) return
@@ -136,13 +152,11 @@ export class BrotliHandle implements ZlibHandle {
     destroyInstance(this.instance)
   }
 
-  /** Node's `params(key, value)` as `Zlib.prototype.params` reaches it: sets one parameter on the live instance. */
-  params (key: number, value: number): void {
-    if (this.instance.state === 0 || this.instance.engine === undefined) return
-    const exports = this.instance.engine.exports
-    const accepted = this.mode === BROTLI_ENCODE ? exports.BrotliEncoderSetParameter(this.instance.state, key, value) : exports.BrotliDecoderSetParameter(this.instance.state, key, value)
-    if (accepted === 0) this.emitError(['Setting parameter failed', -1, 'ERR_BROTLI_PARAM_SET_FAILED'])
-  }
+  /**
+   * Node's `params(level, strategy)` as `Zlib.prototype.params` reaches it. The binding of a Brotli stream does nothing
+   * with it (the library's parameters are set when the stream is made), and the stream calls back as for any codec.
+   */
+  params (_level: number, _strategy: number): void {}
 
   /** Node's `reset`: a fresh instance with the library's defaults; the parameters the stream was made with are not set again. */
   reset (): void {
