@@ -1,15 +1,15 @@
-// `vm` module target (module-map.ts): the assembly of the module's parts. Code run in the page's own
-// context, as an indirect eval and `new Function` run it, which an app's served CSP admits ('unsafe-eval').
-// A context of its own needs a second realm, so every call that makes or enters one refuses by name.
+// `vm` module target (module-map.ts): the assembly of the module's parts. Code strings run in the page's own realm,
+// as an indirect eval and `new Function` run them, which an app's served CSP admits ('unsafe-eval'); a context
+// (`createContext`) is a scope in front of that realm, not a second one: vm-context.ts says what that is and is not.
 
 import { nodeModule } from './module-proxy.js'
+import { createContext, isContext } from './vm-context.js'
 import { compileFunction } from './vm-function.js'
-import { createContext, isContext, runInContext, runInNewContext } from './vm-context.js'
-import { runInThisContext, Script } from './vm-script.js'
+import { createScript, runInContext, runInNewContext, runInThisContext, Script } from './vm-script.js'
 
-export { compileFunction, createContext, isContext, runInContext, runInNewContext, runInThisContext, Script }
+export { compileFunction, createContext, createScript, isContext, runInContext, runInNewContext, runInThisContext, Script }
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/vm.js'
 
-export default nodeModule('vm', { runInThisContext, compileFunction, isContext, Script, createContext, runInContext, runInNewContext })
+export default nodeModule('vm', { runInThisContext, compileFunction, isContext, Script, createContext, createScript, runInContext, runInNewContext })

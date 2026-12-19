@@ -279,9 +279,13 @@ describe('where a member works but not as Node does', () => {
     expect([module.isBuiltin('electron'), module.isBuiltin('v8'), module.isBuiltin('node:sqlite'), module.isBuiltin('sqlite')]).toEqual([true, false, true, false])
   })
 
-  it('vm.isContext is always false, and ChildProcess cannot be constructed', async () => {
+  it('vm.isContext answers as Node does for a plain and a contextified object, and ChildProcess cannot be constructed', async () => {
     const vm = await import('../polyfills/vm.js')
-    expect(vm.isContext({})).toBe(false)
+    const nodeVm = await import('node:vm')
+    const plain = {}
+    const contextified = vm.createContext({})
+    expect([vm.isContext(plain), vm.isContext(contextified)]).toEqual([nodeVm.isContext(plain), nodeVm.isContext(nodeVm.createContext({}))])
+    expect(() => vm.isContext(1 as never)).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE', message: expect.stringContaining('The "object" argument must be of type object') }))
     const { def } = await loadSurface('child_process')
     expect(() => new (def.ChildProcess as new () => unknown)()).toThrow(TypeError)
   })
