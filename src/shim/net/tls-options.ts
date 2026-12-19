@@ -10,6 +10,7 @@ import type { PeerCertificate, SecureHandshake } from '../../contracts/handles.j
 import { isIP } from './isip.js'
 import { refuseShim, type OrivonShimError } from '../errors.js'
 import { verificationError } from './tls-verify-errors.js'
+import { defaultCaOption } from './tls-default-ca.js'
 
 export type BrokerTlsOptions = Omit<SecureConnectOptions, 'host' | 'port'>
 type IdentityCheck = (hostname: string, cert: Record<string, unknown>) => unknown
@@ -115,6 +116,10 @@ export function planTls (options: Record<string, unknown>, api: string): TlsPlan
     const ca = Array.isArray(options.ca) ? options.ca.map(pemText) : pemText(options.ca)
     if (Array.isArray(ca) ? ca.includes(undefined) : ca === undefined) return unsupported(api, "this 'ca' shape", 'pass PEM strings or Buffers.')
     broker.ca = ca
+  } else {
+    // A call that names no `ca` trusts Node's default list, which `tls.setDefaultCACertificates` replaces.
+    const configured = defaultCaOption()
+    if (configured !== undefined) broker.ca = configured
   }
   // An address is never sent as SNI (RFC 6066); Node warns and will drop it.
   if (typeof options.servername === 'string' && isIP(options.servername) === 0) broker.servername = options.servername

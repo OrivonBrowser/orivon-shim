@@ -26,6 +26,9 @@ import { checkServerIdentity } from './tls-identity.js'
 import { nodePeerCertificate, planTls, verdictFor, type TlsPlan, type TlsVerdict } from './tls-options.js'
 import { isVerificationCode, verificationError } from './tls-verify-errors.js'
 import { planSecureListen, refuseServerMethod } from './tls-server-options.js'
+import { getCACertificates } from './tls-ca-certificates.js'
+import { setDefaultCACertificates } from './tls-default-ca.js'
+import { ROOT_CERTIFICATES } from './root-certificates.js'
 import type { SecureConnectOptions } from '../../contracts/capability-api.js'
 import type { SecureHandshake, TcpSocket } from '../../contracts/handles.js'
 import type { AcceptedSecureSocket } from '../../contracts/secure-listen.js'
@@ -268,6 +271,8 @@ export function createServer (optionsOrListener?: Record<string, unknown> | Secu
 }
 
 export { checkServerIdentity }
+export { getCACertificates, setDefaultCACertificates }
+export { ROOT_CERTIFICATES as rootCertificates }
 
 export function otherTlsMember (prop: string): OrivonShimError {
   return refuseShim(`tls.${prop}`, 'unimplemented',
@@ -279,4 +284,16 @@ export function otherTlsMember (prop: string): OrivonShimError {
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/tls.js'
 
-export default refusingProxy({ connect, TLSSocket, Server, createServer, checkServerIdentity }, otherTlsMember)
+// Marked pure: a bundle that imports only `connect` from here (https does) drops this object, and with it the list of
+// root certificates its getter reads.
+export default /* @__PURE__ */ refusingProxy({
+  connect,
+  TLSSocket,
+  Server,
+  createServer,
+  checkServerIdentity,
+  getCACertificates,
+  setDefaultCACertificates,
+  // A getter, as Node's is: assigning to it throws.
+  get rootCertificates () { return ROOT_CERTIFICATES }
+}, otherTlsMember)
