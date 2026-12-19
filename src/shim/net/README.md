@@ -34,8 +34,7 @@ returning an error is, as in Node, the process's uncaught exception (the value a
 socket reports no error and never `'secureConnect'`, with `authorized` false and no
 `authorizationError`. Node leaves that socket open, whatever `rejectUnauthorized` says, and so does
 the shim: a byte written before the check is written. A check that returns an error, or a verification that fails, emits
-`'connect'` and `'ready'` first (Node's connection was made), then `'error'` and `'close'`, and sends no byte. STARTTLS and a prebuilt
-`secureContext` refuse by name: the broker has no in-place upgrade (A226).
+`'connect'` and `'ready'` first (Node's connection was made), then `'error'` and `'close'`, and sends no byte. STARTTLS refuses by name: the broker has no in-place upgrade (A226).
 
 **[`tls.ts`](tls.ts)'s `Server` is a `net.Server` whose listen call is `orivon.net.listenSecure`**, so the
 host, scope, grant fallback and `EADDRINUSE` rules of the next paragraphs hold for it unchanged
@@ -43,7 +42,7 @@ host, scope, grant fallback and `EADDRINUSE` rules of the next paragraphs hold f
 makes the server announce each connection as `'secureConnection'` after `'connection'`).
 The broker serves the one certificate and key it is given, so what would pick or change another
 refuses by name when the server is built (`tls-server-options.ts`: `SNICallback`, `ALPNCallback`,
-`secureContext`, `sessionTimeout`, `ticketKeys`, `pskCallback`, several certificates or keys, and a
+`sessionTimeout`, `ticketKeys`, `pskCallback`, several certificates or keys, and a
 `{ pem, passphrase }` object), and a method that would (`addContext`, `setSecureContext`,
 `setTicketKeys`, `getTicketKeys`) throws when called. The options `tls.connect` drops are dropped
 here. A server-side `TLSSocket` is connected and secure from the start: `'connect'` and
@@ -51,6 +50,41 @@ here. A server-side `TLSSocket` is connected and secure from the start: `'connec
 Node's carries it before. `'tlsClientError'` is never emitted: the broker resets a failed handshake
 and counts it, and the app never sees it. `https.Server` (`../http/https-server.ts`) puts the http
 server over this listener.
+
+**[`tls-context.ts`](tls-context.ts) is `createSecureContext`, `SecureContext`, `convertALPNProtocols`, `getCiphers` and the
+`DEFAULT_*` and `CLIENT_RENEG_*` values.** A context is a holder of options, built as Node builds one (the same options in the
+same order, their types checked with Node's own errors) over a `context` object with the methods that configure it. Nothing is
+configured on an engine. `heldCredentials` hands what a connection can apply, the trust (`ca`, or the built-in roots), the
+certificate, the key and a PKCS#12 bundle, to `planTls` (`tls-options.ts`), which uses them in place of the same options of a
+`tls.connect` or `https` request that names the context as `secureContext`, as Node does. A `ca` replaces the built-in roots
+in the broker, so a context that trusts its own `ca` and also the roots (`addRootCerts` after `addCACert`) refuses by name.
+Versions, ciphers, curves, signature algorithms, revocation lists and session options are kept and never sent: the browser
+negotiates those. A certificate, key or bundle is not parsed when the context is built, so what Node refuses then, the
+broker refuses at the connection, as it does `cert: [a, b], key: [k1, k2]`, Node's RSA plus ECDSA pair: a connection takes one
+certificate and one key. A server refuses a `secureContext` option by name, where Node 24 ignores it (a Node server
+builds its context from `cert`, `key` and the other options): pass `cert` and `key`. The six `DEFAULT_*` and `CLIENT_RENEG_*` values live on the object
+`tls`'s default export wraps, so an assignment by an app reaches `createSecureContext`, and a named import reads the starting value.
+
+**The trust anchors of `tls`: `rootCertificates`, `getCACertificates`, `setDefaultCACertificates`.** The browser verifies a
+connection against its own store, which a page cannot read, so Node's list is data here.
+[`root-certificates.generated.ts`](root-certificates.generated.ts) holds the base64 of the 146 roots `tls.rootCertificates` has in Node
+24.11.1, one per line, written by [`../../../scripts/root-certificates.mjs`](../../../scripts/root-certificates.mjs) (`npm run
+check:root-certificates` compares it with the Node CI runs); [`root-certificates.ts`](root-certificates.ts) lays each out as the PEM Node
+holds, the first time the list is asked for. The file is 209,383 bytes, 122,713 gzipped, and only `root-certificates.ts` imports it; only
+[`tls-ca-certificates.ts`](tls-ca-certificates.ts) and [`tls.ts`](tls.ts) import that. The call that builds the named export `rootCertificates` is
+marked pure, and so is `tls.ts`'s default export, whose `rootCertificates` is a getter that cannot be redefined, as Node's: a bundle that reaches
+`tls` only through a named import of a function that needs no list (`connect`, what `https` does, or `setDefaultCACertificates`) drops it
+(`../bundler/tests/esbuild-plugin.test.ts` holds that). One that imports `tls` as an object, names `getCACertificates` or
+`rootCertificates`, or holds the registry behind `require` (`../polyfills/cjs-builtins.ts`) carries it, and the `module` polyfill, the Worker
+runtime and the shared runtime do: the Worker runtime (`../worker/runtime.generated.json`) is about 210,000 bytes larger for it, and the shared
+runtime and the utility process script of the `electron` package, which embed it, about 420,000 bytes each.
+`getCACertificates('system')` and `('extra')` answer an empty list, and `('default')` the list as it stands: the bundled one until a list is set.
+[`tls-default-ca.ts`](tls-default-ca.ts) keeps the list `setDefaultCACertificates` sets, which `planTls` then sends as the `ca` of every
+connection that names none: one string, because the browser limits a `ca` to 64 entries, an empty array for an empty list. A `secureContext`
+takes the list as it stands when the context trusts the default roots (`addRootCerts`), as Node's does, so `planTls` never reads the live list for a
+call that names a context. The text is read by
+[`tls-pem.ts`](tls-pem.ts) as OpenSSL reads it (the blocks it ignores, the errors it raises, a certificate checked down to its fields and the
+content of the types OpenSSL checks as it reads, not its signature or its dates), and each certificate is kept once, written as OpenSSL writes it.
 
 **`Socket#connect` queues its dial** (`../limit-retry.ts`'s `dialQueue`: at most a quarter of the broker's in-flight
 bound, 64, at a time, in order). A socket destroyed while it is connecting aborts its dial (`orivon.net.connect`'s
