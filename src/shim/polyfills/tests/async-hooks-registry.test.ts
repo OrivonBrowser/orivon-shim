@@ -209,20 +209,21 @@ describe('the ids and the resource of the code that runs', () => {
     const created = new Map<number, { type: string, trigger: number }>()
     const hook = module.createHook({ init (id, type, trigger) { created.set(id, { type, trigger }) } }).enable()
     const owner = new module.AsyncResource('probe-owner')
+    // Each of the five callbacks adds its line, and the one that adds the last resolves: nothing waits for a fixed time.
+    let finish!: () => void
+    const done = new Promise<void>((resolve) => { finish = resolve })
+    const add = (line: string): void => { lines.push(line); if (lines.length === 5) finish() }
     const check = (label: string, resource: object): void => {
       const own = module.executionAsyncId()
       const made = created.get(own)
-      lines.push(`${label} type=${made?.type} trigger=${made?.trigger === owner.asyncId() ? 'owner' : 'other'} sameTrigger=${module.triggerAsyncId() === made?.trigger} resource=${module.executionAsyncResource() === resource}`)
+      add(`${label} type=${made?.type} trigger=${made?.trigger === owner.asyncId() ? 'owner' : 'other'} sameTrigger=${module.triggerAsyncId() === made?.trigger} resource=${module.executionAsyncResource() === resource}`)
     }
-    const done = new Promise<void>((resolve) => {
-      owner.runInAsyncScope(() => {
-        const timeout = setTimeout(() => { check('timeout', timeout) }, 1)
-        const interval = setInterval(() => { check('interval', interval); clearInterval(interval) }, 1)
-        const immediate = setImmediate(() => { check('immediate', immediate) })
-        process.nextTick(() => { lines.push(`tick type=${created.get(module.executionAsyncId())?.type}`) })
-        queueMicrotask(() => { lines.push(`microtask type=${created.get(module.executionAsyncId())?.type} resource=${module.executionAsyncResource().constructor.name}`) })
-        setTimeout(resolve, 25)
-      })
+    owner.runInAsyncScope(() => {
+      const timeout = setTimeout(() => { check('timeout', timeout) }, 1)
+      const interval = setInterval(() => { check('interval', interval); clearInterval(interval) }, 1)
+      const immediate = setImmediate(() => { check('immediate', immediate) })
+      process.nextTick(() => { add(`tick type=${created.get(module.executionAsyncId())?.type}`) })
+      queueMicrotask(() => { add(`microtask type=${created.get(module.executionAsyncId())?.type} resource=${module.executionAsyncResource().constructor.name}`) })
     })
     await done
     hook.disable()

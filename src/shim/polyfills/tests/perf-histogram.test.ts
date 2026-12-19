@@ -127,36 +127,36 @@ describe('createHistogram answers as Node does', () => {
     }
   })
 
-  it('with every number of figures and a range of lowest and highest', () => {
-    const random = seeded(11)
-    const shapes: object[] = []
-    for (let figures = 1; figures <= 5; figures++) shapes.push({ figures, highest: 5_000_000 }, { figures, lowest: 7, highest: 5_000_000 }, { figures, lowest: 1024, highest: 2 ** 40 })
-    for (const options of shapes) {
+  // One case for each shape and each power of two, each with a corpus of its own: a case takes a few milliseconds, where the two loops they
+  // replace took a second and held a loaded runner near the test timeout.
+  const shapes: Array<[string, object]> = []
+  for (let figures = 1; figures <= 5; figures++) {
+    shapes.push([`figures ${figures}, highest 5e6`, { figures, highest: 5_000_000 }], [`figures ${figures}, lowest 7, highest 5e6`, { figures, lowest: 7, highest: 5_000_000 }], [`figures ${figures}, lowest 1024, highest 2^40`, { figures, lowest: 1024, highest: 2 ** 40 }])
+  }
+  it.each(shapes.map(([label, options], at) => [label, options, at] as const))('with every number of figures and a range of lowest and highest: %s', (_label, options, at) => {
+    const random = seeded(11 + 1000 * at)
+    const { node, shim } = both(options)
+    for (let i = 0; i < 250; i++) {
+      const value = SPREAD(random)
+      node.record(value)
+      shim.record(value)
+    }
+    expect(read(shim), JSON.stringify(options)).toEqual(read(node))
+  })
+
+  it.each(Array.from({ length: 52 }, (_, power) => power))('with a lowest of 2^%i, its neighbours and the highest the library can lay out', (power) => {
+    const random = seeded(23 + 1000 * power)
+    for (const lowest of [2 ** power, 2 ** power + 1, Math.max(1, 2 ** power - 1), 2 ** power + 2, Math.max(1, 2 ** power - 2), Math.max(1, 2 ** power - 3), Math.max(1, Math.floor(2 ** (power + 0.5)))]) {
+      const options = { lowest, highest: Number.MAX_SAFE_INTEGER }
       const { node, shim } = both(options)
-      for (let i = 0; i < 250; i++) {
-        const value = SPREAD(random)
+      for (let i = 0; i < 12; i++) {
+        const value = Math.min(Number.MAX_SAFE_INTEGER, Math.max(lowest, Math.floor(lowest * (1 + random() * 40))))
         node.record(value)
         shim.record(value)
       }
+      node.record(Number.MAX_SAFE_INTEGER)
+      shim.record(Number.MAX_SAFE_INTEGER)
       expect(read(shim), JSON.stringify(options)).toEqual(read(node))
-    }
-  })
-
-  it('with a lowest of every power of two, its neighbours and the highest the library can lay out', () => {
-    const random = seeded(23)
-    for (let power = 0; power <= 51; power++) {
-      for (const lowest of [2 ** power, 2 ** power + 1, Math.max(1, 2 ** power - 1), 2 ** power + 2, Math.max(1, 2 ** power - 2), Math.max(1, 2 ** power - 3), Math.max(1, Math.floor(2 ** (power + 0.5)))]) {
-        const options = { lowest, highest: Number.MAX_SAFE_INTEGER }
-        const { node, shim } = both(options)
-        for (let i = 0; i < 12; i++) {
-          const value = Math.min(Number.MAX_SAFE_INTEGER, Math.max(lowest, Math.floor(lowest * (1 + random() * 40))))
-          node.record(value)
-          shim.record(value)
-        }
-        node.record(Number.MAX_SAFE_INTEGER)
-        shim.record(Number.MAX_SAFE_INTEGER)
-        expect(read(shim), JSON.stringify(options)).toEqual(read(node))
-      }
     }
   })
 

@@ -2,6 +2,7 @@
 // classes, an immediate carried by a MessageChannel, and a `process.nextTick` that queues a microtask through the global
 // `queueMicrotask`. A tick is one resource there, as in Node, and a store survives each of them.
 
+import { setImmediate as nodeSetImmediate } from 'node:timers'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { installGlobals } from '../../globals.js'
 import { NODE_IDENTITY } from '../../node-identity.js'
@@ -30,7 +31,16 @@ afterEach(() => {
   for (const name of NAMES) (globalThis as unknown as Record<string, unknown>)[name] = saved[name]
 })
 
-const sleep = async (ms: number): Promise<void> => { await new Promise<void>((resolve) => { globalThis.setTimeout(resolve, ms) }) }
+/** One turn of Node's own loop, which no hook or wrapper sees: the page's `destroy` calls come from a microtask before it. */
+const turn = async (): Promise<void> => { await new Promise<void>((resolve) => { nodeSetImmediate(resolve) }) }
+
+/** A promise, and the call that records one more thing done: it resolves when `count` things were done. */
+function completions (count: number): { done: () => void, finished: Promise<void> } {
+  let remaining = count
+  let resolve!: () => void
+  const finished = new Promise<void>((settle) => { resolve = settle })
+  return { done: () => { if (--remaining === 0) resolve() }, finished }
+}
 
 describe('async_hooks over the timer functions of a page', () => {
   it('reports one resource for each timer, immediate, tick and microtask, and each ends once', async () => {
@@ -43,12 +53,14 @@ describe('async_hooks over the timer functions of a page', () => {
     }).enable()
     live.push(hook)
     const ran: string[] = []
-    globalThis.setTimeout(() => { ran.push('timeout') }, 1)
-    const interval = globalThis.setInterval(() => { ran.push('interval'); globalThis.clearInterval(interval) }, 1)
-    globalThis.setImmediate(() => { ran.push('immediate') })
-    page.process.nextTick(() => { ran.push('tick') })
-    queueMicrotask(() => { ran.push('microtask') })
-    await sleep(20)
+    const { done, finished } = completions(5)
+    globalThis.setTimeout(() => { ran.push('timeout'); done() }, 1)
+    const interval = globalThis.setInterval(() => { ran.push('interval'); globalThis.clearInterval(interval); done() }, 1)
+    globalThis.setImmediate(() => { ran.push('immediate'); done() })
+    page.process.nextTick(() => { ran.push('tick'); done() })
+    queueMicrotask(() => { ran.push('microtask'); done() })
+    await finished
+    await turn()
     expect(ran.sort()).toEqual(['immediate', 'interval', 'microtask', 'tick', 'timeout'])
     expect(new Set(types)).toEqual(new Set(['Immediate', 'Microtask', 'TickObject', 'Timeout']))
     // The tick queues its microtask through the global: that is the same tick, not a second `Microtask`.
@@ -62,7 +74,8 @@ describe('async_hooks over the timer functions of a page', () => {
   it('carries a store into each, across `refresh` and a clear', async () => {
     const storage = new AsyncLocalStorage<string>()
     const seen: string[] = []
-    const note = (label: string): void => { seen.push(`${label}=${String(storage.getStore())}`) }
+    const { done, finished } = completions(5)
+    const note = (label: string): void => { seen.push(`${label}=${String(storage.getStore())}`); done() }
     storage.run('S', () => {
       globalThis.setTimeout(() => { note('timeout') }, 1)
       globalThis.setImmediate(() => { note('immediate') })
@@ -72,7 +85,8 @@ describe('async_hooks over the timer functions of a page', () => {
       refreshed.refresh()
       globalThis.clearTimeout(globalThis.setTimeout(() => { note('never') }, 1))
     })
-    await sleep(20)
+    await finished
+    await turn()
     storage.disable()
     expect(seen.sort()).toEqual(['immediate=S', 'microtask=S', 'refreshed=S', 'tick=S', 'timeout=S'])
   })

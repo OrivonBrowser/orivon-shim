@@ -24,10 +24,16 @@ interface ResourceClass {
   bind: (fn: () => void, type?: string) => () => void
 }
 
-/** The resources an app makes itself: nested scopes, a throw inside one, an explicit trigger, destroy called twice, bind. */
-function resources (Resource: ResourceClass): () => void {
+/**
+ * The resources an app makes itself: nested scopes, a throw inside one, an explicit trigger, destroy called twice, bind.
+ * Some are never destroyed by hand, so the scenario hands back everything it made: the recording keeps it reachable, and
+ * no collection-driven `destroy` reaches one run and not the other.
+ */
+function resources (Resource: ResourceClass): () => unknown {
   return () => {
+    const held: unknown[] = []
     const outer = new Resource('probe-outer')
+    held.push(outer)
     outer.runInAsyncScope(() => {
       const inner = new Resource('probe-inner', { requireManualDestroy: true })
       inner.runInAsyncScope(() => {})
@@ -45,29 +51,41 @@ function resources (Resource: ResourceClass): () => void {
     bound()
     const made = Resource.bind(function probeStatic () {}, 'probe-static')
     made()
-    Resource.bind(function probeNamed () {})()
-    new Resource('probe-nested-bound').runInAsyncScope(() => { outer.bind(() => {})() })
+    const named = Resource.bind(function probeNamed () {})
+    named()
+    const nested = new Resource('probe-nested-bound')
+    nested.runInAsyncScope(() => { outer.bind(() => {})() })
+    held.push(bound, made, named, nested)
+    return held
   }
 }
 
 /**
- * Every timer function of a page, a callback that schedules more, a clear before the call and one inside it. The
- * timers wait 20 ms so every immediate, which the loop runs first, is over before any of them: the order is Node's own.
+ * Every timer function of a page, a callback that schedules more, a clear before the call and one inside it. The timers
+ * start from the nested immediate's callback, so every immediate is over before any timer is due, by Node's own rules and
+ * however long the loop stalls. `done` is called by the last timer callback.
  */
-function timers (): void {
-  setTimeout((a: string, b: string) => { events.push(`timeout ${a}${b}`); setTimeout(() => { events.push('nested timeout') }, 20) }, 20, 'x', 'y')
-  let ticks = 0
-  const interval = setInterval(() => { events.push(`interval ${++ticks}`); if (ticks === 2) clearInterval(interval) }, 20)
-  setImmediate((value: string) => { events.push(`immediate ${value}`); setImmediate(() => { events.push('nested immediate') }) }, 'v')
-  clearTimeout(setTimeout(() => { events.push('never: cleared timeout') }, 20))
+function timers (done: () => void): void {
+  let remaining = 2
+  const ended = (): void => { if (--remaining === 0) done() }
+  setImmediate((value: string) => {
+    events.push(`immediate ${value}`)
+    setImmediate(() => {
+      events.push('nested immediate')
+      setTimeout((a: string, b: string) => { events.push(`timeout ${a}${b}`); setTimeout(() => { events.push('nested timeout'); ended() }, 20) }, 20, 'x', 'y')
+      let ticks = 0
+      const interval = setInterval(() => { events.push(`interval ${++ticks}`); if (ticks === 2) { clearInterval(interval); ended() } }, 20)
+      clearTimeout(setTimeout(() => { events.push('never: cleared timeout') }, 20))
+    })
+  }, 'v')
   clearImmediate(setImmediate(() => { events.push('never: cleared immediate') }))
 }
 
-/** Ticks and microtasks, one inside another, with arguments. */
-function ticks (): void {
+/** Ticks and microtasks, one inside another, with arguments. `done` is called by the last callback. */
+function ticks (done: () => void): void {
   process.nextTick((a: number, b: number) => {
     events.push(`tick ${a + b}`)
-    queueMicrotask(() => { events.push('microtask in tick'); process.nextTick(() => { events.push('tick in microtask') }) })
+    queueMicrotask(() => { events.push('microtask in tick'); process.nextTick(() => { events.push('tick in microtask'); done() }) })
   }, 1, 2)
   queueMicrotask(() => { events.push('microtask') })
 }
@@ -79,7 +97,7 @@ afterEach(() => {
   events.length = 0
 })
 
-async function both (scenario: (Resource: ResourceClass) => () => void): Promise<{ shimList: string[], nodeList: string[], shimRan: string[], nodeRan: string[] }> {
+async function both (scenario: (Resource: ResourceClass) => (done: () => void) => unknown): Promise<{ shimList: string[], nodeList: string[], shimRan: string[], nodeRan: string[] }> {
   const nodeList = await recordEvents(node, scenario(nodeHooks.AsyncResource as unknown as ResourceClass))
   const nodeRan = events.splice(0)
   const shimList = await recordEvents(shim, scenario(AsyncResource as unknown as ResourceClass))
@@ -120,7 +138,7 @@ describe('async_hooks.createHook over AsyncResource', () => {
 
 describe('async_hooks.createHook over the timer functions', () => {
   it('reports a Timeout, an Immediate, a TickObject and a Microtask as Node does', async () => {
-    const { shimList, nodeList, shimRan, nodeRan } = await both(() => () => { timers(); ticks() })
+    const { shimList, nodeList, shimRan, nodeRan } = await both(() => (done) => { let remaining = 2; const ended = (): void => { if (--remaining === 0) done() }; timers(ended); ticks(ended) })
     expect(shimRan).toEqual(nodeRan)
     // Node's `destroy` comes from a later turn of its event loop and the shim's from a microtask after the callback: the
     // events and each resource's own life read the same, and a resource is destroyed only after its last callback.

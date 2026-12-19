@@ -2,9 +2,9 @@
 // Node's own, and the utilization's shape and arithmetic to what Node answers for the same objects. What a page cannot know, the time
 // its loop idled, is held to the estimate's own promise: it never reads busier than the loop was.
 
-import { monitorEventLoopDelay as nodeMonitor, performance as nodePerformance } from 'node:perf_hooks'
+import { createHistogram as nodeCreateHistogram, monitorEventLoopDelay as nodeMonitor, performance as nodePerformance } from 'node:perf_hooks'
 import { inspect as nodeInspect } from 'node:util'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createEventLoopUtilization, ELDHistogram, monitorEventLoopDelay, SAMPLE_MS, SLACK_MS, type LoopEnvironment } from '../perf-event-loop.js'
 
 const nodeUtilization = nodePerformance.eventLoopUtilization.bind(nodePerformance)
@@ -87,59 +87,90 @@ describe('monitorEventLoopDelay is shaped as Node\'s is', () => {
 })
 
 describe('monitorEventLoopDelay samples as Node\'s does', () => {
-  it('records the interval between ticks, in nanoseconds, so its mean is the resolution and not the lateness', async () => {
-    const shim = monitorEventLoopDelay({ resolution: 10 })
-    const node = nodeMonitor({ resolution: 10 })
-    shim.enable()
-    node.enable()
-    await sleep(260)
-    shim.disable()
-    node.disable()
-    expect(shim.count).toBeGreaterThan(10)
-    expect(shim.mean).toBeGreaterThan(9e6)
-    expect(shim.mean).toBeLessThan(3e7)
-    expect(shim.min).toBeGreaterThan(8e6)
-    expect(shim.mean / node.mean).toBeGreaterThan(0.5)
-    expect(shim.mean / node.mean).toBeLessThan(2)
-    expect(shim.exceeds).toBe(0)
+  /** Node's own histogram after the same values were recorded: the arithmetic the shim's is held to value for value in perf-histogram.test.ts. */
+  function recorded (...values: number[]): ReturnType<typeof nodeCreateHistogram> {
+    const histogram = nodeCreateHistogram()
+    for (const value of values) histogram.record(value)
+    return histogram
+  }
+  const reads = (histogram: { count: number, min: number, max: number, mean: number, stddev: number, exceeds: number }): object => ({
+    count: histogram.count, min: histogram.min, max: histogram.max, mean: histogram.mean, stddev: histogram.stddev, exceeds: histogram.exceeds
   })
 
-  it('records nothing before it is enabled and nothing after it is disabled', async () => {
-    const shim = monitorEventLoopDelay({ resolution: 2 })
-    await sleep(20)
-    expect(shim.count).toBe(0)
-    shim.enable()
-    await sleep(40)
-    shim.disable()
-    const recorded = shim.count
-    expect(recorded).toBeGreaterThan(3)
-    await sleep(30)
-    expect(shim.count).toBe(recorded)
-  })
+  // Node guarantees no number of samples in a time, nor a minimum between two (it re-arms a timer from the loop's cached time), so a
+  // count is held on a clock the test drives: the page's `setInterval`, `clearInterval` and `performance.now` are faked, and every tick
+  // lands exactly one resolution after the one before it.
+  describe('on a clock the test drives', () => {
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] }) })
+    afterEach(() => { vi.useRealTimers() })
 
-  it('counts the time a disable left out in the first sample after the next enable, and a reset forgets it, as Node does', async () => {
-    const run = async (monitor: typeof monitorEventLoopDelay): Promise<{ resumed: number, reset: number }> => {
-      const histogram = monitor({ resolution: 5 })
+    it('records the interval between ticks, in nanoseconds: one sample for each tick after the first, so its mean is the resolution and not the lateness', () => {
+      const shim = monitorEventLoopDelay({ resolution: 10 })
+      shim.enable()
+      vi.advanceTimersByTime(10 * 12)
+      shim.disable()
+      expect(shim.count).toBe(11)
+      expect(shim.exceeds).toBe(0)
+      expect(reads(shim)).toEqual(reads(recorded(...Array<number>(11).fill(10e6))))
+      expect(shim.mean).toBeGreaterThan(9e6)
+      expect(shim.mean).toBeLessThan(11e6)
+    })
+
+    it('records nothing before it is enabled and nothing after it is disabled', () => {
+      const shim = monitorEventLoopDelay({ resolution: 2 })
+      vi.advanceTimersByTime(20)
+      expect(shim.count).toBe(0)
+      shim.enable()
+      vi.advanceTimersByTime(40)
+      shim.disable()
+      expect(shim.count).toBe(19)
+      vi.advanceTimersByTime(30)
+      expect(shim.count).toBe(19)
+    })
+
+    it('counts the time a disable left out in the first sample after the next enable, and a reset forgets it', () => {
+      const histogram = monitorEventLoopDelay({ resolution: 5 })
       histogram.enable()
-      await sleep(30)
+      vi.advanceTimersByTime(30)
       histogram.disable()
-      await sleep(120)
+      vi.advanceTimersByTime(120)
       histogram.enable()
-      await sleep(30)
+      vi.advanceTimersByTime(30)
       histogram.disable()
-      const resumed = histogram.max
+      // The last tick before the disable was at 30 ms and the first after the enable at 155 ms.
+      expect(histogram.max).toBe(recorded(125e6).max)
       histogram.reset()
       histogram.enable()
-      await sleep(30)
+      vi.advanceTimersByTime(30)
       histogram.disable()
-      return { resumed, reset: histogram.max }
-    }
-    const shim = await run(monitorEventLoopDelay)
-    const node = await run(nodeMonitor as unknown as typeof monitorEventLoopDelay)
-    expect(shim.resumed).toBeGreaterThan(100e6)
-    expect(node.resumed).toBeGreaterThan(100e6)
-    expect(shim.reset).toBeLessThan(100e6)
-    expect(node.reset).toBeLessThan(100e6)
+      expect(histogram.max).toBe(recorded(5e6).max)
+      expect(histogram.count).toBe(5)
+    })
+  })
+
+  it('fills from the page\'s own timer while enabled, and stops when disabled', async () => {
+    const shim = monitorEventLoopDelay({ resolution: 2 })
+    shim.enable()
+    // However slow the runner is, one sample is what the timer owes: wait for it, and for no number of them.
+    while (shim.count < 1) await sleep(5)
+    shim.disable()
+    const taken = shim.count
+    expect(shim.min).toBeGreaterThan(0)
+    await sleep(20)
+    expect(shim.count).toBe(taken)
+  })
+
+  it('on Node, counts the time a disable left out in the first sample after the next enable', async () => {
+    const node = nodeMonitor({ resolution: 5 })
+    node.enable()
+    while (node.count < 1) await sleep(5)
+    node.disable()
+    await sleep(120)
+    const before = node.count
+    node.enable()
+    while (node.count <= before) await sleep(5)
+    node.disable()
+    expect(node.max).toBeGreaterThanOrEqual(100e6)
   })
 
   it('keeps nothing alive, and stops its timer when disabled', () => {

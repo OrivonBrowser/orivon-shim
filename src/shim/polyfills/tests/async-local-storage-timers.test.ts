@@ -43,13 +43,20 @@ function make (Impl: Impl, options?: { defaultValue?: string, name?: string }): 
 }
 afterEach(() => { for (const storage of created.splice(0)) storage.disable() })
 
+/** The lines `throughTimers` records before it is over: one for each callback, `args`, and `outside`. */
+const THROUGH_TIMERS_LINES = 15
+
 /** What each callback of each timer function reads, as `label=store` lines. */
 async function throughTimers (Impl: Impl): Promise<string[]> {
   const als = make(Impl)
   const seen: string[] = []
-  const note = (label: string): void => { seen.push(`${label}=${String(als.getStore())}`) }
+  // Everything the scenario records is `EXPECTED` lines, the last of them in whichever callback runs last: the wait ends there, never on a fixed time.
+  let finish!: () => void
+  const finished = new Promise<void>((resolve) => { finish = resolve })
+  const record = (line: string): void => { seen.push(line); if (seen.length === THROUGH_TIMERS_LINES) finish() }
+  const note = (label: string): void => { record(`${label}=${String(als.getStore())}`) }
   als.run('S', () => {
-    setTimeout((a: string, b: string) => { note('timeout'); seen.push(`args ${a}${b}`) }, 1, 'p', 'q')
+    setTimeout((a: string, b: string) => { note('timeout'); record(`args ${a}${b}`) }, 1, 'p', 'q')
     let ticks = 0
     const interval = setInterval(() => { note(`interval ${++ticks}`); if (ticks === 2) clearInterval(interval) }, 1)
     setImmediate(() => { note('immediate') })
@@ -64,8 +71,9 @@ async function throughTimers (Impl: Impl): Promise<string[]> {
     void timer
   })
   note('outside')
-  await sleep(60)
-  note('later, outside')
+  await finished
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  seen.push(`later, outside=${String(als.getStore())}`)
   return seen.sort()
 }
 
