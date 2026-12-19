@@ -17,17 +17,14 @@ export const _disconnect = refusingExport('_disconnect', classify)
 export const _fatalException = refusingExport('_fatalException', classify)
 export const _getActiveHandles = refusingExport('_getActiveHandles', classify)
 export const _getActiveRequests = refusingExport('_getActiveRequests', classify)
-export const _kill = refusingExport('_kill', classify)
 export const _linkedBinding = refusingExport('_linkedBinding', classify)
 export const _rawDebug = refusingExport('_rawDebug', classify)
 export const _send = refusingExport('_send', classify)
 export const _startProfilerIdleNotifier = refusingExport('_startProfilerIdleNotifier', classify)
 export const _stopProfilerIdleNotifier = refusingExport('_stopProfilerIdleNotifier', classify)
 export const _tickCallback = refusingExport('_tickCallback', classify)
-export const abort = refusingExport('abort', classify)
 export const availableMemory = refusingExport('availableMemory', classify)
 export const binding = refusingExport('binding', classify)
-export const chdir = refusingExport('chdir', classify)
 export const constrainedMemory = refusingExport('constrainedMemory', classify)
 export const cpuUsage = refusingExport('cpuUsage', classify)
 export const disconnect = refusingExport('disconnect', classify)
@@ -42,11 +39,8 @@ export const getgroups = refusingExport('getgroups', classify)
 export const getuid = refusingExport('getuid', classify)
 export const hasUncaughtExceptionCaptureCallback = refusingExport('hasUncaughtExceptionCaptureCallback', classify)
 export const initgroups = refusingExport('initgroups', classify)
-export const kill = refusingExport('kill', classify)
 export const loadEnvFile = refusingExport('loadEnvFile', classify)
 export const openStdin = refusingExport('openStdin', classify)
-export const reallyExit = refusingExport('reallyExit', classify)
-export const ref = refusingExport('ref', classify)
 export const resourceUsage = refusingExport('resourceUsage', classify)
 export const send = refusingExport('send', classify)
 export const setSourceMapsEnabled = refusingExport('setSourceMapsEnabled', classify)
@@ -57,11 +51,10 @@ export const setgid = refusingExport('setgid', classify)
 export const setgroups = refusingExport('setgroups', classify)
 export const setuid = refusingExport('setuid', classify)
 export const threadCpuUsage = refusingExport('threadCpuUsage', classify)
-export const unref = refusingExport('unref', classify)
 
 /**
  * Node `process` members this file has no stand-in for: real Node exposes each
  * as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
  * Checked by the freshness test above, so a member that changes shape is still seen.
  */
-export const DATA_GAPS: readonly string[] = ["_events","_eventsCount","_exiting","_handleQueue","_maxListeners","_pendingMessage","_preload_modules","allowedNodeEnvironmentFlags","argv0","channel","config","connected","debugPort","domain","execPath","exitCode","features","finalization","moduleLoadList","report","sourceMapsEnabled","stdin"]
+export const DATA_GAPS: readonly string[] = ["_handleQueue","_pendingMessage","_preload_modules","allowedNodeEnvironmentFlags","argv0","channel","config","connected","debugPort","domain","execPath","features","finalization","moduleLoadList","report","sourceMapsEnabled","stdin"]

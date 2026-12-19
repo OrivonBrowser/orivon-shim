@@ -1,0 +1,36 @@
+// The pids child_process hands out, so `process.kill(pid)` reaches the child a pid names. The page is pid 1; a child's pid is
+// the next number from 2, and goes back when the child ends. The registry belongs to the realm that started the children:
+// a forked child that starts children of its own sees those, and never the page's or a sibling's. globals.ts may not import
+// this module, so it reads the registered slot `Symbol.for('orivon.process.pids')` on the realm's global object, which this
+// module fills when it loads; with no child_process in the bundle the slot is unset and every other pid is `ESRCH`.
+
+/** What a registered child is asked: `ChildProcess.kill`. */
+export interface PidTarget {
+  kill (signal?: string | number): boolean
+}
+
+const children = new Map<number, PidTarget>()
+let nextPid = 2
+
+/** The pid of a child that is starting. */
+export function registerChild (child: PidTarget): number {
+  const pid = nextPid++
+  children.set(pid, child)
+  return pid
+}
+
+/** A child that has ended no longer answers a signal. */
+export function releaseChild (pid: number | undefined): void {
+  if (pid !== undefined) children.delete(pid)
+}
+
+/**
+ * Sends `signal` to the child `pid` names: `true` when it reached a running child (or, for `0`, when the child runs),
+ * `false` when the child already ended or is being killed, `undefined` when no child of this realm has the pid. A
+ * Worker cannot be told to handle a signal, so any signal other than `0` ends the child, as `ChildProcess.kill` does.
+ */
+function signalChild (pid: number, signal: string | 0): boolean | undefined {
+  return children.get(pid)?.kill(signal)
+}
+
+;(globalThis as Record<symbol, unknown>)[Symbol.for('orivon.process.pids')] = { signalChild }

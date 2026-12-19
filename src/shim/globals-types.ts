@@ -45,8 +45,61 @@ export interface ShimStdio {
   write: (chunk: unknown, encodingOrCallback?: unknown, callback?: () => void) => boolean
 }
 
+/** One name of an event on `process`: Node's emitter takes a string or a symbol. */
+export type ProcessEventName = string | symbol
+
+/** What the emitter keeps per event: one listener, or an array of them once there are two (a `once` listener is its wrapper, which holds the original as `listener`). */
+export type ProcessListeners = Record<ProcessEventName, ProcessListener | ProcessListener[] | undefined>
+
+/**
+ * How a realm ends a program and starts in a directory, kept on `process.reallyExit` under `Symbol.for('orivon.process.host')`
+ * (not on `process`, whose own members are Node's). `end` is set by a realm that can end (a forked child, a thread), which
+ * ends it with `code`, or as `signal` ends it when `code` is null, and never returns; on a page it is unset and `reallyExit`,
+ * `abort` and a signal that ends the process throw instead. `setDirectory` sets the working directory unchecked, for the
+ * directory a child starts in.
+ */
+export interface ProcessHost {
+  setDirectory: (directory: string) => void
+  end?: (code: number | null, signal: string | null) => never
+}
+
 /** The `process` members of lane process-a: control, signals, ending, IPC members and the emitter's layout. */
-export interface ProcessMembersA {}
+export interface ProcessMembersA {
+  /** Node's EventEmitter layout, which the emitter below works on: a null-prototype object, a function or an array of them per event, with `newListener`, `removeListener` and `warning` present as Node registers them. */
+  _events: ProcessListeners
+  _eventsCount: number
+  /** `undefined` until `setMaxListeners`; `getMaxListeners()` then answers Node's default, 10. */
+  _maxListeners: number | undefined
+  /** An accessor with Node's validation: a number, or a string of one, stored as a 32-bit integer; `null` and `undefined` clear it. `exit()` reads it. */
+  exitCode: number | undefined
+  /** True while the `'exit'` listeners run; a setter, as Node's. */
+  _exiting: boolean
+  readonly on: (event: ProcessEventName, listener: ProcessListener) => ShimProcess
+  readonly addListener: (event: ProcessEventName, listener: ProcessListener) => ShimProcess
+  readonly once: (event: ProcessEventName, listener: ProcessListener) => ShimProcess
+  readonly prependListener: (event: ProcessEventName, listener: ProcessListener) => ShimProcess
+  readonly prependOnceListener: (event: ProcessEventName, listener: ProcessListener) => ShimProcess
+  readonly off: (event: ProcessEventName, listener: ProcessListener) => ShimProcess
+  readonly removeListener: (event: ProcessEventName, listener: ProcessListener) => ShimProcess
+  readonly removeAllListeners: (event?: ProcessEventName) => ShimProcess
+  readonly emit: (event: ProcessEventName, ...args: unknown[]) => boolean
+  readonly listeners: (event: ProcessEventName) => ProcessListener[]
+  readonly rawListeners: (event: ProcessEventName) => ProcessListener[]
+  readonly listenerCount: (event: ProcessEventName, listener?: ProcessListener) => number
+  readonly eventNames: () => ProcessEventName[]
+  readonly getMaxListeners: () => number
+  readonly setMaxListeners: (count: number) => ShimProcess
+  /** Node's validation and errors; the page's own pid (1) runs the signal's listeners later, or ends the program as a signal does, and a pid `child_process` handed out reaches that child. */
+  readonly kill: (pid: number, signal?: string | number) => true
+  /** `kill` without the checks: `0`, or a negative errno. */
+  readonly _kill: (pid: number, signal: number) => number
+  /** A directory the shim keeps per realm: `cwd()` answers it and a relative fs path follows it. */
+  readonly chdir: (directory: string) => void
+  readonly abort: () => never
+  readonly reallyExit: (code?: number) => never
+  readonly ref: (maybeRefable?: unknown) => void
+  readonly unref: (maybeRefable?: unknown) => void
+}
 
 /** The `process` members of lane process-b: identity, users, the described build. */
 export interface ProcessMembersB {}
@@ -81,28 +134,18 @@ export interface ShimProcess extends ProcessMembersA, ProcessMembersB, ProcessMe
   /** 'x64', os.arch()'s answer too, on every host. A library that picks a native prebuild by it finds none and fails by name, as under Node without one. */
   readonly arch: NodeIdentity['arch']
   readonly release: { readonly name: 'node' }
-  exitCode: number | undefined
   readonly stdout: ShimStdio
   readonly stderr: ShimStdio
   readonly nextTick: <Args extends readonly unknown[]>(callback: (...args: Args) => void, ...args: Args) => void
   readonly emitWarning: (warning: string | Error, typeOrOptions?: string | EmitWarningOptions, code?: string) => void
-  /** The virtual root (virtual-root.ts), which the fs shim maps onto the app's own files. */
+  /** The working directory: the virtual root (virtual-root.ts), which the fs shim maps onto the app's own files, until `chdir` moves it. */
   readonly cwd: () => string
   readonly hrtime: ((previous?: readonly [number, number]) => [number, number]) & { bigint: () => bigint }
   readonly uptime: () => number
   readonly memoryUsage: (() => Record<'rss' | 'heapTotal' | 'heapUsed' | 'external' | 'arrayBuffers', number>) & { rss: () => number }
   readonly umask: (mask?: number) => number
-  /** Throws: an app tab cannot end its own process. Emits 'exit' first, as Node does. */
+  /** Emits 'exit' once, as Node does, then `reallyExit`: on a page that throws, as an app tab cannot end its own process. */
   readonly exit: (code?: number) => never
-  readonly on: (event: string, listener: ProcessListener) => ShimProcess
-  readonly addListener: (event: string, listener: ProcessListener) => ShimProcess
-  readonly once: (event: string, listener: ProcessListener) => ShimProcess
-  readonly off: (event: string, listener: ProcessListener) => ShimProcess
-  readonly removeListener: (event: string, listener: ProcessListener) => ShimProcess
-  readonly removeAllListeners: (event?: string) => ShimProcess
-  readonly emit: (event: string, ...args: unknown[]) => boolean
-  readonly listeners: (event: string) => ProcessListener[]
-  readonly listenerCount: (event: string) => number
 }
 
 /**

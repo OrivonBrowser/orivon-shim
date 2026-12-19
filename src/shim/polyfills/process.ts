@@ -4,6 +4,8 @@
 // or the app has patched answers; the data members are the objects the global
 // holds when this module loads, which the runtime has set up by then.
 
+import type { ProcessMembersA } from '../globals-types.js'
+
 type Call = (...args: unknown[]) => unknown
 const current = (): Record<string, Call> => globalThis.process as unknown as Record<string, Call>
 const forward = (name: string): Call => (...args) => current()[name]!(...args)
@@ -11,7 +13,14 @@ const forward = (name: string): Call => (...args) => current()[name]!(...args)
 const proc = globalThis.process
 
 // process-a
-export const {} = proc
+export const { _events, _eventsCount, _maxListeners, _exiting, exitCode } = proc as unknown as ProcessMembersA
+export const chdir = forward('chdir')
+export const kill = forward('kill')
+export const _kill = forward('_kill')
+export const abort = forward('abort')
+export const reallyExit = forward('reallyExit')
+export const ref = forward('ref')
+export const unref = forward('unref')
 
 // process-b
 export const { release, versions } = proc

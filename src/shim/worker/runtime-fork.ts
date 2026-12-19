@@ -10,7 +10,7 @@ import { Readable } from 'stream'
 import { installGlobals } from '../globals.js'
 import { Console } from '../polyfills/console-class.js'
 import { createRequire } from '../polyfills/module.js'
-import type { GlobalsTarget, ShimProcess } from '../globals-types.js'
+import type { GlobalsTarget, ProcessHost, ShimProcess } from '../globals-types.js'
 import { NODE_IDENTITY } from '../node-identity.js'
 import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../virtual-root.js'
 import { Liveness, trackScope } from './liveness.js'
@@ -42,6 +42,12 @@ interface ForkProcess extends BaseProcess {
   connected: boolean
   send (message: unknown, ...rest: unknown[]): boolean
   disconnect (): void
+  _send (message: unknown, ...rest: unknown[]): boolean
+  _disconnect (): void
+  /** Node's `Control` of the IPC channel, of which a fork has `ref` and `unref`: what holds the child alive. */
+  channel: { ref (): void, unref (): void }
+  _handleQueue: null
+  _pendingMessage: null
 }
 
 export interface ChildProcessSetup {
@@ -76,6 +82,7 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
     const code = proc.exitCode ?? 0
     proc.emit('beforeExit', code)
     if (!liveness.idle) return
+    proc._exiting = true
     proc.emit('exit', code)
     end(code)
   }, (run) => { later(run) })
@@ -104,16 +111,17 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
 
   proc.argv = [...start.argv]
   proc.env = { ...start.env }
-  proc.cwd = () => start.cwd
   proc.stdout.write = write('stdout') as typeof proc.stdout.write
   proc.stderr.write = write('stderr') as typeof proc.stderr.write
   proc.stdin = new Readable({ read () {} })
-  proc.exit = ((code?: number) => {
-    if (code !== undefined) proc.exitCode = code
-    proc.emit('exit', proc.exitCode ?? 0)
-    end(proc.exitCode ?? 0)
+  // `process.exit` (which emits 'exit' and calls reallyExit), `reallyExit`, `abort` and a signal sent to the process end
+  // only this child, with an exit code as Node's, or the signal and no code (globals.ts); the child starts in its directory.
+  const host = (proc.reallyExit as unknown as Record<symbol, ProcessHost>)[Symbol.for('orivon.process.host')] as ProcessHost
+  host.setDirectory(start.cwd)
+  host.end = (code, signal) => {
+    end(code === null ? null : code & 255, signal)
     throw new ChildExit()
-  }) as typeof proc.exit
+  }
 
   const crash = (error: unknown): void => {
     if (error instanceof ChildExit || exited) return
@@ -174,16 +182,27 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
   const proc = baseProc as ForkProcess
   ;(scope as unknown as Record<symbol, Liveness>)[FORK_LIVENESS_SYMBOL] = liveness
   proc.connected = true
+  proc._handleQueue = null
+  proc._pendingMessage = null
   // As in Node, the open channel keeps the child alive only while something listens on it: a 'message' or
   // 'disconnect' listener takes the reference and the last one going away (or the channel closing) gives it back.
-  // The process object has no 'newListener' events, so each way a listener comes or goes re-reads the count.
+  // `process.channel.ref()` holds it whatever listens, and `unref()` lets go whatever listens and stays so: a listener
+  // added afterwards does not hold it, as in Node. Each way a listener comes or goes re-reads the count (the wrapped
+  // listener methods below, and `deliver`).
+  let channelMode: 'listeners' | 'ref' | 'unref' = 'listeners'
   let channelRef = false
   const syncChannel = (): void => {
-    const wanted = proc.connected && proc.listenerCount('message') + proc.listenerCount('disconnect') > 0
+    const listening = proc.listenerCount('message') + proc.listenerCount('disconnect') > 0
+    const wanted = proc.connected && (channelMode === 'ref' || (channelMode === 'listeners' && listening))
     if (wanted && !channelRef) { channelRef = true; liveness.ref() } else if (!wanted && channelRef) { channelRef = false; liveness.unref() }
   }
-  proc.send = (message: unknown, ...rest: unknown[]): boolean => {
-    const callback = rest.find((arg): arg is SendCallback => typeof arg === 'function')
+  proc.channel = {
+    ref: () => { channelMode = 'ref'; syncChannel() },
+    unref: () => { channelMode = 'unref'; syncChannel() }
+  }
+  // Four parameters, as Node's `send` and `_send` have (their `length` is 4), the callback being the first function among the last three.
+  proc._send = (message: unknown, handle?: unknown, options?: unknown, done?: unknown): boolean => {
+    const callback = [handle, options, done].find((arg): arg is SendCallback => typeof arg === 'function')
     if (!proc.connected) {
       const error = Object.assign(new Error('Channel closed'), { code: 'ERR_IPC_CHANNEL_CLOSED' })
       if (callback === undefined) queueMicrotask(() => proc.emit('error', error))
@@ -194,15 +213,24 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
     if (callback !== undefined) queueMicrotask(() => callback(null))
     return true
   }
+  proc.send = (message: unknown, handle?: unknown, options?: unknown, callback?: unknown): boolean => proc._send(message, handle, options, callback)
   const closeChannel = (): void => {
     if (!proc.connected) return
     proc.connected = false
     queueMicrotask(() => { proc.emit('disconnect'); syncChannel() })
   }
-  proc.disconnect = () => {
+  proc._disconnect = () => {
     if (!proc.connected) return
     parent.post({ type: 'disconnect' })
     closeChannel()
+  }
+  // Node reports a second disconnect as an 'error' event of the process, which throws when nothing listens for it.
+  proc.disconnect = () => {
+    if (!proc.connected) {
+      proc.emit('error', Object.assign(new Error('IPC channel is already disconnected'), { code: 'ERR_IPC_DISCONNECTED' }))
+      return
+    }
+    proc._disconnect()
   }
 
   const deliver = (message: ToWorker): void => {
@@ -221,11 +249,11 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
     for (const message of early ?? []) deliver(message)
   }
   parent.onMessage((message) => { if (held === undefined) deliver(message); else held.push(message) })
-  for (const method of ['on', 'addListener', 'once', 'prependListener', 'off', 'removeListener', 'removeAllListeners'] as const) {
-    const register = (proc as unknown as Record<string, unknown>)[method] as ((event: string, listener: (...args: unknown[]) => void) => unknown) | undefined
+  for (const method of ['on', 'addListener', 'once', 'prependListener', 'prependOnceListener', 'off', 'removeListener', 'removeAllListeners'] as const) {
+    const register = (proc as unknown as Record<string, unknown>)[method] as ((event: string, ...rest: unknown[]) => unknown) | undefined
     if (register === undefined) continue
-    ;(proc as unknown as Record<string, unknown>)[method] = (event: string, listener: (...args: unknown[]) => void) => {
-      const result = register.call(proc, event, listener)
+    ;(proc as unknown as Record<string, unknown>)[method] = (event: string, ...rest: unknown[]) => {
+      const result = register.call(proc, event, ...rest)
       if (event === 'message' && held !== undefined && !method.startsWith('remove') && method !== 'off') queueMicrotask(release)
       syncChannel()
       return result
