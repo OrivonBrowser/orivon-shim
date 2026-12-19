@@ -37,7 +37,7 @@ describe('shapeAnswers: A', () => {
     expect(shapeAnswers('A', response('A', 'mismatch.test', [a('other.test', '10.0.0.9', 90)]), { ttl: false })).toEqual(['10.0.0.9'])
     expect(shapeAnswers('A', response('A', 'dup.test', [a('dup.test', '10.0.0.9', 90), a('dup.test', '10.0.0.9', 90)]), { ttl: false })).toEqual(['10.0.0.9', '10.0.0.9'])
     const big = response('A', 'big.test', [a('big.test', '10.0.0.9', 4294967295), a('big.test', '10.0.0.8', 2147483648), a('big.test', '10.0.0.7', 0)])
-    expect(shapeAnswers('A', big, { ttl: true }).map((record) => (record as { ttl: number }).ttl)).toEqual([4294967295, 2147483648, 0])
+    expect((shapeAnswers('A', big, { ttl: true }) as unknown[]).map((record) => (record as { ttl: number }).ttl)).toEqual([4294967295, 2147483648, 0])
   })
 
   it('skips the records of another class and of other types', () => {
@@ -99,8 +99,10 @@ describe('shapeAnswers: PTR', () => {
   })
 })
 
-describe('shapeAnswers: a type with no shaper yet', () => {
-  it('throws an Error saying so', () => {
-    expect(() => shapeAnswers('MX', response('MX', 'x.test', []), { ttl: false })).toThrow('not shaped yet')
+describe('shapeAnswers: a type resolve does not take', () => {
+  it('throws a RangeError naming it, for a message that is otherwise accepted', () => {
+    const packet = response('DS', 'x.test', [a('x.test', '1.2.3.4', 5)])
+    expect(() => shapeAnswers('DS', packet, { ttl: false })).toThrow(RangeError)
+    expect(() => shapeAnswers('DS', packet, { ttl: false })).toThrow('DS')
   })
 })
