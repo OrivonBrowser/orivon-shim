@@ -2241,10 +2241,10 @@
           "absent": false
         },
         {
-          "level": "full",
+          "level": "different",
           "members": ["PerformanceObserverEntryList", "PerformanceResourceTiming"],
-          "note": "The page's own classes: every member Node's has is in Chromium's documented list, which is read here, not measured, since the unit suite runs under Node.",
-          "report": "",
+          "note": "The page's own classes, so Chromium's answers show through (measured in headless Chromium 151 on Linux; Electron's own Chromium was not run). Every member Node's has is present, and Chromium's resource entry has 13 more. Misuse throws a `TypeError` with no `code` and Chromium's message (\"Illegal constructor\" for `new`, \"Illegal invocation\" for a wrong `this`, \"1 argument required\" for a missing argument), where Node's carry `ERR_ILLEGAL_CONSTRUCTOR`, `ERR_INVALID_THIS` and `ERR_MISSING_ARGS`; `list.getEntriesByName(name, null)` answers no entry, where Node ignores a null type and answers the match; a resource entry's `toJSON` has Chromium's 34 keys in its order, Node's 23 and `navigationId`, `renderBlockingStatus`, `contentType`, `contentEncoding`, `workerRouterEvaluationStart`, `workerCacheLookupStart`, `workerMatchedSourceType`, `workerFinalSourceType`, `firstInterimResponseStart`, `finalResponseHeadersStart` and `serverTiming`; and neither class prints as Node's does in `util.inspect`.",
+          "report": "the page's own classes, with Chromium's errors and keys",
           "absent": false
         }
       ]

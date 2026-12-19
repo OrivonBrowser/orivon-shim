@@ -102,8 +102,10 @@ error ([`../uncaught.ts`](../uncaught.ts)) in a later tick and the operation goe
 settle the `await` limit is the platform's `AsyncContext`, which no engine ships.
 
 **`perf_hooks` is the page's own `performance`, plus what Node adds to it.** The entry classes and `performance` are the platform's;
-`Performance`, `PerformanceObserverEntryList` and `PerformanceResourceTiming` are the platform's classes too, judged against
-Chromium's documented members, since the unit suite runs under Node and cannot show a Chromium fact. `createHistogram`
+`Performance`, `PerformanceObserverEntryList` and `PerformanceResourceTiming` are the platform's classes too. The unit suite runs
+under Node and cannot show a Chromium fact, so the last two were measured in headless Chromium 151 on Linux (Electron's own Chromium was not run) and differ
+from Node's: their misuse errors carry no `code` and Chromium's message, `list.getEntriesByName(name, null)` answers no entry where Node ignores a null type, a resource
+entry's `toJSON` has Chromium's 34 keys where Node has 23, and neither prints as Node's does in `util.inspect`. `createHistogram`
 ([`perf-histogram.ts`](perf-histogram.ts)) is Node's `RecordableHistogram` over a JavaScript port of the bucket arithmetic of HdrHistogram_c, the
 library Node's native histogram is: a value counts in the bucket that keeps `figures` significant digits, `min`, `max`, the percentiles and the
 mean read the lowest, highest or middle value of that bucket, and `percentiles` walks the library's percentile iterator (a recorded 123456 reads back as
