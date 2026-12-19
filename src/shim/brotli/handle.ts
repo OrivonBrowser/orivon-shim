@@ -32,6 +32,13 @@ interface Outcome {
   readonly availIn: number
 }
 
+/** What a throw from inside the engine (an allocation it cannot satisfy, a module that stopped itself) is, as the error of the stream. */
+function failureOfThrown (error: unknown): Failure {
+  const given = (error as { code?: unknown } | null)?.code
+  const code = typeof given === 'string' ? given : error instanceof RangeError ? 'ERR_MEMORY_ALLOCATION_FAILED' : 'ERR_INTERNAL_ASSERTION'
+  return [error instanceof Error ? error.message : String(error), -1, code]
+}
+
 function initializationFailed (): Error & { code: string } {
   return codedError(Error, 'ERR_ZLIB_INITIALIZATION_FAILED', 'Initialization failed')
 }
@@ -173,7 +180,13 @@ export class BrotliHandle implements ZlibHandle {
   write (flushFlag: number, input: Uint8Array, inOff: number, inLen: number, out: Uint8Array, outOff: number, outLen: number): void {
     this.inFlight = true
     const run = (): void => {
-      const outcome = this.process(flushFlag, input, inOff, inLen, out, outOff, outLen)
+      let outcome: Outcome
+      try {
+        outcome = this.process(flushFlag, input, inOff, inLen, out, outOff, outLen)
+      } catch (error) {
+        // Nothing may escape a later turn of the loop: the stream is told, as it is of any failure of the library.
+        outcome = { failure: failureOfThrown(error), availOut: 0, availIn: 0 }
+      }
       later(() => {
         if (outcome.failure !== undefined) {
           this.emitError(outcome.failure)

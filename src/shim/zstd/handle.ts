@@ -187,7 +187,10 @@ export class ZstdHandle implements ZlibHandle {
     const continuing = this.#inSource === input && this.#nextInOff === inOff && this.#nextInLen === inLen
     if (!continuing) {
       if (inLen > this.#inCap) {
+        // The old region is given back and forgotten before a new one is asked for: when the request fails, `close()` must not free an address that has been handed on.
         engine.free(this.#inPtr)
+        this.#inPtr = this.#inCap = 0
+        this.#inSource = null
         this.#inPtr = engine.alloc(inLen)
         this.#inCap = inLen
       }
@@ -199,6 +202,7 @@ export class ZstdHandle implements ZlibHandle {
     }
     if (outLen > this.#outCap) {
       engine.free(this.#outPtr)
+      this.#outPtr = this.#outCap = 0
       this.#outPtr = engine.alloc(outLen)
       this.#outCap = outLen
     }
@@ -236,6 +240,14 @@ export class ZstdHandle implements ZlibHandle {
     return true
   }
 
+  /** Reports what went wrong inside the engine itself (an allocation it cannot satisfy, a module that stopped) as the stream's error. */
+  #fail (error: unknown): void {
+    this.#inSource = null
+    const given = (error as { code?: unknown } | null)?.code
+    const code = typeof given === 'string' ? given : error instanceof RangeError ? 'ERR_MEMORY_ALLOCATION_FAILED' : 'ERR_INTERNAL_ASSERTION'
+    this.onerror?.call(this, error instanceof Error ? error.message : String(error), -1, code)
+  }
+
   writeSync (...args: Write): void {
     if (this.#ctx === 0 && !this.#closed) {
       // Only a host that refused the synchronous compile at `init` gets here.
@@ -251,7 +263,15 @@ export class ZstdHandle implements ZlibHandle {
         this.cb?.()
         return
       }
-      if (this.#process(...args)) this.#callback?.call(this)
+      let done: boolean
+      try {
+        done = this.#process(...args)
+      } catch (error) {
+        // Nothing may escape a later turn of the loop: the stream is told, as it is of any failure of the library.
+        this.#fail(error)
+        return
+      }
+      if (done) this.#callback?.call(this)
     }
     if (this.#ctx !== 0 || this.#closed) {
       later(finish)

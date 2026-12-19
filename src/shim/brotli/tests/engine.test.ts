@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest'
 import * as shim from '../../polyfills/zlib.js'
 import shimDefault from '../../polyfills/zlib.js'
 import { BROTLI_ENGINE, BROTLI_ENGINE_DEFLATED_BASE64 } from '../engine.generated.js'
-import { brotliEngineNow, forgetBrotliEngine, loadBrotliEngine, refuseSynchronousStart } from '../engine.js'
+import { brotliEngineNow, forgetBrotliEngine, loadBrotliEngine, refuseSynchronousStart, Scratch } from '../engine.js'
 
 const SCRIPT = fileURLToPath(new URL('../../../../scripts/build-brotli-engine.mjs', import.meta.url))
 const GENERATED = fileURLToPath(new URL('../engine.generated.ts', import.meta.url))
@@ -201,5 +201,45 @@ describe('instances are freed', () => {
     const settled = engine.exports.memory.buffer.byteLength
     for (let i = 0; i < 60; i++) { try { shim.brotliCompressSync(Buffer.alloc(0), { chunkSize: 1 }) } catch { /* the refusal is the point */ } }
     expect(engine.exports.memory.buffer.byteLength).toBe(settled)
+  })
+})
+
+describe('an allocation the engine cannot satisfy', () => {
+  const input = Buffer.from('a stream whose output region cannot be had. '.repeat(20))
+
+  /** What `brotliCompress` answers, or `never` when it does not within a second. */
+  async function compressed (): Promise<(Error & { code?: string }) | null | 'never'> {
+    return await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve('never'), 1000)
+      shim.brotliCompress(input, (error: (Error & { code?: string }) | null) => { clearTimeout(timer); resolve(error) })
+    })
+  }
+
+  async function refusingAllocation (run: () => Promise<void>): Promise<void> {
+    const real = Scratch.prototype.ensure
+    Scratch.prototype.ensure = function () { throw Object.assign(new RangeError('Array buffer allocation failed'), { code: 'ERR_MEMORY_ALLOCATION_FAILED' }) }
+    try { await run() } finally { Scratch.prototype.ensure = real }
+  }
+
+  it('reaches the callback of an asynchronous call when the engine is there', async () => {
+    forgetBrotliEngine()
+    expect(brotliEngineNow()).toBeDefined()
+    await refusingAllocation(async () => {
+      const answer = await compressed()
+      expect(answer).not.toBe('never')
+      expect((answer as Error & { code?: string }).code).toBe('ERR_MEMORY_ALLOCATION_FAILED')
+    })
+    expect(Buffer.from(shim.brotliCompressSync(input) as Buffer).equals(nodeZlib.brotliCompressSync(input))).toBe(true)
+  })
+
+  it('reaches the callback of an asynchronous call when the engine loaded late, and nothing is left unhandled', async () => {
+    forgetBrotliEngine()
+    refuseSynchronousStart(true)
+    await refusingAllocation(async () => {
+      const answer = await compressed()
+      expect(answer).not.toBe('never')
+      expect((answer as Error & { code?: string }).code).toBe('ERR_MEMORY_ALLOCATION_FAILED')
+    })
+    forgetBrotliEngine()
   })
 })

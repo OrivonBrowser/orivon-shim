@@ -196,6 +196,59 @@ describe('a host that refuses WebAssembly altogether', () => {
   })
 })
 
+describe('an allocation the engine cannot satisfy', () => {
+  /** Makes the engine refuse any request over `limit` bytes and records every address the stream gives back, so a second free of one is seen and never reaches the allocator. */
+  async function refusingAbove (limit: number): Promise<{ doubleFreed: number[], restore: () => void }> {
+    const engine = await loadZstdEngine()
+    const realAlloc = engine.alloc.bind(engine)
+    const realFree = engine.free.bind(engine)
+    const live = new Set<number>()
+    const doubleFreed: number[] = []
+    engine.alloc = (size) => {
+      if (size > limit) throw new RangeError(`Array buffer allocation failed: no room for ${String(size)} bytes`)
+      const pointer = realAlloc(size)
+      live.add(pointer)
+      return pointer
+    }
+    engine.free = (pointer) => {
+      if (pointer === 0) return
+      if (!live.delete(pointer)) { doubleFreed.push(pointer); return }
+      realFree(pointer)
+    }
+    return { doubleFreed, restore: () => { engine.alloc = realAlloc; engine.free = realFree } }
+  }
+
+  it('leaves no address behind for close() to free a second time', async () => {
+    const refusing = await refusingAbove(1_000_000)
+    try {
+      const stream = mine.createZstdCompress() as unknown as { _handle: { writeSync: (...args: unknown[]) => void }, close: () => void }
+      const out = new Uint8Array(16384)
+      stream._handle.writeSync(0, new Uint8Array(100_000).fill(1), 0, 100_000, out, 0, 16384)
+      // The second write is larger than the copy the stream holds: the old copy is given back, and the new one is refused.
+      expect(() => stream._handle.writeSync(0, new Uint8Array(2_000_000).fill(2), 0, 2_000_000, out, 0, 16384)).toThrow(RangeError)
+      stream.close()
+      expect(refusing.doubleFreed).toEqual([])
+    } finally {
+      refusing.restore()
+    }
+  })
+
+  it('reaches the callback of an asynchronous call, and nothing escapes a later turn of the loop', async () => {
+    const refusing = await refusingAbove(1_000_000)
+    try {
+      const answer = await new Promise<(Error & { code?: string }) | null | 'never'>((resolve) => {
+        const timer = setTimeout(() => resolve('never'), 1000)
+        mine.zstdCompress(Buffer.alloc(2_000_000, 7), (error) => { clearTimeout(timer); resolve(error) })
+      })
+      expect(answer).not.toBe('never')
+      expect((answer as Error & { code?: string }).code).toBe('ERR_MEMORY_ALLOCATION_FAILED')
+      expect(refusing.doubleFreed).toEqual([])
+    } finally {
+      refusing.restore()
+    }
+  })
+})
+
 describe('memory and size', () => {
   it('gives back what a stream held: a hundred streams leave the engine no larger than a few', async () => {
     const engine = await loadZstdEngine()
