@@ -3,7 +3,7 @@
 // so what a link leaves on disk is read back off the disk, and a second module instance over the same directory is a
 // second realm.
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { createFakeDirectoryHandle } from '../../tests/support/fake-directory-handle.js'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
@@ -17,6 +17,13 @@ type Fs = typeof import('../fs.js')
 type Coded = Error & { code?: string, errno?: number, syscall?: string, path?: string, dest?: string }
 
 let disk: RealDiskFs | undefined
+
+// The first test would otherwise spend its own 5 s on transforming the whole module graph of `fs`, which a loaded machine
+// can take longer than that over: the graph is read once here (the transforms stay cached), and the modules are made again by each test.
+beforeAll(async () => {
+  await import('../fs.js')
+  vi.resetModules()
+})
 
 afterEach(async () => {
   delete (globalThis as GlobalWithOrivon).orivon
