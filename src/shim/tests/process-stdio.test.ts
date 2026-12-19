@@ -82,9 +82,8 @@ describe('the stdio streams of the page', () => {
   // readable-stream compares the destination with the `process.stdout` of its own realm, which in a page is the page's.
   it('are left open by a pipe into them, as Node leaves them: a Readable that ends does not end stdout', async () => {
     const { process } = pageProcess()
-    const descriptor = Object.getOwnPropertyDescriptor(globalThis.process, 'stdout')
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
-    Object.defineProperty(globalThis.process, 'stdout', { get: () => process.stdout, configurable: true })
+    const host = vi.spyOn(globalThis.process, 'stdout', 'get').mockReturnValue(process.stdout as unknown as typeof globalThis.process.stdout)
     try {
       const finished = vi.fn()
       process.stdout.on('finish', finished)
@@ -93,7 +92,7 @@ describe('the stdio streams of the page', () => {
       expect(log.mock.calls).toEqual([['x'], ['y']])
       expect(finished).not.toHaveBeenCalled()
     } finally {
-      if (descriptor !== undefined) Object.defineProperty(globalThis.process, 'stdout', descriptor)
+      host.mockRestore()
       log.mockRestore()
     }
   })
