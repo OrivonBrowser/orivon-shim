@@ -326,7 +326,8 @@ function readKey (key: unknown, api: string, forPublic: boolean): AsymmetricKey 
     }
     if (format === 'pem') return decodeBytes(readPem(data as string | ArrayBuffer | ArrayBufferView, passphrase), passphrase, 'openssl')
     try {
-      return decodeBytes(bytesOf(data as ArrayBuffer | ArrayBufferView), passphrase, 'throw', type === 'spki')
+      // The decoders keep slices of what they read (a seed, a point), so a copy goes in: the key must not follow the caller's buffer.
+      return decodeBytes(copyOf(data as ArrayBuffer | ArrayBufferView), passphrase, 'throw', type === 'spki')
     } catch (error) {
       if (error instanceof UnrecognisedKeyError) throw failedToRead(error.message === 'ec point' ? ['error:03000072:digital envelope routines::decode error'] : WRONG_TAG)
       throw error
