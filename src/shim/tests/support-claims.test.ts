@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
-import { once } from 'node:events'
+import { EventEmitter as NodeEmitter, once } from 'node:events'
 import { connect, createServer as createRealServer, type Server as RealServer } from 'node:net'
 import { format as nodeFormat, inspect as nodeInspect, types as nodeTypes } from 'node:util'
 import { pathToFileURL as nodePathToFileURL } from 'node:url'
@@ -202,10 +202,44 @@ describe('where a member works but not as Node does', () => {
     expect([readable.map, readable.toArray, readable.closed]).toEqual([undefined, undefined, undefined])
   })
 
-  it('events.once ignores a signal that is already aborted, where Node rejects', async () => {
-    const { EventEmitter, once: shimOnce } = require('events/') as { EventEmitter: new () => object, once: (emitter: object, name: string, options?: object) => Promise<unknown> }
-    expect(await fate(shimOnce(new EventEmitter(), 'x', { signal: AbortSignal.abort() }))).toBe('pending')
-    expect(await fate(once(new (await import('node:events')).EventEmitter(), 'x', { signal: AbortSignal.abort() }))).toBe('rejected')
+  it('EventEmitter words the error of an unheard \'error\' event with util.inspect, which writes some values otherwise than Node', async () => {
+    const { EventEmitter: ShimEmitter } = await import('../polyfills/events.js')
+    const { inspect } = await import('../polyfills/util.js')
+    class Plain { a = 1 }
+    const emitted = (Emitter: new () => { emit: (name: string, value: unknown) => boolean }, value: unknown): { code: string, message: string, context: unknown } => {
+      try { new Emitter().emit('error', value) } catch (error) { return error as { code: string, message: string, context: unknown } }
+      throw new Error('an unheard error event did not throw')
+    }
+    for (const value of [Symbol('s'), 10n, -0, new Map([[1, 2]]), new Plain(), 'it\'s "quoted"']) {
+      const shim = emitted(ShimEmitter as never, value)
+      const node = emitted(NodeEmitter as never, value)
+      expect([shim.code, Object.is(shim.context, value)]).toEqual([node.code, true])
+      expect(shim.message).toBe(`Unhandled error. (${inspect(value)})`)
+      expect(node.message).toBe(`Unhandled error. (${nodeInspect(value)})`)
+      expect(shim.message).not.toBe(node.message)
+    }
+  })
+
+  it('events.once on an EventTarget does not hear an event an earlier listener stopped with stopImmediatePropagation, nor an abort of its signal so stopped, where Node does', async () => {
+    const { once: shimOnce } = await import('../polyfills/events.js')
+    const stopped = async (wait: (target: EventTarget) => Promise<unknown>): Promise<'resolved' | 'rejected' | 'pending'> => {
+      const target = new EventTarget()
+      target.addEventListener('x', (event) => event.stopImmediatePropagation())
+      const outcome = fate(wait(target))
+      target.dispatchEvent(new Event('x'))
+      return await outcome
+    }
+    expect(await stopped(async (target) => await shimOnce(target as never, 'x'))).toBe('pending')
+    expect(await stopped(async (target) => await once(target, 'x'))).toBe('resolved')
+    const signalStopped = async (wait: typeof shimOnce | typeof once): Promise<'resolved' | 'rejected' | 'pending'> => {
+      const controller = new AbortController()
+      controller.signal.addEventListener('abort', (event) => event.stopImmediatePropagation())
+      const outcome = fate((wait as typeof shimOnce)(new EventTarget() as never, 'y', { signal: controller.signal }))
+      controller.abort()
+      return await outcome
+    }
+    expect(await signalStopped(shimOnce)).toBe('pending')
+    expect(await signalStopped(once)).toBe('rejected')
   })
 
   it('string_decoder strips a byte order mark and keeps the name ucs2', async () => {
