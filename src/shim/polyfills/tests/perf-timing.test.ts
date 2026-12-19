@@ -3,10 +3,10 @@
 
 import { createHistogram as nodeCreateHistogram, performance as nodePerformance, PerformanceEntry as NodePerformanceEntry } from 'node:perf_hooks'
 import { inspect as nodeInspect } from 'node:util'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { OrivonShimError } from '../../errors.js'
 import { createHistogram } from '../perf-histogram.js'
-import { createNodeTiming, createTimerify, installNodeMembers, markResourceTiming, pageNodeMembers, type NodeMembers } from '../perf-timing.js'
+import { createLoopStart, createNodeTiming, createTimerify, installNodeMembers, markResourceTiming, pageNodeMembers, type NodeMembers } from '../perf-timing.js'
 
 // Node's own class, reached through its instance: the module's type declarations name `Performance` as a type only.
 const NodePerformance = Object.getPrototypeOf(nodePerformance).constructor as { prototype: object }
@@ -240,5 +240,69 @@ describe('installNodeMembers defines the members on a class that lacks them', ()
     expect(typeof page.nodeTiming).toBe('object')
     const wrapped = page.timerify(function sample () { return 9 })
     expect(wrapped()).toBe(9)
+  })
+})
+
+describe('loopStart is read, not scheduled at load', () => {
+  afterEach(() => { vi.restoreAllMocks() })
+
+  /** A loop whose timers wait for the test to fire them. */
+  function steppedLoop (): { loop: Parameters<typeof createLoopStart>[0], scheduled: Array<() => void>, clock: { ms: number } } {
+    const clock = { ms: 10 }
+    const scheduled: Array<() => void> = []
+    return { loop: { now: () => clock.ms, setTimeout: (callback) => { scheduled.push(callback); return undefined } }, scheduled, clock }
+  }
+
+  it('schedules nothing until it is first read, then one timer, and answers -1 until that timer ran', () => {
+    const { loop, scheduled, clock } = steppedLoop()
+    const loopStart = createLoopStart(loop)
+    expect(scheduled).toHaveLength(0)
+    expect(loopStart()).toBe(-1)
+    expect(scheduled).toHaveLength(1)
+    expect(loopStart()).toBe(-1)
+    expect(scheduled).toHaveLength(1)
+    clock.ms = 42
+    scheduled[0]!()
+    expect(loopStart()).toBe(42)
+    clock.ms = 90
+    expect(loopStart()).toBe(42)
+    expect(scheduled).toHaveLength(1)
+  })
+
+  it('answers -1 until the first task after the first read has run, then that task\'s time, on the page\'s own timers', async () => {
+    const loopStart = createLoopStart()
+    expect(loopStart()).toBe(-1)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(loopStart()).toBeGreaterThan(0)
+    expect(loopStart()).toBeLessThan(globalThis.performance.now())
+  })
+
+  it('is read through the page\'s nodeTiming, field and toJSON alike', () => {
+    const { loop, scheduled } = steppedLoop()
+    const loopStart = createLoopStart(loop)
+    const timing = createNodeTiming({ now: () => 1, bootstrapComplete: () => 2, loopStart, idleTime: () => 0 }, null) as { loopStart: number, toJSON: () => { loopStart: number } }
+    expect(scheduled).toHaveLength(0)
+    expect(timing.toJSON().loopStart).toBe(-1)
+    expect(scheduled).toHaveLength(1)
+    expect(timing.loopStart).toBe(-1)
+    expect(scheduled).toHaveLength(1)
+  })
+
+  it('schedules no timer when perf_hooks, or the page\'s own members, are loaded', async () => {
+    vi.resetModules()
+    const timers = [vi.spyOn(globalThis, 'setTimeout'), vi.spyOn(globalThis, 'setInterval'), vi.spyOn(globalThis, 'setImmediate')]
+    const perfHooks = await import('../perf-hooks.js')
+    const fresh = await import('../perf-timing.js')
+    const members = fresh.pageNodeMembers()
+    expect(typeof perfHooks.createHistogram).toBe('function')
+    expect(typeof members.timerify).toBe('function')
+    expect(timers.map((spy) => spy.mock.calls.length)).toEqual([0, 0, 0])
+    const timing = members.nodeTiming as { bootstrapComplete: number, environment: number, duration: number }
+    expect(timing.bootstrapComplete).toBeGreaterThan(0)
+    expect(timing.environment).toBe(timing.bootstrapComplete)
+    expect(timing.duration).toBeGreaterThan(timing.bootstrapComplete)
+    expect(timers.map((spy) => spy.mock.calls.length)).toEqual([0, 0, 0])
+    expect((members.nodeTiming as { loopStart: number }).loopStart).toBe(-1)
+    expect(timers[0]!.mock.calls).toHaveLength(1)
   })
 })

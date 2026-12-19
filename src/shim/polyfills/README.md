@@ -114,7 +114,7 @@ page's timers and not a loop's. `eventLoopUtilization` is an estimate: the first
 active time, the rest of the time since that call as idle, and lateness while the tab is hidden, which is throttling and not work, as idle, so it never reads busier
 than the loop was. The four members Node adds to `performance` ([`perf-timing.ts`](perf-timing.ts)) are defined on the platform's `Performance` class when
 `perf_hooks` loads, each only where absent: `timerify` records into its histogram but no platform `PerformanceObserver` receives its `function` entries,
-`nodeTiming` reads its milestones from the page's time origin and the time the shim loaded, and `markResourceTiming` asserts as Node does and then refuses by name,
+`nodeTiming` reads its milestones from the page's time origin and the time the shim loaded (its `loopStart` is -1 until the first task after its first read has run, so loading `perf_hooks` schedules no timer), and `markResourceTiming` asserts as Node does and then refuses by name,
 since a page's resource-timing buffer belongs to the browser.
 
 **`diagnostics_channel` is real JavaScript** ([`diagnostics-channel.ts`](diagnostics-channel.ts)):

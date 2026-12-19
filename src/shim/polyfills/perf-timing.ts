@@ -29,7 +29,7 @@
 import { invalidArgType, receivedText } from '../arg-errors.js'
 import { refuseShim } from '../errors.js'
 import { codedError } from '../node-errors.js'
-import { eventLoopUtilization, loopIdleTime } from './perf-event-loop.js'
+import { eventLoopUtilization, loopIdleTime, pageLoop, type LoopEnvironment } from './perf-event-loop.js'
 import { isHistogram, validateObject } from './perf-histogram.js'
 
 type Inspect = (value: unknown, options: unknown) => string
@@ -88,7 +88,7 @@ export interface TimingSource {
   now (): number
   /** When the shim was loaded: Node's `environment` and `bootstrapComplete`. */
   bootstrapComplete (): number
-  /** When the first task after the shim loaded ran: Node's `loopStart`. */
+  /** When the first task after the first read ran, -1 until then: Node's `loopStart`. */
   loopStart (): number
   /** Milliseconds the loop was idle, as far as the page can tell. */
   idleTime (): number
@@ -168,20 +168,29 @@ export function markResourceTiming (_timingInfo: unknown, _requestedUrl: unknown
 
 // ---- the page's own ----
 
+// One clock read when the module loads, and no timer: the shared runtime of a built Electron app evaluates `perf_hooks` in every
+// app, whether or not the app reads a timing.
+const loadedAtMs = globalThis.performance === undefined ? -1 : globalThis.performance.now()
 const loadedAt = (): number => loadedAtMs
-let loadedAtMs = -1
-let loopStartedMs = -1
 
-function stampLoadTimes (): void {
-  const clock = globalThis.performance
-  if (clock === undefined) return
-  loadedAtMs = clock.now()
-  const schedule = globalThis.setTimeout
-  if (typeof schedule !== 'function') return
-  const timer = schedule(() => { loopStartedMs = globalThis.performance.now() }, 0) as { unref?: () => unknown }
-  if (typeof timer === 'object' && timer !== null && typeof timer.unref === 'function') timer.unref()
+/**
+ * Node's `loopStart`, as far as a page can tell: a page is not told when its loop began, so the first read asks for one timer
+ * (unreferenced, as the loop meter's is) and answers -1, as Node does before its loop has started; the first task after that read is
+ * what the timer stamps, and every later read answers it. A page that never reads `loopStart` schedules nothing.
+ */
+export function createLoopStart (loop: Pick<LoopEnvironment, 'now' | 'setTimeout'> = pageLoop): () => number {
+  let started = -1
+  let asked = false
+  return () => {
+    if (!asked) {
+      asked = true
+      loop.setTimeout(() => { started = loop.now() }, 0)
+    }
+    return started
+  }
 }
-stampLoadTimes()
+
+const pageLoopStart = createLoopStart()
 
 /** The members built over the page's own clock, timers and `PerformanceEntry`. */
 export function pageNodeMembers (): NodeMembers {
@@ -191,7 +200,7 @@ export function pageNodeMembers (): NodeMembers {
     nodeTiming: createNodeTiming({
       now: () => globalThis.performance.now(),
       bootstrapComplete: loadedAt,
-      loopStart: () => loopStartedMs,
+      loopStart: pageLoopStart,
       idleTime: loopIdleTime
     }),
     markResourceTiming
