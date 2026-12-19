@@ -125,3 +125,9 @@ unchanged on POSIX. [`path.ts`](path.ts) wraps `posix` as the module's default e
 pointing back at it. The tests hold each flavour to the calls Node's own `test-path-*.js` make
 (`tests/path-posix-cases.ts`, `tests/path-win32-cases.ts`) and, on Node 24.11.1 on Linux, to Node beside it over generated
 paths and over every kind of value that is no path.
+
+**`zlib`'s Brotli members are Node's classes over the reference library.** [`zlib-base.ts`](zlib-base.ts) is Node's
+`ZlibBase`, ported as a function constructor over the page's `stream`: it validates the options and the flush levels, runs
+the write loop against a handle with the binding's surface, and has `flush`, `close`, `reset` and the one-shot helpers. It knows no codec.
+[`brotli.ts`](brotli.ts) adds `Brotli`, `BrotliCompress` and `BrotliDecompress` with Node's parameter checks and the eight
+exports, over the engine of [`../brotli/`](../brotli/README.md). The other members of `zlib` stay on browserify-zlib.

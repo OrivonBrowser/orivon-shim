@@ -1,5 +1,5 @@
 // `zlib` module target (module-map.ts): browserify-zlib, which is gzip and
-// deflate only. Every brotli member refuses by name when called: the package
+// deflate only, with Node's Brotli members added from brotli.ts: the package
 // predates Node's brotli support (docs/planning/shim-dependency-review.md).
 //
 // The one-shot functions are wrapped so their input may be any ArrayBufferView or an ArrayBuffer,
@@ -10,6 +10,17 @@ import browserifyZlib from 'browserify-zlib'
 import { nodeModule } from './module-proxy.js'
 import { constants, defineFlatConstants, type ZlibConstants, type ZlibFlatConstants } from './zlib-constants.js'
 import { crc32 } from './zlib-crc32.js'
+import {
+  BrotliCompress,
+  BrotliDecompress,
+  brotliCompress,
+  brotliCompressSync,
+  brotliDecompress,
+  brotliDecompressSync,
+  createBrotliCompress,
+  createBrotliDecompress,
+  defineBrotliFactories
+} from './brotli.js'
 
 /** The Buffer class the package itself checks for, found from what it returns: the page and the package may not share one. */
 let packageBuffer: { from: (...args: unknown[]) => unknown, isBuffer: (value: unknown) => boolean } | undefined
@@ -50,18 +61,36 @@ export const gunzipSync = acceptingViews(browserifyZlib.gunzipSync)
 export const inflateRaw = acceptingViews(browserifyZlib.inflateRaw)
 export const inflateRawSync = acceptingViews(browserifyZlib.inflateRawSync)
 
+export {
+  BrotliCompress,
+  BrotliDecompress,
+  brotliCompress,
+  brotliCompressSync,
+  brotliDecompress,
+  brotliDecompressSync,
+  createBrotliCompress,
+  createBrotliDecompress
+}
+
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/zlib.js'
 
 const known = {
   ...browserifyZlib,
   deflate, deflateSync, gzip, gzipSync, deflateRaw, deflateRawSync, unzip, unzipSync, inflate, inflateSync,
-  gunzip, gunzipSync, inflateRaw, inflateRawSync, crc32
+  gunzip, gunzipSync, inflateRaw, inflateRawSync, crc32,
+  BrotliCompress,
+  BrotliDecompress,
+  brotliCompress,
+  brotliCompressSync,
+  brotliDecompress,
+  brotliDecompressSync
 }
 // The package's flat `Z_*` constants (and its own `Zlib` binding) give way to the aliases Node has: the same names
 // `constants` holds but the Brotli ones, hidden from enumeration (zlib-constants.ts).
 for (const name of Object.keys(known)) if (name.startsWith('Z')) delete (known as Record<string, unknown>)[name]
 defineFlatConstants(known)
+defineBrotliFactories(known)
 // orivon:locked-global -- `known` is the `zlib` module object an app imports, never a page global; Node defines `zlib.constants` read-only, enumerable and permanent
 Object.defineProperty(known, 'constants', { value: constants, writable: false, enumerable: true, configurable: false })
 

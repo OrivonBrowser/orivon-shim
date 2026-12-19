@@ -70,13 +70,15 @@ describe('package-backed wrappers', () => {
     expect(refusalOf(() => generateKeyPairSync())).toMatchObject({ name: 'OrivonShimError', api: 'crypto.generateKeyPairSync' })
   })
 
-  it('zlib round-trips gzip and refuses brotli by name', async () => {
+  it('zlib round-trips gzip and brotli, and refuses zstd by name', async () => {
     const zlib = await import('../polyfills/zlib.js')
     // A string, not a Buffer: under vitest the package runs on Node's own
     // Buffer, which does not recognise the page's.
     expect(String(zlib.gunzipSync(zlib.gzipSync('hello')))).toBe('hello')
-    const { brotliCompressSync } = zlib.default as unknown as { brotliCompressSync: () => unknown }
-    expect(refusalOf(() => brotliCompressSync())).toMatchObject({ name: 'OrivonShimError', api: 'zlib.brotliCompressSync' })
+    const { brotliCompressSync, brotliDecompressSync } = zlib.default as unknown as { brotliCompressSync: (input: string) => Uint8Array, brotliDecompressSync: (input: Uint8Array) => Uint8Array }
+    expect(String(brotliDecompressSync(brotliCompressSync('hello')))).toBe('hello')
+    const { zstdCompressSync } = zlib.default as unknown as { zstdCompressSync: () => unknown }
+    expect(refusalOf(() => zstdCompressSync())).toMatchObject({ name: 'OrivonShimError', api: 'zlib.zstdCompressSync' })
   })
 
   it('buffer is the package\'s Buffer, plus the platform\'s atob/btoa/Blob', async () => {

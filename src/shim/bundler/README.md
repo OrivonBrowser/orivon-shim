@@ -148,7 +148,7 @@ neither. An unmapped builtin fails the build as it does without the option.
 
 **An `import` gets the names a module object answers without owning them.** esbuild gives an `import` of a CommonJS
 module the names its object owns, and a module of the shim answers more than it owns: a member it refuses
-(`zlib.brotliDecompress`) is a function the object makes when the name is read, which throws by name when called.
+(`zlib.zstdDecompress`) is a function the object makes when the name is read, which throws by name when called.
 [`shared-names.generated.json`](shared-names.generated.json) lists those names by module: each is a name of Node's
 module ([`node-builtin-exports.generated.json`](../node-builtin-exports.generated.json)) that the module's namespace
 exports in a bundle that carries the module, and that the object the runtime holds does not own. Under `read` are
@@ -160,11 +160,11 @@ is still asked once):
 ```js
 export * from 'zlib'
 export default require('zlib')
-export const { brotliDecompress, crc32 /* , each other name to read for zlib */ } = require('zlib') ?? {}
+export const { zstdDecompress, crc32 /* , each other name to read for zlib */ } = require('zlib') ?? {}
 export const constants = void 0 /* , each other name with no value */
 ```
 
-So `import { brotliDecompress } from 'zlib'` is a function as the importing module starts, and the call throws by
+So `import { zstdDecompress } from 'zlib'` is a function as the importing module starts, and the call throws by
 name, as in a bundle that carries the module; and `compose` is a name of `import * as stream from 'stream'`, with
 no value. A name to read is read off the object once, as the first module that imports it starts. Every other name
 is read off the object where the code uses it, and the default import and `require()` are the object itself: a
