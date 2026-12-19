@@ -71,13 +71,52 @@ function modeOf (key: RsaKey, digest: Digest | undefined, options: RsaOptions, o
 // ---------------------------------------------------------------------------------------------------- the key's operations
 
 /** `value` to the private exponent: through the Chinese remainder theorem, and checked by the public exponent so a fault never leaves as a signature. */
-export function privateOperation (key: RsaKey, value: bigint): bigint {
+function exponentiate (key: RsaKey, value: bigint): bigint {
   const { d, p, q, dp, dq, qi } = key.secret!
   const m1 = power(value, dp, p)
   const m2 = power(value, dq, q)
   const h = (((qi * (m1 - m2)) % p) + p) % p
   const result = m2 + h * q
   return power(result, key.e, key.n) === value ? result : power(value, d, key.n)
+}
+
+/** The inverse of `value` modulo `modulus` by the extended Euclidean algorithm, or `undefined` where the two share a divisor. */
+function inverseModulo (value: bigint, modulus: bigint): bigint | undefined {
+  let [previous, current, previousFactor, currentFactor] = [modulus, value % modulus, 0n, 1n]
+  while (current !== 0n) {
+    const quotient = previous / current
+    ;[previous, current] = [current, previous - quotient * current]
+    ;[previousFactor, currentFactor] = [currentFactor, previousFactor - quotient * currentFactor]
+  }
+  return previous === 1n ? ((previousFactor % modulus) + modulus) % modulus : undefined
+}
+
+interface Blinding { factor: bigint, inverse: bigint }
+
+/** A factor from 2 to n - 1 with no divisor in common with `n`, drawn from the platform's random numbers, and its inverse; `undefined` for a modulus that has none (after enough draws that a real one never reaches the end). */
+function randomBlinding (n: bigint): Blinding | undefined {
+  const size = Math.ceil(bitLength(n) / 8)
+  for (let draw = 0; draw < 64; draw++) {
+    const bytes = new Uint8Array(size)
+    for (let at = 0; at < size; at += 65_536) globalThis.crypto.getRandomValues(bytes.subarray(at, at + 65_536))
+    const factor = bytesToBigInt(bytes) % n
+    const inverse = factor < 2n ? undefined : inverseModulo(factor, n)
+    if (inverse !== undefined) return { factor, inverse }
+  }
+  return undefined
+}
+
+/**
+ * `value` to the private exponent, blinded as OpenSSL blinds it: the exponentiations work on `value` times a random factor to the
+ * public exponent, and the result is multiplied by the factor's inverse, so how long they take says nothing about `value`, which
+ * `decapsulate` takes from the caller. A remainder is quick where its base is below the prime, so an unblinded operation's time
+ * tells whether a chosen ciphertext is. `factor` is the blinding factor, which tests fix; a call draws its own.
+ */
+export function privateOperation (key: RsaKey, value: bigint, factor?: bigint): bigint {
+  const { n, e } = key
+  const blinding = factor === undefined ? randomBlinding(n) : { factor, inverse: inverseModulo(factor, n)! }
+  if (blinding === undefined) return exponentiate(key, value)
+  return (exponentiate(key, (value * power(blinding.factor, e, n)) % n) * blinding.inverse) % n
 }
 
 const publicOperation = (key: RsaKey, value: bigint): bigint => power(value, key.e, key.n)
