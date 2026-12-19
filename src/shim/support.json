@@ -1712,10 +1712,10 @@
           "absent": false
         },
         {
-          "level": "full",
+          "level": "different",
           "members": ["defaultCipherList"],
-          "note": "",
-          "report": "",
+          "note": "Node's string, equal to `defaultCoreCipherList`, a read-only enumerable data property. The shim's `constants` always has the key; Node's has it only when `crypto` or `tls` was loaded before `constants`, and then as its last key, and reads `undefined` before that.",
+          "report": "defaultCipherList is there before crypto loads",
           "absent": false
         }
       ]
