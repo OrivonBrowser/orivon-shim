@@ -1,0 +1,168 @@
+// What `Module`'s resolution statics are made of: the file helper over the app's own fs, the test for a builtin id, and the
+// install of `_findPath`, `_resolveFilename`, `_resolveLookupPaths`, `_nodeModulePaths`, `_initPaths`, `_pathCache`,
+// `globalPaths`, `_stat`, `_readPackage` and `findPackageJSON` on a `Module` class. The algorithm itself is
+// module-resolution.ts; this file is its seam to the rest of the shim.
+
+import { SHIM_MODULE_MAP } from '../module-map.js'
+import { readFileSync, realpathSync, statSync } from '../fs/fs.js'
+import { hasBuiltin } from './cjs-builtins.js'
+import {
+  findPackageJson, findPath, initPaths, nodeModulePaths, resolveFilename, resolveLookupPaths,
+  type ModuleLike, type ModuleStatics, type ResolutionEnv
+} from './module-resolution.js'
+import { readPackage, type PackageConfig, type ResolveFs } from './module-package-json.js'
+
+/** Error codes of a path that is not there, or not reachable: Node's `internalModuleStat` and file reads count each as "nothing". */
+const ABSENT = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'ELOOP', 'ENAMETOOLONG', 'EISDIR'])
+
+function codeOf (error: unknown): string | undefined {
+  return (error as { code?: string } | null)?.code
+}
+
+/** Whether a call failed only because the path is not a readable file or folder of the app's own. */
+function isAbsent (error: unknown): boolean {
+  const code = codeOf(error)
+  return code !== undefined && ABSENT.has(code)
+}
+
+/** A page with no synchronous channel can still read a file: a read that works is a file, and one that fails EISDIR is a folder. */
+function statByReading (path: string): number {
+  try {
+    readFileSync(path)
+    return 0
+  } catch (error) {
+    if (codeOf(error) === 'EISDIR') return 1
+    if (isAbsent(error)) return -2
+    throw error
+  }
+}
+
+/** The app's own fs, as resolution reads it. */
+export const shimResolveFs: ResolveFs = {
+  stat (path) {
+    try {
+      const stats = statSync(path, { throwIfNoEntry: false })
+      if (stats === undefined) return -2
+      return stats.isDirectory() ? 1 : 0
+    } catch (error) {
+      if (codeOf(error) === 'ERR_ORIVON_FS_SYNC_UNSUPPORTED') return statByReading(path)
+      if (isAbsent(error)) return -2
+      throw error
+    }
+  },
+  readText (path) {
+    try {
+      return readFileSync(path, 'utf8') as string
+    } catch (error) {
+      if (isAbsent(error)) return undefined
+      throw error
+    }
+  },
+  realpath (path) {
+    try {
+      return realpathSync(path) as string
+    } catch {
+      return path
+    }
+  }
+}
+
+const MAPPED = new Map(SHIM_MODULE_MAP.map((entry) => [entry.specifier, entry.prefixOnly === true] as const))
+
+/** Node's `canBeRequiredWithoutScheme`: a builtin that `require` takes by its bare name (the ones only `node:` names are left out). */
+export function canBeRequiredWithoutScheme (id: string): boolean {
+  if (id.startsWith('node:')) return false
+  const prefixOnly = MAPPED.get(id)
+  return prefixOnly === undefined ? hasBuiltin(id) : !prefixOnly
+}
+
+/** Node's `normalizeRequirableId`, as a yes or no: `require(request)` names a builtin of this package, with `node:` or without. */
+export function isBuiltinRequest (request: string): boolean {
+  if (request.startsWith('node:')) {
+    const id = request.slice(5)
+    return MAPPED.has(id) || hasBuiltin(id)
+  }
+  return canBeRequiredWithoutScheme(request)
+}
+
+/** A request for a native addon: its `.node` file is a WebAssembly build fetched by its address (addon/), so it is never looked for in the app's fs. */
+export function isAddonRequest (request: string): boolean {
+  return request.endsWith('.node')
+}
+
+const experimentalWarned = new Set<string>()
+
+function emitExperimentalWarning (feature: string): void {
+  if (experimentalWarned.has(feature)) return
+  experimentalWarned.add(feature)
+  ;(globalThis as unknown as { process: { emitWarning: (message: string, type: string) => void } }).process.emitWarning(`${feature} is an experimental feature and might change at any time`, 'ExperimentalWarning')
+}
+
+/** What a `Module` class has to offer the installer: a constructor for the throwaway parents resolution makes, and `_extensions`, which another file fills. */
+export interface ResolutionTarget {
+  _extensions?: Record<string, unknown>
+}
+
+export interface InstallOptions {
+  readonly fs?: ResolveFs
+  readonly isBuiltin?: (request: string) => boolean
+  readonly canBeRequiredWithoutScheme?: (id: string) => boolean
+  /** Which requests are answered as written, with no file looked for; the shim's `Module` passes `isAddonRequest`. */
+  readonly answeredAsWritten?: (request: string) => boolean
+}
+
+/**
+ * Puts the resolution statics on `Module` and runs `_initPaths` once, as Node's startup does. Each static is a plain
+ * assignment, so a library may replace it, and every call inside resolution goes through `Module`, so the replacement is the
+ * one that runs. `_stat` and `_readPackage` are accessors that warn on assignment, as in Node.
+ */
+export function installResolution (Module: Function & ResolutionTarget, options: InstallOptions = {}): ResolutionEnv {
+  const statics = Module as unknown as ModuleStatics & { findPackageJSON: (specifier?: unknown, base?: unknown) => string | undefined }
+  const fs = options.fs ?? shimResolveFs
+  const env: ResolutionEnv = {
+    fs,
+    module: statics,
+    createModule: (id, parent) => new (Module as unknown as new (id: string, parent: ModuleLike | null) => ModuleLike)(id, parent),
+    isBuiltin: options.isBuiltin ?? isBuiltinRequest,
+    canBeRequiredWithoutScheme: options.canBeRequiredWithoutScheme ?? canBeRequiredWithoutScheme,
+    ...(options.answeredAsWritten === undefined ? {} : { answeredAsWritten: options.answeredAsWritten })
+  }
+  let stat = (filename: string): number => fs.stat(filename)
+  let readPackageOf = (requestPath: string): PackageConfig => readPackage(fs, `${requestPath.replace(/\/+$/, '')}/package.json`)
+  statics._pathCache = Object.create(null) as Record<string, string>
+  statics.globalPaths = []
+  statics._nodeModulePaths = function (from: string): string[] { return nodeModulePaths(from) }
+  statics._resolveLookupPaths = function (request: string, parent?: ModuleLike | null): string[] | null { return resolveLookupPaths(env, request, parent) }
+  statics._findPath = function (request: string, paths: readonly string[] | null | undefined, isMain: boolean, ...rest: [conditions?: ReadonlySet<string>]): string | false {
+    return findPath(env, request, paths, isMain, ...rest)
+  }
+  statics._resolveFilename = function (request: string, parent?: ModuleLike | null, isMain?: boolean, resolveOptions?: unknown): string {
+    return resolveFilename(env, request, parent, isMain, resolveOptions)
+  }
+  ;(statics as unknown as { _initPaths: () => void })._initPaths = function (): void { initPaths(env) }
+  Object.defineProperty(Module, '_stat', {
+    get () { return stat },
+    set (replacement: (filename: string) => number) {
+      emitExperimentalWarning('Module._stat')
+      stat = replacement
+      return true
+    },
+    configurable: true
+  })
+  Object.defineProperty(Module, '_readPackage', {
+    get () { return readPackageOf },
+    set (replacement: (requestPath: string) => PackageConfig) {
+      emitExperimentalWarning('Module._readPackage')
+      readPackageOf = replacement
+      return true
+    },
+    configurable: true
+  })
+  statics.findPackageJSON = function findPackageJSON (): string | undefined {
+    // eslint-disable-next-line prefer-rest-params
+    return findPackageJson(env, Array.prototype.slice.call(arguments))
+  }
+  Object.defineProperty(statics.findPackageJSON, 'length', { value: 1, configurable: true })
+  ;(statics as unknown as { _initPaths: () => void })._initPaths()
+  return env
+}
