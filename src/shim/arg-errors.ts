@@ -9,13 +9,10 @@ function withSeparators (value: number): string {
   return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, '_')
 }
 
-/** A received string as Node shows it: cut to 25 characters and `...` beyond 28, in the first quotes it does not contain. */
+/** A received string as Node shows it: cut to 25 characters and `...` beyond 28, in single quotes, or as JSON when it holds one. */
 function shownString (value: string): string {
   const text = value.length > 28 ? `${value.slice(0, 25)}...` : value
-  if (!text.includes("'")) return `'${text}'`
-  if (!text.includes('"')) return `"${text}"`
-  if (!text.includes('`') && !text.includes('${')) return `\`${text}\``
-  return `'${text}'`
+  return text.includes("'") ? JSON.stringify(text) : `'${text}'`
 }
 
 /** The `Received ...` tail of an ERR_INVALID_ARG_TYPE message. */

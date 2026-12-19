@@ -51,7 +51,7 @@ describe('subpath targets', () => {
 })
 
 describe('package-backed wrappers', () => {
-  it('path keeps path-browserify\'s answers and has Node\'s own win32 beside them', async () => {
+  it('path answers as Node\'s own posix flavour does and has Node\'s own win32 beside it', async () => {
     const path = await import('../polyfills/path.js')
     expect(path.join('/orivon/app', 'a', '..', 'b')).toBe('/orivon/app/b')
     expect(path.default.basename('/x/y.txt', '.txt')).toBe('y')

@@ -433,10 +433,10 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["format"],
-          "note": "Drops the dot when `ext` has none.",
-          "report": "an extension without a dot loses its dot",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -471,10 +471,10 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["format"],
-          "note": "Drops the dot when `ext` has none.",
-          "report": "an extension without a dot loses its dot",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {

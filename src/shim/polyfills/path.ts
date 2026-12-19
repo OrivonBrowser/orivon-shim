@@ -1,27 +1,20 @@
-// `path` and `path/posix` module target (module-map.ts): path-browserify, which is POSIX path handling, with `posix`
-// pointing back at this same module. `win32` is Node's own Windows flavour (path-win32.ts) and `matchesGlob` is
-// minimatch's (path-glob.ts).
+// `path` and `path/posix` module target (module-map.ts): Node 24.11.1's own `path.posix` (path-node.ts), with `posix`
+// pointing back at this same module, `win32` its Windows flavour from the same file, and `matchesGlob` minimatch's
+// (path-glob.ts).
 
-import pathBrowserify from 'path-browserify'
 import { nodeModule } from './module-proxy.js'
-import { matchGlobPattern } from './path-glob.js'
-import { win32 } from './path-win32.js'
+import { posix as posixFlavour, win32 } from './path-node.js'
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/path.js'
 
 export const {
-  basename, delimiter, dirname, extname, format, isAbsolute, join, normalize, parse, relative, resolve, sep
-} = pathBrowserify
-
-export function toNamespacedPath (path: string): string { return path }
+  basename, delimiter, dirname, extname, format, isAbsolute, join, matchesGlob, normalize, parse, relative, resolve,
+  sep, toNamespacedPath
+} = posixFlavour
 
 /** The legacy name of `toNamespacedPath`. */
 export const _makeLong = toNamespacedPath
-
-export function matchesGlob (path: string, pattern: string): boolean {
-  return matchGlobPattern(path, pattern, false)
-}
 
 export { win32 }
 

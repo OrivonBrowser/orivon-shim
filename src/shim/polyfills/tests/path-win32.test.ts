@@ -6,8 +6,8 @@ import nodePath from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import path, * as pathNamespace from '../path.js'
 import { CASES_CWD, WIN32_CASES, type PathFunction } from './path-win32-cases.js'
+import { disagreements, generatedPath, generator, NO_PATHS, thrown, type Flavour } from './path-support.js'
 
-type Flavour = Record<string, (...args: unknown[]) => unknown>
 const win32 = (path as unknown as { win32: Flavour }).win32 as Flavour
 const posix = path as unknown as Flavour
 const nodeWin32 = nodePath.win32 as unknown as Flavour
@@ -17,15 +17,6 @@ const MEASURED_HERE = process.versions.node === '24.11.1' && process.platform ==
 
 beforeEach(() => { vi.spyOn(process, 'cwd').mockReturnValue(CASES_CWD) })
 afterEach(() => { vi.restoreAllMocks() })
-
-/** What a call throws, as the pieces an app tells apart. */
-function thrown (call: () => unknown): { name: string, code: unknown, message: string } | undefined {
-  try { call() } catch (error) {
-    const { name, code, message } = error as { name: string, code: unknown, message: string }
-    return { name, code, message }
-  }
-  return undefined
-}
 
 describe('path.win32 answers what Node answers to the calls of its own tests', () => {
   const functions = [...new Set(WIN32_CASES.map(([fn]) => fn))] as PathFunction[]
@@ -177,13 +168,19 @@ describe('the arguments of path.win32 (test-path.js)', () => {
       .toBe('The "pathObject" argument must be of type object. Received type string (\'a long string abcdefghijk...\')')
     expect(thrown(() => win32.format?.('it\'s a long string with quotes in it'))?.message)
       .toBe('The "pathObject" argument must be of type object. Received type string ("it\'s a long string with q...")')
+    expect(thrown(() => win32.format?.('it\'s "x"'))?.message)
+      .toBe('The "pathObject" argument must be of type object. Received type string ("it\'s \\"x\\"")')
+    expect(thrown(() => win32.format?.("a'\\b"))?.message)
+      .toBe('The "pathObject" argument must be of type object. Received type string ("a\'\\\\b")')
+    expect(thrown(() => win32.format?.("a'\nb"))?.message)
+      .toBe('The "pathObject" argument must be of type object. Received type string ("a\'\\nb")')
     expect(thrown(() => win32.format?.(-0))?.message).toBe('The "pathObject" argument must be of type object. Received type number (-0)')
     expect(thrown(() => win32.isAbsolute?.(10n))?.message).toBe('The "path" argument must be of type string. Received type bigint (10n)')
     expect(thrown(() => win32.dirname?.(Symbol('s')))?.message).toBe('The "path" argument must be of type string. Received type symbol (Symbol(s))')
   })
 
   it.skipIf(!MEASURED_HERE)('words every error as the Node of this machine does', () => {
-    for (const value of [...invalid, 'a long string abcdefghijklmnopqrstuvwxyz', 'it\'s a long string with quotes in it', 10n, -0, Symbol('s'), () => {}, new (class Foo {})()]) {
+    for (const value of NO_PATHS) {
       for (const fn of ['join', 'resolve', 'normalize', 'isAbsolute', 'parse', 'dirname', 'basename', 'extname', 'format']) {
         expect(thrown(() => win32[fn]?.(value)), `${fn}(${String(value)})`).toEqual(thrown(() => nodeWin32[fn]?.(value)))
       }
@@ -191,67 +188,43 @@ describe('the arguments of path.win32 (test-path.js)', () => {
   })
 })
 
-/** A small deterministic generator, so a failing path can be run again. */
-function generator (seed: number): () => number {
-  let state = seed
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
-    return state / 2 ** 32
-  }
-}
-
 const PIECES = [
   'a', 'b', 'foo', '.', '..', '...', '/', '\\', '//', '\\\\', ':', 'c:', 'C:', 'd:', '?', '\\\\?\\', '\\\\.\\', '??', 'COM1', 'COM1:',
   'lpt9:', 'CON', 'NUL:', 'aux:', ' ', 'server', 'share', '.txt', 'x.y', '~'
 ]
 
-function generatedPath (next: () => number): string {
-  const count = Math.floor(next() * 7)
-  let out = ''
-  for (let at = 0; at < count; at++) out += PIECES[Math.floor(next() * PIECES.length)] ?? ''
-  return out
-}
-
 describe.skipIf(!MEASURED_HERE)('path.win32 beside the Node of this machine, over generated paths', () => {
   const next = generator(24_11_1)
-  const singles = Array.from({ length: 3000 }, () => [generatedPath(next)] as const)
-  const pairs = Array.from({ length: 2000 }, () => [generatedPath(next), generatedPath(next)] as const)
-  const triples = Array.from({ length: 2000 }, () => [generatedPath(next), generatedPath(next), generatedPath(next)] as const)
+  const anyPath = (): string => generatedPath(PIECES, next)
+  const singles = Array.from({ length: 3000 }, () => [anyPath()] as const)
+  const pairs = Array.from({ length: 2000 }, () => [anyPath(), anyPath()] as const)
+  const triples = Array.from({ length: 2000 }, () => [anyPath(), anyPath(), anyPath()] as const)
 
   /** The first inputs on which the shim and Node answer differently. */
-  function disagreements (inputs: ReadonlyArray<readonly unknown[]>, fn: string): unknown[] {
-    const out: unknown[] = []
-    for (const input of inputs) {
-      const shim = JSON.stringify(win32[fn]?.(...input))
-      const node = JSON.stringify(nodeWin32[fn]?.(...input))
-      if (shim !== node) out.push({ input, shim, node })
-      if (out.length === 5) break
-    }
-    return out
-  }
+  const differ = (inputs: ReadonlyArray<readonly unknown[]>, fn: string): unknown[] => disagreements(win32, nodeWin32, inputs, fn)
 
   it.each(['normalize', 'isAbsolute', 'dirname', 'basename', 'extname', 'toNamespacedPath', 'parse'])('%s of one path', (fn) => {
-    expect(disagreements(singles, fn)).toEqual([])
+    expect(differ(singles, fn)).toEqual([])
   })
 
   it.each(['basename', 'join', 'resolve', 'relative'])('%s of two', (fn) => {
-    expect(disagreements(pairs, fn)).toEqual([])
+    expect(differ(pairs, fn)).toEqual([])
   })
 
   it.each(['join', 'resolve'])('%s of one and of three', (fn) => {
-    expect(disagreements(singles, fn)).toEqual([])
-    expect(disagreements(triples, fn)).toEqual([])
+    expect(differ(singles, fn)).toEqual([])
+    expect(differ(triples, fn)).toEqual([])
   })
 
   it('format of what parse answers, and of objects with some of their parts', () => {
-    expect(disagreements(singles.map(([each]) => [nodeWin32.parse?.(each)]), 'format')).toEqual([])
+    expect(differ(singles.map(([each]) => [nodeWin32.parse?.(each)]), 'format')).toEqual([])
     const partNext = generator(7)
     const objects: Array<readonly unknown[]> = []
     for (let at = 0; at < 1500; at++) {
       const object: Record<string, string> = {}
-      for (const part of ['dir', 'root', 'base', 'name', 'ext']) if (partNext() < 0.6) object[part] = generatedPath(partNext)
+      for (const part of ['dir', 'root', 'base', 'name', 'ext']) if (partNext() < 0.6) object[part] = generatedPath(PIECES, partNext)
       objects.push([object])
     }
-    expect(disagreements(objects, 'format')).toEqual([])
+    expect(differ(objects, 'format')).toEqual([])
   })
 })
