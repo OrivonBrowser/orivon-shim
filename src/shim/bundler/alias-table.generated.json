@@ -83,8 +83,8 @@
     },
     {
       "specifier": "events",
-      "kind": "package",
-      "implementation": "events"
+      "kind": "local",
+      "implementation": "./polyfills/events.js"
     },
     {
       "specifier": "path",

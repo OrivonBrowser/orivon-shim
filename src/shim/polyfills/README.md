@@ -24,17 +24,28 @@ README's "What it must never import".
 
 ## Design notes
 
-**A package-backed module is a local wrapper, except `events`.** A wrapper re-exports
+**A package-backed module is a local wrapper, except `stream`.** A wrapper re-exports
 its package by name and wraps the default export with `module-proxy.ts`'s `nodeModule`, so a
 member the package lacks refuses by name. It imports its package by a name the alias map does not
 match (`'buffer/'`, `'crypto-browserify'`), never by the specifier it stands for, which would resolve
-back to itself. `stream` and `events` keep the package's own object as their default: apps subclass
-them and compare them by identity, and a `Proxy` default would make `EventEmitter` differ from
-`EventEmitter.EventEmitter`. So a member they lack reads `undefined`. `events` is the package itself;
-[`stream.ts`](stream.ts) is a wrapper only to give `Readable.from` a body
-([`stream-from.ts`](stream-from.ts), to Node 24's measured behaviour), since readable-stream's browser
-build has a stub there that throws. It sets it on the package's own class, so every caller of the
-package, the shim's own modules included, has it.
+back to itself. `stream` keeps the package's own object as its default: apps subclass it and compare
+it by identity, and a `Proxy` default would make `Readable` differ from the one every stream class
+extends. So a member it lacks reads `undefined`. [`stream.ts`](stream.ts) is a wrapper only to give
+`Readable.from` a body ([`stream-from.ts`](stream-from.ts), to Node 24's measured behaviour), since
+readable-stream's browser build has a stub there that throws. It sets it on the package's own class, so
+every caller of the package, the shim's own modules included, has it.
+
+**`events` is Node's own `EventEmitter`, written out** ([`events-emitter.ts`](events-emitter.ts)), not the `events`
+package, which ignores the constructor's options and has no `captureRejections`, no `errorMonitor` hook and no
+`code` on its errors. The module is the function itself, as in Node (`require('events') === require('events').EventEmitter`),
+so an app subclasses it and compares it by identity, and `EventEmitter.call(this)` in a constructor works.
+[`events-once.ts`](events-once.ts) is `events.once` (`signal`, and an `EventTarget` as the emitter);
+[`events-validate.ts`](events-validate.ts) holds the `ERR_*` errors and validators Node's `events` calls, and its `AbortError`.
+The message of the error an `'error'` event with no listener throws quotes the value through
+[`util.ts`](util.ts)'s `inspect`, which is Node's only for a string with no single quote, a number but `-0`, a boolean, `null`,
+`undefined`, a regular expression, a named function and a short plain object or array; a string holding a single quote, a
+`Date`, a `Map` or `Set`, a typed array, a boxed primitive, a symbol, a bigint, a class instance and a cycle are among the
+values it writes otherwise. The `events` package stays a dependency for an app that imports it by name (`events/`).
 
 **`crypto` is polyfill-grade, not Orivon-grade**, and an app cannot tell which it is using:
 T26 in [`security-model.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/architecture/security-model.md) (A132). Closing that
@@ -125,3 +136,52 @@ unchanged on POSIX. [`path.ts`](path.ts) wraps `posix` as the module's default e
 pointing back at it. The tests hold each flavour to the calls Node's own `test-path-*.js` make
 (`tests/path-posix-cases.ts`, `tests/path-win32-cases.ts`) and, on Node 24.11.1 on Linux, to Node beside it over generated
 paths and over every kind of value that is no path.
+
+**`events`' statics are Node's, over the emitter of [`events-emitter.ts`](events-emitter.ts).** [`events.ts`](events.ts)
+assembles the module, which is `EventEmitter` itself: `on` ([`events-on.ts`](events-on.ts), the async iterator with its
+queue, watermarks, close events and `signal`), `addAbortListener` ([`events-abort.ts`](events-abort.ts)),
+`getEventListeners`, `getMaxListeners` and `setMaxListeners` ([`events-listeners.ts`](events-listeners.ts)),
+`EventEmitterAsyncResource` ([`events-async-resource.ts`](events-async-resource.ts), built on first read over the shim's
+`AsyncResource`), and the statics the emitter reads as it runs: `errorMonitor`, the `captureRejections` accessor on the
+function (Node's, over the prototype's `kCapture`), `captureRejectionSymbol` and `usingDomains`. The argument errors are
+Node's, from [`events-validate.ts`](events-validate.ts). Three things a page cannot do, and what is done instead: a
+platform `EventTarget` keeps its listeners out of reach, so `getEventListeners` answers `[]` for one and `setMaxListeners`
+keeps the count under Node's own symbol without ever warning; the listener of `addAbortListener`, of `on`'s `signal`
+and of `once`'s `signal` (on any emitter) is an ordinary `abort` listener, and `once`'s on an `EventTarget` an ordinary event listener,
+which an earlier listener's `stopImmediatePropagation()` can stop, and a `once` so stopped never settles; and
+`EventEmitterAsyncResource` has the shim's async ids. [`tests/events-statics.test.ts`](tests/events-statics.test.ts) runs
+each beside `node:events`.
+
+**`readline`'s key reader, cursor functions and history manager are Node's own code**, each file a port of one of Node
+24.11.1's `internal/readline/*` and `internal/repl/history` with its notice at the top and its primordials written as the
+methods they call. [`readline-utils.ts`](readline-utils.ts) has `CSI`, the `emitKeys` generator that turns characters into
+`keypress` events, and the character-length and string helpers; [`readline-callbacks.ts`](readline-callbacks.ts) has
+`cursorTo`, `moveCursor`, `clearLine` and `clearScreenDown`; [`readline-keypress.ts`](readline-keypress.ts) has
+`emitKeypressEvents`; [`readline-history.ts`](readline-history.ts) has `ReplHistory`, whose history file is kept over the shim's
+own `fs` and only when the caller asks for one. [`readline-symbols.ts`](readline-symbols.ts) holds the property the key reader
+writes on the interface it feeds. `getStringWidth` and `stripVTControlCharacters` come from [`string-width.ts`](string-width.ts),
+which is [`util-inspect-width.ts`](util-inspect-width.ts): Node's ICU build answers by Unicode property, which a page cannot
+call, so the width of each code point is read from [`util-inspect-width-table.ts`](util-inspect-width-table.ts), a list of
+ranges that `tests/support/width-table.ts` reads out of the Node that runs it. Node counts a string as the sum of its code
+points' widths (a regional-indicator pair is 4, a joined family of emoji the sum of its members), so no sequence rule is
+needed on top of the table. `tests/readline-leaves.test.ts` and `tests/string-width.test.ts` run Node's own functions beside
+them: on every code point, on seeded random sequences, and on every escape sequence of the key table whole, byte by byte
+and cut at seeded places.
+
+**`readline.Interface` is Node's, in three layers.** [`readline-interface.ts`](readline-interface.ts) holds the port of Node
+24.11.1's `lib/internal/readline/interface.js` and the legacy wrapper of `lib/readline.js`, with its primordials written as
+the methods they call, its argument errors from [`events-validate.ts`](events-validate.ts) and Node's notice at its top.
+`InterfaceConstructor` is a plain function, so `repl` can call it as `Interface.call(this, ...)`; the class `Interface`
+that `readline/promises` extends sits on it and holds the symbol-keyed methods (`kTtyWrite`, `kRefreshLine`,
+`kTabCompleter`, ...) with Node's async completer; the exported `Interface` is the function a program calls with or without
+`new`, which carries the 22 underscore methods (`_ttyWrite`, `_refreshLine`, `_insertString`, ...), the 8 underscore accessors
+over the symbol-keyed fields (`_prompt`, `_line_buffer`, `_sawKeyPress`, ...) and a completer that takes a callback. `Interface.name` is set outright, because a bundler renames a class
+expression that shadows its binding. The line iterator is `events.on` with the `kFirstEventParam` option of Node's
+`events`, which yields the line, not an array of arguments. The history manager, key table, width function and keypress
+decoder are the leaf files beside it ([`readline-history.ts`](readline-history.ts), [`readline-utils.ts`](readline-utils.ts),
+[`string-width.ts`](string-width.ts), [`readline-keypress.ts`](readline-keypress.ts)). Nothing is built and no listener is
+installed when the module loads. [`tests/readline-interface.test.ts`](tests/readline-interface.test.ts) and
+[`tests/readline-terminal.test.ts`](tests/readline-terminal.test.ts) run each scenario on `node:readline` and on this module
+over a pair of `PassThrough` streams ([`tests/readline-support.ts`](tests/readline-support.ts)) and require the same output
+writes, events, cursor positions and errors; the terminal test includes a corpus of wide, combining and emoji strings and a
+seeded random sample of 2,000.
