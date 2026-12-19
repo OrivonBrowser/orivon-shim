@@ -66,6 +66,15 @@ forbids (an `initialWindowSize` above 2^31 - 1), happens here too.
 Node version, Linux's numbering like `node-errors.ts`): the deprecated flat merge of `os`, `fs` and `crypto`
 constants. `graceful-fs` and `random-access-file` read their open flags from it as they evaluate.
 
+**`url`'s file URL conversions are Node's own, over the engine's `URL`** ([`url-file.ts`](url-file.ts)):
+`fileURLToPath`, `fileURLToPathBuffer` and `pathToFileURL` are `lib/internal/url.js` and the path escaping of
+`src/node_url.cc`, with `{ windows }` read as Node reads it, drive letters, UNC hosts (an `xn--` host decoded by a
+small RFC 3492 decoder in the file), an encoded separator refused, and Node's errors. A call with no `windows` answers
+as Node does on Linux, as the app's `process.platform` says, whatever the host runs. A UNC path whose host the URL
+parser refuses throws `ERR_INVALID_URL`, where Node aborts the process. The parser is the engine's, so what Chromium and
+Node's ada disagree on is a difference these functions carry, as `URL` and `URLPattern` do (both the engine's own).
+`urlToHttpOptions` is in [`url.ts`](url.ts), and `querystring.unescapeBuffer` in [`querystring.ts`](querystring.ts).
+
 **`os` answers as a Linux x64 machine.** [`os.ts`](os.ts) keeps `platform()`, `type()` and `arch()` equal to
 `process`'s, and `userInfo()`, `version()` and `machine()` answer fixed placeholders that agree with them (a user
 that is not root, with the virtual root as its home). `getPriority()` and `setPriority()` check their arguments as

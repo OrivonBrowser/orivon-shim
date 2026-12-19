@@ -6,14 +6,6 @@
 // builds drops its stand-in on the next regeneration. Do not hand-edit -- regenerate with
 // ORIVON_WRITE_SHIM_REFUSALS=1 npx vitest run src/shim/tests/generated-refusals.test.ts
 
-import { refusingExport } from '../../generated-refusal.js'
-import { nodeModuleRefusal } from '../module-proxy.js'
-
-const classify = (prop: string) => nodeModuleRefusal('url', prop)
-
-export const URLPattern = refusingExport('URLPattern', classify)
-export const fileURLToPathBuffer = refusingExport('fileURLToPathBuffer', classify)
-export const urlToHttpOptions = refusingExport('urlToHttpOptions', classify)
 
 /**
  * Node `url` members this file has no stand-in for: real Node exposes each
