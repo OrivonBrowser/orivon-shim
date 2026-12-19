@@ -1940,9 +1940,16 @@
         },
         {
           "level": "full",
-          "members": ["_events", "_eventsCount", "_exiting", "_maxListeners"],
-          "note": "The emitter keeps Node's layout, with the `newListener`, `removeListener` and `warning` listeners Node registers. `getMaxListeners()` answers 10 until `setMaxListeners` and does not follow `EventEmitter.defaultMaxListeners`.",
+          "members": ["_events", "_eventsCount", "_exiting"],
+          "note": "The emitter keeps Node's layout, with the `newListener`, `removeListener` and `warning` listeners Node registers. `prependListener`, `prependOnceListener`, `eventNames`, `rawListeners` and `setMaxListeners` are Node's, over it.",
           "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["_maxListeners"],
+          "note": "Holds what `setMaxListeners` set, `undefined` until then, as in Node. `getMaxListeners()` answers 10 for `undefined` and does not follow a change to `EventEmitter.defaultMaxListeners`.",
+          "report": "getMaxListeners ignores EventEmitter.defaultMaxListeners",
           "absent": false
         },
         {
