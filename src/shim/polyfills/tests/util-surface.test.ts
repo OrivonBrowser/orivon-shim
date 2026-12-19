@@ -1,10 +1,10 @@
 // The `util` module target beyond inherits (polyfills/tests/util.test.ts): the `util`
-// package's format/inspect/types/deprecate/callbackify, a Node-exact
-// promisify, and the members the package predates.
+// package's types/deprecate/callbackify, Node's own format, inspect and their companions (their tests are util-format,
+// util-inspect, util-style and util-debuglog), a Node-exact promisify, and the members the package predates.
 
-import { format as nodeFormat } from 'node:util'
+import { format as nodeFormat, stripVTControlCharacters as nodeStrip } from 'node:util'
 import { describe, expect, it, vi } from 'vitest'
-import util, { _extend, callbackify, format, inspect, isArray, isDeepStrictEqual, promisify, TextDecoder, TextEncoder, types } from '../util.js'
+import util, { _extend, callbackify, debug, debuglog, format, formatWithOptions, inspect, isArray, isDeepStrictEqual, promisify, stripVTControlCharacters, styleText, TextDecoder, TextEncoder, types } from '../util.js'
 
 describe('promisify', () => {
   it('resolves with the callback\'s value and rejects with its error', async () => {
@@ -33,13 +33,31 @@ describe('promisify', () => {
   })
 })
 
-describe('the util package\'s members', () => {
-  it('format matches Node', () => {
+describe('the members built here', () => {
+  it('format is Node\'s, on the module and on its default export', () => {
     expect(format('%s:%d %j %%', 'a', 7, { b: 1 })).toBe(nodeFormat('%s:%d %j %%', 'a', 7, { b: 1 }))
+    expect(format('%s %s', { a: 1 }, [1, 2])).toBe(nodeFormat('%s %s', { a: 1 }, [1, 2]))
+    expect(util.format).toBe(format)
   })
 
-  it('inspect renders an object', () => {
-    expect(inspect({ a: 1, b: [1, 2] })).toContain('a: 1')
+  it('inspect prints a Map, a Set and a class as Node does, and carries inspect.custom and inspect.defaultOptions', () => {
+    expect(inspect({ a: 1, b: [1, 2] })).toBe('{ a: 1, b: [ 1, 2 ] }')
+    expect(inspect(new Map([[1, 2]]))).toBe('Map(1) { 1 => 2 }')
+    expect(inspect(new Set([1]))).toBe('Set(1) { 1 }')
+    expect(inspect(class Named {})).toBe('[class Named]')
+    expect(inspect.custom).toBe(Symbol.for('nodejs.util.inspect.custom'))
+    expect(inspect.defaultOptions.depth).toBe(2)
+    expect(util.inspect).toBe(inspect)
+  })
+
+  it('formatWithOptions, stripVTControlCharacters, styleText, debuglog and debug answer where they used to refuse', () => {
+    expect(formatWithOptions({ colors: true }, '%s', 1)).toBe('1')
+    expect(formatWithOptions({ colors: true }, 1)).toBe('\u001b[33m1\u001b[39m')
+    expect(stripVTControlCharacters('\u001b[31mred\u001b[39m')).toBe(nodeStrip('\u001b[31mred\u001b[39m'))
+    expect(styleText('red', 'x', { validateStream: false })).toBe('\u001b[31mx\u001b[39m')
+    expect(typeof debuglog('surface')).toBe('function')
+    expect(debug).toBe(debuglog)
+    expect(util.styleText).toBe(styleText)
   })
 
   it('types.isProxy, isExternal and isModuleNamespaceObject answer instead of throwing', async () => {
