@@ -1377,13 +1377,6 @@
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["debuglog"],
-          "note": "`debuglog` is active only if `NODE_DEBUG` matched when the module loaded.",
-          "report": "active only if NODE_DEBUG matched at load",
-          "absent": false
-        },
-        {
           "level": "full",
           "members": ["isDeepStrictEqual"],
           "note": "A typed array of more than 65,536 elements is compared by its bytes and symbols, not asked for named own properties (the engine lists every index of a typed array with them).",
@@ -1399,16 +1392,23 @@
         },
         {
           "level": "different",
-          "members": ["format"],
-          "note": "Predates Node 12: `%s` of a plain object prints `[object Object]` and of an array `1,2`, and `%i`, `%f`, `%o`, `%O` and `%c` print literally.",
-          "report": "format specifiers differ from Node",
+          "members": ["format", "formatWithOptions"],
+          "note": "Node's own. An argument that prints through `inspect` prints as `inspect` prints it, so it differs where `inspect` does.",
+          "report": "an argument printed by inspect differs where inspect does",
           "absent": false
         },
         {
           "level": "different",
           "members": ["inspect"],
-          "note": "Misprints `Map`, `Set` and class names. `inspect.custom` and `inspect.defaultOptions` read `undefined`.",
-          "report": "objects print differently from Node",
+          "note": "Node's own engine, including `inspect.custom`, `inspect.defaultOptions`, `inspect.colors` and `inspect.styles`. A script cannot read what the engine reads, so a Promise always prints `<pending>`, a live Proxy is read through its traps and `showProxy` prints its target, a Map or Set iterator and a WeakMap or WeakSet print `<items unknown>`, and an object with no prototype that a class made is named `Object`. The page's `URL` and `URLSearchParams` print as plain objects, since Node's property lists come from an `inspect.custom` of their own.",
+          "report": "a Promise, Proxy, iterator or weak collection differs",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["stripVTControlCharacters", "styleText", "debuglog", "debug"],
+          "note": "`debuglog` reads `NODE_DEBUG` once, when the module loads, as Node reads it at start; `debug` is the same function. `styleText` takes `process.stdout` and `process.stderr` as the streams it checks.",
+          "report": "",
           "absent": false
         },
         {
@@ -1416,13 +1416,6 @@
           "members": ["types"],
           "note": "The same object as `util/types`.",
           "report": "see util/types",
-          "absent": false
-        },
-        {
-          "level": "unsupported",
-          "members": ["formatWithOptions", "stripVTControlCharacters", "styleText", "debug"],
-          "note": "Each reads as a function that refuses when called, so a test such as `if (util.styleText)` is true and the call then refuses.",
-          "report": "not built: a call throws by name",
           "absent": false
         },
         {
