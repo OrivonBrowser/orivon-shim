@@ -1,11 +1,20 @@
 // OpenSSL runs no public RSA operation with a modulus above 16384 bits, an exponent that is not below the modulus, or, above
 // 3072 bits of modulus, an exponent of more than 64 bits: Node's `verify` answers `false` at once, even for a signature that
 // is valid. A crafted key must not hold the page for seconds either, whether in being read (a number of 64 KiB) or in being
-// used. The private operation has no such limits in Node, so it has none here. Every key below is held to Node's own answer.
+// used, which is counted in work done and never in time. The private operation has no such limits in Node, so it has none
+// here. Every key below is held to Node's own answer.
 
 import * as nodeCrypto from 'node:crypto'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import * as page from '../crypto.js'
+
+// The page's own modular exponentiation counts the calls that reach it, so that "at once" is a number of exponentiations,
+// not a number of milliseconds.
+const raised = vi.hoisted(() => ({ calls: 0 }))
+vi.mock('../crypto-curves.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../crypto-curves.js')>()
+  return { ...actual, power: (...args: Parameters<typeof actual.power>) => { raised.calls++; return actual.power(...args) } }
+})
 
 interface Functions {
   createPublicKey: (key: unknown) => nodeCrypto.KeyObject
@@ -138,28 +147,68 @@ describe('a public operation OpenSSL refuses answers false, as Node does', () =>
   })
 })
 
+/** What `BigInt` is asked to parse while `call` runs: how many times, and how many characters in all. */
+function parsing<T> (call: () => T): { result: T, calls: number, characters: number } {
+  const original = globalThis.BigInt
+  let calls = 0
+  let characters = 0
+  const counted = function (value: unknown): bigint {
+    calls++
+    if (typeof value === 'string') characters += value.length
+    return original(value as string)
+  }
+  Object.setPrototypeOf(counted, original)
+  Object.defineProperty(counted, 'prototype', { value: original.prototype })
+  globalThis.BigInt = counted as unknown as BigIntConstructor
+  try {
+    const result = call()
+    return { result, calls, characters }
+  } finally {
+    globalThis.BigInt = original
+  }
+}
+
 describe('a crafted key does not hold the page', () => {
-  it('a public key of 16384 bits with an exponent of 16384 bits answers false at once', () => {
+  it('a public key of 16384 bits with an exponent of 16384 bits answers false before any exponentiation', () => {
     const publicJwk = { kty: 'RSA', n: toBase64Url(randomNumber(16384)), e: toBase64Url(randomNumber(16384)) }
     const signature = nodeCrypto.randomBytes(2048)
     signature[0] = 0
     const key = shim.createPublicKey({ key: publicJwk, format: 'jwk' })
-    const started = performance.now()
+    raised.calls = 0
     expect(shim.verify('sha256', message, key, signature)).toBe(false)
-    expect(performance.now() - started).toBeLessThan(100)
+    expect(raised.calls).toBe(0)
     expect(real.verify('sha256', message, real.createPublicKey({ key: publicJwk, format: 'jwk' }), signature)).toBe(false)
   })
 
-  it.each([64 * 1024, 128 * 1024])('a number of %i bytes is read at once, from a JWK and from DER', (size) => {
-    const n = randomNumber(size * 8)
-    let started = performance.now()
-    const key = shim.createPublicKey({ key: { kty: 'RSA', n: toBase64Url(n), e: 'AQAB' }, format: 'jwk' })
-    expect(performance.now() - started).toBeLessThan(250)
-    expect((key.export({ format: 'jwk' }) as Record<string, string>).n).toBe(toBase64Url(n))
-    const der = key.export({ format: 'der', type: 'spki' }) as Buffer
-    started = performance.now()
-    const again = shim.createPublicKey({ key: der, format: 'der', type: 'spki' })
-    expect(performance.now() - started).toBeLessThan(250)
-    expect(again.equals(key)).toBe(true)
+  it('a key within the limits does exponentiate: the count above is not a blind spot', () => {
+    const { publicKey, privateKey } = nodeCrypto.generateKeyPairSync('rsa', { modulusLength: 1024 })
+    const signature = nodeCrypto.sign('sha256', message, privateKey)
+    const key = shim.createPublicKey({ key: publicKey.export({ format: 'jwk' }), format: 'jwk' })
+    raised.calls = 0
+    expect(shim.verify('sha256', message, key, signature)).toBe(true)
+    expect(raised.calls).toBe(1)
+  })
+
+  // A number is read through its hex text in one call of `BigInt`: reading it a byte at a time costs the square of its
+  // length. So the work is counted: how often `BigInt` parses, and how many characters it is handed in all, which
+  // must grow no faster than the number does.
+  it('a number of 64 KiB and one of 128 KiB are read in calls of BigInt that grow with their length, from a JWK and from DER', () => {
+    const work = [64 * 1024, 128 * 1024].map((size) => {
+      const n = randomNumber(size * 8)
+      const fromJwk = parsing(() => shim.createPublicKey({ key: { kty: 'RSA', n: toBase64Url(n), e: 'AQAB' }, format: 'jwk' }))
+      expect((fromJwk.result.export({ format: 'jwk' }) as Record<string, string>).n).toBe(toBase64Url(n))
+      const der = fromJwk.result.export({ format: 'der', type: 'spki' }) as Buffer
+      const fromDer = parsing(() => shim.createPublicKey({ key: der, format: 'der', type: 'spki' }))
+      expect(fromDer.result.equals(fromJwk.result)).toBe(true)
+      for (const { calls, characters } of [fromJwk, fromDer]) {
+        expect(calls).toBeLessThanOrEqual(8)
+        expect(characters).toBeLessThanOrEqual(2 * (2 * size))
+      }
+      return { jwk: fromJwk, der: fromDer }
+    })
+    for (const form of ['jwk', 'der'] as const) {
+      expect(work[1]![form].characters).toBeLessThanOrEqual(2.2 * work[0]![form].characters)
+      expect(work[1]![form].calls).toBeLessThanOrEqual(work[0]![form].calls + 2)
+    }
   })
 })
