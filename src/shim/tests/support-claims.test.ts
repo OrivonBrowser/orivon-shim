@@ -171,13 +171,19 @@ describe('where a member works but not as Node does', () => {
     expect(() => createHash('DSA')).toThrow()
   })
 
-  it('util.format and util.inspect print a plain object, an array and a Map differently', async () => {
+  it('util.inspect and util.format print a settled Promise, a Proxy under showProxy and a Map iterator differently', async () => {
     const shim = await import('../polyfills/util.js')
-    expect(shim.format('%s %s', { a: 1 }, [1, 2])).toBe('[object Object] 1,2')
-    expect(nodeFormat('%s %s', { a: 1 }, [1, 2])).not.toBe('[object Object] 1,2')
-    expect(shim.inspect(new Map([[1, 2]]))).toBe('{}')
-    expect(nodeInspect(new Map([[1, 2]]))).toBe('Map(1) { 1 => 2 }')
-    expect((shim.inspect as unknown as { custom?: unknown }).custom).toBeUndefined()
+    const resolved = Promise.resolve(1)
+    expect(shim.inspect(resolved)).toBe('Promise { <pending> }')
+    expect(shim.format('%s', resolved)).toBe('Promise { <pending> }')
+    expect(nodeInspect(resolved)).toBe('Promise { 1 }')
+    expect(nodeFormat('%s', resolved)).toBe('Promise { 1 }')
+    const proxy = new Proxy({ a: 1 }, {})
+    expect(shim.inspect(proxy, { showProxy: true })).toBe('{ a: 1 }')
+    expect(nodeInspect(proxy, { showProxy: true })).toBe('Proxy [ { a: 1 }, {} ]')
+    expect(shim.inspect(new Map([[1, 2]]).keys())).toBe('[Map Iterator] { <items unknown> }')
+    expect(nodeInspect(new Map([[1, 2]]).keys())).toBe('[Map Iterator] { 1 }')
+    expect(shim.inspect(new Map([[1, 2]]))).toBe(nodeInspect(new Map([[1, 2]])))
   })
 
   it('util/types answers differently for an async generator, a look-alike error and a Proxy', async () => {

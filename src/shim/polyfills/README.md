@@ -41,7 +41,7 @@ T26 in [`security-model.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/ma
 would be a `src/contracts/` change, not one here.
 
 **[`util.ts`](util.ts) stands on the `util` package, and corrects it** (`d-0074`, Orivon's Rule 6, prefer mature components):
-`format`, `inspect` and the `types` predicates are costly to get right by hand. The cost is about
+the `types` predicates, `deprecate` and `callbackify` are costly to get right by hand. The cost is about
 thirty small pure-JS packages in any bundle importing `util`, which is every bundle using
 `stream`. The package reads `process.env.NODE_DEBUG` at load, so it needs the `process` global
 installed first. What `util.ts` replaces, and why: its header.
@@ -117,3 +117,19 @@ unchanged on POSIX. [`path.ts`](path.ts) wraps `posix` as the module's default e
 pointing back at it. The tests hold each flavour to the calls Node's own `test-path-*.js` make
 (`tests/path-posix-cases.ts`, `tests/path-win32-cases.ts`) and, on Node 24.11.1 on Linux, to Node beside it over generated
 paths and over every kind of value that is no path.
+
+**`util.inspect`, `format`, `formatWithOptions` and `stripVTControlCharacters` are Node 24.11.1's own code.** [`util-inspect.ts`](util-inspect.ts) is `lib/internal/util/inspect.js` and [`util-format.ts`](util-format.ts) its
+`format`; [`util-inspect-width.ts`](util-inspect-width.ts) measures a string's columns by a table read from Node's ICU
+([`util-inspect-width-table.ts`](util-inspect-width-table.ts), checked code point by code point in
+`tests/util-inspect-width.test.ts`). Node's primordials are the intrinsics of [`util-primordials.ts`](util-primordials.ts), taken when it loads (every
+pattern is hardened as Node's `hardenRegExp` does, and `SafeMap` and `SafeSet` keep the methods of load time), so an app that
+replaces `Array.prototype.push`, `RegExp.prototype.exec` or `Map.prototype.get` afterwards changes no answer
+(`tests/util-inspect-tamper.test.ts` breaks each in turn). `internalBinding('util')` is
+[`util-inspect-bindings.ts`](util-inspect-bindings.ts), whose header lists the four answers a script cannot read. They are
+the whole of the difference from Node, and `tests/util-inspect-limits.test.ts` pins each: a Promise always prints
+`<pending>`, a live Proxy is read through its traps (and `showProxy` prints its target), a Map or Set iterator and a
+WeakMap or WeakSet print `<items unknown>`, and an object a class made, whose prototype was removed, is named `Object`.
+The platform's own classes (`URL`, `URLSearchParams`) carry no Node `inspect.custom`, so they print as the engine prints any
+object. `tests/util-inspect.test.ts` and `tests/util-format.test.ts` hold the port to `node:util` over the corpus of
+`tests/util-inspect-cases.ts`, in 24 sets of options. No package stands under the engine: `node-inspect-extracted` prints what Node prints for 4,683 of that corpus's 4,872
+cases, the port for all 4,872.
