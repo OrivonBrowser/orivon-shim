@@ -1,6 +1,6 @@
 // The `worker_threads` and `vm` module targets: importing either succeeds,
-// what is true on the page answers truly, and what needs a nested thread
-// (worker_threads) or a context for a function (vm) refuses by name when used.
+// what is true on the page answers truly, and what needs a second realm (vm)
+// or a nested thread (worker_threads) refuses by name when used.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WORKER_THREADS_SYMBOL } from '../../worker/symbols.js'
@@ -8,7 +8,7 @@ import workerThreads, { receiveMessageOnPort as namespaceReceive,
   BroadcastChannel, MessageChannel, MessagePort, Worker, getEnvironmentData, isMainThread, isMarkedAsUntransferable,
   markAsUntransferable, parentPort, setEnvironmentData, threadId, workerData
 } from '../worker-threads.js'
-import vm, { Script, compileFunction, createContext, isContext, runInContext, runInNewContext, runInThisContext } from '../vm.js'
+import vm, { Script, compileFunction, createContext, isContext, runInNewContext, runInThisContext } from '../vm.js'
 
 const refusal = (api: string, reason: string): unknown => expect.objectContaining({ name: 'OrivonShimError', api, reason })
 
@@ -91,17 +91,13 @@ describe('vm', () => {
     expect(compileFunction('return a * b', ['a', 'b'])(6, 7)).toBe(42)
   })
 
-  it('makes contexts: nothing is one until createContext makes it, and code runs on its sandbox', () => {
+  it('makes contexts: nothing is one until createContext makes it, and code runs on its sandbox; compileFunction with a context still refuses by name', () => {
     expect(isContext({})).toBe(false)
     const sandbox = createContext({ n: 20 })
     expect(isContext(sandbox)).toBe(true)
-    expect(runInContext('n + 22', sandbox)).toBe(42)
+    expect(vm.runInContext('n + 22', sandbox)).toBe(42)
     expect(runInNewContext('n * 2', { n: 21 })).toBe(42)
     expect(new Script('n * 2').runInNewContext({ n: 21 })).toBe(42)
-    expect(vm.runInNewContext('n * 2', { n: 21 })).toBe(42)
-  })
-
-  it('refuses compileFunction with a context by name', () => {
     expect(() => compileFunction('return 1', [], { contextExtensions: [{}] })).toThrow(refusal('vm.compileFunction with a context', 'unimplemented'))
   })
 })
