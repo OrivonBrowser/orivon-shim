@@ -73,6 +73,9 @@ function carry (runtime: RuntimeApi): void {
   // missing-a
   // missing-b
   // missing-c
+  runtime.define('cluster', require('cluster'))
+  runtime.define('inspector', require('inspector'))
+  runtime.define('inspector/promises', require('inspector/promises'))
   // missing-d
   // missing-e
 }

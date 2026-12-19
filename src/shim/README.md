@@ -23,6 +23,8 @@
 | [`wasi-p2/`](wasi-p2/) | A WASI 0.2 host over `orivon.fs` and `orivon.net`, for a component `spawn` runs from jco's output |
 | [`worker/`](worker/) | What a child needs to run in a Web Worker, its `orivon.*` calls carried to the page |
 | [`child-process/`](child-process/) | Node's `child_process` over those Workers |
+| [`cluster/`](cluster/) | Node's `cluster` over `child_process.fork`: workers are forked Workers, a shared port is relayed by the primary |
+| [`inspector/`](inspector/) | Node's `inspector` and `inspector/promises`: a `Session` on the page itself, no port ever open |
 | [`sqlite/`](sqlite/) | Node's `node:sqlite` over the SQLite WebAssembly build, its database files in the app's files |
 | [`addon/`](addon/) | Native addons, loaded as their WebAssembly builds through emnapi |
 

@@ -27,6 +27,7 @@ import type { BindScope } from '../../contracts/index.js'
 import { fromEventLoop, queueFromEventLoop } from '../uncaught.js'
 import { isIP } from './isip.js'
 import { blockListOption, isBlocked, type AddressScreen } from './block-list-option.js'
+import { clusterListen } from './cluster-hook.js'
 
 export type NetListenFn = (opts: { port: number, scope: BindScope }) => Promise<TcpServer>
 
@@ -50,6 +51,8 @@ interface ParsedListen {
   readonly port: number
   readonly host: string | undefined
   readonly path: string | undefined
+  /** `exclusive: true`: a cluster worker listens for itself and shares nothing with the primary. */
+  readonly exclusive: boolean
   readonly callback: (() => void) | undefined
 }
 
@@ -60,19 +63,21 @@ function parseListenArgs (args: readonly unknown[]): ParsedListen {
   const positional = callback !== undefined ? args.slice(0, -1) : args
   const [first, second] = positional
   if (typeof first === 'object' && first !== null) {
-    const opts = first as { port?: unknown, host?: unknown, path?: unknown }
+    const opts = first as { port?: unknown, host?: unknown, path?: unknown, exclusive?: unknown }
     return {
       port: opts.port === undefined ? 0 : validatePort(opts.port),
       host: typeof opts.host === 'string' ? opts.host : undefined,
       path: typeof opts.path === 'string' ? opts.path : undefined,
+      exclusive: opts.exclusive === true,
       callback
     }
   }
-  if (isPipeName(first)) return { port: 0, host: undefined, path: first, callback }
+  if (isPipeName(first)) return { port: 0, host: undefined, path: first, exclusive: false, callback }
   return {
     port: first === undefined || first === null ? 0 : validatePort(first),
     host: typeof second === 'string' ? second : undefined,
     path: undefined,
+    exclusive: false,
     callback
   }
 }
@@ -138,7 +143,7 @@ export class Server extends EventEmitter {
    * as in Node: the close goes on, and the new listen waits for it.
    */
   listen (...args: readonly unknown[]): this {
-    const { port, host, path, callback } = parseListenArgs(args)
+    const { port, host, path, exclusive, callback } = parseListenArgs(args)
     if (path !== undefined) {
       throw refuseShim('net.Server#listen(path)', 'not-applicable',
         `listening on the local IPC endpoint '${path}' is not available: orivon.net.listen opens TCP ports only.`)
@@ -148,6 +153,12 @@ export class Server extends EventEmitter {
     if (this.handle !== null || this.pending !== null) {
       throw codedError(Error, 'ERR_SERVER_ALREADY_LISTEN', 'Listen method has been called more than once without closing.')
     }
+    const shared = exclusive ? undefined : clusterListen()
+    if (shared === undefined && !exclusive && globalThis.process?.env?.NODE_UNIQUE_ID !== undefined) {
+      throw refuseShim('net.Server#listen', 'not-applicable',
+        'this process is a cluster worker, and its server shares the primary\'s port only once the cluster module is loaded in it: ' +
+        'require(\'cluster\') in the worker\'s module before it listens, or listen with { exclusive: true } for a port of its own.')
+    }
     if (callback !== undefined) this.once('listening', callback)
     const before = portReleased('tcp', port)
     const attempt: ListenAttempt = { port, named: host !== undefined, answer: Promise.resolve(null), abandoned: false }
@@ -156,6 +167,7 @@ export class Server extends EventEmitter {
     attempt.answer = (async () => {
       if (before !== undefined) await before
       if (attempt.abandoned) return null
+      if (shared !== undefined) return await shared({ port, host, server: this })
       return await openAtScope((scope) => this.doListen({ port, scope }), wanted)
     })()
     this.pending = attempt

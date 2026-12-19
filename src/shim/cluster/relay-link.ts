@@ -1,0 +1,98 @@
+// One relayed connection between the primary and a worker: a BroadcastChannel both ends open by name (a
+// `MessagePort` cannot travel the fork's IPC channel), carrying frames that never leave the origin. Either end sends
+// bytes only while the other has room, and the other says so as it takes them, so a slow reader slows its writer
+// instead of filling memory. Order is the channel's: frames of one sender arrive in the order sent.
+
+/** Bytes either end may have sent and the other not yet taken. */
+export const RELAY_WINDOW = 256 * 1024
+
+/** The largest piece of data one frame carries. */
+const FRAME_BYTES = 64 * 1024
+
+type Frame =
+  | { readonly t: 'o' }
+  | { readonly t: 'd', readonly b: Uint8Array }
+  | { readonly t: 'a', readonly n: number }
+  | { readonly t: 'e' }
+  | { readonly t: 'x', readonly r: boolean }
+
+export interface LinkEvents {
+  /** The worker's end is listening: bytes may flow. */
+  open (): void
+  data (bytes: Uint8Array): void
+  /** The other end will send no more. */
+  end (): void
+  /** The other end closed, or reset the connection. */
+  close (reset: boolean): void
+}
+
+export class RelayLink {
+  readonly #channel: BroadcastChannel
+  readonly #events: LinkEvents
+  readonly #waiting: Array<() => void> = []
+  #credit = RELAY_WINDOW
+  #closed = false
+
+  constructor (name: string, events: LinkEvents) {
+    this.#events = events
+    this.#channel = new BroadcastChannel(name)
+    this.#channel.onmessage = (event: MessageEvent<Frame>) => { this.#receive(event.data) }
+  }
+
+  get closed (): boolean { return this.#closed }
+
+  /** The worker's end tells the primary's it is listening. */
+  hello (): void { this.#post({ t: 'o' }) }
+
+  /** Sends `bytes` as the other end makes room; rejects once the link is closed. */
+  async send (bytes: Uint8Array): Promise<void> {
+    for (let at = 0; at < bytes.length;) {
+      while (this.#credit <= 0) {
+        if (this.#closed) throw new Error('relay link closed')
+        await new Promise<void>((resolve) => { this.#waiting.push(resolve) })
+      }
+      if (this.#closed) throw new Error('relay link closed')
+      const size = Math.min(this.#credit, bytes.length - at, FRAME_BYTES)
+      this.#credit -= size
+      this.#post({ t: 'd', b: bytes.slice(at, at + size) })
+      at += size
+    }
+  }
+
+  /** Tells the other end this one took `count` bytes. */
+  ack (count: number): void { this.#post({ t: 'a', n: count }) }
+
+  /** This end will send no more. */
+  end (): void { this.#post({ t: 'e' }) }
+
+  close (reset: boolean): void {
+    if (this.#closed) return
+    this.#post({ t: 'x', r: reset })
+    this.#dispose()
+  }
+
+  #post (frame: Frame): void {
+    if (!this.#closed) this.#channel.postMessage(frame)
+  }
+
+  #dispose (): void {
+    this.#closed = true
+    for (const resolve of this.#waiting.splice(0)) resolve()
+    // Frames already posted are delivered after the sender closes; the delay keeps the close behind the last one.
+    setTimeout(() => { this.#channel.close() }, 0)
+  }
+
+  #receive (frame: Frame): void {
+    if (this.#closed) return
+    if (frame.t === 'o') this.#events.open()
+    else if (frame.t === 'd') this.#events.data(frame.b)
+    else if (frame.t === 'a') {
+      this.#credit += frame.n
+      for (const resolve of this.#waiting.splice(0)) resolve()
+    } else if (frame.t === 'e') this.#events.end()
+    else {
+      this.#dispose()
+      this.#events.close(frame.r)
+    }
+  }
+}

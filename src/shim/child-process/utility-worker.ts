@@ -5,6 +5,10 @@
 // of a classic Worker runs with `importScripts` and that of a module Worker imports (utility.ts).
 
 import '../worker/early-globals.js'
+// Built-ins that register themselves when evaluated: the page's shared runtime carries each, so this script does.
+import '../cluster/index.js' // missing-c
+import '../inspector/index.js'
+import '../inspector/promises.js'
 import { registerBuiltin } from '../polyfills/cjs-builtins.js'
 import workerThreads from '../polyfills/worker-threads.js'
 import wasi from '../wasi/node-wasi.js'

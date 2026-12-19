@@ -73,6 +73,9 @@ export const SHIM_MODULE_MAP: readonly ShimModuleEntry[] = [
   // missing-a
   // missing-b
   // missing-c
+  { specifier: 'cluster', status: 'ready', kind: 'local', implementation: './cluster/index.js', note: 'Node\'s cluster over child_process.fork: a worker is a forked Web Worker with NODE_UNIQUE_ID in its env, and a worker\'s net.Server#listen shares the primary\'s port through a relay in the primary (cluster/README.md).' },
+  { specifier: 'inspector', status: 'ready', kind: 'local', implementation: './inspector/index.js', note: 'No inspector is ever open: url() is undefined, close() does nothing, waitForDebugger() says it is not active, and open() is refused. A Session answers a short list of DevTools methods in the page (inspector/README.md).' },
+  { specifier: 'inspector/promises', status: 'ready', kind: 'local', implementation: './inspector/promises.js', note: 'inspector with a Session whose post returns a promise.' },
   // missing-d
   // missing-e
   { specifier: 'http2', status: 'ready', kind: 'local', implementation: './polyfills/http2.js', note: 'Loads with Node\'s real constants (polyfills/http2-constants.generated.json), which http2-wrapper and undici read as they evaluate. getDefaultSettings, getPackedSettings and getUnpackedSettings are Node\'s own (polyfills/http2-settings.ts); connect, createServer, createSecureServer, performServerHandshake and the two server classes refuse by name, since orivon.net carries no HTTP/2 session. See polyfills/tests/http2.test.ts and http2-settings.test.ts.' },

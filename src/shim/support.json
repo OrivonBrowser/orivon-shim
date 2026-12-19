@@ -1935,6 +1935,33 @@
     },
     {
       "runtime": "node",
+      "name": "cluster",
+      "about": "Workers are forked Web Workers; one port is shared by a relay",
+      "rows": [
+        {
+          "level": "full",
+          "members": [
+            "isPrimary", "isMaster", "isWorker", "SCHED_NONE", "SCHED_RR", "_events", "_eventsCount",
+            "_maxListeners"
+          ],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": [
+            "fork", "Worker", "setupPrimary", "setupMaster", "disconnect", "workers", "settings",
+            "schedulingPolicy"
+          ],
+          "note": "A worker is a module started by `child_process.fork` in a Web Worker, with `NODE_UNIQUE_ID` in its env and the cluster's messages on the fork's IPC channel. `exec` defaults to `process.argv[1]`, which must name the entry module on the app's origin: a page with none names the worker with `setupPrimary({ exec })`, and `fork()` without one refuses by name. A worker's `net.Server#listen` is shared by a relay in the primary: the primary listens, accepts, and pipes each connection to a worker over a `BroadcastChannel`, so a connection costs the primary a hop and its socket has no `_handle` and no file descriptor. `SCHED_RR` hands the next connection to the next worker that took the last, and `SCHED_NONE` (no operating system to choose) to the worker holding the fewest; `dgram` sockets are not shared. A worker module imports `cluster` before it listens, since a Worker has no start-up that does it as Node's does (a listen without it refuses by name; `exclusive: true` listens for the worker alone). A named import of `settings` is the object at load, and `worker.process` never sees the cluster's own messages.",
+          "report": "workers are Web Workers; the port is shared by a relay",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
       "name": "worker_threads",
       "about": "Threads as Web Workers",
       "rows": [
@@ -2182,6 +2209,76 @@
           ],
           "note": "",
           "report": "",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "inspector",
+      "about": "A session on the page itself; no inspector is ever open",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["url", "close", "waitForDebugger"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["open"],
+          "note": "Node opens a DevTools port on the host and port asked for. A page that did would hand itself, with everything the person granted it, to whoever connects, so `open` checks its arguments as Node does and then refuses by name.",
+          "report": "refused: a debugging port would hand over the page",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["console", "Network", "NetworkResources"],
+          "note": "`console` accepts the calls of the inspector's console and `Network` the functions that broadcast, and deliver them as `Runtime.consoleAPICalled` and `Network.*` notifications to the sessions that enabled `Runtime` or `Network`; a message sent before `Runtime.enable` is not replayed, and nothing is shown in DevTools. `NetworkResources.put` warns as Node does without its flag and does nothing.",
+          "report": "no DevTools: only sessions in the page hear it",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["Session"],
+          "note": "`connect`, `disconnect` and `post` work in the page, which answers `Runtime.evaluate` (as indirect eval: `returnByValue`, `awaitPromise`, a thrown value as `exceptionDetails`; an object comes back described, with an `objectId` nothing can read back, and a `let` or `const` does not outlive its expression), `Runtime.enable`, `Runtime.disable`, `Runtime.getHeapUsage`, `Network.enable` and `Network.disable`. Any other method fails with `ERR_INSPECTOR_COMMAND` (`Inspector error -32601: 'X' wasn't found`), which V8 would answer. The callback runs during `post`, as Node's. `connectToMainThread` throws `ERR_INSPECTOR_NOT_WORKER` on the page and refuses by name in a worker.",
+          "report": "answers a few DevTools methods; the rest are not found",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "inspector/promises",
+      "about": "inspector with a Session that returns promises",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["url", "close", "waitForDebugger"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["open"],
+          "note": "Node opens a DevTools port on the host and port asked for. A page that did would hand itself, with everything the person granted it, to whoever connects, so `open` checks its arguments as Node does and then refuses by name.",
+          "report": "refused: a debugging port would hand over the page",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["console", "Network", "NetworkResources"],
+          "note": "`console` accepts the calls of the inspector's console and `Network` the functions that broadcast, and deliver them as `Runtime.consoleAPICalled` and `Network.*` notifications to the sessions that enabled `Runtime` or `Network`; a message sent before `Runtime.enable` is not replayed, and nothing is shown in DevTools. `NetworkResources.put` warns as Node does without its flag and does nothing.",
+          "report": "no DevTools: only sessions in the page hear it",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["Session"],
+          "note": "As `inspector`'s, with `post` returning a promise.",
+          "report": "answers a few DevTools methods; the rest are not found",
           "absent": false
         }
       ]
@@ -8558,9 +8655,6 @@
       "sys",
       "trace_events",
       "v8",
-      "cluster",
-      "inspector",
-      "inspector/promises",
       "domain",
       "repl",
       "node:test",
