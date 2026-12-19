@@ -500,6 +500,39 @@ describe('a family with no lookup of the app\'s', () => {
     expect(socket.remoteAddress).toBe('dual.test')
   })
 
+  it('emits no connectionAttemptFailed for a refusal it goes on by the name: the connect is one attempt that reached the host', async () => {
+    install()
+    const { dial, dials } = broker((host) => host === 'dual.test' ? 'ok' : 'deny')
+    const socket = shimSocket(dial)
+    const logged = record(socket)
+    socket.connect({ host: 'dual.test', port: 443, family: 4 })
+    const log = await logged
+    expect(dials.map(({ host }) => host)).toEqual(['93.184.216.34', 'dual.test'])
+    expect(log.map(([event]) => event)).toEqual(['lookup', 'connectionAttempt', 'connect'])
+  })
+
+  it('emits none when the name is refused too: the refusal of the name is the one error, after the one attempt', async () => {
+    install()
+    const { dial } = broker(() => 'deny')
+    const socket = shimSocket(dial)
+    const logged = record(socket)
+    socket.connect({ host: 'dual.test', port: 443, family: 4 })
+    const log = await logged
+    expect(log.map(([event]) => event)).toEqual(['lookup', 'connectionAttempt', 'error'])
+    expect(log.at(-1)?.[1]).toMatchObject({ code: 'EACCES', address: 'dual.test' })
+  })
+
+  it('still emits it for a failure the name would not answer: an address that refuses the connection is a failed attempt', async () => {
+    install()
+    const { dial, dials } = broker(() => 'refuse')
+    const socket = shimSocket(dial)
+    const logged = record(socket)
+    socket.connect({ host: 'dual.test', port: 443, family: 4 })
+    const log = await logged
+    expect(dials.map(({ host }) => host)).toEqual(['93.184.216.34'])
+    expect(log.map(([event]) => event)).toEqual(['lookup', 'connectionAttempt', 'connectionAttemptFailed', 'error'])
+  })
+
   it('goes on by the name when the lookup itself is refused', async () => {
     install(true)
     const { dial, dials } = broker()
@@ -580,6 +613,99 @@ describe('a family with no lookup of the app\'s', () => {
     expect(literal.dials.map(({ host }) => host)).toEqual(['127.0.0.1'])
     expect(byName.dials.map(({ host }) => host)).toEqual(['dual.test'])
     expect(asked).toEqual([])
+  })
+})
+
+describe('the app\'s own lookup, under a grant of the host name', () => {
+  // A grant of `example.com:443` authorises the name and no address it resolves to: the stand-in refuses every address
+  // and answers the name.
+  const NAME = 'example.com'
+  const VERSION_4 = '93.184.216.34'
+  const VERSION_6 = '2606:2800:220:1::1'
+  const install = (answer: () => unknown = () => [{ address: VERSION_4, family: 'IPv4' }, { address: VERSION_6, family: 'IPv6' }]): void => {
+    ;(globalThis as GlobalWithOrivon).orivon = {
+      net: { lookup: async () => answer() },
+      app: { grants: async () => [] }
+    } as unknown as Orivon
+  }
+  const grantOfName = (host: string): Verdict => host === NAME ? 'ok' : 'deny'
+
+  async function connectWith (lookup: Lookup, extra: Record<string, unknown> = {}): Promise<{ log: Entry[], dials: string[], socket: Socket }> {
+    const { dial, dials } = broker(grantOfName)
+    const socket = shimSocket(dial)
+    socket.on('error', () => {})
+    const logged = record(socket)
+    socket.connect({ host: NAME, port: 443, lookup, ...extra })
+    return { log: await logged, dials: dials.map(({ host }) => host), socket }
+  }
+
+  it('goes on by the name when the address the lookup answered is one of the name\'s own, as a caching lookup answers', async () => {
+    install()
+    for (const extra of [{}, { autoSelectFamily: false }]) {
+      const answer = extra.autoSelectFamily === false ? [null, VERSION_4, 4] : listAnswer([VERSION_4, 4])
+      const { log, dials, socket } = await connectWith(later(...answer), extra)
+      expect(dials).toEqual([VERSION_4, NAME])
+      expect(socket.remoteAddress).toBe(NAME)
+      expect(log.map(([event]) => event)).toEqual(['lookup', 'connectionAttempt', 'connect'])
+    }
+  })
+
+  it('goes on by the name when every address of a list is one of the name\'s own, and reads an address however it is spelled', async () => {
+    install()
+    const { log, dials, socket } = await connectWith(later(...listAnswer([VERSION_4, 4], ['2606:2800:0220:0001:0000:0000:0000:0001', 6])))
+    expect(dials).toEqual([VERSION_4, '2606:2800:0220:0001:0000:0000:0000:0001', NAME])
+    expect(socket.remoteAddress).toBe(NAME)
+    expect(log.map(([event]) => event)).toEqual(['lookup', 'lookup', 'connectionAttempt', 'connectionAttempt', 'connect'])
+  })
+
+  it('keeps failing for an address the name does not resolve to: a lookup that pins or redirects is refused, as any connect to that address', async () => {
+    install()
+    const { log, dials } = await connectWith(later(...listAnswer(['10.0.0.5', 4])))
+    expect(dials).toEqual(['10.0.0.5'])
+    expect(log.map(([event]) => event)).toEqual(['lookup', 'connectionAttempt', 'connectionAttemptFailed', 'error'])
+    expect(log.at(-1)?.[1]).toMatchObject({ name: 'Error', code: 'EACCES', syscall: 'connect', address: '10.0.0.5', port: 443 })
+  })
+
+  it('keeps failing when only some of the addresses are the name\'s own', async () => {
+    install()
+    const { log, dials } = await connectWith(later(...listAnswer([VERSION_4, 4], ['10.0.0.5', 4])))
+    expect(dials).toEqual([VERSION_4, '10.0.0.5'])
+    expect(log.at(-1)?.[1]).toMatchObject({ name: 'AggregateError', code: 'EACCES' })
+  })
+
+  it('keeps failing when the name cannot be looked up to say what its addresses are', async () => {
+    ;(globalThis as GlobalWithOrivon).orivon = {
+      net: { lookup: async () => { throw Object.assign(new Error('denied'), { name: 'OrivonError', code: 'denied' }) } },
+      app: { grants: async () => [] }
+    } as unknown as Orivon
+    const { log, dials } = await connectWith(later(...listAnswer([VERSION_4, 4])))
+    expect(dials).toEqual([VERSION_4])
+    expect(log.at(-1)?.[1]).toMatchObject({ code: 'EACCES', address: VERSION_4 })
+    install(() => [])
+    const none = await connectWith(later(...listAnswer([VERSION_4, 4])))
+    expect(none.dials).toEqual([VERSION_4])
+  })
+
+  it('keeps failing for a failure that is no refusal: a refused connection is the connect\'s error', async () => {
+    install()
+    const { dial, dials } = broker(() => 'refuse')
+    const socket = shimSocket(dial)
+    const logged = record(socket)
+    socket.connect({ host: NAME, port: 443, lookup: later(...listAnswer([VERSION_4, 4])) })
+    const log = await logged
+    expect(dials.map(({ host }) => host)).toEqual([VERSION_4])
+    expect(log.at(-1)?.[1]).toMatchObject({ code: 'ECONNREFUSED' })
+  })
+
+  it('reports the refusal of the name too, when the name is not covered either', async () => {
+    install()
+    const { dial, dials } = broker(() => 'deny')
+    const socket = shimSocket(dial)
+    const logged = record(socket)
+    socket.connect({ host: NAME, port: 443, lookup: later(...listAnswer([VERSION_4, 4])) })
+    const log = await logged
+    expect(dials.map(({ host }) => host)).toEqual([VERSION_4, NAME])
+    expect(log.at(-1)?.[1]).toMatchObject({ code: 'EACCES', address: NAME })
   })
 })
 

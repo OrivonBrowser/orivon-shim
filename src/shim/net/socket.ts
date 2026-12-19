@@ -44,7 +44,7 @@ export interface SocketOptions {
   noDelay?: boolean
   keepAlive?: boolean
   keepAliveInitialDelay?: number
-  /** A `net.BlockList` whose addresses the socket never connects to (`net.connect`, `new net.Socket`); a TLS socket takes none. */
+  /** A `net.BlockList` the socket checks addresses against, before it dials them and once connected (`net.connect`, `new net.Socket`, the http client); a TLS socket takes none. */
   blockList?: unknown
   [kDial]?: NetDialFn
 }
@@ -117,7 +117,9 @@ export class Socket extends Duplex {
       this.destroy(systemError('EISCONN', 'connect', { address: host, port }))
       return this
     }
-    const plan = this.resolvePlan(options, host)
+    // The list as it is now: a name the browser dials is checked against it once connected.
+    const screen = this.blockList ?? undefined
+    const plan = this.resolvePlan(options, host, screen)
     if (callback !== undefined) this.once('connect', callback)
     this.connecting = true
     this.refreshIdleTimer()
@@ -128,8 +130,8 @@ export class Socket extends Duplex {
     const abandon = new AbortController()
     this.dialAbort = abandon
     const promise = plan === undefined
-      ? this.dialHost(host, port, abandon.signal)
-      : dialResolved(this.connectContext(host, port, options.port, abandon.signal), plan)
+      ? this.dialHost(host, port, abandon.signal, screen)
+      : dialResolved(this.connectContext(host, port, options.port, abandon.signal, screen), plan)
     this.connectPromise = promise
     // Two-argument then(): a throw from a 'connect' listener is the app's own
     // uncaught exception (../uncaught.ts), never caught here to destroy the socket.
@@ -156,27 +158,39 @@ export class Socket extends Duplex {
    * How a connect to `host` finds the address it dials (`connect-lookup.ts`), or `undefined` to hand the name to the
    * browser. A TLS socket never resolves: the browser verifies the certificate for the name it is given.
    */
-  protected resolvePlan (options: ConnectTarget, host: string): LookupPlan | undefined {
-    return planConnect(options, host, this.blockList ?? undefined)
+  protected resolvePlan (options: ConnectTarget, host: string, screen: AddressScreen | undefined): LookupPlan | undefined {
+    return planConnect(options, host, screen)
   }
 
   /** A host that is an IP address, dialled as it stands unless the list holds it: that ends the connect with `ERR_IP_BLOCKED`, as in Node. */
-  private async dialHost (host: string, port: number, signal: AbortSignal): Promise<TcpSocket> {
+  private async dialHost (host: string, port: number, signal: AbortSignal, screen: AddressScreen | undefined): Promise<TcpSocket> {
     const version = isIP(host)
-    if (version !== 0 && isBlocked(this.blockList, host, version)) throw new ConnectFailure(ipBlocked(host))
-    return await this.dialByName(host, port, signal)
+    if (version !== 0 && isBlocked(screen, host, version)) throw new ConnectFailure(ipBlocked(host))
+    return await this.dialByName(host, port, signal, screen)
   }
 
-  /** One dial of the host by its name, waiting its turn in the realm's dial queue; a socket destroyed while it waited is never dialled. */
-  private async dialByName (host: string, port: number, signal: AbortSignal): Promise<TcpSocket> {
-    return await dialQueue(async () => {
+  /**
+   * One dial of the host by its name, waiting its turn in the realm's dial queue; a socket destroyed while it waited is
+   * never dialled. The address the browser picked for a name is one the shim never saw, so under a list it is checked
+   * once connected: a listed one is closed and ends the connect with `ERR_IP_BLOCKED` before the app sees `connect`
+   * (the TCP handshake did happen).
+   */
+  private async dialByName (host: string, port: number, signal: AbortSignal, screen: AddressScreen | undefined): Promise<TcpSocket> {
+    const handle = await dialQueue(async () => {
       if (this.destroyed) throw socketClosedError()
       return await this.dial({ host, port, signal })
     })
+    const address: unknown = handle.remoteAddress
+    const version = typeof address === 'string' ? isIP(address) : 0
+    if (version !== 0 && isBlocked(screen, address as string, version)) {
+      handle.close().catch(() => {})
+      throw new ConnectFailure(ipBlocked(address as string))
+    }
+    return handle
   }
 
   /** What a connect that resolves its host does with this socket: its events, its dial queue and its errors. */
-  private connectContext (host: string, port: number, askedPort: unknown, signal: AbortSignal): ConnectContext {
+  private connectContext (host: string, port: number, askedPort: unknown, signal: AbortSignal, screen: AddressScreen | undefined): ConnectContext {
     return {
       host,
       port,
@@ -187,7 +201,7 @@ export class Socket extends Duplex {
         if (this.destroyed || attempt.aborted) throw socketClosedError()
         return await this.dial({ host: address, port, signal: attempt })
       }),
-      dialName: async () => await this.dialByName(host, port, signal),
+      dialName: async () => await this.dialByName(host, port, signal, screen),
       failure: (error, address) => this.connectFailure(error, address, port),
       attempted: (list) => { this.autoSelectFamilyAttemptedAddresses = list }
     }

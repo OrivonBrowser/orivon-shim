@@ -391,16 +391,37 @@ describe('a connect to a name, under a list', () => {
     expect(log.at(-2)?.[1]).toMatchObject({ name: 'AggregateError', errors: [{ code: 'ERR_IP_BLOCKED' }, { code: 'EACCES' }] })
   })
 
-  it('does not go on by the name when the lookup is refused or fails: the list could not be checked', async () => {
+  it('goes on by the name when the lookup is refused, fails or answers nothing: the browser resolves it as without a list, and its pick is checked once connected', async () => {
     install({}, denied())
     const refused = await connectTo('a.test', ['10.0.0.1'])
-    expect(refused.dials).toEqual([])
-    expect(refused.log.at(-2)?.[1]).toMatchObject({ code: 'denied' })
+    expect(refused.dials).toEqual(['a.test'])
+    expect(names(refused.log)).toEqual(['connect'])
 
+    install({}, Object.assign(new Error('no route to the resolver'), { code: 'EAI_AGAIN' }))
+    const failed = await connectTo('a.test', ['10.0.0.1'])
+    expect(failed.dials).toEqual(['a.test'])
+    expect(names(failed.log)).toEqual(['connect'])
+
+    // `orivon.net.lookup` answers nothing for a name whose every address it hides: the shim's lookup reads that as ENOTFOUND.
     install({ 'a.test': [] })
     const missing = await connectTo('a.test', ['10.0.0.1'])
-    expect(missing.dials).toEqual([])
-    expect(missing.log.at(-2)?.[1]).toMatchObject({ name: 'Error', code: 'ENOTFOUND', syscall: 'getaddrinfo', message: 'getaddrinfo ENOTFOUND a.test' })
+    expect(missing.dials).toEqual(['a.test'])
+    expect(names(missing.log)).toEqual(['connect'])
+  })
+
+  it('goes on by the name when the lookup of a family is refused, and checks the pick once connected', async () => {
+    install({}, denied())
+    const clean = await connectTo('dual.test', ['10.0.0.1'], undefined, { family: 4 })
+    expect(clean.dials).toEqual(['dual.test'])
+    expect(names(clean.log)).toEqual(['lookup', 'connect'])
+
+    install({}, denied())
+    const { dial, dials, handles } = pickingBroker(() => '10.0.0.1')
+    const socket = createConnectFactory(dial)({ host: 'dual.test', port: 443, family: 4, blockList: listsOf('10.0.0.1').shim })
+    const log = await record(socket)
+    expect(dials).toEqual(['dual.test'])
+    expect(log.at(-2)?.[1]).toMatchObject({ code: 'ERR_IP_BLOCKED', message: 'IP(10.0.0.1) is blocked by net.BlockList' })
+    expect(handles[0]?.closed()).toBe(true)
   })
 
   it('dials only by address when the connect names a family, and does not go on by the name when the grants refuse the address', async () => {
@@ -423,5 +444,156 @@ describe('a connect to a name, under a list', () => {
     const socket = createConnectFactory(dial)({ host: 'dual.test', port: 443, family: 4 })
     await record(socket)
     expect(dials).toEqual(['93.184.216.34', 'dual.test'])
+  })
+})
+
+/** A stand-in for the browser that dials a name and connects to the address `lands` says, and keeps every handle it made. */
+function pickingBroker (lands: (host: string) => string): { dial: NetDialFn, dials: string[], handles: Array<ReturnType<typeof createFakeTcpSocket>> } {
+  const dials: string[] = []
+  const handles: Array<ReturnType<typeof createFakeTcpSocket>> = []
+  const dial: NetDialFn = async (options) => {
+    dials.push(options.host)
+    const fake = createFakeTcpSocket({ remoteAddress: lands(options.host), remotePort: options.port })
+    handles.push(fake)
+    return fake.socket as TcpSocket
+  }
+  return { dial, dials, handles }
+}
+
+describe('a name the browser dials, under a list: the address it picked is checked once connected', () => {
+  const install = (answers: Record<string, ReadonlyArray<{ address: string, family: 'IPv4' | 'IPv6' }>>): void => {
+    ;(globalThis as GlobalWithOrivon).orivon = {
+      net: { lookup: async ({ hostname }: { hostname: string }) => answers[hostname] ?? [] },
+      app: { grants: async () => [] }
+    } as unknown as Orivon
+  }
+  const v4 = (address: string): { address: string, family: 'IPv4' } => ({ address, family: 'IPv4' })
+
+  /** One connect to `host` under a list holding `blocked`, with the connect callback recorded. */
+  async function connectTo (host: string, blocked: string[], lands: (host: string) => string, subnets: Array<[string, number]> = []): Promise<{ log: Entry[], dials: string[], handles: ReturnType<typeof pickingBroker>['handles'], socket: Socket, called: string[] }> {
+    const { dial, dials, handles } = pickingBroker(lands)
+    const list = listsOf(...blocked).shim
+    for (const [network, prefix] of subnets) list.addSubnet(network, prefix)
+    const called: string[] = []
+    const socket = createConnectFactory(dial)({ host, port: 8080, blockList: list }, () => { called.push('connect') })
+    return { log: await record(socket), dials, handles, socket, called }
+  }
+
+  const blockedAt = (address: string): Entry => ['error', { name: 'Error', message: `IP(${address}) is blocked by net.BlockList`, code: 'ERR_IP_BLOCKED' }]
+
+  it('closes the handle of a listed pick and ends with ERR_IP_BLOCKED, with no connect, no callback and no remote address', async () => {
+    // The shim's lookup sees one clean address; the browser's dial lands on another the list holds.
+    install({ 'rebind.test': [v4('93.184.216.34')] })
+    const { log, dials, handles, socket, called } = await connectTo('rebind.test', ['10.0.0.7'], () => '10.0.0.7')
+    expect(dials).toEqual(['rebind.test'])
+    expect(log).toEqual([blockedAt('10.0.0.7'), ['close', true]])
+    expect(handles).toHaveLength(1)
+    expect(handles[0]?.closed()).toBe(true)
+    expect(called).toEqual([])
+    expect(socket.destroyed).toBe(true)
+    expect(socket.remoteAddress).toBeUndefined()
+    expect(socket.readyState).toBe('closed')
+  })
+
+  it('catches the private answer `orivon.net.lookup` hides: the shim sees only the public one, a literal grant lets the browser reach the other', async () => {
+    install({ 'nas.test': [v4('93.184.216.34')] })
+    const { log, dials, handles } = await connectTo('nas.test', [], () => '192.168.1.50', [['192.168.0.0', 16]])
+    expect(dials).toEqual(['nas.test'])
+    expect(log).toEqual([blockedAt('192.168.1.50'), ['close', true]])
+    expect(handles[0]?.closed()).toBe(true)
+  })
+
+  it('catches a pick when the lookup failed or answered nothing, which now goes on by the name', async () => {
+    install({ 'nas.test': [] })
+    const { log, dials } = await connectTo('nas.test', ['192.168.1.50'], () => '192.168.1.50')
+    expect(dials).toEqual(['nas.test'])
+    expect(log).toEqual([blockedAt('192.168.1.50'), ['close', true]])
+  })
+
+  it('checks the pick in its own family, an IPv6 one by an IPv6 rule and a mapped IPv4 one by the IPv4 rule', async () => {
+    install({ 'dual.test': [v4('93.184.216.34')] })
+    const v6 = await connectTo('dual.test', ['2001:db8::7'], () => '2001:db8::7')
+    expect(v6.log).toEqual([blockedAt('2001:db8::7'), ['close', true]])
+    const mapped = await connectTo('dual.test', ['10.9.9.9'], () => '::ffff:10.9.9.9')
+    expect(mapped.log).toEqual([blockedAt('::ffff:10.9.9.9'), ['close', true]])
+  })
+
+  it('leaves a pick the list does not hold alone: the connect is made, with the pick as its remote address', async () => {
+    install({ 'dual.test': [v4('93.184.216.34')] })
+    const { log, socket, called, handles } = await connectTo('dual.test', ['10.0.0.7'], () => '93.184.216.35')
+    expect(names(log)).toEqual(['connect'])
+    expect(called).toEqual(['connect'])
+    expect(socket.remoteAddress).toBe('93.184.216.35')
+    expect(handles[0]?.closed()).toBe(false)
+  })
+
+  it('checks nothing for a connect with no list: whatever the browser picked is the remote address', async () => {
+    install({ 'dual.test': [v4('93.184.216.34')] })
+    const { dial, dials } = pickingBroker(() => '10.0.0.7')
+    const socket = createConnectFactory(dial)({ host: 'dual.test', port: 8080 })
+    expect(names(await record(socket))).toEqual(['connect'])
+    expect(dials).toEqual(['dual.test'])
+    expect(socket.remoteAddress).toBe('10.0.0.7')
+  })
+})
+
+describe('localhost, under a list: the browser dials both loopback addresses and uses whichever answers', () => {
+  const install = (): void => {
+    ;(globalThis as GlobalWithOrivon).orivon = { net: { lookup: async () => [] }, app: { grants: async () => [] } } as unknown as Orivon
+  }
+
+  async function connectTo (host: string, blocked: string[], lands: (host: string) => string): Promise<{ log: Entry[], dials: string[], called: string[] }> {
+    install()
+    const { dial, dials } = pickingBroker(lands)
+    const called: string[] = []
+    const socket = createConnectFactory(dial)({ host, port: 8080, blockList: listsOf(...blocked).shim }, () => { called.push('connect') })
+    return { log: await record(socket), dials, called }
+  }
+
+  it('refuses a name when the list holds only ::1 and the browser would land on it: ERR_IP_BLOCKED, no connect, nothing dialled', async () => {
+    const { log, dials, called } = await connectTo('localhost', ['::1'], () => '::1')
+    expect(names(log)).toEqual(['lookup', 'connectionAttempt', 'error', 'close'])
+    expect(log[0]).toEqual(['lookup', null, '::1', 6, 'localhost'])
+    expect(log[1]).toEqual(['connectionAttempt', '::1', 8080, 6])
+    expect(log[2]).toEqual(['error', { name: 'Error', message: 'IP(::1) is blocked by net.BlockList', code: 'ERR_IP_BLOCKED' }])
+    expect(dials).toEqual([])
+    expect(called).toEqual([])
+  })
+
+  it('refuses it the same for 127.0.0.1, which the shim\'s own lookup answers', async () => {
+    const { log, dials } = await connectTo('localhost', ['127.0.0.1'], () => '127.0.0.1')
+    expect(names(log)).toEqual(['lookup', 'connectionAttempt', 'error', 'close'])
+    expect(log[0]).toEqual(['lookup', null, '127.0.0.1', 4, 'localhost'])
+    expect(log[2]).toEqual(['error', { name: 'Error', message: 'IP(127.0.0.1) is blocked by net.BlockList', code: 'ERR_IP_BLOCKED' }])
+    expect(dials).toEqual([])
+  })
+
+  it('reads the name as the browser does: case, a trailing dot and a range or subnet that holds a loopback address', async () => {
+    for (const host of ['LocalHost', 'localhost.']) {
+      const { log, dials } = await connectTo(host, ['::1'], () => '::1')
+      expect(log.find(([event]) => event === 'error')?.[1]).toMatchObject({ code: 'ERR_IP_BLOCKED', message: 'IP(::1) is blocked by net.BlockList' })
+      expect(dials).toEqual([])
+    }
+    install()
+    const list = new BlockList()
+    list.addSubnet('127.0.0.0', 8)
+    const { dial, dials } = pickingBroker(() => '127.0.0.1')
+    const socket = createConnectFactory(dial)({ host: 'localhost', port: 8080, blockList: list })
+    expect(names(await record(socket))).toEqual(['lookup', 'connectionAttempt', 'error', 'close'])
+    expect(dials).toEqual([])
+  })
+
+  it('dials the name as it stands when the list holds neither loopback address', async () => {
+    const { log, dials, called } = await connectTo('localhost', ['10.0.0.1', '2001:db8::1'], () => '127.0.0.1')
+    expect(names(log)).toEqual(['connect'])
+    expect(dials).toEqual(['localhost'])
+    expect(called).toEqual(['connect'])
+  })
+
+  it('refuses the loopback address the browser landed on, if it ever differs from the two it is known to dial', async () => {
+    // A pick the shim does not know (an unusual resolver): the check once connected catches it where the screen could not.
+    const { log, dials } = await connectTo('localhost', ['127.0.0.2'], () => '127.0.0.2')
+    expect(dials).toEqual(['localhost'])
+    expect(log.find(([event]) => event === 'error')?.[1]).toMatchObject({ code: 'ERR_IP_BLOCKED', message: 'IP(127.0.0.2) is blocked by net.BlockList' })
   })
 })
