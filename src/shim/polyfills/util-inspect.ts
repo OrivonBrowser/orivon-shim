@@ -685,10 +685,15 @@ const wellKnownPrototypes = new SafeMap()
   .set(WeakMapPrototype, { name: 'WeakMap', constructor: WeakMap })
   .set(WeakSetPrototype, { name: 'WeakSet', constructor: WeakSet });
 
+// A Proxy may answer every `getPrototypeOf` with another Proxy, so a walk along a chain stops after this many steps.
+const MAX_PROTOTYPE_WALK = 1000;
+
 function getConstructorName (obj: any, ctx: any, recurseTimes: any, protoProps?: any): any {
   let firstProto;
   const tmp = obj;
-  while (obj || isUndetectableObject(obj)) {
+  for (let steps = 0; obj || isUndetectableObject(obj); steps++) {
+    // A chain with no end names no constructor: answer as V8 does for one that holds no name.
+    if (steps >= MAX_PROTOTYPE_WALK) return internalGetConstructorName(tmp);
     const wellKnownPrototypeNameAndConstructor = wellKnownPrototypes.get(obj);
     if (wellKnownPrototypeNameAndConstructor !== undefined) {
       const { name, constructor } = wellKnownPrototypeNameAndConstructor;

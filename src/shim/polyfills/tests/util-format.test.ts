@@ -100,6 +100,20 @@ describe('formatWithOptions prints as Node does', () => {
     expect(answer(() => formatWithOptions([] as never, 'x'))).toBe(answer(() => nodeUtil.formatWithOptions([] as never, 'x')))
   })
 
+  it('returns for a Proxy whose prototype chain never ends, as Node does', () => {
+    // The trap throws after 50,000 calls, so a walk with no bound fails here instead of hanging the run.
+    let calls = 0
+    const proxy: object = new Proxy({}, {
+      getPrototypeOf () {
+        if (++calls > 50_000) throw new RangeError('the prototype walk has no bound')
+        return proxy
+      }
+    })
+    expect(answer(() => format('%s', proxy))).toBe('{}')
+    expect(answer(() => nodeUtil.format('%s', proxy))).toBe('{}')
+    expect(calls).toBeLessThan(10_000)
+  })
+
   it('has the length and name Node gives', () => {
     expect([format.name, format.length, formatWithOptions.name, formatWithOptions.length]).toEqual([nodeUtil.format.name, nodeUtil.format.length, nodeUtil.formatWithOptions.name, nodeUtil.formatWithOptions.length])
   })
