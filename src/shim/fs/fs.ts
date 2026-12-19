@@ -73,6 +73,16 @@ import {
   FSWatcher,
   watch
 } from './watch.js'
+import {
+  unwatchFile,
+  watchFile
+} from './watch-file.js'
+import { openAsBlob } from './blob.js'
+import {
+  Utf8Stream,
+  useFsMembers,
+  type Utf8StreamMembers
+} from './utf8-stream.js'
 import { promises } from './promises.js'
 import {
   doCopyFile,
@@ -171,6 +181,12 @@ export {
   FSWatcher,
   watch
 } from './watch.js'
+export {
+  unwatchFile,
+  watchFile
+} from './watch-file.js'
+export { openAsBlob } from './blob.js'
+export { Utf8Stream } from './utf8-stream.js'
 export {
   createReadStream,
   createWriteStream
@@ -551,11 +567,12 @@ export function otherFsMember (prop: string) {
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/fs.js'
 
-export default refusingProxy({
+const fsMembers = refusingProxy({
   Dir,
   Dirent,
   FSWatcher,
   Stats: FsStats,
+  Utf8Stream,
   _toUnixTimestamp: toUnixTimestamp,
   access,
   accessSync,
@@ -590,6 +607,7 @@ export default refusingProxy({
   mkdtemp,
   mkdtempSync,
   open,
+  openAsBlob,
   openSync,
   opendir,
   opendirSync,
@@ -616,7 +634,9 @@ export default refusingProxy({
   symlinkSync,
   unlink,
   unlinkSync,
+  unwatchFile,
   watch,
+  watchFile,
   write,
   writeFile,
   writeFileSync,
@@ -624,3 +644,8 @@ export default refusingProxy({
   writev,
   writevSync
 }, otherFsMember)
+
+// A `Utf8Stream` calls the members of `fs` as they are when it is made, those of a branch that adds one included.
+useFsMembers(() => fsMembers as unknown as Partial<Utf8StreamMembers>)
+
+export default fsMembers

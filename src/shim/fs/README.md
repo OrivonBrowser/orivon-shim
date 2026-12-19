@@ -249,9 +249,9 @@ none is known, it stops posting its notices; a watcher that subscribes later ann
 posting resumes. A persistent
 watcher (the default) keeps a forked child alive until `close()` or `unref()`, as it keeps a Node
 process; `persistent: false` does not. `fs.promises.watch` is an async iterator over the same
-events, and `signal` closes either form. `watchFile` and `unwatchFile` refuse by name: they poll,
-which would see writes from outside the shim too, and no consumer has asked. Provisional: whether
-`orivon.fs` should carry a real change feed, which would settle the outside-the-shim gap.
+events, and `signal` closes either form. `watchFile` and `unwatchFile` poll instead (below), so they
+see writes from outside the shim too. Provisional: whether `orivon.fs` should carry a real change feed,
+which would settle the outside-the-shim gap for `fs.watch`.
 
 **Copying and temp folders: `copy.ts` makes the stat, read, write and mkdir calls the app could make itself, so a copy reaches nothing those calls could not.**
 Neither `orivon.fs` nor a pick has a copy or a temp-folder primitive, and a new one would be a `src/contracts/` change for a
@@ -261,3 +261,33 @@ asks `filter` for every entry. Each call goes through `core.ts`, so a stand-in p
 confined to the app's files, and a copy may cross between the two. `mkdtemp` is a `mkdir` without `recursive`, the one
 exclusive-create the broker has: a name already taken fails `EEXIST` and a fresh one is drawn. Its suffix is 12 characters,
 the same as `mkdtempSync`'s (`core-sync.ts`).
+
+**`fs.watchFile` polls with `stat`, as Node's does** ([`watch-file.ts`](watch-file.ts)). It is libuv's `uv_fs_poll` told in
+JavaScript: the first `stat` is made at once, the next an `interval` after it began (5007 ms unless given, less the time the
+`stat` took), and the listener hears `(curr, prev)` when the answer differs from the last good one in `ctime`, `mtime`,
+`birthtime`, `size`, `mode`, `ino`, `uid`, `gid` or `dev`, or when the `stat` starts or stops failing with another error. A path
+with no file answers an all-zero `Stats` (`BigIntStats` with `bigint`) for `curr` and `prev` alike, once at the start. One
+`StatWatcher` serves a path under any spelling of it, and the options of a second call change nothing; `unwatchFile(path,
+listener)` takes one listener, `unwatchFile(path)` every one, and the poll stops with the last. `persistent: false`, `ref` and
+`unref` count as Node's do, a watcher shared by two calls being held by each, and an unreferenced one leaves its pending timer
+unreferenced, so a forked child may end. Each poll is one `orivon.fs.stat`, which a hidden page's slowed timers delay. The `Stats`
+are this shim's (`ino` of the path, `dev` 1, the times from `mtime`), so what Node hears of an owner or permission change is not
+heard, and a file whose size and time stay as they were is not a change.
+
+**`fs.openAsBlob` reads the file when it is called** ([`blob.ts`](blob.ts)). The arguments are checked as Node checks them, before
+anything is read, and a bad one throws where the call is made. The Blob holds the file's bytes, which `orivon.fs` cannot hand out
+as a lazy reference, so a change made to the file afterwards is not seen, where Node's Blob fails to read after one. A path with no
+file rejects with Node's own `TypeError` (`ERR_INVALID_ARG_VALUE`, `Unable to open file as blob`), which Node throws; a folder, or a
+path outside the app's files, rejects with the error `readFile` gives, where Node answers a Blob that fails when read. The Blob's
+`type` is the platform's, lower case, where Node keeps the text it was given, and a Blob of Node's is not cloneable where this one is.
+
+**`fs.Utf8Stream` is Node 24.11.1's class** ([`utf8-stream.ts`](utf8-stream.ts)), written out line for line, over the `fs` members
+it calls (`open`, `openSync`, `write`, `writeSync`, `fsync`, `fsyncSync`, `close`, `mkdir`, `mkdirSync`), taken from this package's
+`fs` when a stream is made and replaceable by `options.fs`. A `dest` is opened with `open`, or with `openSync` when `sync` is true,
+and a descriptor is one of those two tables' (1 and 2 are in neither, so a write to them fails `EBADF`, and closing them is skipped,
+as Node skips it). `sync: true` therefore works in a Worker of a cross-origin isolated site only, as `openSync` and `writeSync` do. A
+synchronous stream's descriptor lives in the table `fs.close` does not read, so the stream closes it with `closeSync` when
+`fs.close` says `EBADF`, one tick later; its `fsync` before the close fails the same way, which the class ignores, as it ignores
+an `fsync` error there. `fsync: true` and a synchronous `flushSync` call `fs.fsyncSync`. What Node 24.11.1 does wrong is kept:
+`contentMode: 'buffer'` loses its first chunk and then stops with a `TypeError`, and `periodicFlush` flushes with a null callback,
+which throws on every beat; both are the version's own, and the tests run Node's class beside this one to hold them equal.
