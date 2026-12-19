@@ -21,9 +21,9 @@
 // every other *Sync export works only in a Worker (fs/core-sync.ts), else
 // refuses (fs/unsupported.ts) -- README.md's own Design notes has the detail.
 //
-// EVERY OTHER fs MEMBER (A135) names its gap: `chown` is 'not-applicable'
-// (no POSIX uid/gid model), everything else is 'unimplemented'. The chmod
-// family succeeds after an existence check (fs/permissions.ts).
+// EVERY OTHER fs MEMBER (A135) names its gap: 'unimplemented'. The chmod
+// family succeeds after an existence check (fs/permissions.ts), and so does
+// the chown family (fs/ownership.ts).
 
 import {
   Dirent,
@@ -71,6 +71,34 @@ import {
   chmodSyncWith,
   lchmod
 } from './permissions.js'
+import {
+  chown,
+  chownSyncWith,
+  fchown,
+  fchownSync,
+  lchown
+} from './ownership.js'
+import {
+  link,
+  linkSyncWith
+} from './hard-links.js'
+import {
+  fdatasync,
+  fdatasyncSync,
+  fsyncSync
+} from './durability.js'
+import {
+  ftruncateSync,
+  truncate,
+  truncateSync
+} from './truncate.js'
+import { exists } from './exists.js'
+import {
+  statfs,
+  statfsSyncWith,
+  type StatfsOptions
+} from './statfs.js'
+import { mkdtempDisposableSync } from './disposable.js'
 import {
   FSWatcher,
   watch
@@ -178,6 +206,26 @@ export {
   chmod,
   lchmod
 } from './permissions.js'
+export {
+  chown,
+  fchown,
+  fchownSync,
+  lchown
+} from './ownership.js'
+export { link } from './hard-links.js'
+export {
+  fdatasync,
+  fdatasyncSync,
+  fsyncSync
+} from './durability.js'
+export {
+  ftruncateSync,
+  truncate,
+  truncateSync
+} from './truncate.js'
+export { exists } from './exists.js'
+export { statfs } from './statfs.js'
+export { mkdtempDisposableSync } from './disposable.js'
 export {
   FSWatcher,
   watch
@@ -610,16 +658,27 @@ export function chmodSync (path: PathLike, mode: unknown): void {
 
 export const lchmodSync = chmodSync
 
-const POSIX_PERMISSION_MEMBERS = new Set(['chown', 'chownSync', 'lchown', 'lchownSync', 'fchown', 'fchownSync'])
+/** Nothing is set (ownership.ts): the arguments are checked and the path must exist, as for `chmodSync`, so it works on a page too. */
+export function chownSync (path: PathLike, uid: number, gid: number): void {
+  chownSyncWith(existsSync, 'chown', path, uid, gid)
+}
+
+export function lchownSync (path: PathLike, uid: number, gid: number): void {
+  chownSyncWith(existsSync, 'lchown', path, uid, gid)
+}
+
+/** Always `EPERM` once the arguments, the source and the destination are checked (hard-links.ts). */
+export function linkSync (existingPath: PathLike, newPath: PathLike): never {
+  return linkSyncWith(existsSync, existingPath, newPath)
+}
+
+export function statfsSync (path: PathLike, options?: StatfsOptions & { bigint?: false }): ReturnType<typeof statfsSyncWith>
+export function statfsSync (path: PathLike, options: StatfsOptions & { bigint: true }): ReturnType<typeof statfsSyncWith>
+export function statfsSync (path: PathLike, options?: StatfsOptions): ReturnType<typeof statfsSyncWith> {
+  return statfsSyncWith(existsSync, path, options)
+}
 
 export function otherFsMember (prop: string) {
-  if (POSIX_PERMISSION_MEMBERS.has(prop)) {
-    return refuseShim(
-      `fs.${prop}`, 'not-applicable',
-      `fs.${prop} sets a POSIX ownership -- this shim's confined fs has no uid or ` +
-      'gid to set one on (compatibility-matrix.md Table 3).'
-    )
-  }
   return refuseShim(
     `fs.${prop}`, 'unimplemented',
     `fs.${prop} is real Node fs surface this shim has not implemented and has not decided ` +
@@ -642,6 +701,8 @@ export default refusingProxy({
   appendFileSync,
   chmod,
   chmodSync,
+  chown,
+  chownSync,
   close,
   closeSync,
   // fs.constants is data (POSIX flag numbers), not a function -- a
@@ -653,17 +714,28 @@ export default refusingProxy({
   cp,
   createReadStream,
   createWriteStream,
+  exists,
   existsSync,
   fchmod,
   fchmodSync,
+  fchown,
+  fchownSync,
+  fdatasync,
+  fdatasyncSync,
   fstat,
   fstatSync,
   fsync,
+  fsyncSync,
   ftruncate,
+  ftruncateSync,
   futimes,
   futimesSync,
   lchmod,
   lchmodSync,
+  lchown,
+  lchownSync,
+  link,
+  linkSync,
   lstat,
   lstatSync,
   lutimes,
@@ -671,6 +743,7 @@ export default refusingProxy({
   mkdir,
   mkdirSync,
   mkdtemp,
+  mkdtempDisposableSync,
   mkdtempSync,
   open,
   openSync,
@@ -695,8 +768,12 @@ export default refusingProxy({
   rmdirSync,
   stat,
   statSync,
+  statfs,
+  statfsSync,
   symlink,
   symlinkSync,
+  truncate,
+  truncateSync,
   unlink,
   unlinkSync,
   utimes,

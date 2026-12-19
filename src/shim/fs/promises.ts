@@ -9,6 +9,11 @@ import { doOpendir, type Dir, type OpendirOptions } from './dir.js'
 import { doCopyFile, doCp, doMkdtemp, type CpOptions } from './copy.js'
 import { doChmod } from './permissions.js'
 import { getOptions, mkdirOptions } from './arguments.js'
+import { doChown } from './ownership.js'
+import { doLink } from './hard-links.js'
+import { doTruncate } from './truncate.js'
+import { doStatfs, type StatfsOptions } from './statfs.js'
+import { mkdtempDisposable } from './disposable.js'
 import { watchPromise } from './watch.js'
 import {
   doAccess, doAppendFile, doMkdir, doReaddir, doReadFile, doReadlink, doRealpath, doRename, doRm, doRmdir, doStat,
@@ -139,6 +144,28 @@ async function chmod (path: PathLike, mode: unknown): Promise<void> {
   await doChmod(path, mode)
 }
 
+/** The arguments are checked and the path must exist; nothing is set (ownership.ts). */
+async function chown (path: PathLike, uid: number, gid: number): Promise<void> {
+  await doChown(path, uid, gid, 'chown')
+}
+
+async function lchown (path: PathLike, uid: number, gid: number): Promise<void> {
+  await doChown(path, uid, gid, 'lchown')
+}
+
+/** Always `EPERM` once the arguments, the source and the destination are checked (hard-links.ts). */
+async function link (existingPath: PathLike, newPath: PathLike): Promise<void> {
+  await doLink(existingPath, newPath)
+}
+
+async function truncate (path: PathLike, length: number | null = 0): Promise<void> {
+  await doTruncate(path, length)
+}
+
+async function statfs (path: PathLike, options?: StatfsOptions): ReturnType<typeof doStatfs> {
+  return await doStatfs(path, options)
+}
+
 function otherFsPromisesMember (prop: string) {
   return refuseShim(
     `fs.promises.${prop}`, 'unimplemented',
@@ -151,16 +178,20 @@ export const promises = refusingProxy({
   access,
   appendFile,
   chmod,
+  chown,
   // Data, not a function -- same A169 exception fs/fs.ts's own `known`
   // object documents for the top-level fs.constants.
   constants: FS_CONSTANTS,
   copyFile,
   cp,
   lchmod: chmod,
+  lchown,
+  link,
   lstat,
   lutimes,
   mkdir,
   mkdtemp,
+  mkdtempDisposable,
   open: openHandle,
   opendir,
   readFile,
@@ -171,7 +202,9 @@ export const promises = refusingProxy({
   rm,
   rmdir,
   stat,
+  statfs,
   symlink,
+  truncate,
   unlink,
   utimes,
   watch: watchPromise,
@@ -184,13 +217,17 @@ export {
   access,
   appendFile,
   chmod,
+  chown,
   copyFile,
   cp,
   chmod as lchmod,
+  lchown,
+  link,
   lstat,
   lutimes,
   mkdir,
   mkdtemp,
+  mkdtempDisposable,
   openHandle as open,
   opendir,
   readFile,
@@ -201,7 +238,9 @@ export {
   rm,
   rmdir,
   stat,
+  statfs,
   symlink,
+  truncate,
   unlink,
   utimes,
   watchPromise as watch,

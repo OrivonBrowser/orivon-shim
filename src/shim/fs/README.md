@@ -170,7 +170,7 @@ there changes, only the shim's `fs` sees a link, and a WASI program, a child pro
   answers the target in the encoding asked, `EINVAL` for a path that is not a link and `ENOENT` for a missing one, in Node's shape. `lstat` of a link has
   `isSymbolicLink()`, the byte length of the target as `size` and mode `0o120777`; `Dirent`s say the same. `rm -r` and `rmdir -r` drop the entries
   under the folder, and `rename` moves a link's entry, those under a folder with it, and drops any at the destination. `copyFile` and `cp` read their
-  source through the following calls, so a link copies as its target's content. `link` and `linkSync` (hard links) stay refused by name.
+  source through the following calls, so a link copies as its target's content. `link`, `linkSync` and `fs.promises.link` (hard links) fail `EPERM`; see the section on ownership, hard links and the rest below.
 - *Limits.* The entries are read and written by this shim only: a link made by a program outside it (the broker's own, which it follows inside the root
   and denies outside it) is not one here. Two realms that make the *same* link at the same instant race: through `open` with `wx` one makes the
   entry and the other is `EEXIST`, but the page's synchronous channel has no `wx` for a write, so there the call looks for the entry and then
@@ -238,7 +238,31 @@ these times, a reload loses them, and the table holds 100000 files (the oldest i
 `fs.promises.lchmod` and `FileHandle#chmod`. The mode is validated as Node does and then not
 stored, because the confined fs has no mode to keep (`stat` reports the fixed one above); a
 missing path fails `ENOENT` and an unknown descriptor `EBADF`. `chmodSync` checks with
-`existsSync`, so it works on a page as well as in a Worker. `chown` and its variants still refuse as *not-applicable*: no uid or gid exists to set.
+`existsSync`, so it works on a page as well as in a Worker.
+
+**Ownership, hard links, truncation, durability, `exists`, `statfs` and disposable folders.** Each call
+checks its arguments in Node's order and words ([`argument-checks.ts`](argument-checks.ts)), so an argument error equals the
+one Node 24 throws.
+
+- *`chown`, `lchown`, `fchown`, their `*Sync` forms and `fs.promises.chown` and `lchown`* ([`ownership.ts`](ownership.ts)): the
+  path or descriptor must exist and nothing is set, as the `chmod` family above, since the app's files belong to the one user the app
+  runs as. `uid` and `gid` are integers from -1 up to 2^32 - 1. `lchownSync` and `chownSync` check with `existsSync`, so they work
+  on a page; `fchown` and `fchownSync` look the descriptor up in the table its `open` family fills, so `fchownSync` is a Worker's call.
+- *`link`, `linkSync` and `fs.promises.link`* ([`hard-links.ts`](hard-links.ts)): `orivon.fs` has no second name for a file, so after Node's checks
+  (the source exists, the destination is free and its folder exists) the call fails `EPERM` with `syscall: 'link'` and both paths, as
+  on a volume that has no hard links, and makes nothing. A library that falls back to a copy on `EPERM` (graceful-fs, fs-extra) does.
+- *`truncate`, `truncateSync`, `ftruncateSync` and `fs.promises.truncate`* ([`truncate.ts`](truncate.ts)): `truncate` opens the file for
+  writing, truncates the handle and closes it. `truncateSync` in a Worker does the same over the twin's handle; on a page, which has no
+  `open`, it reads the file and writes it again, and a file or a length over the 2 MiB a page's synchronous call may carry fails
+  with the error every call over the synchronous channel's cap gets. `ftruncateSync`, `fsyncSync`, `fdatasyncSync` ([`durability.ts`](durability.ts)) work on a descriptor
+  `openSync` made, so only in a Worker; `fdatasync` asks the async handle to sync.
+- *`exists`* ([`exists.ts`](exists.ts)) is Node's deprecated callback form over `access`: the callback gets one argument, the answer,
+  and an argument that is no path answers `false`. It carries `util.promisify.custom`, so `promisify(fs.exists)` resolves the answer.
+- *`statfs`, `statfsSync` and `fs.promises.statfs`* ([`statfs.ts`](statfs.ts)) answer fixed figures for any path that exists: a block size
+  of 4096 and 2^30 blocks, free, available, files and free files, type 0. `bigint: true` answers `bigint`s. They are not the
+  disk's figures, which `orivon.fs` does not report.
+- *`mkdtempDisposableSync` and `fs.promises.mkdtempDisposable`* ([`disposable.ts`](disposable.ts)) make the folder as `mkdtemp` does and answer
+  `{ path, remove, [Symbol.dispose] }` (`[Symbol.asyncDispose]` for the promise form), where `remove` deletes the folder and what is in it.
 
 **`fs.watch` hears only the writes made through this shim** ([`watch.ts`](watch.ts),
 [`notices.ts`](notices.ts)). `orivon.fs` has no change feed, so every mutating call here
