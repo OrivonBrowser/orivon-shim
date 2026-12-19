@@ -6,16 +6,18 @@
 // create*Key functions, which the package's sign, verify, RSA, cipher and HMAC functions accept (crypto-key-args.ts), and the
 // four generateKey* functions (crypto-keygen.ts), and the one-shot sign, verify and diffieHellman (crypto-sign-oneshot.ts,
 // crypto-key-agreement.ts), the four prime functions (crypto-prime.ts), and the key derivation functions hkdf, scrypt and
-// argon2 (crypto-kdf.ts).
+// argon2 (crypto-kdf.ts), and Certificate (crypto-certificate.ts) with the key encapsulation functions (crypto-kem.ts).
 // README.md's Design notes on T26 say what grade of primitive this is and is not.
 
 import cryptoBrowserify from 'crypto-browserify'
 import { getCipherInfo } from './crypto-cipher-info.js'
+import { Certificate } from './crypto-certificate.js'
 import { createECDH, ECDH, getCurves } from './crypto-ecdh.js'
 import { hash } from './crypto-hash.js'
 import { argon2, argon2Sync, hkdf, hkdfSync, scrypt, scryptSync } from './crypto-kdf.js'
 import { diffieHellman } from './crypto-key-agreement.js'
 import { createCipheriv, createDecipheriv, createHmac, privateDecrypt, privateEncrypt, publicDecrypt, publicEncrypt } from './crypto-key-args.js'
+import { decapsulate, encapsulate } from './crypto-kem.js'
 import { createPrivateKey, createPublicKey, createSecretKey, KeyObject } from './crypto-key-object.js'
 import { generateKey, generateKeyPair, generateKeyPairSync, generateKeySync } from './crypto-keygen.js'
 import { getFips, secureHeapUsed, setEngine, setFips } from './crypto-openssl.js'
@@ -53,6 +55,9 @@ export { getFips, setFips, setEngine, secureHeapUsed }
 export { checkPrime, checkPrimeSync, generatePrime, generatePrimeSync }
 // Key derivation (crypto-kdf.ts).
 export { argon2, argon2Sync, hkdf, hkdfSync, scrypt, scryptSync }
+// SPKAC (crypto-certificate.ts) and key encapsulation (crypto-kem.ts).
+export { Certificate }
+export { encapsulate, decapsulate }
 
 export const webcrypto = globalThis.crypto
 export const subtle = globalThis.crypto.subtle
@@ -74,5 +79,7 @@ export default nodeModule('crypto', {
   getCipherInfo,
   getFips, setFips, setEngine, secureHeapUsed,
   checkPrime, checkPrimeSync, generatePrime, generatePrimeSync,
-  argon2, argon2Sync, hkdf, hkdfSync, scrypt, scryptSync
+  argon2, argon2Sync, hkdf, hkdfSync, scrypt, scryptSync,
+  Certificate,
+  encapsulate, decapsulate
 })

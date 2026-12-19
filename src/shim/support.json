@@ -1066,9 +1066,23 @@
         },
         {
           "level": "unsupported",
-          "members": ["X509Certificate", "Certificate", "encapsulate", "decapsulate"],
+          "members": ["X509Certificate"],
           "note": "Refuses by name when called.",
           "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["Certificate"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour. `exportChallenge`, `exportPublicKey` and `verifySpkac`, as static members and as members of an instance (`Certificate` is called with or without `new`), read a SPKAC as OpenSSL reads one: the base64 text, then a SEQUENCE of the public key and challenge, the signature algorithm and the signature. A text that is no SPKAC gives `''` from the two exports and `false` from `verifySpkac`, as in Node. `verifySpkac` checks RSA PKCS#1 v1.5 (md5, sha1, sha224, sha256, sha384, sha512, ripemd160), RSA-PSS with its parameters, ECDSA (sha1 to sha512) and Ed25519 signatures, and answers `false` for an algorithm OpenSSL does not verify. A signature with a SHA-3 or SHA-512/t digest, and a public key of a type the page does not hold (Ed448, X448, DSA, a curve other than P-256, P-384, P-521 and secp256k1, an EC key written with explicit parameters), are refused by name. A SPKAC written in BER with indefinite lengths, or with a challenge made of several pieces, is read as no SPKAC.",
+          "report": "not constant-time: SPKAC checks run as JavaScript",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["encapsulate", "decapsulate"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. RSA keys use RSASVE (the shared key is a random value below the modulus, the ciphertext its power by the public exponent); P-256, P-384, P-521 and X25519 keys use the Diffie-Hellman KEM of RFC 9180 with HKDF over SHA-256, SHA-384, SHA-512 and SHA-256. A ciphertext and shared key made by one side is decapsulated by the other. The key is a `KeyObject`, a PEM, a DER or a JWK, as in Node, and the arguments, results and errors are Node's: secp256k1, Ed25519 and RSA-PSS keys fail with `ERR_CRYPTO_OPERATION_FAILED`, as they do there. The callback runs after the call has returned, on the page's own thread, not a pool's. A key the page cannot read (X448, ML-KEM, and the other types `createPublicKey` refuses) cannot be used, and a CryptoKey is refused by name.",
+          "report": "not constant-time: key encapsulation runs as JavaScript",
           "absent": false
         },
         {

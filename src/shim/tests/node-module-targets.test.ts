@@ -65,8 +65,8 @@ describe('package-backed wrappers', () => {
     expect(crypto.default.createHash).toBe(crypto.createHash)
     expect(crypto.randomUUID()).toMatch(/^[0-9a-f-]{36}$/)
     expect(crypto.default.webcrypto).toBe(globalThis.crypto)
-    const { decapsulate } = crypto.default as unknown as { decapsulate: () => unknown }
-    expect(refusalOf(() => decapsulate())).toMatchObject({ name: 'OrivonShimError', api: 'crypto.decapsulate' })
+    const { X509Certificate } = crypto.default as unknown as { X509Certificate: () => unknown }
+    expect(refusalOf(() => X509Certificate())).toMatchObject({ name: 'OrivonShimError', api: 'crypto.X509Certificate' })
   })
 
   it('zlib round-trips gzip and refuses brotli by name', async () => {

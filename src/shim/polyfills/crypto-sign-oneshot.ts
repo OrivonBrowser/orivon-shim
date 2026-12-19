@@ -70,10 +70,10 @@ const keyRequired = (): Error => codedError(Error, 'ERR_CRYPTO_SIGN_KEY_REQUIRED
 
 // ---------------------------------------------------------------------------------------------------- the key
 
-const cryptoKeyRefusal = (api: string): Error => refuseShim(api, 'unimplemented', `${api}: it takes a CryptoKey, whose key material the platform gives only asynchronously through crypto.subtle.exportKey.`)
+export const cryptoKeyRefusal = (api: string): Error => refuseShim(api, 'unimplemented', `${api}: it takes a CryptoKey, whose key material the platform gives only asynchronously through crypto.subtle.exportKey.`)
 
 /** The material of a `KeyObject` used as the key of a call: private for `sign`, public or private for `verify`. */
-function materialOf (key: KeyObject, need: 'private' | 'public'): AsymmetricKey {
+export function materialOf (key: KeyObject, need: 'private' | 'public'): AsymmetricKey {
   if (key.type === 'secret') throw wrongKeyObjectType('secret', need === 'private' ? 'private' : 'private or public')
   if (need === 'private' && key.type !== 'private') throw wrongKeyObjectType(key.type, 'private')
   return asymmetricKeyOf(key).key

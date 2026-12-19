@@ -85,6 +85,18 @@ when there is a callback, as Node's jobs do; the callback runs after the call ha
 signatures are Node's bytes; an ECDSA nonce and a PSS salt are drawn from the platform's random source, so those signatures differ from one call to the next.
 `createSign` and `createVerify` stay `crypto-browserify`'s, with the limits [`../support.json`](../support.json) states.
 
+**`Certificate`, `encapsulate` and `decapsulate` are Node's calls over the keys' arithmetic.** [`crypto-certificate.ts`](crypto-certificate.ts)
+reads a SPKAC as OpenSSL's `NETSCAPE_SPKI_b64_decode` does (its base64 reader, then the `SEQUENCE` of key, challenge, signature algorithm and
+signature, with the same strictness about each part), gives the challenge as UTF-8 and the key as a PEM `Buffer`, and checks the signature with
+[`crypto-rsa-signature.ts`](crypto-rsa-signature.ts), [`crypto-ecdsa.ts`](crypto-ecdsa.ts) and [`crypto-eddsa.ts`](crypto-eddsa.ts), as the
+signature algorithm's object identifier names them; what does not read is `''` or `false` and what the page cannot compute is refused by name.
+[`crypto-kem.ts`](crypto-kem.ts) is the key encapsulation of OpenSSL 3.5: RSASVE for RSA keys and the Diffie-Hellman KEM of RFC 9180 for P-256,
+P-384, P-521 and X25519 keys (HMAC over [`crypto-sign-digest.ts`](crypto-sign-digest.ts)'s digests); every other key Node has no KEM for fails the
+operation as Node's does. Both read their key arguments through `createPublicKey` and `createPrivateKey`, so a key type those refuse is refused
+here. [`tests/crypto-certificate.test.ts`](tests/crypto-certificate.test.ts) and [`tests/crypto-kem.test.ts`](tests/crypto-kem.test.ts) run
+Node's own `crypto` beside each call, and [`../bundler/tests/crypto-misc-page-build.test.ts`](../bundler/tests/crypto-misc-page-build.test.ts)
+does so in the build a page gets.
+
 **`crypto` members that stand on a file of their own.** [`crypto-timing-safe-equal.ts`](crypto-timing-safe-equal.ts)
 compares every byte with no early exit (a page gives no constant-time guarantee, which the table says).
 [`crypto-hash.ts`](crypto-hash.ts) is Node 24's one-shot `hash` over the page's `createHash`, so its algorithms are
