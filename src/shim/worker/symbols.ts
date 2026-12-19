@@ -13,8 +13,13 @@ export const FORK_LIVENESS_SYMBOL = Symbol.for('orivon.worker.fork-liveness')
 export const WORKER_THREADS_SYMBOL = Symbol.for('orivon.worker_threads')
 
 export interface WorkerThreadsGlobals {
+  // workers-a
   readonly threadId: number
+
+  // workers-b
   readonly workerData: unknown
   readonly parentPort: NodeMessagePort
   readonly resourceLimits: Record<string, never>
+
+  // workers-c
 }

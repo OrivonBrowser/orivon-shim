@@ -12,12 +12,14 @@ import { NodeMessagePort, createMessageChannel } from '../worker/node-port.js'
 import { WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from '../worker/symbols.js'
 import { nodeModule } from './module-proxy.js'
 
-export { Worker }
-
 const registered = (globalThis as unknown as Record<symbol, WorkerThreadsGlobals | undefined>)[WORKER_THREADS_SYMBOL]
 
-export const isMainThread = registered === undefined
+// workers-a
+export { Worker }
 export const threadId = registered?.threadId ?? 0
+
+// workers-b
+export const isMainThread = registered === undefined
 export const parentPort = registered?.parentPort ?? null
 export const workerData = registered?.workerData ?? null
 export const resourceLimits = registered?.resourceLimits ?? {}
@@ -34,6 +36,7 @@ export function setEnvironmentData (key: unknown, value: unknown): void {
   else environmentData.set(key, value)
 }
 
+// workers-c
 const untransferable = new WeakSet<object>()
 
 export function markAsUntransferable (object: unknown): void {
@@ -72,7 +75,25 @@ export function moveMessagePortToContext (): never {
 export * from './generated/worker-threads.js'
 
 export default nodeModule('worker_threads', {
-  isMainThread, threadId, parentPort, workerData, resourceLimits, SHARE_ENV,
-  getEnvironmentData, setEnvironmentData, markAsUntransferable, isMarkedAsUntransferable,
-  Worker, MessageChannel, MessagePort, BroadcastChannel, receiveMessageOnPort, moveMessagePortToContext
+  // workers-a
+  Worker,
+  threadId,
+
+  // workers-b
+  isMainThread,
+  parentPort,
+  workerData,
+  resourceLimits,
+  SHARE_ENV,
+  getEnvironmentData,
+  setEnvironmentData,
+
+  // workers-c
+  markAsUntransferable,
+  isMarkedAsUntransferable,
+  MessageChannel,
+  MessagePort,
+  BroadcastChannel,
+  receiveMessageOnPort,
+  moveMessagePortToContext
 })

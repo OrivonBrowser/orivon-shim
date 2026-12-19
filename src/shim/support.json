@@ -1968,7 +1968,14 @@
         },
         {
           "level": "partial",
-          "members": ["isMainThread", "parentPort", "threadId", "workerData", "resourceLimits"],
+          "members": ["threadId"],
+          "note": "On the page or in a forked child they read `true`, `null`, `0`, `null` and `{}`. In a thread they read what the runtime set, and `resourceLimits` stays `{}`.",
+          "report": "resourceLimits is never filled in",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["isMainThread", "parentPort", "workerData", "resourceLimits"],
           "note": "On the page or in a forked child they read `true`, `null`, `0`, `null` and `{}`. In a thread they read what the runtime set, and `resourceLimits` stays `{}`.",
           "report": "resourceLimits is never filled in",
           "absent": false
@@ -1982,9 +1989,14 @@
         },
         {
           "level": "unsupported",
-          "members": [
-            "receiveMessageOnPort", "moveMessagePortToContext", "markAsUncloneable", "postMessageToThread"
-          ],
+          "members": ["receiveMessageOnPort", "markAsUncloneable", "postMessageToThread"],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["moveMessagePortToContext"],
           "note": "Refuses by name when called.",
           "report": "not built: a call throws by name",
           "absent": false

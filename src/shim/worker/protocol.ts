@@ -34,21 +34,26 @@ export interface ForkStart {
 /** Imports an app module as a `worker_threads` thread: Node's `process`, minus IPC, plus `parentPort` and `workerData`. */
 export interface ThreadStart {
   readonly type: 'thread'
+  // workers-a
   /** Absolute URL of the module; a blob Worker has no base URL of the app's. */
   readonly url: string
   readonly argv: readonly string[]
   readonly env: Readonly<Record<string, string>>
   readonly cwd: string
   readonly threadId: number
-  readonly workerData: unknown
-  readonly name: string
-  /** The thread's end of a `MessageChannel` whose other end is the `Worker` instance. */
-  readonly parentPort: MessagePort
   readonly orivon: MessagePort
   /** Whether the matching `Worker` option was set: false routes that stream to the parent's own instead of piping it. */
   readonly stdin: boolean
   readonly stdout: boolean
   readonly stderr: boolean
+
+  // workers-b
+  readonly workerData: unknown
+  readonly name: string
+  /** The thread's end of a `MessageChannel` whose other end is the `Worker` instance. */
+  readonly parentPort: MessagePort
+
+  // workers-c
 }
 
 export type StreamName = 'stdout' | 'stderr'
