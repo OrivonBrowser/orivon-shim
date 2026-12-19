@@ -171,22 +171,29 @@ describe('where a member works but not as Node does', () => {
     expect(() => createHash('DSA')).toThrow()
   })
 
-  it('util.format and util.inspect print a plain object, an array and a Map differently', async () => {
+  it('util.inspect and util.format print a settled Promise, a Proxy under showProxy and a Map iterator differently', async () => {
     const shim = await import('../polyfills/util.js')
-    expect(shim.format('%s %s', { a: 1 }, [1, 2])).toBe('[object Object] 1,2')
-    expect(nodeFormat('%s %s', { a: 1 }, [1, 2])).not.toBe('[object Object] 1,2')
-    expect(shim.inspect(new Map([[1, 2]]))).toBe('{}')
-    expect(nodeInspect(new Map([[1, 2]]))).toBe('Map(1) { 1 => 2 }')
-    expect((shim.inspect as unknown as { custom?: unknown }).custom).toBeUndefined()
+    const resolved = Promise.resolve(1)
+    expect(shim.inspect(resolved)).toBe('Promise { <pending> }')
+    expect(shim.format('%s', resolved)).toBe('Promise { <pending> }')
+    expect(nodeInspect(resolved)).toBe('Promise { 1 }')
+    expect(nodeFormat('%s', resolved)).toBe('Promise { 1 }')
+    const proxy = new Proxy({ a: 1 }, {})
+    expect(shim.inspect(proxy, { showProxy: true })).toBe('{ a: 1 }')
+    expect(nodeInspect(proxy, { showProxy: true })).toBe('Proxy [ { a: 1 }, {} ]')
+    expect(shim.inspect(new Map([[1, 2]]).keys())).toBe('[Map Iterator] { <items unknown> }')
+    expect(nodeInspect(new Map([[1, 2]]).keys())).toBe('[Map Iterator] { 1 }')
+    expect(shim.inspect(new Map([[1, 2]]))).toBe(nodeInspect(new Map([[1, 2]])))
   })
 
-  it('util/types answers differently for an async generator, a look-alike error and a Proxy', async () => {
+  it('util/types answers as Node does for an async generator and a look-alike error, and differently for a Proxy', async () => {
     const shim = await import('../polyfills/util-types.js')
     const types = (shim.default ?? shim) as typeof nodeTypes
     async function * gen (): AsyncGenerator<number> { yield 1 }
-    expect(types.isAsyncFunction(gen)).toBe(false)
+    expect(types.isAsyncFunction(gen)).toBe(true)
     expect(nodeTypes.isAsyncFunction(gen)).toBe(true)
-    expect(types.isNativeError(Object.create(Error.prototype))).toBe(true)
+    expect(types.isGeneratorFunction(gen)).toBe(nodeTypes.isGeneratorFunction(gen))
+    expect(types.isNativeError(Object.create(Error.prototype))).toBe(false)
     expect(nodeTypes.isNativeError(Object.create(Error.prototype))).toBe(false)
     expect(types.isProxy(new Proxy({}, {}))).toBe(false)
     expect(nodeTypes.isProxy(new Proxy({}, {}))).toBe(true)
@@ -217,17 +224,20 @@ describe('where a member works but not as Node does', () => {
     expect((new NodeStringDecoder('ucs2') as unknown as { encoding: string }).encoding).toBe('utf16le')
   })
 
-  it('assert passes three checks Node fails', async () => {
+  it('assert fails the checks it once passed as Node does, and words an unreadable falsy ok as Node does', async () => {
     const shim = (await import('../polyfills/assert.js')).default as unknown as typeof nodeAssert
     const pairs: Array<[string, () => void, () => void]> = [
       ['match(5, /5/)', () => shim.match(5 as never, /5/), () => nodeAssert.match(5 as never, /5/)],
-      ['throws with another message', () => shim.throws(() => { throw new Error('abd') }, new Error('abc')), () => nodeAssert.throws(() => { throw new Error('abd') }, new Error('abc'))],
       ['deepStrictEqual of two URLs', () => shim.deepStrictEqual(new URL('http://a'), new URL('http://b')), () => nodeAssert.deepStrictEqual(new URL('http://a'), new URL('http://b'))]
     ]
     for (const [, shimCall, nodeCall] of pairs) {
-      expect(shimCall).not.toThrow()
+      expect(shimCall).toThrow()
       expect(nodeCall).toThrow()
     }
+    // What differs is the text of a falsy `ok` with no message: Node puts the source of the call in it when it can read the file, and a page cannot.
+    const failure = (call: () => void): Error => { try { call() } catch (error) { return error as Error } throw new Error('did not throw') }
+    expect(failure(() => shim.ok(false)).message).toBe('false == true')
+    expect(failure(() => nodeAssert.ok(false)).message).toMatch(/^(false == true|The expression evaluated to a falsy value:\n\n {2}[^\n]*\n)$/)
   })
 
   it('url.pathToFileURL drops a trailing slash, and fileURLToPath ignores { windows: true }', async () => {

@@ -57,6 +57,24 @@ describe('assert', () => {
     expect(() => assert.strict.deepEqual({ a: 1 }, { a: '1' })).toThrow(AssertionError)
   })
 
+  it('match, doesNotMatch, ifError and Assert work, as functions and not as refusals', () => {
+    expect(() => assert.match('abc', /b/)).not.toThrow()
+    expect(() => assert.match('abc', /x/)).toThrow(AssertionError)
+    expect(() => assert.doesNotMatch('abc', /x/)).not.toThrow()
+    expect(() => assert.doesNotMatch('abc', /b/)).toThrow(AssertionError)
+    expect(() => assert.ifError(null)).not.toThrow()
+    expect(() => assert.ifError(new Error('boom'))).toThrow('ifError got unwanted exception: boom')
+    const strictInstance = new assert.Assert()
+    expect(() => strictInstance.equal(1, '1' as unknown as number)).toThrow(AssertionError)
+    expect(() => new assert.Assert({ strict: false }).equal(1, '1' as unknown as number)).not.toThrow()
+  })
+
+  it('deepStrictEqual fails for two different URLs, and tells the two apart in its message', () => {
+    expect(() => deepStrictEqual(new URL('http://a/'), new URL('http://b/'))).toThrow(AssertionError)
+    expect(() => deepStrictEqual(new URL('http://a/'), new URL('http://a/'))).not.toThrow()
+    expect(() => deepStrictEqual({ a: 1, b: [1, 2] }, { a: 1, b: [1, 3] })).toThrow(/^Expected values to be strictly deep-equal:\n\+ actual - expected\n/)
+  })
+
   // A287: real on the default export under the name `fail`, but the module's
   // own top-level `fail` identifier is an internal helper -- so a bundled
   // CommonJS require('assert')'s namespace needs its own `fail` export too.

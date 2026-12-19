@@ -1,6 +1,5 @@
 {
   "read": {
-    "assert": ["Assert","doesNotMatch","ifError"],
     "buffer": ["resolveObjectURL","transcode"],
     "child_process": ["_forkChild"],
     "crypto": ["Certificate","ECDH","KeyObject","X509Certificate","argon2","argon2Sync","checkPrime","checkPrimeSync","createPrivateKey","createPublicKey","createSecretKey","decapsulate","diffieHellman","encapsulate","generateKey","generateKeyPair","generateKeyPairSync","generateKeySync","generatePrime","generatePrimeSync","getCipherInfo","getCurves","getFips","hash","hkdf","hkdfSync","scrypt","scryptSync","secureHeapUsed","setEngine","setFips","sign","timingSafeEqual","verify"],
@@ -13,7 +12,6 @@
     "querystring": ["unescapeBuffer"],
     "readline": ["Interface","clearLine","clearScreenDown","createInterface","cursorTo","emitKeypressEvents","moveCursor"],
     "url": ["URLPattern","domainToASCII","domainToUnicode","fileURLToPathBuffer","resolveObject","urlToHttpOptions"],
-    "util": ["_errnoException","_exceptionWithHostPort","aborted","debug","formatWithOptions","getSystemErrorMap","getSystemErrorMessage","getSystemErrorName","stripVTControlCharacters","styleText","toUSVString","transferableAbortController","transferableAbortSignal"],
     "vm": ["createScript","measureMemory"],
     "worker_threads": ["markAsUncloneable","postMessageToThread"],
     "zlib": ["BrotliCompress","BrotliDecompress","ZstdCompress","ZstdDecompress","brotliCompress","brotliCompressSync","brotliDecompress","brotliDecompressSync","crc32","createBrotliCompress","createBrotliDecompress","createZstdCompress","createZstdDecompress","zstdCompress","zstdCompressSync","zstdDecompress","zstdDecompressSync"]

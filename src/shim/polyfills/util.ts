@@ -1,6 +1,6 @@
-// `util` module target (module-map.ts). The `util` package supplies format,
-// inspect, types, deprecate, debuglog, callbackify and the legacy isX
-// helpers: the parts most costly to get right by hand. This file adds what the
+// `util` module target (module-map.ts). The `util` package supplies types, deprecate, callbackify and the legacy isX
+// helpers: the parts most costly to get right by hand. Node's own engine supplies format, formatWithOptions, inspect,
+// stripVTControlCharacters, styleText and debuglog (util-inspect.ts and the files beside it). This file adds what the
 // package gets wrong or predates: a promisify keyed on Node's registry symbol
 // (the package's own is a private Symbol no library can set), inherits with
 // Node's setPrototypeOf semantics (the package's `inherits` replaces the
@@ -12,6 +12,11 @@
 import utilPackage from 'util/util.js'
 import { nodeModule } from './module-proxy.js'
 // util-a
+import { debuglog } from './util-debuglog.js'
+import { format, formatWithOptions } from './util-format.js'
+import { inspect } from './util-inspect.js'
+import { stripVTControlCharacters } from './util-inspect-width.js'
+import { styleText } from './util-style.js'
 // util-b
 import { diff } from './util-diff.js'
 import { MIMEParams, MIMEType } from './util-mime.js'
@@ -21,6 +26,10 @@ import { getCallSites, setTraceSigInt } from './util-call-sites.js'
 import { isDeepStrictEqual } from './deep-equal.js'
 import { parseArgs } from './util-parse-args.js'
 // util-d
+import { aborted, transferableAbortController, transferableAbortSignal } from './util-abort.js'
+import { callbackify } from './util-callbackify.js'
+import { deprecate } from './util-deprecate.js'
+import { _errnoException, _exceptionWithHostPort, getSystemErrorMap, getSystemErrorMessage, getSystemErrorName } from './util-system-errors.js'
 import * as brandChecks from './brand-checks.js'
 
 // Typed as `Function`, matching @types/node's own signature for
@@ -86,9 +95,7 @@ export const _extend = utilPackage._extend
 // debuglog, styleText), util-b MIME types, diff, dotenv and call sites, util-c deep comparison and argument
 // parsing, util-d system errors, deprecation, abort signals and the type checks.
 // util-a
-export const debuglog = utilPackage.debuglog
-export const format = utilPackage.format
-export const inspect = utilPackage.inspect
+export { debuglog, debuglog as debug, format, formatWithOptions, inspect, stripVTControlCharacters, styleText }
 // util-b
 export { diff }
 export { getCallSites }
@@ -99,8 +106,22 @@ export { setTraceSigInt }
 // util-c
 export { isDeepStrictEqual, parseArgs }
 // util-d
-export const callbackify = utilPackage.callbackify
-export const deprecate = utilPackage.deprecate
+export {
+  aborted,
+  callbackify,
+  deprecate,
+  getSystemErrorMap,
+  getSystemErrorMessage,
+  getSystemErrorName,
+  transferableAbortController,
+  transferableAbortSignal,
+  _errnoException,
+  _exceptionWithHostPort
+}
+/** Node's `util.toUSVString`: the text of `input` with each unpaired surrogate replaced by U+FFFD. */
+export function toUSVString (input: unknown): string {
+  return (`${input as string}` as string & { toWellFormed: () => string }).toWellFormed()
+}
 /**
  * The `util` package throws for these three, which need engine internals. A library that asks (a
  * request timer asks `isProxy(socket)` for every socket it sees) must get an answer: a Proxy cannot
@@ -121,6 +142,13 @@ export * from './generated/util.js'
 export default nodeModule('util', {
   ...utilPackage,
   // util-a
+  debug: debuglog,
+  debuglog,
+  format,
+  formatWithOptions,
+  inspect,
+  stripVTControlCharacters,
+  styleText,
   // util-b
   diff,
   getCallSites,
@@ -132,6 +160,17 @@ export default nodeModule('util', {
   isDeepStrictEqual,
   parseArgs,
   // util-d
+  aborted,
+  callbackify,
+  deprecate,
+  getSystemErrorMap,
+  getSystemErrorMessage,
+  getSystemErrorName,
+  toUSVString,
+  transferableAbortController,
+  transferableAbortSignal,
+  _errnoException,
+  _exceptionWithHostPort,
   types,
   // in no block
   inherits,

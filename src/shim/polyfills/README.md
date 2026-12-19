@@ -41,7 +41,7 @@ T26 in [`security-model.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/ma
 would be a `src/contracts/` change, not one here.
 
 **[`util.ts`](util.ts) stands on the `util` package, and corrects it** (`d-0074`, Orivon's Rule 6, prefer mature components):
-`format`, `inspect` and the `types` predicates are costly to get right by hand. The cost is about
+the `types` predicates, `deprecate` and `callbackify` are costly to get right by hand. The cost is about
 thirty small pure-JS packages in any bundle importing `util`, which is every bundle using
 `stream`. The package reads `process.env.NODE_DEBUG` at load, so it needs the `process` global
 installed first. What `util.ts` replaces, and why: its header.
@@ -148,3 +148,43 @@ every `ERR_PARSE_ARGS_*`, `ERR_INVALID_ARG_TYPE` and `ERR_INVALID_ARG_VALUE` mes
 `process.argv` where Node does (after the script, or after the executable when `process.execArgv` holds `-e`, `--eval`, `-p`
 or `--print`), and the shim's `process.argv` is empty, so an app passes its arguments. `tests/util-parse-args.test.ts`
 holds it to Node's own `parseArgs` over a corpus of usage and of every configuration error and over seeded argument lists.
+
+**`util.inspect`, `format`, `formatWithOptions`, `stripVTControlCharacters`, `styleText` and `debuglog` are Node 24.11.1's own
+code.** [`util-inspect.ts`](util-inspect.ts) is `lib/internal/util/inspect.js` and [`util-format.ts`](util-format.ts) its
+`format`; [`util-inspect-width.ts`](util-inspect-width.ts) measures a string's columns by a table read from Node's ICU
+([`util-inspect-width-table.ts`](util-inspect-width-table.ts), checked code point by code point in
+`tests/util-inspect-width.test.ts`); [`util-style.ts`](util-style.ts) and [`util-debuglog.ts`](util-debuglog.ts) are
+`styleText` and `debuglog`, which write to `process.stderr` and read `NODE_DEBUG` once, when the module loads, as Node does
+at start. Node's primordials are the intrinsics of [`util-primordials.ts`](util-primordials.ts), taken when it loads (every
+pattern is hardened as Node's `hardenRegExp` does, and `SafeMap` and `SafeSet` keep the methods of load time), so an app that
+replaces `Array.prototype.push`, `RegExp.prototype.exec` or `Map.prototype.get` afterwards changes no answer
+(`tests/util-inspect-tamper.test.ts` breaks each in turn). `internalBinding('util')` is
+[`util-inspect-bindings.ts`](util-inspect-bindings.ts), whose header lists the four answers a script cannot read. They are
+the whole of the difference from Node, and `tests/util-inspect-limits.test.ts` pins each: a Promise always prints
+`<pending>`, a live Proxy is read through its traps (and `showProxy` prints its target), a Map or Set iterator and a
+WeakMap or WeakSet print `<items unknown>`, and an object a class made, whose prototype was removed, is named `Object`.
+The platform's own classes (`URL`, `URLSearchParams`) carry no Node `inspect.custom`, so they print as the engine prints any
+object. `tests/util-inspect.test.ts` and `tests/util-format.test.ts` hold the port to `node:util` over the corpus of
+`tests/util-inspect-cases.ts`, in 24 sets of options. No package stands under the engine: `node-inspect-extracted` prints what Node prints for 4,683 of that corpus's 4,872
+cases, the port for all 4,872.
+
+**`assert` has Node's structure and writes Node's messages** ([`assert.ts`](assert.ts) and [`assert/`](assert/)): an `Assert`
+class whose prototype carries every method, a module whose own functions are those methods (`assert.equal` is
+`Assert.prototype.equal`, `assert.strict.equal` is `strictEqual`, `assert.ok` and `assert.strict.ok` are `assert`), and
+`assert.strict`, in the property order Node sets them. [`assert/assertion-error.ts`](assert/assertion-error.ts) is
+`lib/internal/assert/assertion_error.js`: the layout of every operator's message (one line, the stacked `+` and `-`
+pair, the line diff over [`myers-diff.ts`](myers-diff.ts), the `simple` and `full` modes, the cuts at 50, 512 and 1,024),
+the fields, a stack whose first line reads `AssertionError [ERR_ASSERTION]: message`, and an inspection that prints a long
+`actual` or `expected` short; its values print through [`util-inspect.ts`](util-inspect.ts) with the options Node passes.
+[`assert/equality.ts`](assert/equality.ts) holds `fail`, `ok`, the eight comparisons, `match`, `doesNotMatch` and
+`ifError`, over the comparisons of [`deep-equal.ts`](deep-equal.ts); each reads its instance's `diff` and
+`skipPrototype` through an optional chain, so a method taken off an `Assert` instance answers with the defaults, as Node's.
+`assert.CallTracker` is the wrapper that warns once with `DEP0173`, through [`util-deprecate.ts`](util-deprecate.ts). A
+page has no terminal, so no message carries a colour escape, and it cannot read the script that called `ok`: a falsy value
+with no message fails with `false == true`, the text Node uses when it cannot read the source of the call. A value that
+`util.inspect` cannot read as Node does (a Promise, a Proxy, a Map or Set iterator) prints as `inspect` prints it here, so a
+message that shows one differs from Node's, and the table files the names whose messages print values as `different`.
+`tests/assert-messages.test.ts` runs every comparison over every pair of about ninety values, and `fail`, `ok`, `match`,
+`ifError`, `AssertionError` built by hand and the `diff` and `skipPrototype` options, through `node:assert` and the
+shim, and requires the same class, message, fields, first line of the stack and printed form; `tests/assert-class.test.ts`
+holds the members, their order, their identities and the options of `Assert` to Node's.
