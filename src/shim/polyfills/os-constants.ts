@@ -139,22 +139,14 @@ export const OS_CONSTANTS = {
   }
 } as const
 
-/**
- * Each name as Node's: a read-only, enumerable, permanent property. The descriptors go through
- * `Object.defineProperties`: these objects are tables an app reads, never a page global, and their names are the
- * table's own keys, which a call to `Object.defineProperty` with a literal name cannot spell.
- */
-function readOnlyDescriptors (values: Record<string, number>): PropertyDescriptorMap {
-  const descriptors: PropertyDescriptorMap = {}
-  for (const [name, value] of Object.entries(values)) {
-    descriptors[name] = { value, writable: false, enumerable: true, configurable: false }
-  }
-  return descriptors
-}
-
-/** A group of numbers as Node's: null prototype, every property read-only. */
+/** A group of numbers as Node's: null prototype, each name a read-only, enumerable, permanent property. */
 function readOnlyGroup<T extends Record<string, number>> (values: T): Readonly<T> {
-  return Object.defineProperties(Object.create(null) as T, readOnlyDescriptors(values))
+  const group = Object.create(null) as T
+  for (const [name, value] of Object.entries(values)) {
+    // orivon:locked-global -- `group` is a table of numbers an app reads, never a page global; each name is the table's own key, and Node defines every one read-only and permanent
+    Object.defineProperty(group, name, { value, writable: false, enumerable: true, configurable: false })
+  }
+  return group
 }
 
 export interface OsConstants {
@@ -167,7 +159,8 @@ export interface OsConstants {
 
 function buildConstants (): OsConstants {
   const table = Object.create(null) as OsConstants
-  Object.defineProperties(table, readOnlyDescriptors({ UV_UDP_REUSEADDR: OS_CONSTANTS.UV_UDP_REUSEADDR }))
+  // orivon:locked-global -- `table` is the table of numbers an app reads, never a page global; Node defines `UV_UDP_REUSEADDR` read-only and permanent
+  Object.defineProperty(table, 'UV_UDP_REUSEADDR', { value: OS_CONSTANTS.UV_UDP_REUSEADDR, writable: false, enumerable: true, configurable: false })
   table.dlopen = readOnlyGroup(OS_CONSTANTS.dlopen)
   table.errno = readOnlyGroup(OS_CONSTANTS.errno)
   table.signals = readOnlyGroup(OS_CONSTANTS.signals)

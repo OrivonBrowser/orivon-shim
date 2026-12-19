@@ -244,6 +244,17 @@ describe('os.constants and os.devNull', () => {
     expect(Object.getOwnPropertyDescriptor(os, 'devNull')).toEqual({ value: '/dev/null', writable: false, enumerable: true, configurable: true })
   })
 
+  // Node defines all three read-only: an assignment throws in strict code and changes nothing.
+  it.each(['EOL', 'constants', 'devNull'] as const)('os.%s has the attributes Node gives it, and an assignment to it is refused', (name) => {
+    const attributes = (descriptor: PropertyDescriptor | undefined): object =>
+      ({ writable: descriptor?.writable, enumerable: descriptor?.enumerable, configurable: descriptor?.configurable })
+    expect(attributes(Object.getOwnPropertyDescriptor(os, name))).toEqual(attributes(Object.getOwnPropertyDescriptor(nodeOs, name)))
+    expect(Object.keys(os)).toContain(name)
+    const before = os[name]
+    expect(() => { (os as Record<string, unknown>)[name] = 'x' }).toThrow(TypeError)
+    expect(os[name]).toBe(before)
+  })
+
   it('devNull is the Linux path whatever the host', () => {
     expect(os.devNull).toBe('/dev/null')
     expect(devNull).toBe('/dev/null')

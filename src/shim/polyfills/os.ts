@@ -121,8 +121,13 @@ const known = {
   networkInterfaces, platform, release, setPriority, tmpdir, totalmem, type, uptime, userInfo, version
 }
 
-// Node defines these two as read-only, and `constants` as permanent too.
-export default nodeModule('os', Object.defineProperties(known, {
-  constants: { value: constants, writable: false, enumerable: true, configurable: false },
-  devNull: { value: devNull, writable: false, enumerable: true, configurable: true }
-}) as typeof known & { readonly constants: OsConstants, readonly devNull: string })
+// Node defines these three as read-only, enumerable and configurable, and `constants` as permanent too; `known` is
+// this module's own object, so each is defined with the attributes Node reports for it.
+// orivon:locked-global -- `known` is the `os` module object an app imports, never a page global; Node defines `os.EOL` read-only and configurable
+Object.defineProperty(known, 'EOL', { value: EOL, writable: false, enumerable: true, configurable: true })
+// orivon:locked-global -- `known` is the `os` module object an app imports, never a page global; Node defines `os.constants` read-only and permanent
+Object.defineProperty(known, 'constants', { value: constants, writable: false, enumerable: true, configurable: false })
+// orivon:locked-global -- `known` is the `os` module object an app imports, never a page global; Node defines `os.devNull` read-only and configurable
+Object.defineProperty(known, 'devNull', { value: devNull, writable: false, enumerable: true, configurable: true })
+
+export default nodeModule('os', known as typeof known & { readonly constants: OsConstants, readonly devNull: string })

@@ -474,7 +474,7 @@
         {
           "level": "different",
           "members": ["getPriority", "setPriority"],
-          "note": "Check their arguments as Node does. `getPriority` answers 0 for every process and `setPriority` keeps no priority.",
+          "note": "Check their arguments as Node does. `getPriority` answers 0 for every process and `setPriority` keeps no priority, and neither ever fails with a system error (Node's `ESRCH`, `EACCES`, `EPERM`).",
           "report": "answers 0 and keeps no priority",
           "absent": false
         },
