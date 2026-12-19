@@ -101,6 +101,17 @@ export interface ProcessHost {
   end?: (code: number | null, signal: string | null) => never
 }
 
+/**
+ * What fs/fs.ts registers under `Symbol.for('orivon.process.fs')` when it loads: the synchronous calls `process` makes
+ * (`chdir` checking a directory, `report.writeReport`, `loadEnvFile`). `globals.ts` may import neither module, so it reads
+ * this slot, and a realm whose bundle has no `fs` has none.
+ */
+export interface ProcessFiles {
+  statSync: (path: string, options: { throwIfNoEntry: false }) => { isDirectory: () => boolean } | undefined
+  readFileSync: (path: unknown, encoding: string) => string
+  writeFileSync: (path: string, data: string) => void
+}
+
 /** The `process` members of lane process-a: control, signals, ending, IPC members and the emitter's layout. */
 export interface ProcessMembersA {
   /** Node's EventEmitter layout, which the emitter below works on: a null-prototype object, a function or an array of them per event, with `newListener`, `removeListener` and `warning` present as Node registers them. */

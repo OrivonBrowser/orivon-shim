@@ -37,8 +37,8 @@
 
 import type {
   EmitWarningOptions, GlobalsErrorOrigin, GlobalsTarget, ImmediateHandle, ImmediateState, InstallGlobalsOptions,
-  NativeTimers, ProcessEventName, ProcessFinalization, ProcessHost, ProcessListener, ProcessListeners, ProcessReport, ShimProcess,
-  TimeoutHandle, TimeoutState, WarningFlags
+  NativeTimers, ProcessEventName, ProcessFiles, ProcessFinalization, ProcessHost, ProcessListener, ProcessListeners, ProcessReport,
+  ShimProcess, TimeoutHandle, TimeoutState, WarningFlags
 } from './globals-types.js'
 
 export type {
@@ -413,50 +413,84 @@ export function installGlobals (
   }
 
 
-  // process-a begin
+  // ---- Errors and slots, shared by every group of members below.
 
-  // Node's `Received ...` sentence of ERR_INVALID_ARG_TYPE, as arg-errors.ts words it: this function may not import it.
-  function describeReceived (value: unknown): string {
+  // Node's coded error, built here because installGlobals may not import node-errors.ts's codedError: `name` stays
+  // the constructor's, `code` is set, and Node prints the header as `TypeError [CODE]: message` in the stack and in
+  // String(error). V8 writes the stack header when `stack` is first read, so the name carries the code for that read only.
+  function nodeError<C extends new (message: string) => Error> (Constructor: C, code: string, message: string): InstanceType<C> & { code: string } {
+    const error = new Constructor(message) as InstanceType<C> & { code: string }
+    error.name = `${error.name} [${code}]`
+    void error.stack
+    delete (error as { name?: string }).name
+    error.code = code
+    Object.defineProperty(error, 'toString', {
+      value (this: Error) { return `${this.name} [${code}]: ${this.message}` },
+      writable: true,
+      enumerable: false,
+      configurable: true
+    })
+    return error
+  }
+
+  // An error Node's C++ throws: its header is the plain `Error: message`, with `code` an own property and no bracket.
+  function nativeError<C extends new (message: string) => Error> (Constructor: C, code: string, message: string): InstanceType<C> & { code: string } {
+    return Object.assign(new Constructor(message) as InstanceType<C>, { code })
+  }
+
+  // Node's "Received ..." tail of an ERR_INVALID_ARG_TYPE message, worded as arg-errors.ts's receivedText words it
+  // (this function may not import it).
+  function receivedText (value: unknown): string {
     if (value === undefined || value === null) return `Received ${String(value)}`
-    if (typeof value === 'function' && value.name !== '') return `Received function ${value.name}`
+    if (typeof value === 'function') return `Received function ${value.name}`
     if (typeof value === 'object') {
-      const name = (value as { constructor?: { name?: unknown } }).constructor?.name
-      return typeof name === 'string' && name !== '' ? `Received an instance of ${name}` : 'Received [Object: null prototype]'
+      if (Object.getPrototypeOf(value) === null) return `Received [Object: null prototype]${Reflect.ownKeys(value).length === 0 ? ' {}' : ''}`
+      return `Received an instance of ${value.constructor?.name ?? 'Object'}`
     }
-    let shown: string
-    if (typeof value === 'string') {
-      const quote = !value.includes("'") ? "'" : !value.includes('"') ? '"' : !value.includes('`') && !value.includes('${') ? '`' : "'"
-      shown = `${quote}${value.replace(/\n/g, '\\n')}${quote}`
-    } else if (typeof value === 'bigint') shown = `${value}n`
-    else if (typeof value === 'number') shown = Object.is(value, -0) ? '-0' : String(value)
-    else if (typeof value === 'function') shown = '[Function (anonymous)]'
-    else shown = String(value)
-    return `Received type ${typeof value} (${shown.length > 28 ? `${shown.slice(0, 25)}...` : shown})`
+    const text = typeof value === 'string' ? (value.length > 28 ? `${value.slice(0, 25)}...` : value) : typeof value === 'bigint' ? `${value}n` : Object.is(value, -0) ? '-0' : String(value)
+    const shown = typeof value === 'string' ? (text.includes("'") ? JSON.stringify(text) : `'${text}'`) : text
+    return `Received type ${typeof value} (${shown})`
   }
 
-  function invalidTypeArg (name: string, expected: string, value: unknown): TypeError & { code: string } {
-    return nodeError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "${name}" argument must be of type ${expected}. ${describeReceived(value)}`)
+  // `expected` is the phrase after "must be": `of type string`, `an instance of Array`. A dotted name is a property.
+  function invalidArgType (name: string, expected: string, value: unknown): TypeError & { code: string } {
+    return nodeError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "${name}" ${name.includes('.') ? 'property' : 'argument'} must be ${expected}. ${receivedText(value)}`)
   }
 
-  // Node writes a number past 2**32 with an underscore every three digits, the way ERR_OUT_OF_RANGE words it.
-  function separated (digits: string): string {
-    let result = ''
-    let at = digits.length
-    const start = digits[0] === '-' ? 1 : 0
-    for (; at >= start + 4; at -= 3) result = `_${digits.slice(at - 3, at)}${result}`
-    return `${digits.slice(0, at)}${result}`
+  // `requirement` is the phrase after "It must be": `an integer`, `>= 0`. Node writes a number past 2**32 with an
+  // underscore every three digits.
+  function outOfRange (name: string, requirement: string, value: unknown): RangeError & { code: string } {
+    let text = String(value)
+    if (typeof value === 'number' && Number.isInteger(value) && Math.abs(value) > 2 ** 32) {
+      const first = text.startsWith('-') ? 1 : 0
+      let grouped = ''
+      let end = text.length
+      for (; end >= first + 4; end -= 3) grouped = `_${text.slice(end - 3, end)}${grouped}`
+      text = `${text.slice(0, end)}${grouped}`
+    }
+    return nodeError(RangeError, 'ERR_OUT_OF_RANGE', `The value of "${name}" is out of range. It must be ${requirement}. Received ${text}`)
   }
 
-  function rangeErrorArg (name: string, range: string, value: unknown): RangeError & { code: string } {
-    const received = typeof value === 'number' && Number.isInteger(value) && Math.abs(value) > 2 ** 32 ? separated(String(value)) : String(value)
-    return nodeError(RangeError, 'ERR_OUT_OF_RANGE', `The value of "${name}" is out of range. It must be ${range}. Received ${received}`)
+  // What another module holds (the built-in registry, the constants, the synchronous fs, the .env parser) is read at call
+  // time from a slot that module sets when it loads, on this target or else on the realm's global, so a bundle without that
+  // module answers by the limits the row notes name.
+  function slotOf (name: string): unknown {
+    const key = Symbol.for(`orivon.process.${name}`)
+    return (target as unknown as Record<symbol, unknown>)[key] ?? (globalThis as unknown as Record<symbol, unknown>)[key]
   }
+
+  // The synchronous calls `chdir`, `report.writeReport` and `loadEnvFile` make, which fs/fs.ts registers when it loads.
+  function filesOf (): Partial<ProcessFiles> | undefined {
+    return slotOf('fs') as Partial<ProcessFiles> | undefined
+  }
+
+  // process-a begin
 
   // Node's validateInteger: a number, whole, within the safe integers.
   function validateInteger (value: unknown, name: string): asserts value is number {
-    if (typeof value !== 'number') throw invalidTypeArg(name, 'number', value)
-    if (!Number.isInteger(value)) throw rangeErrorArg(name, 'an integer', value)
-    if (value < Number.MIN_SAFE_INTEGER || value > Number.MAX_SAFE_INTEGER) throw rangeErrorArg(name, `>= ${Number.MIN_SAFE_INTEGER} && <= ${Number.MAX_SAFE_INTEGER}`, value)
+    if (typeof value !== 'number') throw invalidArgType(name, 'of type number', value)
+    if (!Number.isInteger(value)) throw outOfRange(name, 'an integer', value)
+    if (value < Number.MIN_SAFE_INTEGER || value > Number.MAX_SAFE_INTEGER) throw outOfRange(name, `>= ${Number.MIN_SAFE_INTEGER} && <= ${Number.MAX_SAFE_INTEGER}`, value)
   }
 
   // The error a failed system call raises, with the errno names the process members meet: `kill ESRCH`.
@@ -474,7 +508,7 @@ export function installGlobals (
   }
 
   function checkListener (listener: unknown): asserts listener is ProcessListener {
-    if (typeof listener !== 'function') throw invalidTypeArg('listener', 'function', listener)
+    if (typeof listener !== 'function') throw invalidArgType('listener', 'of type function', listener)
   }
 
   function onceWrapper (this: { fired: boolean, wrapFn: ProcessListener, type: ProcessEventName, listener: ProcessListener }, ...args: unknown[]): void {
@@ -716,7 +750,7 @@ export function installGlobals (
   }
 
   function kill (pid: unknown, signal?: unknown): true {
-    if ((pid as number) != ((pid as number) | 0)) throw invalidTypeArg('pid', 'number', pid)
+    if ((pid as number) != ((pid as number) | 0)) throw invalidArgType('pid', 'of type number', pid)
     let error: number
     if (signal === ((signal as number) | 0)) error = process._kill(pid as number, signal as number)
     else {
@@ -765,14 +799,14 @@ export function installGlobals (
   }
 
   function chdir (directory?: unknown): void {
-    if (typeof directory !== 'string') throw invalidTypeArg('directory', 'string', directory)
+    if (typeof directory !== 'string') throw invalidArgType('directory', 'of type string', directory)
     if (directory === '') throw chdirError('ENOENT', directory)
     const resolved = resolveDirectory(currentDirectory, directory)
     if (resolved !== root && !resolved.startsWith(`${root}/`)) {
       throw Object.assign(new Error(`EACCES: permission denied (outside this app's files, which live under ${root}), chdir '${directory}'`), { errno: -13, code: 'EACCES', syscall: 'chdir', path: directory })
     }
-    const fs = (globalThis as unknown as Record<symbol, { statSync: (path: string, options: { throwIfNoEntry: false }) => { isDirectory: () => boolean } | undefined } | undefined>)[Symbol.for('orivon.process.fs')]
-    if (fs !== undefined) {
+    const fs = filesOf()
+    if (fs?.statSync !== undefined) {
       let found: { isDirectory: () => boolean } | undefined
       try {
         found = fs.statSync(resolved, { throwIfNoEntry: false })
@@ -793,49 +827,20 @@ export function installGlobals (
   // process-a end
 
   // process-b begin
-  // Node's own wording for the arguments it checks, as arg-errors.ts words them: this function may not import it.
-  function receivedOf (value: unknown): string {
-    if (value === undefined || value === null) return `Received ${String(value)}`
-    if (typeof value === 'function') return `Received function ${value.name}`
-    if (typeof value === 'object') return `Received an instance of ${value.constructor?.name ?? 'Object'}`
-    const text = typeof value === 'string' ? (value.length > 28 ? `${value.slice(0, 25)}...` : value) : undefined
-    const shown = text !== undefined
-      ? (text.includes("'") ? JSON.stringify(text) : `'${text}'`)
-      : typeof value === 'bigint' ? `${value}n` : Object.is(value, -0) ? '-0' : String(value)
-    return `Received type ${typeof value} (${shown})`
-  }
-
-  function invalidArgument (name: string, expected: string, value: unknown): TypeError & { code: string } {
-    return nodeError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "${name}" argument must be ${expected}. ${receivedOf(value)}`)
-  }
-
-  // An integer beyond 2^32 is written in groups of three digits split by `_`, as Node writes it.
-  function outOfRange (name: string, requirement: string, value: number): RangeError & { code: string } {
-    let text = String(value)
-    if (Number.isInteger(value) && Math.abs(value) > 2 ** 32) {
-      const first = text.startsWith('-') ? 1 : 0
-      let grouped = ''
-      let end = text.length
-      for (; end >= first + 4; end -= 3) grouped = `_${text.slice(end - 3, end)}${grouped}`
-      text = `${text.slice(0, end)}${grouped}`
-    }
-    return nodeError(RangeError, 'ERR_OUT_OF_RANGE', `The value of "${name}" is out of range. It must be ${requirement}. Received ${text}`)
-  }
-
   function validateString (value: unknown, name: string): string {
-    if (typeof value !== 'string') throw invalidArgument(name, 'of type string', value)
+    if (typeof value !== 'string') throw invalidArgType(name, 'of type string', value)
     return value
   }
 
   function validateBoolean (value: unknown, name: string): boolean {
-    if (typeof value !== 'boolean') throw invalidArgument(name, 'of type boolean', value)
+    if (typeof value !== 'boolean') throw invalidArgType(name, 'of type boolean', value)
     return value
   }
 
   // An object, or a function where `allowFunction`: never null and never an array.
   function validateObject (value: unknown, name: string, allowFunction = false): object {
     if (value === null || Array.isArray(value) || (typeof value !== 'object' && !(allowFunction && typeof value === 'function'))) {
-      throw invalidArgument(name, 'of type object', value)
+      throw invalidArgType(name, 'of type object', value)
     }
     return value as object
   }
@@ -861,7 +866,7 @@ export function installGlobals (
       if (value < 0 || value > NO_ID) throw outOfRange(name, '>= 0 && <= 4294967295', value)
       return value
     }
-    if (typeof value !== 'string') throw invalidArgument(name, 'one of type number or string', value)
+    if (typeof value !== 'string') throw invalidArgType(name, 'one of type number or string', value)
     return value
   }
 
@@ -889,7 +894,7 @@ export function installGlobals (
   }
 
   function changeGroups (groups: unknown): never {
-    if (!Array.isArray(groups)) throw invalidArgument('groups', 'an instance of Array', groups)
+    if (!Array.isArray(groups)) throw invalidArgType('groups', 'an instance of Array', groups)
     // An index, not `map`: a hole in the list is an undefined group, which Node refuses.
     const wanted: Array<number | string> = []
     for (let at = 0; at < groups.length; at++) wanted.push(identifier(groups[at], `groups[${String(at)}]`))
@@ -1094,12 +1099,6 @@ export function installGlobals (
   // header from `process` and what `os` answers, the heap from performance.memory where Chromium has it, the rest empty or
   // zero: a page has no native stack, libuv handles or limits). writeReport() writes it as JSON through the registered slot
   // Symbol.for('orivon.process.fs') that fs/fs.ts fills, so a page without `fs` throws as a folder that is not there does.
-  const SIGNALS = [
-    'SIGHUP', 'SIGINT', 'SIGQUIT', 'SIGILL', 'SIGTRAP', 'SIGABRT', 'SIGIOT', 'SIGBUS', 'SIGFPE', 'SIGKILL', 'SIGUSR1', 'SIGSEGV',
-    'SIGUSR2', 'SIGPIPE', 'SIGALRM', 'SIGTERM', 'SIGCHLD', 'SIGSTKFLT', 'SIGCONT', 'SIGSTOP', 'SIGTSTP', 'SIGTTIN', 'SIGTTOU',
-    'SIGURG', 'SIGXCPU', 'SIGXFSZ', 'SIGVTALRM', 'SIGPROF', 'SIGWINCH', 'SIGIO', 'SIGPOLL', 'SIGPWR', 'SIGSYS'
-  ]
-  const FILES = Symbol.for('orivon.process.fs')
   // Node's official Linux x64 builds are compiled against glibc 2.28, which a report names as both versions.
   const GLIBC_VERSION = '2.28'
   const reportSettings = {
@@ -1110,8 +1109,8 @@ export function installGlobals (
 
   function validateSignalName (value: unknown, name: string): void {
     const signal = validateString(value, name)
-    if (SIGNALS.includes(signal)) return
-    const capitals = SIGNALS.includes(signal.toUpperCase()) ? ' (signals must use all capital letters)' : ''
+    if (SIGNAL_NUMBERS[signal] !== undefined) return
+    const capitals = SIGNAL_NUMBERS[signal.toUpperCase()] !== undefined ? ' (signals must use all capital letters)' : ''
     throw nodeError(TypeError, 'ERR_UNKNOWN_SIGNAL', `Unknown signal: ${signal}${capitals}`)
   }
 
@@ -1228,7 +1227,7 @@ export function installGlobals (
     const name = file ?? (reportSettings.filename !== '' ? reportSettings.filename : defaultReportName())
     const path = file === undefined && reportSettings.directory !== '' ? `${reportSettings.directory.replace(/\/$/, '')}/${name}` : name
     const content = `${JSON.stringify(buildReport(event, trigger, path, err), null, reportSettings.compact ? undefined : 2)}\n`
-    const files = (globalThis as unknown as Record<symbol, { writeFileSync?: (path: string, data: string) => void } | undefined>)[FILES]
+    const files = filesOf()
     if (files?.writeFileSync === undefined) {
       throw Object.assign(new Error(`ENOENT: no such file or directory, open '${path}'`), { errno: -2, code: 'ENOENT', syscall: 'open', path })
     }
@@ -1305,21 +1304,6 @@ export function installGlobals (
   // process-b end
 
   // process-c begin
-
-  // Node's "Received ..." tail of an ERR_INVALID_ARG_TYPE message, worded as arg-errors.ts's receivedText words it
-  // (this function may not import it).
-  function receivedText (value: unknown): string {
-    if (value === undefined || value === null) return `Received ${String(value)}`
-    if (typeof value === 'function') return `Received function ${value.name}`
-    if (typeof value === 'object') return `Received an instance of ${value.constructor?.name ?? 'Object'}`
-    const text = typeof value === 'string' ? (value.length > 28 ? `${value.slice(0, 25)}...` : value) : typeof value === 'bigint' ? `${value}n` : Object.is(value, -0) ? '-0' : String(value)
-    const shown = typeof value === 'string' ? (text.includes("'") ? JSON.stringify(text) : `'${text}'`) : text
-    return `Received type ${typeof value} (${shown})`
-  }
-
-  function invalidArgType (name: string, expected: string, value: unknown): TypeError & { code: string } {
-    return nodeError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "${name}" ${name.includes('.') ? 'property' : 'argument'} must be ${expected}. ${receivedText(value)}`)
-  }
 
   // ---- warnings and uncaught errors
 
@@ -1706,16 +1690,6 @@ export function installGlobals (
   // system. Nothing here imports. What another module holds (the built-in registry, the constants, the synchronous fs,
   // the .env parser) is read at call time from a slot that module sets when it loads, on this target or else on the
   // realm's global, so a bundle without that module answers by the limits the row notes name.
-  function slotOf (name: string): unknown {
-    const key = Symbol.for(`orivon.process.${name}`)
-    return (target as unknown as Record<symbol, unknown>)[key] ?? (globalThis as unknown as Record<symbol, unknown>)[key]
-  }
-
-  // An error Node's C++ throws: its header is the plain `Error: message`, with `code` an own property and no bracket.
-  function nativeError<C extends new (message: string) => Error> (Constructor: C, code: string, message: string): InstanceType<C> & { code: string } {
-    return Object.assign(new Constructor(message) as InstanceType<C>, { code })
-  }
-
   // CPU time is not measurable from a page: both readings are the microseconds since the realm started, all of it
   // `user`, which is the most a process could have used, and a reading taken later is never smaller.
   function checkedUsage (previous: unknown): { user: number, system: number } | undefined {
@@ -1867,7 +1841,7 @@ export function installGlobals (
     if (typeof file !== 'string' && !(file instanceof Uint8Array) && !(typeof file === 'object' && typeof (file as { href?: unknown }).href === 'string')) {
       throw invalidArgType('path', 'of type string or an instance of Buffer or URL', file)
     }
-    const fs = slotOf('fs') as { readFileSync?: (path: unknown, encoding: string) => string } | undefined
+    const fs = filesOf()
     const parse = slotOf('parseEnv') as ((content: string) => Record<string, string>) | undefined
     const named = typeof file === 'string' ? file : file instanceof Uint8Array ? new TextDecoder().decode(file) : (file as { pathname: string }).pathname
     if (fs?.readFileSync === undefined || parse === undefined) {
@@ -1902,25 +1876,6 @@ export function installGlobals (
   // The tick queue is the microtask queue, which a script cannot drain by hand.
   function _tickCallback (): void {}
   // process-d end
-
-  // shared, no lane edits
-  // Node's coded error, built here because installGlobals may not import node-errors.ts's codedError: `name` stays
-  // the constructor's, `code` is set, and Node prints the header as `TypeError [CODE]: message` in the stack and in
-  // String(error). V8 writes the stack header when `stack` is first read, so the name carries the code for that read only.
-  function nodeError<C extends new (message: string) => Error> (Constructor: C, code: string, message: string): InstanceType<C> & { code: string } {
-    const error = new Constructor(message) as InstanceType<C> & { code: string }
-    error.name = `${error.name} [${code}]`
-    void error.stack
-    delete (error as { name?: string }).name
-    error.code = code
-    Object.defineProperty(error, 'toString', {
-      value (this: Error) { return `${this.name} [${code}]: ${this.message}` },
-      writable: true,
-      enumerable: false,
-      configurable: true
-    })
-    return error
-  }
 
   const process: ShimProcess = {
     // '[object process]' in Node, which is how detect-node-style checks tell it apart.
@@ -1970,8 +1925,8 @@ export function installGlobals (
     eventNames: () => process._eventsCount > 0 ? Reflect.ownKeys(process._events) : [],
     getMaxListeners: maxListeners,
     setMaxListeners (count) {
-      if (typeof count !== 'number') throw invalidTypeArg('setMaxListeners', 'number', count)
-      if (count < 0 || Number.isNaN(count)) throw rangeErrorArg('setMaxListeners', '>= 0', count)
+      if (typeof count !== 'number') throw invalidArgType('setMaxListeners', 'of type number', count)
+      if (count < 0 || Number.isNaN(count)) throw outOfRange('setMaxListeners', '>= 0', count)
       process._maxListeners = count
       return process
     },
