@@ -16,10 +16,9 @@
     "util": ["MIMEParams","MIMEType","_errnoException","_exceptionWithHostPort","aborted","debug","diff","formatWithOptions","getCallSites","getSystemErrorMap","getSystemErrorMessage","getSystemErrorName","parseArgs","parseEnv","setTraceSigInt","stripVTControlCharacters","styleText","toUSVString","transferableAbortController","transferableAbortSignal"],
     "vm": ["createScript","measureMemory"],
     "worker_threads": ["markAsUncloneable","postMessageToThread"],
-    "zlib": ["BrotliCompress","BrotliDecompress","ZstdCompress","ZstdDecompress","brotliCompress","brotliCompressSync","brotliDecompress","brotliDecompressSync","crc32","createBrotliCompress","createBrotliDecompress","createZstdCompress","createZstdDecompress","zstdCompress","zstdCompressSync","zstdDecompress","zstdDecompressSync"]
+    "zlib": ["BrotliCompress","BrotliDecompress","ZstdCompress","ZstdDecompress","brotliCompress","brotliCompressSync","brotliDecompress","brotliDecompressSync","createBrotliCompress","createBrotliDecompress","createZstdCompress","createZstdDecompress","zstdCompress","zstdCompressSync","zstdDecompress","zstdDecompressSync"]
   },
   "none": {
-    "stream": ["_isArrayBufferView","_isUint8Array","_uint8ArrayToBuffer","addAbortSignal","compose","destroy","duplexPair","getDefaultHighWaterMark","isDestroyed","isDisturbed","isErrored","isReadable","isWritable","promises","setDefaultHighWaterMark"],
-    "zlib": ["constants"]
+    "stream": ["_isArrayBufferView","_isUint8Array","_uint8ArrayToBuffer","addAbortSignal","compose","destroy","duplexPair","getDefaultHighWaterMark","isDestroyed","isDisturbed","isErrored","isReadable","isWritable","promises","setDefaultHighWaterMark"]
   }
 }
