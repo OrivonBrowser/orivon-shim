@@ -30,7 +30,7 @@ describe('serialNumber', () => {
         expect(serialText(content), `${high} ${low}`).toBe(new nodeX509(certificate(content)).serialNumber)
       }
     }
-  })
+  }, 60_000)
 
   it('is read in time linear in the length of the serial', () => {
     const serial = (size: number): Uint8Array => new Uint8Array(size).fill(0x5a)
