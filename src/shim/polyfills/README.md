@@ -118,10 +118,13 @@ pointing back at it. The tests hold each flavour to the calls Node's own `test-p
 (`tests/path-posix-cases.ts`, `tests/path-win32-cases.ts`) and, on Node 24.11.1 on Linux, to Node beside it over generated
 paths and over every kind of value that is no path.
 
-**`util.inspect`, `format`, `formatWithOptions` and `stripVTControlCharacters` are Node 24.11.1's own code.** [`util-inspect.ts`](util-inspect.ts) is `lib/internal/util/inspect.js` and [`util-format.ts`](util-format.ts) its
+**`util.inspect`, `format`, `formatWithOptions`, `stripVTControlCharacters`, `styleText` and `debuglog` are Node 24.11.1's own
+code.** [`util-inspect.ts`](util-inspect.ts) is `lib/internal/util/inspect.js` and [`util-format.ts`](util-format.ts) its
 `format`; [`util-inspect-width.ts`](util-inspect-width.ts) measures a string's columns by a table read from Node's ICU
 ([`util-inspect-width-table.ts`](util-inspect-width-table.ts), checked code point by code point in
-`tests/util-inspect-width.test.ts`). Node's primordials are the intrinsics of [`util-primordials.ts`](util-primordials.ts), taken when it loads (every
+`tests/util-inspect-width.test.ts`); [`util-style.ts`](util-style.ts) and [`util-debuglog.ts`](util-debuglog.ts) are
+`styleText` and `debuglog`, which write to `process.stderr` and read `NODE_DEBUG` once, when the module loads, as Node does
+at start. Node's primordials are the intrinsics of [`util-primordials.ts`](util-primordials.ts), taken when it loads (every
 pattern is hardened as Node's `hardenRegExp` does, and `SafeMap` and `SafeSet` keep the methods of load time), so an app that
 replaces `Array.prototype.push`, `RegExp.prototype.exec` or `Map.prototype.get` afterwards changes no answer
 (`tests/util-inspect-tamper.test.ts` breaks each in turn). `internalBinding('util')` is

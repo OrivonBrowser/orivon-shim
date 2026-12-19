@@ -1378,13 +1378,6 @@
         },
         {
           "level": "partial",
-          "members": ["debuglog"],
-          "note": "`debuglog` is active only if `NODE_DEBUG` matched when the module loaded.",
-          "report": "active only if NODE_DEBUG matched at load",
-          "absent": false
-        },
-        {
-          "level": "partial",
           "members": ["isDeepStrictEqual"],
           "note": "`isDeepStrictEqual` returns `true` for two different `URL`s and two `WeakSet`s.",
           "report": "equal for two different URLs or two WeakSets",
@@ -1413,8 +1406,8 @@
         },
         {
           "level": "full",
-          "members": ["stripVTControlCharacters"],
-          "note": "Node's own.",
+          "members": ["stripVTControlCharacters", "styleText", "debuglog", "debug"],
+          "note": "`debuglog` reads `NODE_DEBUG` once, when the module loads, as Node reads it at start; `debug` is the same function. `styleText` takes `process.stdout` and `process.stderr` as the streams it checks.",
           "report": "",
           "absent": false
         },
@@ -1423,13 +1416,6 @@
           "members": ["types"],
           "note": "The same object as `util/types`.",
           "report": "see util/types",
-          "absent": false
-        },
-        {
-          "level": "unsupported",
-          "members": ["styleText", "debug"],
-          "note": "Each reads as a function that refuses when called, so a test such as `if (util.styleText)` is true and the call then refuses.",
-          "report": "not built: a call throws by name",
           "absent": false
         },
         {

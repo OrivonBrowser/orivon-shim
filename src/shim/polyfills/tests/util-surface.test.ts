@@ -1,10 +1,10 @@
 // The `util` module target beyond inherits (polyfills/tests/util.test.ts): the `util`
-// package's types/deprecate/callbackify, Node's own format, inspect and their companions (their tests are util-format
-// and util-inspect), a Node-exact promisify, and the members the package predates.
+// package's types/deprecate/callbackify, Node's own format, inspect and their companions (their tests are util-format,
+// util-inspect, util-style and util-debuglog), a Node-exact promisify, and the members the package predates.
 
 import { format as nodeFormat, stripVTControlCharacters as nodeStrip } from 'node:util'
 import { describe, expect, it, vi } from 'vitest'
-import util, { _extend, callbackify, format, formatWithOptions, inspect, isArray, isDeepStrictEqual, promisify, stripVTControlCharacters, TextDecoder, TextEncoder, types } from '../util.js'
+import util, { _extend, callbackify, debug, debuglog, format, formatWithOptions, inspect, isArray, isDeepStrictEqual, promisify, stripVTControlCharacters, styleText, TextDecoder, TextEncoder, types } from '../util.js'
 
 describe('promisify', () => {
   it('resolves with the callback\'s value and rejects with its error', async () => {
@@ -50,10 +50,14 @@ describe('the members built here', () => {
     expect(util.inspect).toBe(inspect)
   })
 
-  it('formatWithOptions and stripVTControlCharacters answer where they used to refuse', () => {
+  it('formatWithOptions, stripVTControlCharacters, styleText, debuglog and debug answer where they used to refuse', () => {
     expect(formatWithOptions({ colors: true }, '%s', 1)).toBe('1')
     expect(formatWithOptions({ colors: true }, 1)).toBe('\u001b[33m1\u001b[39m')
     expect(stripVTControlCharacters('\u001b[31mred\u001b[39m')).toBe(nodeStrip('\u001b[31mred\u001b[39m'))
+    expect(styleText('red', 'x', { validateStream: false })).toBe('\u001b[31mx\u001b[39m')
+    expect(typeof debuglog('surface')).toBe('function')
+    expect(debug).toBe(debuglog)
+    expect(util.styleText).toBe(styleText)
   })
 
   it('types.isProxy, isExternal and isModuleNamespaceObject answer instead of throwing', async () => {
