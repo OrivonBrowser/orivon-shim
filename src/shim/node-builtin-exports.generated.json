@@ -1273,6 +1273,14 @@
         "promises"
       ]
     },
+    "readline/promises": {
+      "functions": [
+        "Interface",
+        "Readline",
+        "createInterface"
+      ],
+      "data": []
+    },
     "http2": {
       "functions": [
         "Http2ServerRequest",

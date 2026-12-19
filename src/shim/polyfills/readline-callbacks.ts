@@ -1,6 +1,6 @@
 // `readline.cursorTo`, `moveCursor`, `clearLine` and `clearScreenDown`: the escape sequences that move the cursor and erase text,
-// written to any stream that has `write`. Node 24.11.1's `internal/readline/callbacks`, with its validators as this package's
-// argument errors.
+// written to any stream that has `write`. Node 24.11.1's `internal/readline/callbacks`, with its validators and errors from
+// events-validate.ts, which build Node's whole error: class, code, message and the code in its text.
 //
 // Copyright Joyent, Inc. and other Node contributors.
 //
@@ -23,8 +23,7 @@
 // OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
 // USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-import { invalidArgType } from '../arg-errors.js'
-import { codedError } from '../node-errors.js'
+import { nodeError, validateFunction } from './events-validate.js'
 import { CSI } from './readline-utils.js'
 
 /** What these functions write to: a stream, or anything with a `write` that takes the text and a callback. */
@@ -41,14 +40,10 @@ const {
   kClearToLineEnd
 } = CSI
 
-function validateCallback (callback: unknown): void {
-  if (typeof callback !== 'function') throw invalidArgType('callback', 'of type function', callback)
-}
-
 /** Moves the cursor to the x and y coordinate on the given stream. */
 export function cursorTo (stream: CursorStream | null | undefined, x: unknown, y?: unknown, callback?: Callback): boolean {
   if (callback !== undefined) {
-    validateCallback(callback)
+    validateFunction(callback, 'callback')
   }
 
   if (typeof y === 'function') {
@@ -56,15 +51,15 @@ export function cursorTo (stream: CursorStream | null | undefined, x: unknown, y
     y = undefined
   }
 
-  if (Number.isNaN(x)) throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', "The argument 'x' is invalid. Received NaN")
-  if (Number.isNaN(y)) throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', "The argument 'y' is invalid. Received NaN")
+  if (Number.isNaN(x)) throw nodeError(TypeError, 'ERR_INVALID_ARG_VALUE', "The argument 'x' is invalid. Received NaN")
+  if (Number.isNaN(y)) throw nodeError(TypeError, 'ERR_INVALID_ARG_VALUE', "The argument 'y' is invalid. Received NaN")
 
   if (stream === null || stream === undefined || (typeof x !== 'number' && typeof y !== 'number')) {
     if (typeof callback === 'function') process.nextTick(callback, null)
     return true
   }
 
-  if (typeof x !== 'number') throw codedError(TypeError, 'ERR_INVALID_CURSOR_POS', 'Cannot set cursor row without setting its column')
+  if (typeof x !== 'number') throw nodeError(TypeError, 'ERR_INVALID_CURSOR_POS', 'Cannot set cursor row without setting its column')
 
   const data = typeof y !== 'number' ? CSI`${x + 1}G` : CSI`${y + 1};${x + 1}H`
   return stream.write(data, callback)
@@ -73,7 +68,7 @@ export function cursorTo (stream: CursorStream | null | undefined, x: unknown, y
 /** Moves the cursor relative to its current location. */
 export function moveCursor (stream: CursorStream | null | undefined, dx: number, dy: number, callback?: Callback): boolean {
   if (callback !== undefined) {
-    validateCallback(callback)
+    validateFunction(callback, 'callback')
   }
 
   if (stream === null || stream === undefined || !(dx || dy)) {
@@ -106,7 +101,7 @@ export function moveCursor (stream: CursorStream | null | undefined, dx: number,
  */
 export function clearLine (stream: CursorStream | null | undefined, dir: number, callback?: Callback): boolean {
   if (callback !== undefined) {
-    validateCallback(callback)
+    validateFunction(callback, 'callback')
   }
 
   if (stream === null || stream === undefined) {
@@ -121,7 +116,7 @@ export function clearLine (stream: CursorStream | null | undefined, dir: number,
 /** Clears the screen from the current position of the cursor down. */
 export function clearScreenDown (stream: CursorStream | null | undefined, callback?: Callback): boolean {
   if (callback !== undefined) {
-    validateCallback(callback)
+    validateFunction(callback, 'callback')
   }
 
   if (stream === null || stream === undefined) {

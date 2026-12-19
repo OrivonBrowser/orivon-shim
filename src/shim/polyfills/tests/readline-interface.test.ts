@@ -429,7 +429,12 @@ describe('the arguments of createInterface', () => {
     ['a bad escapeCodeTimeout: NaN', { input: new PassThrough(), escapeCodeTimeout: NaN }],
     ['a bad escapeCodeTimeout: a string', { input: new PassThrough(), escapeCodeTimeout: 'x' }],
     ['a bad signal', { input: new PassThrough(), signal: 5 }],
-    ['a null signal', { input: new PassThrough(), signal: null }]
+    ['a null signal', { input: new PassThrough(), signal: null }],
+    ['a bad historySize: a string', { input: new PassThrough(), historySize: 'x' }],
+    ['a bad historySize: negative', { input: new PassThrough(), historySize: -1 }],
+    ['a bad historySize: NaN', { input: new PassThrough(), historySize: NaN }],
+    ['a bad history: a string', { input: new PassThrough(), history: 'x' }],
+    ['a bad history: an object', { input: new PassThrough(), history: {} }]
   ])('answers %s as Node does', (_name, argument) => {
     const results: Record<string, unknown> = {}
     for (const [name, impl] of implementations) {
@@ -437,26 +442,6 @@ describe('the arguments of createInterface', () => {
       results[name] = attempt(() => { const rl = impl.createInterface(options as never); rl.close(); return 'made' })
     }
     expect(results.shim).toEqual(results.node)
-  })
-
-  // The history manager's own argument errors come from the package's `arg-errors`: Node's class, code and message, without
-  // the code in brackets that Node puts in the first line of the stack and in `String(error)`.
-  it.each([
-    ['a bad historySize: a string', { historySize: 'x' }],
-    ['a bad historySize: negative', { historySize: -1 }],
-    ['a bad historySize: NaN', { historySize: NaN }],
-    ['a bad history: a string', { history: 'x' }],
-    ['a bad history: an object', { history: {} }]
-  ])('answers %s with the class, code and message Node gives', (_name, argument) => {
-    const results: Record<string, unknown> = {}
-    for (const [name, impl] of implementations) {
-      try { impl.createInterface({ input: new PassThrough(), ...argument } as never).close(); results[name] = 'made' } catch (error) {
-        const { name: errorName, code, message } = error as { name: string, code: string, message: string }
-        results[name] = { errorName, code, message, ctor: (error as object).constructor.name, instance: error instanceof TypeError || error instanceof RangeError }
-      }
-    }
-    expect(results.shim).toEqual(results.node)
-    expect(results.node).not.toBe('made')
   })
 
   it('throws a plain TypeError, with no code, when called with no argument, and ERR_INVALID_ARG_VALUE for a completer', () => {
@@ -720,9 +705,8 @@ describe('the shape of Interface', () => {
     })
     const node = shape(nodeReadline) as Array<[string, string, boolean, boolean, boolean, string]>
     const shim = shape(shimReadline as unknown as Readline) as typeof node
-    // `promises` is the module of readline/promises, which a later part of this category adds.
-    expect(shim.filter(([name]) => name !== 'promises')).toEqual(node.filter(([name]) => name !== 'promises'))
-    expect(Object.keys(shimReadline)).toEqual(Object.keys(nodeReadline).filter((name) => name !== 'promises'))
+    expect(shim).toEqual(node)
+    expect(Object.keys(shimReadline)).toEqual(Object.keys(nodeReadline))
   })
 
   it('is the module\'s own Interface and createInterface that the interface file exports', () => {

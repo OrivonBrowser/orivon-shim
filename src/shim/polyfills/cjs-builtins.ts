@@ -29,6 +29,7 @@ import processModule from './process.js'
 import perfHooks from './perf-hooks.js'
 import querystring from './querystring.js'
 import readline from './readline.js'
+import readlinePromises from './readline-promises.js'
 import stream from 'stream'
 import streamPromises from './stream-promises.js'
 import stringDecoder from './string-decoder.js'
@@ -44,7 +45,7 @@ import zlib from './zlib.js'
 const registry = new Map<string, unknown>(Object.entries({
   assert, async_hooks: asyncHooks, buffer, console: consoleModule, constants, crypto, diagnostics_channel: diagnosticsChannel,
   dgram, dns, 'dns/promises': dnsPromises, events, fs, 'fs/promises': fsPromises, http, http2, https, net, os, path,
-  'path/posix': path, process: processModule, perf_hooks: perfHooks, querystring, readline, stream, 'stream/promises': streamPromises,
+  'path/posix': path, process: processModule, perf_hooks: perfHooks, querystring, readline, 'readline/promises': readlinePromises, stream, 'stream/promises': streamPromises,
   string_decoder: stringDecoder, timers, 'timers/promises': timersPromises, tls, tty, url, util, 'util/types': utilTypes, vm, zlib
 }))
 

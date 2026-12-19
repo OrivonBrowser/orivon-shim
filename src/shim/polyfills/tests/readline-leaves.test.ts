@@ -403,7 +403,7 @@ function operate (History: HistoryClass, options: object, seed: number, steps: n
   const history = new History(context as unknown as ReplHistoryContext, options)
   const random = seeded(seed)
   const lines = ['ls', 'cd ..', 'a\nb', 'a\nb\nc', ' ', '', 'ls', 'git status', 'x\ry', 'ls -l', '  trimmed  ', 'git commit']
-  const searches = ['', 'l', 'git', 'a', 'zzz', undefined]
+  const searches: Array<string | null | undefined> = ['', 'l', 'git', 'a', 'zzz', undefined, null]
   const log: unknown[] = []
   for (let step = 0; step < steps; step++) {
     const roll = random()
