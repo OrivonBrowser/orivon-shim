@@ -2,12 +2,22 @@
 // the next number from 2, and goes back when the child ends. The registry belongs to the realm that started the children:
 // a forked child that starts children of its own sees those, and never the page's or a sibling's. globals.ts may not import
 // this module, so it reads the registered slot `Symbol.for('orivon.process.pids')` on the realm's global object, which this
-// module fills when it loads; with no child_process in the bundle the slot is unset and every other pid is `ESRCH`.
+// module fills when it loads; with no child_process in the bundle the slot is unset and every other pid is `ESRCH`. A child
+// is also listed with the realm's other pending resources (`process.getActiveResourcesInfo()`, `_getActiveHandles()`) as
+// a `ProcessWrap`, through the slot `Symbol.for('orivon.process.resources')` that `process` registers when it installs.
 
 /** What a registered child is asked: `ChildProcess.kill`. */
 export interface PidTarget {
   kill (signal?: string | number): boolean
 }
+
+/** What `process` registers for a module that starts something the realm waits on (globals-types.ts's ProcessResources). */
+interface ResourceRegistry {
+  add: (kind: string, owner: object) => void
+  remove: (owner: object) => void
+}
+
+const resources = (): ResourceRegistry | undefined => (globalThis as Record<symbol, ResourceRegistry | undefined>)[Symbol.for('orivon.process.resources')]
 
 const children = new Map<number, PidTarget>()
 let nextPid = 2
@@ -16,12 +26,16 @@ let nextPid = 2
 export function registerChild (child: PidTarget): number {
   const pid = nextPid++
   children.set(pid, child)
+  resources()?.add('ProcessWrap', child)
   return pid
 }
 
 /** A child that has ended no longer answers a signal. */
 export function releaseChild (pid: number | undefined): void {
-  if (pid !== undefined) children.delete(pid)
+  if (pid === undefined) return
+  const child = children.get(pid)
+  children.delete(pid)
+  if (child !== undefined) resources()?.remove(child)
 }
 
 /**
