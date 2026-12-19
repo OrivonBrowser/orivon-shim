@@ -229,7 +229,7 @@ function takeField (fields: Asn1[], number: number): Asn1 | undefined {
 }
 
 /** RSASSA-PSS parameters, the defaults filled in; `unbuilt` where a digest is one this build does not compute. */
-function readPssParams (parameters: Asn1 | undefined): { hash: DigestName | 'unbuilt', mgf1Hash: DigestName | 'unbuilt', saltLength: number } {
+export function readPssParams (parameters: Asn1 | undefined): { hash: DigestName | 'unbuilt', mgf1Hash: DigestName | 'unbuilt', saltLength: number } {
   if (parameters === undefined || parameters.tag !== SEQUENCE) return fail()
   const fields = childrenOf(parameters)
   const hashField = takeField(fields, 0)
@@ -248,9 +248,14 @@ function readPssParams (parameters: Asn1 | undefined): { hash: DigestName | 'unb
   return { hash: hashField === undefined ? 'sha1' : hashOf(hashField), mgf1Hash, saltLength }
 }
 
-function verifyPss (key: AsymmetricKey, spkac: Spkac, api: string): boolean {
+/**
+ * Whether an RSASSA-PSS signature checks under `key`: the digest, the mask digest and the salt length come from the
+ * algorithm identifier's `parameters` (`readPssParams` fails the parameters OpenSSL refuses, which is a signature that does
+ * not verify), held to the restriction of a key that has one.
+ */
+export function verifyPss (key: AsymmetricKey, parameters: Asn1 | undefined, signed: Uint8Array, signature: Uint8Array, api: string): boolean {
   if (key.kind !== 'rsa' && key.kind !== 'rsa-pss') return false
-  const params = readPssParams(spkac.signatureAlgorithm.parameters)
+  const params = readPssParams(parameters)
   if (params.hash === 'unbuilt' || params.mgf1Hash === 'unbuilt') {
     throw refuseShim(api, 'unimplemented', `${api}: the signature names a digest this build does not compute. It computes md5, sha1, sha224, sha256, sha384, sha512 and ripemd160.`)
   }
@@ -258,7 +263,7 @@ function verifyPss (key: AsymmetricKey, spkac: Spkac, api: string): boolean {
   const own = key.pss
   if (own !== undefined && (own.hash !== wanted.hash || own.mgf1Hash !== wanted.mgf1Hash || wanted.saltLength < own.saltLength)) return false
   // The signature's parameters, and the salt length they name exactly, held as a key's restriction is.
-  return verifyRsa({ kind: 'rsa-pss', n: key.n, e: key.e, pss: wanted }, undefined, spkac.signed, spkac.signature, { padding: undefined, saltLength: undefined })
+  return verifyRsa({ kind: 'rsa-pss', n: key.n, e: key.e, pss: wanted }, undefined, signed, signature, { padding: undefined, saltLength: undefined })
 }
 
 function verifySignature (spkac: Spkac, api: string): boolean {
@@ -282,7 +287,7 @@ function verifySignature (spkac: Spkac, api: string): boolean {
         return verifyEcdsa(key, digestNamed(kind.digest!).hash(spkac.signed), spkac.signature, 'der')
       }
       case 'ed25519': return key.kind === 'ed25519' && verifyEd25519(key.publicKey, spkac.signed, spkac.signature)
-      case 'rsa-pss': return verifyPss(key, spkac, api)
+      case 'rsa-pss': return verifyPss(key, spkac.signatureAlgorithm.parameters, spkac.signed, spkac.signature, api)
       default: return false
     }
   } catch (error) {
