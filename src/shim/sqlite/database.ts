@@ -44,6 +44,8 @@ const SQLITE_NOMEM = 7
 
 const states = new WeakMap<object, DatabaseState>()
 const forgotten = new FinalizationRegistry<DatabaseState>((state) => { closeState(state) })
+/** The state of every connection open now. It holds no `DatabaseSync`, so a connection nobody references is still collected and closed. */
+const openStates = new Set<DatabaseState>()
 
 const SQLITE_TYPE = Symbol.for('sqlite-type')
 const INT32_MIN = -(2 ** 31)
@@ -72,6 +74,7 @@ function closeState (state: DatabaseState): void {
   if (state.pointer === 0) return
   for (const statement of [...state.statements]) finalizeStatement(statement)
   deleteSessionsOf(state)
+  openStates.delete(state)
   state.sqlite3.capi.sqlite3_close_v2(state.pointer)
   state.pointer = 0
   if (state.authorizer !== undefined) state.sqlite3.wasm.uninstallFunction(state.authorizer)
@@ -97,6 +100,20 @@ function configure (sqlite3: Sqlite3, db: number, setting: number, enabled: bool
 /** Registers a scalar function on an open `database` under `definition`'s rules: the route the `better-sqlite3` adapter takes, since its options and value rules are not Node's. */
 export function registerScalarFunction (database: DatabaseSync, definition: ScalarFunction): void {
   defineScalarFunction(live(stateOf(database)), definition)
+}
+
+/** The file of every database held open now by any connection of this engine, the main one and each attached one, as the connection was given it: a file in use, which a copy must not replace. */
+export function heldDatabaseFiles (): string[] {
+  const files: string[] = []
+  for (const { sqlite3, pointer } of openStates) {
+    for (let index = 0; ; index++) {
+      const name = sqlite3.capi.sqlite3_db_name(pointer, index)
+      if (name === null) break
+      const file = sqlite3.capi.sqlite3_db_filename(pointer, name)
+      if (file !== null && file !== '') files.push(file)
+    }
+  }
+  return files
 }
 
 /** The bytes of the database `schema` of an open `database`, as SQLite would write its file: the route for a database in memory, which no VFS serves. */
@@ -211,6 +228,7 @@ export class DatabaseSync {
       throw error
     }
     Object.assign(state, { sqlite3, pointer: db })
+    openStates.add(state)
     forgotten.register(this, state, state)
   }
 

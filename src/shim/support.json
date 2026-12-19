@@ -2127,7 +2127,7 @@
         {
           "level": "different",
           "members": ["backup"],
-          "note": "The copy is made in one compacted step and renamed over the destination, so `progress` runs once, with no pages remaining, and the pages written can be fewer than Node's. A file destination needs a forked child or an isolated Worker.",
+          "note": "The copy is made in one compacted step and renamed over the destination, so `progress` runs once, with no pages remaining, and the pages written can be fewer than Node's. A destination that is a database any connection of the app has open, or its journal, is refused, and so is the `-wal` or `-shm` of one (as `file is not a database`, even when no such file exists, where Node writes the copy). A file destination needs a forked child or an isolated Worker.",
           "report": "the copy is one compacted step; progress runs once",
           "absent": false
         }

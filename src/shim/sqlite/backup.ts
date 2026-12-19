@@ -3,7 +3,7 @@
 // README.md, Design notes says what that changes.
 
 import { codedError } from '../node-errors.js'
-import { directoryOf, holdsFile, replaceWithCopy, schemaIdentifier, writeCopy } from './backup-copy.js'
+import { directoryOf, heldAs, notADatabase, replaceWithCopy, schemaIdentifier, writeCopy } from './backup-copy.js'
 import { DatabaseSync } from './database.js'
 import { sqliteEngine } from './engine.js'
 import { invalidArgType, invalidState, sqliteError } from './errors.js'
@@ -94,9 +94,9 @@ async function copyDatabase (database: DatabaseSync, request: Request): Promise<
   const known = (database.prepare('PRAGMA database_list').all() as Array<{ name: string }>).some(({ name }) => name.toLowerCase() === source.toLowerCase())
   if (!known && source.toLowerCase() !== 'temp') throw sqliteError(sqlite3, 0, `unknown database ${source}`)
   const sourcePages = pragma(database, source, 'page_count')
-  if (files !== undefined && holdsFile(files, database, destination)) {
-    throw sqliteError(sqlite3, 0, 'cannot back up over a database this connection has open')
-  }
+  const held = files === undefined ? undefined : heldAs(files, destination)
+  if (held === 'log') throw notADatabase(sqlite3)
+  if (held === 'database') throw sqliteError(sqlite3, 0, 'cannot back up over a database this connection has open')
   if (database.isTransaction) throw sqliteError(sqlite3, 0, 'cannot back up a database from within a transaction')
   const done = (pages: number): void => { if (request.progress !== undefined) Reflect.apply(request.progress, null, [{ totalPages: pages, remainingPages: 0 } satisfies Progress]) }
   if (files === undefined) {
