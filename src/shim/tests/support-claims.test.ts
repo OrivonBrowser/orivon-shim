@@ -244,13 +244,19 @@ describe('where a member works but not as Node does', () => {
     expect((shim.fileURLToPath as (url: string, options: object) => string)('file:///C:/x/y', { windows: true })).toBe('/C:/x/y')
   })
 
-  it('timers/promises rejects an aborted sleep with a plain Error named AbortError, and takes a delay that is not a number', async () => {
+  it('timers/promises rejects an aborted sleep with Node\'s AbortError, and refuses a delay that is not a number', async () => {
     const shim = await import('../polyfills/timers-promises.js')
     const error = await shim.setTimeout(10, 'x', { signal: AbortSignal.abort() }).catch((caught: unknown) => caught) as Error & { code?: string }
+    const theirs = await nodeSleep(10, 'x', { signal: AbortSignal.abort() }).catch((caught: unknown) => caught) as Error & { code?: string }
     expect(error.name).toBe('AbortError')
-    expect(Object.getPrototypeOf(error)).toBe(Error.prototype)
-    expect(await fate(shim.setTimeout('abc' as never, 'v'))).toBe('resolved')
+    expect(error.code).toBe('ABORT_ERR')
+    expect(Object.getPrototypeOf(error)).not.toBe(Error.prototype)
+    expect(Object.getPrototypeOf(error).constructor.name).toBe(Object.getPrototypeOf(theirs).constructor.name)
+    expect(Object.keys(error)).toEqual(Object.keys(theirs))
+    expect(await fate(shim.setTimeout('abc' as never, 'v'))).toBe('rejected')
     expect(await fate(nodeSleep('abc' as never, 'v'))).toBe('rejected')
+    const refused = await shim.setTimeout('abc' as never, 'v').catch((caught: unknown) => caught) as Error & { code?: string }
+    expect(refused.code).toBe('ERR_INVALID_ARG_TYPE')
   })
 
   it('buffer lacks base64url and copyBytesFrom, and reports a smaller kMaxLength', async () => {

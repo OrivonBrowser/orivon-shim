@@ -167,3 +167,19 @@ The platform's own classes (`URL`, `URLSearchParams`) carry no Node `inspect.cus
 object. `tests/util-inspect.test.ts` and `tests/util-format.test.ts` hold the port to `node:util` over the corpus of
 `tests/util-inspect-cases.ts`, in 24 sets of options. No package stands under the engine: `node-inspect-extracted` prints what Node prints for 4,683 of that corpus's 4,872
 cases, the port for all 4,872.
+
+**`console.Console` and `timers/promises` are Node 24.11.1's own code.** [`console-class.ts`](console-class.ts) is
+`lib/internal/console/constructor.js`: `new Console(stream)` and `new Console({ stdout, stderr, colorMode, inspectOptions,
+groupIndentation, ignoreErrors })`, the per-instance bound methods, `Symbol.hasInstance` (so the page's console is an instance
+of it, as Node's global is), `log`, `table`, `group`, `count`, `assert` and `dir` over [`util-format.ts`](util-format.ts) and
+[`util-inspect.ts`](util-inspect.ts), the grid of [`console-table.ts`](console-table.ts) (`internal/cli_table`) and the timers of
+[`console-time.ts`](console-time.ts) (`time`, `timeEnd`, `timeLog`, reading `process.hrtime` at call time). Its differences from
+Node are the ones the `console` rows of [`../support.json`](../support.json) state: Node's `kResistStopPropagation` abort
+listener is missing, a stream with no `once`, `listenerCount` or `removeListener` is written to directly where Node throws, a
+Map or Set iterator prints a `table` with no rows, and no trace event is emitted. [`console.ts`](console.ts) sets `Console` on the
+page's console when it loads. [`timers-promises.ts`](timers-promises.ts) is `lib/timers/promises.js` over the page's timer
+functions, which it reads from `globalThis` at call time so a wrapper installed on `setTimeout`, `setInterval`, `setImmediate`
+or `queueMicrotask` after load still sees every call; [`abort-error.ts`](abort-error.ts) is Node's `AbortError`. `setInterval` is
+an async generator, which gives Node's queueing and its count of missed ticks without code of its own. The tests run Node's
+own `Console` and `timers/promises` beside the shim (`tests/console-class.test.ts`, `tests/timers-promises.test.ts`) and compare
+output, errors and call order.

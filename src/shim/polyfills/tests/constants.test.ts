@@ -43,6 +43,19 @@ describe('constants', () => {
     })
   })
 
+  it('has defaultCipherList beside defaultCoreCipherList: Node\'s string, a read-only enumerable data property', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(constants, 'defaultCipherList')
+    expect(descriptor).toMatchObject({ writable: false, enumerable: true, configurable: false })
+    expect(typeof constants.defaultCipherList).toBe('string')
+    expect(constants.defaultCipherList).toBe(constants.defaultCoreCipherList)
+    expect(Object.keys(constants).slice(-2)).toEqual(['defaultCoreCipherList', 'defaultCipherList'])
+    // Node's module has it only when `crypto` was loaded before `constants` was (it copies crypto's value then).
+    if (Object.hasOwn(real, 'defaultCipherList')) {
+      expect(descriptor).toEqual(Object.getOwnPropertyDescriptor(real, 'defaultCipherList'))
+      expect(constants.defaultCoreCipherList).toBe(real.defaultCoreCipherList)
+    }
+  })
+
   it('is data, frozen like the rest of the shim\'s constant tables', () => {
     expect(Object.isFrozen(constants)).toBe(true)
     expect(Object.values(constants).every((value) => typeof value === 'number' || typeof value === 'string')).toBe(true)
