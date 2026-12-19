@@ -8,7 +8,7 @@
 import nodePath from 'node:path'
 import * as nodeUrl from 'node:url'
 import { parse as legacyParse } from 'node:url'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Buffer as ShimBuffer } from '../buffer.js'
 import { fileURLToPath, fileURLToPathBuffer, pathToFileURL, URLPattern, urlToHttpOptions } from '../url.js'
 import url from '../url.js'
@@ -186,6 +186,34 @@ describe('url.pathToFileURL', () => {
     }
     for (const path of ['C:\\a b\\c#d?e%f', '\\\\nas\\share\\x y', 'C:\\\u00e9']) {
       expect(fileURLToPath(pathToFileURL(path, { windows: true }), { windows: true })).toBe(path)
+    }
+  })
+})
+
+/** A `URL` that refuses `file://C:/x`, `file://c:/x` and `file://C:` as Chromium's parser does, and parses everything else as the real one. */
+function urlRefusingDriveHost (Real: typeof URL): typeof URL {
+  return class extends Real {
+    constructor (input: string | URL, base?: string | URL) {
+      if (/^file:\/\/[a-z]:(?:[/\\?#]|$)/i.test(String(input))) throw new TypeError('Invalid URL')
+      super(input, base)
+    }
+  }
+}
+
+describe('url.pathToFileURL where the URL parser refuses a drive letter after file://', () => {
+  const RealUrl = globalThis.URL
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it.each(['C:\\foo\\', 'c:/x', 'D:\\a\\..\\..\\b', 'C:', 'C:\\', 'C:foo', 'z:\\dir with space\\f#.txt', 'C:\\\u00e9', 'C:/foo/bar/'])('%j is the URL Node makes of it', (path) => {
+    vi.stubGlobal('URL', urlRefusingDriveHost(RealUrl))
+    expect(() => new URL('file://C:/x')).toThrow(TypeError)
+    expect(pathToFileURL(path, { windows: true }).href).toBe(nodeUrl.pathToFileURL(path, { windows: true }).href)
+  })
+
+  it('still reads a UNC path and a POSIX path as before', () => {
+    vi.stubGlobal('URL', urlRefusingDriveHost(RealUrl))
+    for (const [path, windows] of [['\\\\nas\\share\\x', true], ['/tmp/a b', false], ['/c:/x', false], ['\\\\?\\C:\\foo', true]] as const) {
+      expect(pathToFileURL(path, { windows }).href).toBe(nodeUrl.pathToFileURL(path, { windows }).href)
     }
   })
 })

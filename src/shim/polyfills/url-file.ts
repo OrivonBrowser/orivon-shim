@@ -240,7 +240,9 @@ function encodePathChars (path: string, windows: boolean): string {
 function urlFromPath (path: string, windows: boolean, original: string, hostname?: string): URL {
   let url: URL
   try {
-    url = new URL(`file://${encodePathChars(path, windows)}`)
+    // A drive path has no leading `/`: `file:///C:/x` is read as a drive by every engine, where `file://C:/x` is read as a host by some.
+    const encoded = encodePathChars(path, windows)
+    url = new URL(`file://${encoded.startsWith('/') ? '' : '/'}${encoded}`)
   } catch {
     throw invalidUrl(original)
   }
