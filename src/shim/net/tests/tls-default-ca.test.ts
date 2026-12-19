@@ -1,23 +1,21 @@
-// tls.rootCertificates, tls.getCACertificates and tls.setDefaultCACertificates, run beside Node's own: the same
-// arguments go to both, and what each answers, throws, and holds afterwards must be the same. Node's list is the one
-// the shim's file was written from (the check is skipped under another Node release), and Node's setDefaultCACertificates
-// is process-wide, so every case ends by putting Node's default list back. The last block reads what tls.connect sends
-// of the list, over a stubbed orivon.net.connectSecure.
+// tls.setDefaultCACertificates and the PEM reader behind it, run beside Node's own: the same arguments go to both, and
+// what each answers, throws, and holds afterwards must be the same. The certificates are the ones `node:tls` ships as
+// `rootCertificates`, and Node's setDefaultCACertificates is process-wide, so every case ends by putting Node's default
+// list back. The last block reads what tls.connect sends of the list, over a stubbed orivon.net.connectSecure.
 
 import nodeTls from 'node:tls'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Buffer as PageBuffer } from 'buffer'
-import { ROOT_CERTIFICATES } from '../root-certificates.js'
-import { ROOT_CERTIFICATES_NODE_VERSION } from '../root-certificates.generated.js'
 import { certificatesIn, pemOf } from '../tls-pem.js'
 import { createFakeTcpSocket } from '../../tests/support/fake-tcp-socket.js'
 import type { Orivon } from '../../../contracts/capability-api.js'
 
 type TlsShim = typeof import('../tls.js')
+type DefaultCa = typeof import('../tls-default-ca.js')
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 
-const SAME_NODE = process.versions.node === ROOT_CERTIFICATES_NODE_VERSION
 const NODE_HAS_THE_API = typeof nodeTls.setDefaultCACertificates === 'function'
+const ROOT_CERTIFICATES: readonly string[] = nodeTls.rootCertificates
 const [FIRST, SECOND, THIRD] = ROOT_CERTIFICATES as unknown as [string, string, string]
 
 /** One certificate's PEM body, whole, and its DER. */
@@ -25,14 +23,13 @@ const BODY = FIRST.split('\n').slice(1, -1).join('')
 const DER = PageBuffer.from(BODY, 'base64')
 const armoured = (base64: string, name = 'CERTIFICATE', end = name): string => `-----BEGIN ${name}-----\n${base64}\n-----END ${end}-----\n`
 
-/** What Node answers before anything in this file has set a list: its own bundle, in its own array. */
-const NODE_UNTOUCHED_DEFAULT = NODE_HAS_THE_API ? nodeTls.getCACertificates('default') : []
-
 let shim: TlsShim
+let defaultCa: DefaultCa
 
 beforeEach(async () => {
   vi.resetModules()
   shim = await import('../tls.js')
+  defaultCa = await import('../tls-default-ca.js')
 })
 
 afterEach(() => {
@@ -50,34 +47,15 @@ function outcome (call: () => unknown): unknown {
   }
 }
 
+/** The list the shim holds, empty while none is set. */
+const held = (): readonly string[] => defaultCa.configuredCACertificates() ?? []
+
 /** The default list a module holds, sorted: Node answers in the order of its own store, the shim in the order it was given. */
-const defaults = (tls: { getCACertificates: () => readonly string[] }): string[] => [...tls.getCACertificates()].sort()
+const defaults = (tls: typeof nodeTls | TlsShim): string[] => [...(tls === shim ? held() : nodeTls.getCACertificates())].sort()
 
-describe('the bundled list', () => {
-  it.skipIf(!SAME_NODE)('is the list of the Node it was written from, entry for entry', () => {
-    expect([...ROOT_CERTIFICATES]).toEqual([...nodeTls.rootCertificates])
-    expect(ROOT_CERTIFICATES).toHaveLength(146)
-  })
-
-  it('is one frozen array that tls.rootCertificates, the default export and getCACertificates("bundled") all hand out', () => {
-    expect(Object.isFrozen(ROOT_CERTIFICATES)).toBe(true)
-    expect(Object.isFrozen(shim.rootCertificates)).toBe(true)
-    expect(shim.rootCertificates).toEqual(ROOT_CERTIFICATES)
-    expect(shim.default.rootCertificates).toBe(shim.rootCertificates)
-    expect(shim.getCACertificates('bundled')).toBe(shim.rootCertificates)
-    expect((shim.default as unknown as { getCACertificates: (type: string) => unknown }).getCACertificates('bundled')).toBe(shim.rootCertificates)
-  })
-
-  it('cannot be assigned over, as Node cannot: the default export holds a getter', () => {
-    const descriptor = Object.getOwnPropertyDescriptor(nodeTls, 'rootCertificates')
-    expect(typeof descriptor?.get).toBe('function')
-    expect(descriptor?.set).toBeUndefined()
-    expect(() => { (shim.default as unknown as { rootCertificates: unknown }).rootCertificates = [] }).toThrow(TypeError)
-    expect(() => { (nodeTls as { rootCertificates: unknown }).rootCertificates = [] }).toThrow(TypeError)
-    expect(Object.keys(shim.default)).toContain('rootCertificates')
-  })
-
-  it('is what every entry of it reads as: a certificate this reader accepts, each once', () => {
+describe('the PEM reader', () => {
+  it('reads every certificate Node ships as a root, each once, and writes each as one block', () => {
+    expect(ROOT_CERTIFICATES.length).toBeGreaterThan(100)
     const unique = new Set<string>()
     for (const pem of ROOT_CERTIFICATES) {
       const read = certificatesIn(pem)
@@ -88,39 +66,9 @@ describe('the bundled list', () => {
   })
 })
 
-describe.skipIf(!NODE_HAS_THE_API)('getCACertificates, beside Node', () => {
-  const types: unknown[] = [undefined, 'default', 'bundled', 'system', 'extra', 1, null, true, {}, [], 'nope', '', 'DEFAULT', 'it\'s', 'say "it\'s"', 'a\nb\tc\\d', 'x'.repeat(300), 'tab\u0007bell']
-
-  it.each(types.map((type) => [JSON.stringify(type)?.slice(0, 40) ?? 'undefined', type] as const))('answers %s as Node does, an error included', (_label, type) => {
-    const mine = outcome(() => shim.getCACertificates(type as string))
-    const real = outcome(() => nodeTls.getCACertificates(type as 'default'))
-    const shape = (value: unknown): unknown => {
-      const seen = value as { returned?: readonly string[] }
-      // `system` is the machine's store in Node, and nothing a page can read.
-      return seen.returned === undefined ? value : { frozen: Object.isFrozen(seen.returned), length: type === 'system' ? 0 : seen.returned.length }
-    }
-    expect(shape(mine)).toEqual(shape(real))
-  })
-
-  it('has the length and name of Node\'s functions', () => {
-    expect(shim.getCACertificates.length).toBe(nodeTls.getCACertificates.length)
-    expect(shim.getCACertificates.name).toBe(nodeTls.getCACertificates.name)
-    expect(shim.setDefaultCACertificates.length).toBe(nodeTls.setDefaultCACertificates.length)
-    expect(shim.setDefaultCACertificates.name).toBe(nodeTls.setDefaultCACertificates.name)
-  })
-
-  it('answers system and extra with an empty frozen array each, the same one every time, and default with the bundled list while none is set', () => {
-    for (const type of ['system', 'extra'] as const) {
-      expect(shim.getCACertificates(type)).toEqual([])
-      expect(Object.isFrozen(shim.getCACertificates(type))).toBe(true)
-      expect(shim.getCACertificates(type)).toBe(shim.getCACertificates(type))
-    }
-    expect(nodeTls.getCACertificates('extra')).toEqual([])
-    expect(shim.getCACertificates('default')).toEqual(NODE_UNTOUCHED_DEFAULT)
-    expect(shim.getCACertificates('default')).toBe(shim.getCACertificates())
-    expect(shim.getCACertificates('default')).not.toBe(shim.getCACertificates('bundled'))
-    expect(NODE_UNTOUCHED_DEFAULT).not.toBe(nodeTls.rootCertificates)
-  })
+it.skipIf(!NODE_HAS_THE_API)('setDefaultCACertificates has the length and name of Node\'s', () => {
+  expect(shim.setDefaultCACertificates.length).toBe(nodeTls.setDefaultCACertificates.length)
+  expect(shim.setDefaultCACertificates.name).toBe(nodeTls.setDefaultCACertificates.name)
 })
 
 /** The inputs both implementations are given, each a way of passing a list. */
@@ -228,8 +176,8 @@ describe.skipIf(!NODE_HAS_THE_API)('setDefaultCACertificates, beside Node', () =
     expect(mine).toEqual(real)
     expect(defaults(shim)).toEqual(defaults(nodeTls))
     // Whatever the call did, the list is frozen and every entry is a PEM Node would write.
-    expect(Object.isFrozen(shim.getCACertificates('default'))).toBe(true)
-    for (const pem of shim.getCACertificates('default')) expect(certificatesIn(pem)).toHaveLength(1)
+    expect(Object.isFrozen(held())).toBe(true)
+    for (const pem of held()) expect(certificatesIn(pem)).toHaveLength(1)
   })
 
   it('refuses no certificate Node reads, and agrees with it on all but a few damaged ones, over a seeded set of damaged certificates', () => {
@@ -263,37 +211,36 @@ describe.skipIf(!NODE_HAS_THE_API)('setDefaultCACertificates, beside Node', () =
   it('keeps the list it had when a call throws, as Node does, and replaces it when one returns', () => {
     for (const tls of [shim, nodeTls]) tls.setDefaultCACertificates([FIRST, SECOND])
     for (const tls of [shim, nodeTls]) expect(() => { tls.setDefaultCACertificates([THIRD, bad]) }).toThrow()
-    expect(shim.getCACertificates('default')).toHaveLength(2)
+    expect(held()).toHaveLength(2)
     expect(defaults(shim)).toEqual(defaults(nodeTls))
     for (const tls of [shim, nodeTls]) tls.setDefaultCACertificates([THIRD])
-    expect(shim.getCACertificates('default')).toHaveLength(1)
+    expect(held()).toHaveLength(1)
     expect(defaults(shim)).toEqual(defaults(nodeTls))
     for (const tls of [shim, nodeTls]) tls.setDefaultCACertificates([])
-    expect(shim.getCACertificates('default')).toEqual([])
+    expect(held()).toEqual([])
     expect(nodeTls.getCACertificates('default')).toEqual([])
-    expect(shim.getCACertificates('bundled')).toBe(shim.rootCertificates)
   })
 
   it('writes each certificate as OpenSSL does: 64 columns, a line break after the end line, the DER and nothing after it', () => {
     const withTrailingBytes = armoured(Buffer.concat([DER, Buffer.from([1, 2, 3])]).toString('base64'))
     shim.setDefaultCACertificates([withTrailingBytes])
     nodeTls.setDefaultCACertificates([withTrailingBytes])
-    const [written] = shim.getCACertificates('default') as [string]
+    const [written] = held() as [string]
     expect(written.endsWith('-----END CERTIFICATE-----\n')).toBe(true)
     expect(written.split('\n').slice(1, -3).every((line) => line.length === 64)).toBe(true)
     expect(PageBuffer.from(written.split('\n').slice(1, -2).join(''), 'base64').equals(DER)).toBe(true)
-    expect(shim.getCACertificates('default')).toEqual(nodeTls.getCACertificates('default'))
+    expect([...held()]).toEqual(nodeTls.getCACertificates('default'))
   })
 
   it('returns the one frozen array until the next call, and a copy of what it was given', () => {
     const given = [FIRST, SECOND]
     shim.setDefaultCACertificates(given)
     given.push(THIRD)
-    expect(shim.getCACertificates('default')).toHaveLength(2)
-    expect(shim.getCACertificates('default')).toBe(shim.getCACertificates('default'))
-    const before = shim.getCACertificates('default')
+    expect(held()).toHaveLength(2)
+    expect(held()).toBe(held())
+    const before = held()
     shim.setDefaultCACertificates([FIRST, SECOND])
-    expect(shim.getCACertificates('default')).not.toBe(before)
+    expect(held()).not.toBe(before)
     expect((shim.setDefaultCACertificates as (...args: unknown[]) => unknown)([FIRST], 'ignored')).toBeUndefined()
   })
 
@@ -329,7 +276,7 @@ describe('what tls.connect sends of the list', () => {
 
   it('sends the list as one string once it is set, for a call that names none', async () => {
     shim.setDefaultCACertificates([FIRST, SECOND, THIRD])
-    const list = shim.getCACertificates('default')
+    const list = held()
     expect(list).toHaveLength(3)
     expect((await dialled({})).ca).toBe(list.join(''))
     expect((await dialled({ ca: undefined })).ca).toBe(list.join(''))
@@ -346,17 +293,17 @@ describe('what tls.connect sends of the list', () => {
     shim.setDefaultCACertificates([FIRST])
     const own = (await dialled({ secureContext: shim.createSecureContext({ ca: SECOND }) })).ca
     expect(([] as unknown[]).concat(own).map(String)).toEqual([SECOND])
-    expect((await dialled({ secureContext: shim.createSecureContext({}) })).ca).toBe(shim.getCACertificates('default').join(''))
+    expect((await dialled({ secureContext: shim.createSecureContext({}) })).ca).toBe(held().join(''))
   })
 
   it('sends an empty ca for an empty list, which trusts nothing as Node\'s does, and none again after a list replaces it', async () => {
     shim.setDefaultCACertificates([])
     expect((await dialled({})).ca).toEqual([])
     shim.setDefaultCACertificates([SECOND])
-    expect((await dialled({})).ca).toBe(shim.getCACertificates('default').join(''))
+    expect((await dialled({})).ca).toBe(held().join(''))
   })
 
-  it('sends the whole bundled list inside the browser\'s limit on a ca: one entry, under 512 KiB', async () => {
+  it('sends every root Node ships inside the browser\'s limit on a ca: one entry, under 512 KiB', async () => {
     shim.setDefaultCACertificates([...ROOT_CERTIFICATES])
     const { ca } = await dialled({})
     expect(typeof ca).toBe('string')
@@ -376,6 +323,6 @@ describe('what tls.connect sends of the list', () => {
     req.on('error', () => {})
     await vi.waitFor(() => { expect(calls).toHaveLength(1) })
     req.destroy()
-    expect(calls[0]?.ca).toBe(shim.getCACertificates('default').join(''))
+    expect(calls[0]?.ca).toBe(held().join(''))
   })
 })

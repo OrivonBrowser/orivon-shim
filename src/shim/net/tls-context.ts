@@ -13,6 +13,7 @@
 import { Buffer } from 'buffer'
 import { invalidArgType, invalidOption, outOfRangeError } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
+import { defaultCaOption } from './tls-default-ca.js'
 
 /** Node 24.11.1's `tls.getCiphers()`, as OpenSSL 3 lists them in lower case, sorted: the browser picks the cipher of a connection. */
 const CIPHERS: readonly string[] = [
@@ -65,11 +66,16 @@ export const tlsExports: Record<string, unknown> & {
 // ---------------------------------------------------------------------------------------------------------------
 // convertALPNProtocols
 
+/** An ArrayBuffer or a SharedArrayBuffer, the two buffers `Buffer.byteLength` measures. */
+function isAnyArrayBuffer (value: unknown): value is ArrayBuffer | SharedArrayBuffer {
+  return value instanceof ArrayBuffer || (typeof SharedArrayBuffer !== 'undefined' && value instanceof SharedArrayBuffer)
+}
+
 /** Node's `convertProtocols`: protocol names as one buffer of length-prefixed names, the form OpenSSL takes. */
 function convertProtocols (protocols: readonly unknown[]): Buffer {
   const lengths: number[] = new Array<number>(protocols.length)
   const size = protocols.reduce<number>((total, entry, index) => {
-    if (typeof entry !== 'string' && !ArrayBuffer.isView(entry) && !(entry instanceof ArrayBuffer)) {
+    if (typeof entry !== 'string' && !ArrayBuffer.isView(entry) && !isAnyArrayBuffer(entry)) {
       throw invalidArgType('string', 'of type string or an instance of Buffer or ArrayBuffer', entry)
     }
     const length = typeof entry === 'string' ? Buffer.byteLength(entry) : entry.byteLength
@@ -114,8 +120,14 @@ export function convertALPNProtocols (protocols: unknown, out: { ALPNProtocols?:
 export type HeldPem = string | Uint8Array
 
 interface ContextState {
-  /** `addRootCerts` was called: the context trusts the runtime's built-in roots. */
+  /** `addRootCerts` was called: the context trusts the runtime's default trust, not a `ca` of its own. */
   roots: boolean
+  /**
+   * What a connection sends for that trust: the list `tls.setDefaultCACertificates` had set when `addRootCerts` ran
+   * (Node fixes a context's roots when the context is made, so a later call does not reach it), or undefined when
+   * none had been set and the browser's own store decides.
+   */
+  rootsCa: string | readonly string[] | undefined
   ca: HeldPem[]
   cert: HeldPem[]
   key: Array<{ pem: HeldPem, passphrase: string | undefined }>
@@ -208,7 +220,7 @@ function stateOf (context: object): ContextState {
  */
 class NativeSecureContext {
   constructor () {
-    states.set(this, { roots: false, ca: [], cert: [], key: [], pfx: [], minProto: TLS1_2_VERSION, maxProto: TLS1_3_VERSION })
+    states.set(this, { roots: false, rootsCa: undefined, ca: [], cert: [], key: [], pfx: [], minProto: TLS1_2_VERSION, maxProto: TLS1_3_VERSION })
   }
 
   init (secureProtocol?: unknown, minVersion?: unknown, maxVersion?: unknown): void {
@@ -233,7 +245,9 @@ class NativeSecureContext {
   }
 
   addRootCerts (): void {
-    stateOf(this).roots = true
+    const state = stateOf(this)
+    state.roots = true
+    state.rootsCa = defaultCaOption()
   }
 
   loadPKCS12 (bundle: unknown, passphrase?: unknown): void {
@@ -444,8 +458,12 @@ export function createSecureContext (options?: unknown): SecureContextInstance {
 
 /** What a connection can apply of a context, in the shapes `tls.connect`'s own options take, or why it cannot. */
 export interface HeldCredentials {
-  /** Undefined when the context trusts the built-in roots; the PEM entries (none: nothing) when it trusts its own. */
-  readonly ca: HeldPem[] | undefined
+  /**
+   * What the context trusts, fixed when it was made: the PEM entries of its own `ca` (none: nothing); or, for a
+   * context that trusts the default roots, the list `setDefaultCACertificates` had set then, as a connection sends it
+   * (see `defaultCaOption`), which is undefined while none had been set and the browser's own store decides.
+   */
+  readonly ca: HeldPem[] | string | readonly string[] | undefined
   readonly cert: HeldPem | HeldPem[] | undefined
   readonly key: { pem: HeldPem, passphrase: string | undefined } | Array<{ pem: HeldPem, passphrase: string | undefined }> | undefined
   readonly pfx: { buf: Uint8Array, passphrase: string | undefined } | Array<{ buf: Uint8Array, passphrase: string | undefined }> | undefined
@@ -463,7 +481,7 @@ export function heldCredentials (value: unknown): HeldCredentials | undefined {
   const state = typeof context === 'object' && context !== null ? states.get(context) : undefined
   if (state === undefined) return undefined
   return {
-    ca: state.roots && state.ca.length === 0 ? undefined : state.ca,
+    ca: state.roots && state.ca.length === 0 ? state.rootsCa : state.ca,
     cert: one(state.cert),
     key: one(state.key),
     pfx: one(state.pfx),

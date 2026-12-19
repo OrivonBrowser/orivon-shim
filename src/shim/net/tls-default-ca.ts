@@ -1,8 +1,7 @@
 // The trust anchors `tls.setDefaultCACertificates` sets, and what a connection sends of them. A connection that names
 // no `ca` is verified by the browser against its own store; once an app has set a list, every such connection sends it
-// as its `ca`, which replaces the browser's store for that connection as Node's default list replaces Node's. Kept apart
-// from the list of bundled roots (./tls-ca-certificates.ts, ./root-certificates.ts) so that a bundle that only
-// connects carries none of those.
+// as its `ca`, which replaces the browser's store for that connection as Node's default list replaces Node's. A
+// `secureContext` takes the list as it stands when the context is made (./tls-context.ts), as Node's does.
 
 import { invalidArgType } from '../arg-errors.js'
 import { certificatesIn, noCertificatesError, pemOf } from './tls-pem.js'

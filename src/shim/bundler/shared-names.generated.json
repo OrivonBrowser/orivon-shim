@@ -17,6 +17,7 @@
     "perf_hooks": ["Performance","PerformanceObserverEntryList","PerformanceResourceTiming","createHistogram","monitorEventLoopDelay"],
     "querystring": ["unescapeBuffer"],
     "readline": ["Interface","clearLine","clearScreenDown","createInterface","cursorTo","emitKeypressEvents","moveCursor"],
+    "tls": ["getCACertificates"],
     "url": ["URLPattern","domainToASCII","domainToUnicode","fileURLToPathBuffer","resolveObject","urlToHttpOptions"],
     "util": ["MIMEParams","MIMEType","_errnoException","_exceptionWithHostPort","aborted","debug","diff","formatWithOptions","getCallSites","getSystemErrorMap","getSystemErrorMessage","getSystemErrorName","parseArgs","parseEnv","setTraceSigInt","stripVTControlCharacters","styleText","toUSVString","transferableAbortController","transferableAbortSignal"],
     "vm": ["createScript","measureMemory"],

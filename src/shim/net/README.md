@@ -60,25 +60,17 @@ certificate, the key and a PKCS#12 bundle, to `planTls` (`tls-options.ts`), whic
 in the broker, so a context that trusts its own `ca` and also the roots (`addRootCerts` after `addCACert`) refuses by name.
 Versions, ciphers, curves, signature algorithms, revocation lists and session options are kept and never sent: the browser
 negotiates those. A certificate, key or bundle is not parsed when the context is built, so what Node refuses then, the
-broker refuses at the connection. A `secureContext` option of a server is ignored, as Node 24 ignores it: a Node server builds
+broker refuses at the connection, as it does `cert: [a, b], key: [k1, k2]`, Node's RSA plus ECDSA pair: a connection takes one
+certificate and one key. A `secureContext` option of a server is ignored, as Node 24 ignores it: a Node server builds
 its context from `cert`, `key` and the other options. The six `DEFAULT_*` and `CLIENT_RENEG_*` values live on the object
 `tls`'s default export wraps, so an assignment by an app reaches `createSecureContext`, and a named import reads the starting value.
 
-**The trust anchors of `tls`: `rootCertificates`, `getCACertificates`, `setDefaultCACertificates`.** The browser verifies a
-connection against its own store, which a page cannot read, so Node's list is data here.
-[`root-certificates.generated.ts`](root-certificates.generated.ts) holds the base64 of the 146 roots `tls.rootCertificates` has in Node
-24.11.1, one per line, written by [`../../../scripts/root-certificates.mjs`](../../../scripts/root-certificates.mjs) (`npm run
-check:root-certificates` compares it with the Node CI runs); [`root-certificates.ts`](root-certificates.ts) lays each out as the PEM Node
-holds. The file is 209,383 bytes, 122,713 gzipped, and only `root-certificates.ts` imports it; only
-[`tls-ca-certificates.ts`](tls-ca-certificates.ts) and [`tls.ts`](tls.ts) import that. Both calls that build the list are marked pure, and so
-is `tls.ts`'s default export, so a bundle that reaches `tls` only through a named import of a function that needs no list (`connect`, what
-`https` does, or `setDefaultCACertificates`) drops it. One that imports `tls` as an object, names `getCACertificates` or `rootCertificates`, or
-holds the registry behind `require` (`../polyfills/cjs-builtins.ts`) carries it, and the `module` polyfill, the Worker runtime and the shared
-runtime do: the Worker runtime (`../worker/runtime.generated.json`) grew by 214,219 bytes, and the shared runtime and the utility process
-script of the `electron` package, which embed it, by about 420,000 each.
-`getCACertificates('system')` and `('extra')` answer an empty list, and `('default')` the bundled list until a list is set.
-[`tls-default-ca.ts`](tls-default-ca.ts) keeps the list `setDefaultCACertificates` sets, which `planTls` then sends as the `ca` of every
-connection that names none: one string, because the browser limits a `ca` to 64 entries, an empty array for an empty list. The text is read by
+**The default trust list of `tls`: `setDefaultCACertificates`.** The browser verifies a connection against its own store, which a page
+cannot read, so `tls.rootCertificates` and `tls.getCACertificates` refuse by name: Node's 146 bundled roots are about 210 KB of source that
+every bundle using `tls` as an object, and the Worker runtime and the `electron` scripts twice, would carry. [`tls-default-ca.ts`](tls-default-ca.ts)
+keeps the list `setDefaultCACertificates` sets, which `planTls` then sends as the `ca` of every connection that names none: one string, because the
+browser limits a `ca` to 64 entries, an empty array for an empty list. A `secureContext` takes the list as it stands when the context trusts the
+default roots (`addRootCerts`), as Node's does, so `planTls` never reads the live list for a call that names a context. The text is read by
 [`tls-pem.ts`](tls-pem.ts) as OpenSSL reads it (the blocks it ignores, the errors it raises, a certificate checked down to its fields and the
 content of the types OpenSSL checks as it reads, not its signature or its dates), and each certificate is kept once, written as OpenSSL writes it.
 

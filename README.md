@@ -157,7 +157,6 @@ npm run check:contracts-copy    # the contracts copy matches SOURCE.json
 npm run check:links             # every relative Markdown link resolves in this repository
 npm run check:support           # support.json's electron modules follow from the support rows
 npm run check:electron-exports  # the electron module's exports follow from electron-exports.json, which follows from the excerpt of electron.d.ts
-npm run check:root-certificates # the root certificates of tls are the list of the Node CI runs
 npm run build:dist              # dist/, the compiled modules; npm pack builds it too
 ```
 
@@ -168,7 +167,7 @@ of this repository: `ORIVON_NEDB_DIR=<the folder of an installed @seald-io/nedb>
 `electron` is no dependency either: the tests hold the shim's Electron exports to the excerpt of its `electron.d.ts` that
 is committed, and `ORIVON_ELECTRON_DTS=<the electron.d.ts of an installed electron package>` also holds the excerpt to the
 file it was read from.
-CI runs the typecheck, the tests, the four guards and the three checks of
+CI runs the typecheck, the tests, the four guards and the two checks of
 generated files on all three systems,
 and `npm run smoke:pack`: it serves the packed tarball to npm as a registry would, installs it into a
 scratch project, bundles the example, and checks that the package holds no `npm-shrinkwrap.json` and that
@@ -192,7 +191,6 @@ test run) or its command, then review the diff; never edit it by hand:
 | `ORIVON_WRITE_WORKER_RUNTIME=1` | `src/shim/worker/runtime.generated.json` |
 | `node scripts/build-support.ts` | the `electron.*` modules and `missing.electron` of `src/shim/support.json`, from `src/shim-electron/support-rows.ts` (`npm run check:support`) |
 | `node scripts/electron-exports.mjs <electron.d.ts>` | `scripts/data/electron-dts-excerpt.txt`, the lines of the `electron.d.ts` of the Electron the shim follows that the script reads, and from it `src/shim-electron/generated/electron-exports.json` and `exports.ts` (`npm run check:electron-exports`) |
-| `node scripts/root-certificates.mjs` | `src/shim/net/root-certificates.generated.ts`, the list `tls.rootCertificates` holds in the Node that runs it (`npm run check:root-certificates`, which compares only under the Node release the file names) |
 
 Each folder under `src/` has a `README.md`: what is in it, what it may depend on, what it must
 never import.

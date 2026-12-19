@@ -720,7 +720,7 @@
         {
           "level": "security",
           "members": ["createSecureContext", "SecureContext"],
-          "note": "Holds the options of a context, checked as Node checks them, and hands `ca`, `cert`, `key`, `pfx` and `passphrase` to `tls.connect` and `https` requests as `secureContext`. `minVersion`, `maxVersion`, `ciphers`, `ecdhCurve`, `sigalgs`, `crl` and the other options are kept and not applied, so a version pin or a revocation list is not enforced. A certificate, key or bundle is not parsed until a connection uses it, and an OpenSSL engine refuses. `context` has the methods that configure it, not `getCertificate` or `getIssuer`.",
+          "note": "Holds the options of a context, checked as Node checks them, and hands `ca`, `cert`, `key`, `pfx` and `passphrase` to `tls.connect` and `https` requests as `secureContext`. `minVersion`, `maxVersion`, `ciphers`, `ecdhCurve`, `sigalgs`, `crl` and the other options are kept and not applied, so a version pin or a revocation list is not enforced. A certificate, key or bundle is not parsed until a connection uses it, and an OpenSSL engine refuses. `cert: [a, b], key: [k1, k2]`, Node's RSA plus ECDSA pair, is accepted when the context is built and refused when a connection uses it, because the browser takes one certificate and one key. `context` has the methods that configure it, not `getCertificate` or `getIssuer`.",
           "report": "version, cipher and crl options are kept, not enforced",
           "absent": false
         },
@@ -750,9 +750,23 @@
         },
         {
           "level": "different",
-          "members": ["rootCertificates", "getCACertificates", "setDefaultCACertificates"],
-          "note": "`rootCertificates` and `getCACertificates('bundled')` are Node 24.11.1's 146 roots, frozen: a bundle that uses `tls` as an object carries about 210 KB more. The browser verifies against its own store, which a page cannot read, so `getCACertificates('system')` and `('extra')` answer an empty list and `('default')` is the bundled list until `setDefaultCACertificates` sets one. That call reads the certificates and rejects what Node rejects, keeps them in the order given (Node answers in its store's order), and from then on `tls.connect` and `https.request` send the list as `ca` when a call names none; the browser then also checks each address the name resolves to against the site's permission, as it does for any connection that names its own `ca`. `createServer` is not affected. The browser accepts a `ca` of 64 entries and 512 KiB at most, so `[...rootCertificates, mine]` is refused: join the PEMs into one string.",
-          "report": "the browser's own store decides; the system list is empty",
+          "members": ["setDefaultCACertificates"],
+          "note": "Reads the certificates and rejects what Node rejects, and from then on `tls.connect` and `https.request` send the list as `ca` when a call names none, so the browser trusts those and no others and also checks each address the name resolves to against the site's permission, as it does for any connection that names its own `ca`. A `secureContext` made after the call trusts the list, one made before does not, as in Node. `createServer` is not affected. The list is sent as one string, in the order given, and the browser accepts a `ca` of 512 KiB at most, and of 64 entries when it is an array. It cannot be read back: `getCACertificates` refuses by name.",
+          "report": "sent as ca to calls naming none; cannot be read back",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["getCACertificates"],
+          "note": "Refuses by name when called. The browser verifies against its own store, which a page cannot read.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["rootCertificates"],
+          "note": "Reads as a function that refuses when called, so a comparison with the value never matches and spreading it throws a `TypeError`. Pass the PEM text of the certificates to trust as `ca`.",
+          "report": "reads a function, not the value",
           "absent": false
         }
       ]

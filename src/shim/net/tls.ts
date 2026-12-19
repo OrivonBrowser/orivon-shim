@@ -28,9 +28,7 @@ import { SecureContext, convertALPNProtocols, createSecureContext, getCiphers, t
 import { nodePeerCertificate, planTls, verdictFor, type TlsPlan, type TlsVerdict } from './tls-options.js'
 import { isVerificationCode, verificationError } from './tls-verify-errors.js'
 import { planSecureListen, refuseServerMethod } from './tls-server-options.js'
-import { getCACertificates } from './tls-ca-certificates.js'
 import { setDefaultCACertificates } from './tls-default-ca.js'
-import { ROOT_CERTIFICATES } from './root-certificates.js'
 import type { SecureConnectOptions } from '../../contracts/capability-api.js'
 import type { SecureHandshake, TcpSocket } from '../../contracts/handles.js'
 import type { AcceptedSecureSocket } from '../../contracts/secure-listen.js'
@@ -279,8 +277,7 @@ export function createServer (optionsOrListener?: Record<string, unknown> | Secu
 }
 
 export { checkServerIdentity }
-export { getCACertificates, setDefaultCACertificates }
-export { ROOT_CERTIFICATES as rootCertificates }
+export { setDefaultCACertificates }
 
 export function otherTlsMember (prop: string): OrivonShimError {
   return refuseShim(`tls.${prop}`, 'unimplemented',
@@ -293,11 +290,10 @@ export function otherTlsMember (prop: string): OrivonShimError {
 export * from './generated/tls.js'
 
 // The default export is built by a function and marked pure, so a bundle that imports only `connect` from here (https
-// does) drops the object, and with it the list of root certificates its getter reads. The wrapped object is the one
-// createSecureContext reads the DEFAULT_* values from, so an app's assignment to one reaches it; the descriptors are
-// copied so `rootCertificates` stays a getter, as Node's is: assigning to it throws, and it reads the list only when read.
+// does) drops the object and the helpers it alone holds. The object is the one createSecureContext reads the DEFAULT_*
+// values from, so an app's assignment to one reaches it.
 function tlsDefaultExport (): typeof tlsExports {
-  return Object.defineProperties(tlsExports, Object.getOwnPropertyDescriptors({
+  return Object.assign(tlsExports, {
     connect,
     TLSSocket,
     Server,
@@ -307,10 +303,8 @@ function tlsDefaultExport (): typeof tlsExports {
     convertALPNProtocols,
     createSecureContext,
     getCiphers,
-    getCACertificates,
-    setDefaultCACertificates,
-    get rootCertificates () { return ROOT_CERTIFICATES }
-  }))
+    setDefaultCACertificates
+  })
 }
 
 export default /* @__PURE__ */ refusingProxy(/* @__PURE__ */ tlsDefaultExport(), otherTlsMember)

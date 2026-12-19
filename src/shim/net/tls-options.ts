@@ -94,7 +94,9 @@ function credentials (options: Record<string, unknown>, api: string): Partial<Re
  * -- nothing the broker could apply. A `secureContext` that is no SecureContext
  * throws Node's own error. One that is takes the place of the options it was
  * built from, as in Node: `ca`, `cert`, `key`, `pfx` and `passphrase` are
- * read from it and the same fields of `options` are ignored.
+ * read from it and the same fields of `options` are ignored. Its trust is what
+ * it was when the context was made, so the list `setDefaultCACertificates` holds
+ * now is never added to a call that names a `secureContext`.
  */
 export function planTls (options: Record<string, unknown>, api: string): TlsPlan | OrivonShimError {
   if (options.socket !== undefined && options.socket !== null) {
@@ -102,6 +104,7 @@ export function planTls (options: Record<string, unknown>, api: string): TlsPlan
       'orivon.net.connectSecure opens a connection that is TLS from its first byte, and has no operation that upgrades a plain one in place.')
   }
   let source = options
+  let contextTrust = false
   if (options.secureContext) {
     const held = heldCredentials(options.secureContext)
     if (held === undefined) throw invalidContext()
@@ -110,6 +113,7 @@ export function planTls (options: Record<string, unknown>, api: string): TlsPlan
         'orivon.net.connectSecure takes either trust anchors of its own or the built-in roots, not both. Build the context with ca alone, or with none.')
     }
     source = { ...options, ca: held.ca, cert: held.cert, key: held.key, pfx: held.pfx, passphrase: undefined }
+    contextTrust = true
   }
   const check = options.checkServerIdentity
   if (check !== undefined && typeof check !== 'function') {
@@ -128,8 +132,9 @@ export function planTls (options: Record<string, unknown>, api: string): TlsPlan
     const ca = Array.isArray(source.ca) ? source.ca.map(pemText) : pemText(source.ca)
     if (Array.isArray(ca) ? ca.includes(undefined) : ca === undefined) return unsupported(api, "this 'ca' shape", 'pass PEM strings or Buffers.')
     broker.ca = ca
-  } else {
-    // A call that names no `ca` trusts Node's default list, which `tls.setDefaultCACertificates` replaces.
+  } else if (!contextTrust) {
+    // A call that names no `ca` trusts Node's default list, which `tls.setDefaultCACertificates` replaces. A
+    // `secureContext` never reaches the list as it is now: its trust was fixed when the context was made.
     const configured = defaultCaOption()
     if (configured !== undefined) broker.ca = configured
   }

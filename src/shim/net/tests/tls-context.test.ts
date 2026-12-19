@@ -4,6 +4,7 @@
 import nodeTls from 'node:tls'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createFakeTcpSocket } from '../../tests/support/fake-tcp-socket.js'
+import { certificatesIn, pemOf } from '../tls-pem.js'
 import { nodeVersion } from '../../node-builtin-exports.generated.json'
 import type { Orivon } from '../../../contracts/capability-api.js'
 
@@ -226,6 +227,10 @@ describe('convertALPNProtocols', () => {
     ['undefined', undefined],
     ['null', null],
     ['an array of Buffers', [Buffer.from('h2')]],
+    ['an array of ArrayBuffers', [new ArrayBuffer(3)]],
+    ['an array of SharedArrayBuffers', [new SharedArrayBuffer(3)]],
+    ['a SharedArrayBuffer of 255 bytes', [new SharedArrayBuffer(255)]],
+    ['a SharedArrayBuffer of 256 bytes', [new SharedArrayBuffer(256)]],
     ['an array of numbers', [5]],
     ['a name of 256 bytes', ['a'.repeat(256)]],
     ['a name of 255 bytes', ['a'.repeat(255)]],
@@ -242,6 +247,15 @@ describe('convertALPNProtocols', () => {
       return outcome(() => convert(protocols, out), () => ({ ...out, ALPNProtocols: out.ALPNProtocols === undefined ? undefined : Array.from(out.ALPNProtocols as Uint8Array) }))
     }
     expect(run(convertALPNProtocols)).toEqual(run(node.convertALPNProtocols))
+  })
+
+  it('measures a SharedArrayBuffer entry as it does an ArrayBuffer one, and refuses both in the write, as Node does', async () => {
+    const { convertALPNProtocols } = await tlsModule()
+    for (const entry of [new ArrayBuffer(3), new SharedArrayBuffer(3)]) {
+      expect(() => convertALPNProtocols([entry], {})).toThrow(expect.objectContaining({ name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE', message: 'argument must be a string' }))
+    }
+    expect(() => convertALPNProtocols([new SharedArrayBuffer(256)], {})).toThrow(expect.objectContaining({ name: 'RangeError', code: 'ERR_OUT_OF_RANGE' }))
+    expect(() => convertALPNProtocols([5], {})).toThrow(/The "string" argument must be of type string or an instance of Buffer or ArrayBuffer/)
   })
 
   it('copies a buffer it is given, leaves `out` alone for anything else, and throws where Node throws for a missing `out`', async () => {
@@ -375,6 +389,64 @@ describe('tls.connect takes the trust, the certificate and the key from a secure
     expect(await secureConnect(socket)).toBe('secureConnect')
     expect(state.secureCalls[0]).toMatchObject({ ca: [] })
     socket.destroy()
+  })
+
+  describe('fixes the list setDefaultCACertificates holds when the context is made, as Node does', () => {
+    const [ROOT_ONE, ROOT_TWO] = nodeTls.rootCertificates as unknown as [string, string]
+    const pemOne = pemOf(certificatesIn(ROOT_ONE)[0] as Uint8Array)
+
+    /** The options connectSecure was asked for by one connection that takes `secureContext`. */
+    async function dial (tls: TlsModule, state: Installed, secureContext?: unknown): Promise<Record<string, unknown>> {
+      const socket = tls.connect({ host: 'example.test', port: 443, secureContext })
+      expect(await secureConnect(socket)).toBe('secureConnect')
+      socket.destroy()
+      return state.secureCalls[state.secureCalls.length - 1] ?? {}
+    }
+
+    it('a context made before the list is set does not trust it, and a call that names none does', async () => {
+      const state = installFakeOrivon()
+      const tls = await tlsModule()
+      const before = tls.createSecureContext()
+      tls.setDefaultCACertificates([ROOT_ONE])
+      const after = tls.createSecureContext()
+      expect(await dial(tls, state, before)).not.toHaveProperty('ca')
+      expect((await dial(tls, state, after)).ca).toBe(pemOne)
+      expect((await dial(tls, state)).ca).toBe(pemOne)
+    })
+
+    it('a context made after the list is set keeps trusting it when the list is replaced or emptied; a call that names none follows the list', async () => {
+      const state = installFakeOrivon()
+      const tls = await tlsModule()
+      tls.setDefaultCACertificates([ROOT_ONE])
+      const made = tls.createSecureContext()
+      tls.setDefaultCACertificates([ROOT_TWO])
+      expect((await dial(tls, state, made)).ca).toBe(pemOne)
+      expect((await dial(tls, state)).ca).toBe(pemOf(certificatesIn(ROOT_TWO)[0] as Uint8Array))
+      tls.setDefaultCACertificates([])
+      expect((await dial(tls, state, made)).ca).toBe(pemOne)
+      expect((await dial(tls, state)).ca).toEqual([])
+    })
+
+    it('a context made while the list is empty trusts nothing, and stays so when a list is set', async () => {
+      const state = installFakeOrivon()
+      const tls = await tlsModule()
+      tls.setDefaultCACertificates([])
+      const made = tls.createSecureContext()
+      tls.setDefaultCACertificates([ROOT_ONE])
+      expect((await dial(tls, state, made)).ca).toEqual([])
+    })
+
+    it('a context takes the list at the moment `addRootCerts` runs, and one with a ca of its own never takes it', async () => {
+      const state = installFakeOrivon()
+      const tls = await tlsModule()
+      tls.setDefaultCACertificates([ROOT_ONE])
+      const bare = new tls.SecureContext()
+      const own = tls.createSecureContext({ ca: 'OWN-CA' })
+      tls.setDefaultCACertificates([ROOT_TWO])
+      bare.context.addRootCerts()
+      expect((await dial(tls, state, bare)).ca).toBe(pemOf(certificatesIn(ROOT_TWO)[0] as Uint8Array))
+      expect((await dial(tls, state, own)).ca).toEqual(['OWN-CA'])
+    })
   })
 
   it('takes what an app adds to `context` after building it', async () => {

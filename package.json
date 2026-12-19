@@ -70,7 +70,6 @@
     "check:contracts-copy": "node scripts/sync-contracts.mjs --check",
     "check:support": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning scripts/build-support.ts --check",
     "check:electron-exports": "node scripts/electron-exports.mjs --check",
-    "check:root-certificates": "node scripts/root-certificates.mjs --check",
     "smoke:pack": "node scripts/pack-smoke.mjs",
     "prepack": "npm run build:dist"
   },

@@ -76,10 +76,6 @@ jobs:
       - name: The electron module's exports follow from electron-exports.json
         run: npm run check:electron-exports
 
-      # tls.rootCertificates is the list of the Node this job runs (node-version above), written into a module.
-      - name: The root certificates are the list of this Node
-        run: npm run check:root-certificates
-
   # The package as a consumer gets it: packed, installed beside esbuild, and used to bundle examples/node-server.
   pack-smoke:
     name: pack-smoke (${{ matrix.os }})
