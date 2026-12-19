@@ -1294,8 +1294,8 @@
         {
           "level": "different",
           "members": ["Readable", "Writable", "Duplex", "Transform", "PassThrough"],
-          "note": "Node 18's streams from readable-stream 4, with Node 24's `Readable.from`, `fromWeb`, `toWeb`, `Symbol.asyncDispose` and 64 KiB default buffer added, and one object for every caller. A few refusals are worded as Node 18 worded them: a callback that is no function (`map('x')`), a chunk of the wrong type, and an unknown `setEncoding` name, which is a plain `Error` with no code. `_writev` hears `'utf8'` as the encoding of an object-mode chunk where Node's hears `undefined`.",
-          "report": "a few refusals worded as Node 18 did",
+          "note": "Node 18's streams from readable-stream 4, with Node 24's `Readable.from`, `fromWeb`, `toWeb`, `Symbol.asyncDispose` and 64 KiB default buffer added, and one object for every caller. A few refusals are worded as Node 18 worded them: a callback that is no function (`map('x')`) and a chunk of the wrong type. `setEncoding` and the `encoding` option decode through the shim's string_decoder, so its differences show: a byte order mark at the start of UTF-8 or UTF-16LE text is dropped, `readableEncoding` keeps `ucs2`, `utf-16le` and `binary` as given where Node says `utf16le` and `latin1`, and an odd last byte of UTF-16LE text becomes U+FFFD where Node drops it. `_writev` hears `'utf8'` as the encoding of an object-mode chunk where Node's hears `undefined`.",
+          "report": "refusals worded as Node 18 did; string_decoder gaps",
           "absent": false
         },
         {

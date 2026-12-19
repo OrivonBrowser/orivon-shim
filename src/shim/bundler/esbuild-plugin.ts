@@ -141,12 +141,15 @@ export function shimAssets (): readonly { readonly name: string, readonly path: 
  * - `process/`: a package written for bundlers asks for the npm package of a builtin by Node's trailing-slash escape
  *   (readable-stream's), and bundling it gives a bundle a second `process`, whose `stdout` is not the page's and whose
  *   `nextTick` waits for a timer;
+ * - `string_decoder/`: the same escape, for the package's `setEncoding` and `encoding` option, which then decode every
+ *   name Node does and refuse an unknown one as Node does;
  * - `readable-stream`: browserify-sign's `Sign` and `Verify` and hash-base's hashes extend this package (npm nests a
  *   readable-stream 2 below each), so their streams were not the page's classes and emitted no `'close'`.
- * Only an importer in the shim's own tree is answered: an app that writes `process/` or `readable-stream` asked for that package.
+ * Only an importer in the shim's own tree is answered: an app that writes one of these names asked for that package.
  */
 const OWN_TREE_ROWS: Readonly<Record<string, string>> = {
   'process/': 'process',
+  'string_decoder/': 'string_decoder',
   'readable-stream': 'stream'
 }
 

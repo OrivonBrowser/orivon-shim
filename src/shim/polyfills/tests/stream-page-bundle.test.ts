@@ -3,6 +3,7 @@
 // runs on the page's microtask queue, starts no timer of its own, and compares a pipe's destination with the page's
 // `process.stdout`.
 
+import * as nodeStream from 'node:stream'
 import { runInNewContext } from 'node:vm'
 import esbuild from 'esbuild'
 import { describe, expect, it } from 'vitest'
@@ -224,6 +225,74 @@ describe('the page stream in a page bundle', () => {
       const built = await build(`import crypto from 'crypto'\nimport { Readable } from 'stream'\nglobalThis.keep = [crypto.createHash, crypto.createSign, Readable]`)
       const copies = new Set(Object.keys(built.metafile.inputs).map((input) => /^(.*node_modules\/readable-stream)\//.exec(input)?.[1]).filter((copy) => copy !== undefined))
       expect([...copies]).toEqual(['node_modules/readable-stream'])
+    })
+  })
+
+  describe('string decoding, as the package asks the shim\'s string_decoder for it', () => {
+    // One program, run on the page's Readable in a page bundle and on Node's: the names the decoder knows, a character and
+    // a base64 group split across chunks, and the refusal of an unknown name.
+    const PROGRAM = `async (Readable, encodings, chunks) => {
+      const result = {}
+      const collect = (readable, parts) => new Promise((resolve) => { readable.on('data', (part) => { parts.push(part) }); readable.on('end', resolve) })
+      for (const encoding of encodings) {
+        const readable = new Readable({ read () {} })
+        readable.setEncoding(encoding)
+        const parts = []
+        const done = collect(readable, parts)
+        for (const chunk of chunks) readable.push(Buffer.from(chunk))
+        readable.push(null)
+        await done
+        result[encoding] = { parts, encoding: readable.readableEncoding }
+      }
+      const refusal = (make) => { try { make(); return 'no throw' } catch (error) { return { name: error.name, code: error.code, message: error.message } } }
+      result.setEncodingUnknown = refusal(() => new Readable({ read () {} }).setEncoding('bogus'))
+      result.optionUnknown = refusal(() => new Readable({ read () {}, encoding: 'bogus' }))
+      const option = new Readable({ read () {}, encoding: 'base64url' })
+      const optionParts = []
+      const optionDone = collect(option, optionParts)
+      option.push(Buffer.from([251, 255, 191])); option.push(null)
+      await optionDone
+      result.optionBase64url = optionParts
+      return result
+    }`
+
+    /** The program on the page's stream and on Node's, as plain data. */
+    async function both (encodings: string[], chunks: number[][]): Promise<{ onPage: Record<string, unknown>, onNode: Record<string, unknown> }> {
+      const code = await bundled(`
+        import { Buffer } from 'buffer'
+        import { Readable } from 'stream'
+        globalThis.Buffer = Buffer
+        globalThis.out = (${PROGRAM})(Readable, ${JSON.stringify(encodings)}, ${JSON.stringify(chunks)})
+      `)
+      const { sandbox } = pageGlobal()
+      runInNewContext(code, sandbox)
+      return {
+        onPage: JSON.parse(JSON.stringify(await (sandbox.out as Promise<unknown>))),
+        onNode: JSON.parse(JSON.stringify(await (0, eval)(PROGRAM)(nodeStream.Readable, encodings, chunks)))
+      }
+    }
+
+    it('answers setEncoding as Node does: base64url decodes, and an unknown name is ERR_UNKNOWN_ENCODING', async () => {
+      const { onPage, onNode } = await both(['base64url', 'base64', 'hex', 'latin1', 'ascii', 'utf8'], [[251, 255], [191], [0xe2, 0x82], [0xac, 0x61]])
+      expect(onNode.setEncodingUnknown).toEqual({ name: 'TypeError', code: 'ERR_UNKNOWN_ENCODING', message: 'Unknown encoding: bogus' })
+      expect(onPage).toEqual(onNode)
+    })
+
+    it('differs from Node where the shim\'s string_decoder does: a byte order mark, the names ucs2 and binary, a dangling UTF-16 byte', async () => {
+      const bom = await both(['utf8', 'utf16le'], [[0xef, 0xbb, 0xbf, 0x61]])
+      expect((bom.onNode.utf8 as { parts: string[] }).parts).toEqual(['\ufeffa'])
+      expect((bom.onPage.utf8 as { parts: string[] }).parts).toEqual(['a'])
+      const names = await both(['ucs2', 'utf-16le', 'binary'], [[0x61, 0x00]])
+      expect(['ucs2', 'utf-16le', 'binary'].map((name) => (names.onNode[name] as { encoding: string }).encoding)).toEqual(['utf16le', 'utf16le', 'latin1'])
+      expect(['ucs2', 'utf-16le', 'binary'].map((name) => (names.onPage[name] as { encoding: string }).encoding)).toEqual(['ucs2', 'utf-16le', 'binary'])
+      const odd = await both(['utf16le'], [[0x61, 0x00, 0x62]])
+      expect((odd.onNode.utf16le as { parts: string[] }).parts).toEqual(['a'])
+      expect((odd.onPage.utf16le as { parts: string[] }).parts).toEqual(['a', '\ufffd'])
+    })
+
+    it('carries one string_decoder: the shim\'s, not the npm package the stream package asks for', async () => {
+      const built = await build(`import { Readable } from 'stream'\nglobalThis.keep = Readable`)
+      expect(Object.keys(built.metafile.inputs).filter((input) => /node_modules\/(?:readable-stream\/node_modules\/)?string_decoder\//.test(input))).toEqual([])
     })
   })
 })

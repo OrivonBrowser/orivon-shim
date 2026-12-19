@@ -207,6 +207,7 @@ function shimAssets() {
 }
 var OWN_TREE_ROWS = {
   "process/": "process",
+  "string_decoder/": "string_decoder",
   "readable-stream": "stream"
 };
 function packageRequest(name) {
