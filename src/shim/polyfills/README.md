@@ -49,7 +49,7 @@ SEC1, SPKI, JWK), read by the structure of the bytes as OpenSSL's decoders do, s
 [`crypto-key-encryption.ts`](crypto-key-encryption.ts) holds the passphrase forms (PBES2 and the traditional
 `DEK-Info` PEM) for AES-CBC and 3DES-CBC. [`crypto-asn1.ts`](crypto-asn1.ts) is the small DER and PEM codec and
 [`crypto-curves.ts`](crypto-curves.ts) the `bigint` curve arithmetic that derives a public key from a private one;
-neither depends on `asn1.js` or `elliptic`, which are dependencies of `crypto-browserify` and not of this package.
+neither depends on `asn1.js` or `elliptic`, which `crypto-browserify` carries (`crypto-ecdh.ts` below is the one file of this package that imports `elliptic`).
 [`crypto-key-args.ts`](crypto-key-args.ts) turns a `KeyObject` in the key position of `createSign`, `createVerify`,
 `publicEncrypt`, `publicDecrypt`, `privateEncrypt`, `privateDecrypt`, `createCipheriv`, `createDecipheriv` and
 `createHmac` into the PEM or bytes `crypto-browserify` reads. What the page cannot do is refused by name: a CryptoKey
@@ -84,6 +84,20 @@ refuses by name the ones Node has and the page does not. A failure OpenSSL repor
 when there is a callback, as Node's jobs do; the callback runs after the call has returned, on the page's own thread. RSA PKCS#1 v1.5 and Ed25519
 signatures are Node's bytes; an ECDSA nonce and a PSS salt are drawn from the platform's random source, so those signatures differ from one call to the next.
 `createSign` and `createVerify` stay `crypto-browserify`'s, with the limits [`../support.json`](../support.json) states.
+
+**`crypto` members that stand on a file of their own.** [`crypto-timing-safe-equal.ts`](crypto-timing-safe-equal.ts)
+compares every byte with no early exit (a page gives no constant-time guarantee, which the table says).
+[`crypto-hash.ts`](crypto-hash.ts) is Node 24's one-shot `hash` over the page's `createHash`, so its algorithms are
+`createHash`'s and any other fails as an unknown digest. [`crypto-ecdh.ts`](crypto-ecdh.ts) is the `ECDH` class over
+`elliptic` for six curves (`createECDH` makes it, `getCurves` lists them): a private key comes from the page's random
+source, a curve OpenSSL has and the page lacks is refused by name, and any other name is Node's `Invalid EC curve name`.
+[`crypto-cipher-info.ts`](crypto-cipher-info.ts) holds Node's answer for each of the 35 names `createCipheriv` takes, read from
+Node 24, and gives `undefined` for the rest. [`crypto-openssl.ts`](crypto-openssl.ts) answers as a Node with no FIPS provider,
+no engine and no secure heap, and refuses `setFips(true)`. [`crypto-bytes.ts`](crypto-bytes.ts) is the byte-and-encoding
+rule they share: a string in an encoding or binary data in, a `Buffer` or a string out. Their tests run the same call on
+Node's own `crypto` and compare what each did (`tests/support/crypto-outcome.ts`), and
+[`../bundler/tests/crypto-one-shot-page-build.test.ts`](../bundler/tests/crypto-one-shot-page-build.test.ts) does so in the
+build a page gets, where `createHash` and `createCipheriv` are the JavaScript ones.
 
 **[`util.ts`](util.ts) stands on the `util` package, and corrects it** (`d-0074`, Orivon's Rule 6, prefer mature components):
 `format`, `inspect` and the `types` predicates are costly to get right by hand. The cost is about

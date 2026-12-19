@@ -9,10 +9,15 @@
 // README.md's Design notes on T26 say what grade of primitive this is and is not.
 
 import cryptoBrowserify from 'crypto-browserify'
-import { createCipheriv, createDecipheriv, createHmac, privateDecrypt, privateEncrypt, publicDecrypt, publicEncrypt } from './crypto-key-args.js'
+import { getCipherInfo } from './crypto-cipher-info.js'
+import { createECDH, ECDH, getCurves } from './crypto-ecdh.js'
+import { hash } from './crypto-hash.js'
 import { diffieHellman } from './crypto-key-agreement.js'
+import { createCipheriv, createDecipheriv, createHmac, privateDecrypt, privateEncrypt, publicDecrypt, publicEncrypt } from './crypto-key-args.js'
 import { createPrivateKey, createPublicKey, createSecretKey, KeyObject } from './crypto-key-object.js'
 import { generateKey, generateKeyPair, generateKeyPairSync, generateKeySync } from './crypto-keygen.js'
+import { getFips, secureHeapUsed, setEngine, setFips } from './crypto-openssl.js'
+import { timingSafeEqual } from './crypto-timing-safe-equal.js'
 import { createSign, createVerify, Sign, Verify } from './crypto-signature.js'
 import { sign, verify } from './crypto-sign-oneshot.js'
 import { nodeModule } from './module-proxy.js'
@@ -21,7 +26,7 @@ import { randomInt } from './random-int.js'
 
 export const {
   createHash, getHashes, pbkdf2Sync, randomBytes, randomFill, randomFillSync,
-  getCiphers, createDiffieHellman, createDiffieHellmanGroup, getDiffieHellman, createECDH,
+  getCiphers, createDiffieHellman, createDiffieHellmanGroup, getDiffieHellman,
   constants, Hash, Hmac,
   Cipheriv, Decipheriv, DiffieHellman, DiffieHellmanGroup
 } = cryptoBrowserify
@@ -34,6 +39,13 @@ export { createHmac, createCipheriv, createDecipheriv, publicEncrypt, privateEnc
 export { generateKey, generateKeySync, generateKeyPair, generateKeyPairSync }
 // The one-shot signatures (crypto-sign-oneshot.ts) and the key agreement of two KeyObjects (crypto-key-agreement.ts).
 export { sign, verify, diffieHellman }
+
+// The one-shot, comparison, ECDH and OpenSSL-state members, each in a file of its own (crypto-*.ts).
+export { timingSafeEqual }
+export { hash }
+export { ECDH, createECDH, getCurves }
+export { getCipherInfo }
+export { getFips, setFips, setEngine, secureHeapUsed }
 
 export const webcrypto = globalThis.crypto
 export const subtle = globalThis.crypto.subtle
@@ -48,5 +60,10 @@ export default nodeModule('crypto', {
   sign, verify, diffieHellman,
   KeyObject, createSecretKey, createPublicKey, createPrivateKey,
   createHmac, createCipheriv, createDecipheriv, publicEncrypt, privateEncrypt, publicDecrypt, privateDecrypt,
-  generateKey, generateKeySync, generateKeyPair, generateKeyPairSync
+  generateKey, generateKeySync, generateKeyPair, generateKeyPairSync,
+  timingSafeEqual,
+  hash,
+  ECDH, createECDH, getCurves,
+  getCipherInfo,
+  getFips, setFips, setEngine, secureHeapUsed
 })

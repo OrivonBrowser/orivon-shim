@@ -1009,10 +1009,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "security",
           "members": ["timingSafeEqual"],
-          "note": "Bring your own constant-time comparison.",
-          "report": "bring your own constant-time compare",
+          "note": "Node's argument checks and errors. It reads every byte of both buffers with no early exit, in JavaScript, and a page gives no constant-time guarantee: do not rely on it against a timing attack.",
+          "report": "not guaranteed constant-time: runs as JavaScript",
           "absent": false
         },
         {
@@ -1044,13 +1044,6 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["hash"],
-          "note": "One-shot calls.",
-          "report": "the one-shot call is not built",
-          "absent": false
-        },
-        {
           "level": "security",
           "members": ["sign", "verify", "diffieHellman"],
           "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. `sign` and `verify` take RSA keys (PKCS#1 v1.5 and, with `padding` and `saltLength`, PSS), ECDSA keys (P-256, P-384, P-521, secp256k1, with `dsaEncoding` `der` or `ieee-p1363`) and Ed25519 keys, as a `KeyObject`, a PEM, a DER or a JWK, with or without the callback; `diffieHellman` takes EC keys of one curve and X25519 keys. Their arguments and errors are Node's, and an RSA PKCS#1 v1.5 or Ed25519 signature has Node's bytes; an ECDSA or PSS signature differs from Node's by its random nonce or salt, as one of Node's does from the next. The digests are md5, sha1, sha224, sha256, sha384, sha512 and ripemd160: another digest Node has (SHA-3, SHA-512/t, SM3, BLAKE2, SHAKE), X9.31 padding and a CryptoKey are refused by name. The callback runs after the call has returned, on the page's own thread, not a pool's.",
@@ -1059,12 +1052,51 @@
         },
         {
           "level": "unsupported",
-          "members": [
-            "ECDH", "X509Certificate", "Certificate", "encapsulate", "decapsulate", "getCipherInfo",
-            "getCurves", "getFips", "setFips", "setEngine", "secureHeapUsed"
-          ],
+          "members": ["X509Certificate", "Certificate", "encapsulate", "decapsulate"],
           "note": "Refuses by name when called.",
           "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["hash"],
+          "note": "Node 24's one-shot digest over `createHash`, with its output encodings, `outputLength` option and errors, and the algorithms and speed of `createHash`: md5, sha1, sha224, sha256, sha384, sha512 and ripemd160. Any other algorithm, sha3-256 and shake128 among them, throws `Digest method <name> is not supported`.",
+          "report": "{0} is computed in JavaScript, with fewer algorithms",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["ECDH"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. The class `createECDH` makes, with Node's point formats, encodings, errors and `ECDH.convertKey`, for 6 of OpenSSL's 82 curves (prime192v1, prime256v1, secp224r1, secp256k1, secp384r1, secp521r1). A curve OpenSSL has and the page lacks is refused by name.",
+          "report": "not constant-time: key exchange runs as JavaScript",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["getCurves"],
+          "note": "Lists the 6 curves `createECDH` has, sorted as Node sorts its own list of 82.",
+          "report": "lists 6 curves, where Node lists 82",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["getCipherInfo"],
+          "note": "Node's answer, by name or number and with the `keyLength` and `ivLength` options, for the 35 cipher names `createCipheriv` takes: AES in ECB, CBC, CFB, OFB, CTR and GCM, and DES. Any other cipher gives `undefined`, where Node answers for about 130.",
+          "report": "undefined for ciphers createCipheriv does not take",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["getFips", "secureHeapUsed"],
+          "note": "Answer as a Node started with no FIPS provider and no secure heap, which is what a page is: `getFips()` is 0 and the heap is empty.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["setFips", "setEngine"],
+          "note": "`setFips(false)` and `setFips()` do nothing, as in a Node with FIPS off, and `setFips(true)` is refused by name, since a page has no FIPS-validated module. `setEngine` throws `ERR_CRYPTO_ENGINE_UNKNOWN` for every id: a page has no engine, not even the ones OpenSSL has built in.",
+          "report": "turning FIPS on and loading an engine are refused",
           "absent": false
         }
       ]
