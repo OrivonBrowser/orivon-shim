@@ -125,3 +125,20 @@ unchanged on POSIX. [`path.ts`](path.ts) wraps `posix` as the module's default e
 pointing back at it. The tests hold each flavour to the calls Node's own `test-path-*.js` make
 (`tests/path-posix-cases.ts`, `tests/path-win32-cases.ts`) and, on Node 24.11.1 on Linux, to Node beside it over generated
 paths and over every kind of value that is no path.
+
+**The legacy `url` API is Node's own code, and its IDNA is the platform's.** [`url-legacy.ts`](url-legacy.ts) holds the
+`Url` function and `parse`, `format`, `resolve` and `resolveObject` of Node 24.11.1's `lib/url.js`, with its primordials
+written as the methods they call, its validators and `ERR_INVALID_URL` as this package's errors, and the host and path
+rules, the auto-escaping, the dot handling of a resolve and the twelve fields of a parsed URL as Node has them (`Url` is a
+plain function with enumerable methods on its prototype, so an inspected result prints as `Url {`). Node's copyright and
+permission notice stay at its top. `url.format` of a WHATWG `URL` with the options object rebuilds the `href` as ada's
+formatter does (no fragment, no search, no credentials, the host as Unicode). `url.parse` prints DEP0169 once and an invalid
+port DEP0170 once, through `process.emitWarning`, unless `process.noDeprecation` is set; Node leaves DEP0169 out for a call
+made from a file under `node_modules`, which a bundle has no path to tell. [`url-idna.ts`](url-idna.ts) is the
+domain conversion: `domainToASCII` and `domainToUnicode` run the host parser of the platform's `URL` on a special scheme, as
+Node's C++ does with ada, so the engine's IDNA tables decide which domains pass; the RFC 3492 decoder that shows an `xn--`
+label as Unicode is the one part written here, and `toASCII` (what `url.parse` calls on a host) lets the same parser judge
+a label that is not plain ASCII or begins with `xn--`, keeping it from reading a host as an IPv4 address or refusing a control
+character that ada lets stand. The tests hold the module to Node beside it over Node's own test inputs and over seeded
+sweeps (`tests/url-legacy-cases.ts`, `tests/url-legacy.test.ts`, `tests/url-legacy-sweep.test.ts`,
+`tests/url-idna.test.ts`); they run on Node's `URL`, which is ada, so Chromium's own tables are not seen by them.
