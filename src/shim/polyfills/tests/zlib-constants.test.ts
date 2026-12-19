@@ -88,7 +88,8 @@ describe('the flat aliases of the constants on the module object', () => {
     for (const name of flat) {
       expect([name, Object.getOwnPropertyDescriptor(shim, name)]).toEqual([name, { value: table[name], writable: false, enumerable: false, configurable: false }])
     }
-    expect(Object.keys(shim).filter((name) => /^Z|^[A-Z]+$/.test(name))).toEqual([])
+    // The package's own `Z_*` constants and its `Zlib` binding are not enumerable on the module; `ZstdCompress` and `ZstdDecompress` are Node's classes and are.
+    expect(Object.keys(shim).filter((name) => /^Z_|^Zlib$|^[A-Z]+$/.test(name))).toEqual([])
     expect(Object.getOwnPropertyNames(shim).filter((name) => name.startsWith('BROTLI'))).toEqual([])
   })
 
