@@ -301,6 +301,101 @@ describe('a private key protected by a passphrase', () => {
   ])
 })
 
+/** Keys written by the `openssl` command: the forms an app is most likely to hold. Generated once; the passphrase of the protected ones is `secret`. */
+const OPENSSL: Record<string, string> = {
+  'ec-params': `-----BEGIN EC PARAMETERS-----
+BggqhkjOPQMBBw==
+-----END EC PARAMETERS-----
+-----BEGIN EC PRIVATE KEY-----
+MHcCAQEEIE7uVU/C0kk/R5h67a9b0j1yVvztrGK4F44289bQuCu8oAoGCCqGSM49
+AwEHoUQDQgAERwCMWDFW4FuuzqH3M+BclKzHzhop5JAFgFHBHhwGgF4brqGYw6cj
+35p2igyzhtTI609bN4WeVA6HBgB2aLxYDg==
+-----END EC PRIVATE KEY-----
+`,
+  'k1-sec1': `-----BEGIN EC PRIVATE KEY-----
+MHQCAQEEIO8NWt77GUktJTzY9ut8Y6akaylrA61+LfiiBY+ptytjoAcGBSuBBAAK
+oUQDQgAEaKrLikbttezV7oNLY3X/A7Z3zBlWh52C5r6Btsfh41SFa0Lq95BV/KrU
+SBjGZPGDa8cgU9ZT/DiA+Z1aYlC5rg==
+-----END EC PRIVATE KEY-----
+`,
+  'ed': `-----BEGIN PRIVATE KEY-----
+MC4CAQAwBQYDK2VwBCIEIBXtDYOQQ9ZLQkhqvz4SCIBv6yRGof7Irv7RMPoxm43f
+-----END PRIVATE KEY-----
+`,
+  'x': `-----BEGIN PRIVATE KEY-----
+MC4CAQAwBQYDK2VuBCIEIMgcacX0AQPFnSMhFQviwzN/QlC3HI1++YrLT/0czFxc
+-----END PRIVATE KEY-----
+`,
+  'rsa-trad': `-----BEGIN RSA PRIVATE KEY-----
+MIICXAIBAAKBgQCtLQIMhxbLLpS3095W2tovLXVTepHJUQLcJNhwacuVcY+UfTeW
+1Ff2l7N95Hf51M/bAmRtMVkiwEg4wedQX1RtscmufcddjQPU6THI10EBFBnfBhvZ
+GUWo6cRObiROfR3tjSBUjFFciaeviooq2RplXK+P1CB8jkTji1khYpd7eQIDAQAB
+AoGAKPUYIvZgQbXGnqORVmF0cOwDb7bxe/eZAZAFULD04Wd2WdwzpYybMUs3vHKo
+nYHjlxy9u8WMG1f2vNW/a5bgVJ2yds60CPguHwZaMY82uasvQc8trTFiS1YfX37r
+dtIL5XiGS3GGUNS6AL9Z9MhSTrMmgd2tkT+EuF3IR9FKEXECQQDYGzvocRt5fLfD
++TdkSIQ1uThva2dfWgPFzTuuew33cjQ9XLZ+gxSigoF04zV3emUlRjTmOHvSn9cp
+YoYNcm2fAkEAzST1gQIY6h7PpNZl0sJuswYgPT8SR06ZCzZWGLu4qyaLuFkfNond
+fSGFqewgODezfdD+XrAQX1Hw7LAn023P5wJAWZAH5xChW1sl6fFqVIR9TqqhygOQ
+RwNOVvb0yh4zrp7FKb034PzAW42My32y1f6C1sze9Z7pKmSWTo+HkSEgbwJAF/ib
+n2mJU8Ip7U8IMup5WP38QmveTOrIQ2EkClvVJlqotO/lD9BoSzjhj4uB8E/B74++
+SX41S44douqqnLAWPQJBAMLN7R6OYs/CcA5rZ1Wacdg6sDuiKzpYfLRQiaf/eWRW
+uW4rvk//7Sy8RLZtAZKaVycQbctVwJeP6H6QIniG2GA=
+-----END RSA PRIVATE KEY-----
+`,
+  'pss': `-----BEGIN PRIVATE KEY-----
+MIICqwIBADBBBgkqhkiG9w0BAQowNKAPMA0GCWCGSAFlAwQCAgUAoRwwGgYJKoZI
+hvcNAQEIMA0GCWCGSAFlAwQCAQUAogMCATAEggJhMIICXQIBAAKBgQCtnf8bAcKf
+ulY5s+SLVxISGoZquQfNXdYnZDsJmBacSDvBe+tvmQlUZcK3MqCqaOs/AaQ1JytB
+iZPGevo3t41R1d9KuqRb2adDFIMT86dQcWvCFCmXq6lVuxC9nmzo9hS+4ZsDj6oF
+rmXARVWCDVfmlUDSfQ+mf+qiSEeRfp8RDwIDAQABAoGAVymJF3/su9AK1fFQffv6
+oIgcj5vRJPNFPoV9djWatF83UM3rxx0np+1msh6Ctsrxv7INRHojp0VwoSbAVBSc
+p3MvhofJK1p6+FXJ/5ELLhOCE2lfHzQLjKDdaWmIVIF3qf6gWvV/DF6zCC7CQlpj
+acF63eEjz+bHRVvevPRqxrECQQDdRcgmxJzpyxznaSZtN3akc8vhL+l55pLI4yuF
+FrbIhM1E1PVeQQoMtq3vVSokzk0cyge6thDtf/R2cpcuJFWjAkEAyN2H76RG6jVr
+F2/wxPToRHKT/uMko25CEEX7/JjMYIo8qZ/m9sZaJzx0j5cryW6halxPwxlqqid7
+49Hz1PSVpQJBANM3zHJtVhe6QjIH5p10xzT+ME0Z7jXlypImf6GAaCSK2GLvIfXC
+AfTW4LvIQP13TJbBp5UsPIZpkRMMGZH7Lx8CQDj2IauCwZ1/Yow18WhZL1jhyThZ
+/7Tc+p0Uy53ZUvP5n7RWpS/MFhrUWRWzP/aSifHYlcH0/juckNSNYIE+jwUCQQDJ
+apMUPlmBi0rBM/lgyYeh+kJjvUNbCqXqE59iF+MRev1y+WvayEKatDcrBoRZvuOi
+nJOvsZ6mbyl0GwLMnrUr
+-----END PRIVATE KEY-----
+`,
+  'p384-sha1': `-----BEGIN ENCRYPTED PRIVATE KEY-----
+MIIBDjBJBgkqhkiG9w0BBQ0wPDAbBgkqhkiG9w0BBQwwDgQIZ+yosxUfAKkCAgPo
+MB0GCWCGSAFlAwQBAgQQvvGn1ONMdVOZxCZwbdoSbwSBwMovt+hdvnVo+SfOJwia
+PNRpBVHKo4oraS8ZiouAW0Hv0oo9Mzc2FXb2bD6Jrlm6yCu26HFeZ3DfN+rDI/l3
+M5GcH6IpNgdNGI82E5WGECWP6PblLa6zg/X49kSrOFpZqtrWa0OKQMvfjthz4Kar
+5hZ8Z0Sgi9e7qA2sUSh/nSu38IZ527kUoELy9EEcD3N2kSbeNcqE0dgJxhXVZlAf
+MwG4FzXN7NCYLtP3AnKwuOjxH8+0UXTknycXpwDUJaNB3w==
+-----END ENCRYPTED PRIVATE KEY-----
+`,
+  'p384-sha512': `-----BEGIN ENCRYPTED PRIVATE KEY-----
+MIIBHDBXBgkqhkiG9w0BBQ0wSjApBgkqhkiG9w0BBQwwHAQIPXctMNyu7SECAgPo
+MAwGCCqGSIb3DQILBQAwHQYJYIZIAWUDBAEqBBAAMoAMT2ovB1RJP1VcnmcNBIHA
+HhOHMl3a1k5rbORoZKQfd0+gY0kxch7I2Ca8LcnKAs0d3sl74YBrKnR1XkQmtwM+
+14NYsKdKT8aiKFQoWKRVge95odc3HQDiFzWZd2ovs0BC9Iuc73gSjr1rjhUOyhl0
+tAp1pKtPBUsGnuwAUajKVBNeHnGVZBZ526QAgrlgWqV3Sz8El5OpDkV0cQyz5CUz
+96dX6vDHV41XiKaBRS+RuIDttwSq7CUnRgu2ilc2tJpEl+noYSpmklw1SwEzOXFK
+-----END ENCRYPTED PRIVATE KEY-----
+`,
+  'k1-enc': `-----BEGIN EC PRIVATE KEY-----
+Proc-Type: 4,ENCRYPTED
+DEK-Info: AES-256-CBC,2B07A30B6707D0EB32F6A17E6A6BAACB
+
+iznMn5yPiZRzfBy1eC859bGc0z24JuWuP6vsN1tQ8iBDewOHuL8Mfetpzgsj9oNu
+fsaQFYKoD+v4dcyn0FGZwHmo9CgPkH2R48jARHeoo4m25bnSIhR12qocNk3D2rjT
+rVk3RMyR5aDxTRM6IUFi7EXOrch31qITWPdFFuJHGRM=
+-----END EC PRIVATE KEY-----
+`
+}
+
+describe('keys written by the openssl command', () => {
+  sameAsNode([
+    ...['ec-params', 'k1-sec1', 'ed', 'x', 'rsa-trad', 'pss'].map((name) => [`${name} is read as Node reads it`, (c: Crypto) => { const key = c.createPrivateKey(OPENSSL[name]!); return [key.asymmetricKeyType, key.asymmetricKeyDetails, key.export({ format: 'der', type: 'pkcs8' }), c.createPublicKey(OPENSSL[name]!).export({ format: 'der', type: 'spki' })] }] as const),
+    ...['p384-sha1', 'p384-sha512', 'k1-enc'].map((name) => [`${name} is read with its passphrase, and not without`, (c: Crypto) => [c.createPrivateKey({ key: OPENSSL[name], passphrase: 'secret' }).export({ format: 'jwk' }), c.createPrivateKey(OPENSSL[name])]] as const)
+  ])
+})
+
 describe('what the page refuses by name', () => {
   const refusal = (call: () => unknown): { name: string, api: string } => {
     try { call() } catch (error) { return { name: (error as Error).name, api: (error as { api?: string }).api ?? '' } }
@@ -369,6 +464,17 @@ describe('a KeyObject where a function takes a key', () => {
     ['computes an HMAC with a string as before', (c) => c.createHmac('sha256', 'key').update(data).digest('hex')],
     ['does not compute an HMAC with a public key', (c) => c.createHmac('sha256', c.createPublicKey(pems.rsaPub))]
   ])
+})
+
+describe('an EC KeyObject signs and verifies on every curve, against Node\'s own signatures', () => {
+  it.each(['P-256', 'P-384', 'P-521', 'secp256k1'])('%s', (namedCurve) => {
+    const { privateKey, publicKey } = nodeCrypto.generateKeyPairSync('ec', { namedCurve })
+    const data = Buffer.from('hello')
+    const signature = shim.createSign('sha256').update(data).sign(shim.createPrivateKey(pem(privateKey)))
+    expect(nodeCrypto.createVerify('sha256').update(data).verify(publicKey, signature)).toBe(true)
+    expect(shim.createVerify('sha256').update(data).verify(shim.createPublicKey(pem(publicKey)), nodeCrypto.createSign('sha256').update(data).sign(privateKey))).toBe(true)
+    expect(shim.createVerify('sha256').update('other').verify(shim.createPublicKey(pem(publicKey)), signature)).toBe(false)
+  })
 })
 
 describe('the curve arithmetic under a key', () => {

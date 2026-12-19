@@ -44,8 +44,8 @@ would be a `src/contracts/` change, not one here.
 `KeyObject`, `createSecretKey`, `createPublicKey`, `createPrivateKey`). The material of a key sits in a table
 there, not on the object, and `export` is the only way to read it. [`crypto-key-encoding.ts`](crypto-key-encoding.ts)
 holds the encodings of `rsa`, `rsa-pss`, `ec` (P-256, P-384, P-521, secp256k1), `ed25519` and `x25519` (PKCS#1, PKCS#8,
-SEC1, SPKI, JWK), read by the structure of the bytes as OpenSSL's decoders do, so a `type` that names another form
-still reads; an EC point keeps the form it came in (compressed, hybrid), as OpenSSL keeps it.
+SEC1, SPKI, JWK), read by the structure of the bytes as OpenSSL's decoders do, so a PKCS#8 given as `pkcs1` still reads
+(only `spki` is held to its own structure); an EC point keeps the form it came in (compressed, hybrid), as OpenSSL keeps it.
 [`crypto-key-encryption.ts`](crypto-key-encryption.ts) holds the passphrase forms (PBES2 and the traditional
 `DEK-Info` PEM) for AES-CBC and 3DES-CBC. [`crypto-asn1.ts`](crypto-asn1.ts) is the small DER and PEM codec and
 [`crypto-curves.ts`](crypto-curves.ts) the `bigint` curve arithmetic that derives a public key from a private one;
