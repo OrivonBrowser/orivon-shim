@@ -65,14 +65,14 @@ describe('the bundled list', () => {
     expect(shim.rootCertificates).toEqual(ROOT_CERTIFICATES)
     expect(shim.default.rootCertificates).toBe(shim.rootCertificates)
     expect(shim.getCACertificates('bundled')).toBe(shim.rootCertificates)
-    expect(shim.default.getCACertificates('bundled')).toBe(shim.rootCertificates)
+    expect((shim.default as unknown as { getCACertificates: (type: string) => unknown }).getCACertificates('bundled')).toBe(shim.rootCertificates)
   })
 
   it('cannot be assigned over, as Node cannot: the default export holds a getter', () => {
     const descriptor = Object.getOwnPropertyDescriptor(nodeTls, 'rootCertificates')
     expect(typeof descriptor?.get).toBe('function')
     expect(descriptor?.set).toBeUndefined()
-    expect(() => { (shim.default as { rootCertificates: unknown }).rootCertificates = [] }).toThrow(TypeError)
+    expect(() => { (shim.default as unknown as { rootCertificates: unknown }).rootCertificates = [] }).toThrow(TypeError)
     expect(() => { (nodeTls as { rootCertificates: unknown }).rootCertificates = [] }).toThrow(TypeError)
     expect(Object.keys(shim.default)).toContain('rootCertificates')
   })
