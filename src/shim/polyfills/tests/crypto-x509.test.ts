@@ -8,7 +8,7 @@ import { inspect } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import * as page from '../crypto.js'
 import * as M from './support/x509-maker.js'
-import { PROPERTIES, both, nodeX509, outcome, pageX509, snapshot } from './support/x509-compare.js'
+import { PROPERTIES, nodeX509, outcome, pageX509, snapshot } from './support/x509-compare.js'
 
 const rsa = nodeCrypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
 const ec = nodeCrypto.generateKeyPairSync('ec', { namedCurve: 'P-256' })
