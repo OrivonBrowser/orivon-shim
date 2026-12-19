@@ -31,10 +31,18 @@ const mine: Side = {
   backup: backup as Side['backup'],
   path: (name) => `/orivon/app/backups/${name}`
 }
+// Node copies on a pool thread and does not hold its source: a source collected while the copy runs ends the process,
+// so each Node-side source is kept until its copy has settled.
+const copying = new Set<unknown>()
+const nodeCopy = ((...args: [unknown, ...unknown[]]) => {
+  const done = (nodeBackup as unknown as (...call: unknown[]) => Promise<number>)(...args)
+  copying.add(args[0])
+  return done.finally(() => { copying.delete(args[0]) })
+}) as unknown as Side['backup']
 const node: Side = {
   name: 'node:sqlite',
   Database: NodeDatabaseSync as Side['Database'],
-  backup: nodeBackup as unknown as Side['backup'],
+  backup: nodeCopy,
   path: (name) => join(folder, name)
 }
 
@@ -113,7 +121,7 @@ describe('what it returns', () => {
   })
 
   it('a database with no table is one page written, where Node copies none', async () => {
-    expect(await nodeBackup(new NodeDatabaseSync(':memory:'), node.path('none.db'))).toBe(0)
+    expect(await nodeCopy(new NodeDatabaseSync(':memory:'), node.path('none.db'))).toBe(0)
     expect(await backup(new DatabaseSync(':memory:'), mine.path('none.db'))).toBe(1)
     expect(count(mine, mine.path('none.db'), 'select count(*) as n from sqlite_master')).toBe(0)
   })
@@ -347,7 +355,7 @@ describe('where it differs from Node, as the table says', () => {
 
   it('replaces a destination that is not a database, where Node rejects with "file is not a database"', async () => {
     writeFileSync(node.path('junk.db'), 'not a database at all')
-    await expect(nodeBackup(filled(node, 3) as NodeDatabaseSync, node.path('junk.db'))).rejects.toMatchObject({ message: 'file is not a database', errcode: 26 })
+    await expect(nodeCopy(filled(node, 3), node.path('junk.db'))).rejects.toMatchObject({ message: 'file is not a database', errcode: 26 })
     fs.files.set('backups/junk.db', { bytes: new TextEncoder().encode('not a database at all'), length: 21 })
     await backup(filled(mine, 3), mine.path('junk.db'))
     expect(count(mine, mine.path('junk.db'))).toBe(3)
