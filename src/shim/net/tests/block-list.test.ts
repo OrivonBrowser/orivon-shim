@@ -326,11 +326,13 @@ describe('where net.BlockList differs from Node', () => {
     expect(nodeClone.check('1.1.1.1')).toBe(true)
   })
 
-  it('is written as {} by the page\'s util.inspect, which runs no custom inspector, where Node\'s util.inspect writes its rules', () => {
+  it('is written by the page\'s util.inspect as Node\'s util.inspect writes it, through the class\'s own inspector', () => {
     const list = new BlockList()
     list.addAddress('1.1.1.1')
-    expect(pageInspect(list)).toBe('{}')
-    expect(nodeInspect(list)).toBe("BlockList { rules: [ 'Address: IPv4 1.1.1.1' ] }")
-    expect(pageInspect(new SocketAddress())).toBe('{}')
+    const nodeList = new NodeBlockList()
+    nodeList.addAddress('1.1.1.1')
+    expect(pageInspect(list)).toBe("BlockList { rules: [ 'Address: IPv4 1.1.1.1' ] }")
+    expect(pageInspect(list)).toBe(nodeInspect(nodeList))
+    expect(pageInspect(new SocketAddress())).toBe(nodeInspect(new NodeSocketAddress()))
   })
 })
