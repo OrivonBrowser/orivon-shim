@@ -11,16 +11,9 @@ import { nodeModuleRefusal } from '../module-proxy.js'
 
 const classify = (prop: string) => nodeModuleRefusal('module', prop)
 
-export const Module = refusingExport('Module', classify)
 export const SourceMap = refusingExport('SourceMap', classify)
 export const _debug = refusingExport('_debug', classify)
-export const _findPath = refusingExport('_findPath', classify)
-export const _initPaths = refusingExport('_initPaths', classify)
-export const _load = refusingExport('_load', classify)
-export const _nodeModulePaths = refusingExport('_nodeModulePaths', classify)
 export const _preloadModules = refusingExport('_preloadModules', classify)
-export const _resolveFilename = refusingExport('_resolveFilename', classify)
-export const _resolveLookupPaths = refusingExport('_resolveLookupPaths', classify)
 export const enableCompileCache = refusingExport('enableCompileCache', classify)
 export const findPackageJSON = refusingExport('findPackageJSON', classify)
 export const findSourceMap = refusingExport('findSourceMap', classify)
@@ -39,4 +32,4 @@ export const syncBuiltinESMExports = refusingExport('syncBuiltinESMExports', cla
  * as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
  * Checked by the freshness test above, so a member that changes shape is still seen.
  */
-export const DATA_GAPS: readonly string[] = ["_cache","_extensions","_pathCache","constants","globalPaths"]
+export const DATA_GAPS: readonly string[] = ["_pathCache","constants","globalPaths"]
