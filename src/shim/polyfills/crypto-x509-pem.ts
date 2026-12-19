@@ -11,7 +11,12 @@ import { opensslFailure } from './crypto-x509-der.js'
 export class SilentPemFailure extends Error {}
 
 const LABELS = new Set(['CERTIFICATE', 'X509 CERTIFICATE', 'TRUSTED CERTIFICATE'])
-const trimEnd = (line: string): string => line.replace(/[\x00-\x20]+$/, '')
+/** `line` without the control characters and blanks at its end, found from the end in one pass (an expression for it takes time quadratic in a run of blanks that a character follows). */
+function trimEnd (line: string): string {
+  let end = line.length
+  while (end > 0 && line.charCodeAt(end - 1) <= 0x20) end--
+  return end === line.length ? line : line.slice(0, end)
+}
 
 /** The width OpenSSL requires of every line of a block that has a header, but the last. */
 const LINE = 64

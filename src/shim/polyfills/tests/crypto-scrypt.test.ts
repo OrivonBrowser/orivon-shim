@@ -4,10 +4,24 @@
 
 import { execFileSync } from 'node:child_process'
 import { scrypt as nodeScrypt, scryptSync as nodeScryptSync } from 'node:crypto'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Buffer as PageBuffer } from '../buffer.js'
 import crypto, { scrypt, scryptSync } from '../crypto.js'
 import { callbackOutcome, hexOf, outcomeOf, WRONG_VALUES, type Outcome } from './crypto-kdf-compare.js'
+
+/** The progress the engine reports for a synchronous derivation: how many times, and the fraction of the last report. */
+const progress = vi.hoisted(() => ({ reports: 0, last: 0 }))
+
+vi.mock('@noble/hashes/scrypt.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@noble/hashes/scrypt.js')>()
+  return {
+    ...actual,
+    scrypt: (password: Uint8Array | string, salt: Uint8Array | string, options: Parameters<typeof actual.scrypt>[2]) => actual.scrypt(password, salt, {
+      ...options,
+      onProgress: (fraction: number) => { progress.reports++; progress.last = fraction }
+    })
+  }
+})
 
 type Sync = (...args: unknown[]) => Buffer
 const shimSync = scryptSync as unknown as Sync
@@ -83,10 +97,25 @@ describe('crypto.scryptSync', () => {
     }
   })
 
-  it('derives with the defaults, N 16384 and r 8, in a fraction of a second', () => {
-    const started = performance.now()
+  it('derives with the defaults, N 16384 and r 8, in the 2 * N * p block mixes RFC 7914 names and no more', () => {
+    // The engine reports its progress after every ten-thousandth of its block mixes (at least one) and once at the end,
+    // so the number of reports is the number of block mixes it did, counted, whatever the speed of the machine.
+    const reportsFor = ({ N, r, p }: { N: number, r: number, p: number }): number => {
+      progress.reports = 0
+      progress.last = 0
+      scryptSync('password', 'salt', 32, { N, r, p })
+      return progress.reports
+    }
+    const reportsExpected = ({ N, p }: { N: number, p: number }): number => { const total = 2 * N * p; return Math.ceil(total / Math.max(Math.floor(total / 10_000), 1)) }
+    for (const cost of [{ N: 16, r: 1, p: 1 }, { N: 1024, r: 8, p: 2 }, { N: 4096, r: 2, p: 1 }]) {
+      expect(reportsFor(cost), JSON.stringify(cost)).toBe(reportsExpected(cost))
+      expect(progress.last).toBe(1)
+    }
+    progress.reports = 0
+    progress.last = 0
     expect(scryptSync('password', 'salt', 32).toString('hex')).toBe(nodeScryptSync('password', 'salt', 32).toString('hex'))
-    expect(performance.now() - started).toBeLessThan(5000)
+    expect(progress.reports).toBe(reportsExpected({ N: 16_384, p: 1 }))
+    expect(progress.last).toBe(1)
   })
 
   describe('refuses the cost OpenSSL refuses, with the words Node uses', () => {

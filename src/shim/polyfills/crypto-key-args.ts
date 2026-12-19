@@ -5,9 +5,14 @@
 
 import { Buffer } from 'buffer'
 import cryptoBrowserify from 'crypto-browserify'
-import { isKeyObject, pemOf, secretKeyBytes } from './crypto-key-object.js'
+import type { RsaKey } from './crypto-key-encoding.js'
+import { asymmetricKeyOf, createPublicKey, isBinary, isKeyObject, pemOf, secretKeyBytes, wrongType } from './crypto-key-object.js'
+import { publicKeyFault } from './crypto-rsa-signature.js'
+import { type JobFailure, openssl } from './crypto-sign-failure.js'
 
 type Half = 'public' | 'private'
+
+const DATA_TYPES = 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView'
 
 /** `key` with a `KeyObject` in it replaced by its PEM: the argument itself, or the `key` of an options object. */
 export function asymmetricKeyArgument (key: unknown, need: Half): unknown {
@@ -16,6 +21,31 @@ export function asymmetricKeyArgument (key: unknown, need: Half): unknown {
     return { ...key, key: pemOf((key as { key: Parameters<typeof pemOf>[0] }).key, need) }
   }
   return key
+}
+
+/**
+ * The failure OpenSSL ends a public RSA operation with when the key the argument holds is one it runs no such operation
+ * with (crypto-rsa-signature.ts's `publicKeyFault`), else `undefined`. The key is read as this build reads it: an argument
+ * it cannot read, or that holds no RSA key (an EC key, a type this build lacks), gives `undefined`, and the package that
+ * runs the operation then fails on it as it always has. `kinds` says which RSA keys the operation takes.
+ */
+export function publicKeyFailure (key: unknown, kinds: ReadonlyArray<RsaKey['kind']>, stack: string[]): JobFailure | undefined {
+  let material: RsaKey
+  try {
+    const held = typeof key === 'object' && key !== null && !ArrayBuffer.isView(key) && isKeyObject((key as { key?: unknown }).key) ? (key as { key: unknown }).key : key
+    const read = asymmetricKeyOf(isKeyObject(held) ? held : createPublicKey(held)).key
+    if (read.kind !== 'rsa' && read.kind !== 'rsa-pss') return undefined
+    material = read
+  } catch {
+    return undefined
+  }
+  const fault = kinds.includes(material.kind) ? publicKeyFault(material) : undefined
+  return fault === undefined ? undefined : openssl(fault, stack)
+}
+
+/** Node's check of a data argument (`getArrayBufferOrView`): a string or a binary, else `ERR_INVALID_ARG_TYPE` naming `name`. */
+export function requireData (value: unknown, name: string): void {
+  if (typeof value !== 'string' && !isBinary(value)) throw wrongType(name, DATA_TYPES, value)
 }
 
 /** `key` with a `KeyObject` in it replaced by the bytes of a secret key. */
@@ -34,9 +64,25 @@ export const createCipheriv = ((algorithm: string, key: unknown, ...rest: unknow
 export const createDecipheriv = ((algorithm: string, key: unknown, ...rest: unknown[]) =>
   Reflect.apply(cryptoBrowserify.createDecipheriv, undefined, [algorithm, secretKeyArgument(key), ...rest])) as typeof cryptoBrowserify.createDecipheriv
 
-/** `crypto.publicEncrypt` and the others, each reading the half of an asymmetric `KeyObject` it uses. */
+/** What `publicDecrypt` leaves in OpenSSL's error queue under the reason, which `publicEncrypt` does not. */
+const DECRYPT_STACK = ['error:030000EA:digital envelope routines::provider signature failure', 'error:1C880004:Provider routines::RSA lib']
+
+/**
+ * `crypto.publicEncrypt` and the others, each reading the half of an asymmetric `KeyObject` it uses. The two that run a
+ * public operation refuse a key OpenSSL runs none with before the package computes anything, as Node does, after the
+ * buffer is checked.
+ */
 function withKey (name: 'publicEncrypt' | 'publicDecrypt' | 'privateEncrypt' | 'privateDecrypt', need: Half): (key: unknown, buffer: unknown) => Buffer {
-  return (key, buffer) => Reflect.apply(cryptoBrowserify[name], undefined, [asymmetricKeyArgument(key, need), buffer]) as Buffer
+  const publicOperation = name === 'publicEncrypt' || name === 'publicDecrypt'
+  return (key, buffer) => {
+    const argument = asymmetricKeyArgument(key, need)
+    const failure = publicOperation ? publicKeyFailure(key, ['rsa'], name === 'publicEncrypt' ? [] : DECRYPT_STACK) : undefined
+    if (failure !== undefined) {
+      requireData(buffer, 'buffer')
+      throw failure.toSync()
+    }
+    return Reflect.apply(cryptoBrowserify[name], undefined, [argument, buffer]) as Buffer
+  }
 }
 
 export const publicEncrypt = withKey('publicEncrypt', 'public') as typeof cryptoBrowserify.publicEncrypt

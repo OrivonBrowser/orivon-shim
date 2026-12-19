@@ -9,7 +9,7 @@ import { refuseShim } from '../errors.js'
 import { bigIntToBytes, bytesToBigInt, concatBytes } from './crypto-asn1.js'
 import { power } from './crypto-curves.js'
 import { type Digest, defaultDigest, resolveDigest } from './crypto-sign-digest.js'
-import { OPENSSL, openssl } from './crypto-sign-failure.js'
+import { type Description, OPENSSL, openssl } from './crypto-sign-failure.js'
 import type { RsaKey } from './crypto-key-encoding.js'
 
 const PKCS1 = 1
@@ -71,7 +71,7 @@ function modeOf (key: RsaKey, digest: Digest | undefined, options: RsaOptions, o
 // ---------------------------------------------------------------------------------------------------- the key's operations
 
 /** `value` to the private exponent: through the Chinese remainder theorem, and checked by the public exponent so a fault never leaves as a signature. */
-export function privateOperation (key: RsaKey, value: bigint): bigint {
+function exponentiate (key: RsaKey, value: bigint): bigint {
   const { d, p, q, dp, dq, qi } = key.secret!
   const m1 = power(value, dp, p)
   const m2 = power(value, dq, q)
@@ -80,18 +80,60 @@ export function privateOperation (key: RsaKey, value: bigint): bigint {
   return power(result, key.e, key.n) === value ? result : power(value, d, key.n)
 }
 
+/** The inverse of `value` modulo `modulus` by the extended Euclidean algorithm, or `undefined` where the two share a divisor. */
+function inverseModulo (value: bigint, modulus: bigint): bigint | undefined {
+  let [previous, current, previousFactor, currentFactor] = [modulus, value % modulus, 0n, 1n]
+  while (current !== 0n) {
+    const quotient = previous / current
+    ;[previous, current] = [current, previous - quotient * current]
+    ;[previousFactor, currentFactor] = [currentFactor, previousFactor - quotient * currentFactor]
+  }
+  return previous === 1n ? ((previousFactor % modulus) + modulus) % modulus : undefined
+}
+
+interface Blinding { factor: bigint, inverse: bigint }
+
+/** A factor from 2 to n - 1 with no divisor in common with `n`, drawn from the platform's random numbers, and its inverse; `undefined` for a modulus that has none (after enough draws that a real one never reaches the end). */
+function randomBlinding (n: bigint): Blinding | undefined {
+  const size = Math.ceil(bitLength(n) / 8)
+  for (let draw = 0; draw < 64; draw++) {
+    const bytes = new Uint8Array(size)
+    for (let at = 0; at < size; at += 65_536) globalThis.crypto.getRandomValues(bytes.subarray(at, at + 65_536))
+    const factor = bytesToBigInt(bytes) % n
+    const inverse = factor < 2n ? undefined : inverseModulo(factor, n)
+    if (inverse !== undefined) return { factor, inverse }
+  }
+  return undefined
+}
+
+/**
+ * `value` to the private exponent, blinded as OpenSSL blinds it: the exponentiations work on `value` times a random factor to the
+ * public exponent, and the result is multiplied by the factor's inverse, so how long they take says nothing about `value`, which
+ * `decapsulate` takes from the caller. A remainder is quick where its base is below the prime, so an unblinded operation's time
+ * tells whether a chosen ciphertext is. `factor` is the blinding factor, which tests fix; a call draws its own.
+ */
+export function privateOperation (key: RsaKey, value: bigint, factor?: bigint): bigint {
+  const { n, e } = key
+  const blinding = factor === undefined ? randomBlinding(n) : { factor, inverse: inverseModulo(factor, n)! }
+  if (blinding === undefined) return exponentiate(key, value)
+  return (exponentiate(key, (value * power(blinding.factor, e, n)) % n) * blinding.inverse) % n
+}
+
 const publicOperation = (key: RsaKey, value: bigint): bigint => power(value, key.e, key.n)
 
 // What OpenSSL's public operation refuses before it computes: a modulus above 16384 bits, an exponent not below the
 // modulus, and above 3072 bits of modulus an exponent of more than 64 bits. The private operation has no such limits.
+// Every public operation of this build asks `publicKeyFault` first, so a crafted key never reaches an exponentiation.
 const MAX_MODULUS_BITS = 16384
 const SMALL_MODULUS_BITS = 3072
 const MAX_EXPONENT_BITS = 64
 
-function publicKeyUsable (key: RsaKey): boolean {
+/** The error OpenSSL gives for a key it runs no public operation with, checked in its order (the modulus first), or `undefined` for a key it runs one with. */
+export function publicKeyFault (key: RsaKey): Description | undefined {
   const bits = bitLength(key.n)
-  if (bits > MAX_MODULUS_BITS || key.e >= key.n) return false
-  return bits <= SMALL_MODULUS_BITS || bitLength(key.e) <= MAX_EXPONENT_BITS
+  if (bits > MAX_MODULUS_BITS) return OPENSSL.modulusTooLarge
+  if (key.e >= key.n) return OPENSSL.badEValue
+  return bits > SMALL_MODULUS_BITS && bitLength(key.e) > MAX_EXPONENT_BITS ? OPENSSL.badEValue : undefined
 }
 
 // ---------------------------------------------------------------------------------------------------- PKCS#1 v1.5
@@ -183,7 +225,7 @@ export function signRsa (key: RsaKey, digest: Digest | undefined, message: Uint8
 /** `crypto.verify` for an RSA or RSA-PSS key. A signature that does not fit, and a key OpenSSL will not run a public operation with, is `false`, never an error. */
 export function verifyRsa (key: RsaKey, digest: Digest | undefined, message: Uint8Array, signature: Uint8Array, options: RsaOptions): boolean {
   const mode = modeOf(key, digest, options, 'verify', 'crypto.verify')
-  if (!publicKeyUsable(key)) return false
+  if (publicKeyFault(key) !== undefined) return false
   const size = sizeOf(key)
   if (signature.length !== size) return false
   const value = bytesToBigInt(signature)
