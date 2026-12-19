@@ -44,7 +44,7 @@ function answerOf (call: () => unknown): Answer {
   } catch (error) {
     const { code, message } = error as { code?: string, message?: string }
     if (code === 'ENOSYS') return 'ENOSYS'
-    if (code === undefined && /not implemented|POSIX ownership/.test(message ?? '')) return 'named refusal'
+    if (code === undefined && /not implemented/.test(message ?? '')) return 'named refusal'
     return `answers ${code ?? String(message)}`
   }
 }
@@ -58,7 +58,9 @@ async function syncAnswers (target: string): Promise<Record<string, Answer>> {
     if (['renameSync', 'copyFileSync', 'cpSync', 'linkSync'].includes(name)) return [target, `${target}2`]
     if (name === 'symlinkSync') return ['elsewhere', target]
     if (name === 'chmodSync' || name === 'lchmodSync') return [target, 0o644]
-    if (name === 'mkdtempSync') return [`${target}-`]
+    if (name === 'utimesSync' || name === 'lutimesSync') return [target, 1, 1]
+    if (name === 'chownSync' || name === 'lchownSync') return [target, 0, 0]
+    if (name === 'mkdtempSync' || name === 'mkdtempDisposableSync') return [`${target}-`]
     return [target]
   }
   return Object.fromEntries(names.map((name) => [name, answerOf(() => fs[name]?.(...argumentsOf(name)))]))
