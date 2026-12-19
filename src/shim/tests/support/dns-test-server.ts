@@ -47,8 +47,11 @@ function messageFor (query: Packet, reply: Reply): Buffer {
   })
 }
 
-/** Starts a server on a loopback port; `tcp` also listens on it over TCP, where the same handler answers with `'tcp'`. */
-export async function startDnsServer (handler: Handler, options: { tcp?: boolean } = {}): Promise<TestDnsServer> {
+/**
+ * Starts a server on a loopback port; `tcp` also listens on it over TCP, where the same handler answers with `'tcp'`.
+ * `tcpFirstChunk` writes a TCP answer in two parts, that many bytes first and the rest after a pause, as a network may deliver it.
+ */
+export async function startDnsServer (handler: Handler, options: { tcp?: boolean, tcpFirstChunk?: number | undefined } = {}): Promise<TestDnsServer> {
   const asked: Asked[] = []
   const started = Date.now()
   const udp = createSocket('udp4')
@@ -79,7 +82,13 @@ export async function startDnsServer (handler: Handler, options: { tcp?: boolean
           const framed = Buffer.alloc(body.length + 2)
           framed.writeUInt16BE(body.length, 0)
           body.copy(framed, 2)
-          socket.write(framed)
+          const first = options.tcpFirstChunk
+          if (first === undefined) {
+            socket.write(framed)
+          } else {
+            socket.write(framed.subarray(0, first))
+            setTimeout(() => { socket.write(framed.subarray(first)) }, 40)
+          }
         }
       })
     })

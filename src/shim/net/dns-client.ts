@@ -2,14 +2,16 @@
 // shim's own `dgram` (so the site's UDP permissions decide what is reached, as for any datagram) and, for an answer
 // the server marked truncated, over the shim's own `net`.
 //
-// What c-ares does, which this follows (Node 24.11.1 measured): a query goes to one server at a time, in the order the
-// servers were set, and every server is tried `tries` times in turn, each full turn through the list waiting twice as
-// long as the one before (`timeout`, `maxTimeout`; c-ares never waits less than 250 ms, and takes 2000 ms when no
-// timeout is given). Any answer that carries the query's id is final, whatever its rcode: Node turns off c-ares's
-// retry on SERVFAIL, NOTIMP and REFUSED, so the first server that answers decides. A truncated answer is asked again of
-// the same server over TCP. A refused bind, send or connect is not a failure of the server but of the site, and is
-// thrown as it came (`denied`, naming the permission that would cover it), never retried: the browser reports a refused
-// datagram on the socket's `refusals`, which `refusalsOf` gives this client.
+// What c-ares does, which this follows (Node 24.11.1 measured): a query goes to one server at a time, and the servers
+// together are asked `tries` times each, every full turn's worth of attempts waiting twice as long as the one before
+// (`timeout`, `maxTimeout`; c-ares never waits less than 250 ms, and takes 2000 ms when no timeout is given). Each
+// attempt goes to the server that has failed the fewest times in a row, the first of the list on a tie: a server that
+// timed out, or answered with what is no message, goes behind the others for every query of the channel, until another
+// fails or it answers (an answer sets its count back to zero). Any answer that carries the query's id is final, whatever
+// its rcode: Node turns off c-ares's retry on SERVFAIL, NOTIMP and REFUSED, so the first server that answers decides. A
+// truncated answer is asked again of the same server over TCP. A refused bind, send or connect is not a failure of the
+// server but of the site, and is thrown as it came (`denied`, naming the permission that would cover it), never retried:
+// the browser reports a refused datagram on the socket's `refusals`, which `refusalsOf` gives this client.
 
 import dnsPacket from 'dns-packet'
 import type { Packet } from 'dns-packet'
@@ -189,6 +191,18 @@ class UdpPort {
   }
 }
 
+/** The failures that count against a server: it did not answer, refused the connection, or answered with what is no message. */
+const COUNTED_FAILURES: ReadonlySet<string> = new Set(['ETIMEOUT', 'ECONNREFUSED', 'EBADRESP'])
+
+/** The index of the server with the fewest failures in a row, the first of them on a tie. */
+function leastFailed (failures: readonly number[]): number {
+  let best = 0
+  for (let index = 1; index < failures.length; index++) {
+    if ((failures[index] as number) < (failures[best] as number)) best = index
+  }
+  return best
+}
+
 /** What a query in flight can be told: stop, and fail with `ECANCELLED`. */
 interface Flight {
   cancelled: boolean
@@ -197,12 +211,22 @@ interface Flight {
 
 /** The servers of one `Resolver`, its timing options, and the queries it has in flight. */
 export class Channel {
-  servers: readonly Server[] = []
+  /** The servers, and for each how many queries in a row it has failed, which the order of the next attempts follows. */
+  private roster: { servers: readonly Server[], failures: number[] } = { servers: [], failures: [] }
   localAddress: { ipv4: string | undefined, ipv6: string | undefined } = { ipv4: undefined, ipv6: undefined }
   private readonly flights = new Set<Flight>()
   private readonly ports = { local: new UdpPort(true), network: new UdpPort(false) }
 
   constructor (readonly options: ChannelOptions) {}
+
+  get servers (): readonly Server[] {
+    return this.roster.servers
+  }
+
+  /** A new list starts every server with no failure, as c-ares does for the list it is given. */
+  set servers (servers: readonly Server[]) {
+    this.roster = { servers, failures: servers.map(() => 0) }
+  }
 
   /** Fails every query in flight with `ECANCELLED`; a query made afterwards is made as usual. */
   cancel (): void {
@@ -226,7 +250,7 @@ export class Channel {
    * when the site's permissions refuse the socket.
    */
   async exchange (rrtype: string, name: string): Promise<Packet> {
-    const servers = this.servers
+    const { servers, failures } = this.roster
     const total = this.options.tries * servers.length
     const id = randomId()
     const query = dnsPacket.encode({ type: 'query', id, flags: dnsPacket.RECURSION_DESIRED, questions: [{ type: rrtype, name }] })
@@ -237,11 +261,13 @@ export class Channel {
       let code = 'ETIMEOUT'
       for (let attempt = 0; attempt < total; attempt++) {
         if (flight.cancelled) throw new QueryFailure('ECANCELLED')
-        const server = servers[attempt % servers.length] as Server
+        const index = leastFailed(failures)
+        const server = servers[index] as Server
         const outcome = await this.attempt(server, query, { id, name, type: rrtype }, this.timeoutOf(Math.floor(attempt / servers.length)), flight, held)
         if (flight.cancelled) throw new QueryFailure('ECANCELLED')
-        if (outcome.kind === 'packet') return outcome.packet
+        if (outcome.kind === 'packet') { failures[index] = 0; return outcome.packet }
         if (outcome.kind === 'denied') throw outcome.error
+        if (COUNTED_FAILURES.has(outcome.code)) failures[index] = (failures[index] as number) + 1
         code = outcome.code
       }
       throw new QueryFailure(code)
@@ -310,6 +336,8 @@ export class Channel {
       socket.on('connect', () => { socket.write(Buffer.from(framed)) })
       socket.on('data', (chunk: Uint8Array) => {
         received = Buffer.concat([received, chunk])
+        // The length prefix is two bytes, and the first chunk may hold only one.
+        if (received.length < 2) return
         let packet: Packet | null
         try {
           packet = dnsPacket.streamDecode(received)

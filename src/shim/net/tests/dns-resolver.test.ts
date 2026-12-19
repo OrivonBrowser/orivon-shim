@@ -53,7 +53,7 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map(async (server) => { await server.close() }))
 })
 
-async function serve (handler: Handler, options: { tcp?: boolean } = {}): Promise<TestDnsServer> {
+async function serve (handler: Handler, options: { tcp?: boolean, tcpFirstChunk?: number | undefined } = {}): Promise<TestDnsServer> {
   const server = await startDnsServer(handler, options)
   servers.push(server)
   return server
@@ -116,11 +116,11 @@ function seen (server: TestDnsServer): string[] {
  * Runs `scenario` against Node's resolver and against the shim's, each with its own copy of the servers (`count` of
  * them, each answering from `handler`), and expects the same outcome and the same questions in the same order.
  */
-async function sameAsNode (handler: Handler, scenario: (resolver: unknown, kind: 'callback' | 'promise') => Promise<unknown>, options: { count?: number, tcp?: boolean, timeout?: number, tries?: number, kind?: 'callback' | 'promise', handlers?: Handler[] } = {}): Promise<{ node: unknown, shim: unknown, asked: string[][] }> {
+async function sameAsNode (handler: Handler, scenario: (resolver: unknown, kind: 'callback' | 'promise') => Promise<unknown>, options: { count?: number, tcp?: boolean, tcpFirstChunk?: number, timeout?: number, tries?: number, kind?: 'callback' | 'promise', handlers?: Handler[] } = {}): Promise<{ node: unknown, shim: unknown, asked: string[][] }> {
   const count = options.count ?? 1
   const kind = options.kind ?? 'callback'
   const run = async (make: (config: object) => { setServers: (list: string[]) => void }): Promise<{ result: unknown, asked: string[][] }> => {
-    const started = await Promise.all(Array.from({ length: count }, async (_unused, index) => await serve(options.handlers?.[index] ?? handler, { tcp: options.tcp === true })))
+    const started = await Promise.all(Array.from({ length: count }, async (_unused, index) => await serve(options.handlers?.[index] ?? handler, { tcp: options.tcp === true, tcpFirstChunk: options.tcpFirstChunk })))
     const resolver = make({ timeout: options.timeout ?? 1000, tries: options.tries ?? 1 })
     resolver.setServers(started.map((server) => `127.0.0.1:${String(server.port)}`))
     const result = await scenario(resolver, kind)
@@ -255,6 +255,14 @@ describe.each(['callback', 'promise'] as const)('a resolver (%s form) asking a s
     expect(shim).toEqual([{ value: ['10.0.0.1', '10.0.0.2', '10.0.0.3'] }])
   })
 
+  it('asks a server that stayed silent after the one that answered, for every later query, as c-ares does', async () => {
+    const silent: Handler = () => 'drop'
+    const { asked } = await sameAsNode(NAMES, async (resolver) => [
+      await call(resolver, 'resolve4', 'many.test'), await call(resolver, 'resolve4', 'many.test'), await call(resolver, 'resolve4', 'many.test')
+    ], { count: 2, kind, handlers: [silent, NAMES], timeout: 250 })
+    expect(asked.map((questions) => questions.length)).toEqual([1, 3])
+  })
+
   it('sends the names as Node sends them: the root for an empty name, no trailing dot, an address as a name, the case kept', async () => {
     const { asked } = await sameAsNode(() => ({ answers: [a('x', '10.0.0.1')] }), async (resolver) => {
       const out: Outcome[] = []
@@ -373,6 +381,45 @@ describe.each(['callback', 'promise'] as const)('a resolver (%s form) asking a s
     }
     const { shim } = await sameAsNode(handler, scenario, { kind, timeout: 5000 })
     expect(JSON.stringify(shim)).toContain('ECANCELLED')
+  })
+})
+
+describe('the order a channel asks its servers in', () => {
+  it('goes by how many times in a row each server failed, the first of the list on a tie, and a server that answers starts again at none', async () => {
+    const modes = { w: { silent: true }, x: { silent: true } }
+    const handlerOf = (mode: { silent: boolean }): Handler => (question, query, protocol) => mode.silent ? 'drop' : NAMES(question, query, protocol)
+    const { asked } = await sameAsNode(NAMES, async (resolver) => {
+      const out: Outcome[] = []
+      const query = async (): Promise<void> => { out.push(await viaCallback(resolver, 'resolve4', 'many.test')) }
+      modes.w.silent = true
+      modes.x.silent = true
+      // Both silent: w, then x, each with one failure.
+      await query()
+      // x answers: w is asked first and fails again (two failures), x answers and is back at none, so it is asked alone after.
+      modes.x.silent = false
+      await query()
+      await query()
+      // Both silent: x has fewer failures than w, so it is asked twice (two each), and with the counts level w is first.
+      modes.x.silent = true
+      await query()
+      modes.x.silent = false
+      await query()
+      await query()
+      return out
+    }, { count: 2, kind: 'callback', handlers: [handlerOf(modes.w), handlerOf(modes.x)], timeout: 250 })
+    expect(asked.map((questions) => questions.length)).toEqual([3, 7])
+  }, 30000)
+})
+
+describe('a TCP answer that arrives in pieces', () => {
+  const truncated: Handler = (question, _query, protocol) => protocol === 'udp'
+    ? { flags: dnsPacket.TRUNCATED_RESPONSE, answers: [a(question.name, '10.0.0.1')] }
+    : { answers: [a(question.name, '10.0.0.1'), a(question.name, '10.0.0.2'), a(question.name, '10.0.0.3')] }
+
+  it.each([1, 2, 3, 20])('reads an answer whose first chunk is %i bytes, as Node does', async (first) => {
+    const { shim, asked } = await sameAsNode(truncated, async (resolver) => [await viaCallback(resolver, 'resolve4', 'big.test')], { tcp: true, tcpFirstChunk: first })
+    expect(shim).toEqual([{ value: ['10.0.0.1', '10.0.0.2', '10.0.0.3'] }])
+    expect(asked[0]).toEqual(['udp A big.test rd=true', 'tcp A big.test rd=true'])
   })
 })
 
