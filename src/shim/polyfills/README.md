@@ -144,3 +144,15 @@ The platform's own classes (`URL`, `URLSearchParams`) carry no Node `inspect.cus
 object. `tests/util-inspect.test.ts` and `tests/util-format.test.ts` hold the port to `node:util` over the corpus of
 `tests/util-inspect-cases.ts`, in 24 sets of options. No package stands under the engine: `node-inspect-extracted` prints what Node prints for 4,683 of that corpus's 4,872
 cases, the port for all 4,872.
+
+**`util`'s MIME types, diff, dotenv parser and call sites are Node's code or Node's grammar, held to Node.**
+[`util-mime.ts`](util-mime.ts) is `MIMEType` and `MIMEParams` of `lib/internal/mime.js` (the WHATWG MIME Sniffing parser, with
+the parameters parsed on first use), [`myers-diff.ts`](myers-diff.ts) is `lib/internal/assert/myers_diff.js` (`myersDiff`,
+`printMyersDiff`, `printSimpleMyersDiff`: `util.diff` in [`util-diff.ts`](util-diff.ts) and `assert`'s messages share it),
+and [`dotenv.ts`](dotenv.ts) is Node's C++ dotenv grammar (`util.parseEnv`, and what `process.loadEnvFile` reads) written as
+the same steps over one string, quirks included. Each is tested against `node:util` beside it over hand-written and seeded
+inputs. [`util-call-sites.ts`](util-call-sites.ts) is the one that cannot match: `getCallSites` parses the text of the page's
+own V8 stack, so positions are the bundle's and no more frames come back than the page's `Error.stackTraceLimit`, which it
+never changes; the test parses the real stack text of a child `node` and compares it with Node's own answer for each kind of
+frame. Its `setTraceSigInt` keeps nothing, and reads `isMainThread` from the registered symbol of
+[`../worker/symbols.ts`](../worker/symbols.ts), a leaf module, rather than importing `worker-threads.ts`.
