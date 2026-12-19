@@ -1,7 +1,8 @@
 // The guard's own tests. It exists to stop a page global being locked
 // against replacement (Orivon's ADR-0021), and the ways someone would route around it
 // -- omitting `writable` rather than writing `false`, naming the property
-// through a variable, hiding the call in a comment -- each get a test of
+// through a variable, hiding the call in a comment, defining it through
+// `Object.defineProperties` or `Reflect.defineProperty` -- each get a test of
 // their own, because a guard that only catches the obvious spelling catches
 // nothing a copy-paste would not have written differently.
 import { describe, expect, it } from 'vitest'
@@ -125,6 +126,217 @@ describe('the escape hatch', () => {
     const result = checkPageGlobals(repo({ 'src/shim/a.ts': source }))
     expect(result.ok).toBe(false)
     expect(result.offenders.map((o) => o.property)).toEqual(['fetch'])
+  })
+})
+
+/** A function whose only content is the given statement, always on line 3, under the given line (or a blank one). */
+const within = (above: string, statement: string, target = 'target'): string =>
+  `export function installX (${target}: unknown): void {\n${above === '' ? '' : `  ${above}`}\n  ${statement}\n}\n`
+
+describe('Object.defineProperties', () => {
+  const many = (map: string, target = 'target'): string => `Object.defineProperties(${target}, ${map})`
+
+  it('passes a map whose every descriptor is the platform\'s own', () => {
+    const map = '{ fetch: { value: f, writable: true, configurable: true }, "Request": { value: r, writable: true, configurable: true } }'
+    expect(checkPageGlobals(repo({ 'src/shim/a.ts': within('', many(map)) }))).toEqual(CLEAN)
+  })
+
+  it('fails a global a descriptor of the map locks with `writable: false`', () => {
+    const map = '{ fetch: { value: f, writable: false, configurable: true } }'
+    const result = checkPageGlobals(repo({ 'src/shim/a.ts': within('', many(map)) }))
+    expect(result.ok).toBe(false)
+    expect(result.offenders).toEqual([
+      { file: 'src/shim/a.ts', line: 3, property: 'fetch', reason: 'the descriptor locks it explicitly' }
+    ])
+  })
+
+  it('names every locked entry of the map, and only those', () => {
+    const map = '{ a: { value: 1, writable: true, configurable: true }, b: { value: 2, writable: false }, \'c\': { value: 3, configurable: false }, }'
+    const result = checkPageGlobals(repo({ 'src/shim/a.ts': within('', many(map, 'fn'), 'fn') }))
+    expect(result.offenders.map((o) => o.property)).toEqual(['b', 'c'])
+  })
+
+  it('fails a global whose map entry merely omits writable, since it defaults to false', () => {
+    const result = checkPageGlobals(repo({ 'src/shim/a.ts': within('', many('{ fetch: { value: f, enumerable: true } }')) }))
+    expect(result.ok).toBe(false)
+    expect(result.offenders[0]?.reason).toMatch(/default to false/)
+  })
+
+  it('leaves a non-global target with no explicit false alone', () => {
+    const result = checkPageGlobals(repo({ 'src/shim/a.ts': within('', many('{ name: { value: n, configurable: true } }', 'fn'), 'fn') }))
+    expect(result).toEqual(CLEAN)
+  })
+
+  it('exempts a locked entry whose pragma gives a reason, and reports it', () => {
+    const source = within(
+      '// orivon:locked-global -- Node gives a bound function this length',
+      many('{ length: { value: 1, writable: false, configurable: true } }', 'bound'),
+      'bound'
+    )
+    const result = checkPageGlobals(repo({ 'src/shim/a.ts': source }))
+    expect(result.ok).toBe(true)
+    expect(result.exempted).toEqual([
+      { file: 'src/shim/a.ts', line: 3, property: 'length', reason: 'Node gives a bound function this length' }
+    ])
+  })
+
+  it('fails a locked entry under a bare pragma', () => {
+    const source = within('// orivon:locked-global', many('{ length: { value: 1, writable: false } }', 'bound'), 'bound')
+    const result = checkPageGlobals(repo({ 'src/shim/a.ts': source }))
+    expect(result.ok).toBe(false)
+    expect(result.unjustified).toEqual([{ file: 'src/shim/a.ts', line: 3, property: 'length' }])
+  })
+
+  it('reads a map spread over several lines, and a call inside a comment is not read', () => {
+    const source =
+      "// Object.defineProperties(window, { fetch: { writable: false } })\n" +
+      "export function installX (target: unknown): void {\n" +
+      "  Object.defineProperties(target, {\n    fetch: {\n      value: f,\n      writable: false\n    }\n  })\n}\n"
+    const result = checkPageGlobals(repo({ 'src/shim/a.ts': source }))
+    expect(result.offenders).toEqual([
+      { file: 'src/shim/a.ts', line: 3, property: 'fetch', reason: 'the descriptor locks it explicitly' }
+    ])
+  })
+
+  it('does not read a lock hidden after a comma inside a string or a nested call', () => {
+    const map = '{ a: { value: g(1, 2), writable: true, configurable: true }, b: { value: "x, y", writable: false } }'
+    const result = checkPageGlobals(repo({ 'src/shim/a.ts': within('', many(map, 'fn'), 'fn') }))
+    expect(result.offenders.map((o) => o.property)).toEqual(['b'])
+  })
+})
+
+describe('Reflect.defineProperty', () => {
+  it('passes a global carrying the platform\'s own descriptor', () => {
+    expect(checkPageGlobals(repo({ 'src/shim/a.ts': within('', `Reflect.defineProperty(target, 'fetch', ${PLATFORM})`) }))).toEqual(CLEAN)
+  })
+
+  it('fails a global the descriptor locks, exactly as Object.defineProperty does', () => {
+    const result = checkPageGlobals(repo({ 'src/shim/a.ts': within('', `Reflect.defineProperty(target, 'fetch', ${LOCKED})`) }))
+    expect(result.offenders).toEqual([
+      { file: 'src/shim/a.ts', line: 3, property: 'fetch', reason: 'the descriptor locks it explicitly' }
+    ])
+  })
+
+  it('exempts a lock whose pragma gives a reason', () => {
+    const source = within('// orivon:locked-global -- not a page global', `Reflect.defineProperty(fn, 'name', ${LOCKED})`, 'fn')
+    const result = checkPageGlobals(repo({ 'src/shim/a.ts': source }))
+    expect(result.exempted).toEqual([{ file: 'src/shim/a.ts', line: 3, property: 'name', reason: 'not a page global' }])
+  })
+
+  it('treats a computed name like Object.defineProperty does: unparsed', () => {
+    const result = checkPageGlobals(repo({ 'src/shim/a.ts': within('', `Reflect.defineProperty(target, key, ${PLATFORM})`) }))
+    expect(result.unparsed).toEqual([{ file: 'src/shim/a.ts', line: 3 }])
+  })
+})
+
+describe('a call it cannot read', () => {
+  const READ_BY = 'the copy is a plain object an app is handed, never a page global'
+  const computed = (above: string, target = 'copy'): string =>
+    within(above, `Object.defineProperty(${target}, key, ${PLATFORM})`, target)
+  const map = (above: string, target = 'copy'): string =>
+    within(above, `Object.defineProperties(${target}, descriptors)`, target)
+
+  it('is exempted off a page global by a pragma that gives a reason, and the exemption names what was unreadable', () => {
+    const result = checkPageGlobals(repo({ 'src/shim/a.ts': computed(`// orivon:locked-global -- ${READ_BY}`) }))
+    expect(result.ok).toBe(true)
+    expect(result.exempted).toEqual([{ file: 'src/shim/a.ts', line: 3, property: 'key', reason: READ_BY }])
+    expect(result.unparsed).toEqual([])
+  })
+
+  it('is exempted the same way when it defines a whole descriptor map held in a variable', () => {
+    const result = checkPageGlobals(repo({ 'src/shim/a.ts': map(`// orivon:locked-global -- ${READ_BY}`) }))
+    expect(result.ok).toBe(true)
+    expect(result.exempted).toEqual([{ file: 'src/shim/a.ts', line: 3, property: 'descriptors', reason: READ_BY }])
+  })
+
+  it('fails under a bare pragma: an exemption that gives no reason is no exemption', () => {
+    const result = checkPageGlobals(repo({ 'src/shim/a.ts': computed('// orivon:locked-global') }))
+    expect(result.ok).toBe(false)
+    expect(result.unjustified).toEqual([{ file: 'src/shim/a.ts', line: 3, property: 'key' }])
+    expect(result.exempted).toEqual([])
+  })
+
+  it('fails with no pragma, as it always did', () => {
+    const result = checkPageGlobals(repo({ 'src/shim/a.ts': computed('') }))
+    expect(result.ok).toBe(false)
+    expect(result.unparsed).toEqual([{ file: 'src/shim/a.ts', line: 3 }])
+  })
+
+  it('fails on a page global whatever the pragma says', () => {
+    for (const global of ['target', 'window', 'globalThis', 'self']) {
+      const result = checkPageGlobals(repo({ 'src/shim/a.ts': computed(`// orivon:locked-global -- ${READ_BY}`, global) }))
+      expect(result.ok, global).toBe(false)
+      expect(result.unparsed, global).toEqual([{ file: 'src/shim/a.ts', line: 3 }])
+      expect(result.exempted, global).toEqual([])
+    }
+  })
+
+  it('fails a descriptor map on a page global whatever the pragma says', () => {
+    const named = within(`// orivon:locked-global -- ${READ_BY}`, 'Object.defineProperties(target, { [key]: { value, writable: true, configurable: true } })')
+    const result = checkPageGlobals(repo({ 'src/shim/a.ts': named }))
+    expect(result.ok).toBe(false)
+    expect(result.unparsed).toEqual([{ file: 'src/shim/a.ts', line: 3 }])
+    expect(result.exempted).toEqual([])
+  })
+
+  it('fails a page global reached through a longer expression, whatever the pragma says', () => {
+    for (const expression of ['(window as any)', 'window.document', 'unwrap(globalThis)']) {
+      const source = within(`// orivon:locked-global -- ${READ_BY}`, `Object.defineProperty(${expression}, key, ${PLATFORM})`)
+      const result = checkPageGlobals(repo({ 'src/shim/a.ts': source }))
+      expect(result.ok, expression).toBe(false)
+      expect(result.exempted, expression).toEqual([])
+    }
+  })
+
+  it('does not take a property that is merely called target for the page global', () => {
+    const source = within(`// orivon:locked-global -- ${READ_BY}`, `Object.defineProperty(event.target, key, ${PLATFORM})`, 'event')
+    expect(checkPageGlobals(repo({ 'src/shim/a.ts': source })).ok).toBe(true)
+  })
+
+  it.each([
+    ['a shorthand', '{ fetch }'],
+    ['a spread', '{ ...others }'],
+    ['a computed name', '{ [key]: { value: 1, writable: true, configurable: true } }'],
+    ['a method', '{ get fetch () { return f } }'],
+    ['a map cast to its type', '{ a: { value: 1 } } as PropertyDescriptorMap'],
+    ['a call', 'Object.getOwnPropertyDescriptors(original)']
+  ])('is not read when the descriptor map is %s, so it needs the pragma off a page global', (_, descriptors) => {
+    const call = (above: string, target: string): string =>
+      within(above, `Object.defineProperties(${target}, ${descriptors})`, target)
+    expect(checkPageGlobals(repo({ 'src/shim/a.ts': call('', 'copy') })).unparsed).toEqual([{ file: 'src/shim/a.ts', line: 3 }])
+    expect(checkPageGlobals(repo({ 'src/shim/a.ts': call(`// orivon:locked-global -- ${READ_BY}`, 'copy') })).ok).toBe(true)
+    expect(checkPageGlobals(repo({ 'src/shim/a.ts': call(`// orivon:locked-global -- ${READ_BY}`, 'target') })).ok).toBe(false)
+  })
+
+  it('does not take a target that is not a plain identifier for a read call: a member target needs the pragma too', () => {
+    const source = within('', `Reflect.defineProperty(Klass.prototype, 'name', ${PLATFORM})`, 'Klass')
+    expect(checkPageGlobals(repo({ 'src/shim/a.ts': source })).unparsed).toEqual([{ file: 'src/shim/a.ts', line: 3 }])
+  })
+
+  it('fails an unbalanced call under a pragma, since nothing of it can be read', () => {
+    const source = "export function installX (copy: unknown): void {\n  // orivon:locked-global -- a reason\n  Object.defineProperty(copy, key, { value: f\n"
+    const result = checkPageGlobals(repo({ 'src/shim/a.ts': source }))
+    expect(result.ok).toBe(false)
+    expect(result.unparsed).toEqual([{ file: 'src/shim/a.ts', line: 3 }])
+  })
+
+  it('does not let a pragma carry down past real code to a later unreadable call', () => {
+    const source =
+      "export function installX (copy: unknown): void {\n" +
+      `  // orivon:locked-global -- ${READ_BY}\n` +
+      `  Object.defineProperty(copy, firstKey, ${PLATFORM})\n` +
+      "  const f = () => undefined\n" +
+      `  Object.defineProperty(copy, secondKey, ${PLATFORM})\n}\n`
+    const result = checkPageGlobals(repo({ 'src/shim/a.ts': source }))
+    expect(result.exempted.map((e) => e.line)).toEqual([3])
+    expect(result.unparsed).toEqual([{ file: 'src/shim/a.ts', line: 5 }])
+  })
+
+  it('names a long unreadable argument by its first 40 characters', () => {
+    const long = 'Object.getOwnPropertyDescriptors(someVeryLongNameOfAnOriginalFunction)'
+    const source = within(`// orivon:locked-global -- ${READ_BY}`, `Object.defineProperties(copy, ${long})`, 'copy')
+    const result = checkPageGlobals(repo({ 'src/shim/a.ts': source }))
+    expect(result.exempted[0]?.property).toBe(`${long.slice(0, 37)}...`)
   })
 })
 

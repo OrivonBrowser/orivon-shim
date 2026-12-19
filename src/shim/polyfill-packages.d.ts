@@ -20,12 +20,6 @@ declare module 'util/util.js' {
   export default utilPackage
 }
 
-declare module 'path-browserify' {
-  import type * as path from 'node:path'
-  const pathBrowserify: typeof path.posix
-  export default pathBrowserify
-}
-
 declare module 'crypto-browserify' {
   import type * as crypto from 'node:crypto'
   const cryptoBrowserify: Pick<typeof crypto,

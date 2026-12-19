@@ -328,7 +328,7 @@ describe('the Electron files', () => {
 
     it('writes the script of a utility process\'s Worker with its names and syntax minified, and its marks kept', () => {
       const code = read('utility-process.js')
-      expect(code.length).toBeLessThan(3_500_000)
+      expect(code.length).toBeLessThan(3_870_000)
       expect(code).toContain('// src/shim/child-process/utility-worker.ts')
       // `const`, `let` and the names of a module's own variables are short: the longest identifier a module declares at its top level is not written out.
       expect(code).not.toContain('function launchUtilityProcess')

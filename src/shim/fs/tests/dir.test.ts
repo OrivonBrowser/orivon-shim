@@ -108,12 +108,20 @@ describe('the entries of a Dir', () => {
     expect(((await fs.promises.readdir('files')) as string[]).sort()).toContain('late.txt')
   })
 
-  it('are the same with the options of Node given: bufferSize and recursive change nothing, encoding is read as readdir reads it', async () => {
+  it('are the same with the options of Node given that change nothing here, and the names are Buffers for the buffer encoding', async () => {
     const { fs } = await load()
     const plain = (await readAll(await fs.promises.opendir('files'))).toSorted(byName)
-    for (const options of [{ bufferSize: 4 }, { recursive: true }, { encoding: 'utf8' }, { encoding: 'buffer' }, 'utf8']) {
+    for (const options of [{ bufferSize: 4 }, { recursive: false }, { encoding: 'utf8' }, { encoding: null }, 'utf8']) {
       expect((await readAll(await fs.promises.opendir('files', options as object))).toSorted(byName)).toEqual(plain)
     }
+    const buffers: Buffer[] = []
+    for (let entry = await (await fs.promises.opendir('files', { encoding: 'buffer' })).read(); entry !== null; entry = null) buffers.push(entry.name as unknown as Buffer)
+    expect(buffers.every((name) => ArrayBuffer.isView(name))).toBe(true)
+    const all = await fs.promises.opendir('files', 'buffer')
+    const names: string[] = []
+    for (let entry = await all.read(); entry !== null; entry = await all.read()) names.push(Buffer.from(entry.name as unknown as Uint8Array).toString())
+    expect(names.sort()).toEqual(plain.map((entry) => entry.name))
+    // `recursive` and `bufferSize` are read in dir-recursive.test.ts, beside Node's.
   })
 })
 

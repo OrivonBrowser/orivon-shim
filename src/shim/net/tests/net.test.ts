@@ -66,6 +66,22 @@ describe('net/net.ts', () => {
     expect(net.default.isIP('67.215.246.10')).toBe(4)
   })
 
+  // BlockList, SocketAddress and _normalizeArgs are built, so neither the namespace a bundled CommonJS require()
+  // gets nor the default export hands back the named refusal for them.
+  it('exports BlockList, SocketAddress and _normalizeArgs as working members, named and on the default export', async () => {
+    installFakeOrivon()
+    const net = await import('../net.js')
+    for (const shape of [net, net.default]) {
+      const list = new shape.BlockList()
+      list.addSubnet('10.0.0.0', 8)
+      expect(list.check(new shape.SocketAddress({ address: '10.1.2.3', port: 80 }))).toBe(true)
+      expect(shape._normalizeArgs([6881, 'peer.example'])[0]).toEqual({ port: 6881, host: 'peer.example' })
+    }
+    expect(net.default.BlockList).toBe(net.BlockList)
+    expect(net.default.SocketAddress).toBe(net.SocketAddress)
+    expect(net.default._normalizeArgs).toBe(net._normalizeArgs)
+  })
+
   // Node's net.Stream is a legacy alias for net.Socket, not a distinct class
   // this shim leaves unbuilt -- it must resolve to the same class, both
   // named (a bundled CommonJS require()'s namespace, A287) and on the
@@ -118,10 +134,10 @@ describe('net/net.ts', () => {
     installFakeOrivon()
     const net = (await import('../net.js')).default as unknown as Record<string, () => unknown>
     const { OrivonShimError } = await import('../../errors.js')
-    expect(() => net.getDefaultAutoSelectFamily).not.toThrow()
-    expect(() => net.getDefaultAutoSelectFamily!()).toThrow(OrivonShimError)
+    expect(() => net._createServerHandle).not.toThrow()
+    expect(() => net._createServerHandle!()).toThrow(OrivonShimError)
     try {
-      net.getDefaultAutoSelectFamily!()
+      net._createServerHandle!()
     } catch (error) {
       expect((error as InstanceType<typeof OrivonShimError>).reason).toBe('unimplemented')
     }
@@ -133,8 +149,8 @@ describe('net/net.ts', () => {
   it('typeof, optional chaining and destructuring over an unbuilt member never throw', async () => {
     installFakeOrivon()
     const net = (await import('../net.js')).default as unknown as Record<string, unknown>
-    expect(typeof net.getDefaultAutoSelectFamily).toBe('function')
-    expect(() => net.getDefaultAutoSelectFamily ?? undefined).not.toThrow()
-    expect(() => { const { getDefaultAutoSelectFamily } = net as { getDefaultAutoSelectFamily?: unknown }; return getDefaultAutoSelectFamily }).not.toThrow()
+    expect(typeof net._createServerHandle).toBe('function')
+    expect(() => net._createServerHandle ?? undefined).not.toThrow()
+    expect(() => { const { _createServerHandle } = net as { _createServerHandle?: unknown }; return _createServerHandle }).not.toThrow()
   })
 })

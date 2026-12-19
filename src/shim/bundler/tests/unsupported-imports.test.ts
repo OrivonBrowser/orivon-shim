@@ -68,13 +68,15 @@ describe('a Node module the package has nothing for', () => {
   })
 })
 
-/** The members of `module` the table files as unsupported in a row that says a named import fails the build. */
+/** The members of `module` the table files as unsupported, in every row that says a named import fails the build. */
 function namedImportRefusals (module: string): string[] {
-  const row = table.modules.find((candidate) => candidate.name === module)?.rows.find((candidate) => candidate.level === 'unsupported' && candidate.note.includes('A named import of one of these fails the build'))
-  return [...(row?.members ?? [])]
+  const rows = table.modules.find((candidate) => candidate.name === module)?.rows ?? []
+  return rows
+    .filter((candidate) => candidate.level === 'unsupported' && candidate.note.includes('A named import of one of these fails the build'))
+    .flatMap((candidate) => candidate.members)
 }
 
-describe.each([['fs/promises', 9]] as const)('a named import of an unsupported member of %s', (module, count) => {
+describe.each([['fs/promises', 0]] as const)('a named import of an unsupported member of %s', (module, count) => {
   const members = namedImportRefusals(module)
 
   it(`is one of the ${String(count)} the table lists`, () => {
@@ -116,5 +118,10 @@ describe('a named import of a supported member', () => {
   it.each(['ADDRCONFIG', 'ALL', 'V4MAPPED'])('fails for %s of dns/promises, which Node exports from dns alone', async (flag) => {
     const errors = await errorsOf(`import { ${flag} } from 'dns/promises'\nglobalThis.x = ${flag}\n`, `no-dnsp-${flag}`)
     expect(errors.join('\n')).toMatch(new RegExp(`No matching export in .* for import "${flag}"`))
+  })
+
+  it('builds for the fs/promises members that check, link, truncate, measure and make folders', async () => {
+    const source = "import { chown, lchown, link, truncate, statfs, mkdtempDisposable } from 'fs/promises'\nglobalThis.x = [chown, lchown, link, truncate, statfs, mkdtempDisposable]\n"
+    expect(await errorsOf(source, 'ok-fsp-metadata')).toEqual([])
   })
 })

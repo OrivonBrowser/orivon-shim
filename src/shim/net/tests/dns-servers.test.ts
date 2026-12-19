@@ -31,7 +31,7 @@ const ACCEPTED: unknown[][] = [
 const REFUSED: unknown[][] = [
   [['1.2.3.4:']], [['1.2.3.4:abc']], [['example.com']], [['']], [['[::1']], [[':53']], [[' 1.2.3.4']], [['1.2.3.4 ']],
   [['1.2.3.4:5353x']], [[1234]], [[null]], [[{}]], [[['1.2.3.4']]], ['x'], [undefined], [null], [5], [{}],
-  [['8.8.8.8', 'bad']], [['1.2.3.4:-1']], [['1.2.3.4:1e3']], [['1.2.3.4:+53']], [['1.2.3.4:5353:5353']]
+  [['8.8.8.8', 'bad']], [['1.2.3.4:-1']], [['1.2.3.4:1e3']], [['1.2.3.4:+53']], [['1.2.3.4:5353:5353']], [['01.2.3.4']]
 ]
 
 describe.each([['Resolver#setServers', (list: unknown) => { const resolver = new Resolver(); resolver.setServers(list); return resolver.getServers() }, (list: unknown) => { const resolver = new nodeDns.Resolver(); resolver.setServers(list as string[]); return resolver.getServers() }],
