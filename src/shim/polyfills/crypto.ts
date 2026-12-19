@@ -6,7 +6,8 @@
 // create*Key functions, which the package's sign, verify, RSA, cipher and HMAC functions accept (crypto-key-args.ts), and the
 // four generateKey* functions (crypto-keygen.ts), and the one-shot sign, verify and diffieHellman (crypto-sign-oneshot.ts,
 // crypto-key-agreement.ts), the four prime functions (crypto-prime.ts), and the key derivation functions hkdf, scrypt and
-// argon2 (crypto-kdf.ts), and Certificate (crypto-certificate.ts) with the key encapsulation functions (crypto-kem.ts).
+// argon2 (crypto-kdf.ts), Certificate (crypto-certificate.ts) with the key encapsulation functions (crypto-kem.ts), and the certificate
+// class (crypto-x509.ts).
 // README.md's Design notes on T26 say what grade of primitive this is and is not.
 
 import cryptoBrowserify from 'crypto-browserify'
@@ -23,6 +24,7 @@ import { generateKey, generateKeyPair, generateKeyPairSync, generateKeySync } fr
 import { getFips, secureHeapUsed, setEngine, setFips } from './crypto-openssl.js'
 import { checkPrime, checkPrimeSync, generatePrime, generatePrimeSync } from './crypto-prime.js'
 import { timingSafeEqual } from './crypto-timing-safe-equal.js'
+import { X509Certificate } from './crypto-x509.js'
 import { createSign, createVerify, Sign, Verify } from './crypto-signature.js'
 import { sign, verify } from './crypto-sign-oneshot.js'
 import { nodeModule } from './module-proxy.js'
@@ -58,6 +60,8 @@ export { argon2, argon2Sync, hkdf, hkdfSync, scrypt, scryptSync }
 // SPKAC (crypto-certificate.ts) and key encapsulation (crypto-kem.ts).
 export { Certificate }
 export { encapsulate, decapsulate }
+// Certificates (crypto-x509.ts).
+export { X509Certificate }
 
 export const webcrypto = globalThis.crypto
 export const subtle = globalThis.crypto.subtle
@@ -81,5 +85,6 @@ export default nodeModule('crypto', {
   checkPrime, checkPrimeSync, generatePrime, generatePrimeSync,
   argon2, argon2Sync, hkdf, hkdfSync, scrypt, scryptSync,
   Certificate,
-  encapsulate, decapsulate
+  encapsulate, decapsulate,
+  X509Certificate
 })
