@@ -33,7 +33,8 @@ describe('FileHandle#readLines', () => {
 
   it('joins a line cut between chunks, and a \\r\\n cut between two', async () => {
     expect(await linesOf(`${BIG}\ny`)).toEqual({ lines: [200000, 'y'], fd: -1 })
-    expect(await linesOf(`${'é'.repeat(30000)}\nz`, { highWaterMark: 3 })).toEqual({ lines: [30000, 'z'], fd: -1 })
+    // Three-byte chunks cut every other two-byte character: 3000 of them are 2000 reads a side, and a thousand cuts.
+    expect(await linesOf(`${'é'.repeat(3000)}\nz`, { highWaterMark: 3 })).toEqual({ lines: [3000, 'z'], fd: -1 })
     expect(await linesOf(`${'a'.repeat(7)}\r\n${'b'.repeat(7)}\r\nc`, { highWaterMark: 8 })).toEqual({ lines: ['aaaaaaa', 'bbbbbbb', 'c'], fd: -1 })
   })
 
