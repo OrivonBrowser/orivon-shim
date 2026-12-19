@@ -53,6 +53,7 @@ describe('the arguments', () => {
     const getters = (log: string[], step: unknown): object => {
       const options: Record<string, unknown> = {}
       for (const [name, value] of Object.entries({ start: 0, step, result: undefined, useBigIntArguments: undefined, varargs: undefined, directOnly: undefined, deterministic: undefined, inverse: undefined })) {
+        // orivon:locked-global -- `options` is a plain object the test builds, never a page global; the getters record the order Node reads the options in
         Object.defineProperty(options, name, { get: () => { log.push(name); return value }, enumerable: true })
       }
       return options
