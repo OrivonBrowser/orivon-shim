@@ -2055,24 +2055,24 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["createRequire"],
-          "note": "Loads the site's own CommonJS files, Node's modules and `.node` addons, as their WebAssembly builds. A bare package name throws `MODULE_NOT_FOUND`.",
-          "report": "bare package names are not found",
+          "note": "Takes a file URL, a file URL string, an absolute path or a folder, and refuses anything else with Node's error. It also takes an `https:` or `http:` address, by its path, which is where a bundle's `import.meta.url` points and which Node refuses. The `require` it returns loads the site's own CommonJS files, Node's modules and `.node` addons as their WebAssembly builds, and finds a package by `_resolveFilename`.",
+          "report": "also takes an https: address",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["runMain"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "note": "Loads the file, or `process.argv[1]`, as the main module (`require.main`, `process.mainModule`, id `.`), and a file that does not exist throws `MODULE_NOT_FOUND`. An ES module, a `.mjs` file or a `.js` file of a package whose `package.json` says `\"type\": \"module\"`, is refused by name: nothing here evaluates one.",
+          "report": "an ES module entry is refused",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["_debug", "_preloadModules"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -2092,7 +2092,7 @@
         {
           "level": "different",
           "members": ["_load"],
-          "note": "Node's order: the cache, a `node:` name or a builtin, then a new `Module` that is cached and loaded, and dropped again when it throws. A function assigned over it is called by every later `require`. A builtin is one of the modules this package maps.",
+          "note": "Node's order: the cache, a `node:` name or a builtin, then a new `Module` that is cached and loaded, and dropped again when it throws. A function assigned over it is called by every later `require`. A builtin is one of the modules this package maps, and a `node:` name it does not map throws a named refusal, not `ERR_UNKNOWN_BUILTIN_MODULE`.",
           "report": "loads the site's own files and mapped builtins",
           "absent": false
         },

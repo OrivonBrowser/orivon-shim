@@ -1,6 +1,7 @@
 // The run-time require: files in the app's own fs, over the shim's
 // readFileSync, evaluated by vm.compileFunction.
 
+import NodeModule from 'node:module'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { OrivonShimError } from '../../errors.js'
@@ -112,7 +113,11 @@ describe('cjs-loader', () => {
   it('a cycle returns the partial exports, as Node does', () => {
     files.set('x.js', "exports.early = 1; const y = require('./y'); exports.late = 2; exports.seenByY = y.sawX")
     files.set('y.js', "const x = require('./x'); exports.sawX = JSON.stringify(x)")
+    // JSON.stringify asks the partial exports for a toJSON, which Node warns of; the test keeps it off stderr.
+    const warn = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
     expect(require()('./x')).toEqual({ early: 1, late: 2, seenByY: '{"early":1}' })
+    expect(warn).toHaveBeenCalledWith("Accessing non-existent property 'toJSON' of module exports inside circular dependency")
+    warn.mockRestore()
   })
 
   it('a module that throws is not cached', () => {
@@ -179,6 +184,35 @@ describe('cjs-loader', () => {
     } finally {
       vi.stubGlobal('Function', original)
     }
+  })
+
+  it('createRequire takes Node\'s arguments: a file URL, a file URL string, an absolute path, a folder, and refuses the rest as Node does', () => {
+    const outcome = (create: (filename: never) => { resolve: { paths: (id: string) => string[] | null } }, filename: unknown): unknown => {
+      try {
+        return { paths: create(filename as never).resolve.paths('./x') }
+      } catch (error) {
+        const caught = error as Error & { code?: string }
+        return { name: caught.constructor.name, code: caught.code, message: caught.message }
+      }
+    }
+    const cases: unknown[] = [
+      '/a/b.js', 'file:///a/b.js', new URL('file:///a/b.js'), '/a/dir/', 'file:///a/dir/', 'file:///a/b%20c.js',
+      './x.js', 'x.js', '', 5, undefined, null, {}, [], true, 'C:\\a\\b.js', 'data:text/plain,x', 'x'.repeat(200), 'file://host/a.js', 'file:///a/%2f.js', { href: 'file:///a/b.js' }
+    ]
+    for (const filename of cases) {
+      expect(outcome(createRequire, filename), String(filename)).toEqual(outcome(NodeModule.createRequire, filename))
+    }
+    expect(outcome(createRequire, '/a/dir/')).toEqual({ paths: ['/a/dir'] })
+  })
+
+  it('createRequire also takes an https: or http: address, which is where a bundle\'s import.meta.url points, by its path', () => {
+    files.set('sub/m.js', 'module.exports = __dirname')
+    for (const address of [`https://app.test${VIRTUAL_ROOT}/main.js`, `http://app.test${VIRTUAL_ROOT}/main.js`, `https://app.test${VIRTUAL_ROOT}/dir/`]) {
+      expect(createRequire(address).resolve.paths('./x'), address).toEqual([address.endsWith('/') ? `${VIRTUAL_ROOT}/dir` : VIRTUAL_ROOT])
+    }
+    expect(createRequire(`https://app.test${VIRTUAL_ROOT}/main.js`)('./sub/m')).toBe(`${VIRTUAL_ROOT}/sub`)
+    expect(() => createRequire('https://app.test/a%2fb.js')).toThrow(/must be a file URL object/)
+    expect(() => NodeModule.createRequire('https://app.test/a.js')).toThrow(/must be a file URL object/)
   })
 
   it('registerBuiltin adds a module a require returns', () => {

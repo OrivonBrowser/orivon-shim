@@ -4,16 +4,17 @@
 // `_extensions`, `_load`), so a function an app or a library replaces there is what every later `require` runs. The two
 // seams of module-hooks.ts sit where Node's resolve and load hooks do.
 
-import { isAbsolute, join } from 'path/posix'
+import { dirname, isAbsolute, join, resolve } from 'path/posix'
 import { dlopen } from '../addon/index.js'
 import { refuseShim } from '../errors.js'
-import { invalidValue } from '../fs/arguments.js'
+import { codedError } from '../node-errors.js'
 import { hasBuiltin, loadBuiltin } from './cjs-builtins.js'
 import { makeRequire, parseJson, processOf, type CjsRequire } from './cjs-loader.js'
-import { debug, Module, updateChildren, type ExtensionHandler } from './module-class.js'
+import { debug, loaderState, Module, updateChildren, type ExtensionHandler } from './module-class.js'
 import { loadWithHooks, resolveWithHooks, type LoadResult } from './module-hooks.js'
-import { readSource } from './module-resolve.js'
+import { readSource, tryRead } from './module-resolve.js'
 import { fileURLToPath } from './url.js'
+import { inspect } from './util.js'
 
 /** The file each request resolved to, by the directory of the requiring module: a repeated `require` skips the resolver. */
 const relativeResolveCache: Record<string, string> = Object.create(null) as Record<string, string>
@@ -153,7 +154,12 @@ function loadNode (module: Module, filename: string): void {
 /** The handlers of the extensions Node has, in the order it lists them. */
 export const extensionHandlers: Record<string, ExtensionHandler> = { '.js': loadJs, '.json': loadJson, '.node': loadNode }
 
-const createRequireError = 'must be a file URL object, file URL string, or absolute path string'
+/** What `createRequire` refuses with: Node's ERR_INVALID_ARG_VALUE, the value shown as `util.inspect` shows it, cut at 128 characters. */
+function invalidFilename (value: unknown): Error {
+  let shown = inspect(value)
+  if (shown.length > 128) shown = `${shown.slice(0, 128)}...`
+  return codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'filename' must be a file URL object, file URL string, or absolute path string. Received ${shown}`)
+}
 
 function isURL (value: unknown): value is URL {
   const candidate = value as { href?: unknown, protocol?: unknown, auth?: unknown, path?: unknown } | null | undefined
@@ -176,10 +182,10 @@ export function createRequire (filename: string | URL): CjsRequire {
     try {
       filepath = pathOfUrl(filename)
     } catch {
-      throw invalidValue('filename', filename, createRequireError)
+      throw invalidFilename(filename)
     }
   } else if (typeof filename !== 'string') {
-    throw invalidValue('filename', filename, createRequireError)
+    throw invalidFilename(filename)
   } else {
     filepath = filename
   }
@@ -189,4 +195,51 @@ export function createRequire (filename: string | URL): CjsRequire {
   module.filename = proxyPath
   module.paths = Module._nodeModulePaths(module.path)
   return makeRequire(module, Module)
+}
+
+export function _preloadModules (requests: unknown): void {
+  if (!Array.isArray(requests)) return
+  loaderState.preloading = true
+  // Preloaded modules have a dummy parent module which is deemed to exist in the current working directory. This seeds
+  // the search path for preloaded modules.
+  const parent = new Module('internal/preload', null)
+  try {
+    parent.paths = Module._nodeModulePaths(processOf()?.cwd?.() ?? '/')
+  } catch (error) {
+    if ((error as { code?: string }).code !== 'ENOENT') {
+      loaderState.preloading = false
+      throw error
+    }
+  }
+  for (const request of requests) parent.require(request as string)
+  loaderState.preloading = false
+}
+
+/** `Module._debug`: Node's logger for the `module` section of `NODE_DEBUG`, which prints nothing unless that section is on. Named as Node's is. */
+export function deprecated (...args: unknown[]): void {
+  (debug as (...parts: unknown[]) => void)(...args)
+}
+
+/** Whether a package that holds `file` says its `.js` files are ES modules: the nearest `package.json` above it, its `type`. */
+function inEsModulePackage (file: string): boolean {
+  try {
+    for (let directory = dirname(file); ; directory = dirname(directory)) {
+      const text = tryRead(join(directory, 'package.json'))
+      if (text !== undefined) return (JSON.parse(text) as { type?: unknown }).type === 'module'
+      if (directory === '/' || directory === '.') return false
+    }
+  } catch {
+    // The app's files end where the denial starts, and a package.json that is not JSON says nothing.
+    return false
+  }
+}
+
+/** `runMain(main = process.argv[1])`: `main` loaded as the main module (`require.main`, `process.mainModule`). An ES module entry is refused: nothing here evaluates one. */
+export function runMain (main: string = processOf()?.argv?.[1] as string): void {
+  const resolved = Module._findPath(resolve(main), null, true)
+  if (resolved !== false && !resolved.endsWith('.cjs') && (resolved.endsWith('.mjs') || (resolved.endsWith('.js') && inEsModulePackage(resolved)))) {
+    throw refuseShim('module.runMain', 'not-applicable',
+      `runMain loads a CommonJS entry, and '${resolved}' is an ES module (a .mjs file, or a file of a package of "type": "module"): import it instead`)
+  }
+  Module._load(main, null, true)
 }
