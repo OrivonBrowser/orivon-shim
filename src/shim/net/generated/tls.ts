@@ -11,11 +11,7 @@ import { otherTlsMember } from '../tls.js'
 
 const classify = otherTlsMember
 
-export const SecureContext = refusingExport('SecureContext', classify)
-export const convertALPNProtocols = refusingExport('convertALPNProtocols', classify)
-export const createSecureContext = refusingExport('createSecureContext', classify)
 export const getCACertificates = refusingExport('getCACertificates', classify)
-export const getCiphers = refusingExport('getCiphers', classify)
 export const setDefaultCACertificates = refusingExport('setDefaultCACertificates', classify)
 
 /**
@@ -23,4 +19,4 @@ export const setDefaultCACertificates = refusingExport('setDefaultCACertificates
  * as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
  * Checked by the freshness test above, so a member that changes shape is still seen.
  */
-export const DATA_GAPS: readonly string[] = ["CLIENT_RENEG_LIMIT","CLIENT_RENEG_WINDOW","DEFAULT_CIPHERS","DEFAULT_ECDH_CURVE","DEFAULT_MAX_VERSION","DEFAULT_MIN_VERSION","rootCertificates"]
+export const DATA_GAPS: readonly string[] = ["rootCertificates"]

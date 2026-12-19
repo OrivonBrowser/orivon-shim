@@ -259,7 +259,6 @@ describe('checkServerIdentity runs in the shim, against the reported certificate
 describe('what cannot cross to the broker refuses by name, without dialling', () => {
   it.each([
     ['socket (STARTTLS)', { socket: {} }, /STARTTLS/],
-    ['secureContext', { secureContext: {} }, /secureContext/],
     ['a two-entry cert array', { cert: ['A', 'B'], key: 'K' }, /'cert' shape/],
     ['a checkServerIdentity that is not a function', { checkServerIdentity: 'yes' }, /checkServerIdentity/]
   ])('%s', async (_label, extra, message) => {
@@ -282,6 +281,6 @@ describe('what cannot cross to the broker refuses by name, without dialling', ()
     installFakeOrivon()
     const tls = (await tlsModule()).default as unknown as Record<string, (...args: unknown[]) => unknown>
     expect(typeof tls.connect).toBe('function')
-    expect(() => tls.createSecureContext!({})).toThrow(/tls\.createSecureContext/)
+    expect(() => tls.createSecurePair!()).toThrow(/tls\.createSecurePair/)
   })
 })

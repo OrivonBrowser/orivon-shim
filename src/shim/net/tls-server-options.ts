@@ -5,7 +5,8 @@
 // never silently: an app that passed `SNICallback` expects a certificate
 // chosen by name, and would serve the wrong one without knowing. The options
 // tls.connect drops without an error (`minVersion`, `ciphers`, ...) are
-// dropped here too.
+// dropped here too, and so is `secureContext`, which a Node server never
+// reads: its context is built from the other options.
 
 import type { SecureListenOptions } from '../../contracts/capability-api.js'
 import { refuseShim, type OrivonShimError } from '../errors.js'
@@ -18,7 +19,6 @@ export type BrokerListenTlsOptions = Omit<SecureListenOptions, 'port' | 'scope'>
 const NOT_OFFERED: ReadonlyArray<readonly [name: string, why: string]> = [
   ['SNICallback', 'Orivon serves the one certificate it is given and does not offer choosing a certificate by the name a client sent. Pass cert and key, or run one server per name.'],
   ['ALPNCallback', 'Orivon does not offer choosing the protocol with a callback. Pass ALPNProtocols, in order of preference.'],
-  ['secureContext', 'Orivon does not offer a prebuilt context: a native context cannot cross to the broker. Pass its ca, cert, key, pfx and passphrase options instead.'],
   ['sessionTimeout', 'Orivon does not offer session-resumption options on a TLS listener.'],
   ['ticketKeys', 'Orivon does not offer session-ticket options on a TLS listener.'],
   ['pskCallback', 'Orivon does not offer pre-shared-key TLS.']
