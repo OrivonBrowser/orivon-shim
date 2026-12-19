@@ -276,7 +276,7 @@ describe('where a member works but not as Node does', () => {
     expect(os.getPriority()).toBe(0)
     const module = (await import('../polyfills/module.js')).default as unknown as { builtinModules: string[], isBuiltin: (name: string) => boolean }
     expect(module.builtinModules).toEqual(expect.arrayContaining(['electron', 'node:sqlite']))
-    expect([module.isBuiltin('electron'), module.isBuiltin('v8'), module.isBuiltin('node:sqlite'), module.isBuiltin('sqlite')]).toEqual([true, false, true, false])
+    expect([module.isBuiltin('electron'), module.isBuiltin('node:no-such-builtin-a'), module.isBuiltin('node:sqlite'), module.isBuiltin('sqlite')]).toEqual([true, false, true, false])
   })
 
   it('vm.isContext is always false, and ChildProcess cannot be constructed', async () => {

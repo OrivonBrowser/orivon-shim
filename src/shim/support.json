@@ -2254,10 +2254,14 @@
       "rows": [
         {
           "level": "unsupported",
-          "members": [
-            "createInterface", "Interface", "clearLine", "clearScreenDown", "cursorTo", "moveCursor",
-            "emitKeypressEvents"
-          ],
+          "members": ["Interface", "createInterface"],
+          "note": "The module itself loads.",
+          "report": "an app has no terminal to read lines from",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["clearLine", "clearScreenDown", "cursorTo", "moveCursor", "emitKeypressEvents"],
           "note": "The module itself loads.",
           "report": "an app has no terminal to read lines from",
           "absent": false
@@ -8530,11 +8534,37 @@
   ],
   "missing": {
     "node": [
-      "_http_agent", "_http_client", "_http_common", "_http_incoming", "_http_outgoing", "_http_server",
-      "_stream_duplex", "_stream_passthrough", "_stream_readable", "_stream_transform", "_stream_wrap",
-      "_stream_writable", "_tls_common", "_tls_wrap", "assert/strict", "cluster", "domain", "inspector",
-      "inspector/promises", "node:sea", "node:test", "node:test/reporters", "path/win32", "punycode",
-      "readline/promises", "repl", "stream/consumers", "stream/web", "sys", "trace_events", "v8"
+      "_http_agent",
+      "_http_client",
+      "_http_common",
+      "_http_incoming",
+      "_http_outgoing",
+      "_http_server",
+      "_stream_duplex",
+      "_stream_passthrough",
+      "_stream_readable",
+      "_stream_transform",
+      "_stream_wrap",
+      "_stream_writable",
+      "_tls_common",
+      "_tls_wrap",
+      "assert/strict",
+      "cluster",
+      "domain",
+      "inspector",
+      "inspector/promises",
+      "node:sea",
+      "node:test",
+      "node:test/reporters",
+      "path/win32",
+      "punycode",
+      "readline/promises",
+      "repl",
+      "stream/consumers",
+      "stream/web",
+      "sys",
+      "trace_events",
+      "v8"
     ],
     "electron": [
       "BrowserView", "ClipboardItem", "contentTracing", "ImageView", "inAppPurchase", "IpcMainServiceWorker",

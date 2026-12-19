@@ -208,8 +208,8 @@ describe('aliases.json', () => {
   })
 
   it('lists every builtin of the list it is given that has no module here, as Node names it, and none that has one', () => {
-    const { modules, unmapped } = aliasesFor(TABLE.entries, ['fs', 'cluster', 'node:sea', 'node:sqlite', 'stream/web', 'path/posix'])
-    expect(unmapped).toEqual(['cluster', 'node:sea', 'stream/web'])
+    const { modules, unmapped } = aliasesFor(TABLE.entries, ['fs', 'no-such-builtin-a', 'node:no-such-builtin-b', 'node:sqlite', 'no-such-builtin-c/sub', 'path/posix'])
+    expect(unmapped).toEqual(['no-such-builtin-a', 'no-such-builtin-c/sub', 'node:no-such-builtin-b'])
     expect(Object.keys(modules)).toContain('path/posix')
   })
 
@@ -217,8 +217,8 @@ describe('aliases.json', () => {
     const written = JSON.parse(readFileSync(join(out, 'aliases.json'), 'utf8')) as ReturnType<typeof aliasesFor>
     expect(written).toEqual(aliasesFor(TABLE.entries, SUPPORT.missing.node))
     expect(written.unmapped).toEqual([...SUPPORT.missing.node].sort())
-    // Node 22's builtinModules names none of these, Node 24's names each: the file is the same either way.
-    expect(written.unmapped).toEqual(expect.arrayContaining(['node:sea', 'node:test', 'node:test/reporters']))
+    // Node 22's builtinModules names none of the `node:` ones, Node 24's names each: the file is the same either way.
+    expect(written.unmapped).toEqual(expect.arrayContaining(SUPPORT.missing.node.filter((name) => name.startsWith('node:'))))
   })
 
   it('points an alias of electron (a row whose module is in src/shim-electron/) at the Electron module, and the main side of @electron/remote at its own', () => {
