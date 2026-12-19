@@ -1,7 +1,9 @@
 // The curve arithmetic a key needs to be made from its private half or checked: the public point of an EC private key
 // (P-256, P-384, P-521, secp256k1) and whether a point lies on its curve, the Ed25519 public key of a seed and the
-// X25519 public key of a private key. `bigint`, one scalar multiplication per key, no table: this is not constant-time
-// and does not try to be (README.md's Design notes on T26 say what grade `crypto` is).
+// X25519 public key of a private key. `bigint`, one scalar multiplication per key, no table. A scalar multiplication runs
+// the same number of group operations whatever the scalar (`scalarMultiply`), so the time of a signature does not grow
+// with the bit length of its nonce; `bigint` arithmetic itself is still not constant-time (README.md's Design notes on
+// T26 say what grade `crypto` is).
 
 import cryptoBrowserify from 'crypto-browserify'
 import { bigIntToBytes, bytesToBigInt, concatBytes } from './crypto-asn1.js'
@@ -84,8 +86,8 @@ export const invert = (value: bigint, modulus: bigint): bigint => power(value, m
 export type Jacobian = [bigint, bigint, bigint] | null
 
 function double (curve: Curve, point: Jacobian): Jacobian {
-  if (point === null) return null
   const { p, a } = curve
+  if (point === null) return null
   const [x, y, z] = point
   if (y === 0n) return null
   const ySquared = (y * y) % p
@@ -96,9 +98,9 @@ function double (curve: Curve, point: Jacobian): Jacobian {
 }
 
 export function add (curve: Curve, left: Jacobian, right: Jacobian): Jacobian {
+  const { p } = curve
   if (left === null) return right
   if (right === null) return left
-  const { p } = curve
   const [x1, y1, z1] = left
   const [x2, y2, z2] = right
   const z1Squared = (z1 * z1) % p
@@ -116,14 +118,38 @@ export function add (curve: Curve, left: Jacobian, right: Jacobian): Jacobian {
   return [x3, mod(r * (u1 * hSquared - x3) - s1 * hCubed, p), (h * z1 * z2) % p]
 }
 
-/** `scalar` times the point `(x, y)`, as affine coordinates; `undefined` for the point at infinity. */
-export function multiply (curve: Curve, scalar: bigint, x: bigint, y: bigint): { x: bigint, y: bigint } | undefined {
-  let result: Jacobian = null
-  const base: Jacobian = [x, y, 1n]
-  for (let bit = scalar.toString(2).length - 1; bit >= 0; bit--) {
-    result = double(curve, result)
-    if (((scalar >> BigInt(bit)) & 1n) === 1n) result = add(curve, result, base)
+/** The two operations of a group a point of which `scalarMultiply` multiplies. */
+export interface Group<Point> {
+  add: (left: Point, right: Point) => Point
+  double: (point: Point) => Point
+}
+
+/**
+ * `scalar` times `point`, a point of prime order `order`, by a Montgomery ladder of a fixed length: `scalar` is taken
+ * modulo `order` and lifted to `scalar + order` or `scalar + 2 * order`, whichever has exactly one more bit than `order`,
+ * so every call runs one addition and one doubling on each of the same number of steps, whatever the scalar, and none
+ * starts on the cheap point at infinity a short scalar would walk through. The ladder keeps two points `point` apart, and
+ * a bit only decides which of the two the doubling is taken from, by an index and not a branch.
+ */
+export function scalarMultiply<Point> (group: Group<Point>, order: bigint, scalar: bigint, point: Point): Point {
+  const bits = order.toString(2).length
+  const sum = mod(scalar, order) + order
+  // Bit `bits` of the sum is set unless it is below 2^bits, and then one more `order` carries it there.
+  const lifted = sum + order * (1n - ((sum >> BigInt(bits)) & 1n))
+  let pair: [Point, Point] = [point, group.double(point)]
+  for (let at = bits - 1; at >= 0; at--) {
+    const bit = Number((lifted >> BigInt(at)) & 1n)
+    const next: [Point, Point] = [pair[0], pair[1]]
+    next[bit] = group.double(pair[bit]!)
+    next[1 - bit] = group.add(pair[0], pair[1])
+    pair = next
   }
+  return pair[0]
+}
+
+/** `scalar` times the point `(x, y)` of `curve`, as affine coordinates; `undefined` for the point at infinity. */
+export function multiply (curve: Curve, scalar: bigint, x: bigint, y: bigint): { x: bigint, y: bigint } | undefined {
+  const result = scalarMultiply<Jacobian>({ add: (left, right) => add(curve, left, right), double: (point) => double(curve, point) }, curve.n, scalar, [x, y, 1n])
   if (result === null) return undefined
   const zInverse = invert(result[2], curve.p)
   const zSquared = (zInverse * zInverse) % curve.p
@@ -243,6 +269,15 @@ export function edwardsAdd (left: Edwards, right: Edwards): Edwards {
   return [(e * f) % p, (g * h) % p, (f * g) % p, (e * h) % p]
 }
 
+/** Edwards points added by the unified formula, which also doubles. */
+export const EDWARDS: Group<Edwards> = { add: edwardsAdd, double: (point) => edwardsAdd(point, point) }
+
+/** The order of the Ed25519 base point. */
+export const L25519 = (1n << 252n) + 27742317777372353535851937790883648493n
+
+/** `scalar` times `point`, a point of order `L25519` (the base point): the ladder of `scalarMultiply`. */
+export const edwardsMultiply = (scalar: bigint, point: Edwards): Edwards => scalarMultiply(EDWARDS, L25519, scalar, point)
+
 /** The Ed25519 public key of a 32-byte seed: the base point times the clamped lower half of SHA-512(seed). */
 export function ed25519PublicKey (seed: Uint8Array): Uint8Array {
   const digest = new Uint8Array(cryptoBrowserify.createHash('sha512').update(seed).digest())
@@ -250,12 +285,7 @@ export function ed25519PublicKey (seed: Uint8Array): Uint8Array {
   lower[0] = lower[0]! & 248
   lower[31] = (lower[31]! & 127) | 64
   const scalar = bytesToBigInt(lower.toReversed())
-  let result: Edwards = [0n, 1n, 1n, 0n]
-  let base: Edwards = [BX25519, BY25519, 1n, (BX25519 * BY25519) % P25519]
-  for (let bit = 0n; bit < 255n; bit++) {
-    if (((scalar >> bit) & 1n) === 1n) result = edwardsAdd(result, base)
-    base = edwardsAdd(base, base)
-  }
+  const result = edwardsMultiply(scalar, [BX25519, BY25519, 1n, (BX25519 * BY25519) % P25519])
   const zInverse = invert(result[2], P25519)
   const x = (result[0] * zInverse) % P25519
   const y = (result[1] * zInverse) % P25519
