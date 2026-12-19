@@ -3,8 +3,8 @@
 // (and pause a stream-like emitter past `highWaterMark`), `'error'` rejects the next read once, `close` events and an
 // aborted `signal` end the iteration.
 
-import { AbortError, addAbortListener } from './events-abort.js'
-import { invalidType, validateAbortSignal, validateInteger, validateObject } from './events-validate.js'
+import { addAbortListener } from './events-abort.js'
+import { AbortError, invalidArgType, validateAbortSignal, validateInteger, validateObject } from './events-validate.js'
 
 /** What `on` reads off its options. The two spellings of each watermark are both Node's. */
 export interface OnOptions {
@@ -57,18 +57,18 @@ class Queue<T> {
 function addListener (emitter: Listenable, name: string | symbol, listener: Listener): void {
   if (typeof emitter.on === 'function') emitter.on(name, listener)
   else if (typeof emitter.addEventListener === 'function') emitter.addEventListener(name as string, listener)
-  else throw invalidType('emitter', 'an instance of EventEmitter', emitter)
+  else throw invalidArgType('emitter', 'EventEmitter', emitter)
 }
 
 function removeListener (emitter: Listenable, name: string | symbol, listener: Listener): void {
   if (typeof emitter.removeListener === 'function') emitter.removeListener(name, listener)
   else if (typeof emitter.removeEventListener === 'function') emitter.removeEventListener(name as string, listener)
-  else throw invalidType('emitter', 'an instance of EventEmitter', emitter)
+  else throw invalidArgType('emitter', 'EventEmitter', emitter)
 }
 
 /** Returns an `AsyncIterator` that iterates `event` events. */
 export function on (emitter: Listenable, event: string | symbol, options: OnOptions = {}): AsyncIterableIterator<unknown[]> {
-  validateObject(options, 'options')
+  validateObject(options as unknown, 'options')
   const signal = options.signal
   validateAbortSignal(signal, 'options.signal')
   if (signal?.aborted === true) throw new AbortError(undefined, { cause: signal.reason })
@@ -97,8 +97,8 @@ export function on (emitter: Listenable, event: string | symbol, options: OnOpti
         return Promise.resolve({ value, done: false })
       }
 
-      // Then the error, once: after an 'error' nothing is listened to.
-      if (error !== null) {
+      // Then the error, once: after an 'error' nothing is listened to. As in Node, a falsy error is no error.
+      if (error as boolean) {
         const rejected = Promise.reject(error)
         error = null
         return rejected
@@ -116,7 +116,7 @@ export function on (emitter: Listenable, event: string | symbol, options: OnOpti
     },
 
     throw (err: unknown) {
-      if (!(err instanceof Error)) throw invalidType('EventEmitter.AsyncIterator', 'an instance of Error', err)
+      if (!(err instanceof Error)) throw invalidArgType('EventEmitter.AsyncIterator', 'Error', err)
       errorHandler(err)
     },
 
