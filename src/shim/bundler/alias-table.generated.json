@@ -218,6 +218,11 @@
       "implementation": "./polyfills/readline.js"
     },
     {
+      "specifier": "readline/promises",
+      "kind": "local",
+      "implementation": "./polyfills/readline-promises.js"
+    },
+    {
       "specifier": "http2",
       "kind": "local",
       "implementation": "./polyfills/http2.js"

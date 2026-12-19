@@ -401,8 +401,8 @@
         {
           "level": "different",
           "members": ["open"],
-          "note": "The `FileHandle` has every member Node's has. `read`, `write`, `writeFile`, `appendFile` and `readFile` take the forms, options and checks Node's take, `writeFile` writing an iterable too, and only the size of the pieces between two looks at a `signal` differs, so an abort lands at another byte. Its `writev` joins the buffers into one write. `readLines` gives the lines of the handle's stream to `on('line')`, `on('close')`, `close()` and `for await` as a `readline.Interface` does, but is not one: no prompt, history or `question`. `chmod` and `chown` check their arguments and set nothing, `utimes` keeps the times in the shim and not in the file, `datasync` is `sync`, and `getAsyncId` counts handles, with no async hooks behind it. `createReadStream` and `createWriteStream` ignore an `fs` option, which Node refuses with `ERR_METHOD_NOT_IMPLEMENTED`. The descriptor leaves the table when `close()` is called, so `fs.fstat(fh.fd)` made while a call is still running is `EBADF`, where Node answers.",
-          "report": "writev joins the buffers; readLines is not an Interface",
+          "note": "The `FileHandle` has every member Node's has. `read`, `write`, `writeFile`, `appendFile` and `readFile` take the forms, options and checks Node's take, `writeFile` writing an iterable too, and only the size of the pieces between two looks at a `signal` differs, so an abort lands at another byte. Its `writev` joins the buffers into one write. `chmod` and `chown` check their arguments and set nothing, `utimes` keeps the times in the shim and not in the file, `datasync` is `sync`, and `getAsyncId` counts handles, with no async hooks behind it. `createReadStream` and `createWriteStream` ignore an `fs` option, which Node refuses with `ERR_METHOD_NOT_IMPLEMENTED`. The descriptor leaves the table when `close()` is called, so `fs.fstat(fh.fd)` made while a call is still running is `EBADF`, where Node answers.",
+          "report": "writev joins the buffers",
           "absent": false
         },
         {
@@ -2291,11 +2291,25 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["promises"],
-          "note": "Reads `undefined`.",
-          "report": "reads undefined",
-          "absent": true
+          "note": "",
+          "report": "",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "readline/promises",
+      "about": "Reading lines, with promises",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["Interface", "Readline", "createInterface"],
+          "note": "",
+          "report": "",
+          "absent": false
         }
       ]
     },
@@ -8582,7 +8596,6 @@
       "node:test/reporters",
       "path/win32",
       "punycode",
-      "readline/promises",
       "repl",
       "stream/consumers",
       "stream/web",

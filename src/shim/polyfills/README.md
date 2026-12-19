@@ -57,9 +57,9 @@ thirty small pure-JS packages in any bundle importing `util`, which is every bun
 `stream`. The package reads `process.env.NODE_DEBUG` at load, so it needs the `process` global
 installed first. What `util.ts` replaces, and why: its header.
 
-**`tty`, `readline` and `http2` load and refuse by name.** An app has no terminal, so
-`tty.isatty()` is false for every descriptor and the stream classes refuse as *not-applicable*;
-`readline` has no member yet and each refuses as *unimplemented*. `http2` carries Node's real
+**`tty` and `http2` load and refuse by name.** An app has no terminal, so
+`tty.isatty()` is false for every descriptor and the stream classes refuse as *not-applicable*.
+`http2` carries Node's real
 `constants` ([`http2-constants.generated.json`](http2-constants.generated.json), a snapshot of
 one Node version), which `http2-wrapper` and `undici` destructure as they evaluate; every
 function that needs a session refuses as *not-built*, since `orivon.net` carries no HTTP/2
@@ -185,3 +185,11 @@ installed when the module loads. [`tests/readline-interface.test.ts`](tests/read
 over a pair of `PassThrough` streams ([`tests/readline-support.ts`](tests/readline-support.ts)) and require the same output
 writes, events, cursor positions and errors; the terminal test includes a corpus of wide, combining and emoji strings and a
 seeded random sample of 2,000.
+
+**`readline/promises` is Node's, over that interface.** [`readline-promises.ts`](readline-promises.ts) ports `lib/readline/promises.js`
+and `lib/internal/readline/promises.js`: the `Interface` whose `question` returns a promise (settled by the answer, or rejected
+with an `AbortError` when its `signal` fires or Ctrl+C is typed in a terminal), `Readline`, which keeps cursor and clearing
+writes until `commit()` and drops them on `rollback()`, and `createInterface`. `readline.promises` is the same object as
+`require('readline/promises')`. The base's `stream` has no `isWritable`, so `Readline` checks its stream with Node's own test,
+written there over the symbols `readable-stream` and Node's streams share. [`tests/readline-promises.test.ts`](tests/readline-promises.test.ts)
+runs every case on `node:readline/promises` and on this module and requires equal writes, results and whole errors.

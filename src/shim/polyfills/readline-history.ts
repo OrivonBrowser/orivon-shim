@@ -2,7 +2,7 @@
 // navigation to the previous and next line that starts with what was typed, and, only when the caller asks for a file
 // (`onHistoryFileLoaded`, as the REPL does), a history file kept over the shim's own `fs`. Node 24.11.1's
 // `internal/repl/history`, with its primordials written as the methods they call and its validators as this package's
-// argument errors. The shim has no permission model, so a file is always allowed.
+// argument errors (events-validate.ts, which build Node's whole error). The shim has no permission model, so a file is always allowed.
 //
 // Copyright Joyent, Inc. and other Node contributors.
 //
@@ -28,7 +28,7 @@
 import { debuglog } from 'util'
 import { join } from 'path/posix'
 import fsPromises from '../fs/promises.js'
-import { invalidArgType, outOfRangeError } from '../arg-errors.js'
+import { invalidArgType, outOfRange } from './events-validate.js'
 import { homedir } from './os.js'
 import { clearTimeout, setTimeout } from './timers.js'
 import { reverseString } from './readline-utils.js'
@@ -216,11 +216,11 @@ export class ReplHistory {
     return this[kIndex] > -1 && this[kHistory].length > 0
   }
 
-  navigateToNext (substringSearch?: string): string | null {
+  navigateToNext (substringSearch?: string | null): string | null {
     if (!this.canNavigateToNext()) {
       return null
     }
-    const search = substringSearch ?? ''
+    const search = substringSearch || ''
     let index = this[kIndex] - 1
 
     while (
@@ -320,12 +320,12 @@ export class ReplHistory {
 
   [kValidateOptions] (options: ReplHistoryOptions): void {
     if (typeof options.history !== 'undefined') {
-      if (!Array.isArray(options.history)) throw invalidArgType('history', 'an instance of Array', options.history)
+      if (!Array.isArray(options.history)) throw invalidArgType('history', 'Array', options.history)
     }
     if (typeof options.size !== 'undefined') {
       const size: unknown = options.size
-      if (typeof size !== 'number') throw invalidArgType('size', 'of type number', size)
-      if (size < 0 || Number.isNaN(size)) throw outOfRangeError('size', '>= 0', size)
+      if (typeof size !== 'number') throw invalidArgType('size', 'number', size)
+      if (size < 0 || Number.isNaN(size)) throw outOfRange('size', '>= 0', size)
     }
   }
 
