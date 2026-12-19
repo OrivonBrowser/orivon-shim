@@ -123,8 +123,8 @@ const equalWildcard: Equal = (pattern, subject, flags) => {
 
 // ---------------------------------------------------------------------------------------------------- the checks
 
-/** What a check found: the matched name's bytes (the pattern as the certificate has it), `none`, or that the name asked is not one. */
-export type Check = { found: Uint8Array } | 'none' | 'invalid'
+/** What a check found: the matched name's bytes (the pattern as the certificate has it), `none`, that the name asked is not one, or that OpenSSL failed reading a name of the certificate (`failed`, as an SmtpUTF8Mailbox that is not UTF-8). */
+export type Check = { found: Uint8Array } | 'none' | 'invalid' | 'failed'
 
 export interface Identity {
   /** The `subjectAltName` extension's names where the certificate has exactly one that decodes. */
@@ -136,19 +136,33 @@ const COMMON_NAME = '2.5.4.3'
 const EMAIL_ADDRESS = '1.2.840.113549.1.9.1'
 const SMTP_UTF8_MAILBOX = '1.3.6.1.5.5.7.8.9'
 
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true })
+
+/** What `ASN1_STRING_to_UTF8` makes of an IA5String: each byte a character of Latin-1, written in UTF-8. */
+const latin1ToUtf8 = (bytes: Uint8Array): Uint8Array => Buffer.from(Buffer.from(bytes).toString('latin1'), 'utf8')
+
 function run (identity: Identity, asked: Uint8Array, flags: number, kind: 'dns' | 'email' | 'ip'): Check {
   const equal = kind === 'email' ? equalEmail : kind === 'ip' ? equalCase : (flags & CHECK_FLAGS.noWildcards) !== 0 ? equalNoCase : equalWildcard
   if (kind === 'dns' && asked.length > 1 && asked[0] === DOT) flags |= DOT_SUBDOMAINS
   let present = false
+  // `do_x509_check` sets the type its comparison expects to 0 at the first SmtpUTF8Mailbox that is a UTF8String, and every
+  // rfc822Name after it is then converted to UTF-8, as Latin-1, before it is compared.
+  let converting = false
   for (const name of identity.alternativeNames ?? []) {
-    if (kind === 'email' && name.kind === 'other' && name.oid === SMTP_UTF8_MAILBOX) {
+    if (kind === 'email' && name.kind === 'other') {
+      // An SmtpUTF8Mailbox that is no UTF8String is skipped, and so is any other othername.
+      if (name.oid !== SMTP_UTF8_MAILBOX || name.value.tag !== 0x0c) continue
       present = true
-      if (name.value?.tag === 0x0c && name.value.content.length > 0 && equal(name.value.content, asked, flags)) return { found: name.value.content }
+      converting = true
+      const mailbox = name.value.content
+      if (mailbox.length === 0) continue
+      try { strictUtf8.decode(mailbox) } catch { return 'failed' }
+      if (equal(mailbox, asked, flags)) return { found: mailbox }
       continue
     }
     if (name.kind !== kind) continue
     present = true
-    if (name.bytes.length > 0 && equal(name.bytes, asked, flags)) return { found: name.bytes }
+    if (name.bytes.length > 0 && equal(converting && kind === 'email' ? latin1ToUtf8(name.bytes) : name.bytes, asked, flags)) return { found: name.bytes }
   }
   if (present && (flags & CHECK_FLAGS.alwaysCheckSubject) === 0) return 'none'
   if (kind === 'ip' || (flags & CHECK_FLAGS.neverCheckSubject) !== 0) return 'none'

@@ -5,11 +5,11 @@
 
 import { objectIdOf } from './crypto-asn1.js'
 import { CertificateFault, type Element, childrenWith, elementsIn, readElement } from './crypto-x509-der.js'
-import { type GeneralName, parseGeneralName, parseGeneralNames } from './crypto-x509-names.js'
+import { type GeneralName, Undecided, parseGeneralName, parseGeneralNames } from './crypto-x509-names.js'
 import { type Certificate, type Extension } from './crypto-x509-parse.js'
 
-/** What looking an extension up found: none, one that is unusable (twice, or not decoding), or its decoded form. */
-export type Lookup<T> = { state: 'absent' } | { state: 'invalid' } | { state: 'ok', value: T }
+/** What looking an extension up found: none, one that is unusable (twice, or not decoding), one in a form this build cannot judge, or its decoded form. */
+export type Lookup<T> = { state: 'absent' } | { state: 'invalid' } | { state: 'undecided', reason: string } | { state: 'ok', value: T }
 
 export const EXTENSIONS = {
   subjectKeyIdentifier: '2.5.29.14',
@@ -37,6 +37,7 @@ export function lookup<T> (extensions: Extension[], oid: string, decode: (value:
   if (found.length > 1) return { state: 'invalid' }
   let value: T | undefined
   try { value = decode(found[0]!.value) } catch (error) {
+    if (error instanceof Undecided) return { state: 'undecided', reason: error.message }
     if (!(error instanceof CertificateFault)) throw error
   }
   return value === undefined ? { state: 'invalid' } : { state: 'ok', value }
@@ -120,6 +121,8 @@ const DECODERS: Record<string, (value: Uint8Array) => true | undefined> = {
 /** What the certificate says about itself that decides what it may do, with whether an extension of it is unusable. */
 export interface Profile {
   invalid: boolean
+  /** Why a question that depends on every extension cannot be answered, where one is in a form this build cannot judge. */
+  undecided: string | undefined
   basicConstraints: Lookup<BasicConstraints>
   keyUsage: Lookup<number>
   extendedKeyUsage: Lookup<string[]>
@@ -139,9 +142,10 @@ export function profileOf (certificate: Certificate): Profile {
   const authorityKeyIdentifier = lookup(extensions, EXTENSIONS.authorityKeyIdentifier, decodeAuthorityKeyIdentifier)
   const alternativeNames = lookup(extensions, EXTENSIONS.subjectAltName, parseGeneralNames)
   const checked = [EXTENSIONS.proxyCertInfo, EXTENSIONS.nsCertType, EXTENSIONS.nameConstraints, EXTENSIONS.crlDistributionPoints, EXTENSIONS.ipAddressBlocks, EXTENSIONS.autonomousSystemIds].map((oid) => lookup(extensions, oid, DECODERS[oid]!))
-  const invalid = [basicConstraints, keyUsage, extendedKeyUsage, subjectKeyIdentifier, authorityKeyIdentifier, alternativeNames, ...checked].some((found) => found.state === 'invalid') ||
-    (basicConstraints.state === 'ok' && basicConstraints.value.pathLengthNegative)
-  return { invalid, basicConstraints, keyUsage, extendedKeyUsage, subjectKeyIdentifier, authorityKeyIdentifier, alternativeNames }
+  const looked = [basicConstraints, keyUsage, extendedKeyUsage, subjectKeyIdentifier, authorityKeyIdentifier, alternativeNames, ...checked]
+  const invalid = looked.some((found) => found.state === 'invalid') || (basicConstraints.state === 'ok' && basicConstraints.value.pathLengthNegative)
+  const undecided = looked.find((found): found is { state: 'undecided', reason: string } => found.state === 'undecided')?.reason
+  return { invalid, undecided, basicConstraints, keyUsage, extendedKeyUsage, subjectKeyIdentifier, authorityKeyIdentifier, alternativeNames }
 }
 
 /** Whether the key usage, where the certificate has one, leaves out signing certificates. */

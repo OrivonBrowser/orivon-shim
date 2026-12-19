@@ -28,46 +28,49 @@ export class DerError extends Error {
 
 const refuse = (reason: ContentReason): never => { throw new DerError(reason, reason) }
 
+/** `c2i_ASN1_OBJECT`'s check: not empty, no sub-identifier padded with a leading 0x80, and the last byte ends one. */
+const objectFault = (content: Uint8Array): ContentReason | undefined => {
+  if (content.length === 0 || (content[content.length - 1]! & 0x80) !== 0) return 'invalid object encoding'
+  for (let at = 0; at < content.length; at++) if (content[at] === 0x80 && (at === 0 || (content[at - 1]! & 0x80) === 0)) return 'invalid object encoding'
+  return undefined
+}
+
 /** An element where the type is ANY (an AlgorithmIdentifier's parameter): OpenSSL takes any element but an end-of-contents marker, `00 00`. */
 export function checkAny (node: Asn1 | undefined): void {
   if (node !== undefined && node.tag === 0 && node.content.length === 0) refuse('unexpected eoc')
-}
-
-/** `c2i_ASN1_OBJECT`'s check: not empty, no sub-identifier padded with a leading 0x80, and the last byte ends one. */
-const checkObjectContent = (content: Uint8Array): void => {
-  if (content.length === 0 || (content[content.length - 1]! & 0x80) !== 0) refuse('invalid object encoding')
-  for (let at = 0; at < content.length; at++) if (content[at] === 0x80 && (at === 0 || (content[at - 1]! & 0x80) === 0)) refuse('invalid object encoding')
 }
 
 /**
  * What `d2i` refuses in a universal element's content wherever it reads that element (an AlgorithmIdentifier's parameter
  * included, which is any type): the lengths of a BOOLEAN, a NULL and the wide strings, a padded or empty INTEGER, the
  * bits of a BIT STRING, an object identifier's shape, and a SEQUENCE or SET that is not constructed. Content of a
- * constructed element is not looked at: OpenSSL leaves a SEQUENCE and a SET in encoded form.
+ * constructed element is not looked at: OpenSSL leaves a SEQUENCE and a SET in encoded form. `tag` is the element's tag
+ * byte, or for a constructed string whose pieces were collected, its type with the constructed bit clear.
  */
-function checkContent (tag: number, content: Uint8Array): void {
-  if ((tag & 0xc0) !== 0) return
+export function contentReason (tag: number, content: Uint8Array): ContentReason | undefined {
+  if ((tag & 0xc0) !== 0) return undefined
   const type = tag & 0x1f
-  if ((tag & 0x20) !== 0) {
-    if (type === 1 || type === 2 || type === 5 || type === 6 || type === 10) refuse('type not primitive')
-    return
-  }
+  if ((tag & 0x20) !== 0) return type === 1 || type === 2 || type === 5 || type === 6 || type === 10 ? 'type not primitive' : undefined
   switch (type) {
-    case 16: case 17: return refuse('type not constructed')
-    case 1: if (content.length !== 1) refuse('boolean is wrong length'); return
-    case 5: if (content.length !== 0) refuse('null is wrong length'); return
-    case 6: return checkObjectContent(content)
+    case 16: case 17: return 'type not constructed'
+    case 1: return content.length !== 1 ? 'boolean is wrong length' : undefined
+    case 5: return content.length !== 0 ? 'null is wrong length' : undefined
+    case 6: return objectFault(content)
     case 3:
-      if (content.length === 0) refuse('string too short')
-      if (content[0]! > 7) refuse('invalid bit string bits left')
-      return
+      if (content.length === 0) return 'string too short'
+      return content[0]! > 7 ? 'invalid bit string bits left' : undefined
     case 2: case 10:
-      if (content.length === 0) refuse('illegal zero content')
-      if (content.length > 1 && ((content[0] === 0 && (content[1]! & 0x80) === 0) || (content[0] === 0xff && (content[1]! & 0x80) !== 0))) refuse('illegal padding')
-      return
-    case 30: if (content.length % 2 !== 0) refuse('bmpstring is wrong length'); return
-    case 28: if (content.length % 4 !== 0) refuse('universalstring is wrong length')
+      if (content.length === 0) return 'illegal zero content'
+      return content.length > 1 && ((content[0] === 0 && (content[1]! & 0x80) === 0) || (content[0] === 0xff && (content[1]! & 0x80) !== 0)) ? 'illegal padding' : undefined
+    case 30: return content.length % 2 !== 0 ? 'bmpstring is wrong length' : undefined
+    case 28: return content.length % 4 !== 0 ? 'universalstring is wrong length' : undefined
+    default: return undefined
   }
+}
+
+function checkContent (tag: number, content: Uint8Array): void {
+  const reason = contentReason(tag, content)
+  if (reason !== undefined) refuse(reason)
 }
 
 /** The element at `at`, and where the next one starts. A universal element whose content `d2i` refuses is a `DerError` with its reason. */
@@ -130,7 +133,8 @@ export const asBigInt = (node: Asn1): bigint => bytesToBigInt(node.content)
 
 /** The dotted text of an object identifier, an arc of any size exact (past 2^53 it is a `bigint`); an encoding `c2i_ASN1_OBJECT` refuses is a `DerError`. */
 export function objectIdOf (node: Asn1): string {
-  checkObjectContent(node.content)
+  const fault = objectFault(node.content)
+  if (fault !== undefined) refuse(fault)
   const arcs: Array<number | bigint> = []
   let small = 0
   let big: bigint | undefined

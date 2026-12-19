@@ -15,6 +15,7 @@ import { type KeyObject, asymmetricKeyOf, createPublicKey, isKeyObject, wrongTyp
 import { decodePoint, encodePoint } from './crypto-curves.js'
 import { digestNamed } from './crypto-sign-digest.js'
 import { EXTENSIONS, type Profile, firstExtension, isCertificateAuthority, profileOf, rejectsCertificateSigning } from './crypto-x509-extensions.js'
+import { Undecided } from './crypto-x509-genname.js'
 import { CHECK_FLAGS, type Check, type Identity, checkEmail, checkHost, checkIp } from './crypto-x509-match.js'
 import { nameObject, printName, sameName } from './crypto-x509-name.js'
 import { infoAccessText, subjectAltNameText } from './crypto-x509-names.js'
@@ -64,14 +65,27 @@ class Handle {
   subject (): string | undefined { return this.oneName(this.certificate.subject) }
   issuer (): string | undefined { return this.oneName(this.certificate.issuer) }
 
+  /** What a question that needs a form of general name this build cannot judge answers: a refusal by name, never a guess. */
+  private undecided (api: string, reason: string): Error {
+    return refuseShim(`crypto.X509Certificate#${api}`, 'unimplemented', `crypto.X509Certificate#${api}: the certificate holds ${reason}, which OpenSSL reads and this build cannot judge, so it does not guess an answer.`)
+  }
+
+  /** The answer of `make`, or the refusal where it met a general name this build cannot judge. */
+  private deciding<T> (api: string, make: () => T): T {
+    try { return make() } catch (error) {
+      if (error instanceof Undecided) throw this.undecided(api, error.message)
+      throw error
+    }
+  }
+
   subjectAltName (): string | undefined {
     const extension = firstExtension(this.certificate.extensions, EXTENSIONS.subjectAltName)
-    return extension === undefined ? undefined : subjectAltNameText(extension.value)
+    return extension === undefined ? undefined : this.deciding('subjectAltName', () => subjectAltNameText(extension.value))
   }
 
   infoAccess (): string | undefined {
     const extension = firstExtension(this.certificate.extensions, EXTENSIONS.authorityInfoAccess)
-    return extension === undefined ? undefined : infoAccessText(extension.value)
+    return extension === undefined ? undefined : this.deciding('infoAccess', () => infoAccessText(extension.value))
   }
 
   validFrom (): string { return formatTime(this.certificate.notBefore) }
@@ -91,23 +105,30 @@ class Handle {
   signatureAlgorithmOid (): string { return this.algorithmOid() }
   raw (): Buffer { return Buffer.from(this.certificate.der) }
   pem (): string { return writePem('CERTIFICATE', this.certificate.der) }
-  checkCA (): boolean { return isCertificateAuthority(this.profile) }
+  checkCA (): boolean {
+    if (this.profile.undecided !== undefined) throw this.undecided('ca', this.profile.undecided)
+    return isCertificateAuthority(this.profile)
+  }
 
   publicKey (): KeyObject {
     this.keyObject ??= createPublicKey({ key: Buffer.from(this.certificate.spki.der), format: 'der', type: 'spki' })
     return this.keyObject
   }
 
-  private identity (): Identity {
-    return { alternativeNames: this.profile.alternativeNames.state === 'ok' ? this.profile.alternativeNames.value : undefined, subject: this.certificate.subject }
+  private identity (api: string): Identity {
+    const { alternativeNames } = this.profile
+    if (alternativeNames.state === 'undecided') throw this.undecided(api, alternativeNames.reason)
+    return { alternativeNames: alternativeNames.state === 'ok' ? alternativeNames.value : undefined, subject: this.certificate.subject }
   }
 
-  checkHost (name: string, flags: number): Check { return checkHost(this.identity(), Buffer.from(name, 'utf8'), flags) }
-  checkEmail (email: string, flags: number): Check { return checkEmail(this.identity(), Buffer.from(email, 'utf8'), flags) }
-  checkIP (ip: string, flags: number): Check { return checkIp(this.identity(), ip, flags) }
+  checkHost (name: string, flags: number): Check { return checkHost(this.identity('checkHost'), Buffer.from(name, 'utf8'), flags) }
+  checkEmail (email: string, flags: number): Check { return checkEmail(this.identity('checkEmail'), Buffer.from(email, 'utf8'), flags) }
+  checkIP (ip: string, flags: number): Check { return checkIp(this.identity('checkIP'), ip, flags) }
 
   /** `X509_check_issued(other, this) == X509_V_OK`: the names, the signing permission and the authority key identifier agree. */
   checkIssued (issuer: Handle): boolean {
+    const undecided = this.profile.undecided ?? issuer.profile.undecided
+    if (undecided !== undefined) throw this.undecided('checkIssued', undecided)
     if (this.profile.invalid || issuer.profile.invalid) return false
     if (!sameName(issuer.certificate.subject, this.certificate.issuer)) return false
     if (rejectsCertificateSigning(issuer.profile)) return false
@@ -209,6 +230,7 @@ function translateInfoAccess (text: string | undefined): Record<string, string[]
 /** What a check answers a call with: the matched name, `undefined` for none, or the error for a name that is no name. */
 const checkedName = (result: Check, invalid: string, answer: (found: Uint8Array) => string): string | undefined => {
   if (result === 'invalid') throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', invalid)
+  if (result === 'failed') throw codedError(Error, 'ERR_CRYPTO_OPERATION_FAILED', 'Operation failed')
   return result === 'none' ? undefined : answer(result.found)
 }
 

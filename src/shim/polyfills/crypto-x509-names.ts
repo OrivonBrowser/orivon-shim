@@ -4,42 +4,15 @@
 
 import { Buffer } from 'buffer'
 import { objectIdOf } from './crypto-asn1.js'
-import { CertificateFault, type Element, childrenWith, elementsIn, readElement } from './crypto-x509-der.js'
-import { type Name, parseName, printName } from './crypto-x509-name.js'
+import { CertificateFault, type Element, childrenWith, readElement } from './crypto-x509-der.js'
+import { type GeneralName, Undecided, parseGeneralNameBytes, parseGeneralNames } from './crypto-x509-genname.js'
+import { printName } from './crypto-x509-name.js'
 import { longName } from './crypto-x509-oids.js'
 
-export type GeneralName =
-  | { kind: 'dns' | 'email' | 'uri' | 'ip', bytes: Uint8Array }
-  | { kind: 'dir', name: Name }
-  | { kind: 'rid', oid: string }
-  | { kind: 'other', oid: string, value: Element | undefined }
-  | { kind: 'edi' | 'x400' }
+export { type GeneralName, Undecided, parseGeneralNames } from './crypto-x509-genname.js'
 
-/** One `GeneralName`: its context tag says which kind it is, and a tag outside the nine is no general name. */
-export function parseGeneralName (element: Element): GeneralName {
-  switch (element.tag) {
-    case 0xa0: {
-      const [id, wrapped, ...rest] = elementsIn(element.content)
-      if (id === undefined || wrapped === undefined) throw new CertificateFault('field missing')
-      if (id.tag !== 0x06 || wrapped.tag !== 0xa0 || rest.length > 0) throw new CertificateFault('wrong tag')
-      return { kind: 'other', oid: objectIdOf({ tag: id.tag, content: id.content }), value: elementsIn(wrapped.content)[0] }
-    }
-    case 0x81: return { kind: 'email', bytes: element.content }
-    case 0x82: return { kind: 'dns', bytes: element.content }
-    case 0x86: return { kind: 'uri', bytes: element.content }
-    case 0x87: return { kind: 'ip', bytes: element.content }
-    case 0x88: return { kind: 'rid', oid: objectIdOf({ tag: 0x06, content: element.content }) }
-    case 0xa3: return { kind: 'x400' }
-    case 0xa4: return { kind: 'dir', name: parseName(elementsIn(element.content)[0]) }
-    case 0xa5: return { kind: 'edi' }
-    default: throw new CertificateFault('wrong tag')
-  }
-}
-
-/** `GeneralNames`: a sequence of general names. */
-export function parseGeneralNames (content: Uint8Array): GeneralName[] {
-  return childrenWith(readElement(content).element, 0x30).map(parseGeneralName)
-}
+/** One `GeneralName` an element holds: its context tag says which kind it is, and a tag outside the nine is no general name. */
+export const parseGeneralName = (element: Element): GeneralName => parseGeneralNameBytes(element.der)
 
 // ---------------------------------------------------------------------------------------------------- printing
 
