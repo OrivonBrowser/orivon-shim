@@ -12,10 +12,6 @@ import { otherNetMember } from '../net.js'
 const classify = otherNetMember
 
 export const _createServerHandle = refusingExport('_createServerHandle', classify)
-export const getDefaultAutoSelectFamily = refusingExport('getDefaultAutoSelectFamily', classify)
-export const getDefaultAutoSelectFamilyAttemptTimeout = refusingExport('getDefaultAutoSelectFamilyAttemptTimeout', classify)
-export const setDefaultAutoSelectFamily = refusingExport('setDefaultAutoSelectFamily', classify)
-export const setDefaultAutoSelectFamilyAttemptTimeout = refusingExport('setDefaultAutoSelectFamilyAttemptTimeout', classify)
 
 /**
  * Node `net` members this file has no stand-in for: real Node exposes each

@@ -50,9 +50,17 @@ describe('a bundled CommonJS require() names the gap (A287)', () => {
     expect(result).toMatchObject({ name: 'OrivonShimError', api: 'os.userInfo' })
   })
 
-  it('net (custom-classify bucket): require(\'net\').getDefaultAutoSelectFamily() refuses by name', async () => {
-    const result = await runBundledConsumer(consumer('net', 'mod.getDefaultAutoSelectFamily()'))
-    expect(result).toMatchObject({ name: 'OrivonShimError', api: 'net.getDefaultAutoSelectFamily' })
+  it('net (custom-classify bucket): require(\'net\')._createServerHandle() refuses by name', async () => {
+    const result = await runBundledConsumer(consumer('net', 'mod._createServerHandle()'))
+    expect(result).toMatchObject({ name: 'OrivonShimError', api: 'net._createServerHandle' })
+  })
+
+  it('net: require(\'net\').getDefaultAutoSelectFamily() runs and answers as Node does', async () => {
+    const result = await runBundledConsumer(`
+      const mod = require('net');
+      globalThis.__A287_RESULT = { name: typeof mod.getDefaultAutoSelectFamily, api: mod.getDefaultAutoSelectFamily(), message: undefined }
+    `)
+    expect(result).toMatchObject({ name: 'function', api: true })
   })
 
   it('a built member is unaffected: require(\'os\').hostname() still runs', async () => {

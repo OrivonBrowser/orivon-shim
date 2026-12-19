@@ -220,11 +220,11 @@ describe('new net.Socket(options) then .connect(...)', () => {
     expect(calls).toEqual([{ host: 'example.com', port: 8080, signal: expect.any(AbortSignal) }])
   })
 
-  it('connect(options, cb) reads host and port from the object and ignores what Node would ignore', async () => {
+  it('connect(options, cb) reads host and port from the object and sends the dial nothing else, though it checks the local end', async () => {
     const { calls, dial } = fakeDialer()
     const socket = new Socket({ [kDial]: dial, allowHalfOpen: false })
     const onConnect = vi.fn()
-    socket.connect({ host: 'example.com', port: 80, family: 4, localAddress: '0.0.0.0', lookup: () => {}, hints: 0 }, onConnect)
+    socket.connect({ host: 'example.com', port: 80, family: 0, localAddress: '0.0.0.0', localPort: 4000, hints: 0 }, onConnect)
     await vi.waitFor(() => expect(onConnect).toHaveBeenCalledOnce())
     expect(calls).toEqual([{ host: 'example.com', port: 80, signal: expect.any(AbortSignal) }])
   })

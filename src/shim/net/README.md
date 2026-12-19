@@ -58,6 +58,22 @@ bound, 64, at a time, in order). A socket destroyed while it is connecting abort
 The queue stays for the dials nobody abandons: a program that dials hundreds of silent addresses and waits on them
 would otherwise fill the origin's slots and fail its file calls. A socket destroyed while its dial waits is never dialled.
 
+**A connect that names a `lookup`, or a `family` of 4 or 6, resolves its host in the shim**
+([`connect-lookup.ts`](connect-lookup.ts)), in Node's order and with Node's events and errors: the options are checked,
+the lookup is called as `lookup(host, { family, hints, all? }, callback)`, `'lookup'` is emitted for each answer, and the
+addresses are dialled one at a time with `connectionAttempt`, `connectionAttemptFailed` and `connectionAttemptTimeout`,
+each address but the last given `autoSelectFamilyAttemptTimeout` ms (`net.setDefaultAutoSelectFamily*` set the defaults,
+[`auto-select-family.ts`](auto-select-family.ts)). Several failures are one `AggregateError`. Any other connect gives
+the name to the browser, which resolves it, checks every answer against the grants and tries the addresses itself.
+The grants are why the two differ: a grant of a host name authorises the name, never an address it resolved to, so an
+address the app's own `lookup` picks is judged by the grants that cover that address, and one that names only the host
+refuses it as `EACCES`, as it would any connect to that address. A `family` with no `lookup` asks the shim's own
+`dns.lookup`, and when the browser refuses the address goes on by the name, so a call that worked before `family` was
+honoured keeps working; the `dns.lookup` of the shim passed as `lookup` is that same default. A lookup that throws
+ends the socket with its error, where Node throws out of `connect`. `localAddress` and `localPort` are checked as Node
+checks them and not sent: `orivon.net.connect` binds no local end. A TLS socket is always dialled by name, because the
+browser verifies the certificate for the name it is given.
+
 **[`server.ts`](server.ts) and [`dgram-socket.ts`](dgram-socket.ts) map a bind address onto a
 scope, and refuse an address that is neither loopback nor "every interface"**
 ([`../bind-scope.ts`](../bind-scope.ts), `ADR-0034`). `127.0.0.1`, `::1` and `localhost` ask for

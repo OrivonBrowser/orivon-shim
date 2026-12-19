@@ -13,6 +13,10 @@ import { isIP, isIPv4, isIPv6 } from './isip.js'
 import { BlockList } from './block-list.js'
 import { SocketAddress } from './socket-address.js'
 import { normalizeArgs } from './args.js'
+import {
+  getDefaultAutoSelectFamily, getDefaultAutoSelectFamilyAttemptTimeout,
+  setDefaultAutoSelectFamily, setDefaultAutoSelectFamilyAttemptTimeout
+} from './auto-select-family.js'
 import { refusingProxy } from '../unimplemented.js'
 import { refuseShim } from '../errors.js'
 
@@ -23,6 +27,10 @@ export { BlockList } from './block-list.js'
 export { SocketAddress } from './socket-address.js'
 // Node's own name for its argument normaliser (lib/net.js): the one `connect`, `Socket#connect` and `listen` read their overloads with.
 export { normalizeArgs as _normalizeArgs } from './args.js'
+export {
+  getDefaultAutoSelectFamily, getDefaultAutoSelectFamilyAttemptTimeout,
+  setDefaultAutoSelectFamily, setDefaultAutoSelectFamilyAttemptTimeout
+} from './auto-select-family.js'
 // Node's net.Stream is a legacy alias for net.Socket, not a separate class.
 export { Socket as Stream } from './socket.js'
 
@@ -32,7 +40,7 @@ const createServer = createServerFactory(async (opts) => await retryLimitedListe
 export { connect, createServer }
 export const createConnection = connect
 
-/** A135: every OTHER net member -- `getDefaultAutoSelectFamily`, ... -- is real Node net surface this shim has not implemented and has not decided whether it will (compatibility-matrix.md Table 3). `connect`/`createServer`/`Socket`/`Server` above are the decided, built surface; this is everything else. */
+/** A135: every OTHER net member -- `_createServerHandle`, ... -- is real Node net surface this shim has not implemented and has not decided whether it will (compatibility-matrix.md Table 3). `connect`/`createServer`/`Socket`/`Server` above are the decided, built surface; this is everything else. */
 export function otherNetMember (prop: string) {
   return refuseShim(
     `net.${prop}`, 'unimplemented',
@@ -48,6 +56,11 @@ export * from './generated/net.js'
 // A135: anything else read off this default export (a bundled CJS
 // `require('net')`'s own shape) names the gap instead of reading `undefined`.
 export default refusingProxy(
-  { connect, createConnection: connect, Socket, Stream: Socket, createServer, Server, isIP, isIPv4, isIPv6, BlockList, SocketAddress, _normalizeArgs: normalizeArgs },
+  {
+    connect, createConnection: connect, Socket, Stream: Socket, createServer, Server, isIP, isIPv4, isIPv6,
+    BlockList, SocketAddress, _normalizeArgs: normalizeArgs,
+    getDefaultAutoSelectFamily, setDefaultAutoSelectFamily,
+    getDefaultAutoSelectFamilyAttemptTimeout, setDefaultAutoSelectFamilyAttemptTimeout
+  },
   otherNetMember
 )

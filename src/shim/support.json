@@ -495,8 +495,18 @@
         {
           "level": "partial",
           "members": ["connect", "createConnection", "Socket", "Stream"],
-          "note": "IPv4 only. The source-address, `family` and `lookup` options are ignored, there are no Unix sockets, and the stream members Node 24 added, such as `map`, `toArray`, `closed` and `writableEnded`, are `undefined`.",
-          "report": "only IPv4 works, and no Unix sockets",
+          "note": "A name with no `lookup` and no `family` is resolved and dialled by the browser, which picks the address and tries the others itself. `lookup` and `family` work as in Node, and the address they pick is dialled: a permission that names the host and not that address refuses it, and a `family` then goes on by the name. `localAddress` and `localPort` are checked and ignored, as the browser binds no local end. There are no Unix sockets, and the stream members Node 24 added, such as `map`, `toArray`, `closed` and `writableEnded`, are `undefined`.",
+          "report": "no Unix sockets; a local address or port is ignored",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": [
+            "getDefaultAutoSelectFamily", "setDefaultAutoSelectFamily",
+            "getDefaultAutoSelectFamilyAttemptTimeout", "setDefaultAutoSelectFamilyAttemptTimeout"
+          ],
+          "note": "Store and check their values as Node does, and answer them back. They steer only a connect that names a `lookup` or a `family`: for any other name the browser resolves it and picks the address itself, so they change nothing there.",
+          "report": "they steer only connects with a lookup or family",
           "absent": false
         },
         {
@@ -529,11 +539,7 @@
         },
         {
           "level": "unsupported",
-          "members": [
-            "getDefaultAutoSelectFamily", "setDefaultAutoSelectFamily",
-            "getDefaultAutoSelectFamilyAttemptTimeout", "setDefaultAutoSelectFamilyAttemptTimeout",
-            "_createServerHandle"
-          ],
+          "members": ["_createServerHandle"],
           "note": "Refuses by name when called.",
           "report": "not built: a call throws by name",
           "absent": false
