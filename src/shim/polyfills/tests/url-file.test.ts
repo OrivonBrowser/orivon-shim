@@ -357,6 +357,16 @@ describe('the host of a UNC path', () => {
     }
   })
 
+  it('is shown as domainToUnicode shows it for an object that only looks like a URL: mapped, lower-cased, and empty when the parser refuses it', () => {
+    for (const hostname of ['XN--MNCHEN-3YA', 'M\u00fcnchen', 'a b', 'xn--google-', 'EXAMPLE.COM', 'xn--a', 'a\u00a0b', '\uff21\uff22\uff23', 'localhost', '1.2.3.4', '[::1]']) {
+      const like = { href: `file://${hostname}/s`, protocol: 'file:', hostname, pathname: '/s' }
+      expect(outcome(() => fileURLToPath(like as never, { windows: true })), hostname).toEqual(outcome(() => nodeUrl.fileURLToPath(like as never, { windows: true })))
+      expect(outcome(() => fileURLToPathBuffer(like as never, { windows: true })), `${hostname} as bytes`).toEqual(outcome(() => nodeUrl.fileURLToPathBuffer(like as never, { windows: true })))
+    }
+    expect(fileURLToPath({ href: 'file://XN--MNCHEN-3YA/s', protocol: 'file:', hostname: 'XN--MNCHEN-3YA', pathname: '/s' } as never, { windows: true })).toBe('\\\\m\u00fcnchen\\s')
+    expect(fileURLToPath({ href: 'file://xn--google-/s', protocol: 'file:', hostname: 'xn--google-', pathname: '/s' } as never, { windows: true })).toBe('\\\\\\s')
+  })
+
   it('round-trips an internationalised server through pathToFileURL and back', () => {
     for (const host of ['m\u00fcnchen', '\u043f\u0440\u0438\u043c\u0435\u0440', '\u4f8b\u3048']) {
       const path = `\\\\${host}\\share\\x`

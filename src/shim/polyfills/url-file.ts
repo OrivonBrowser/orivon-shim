@@ -32,7 +32,7 @@ import { codedError } from '../node-errors.js'
 import { NODE_IDENTITY } from '../node-identity.js'
 import { Buffer } from './buffer.js'
 import { posix, win32 } from './path-node.js'
-import { toUnicode } from './url-idna.js'
+import { domainToUnicode } from './url-idna.js'
 
 /** What `fileURLToPath` reads of a URL: Node accepts anything shaped like one. */
 interface FileUrlLike {
@@ -117,7 +117,7 @@ function invalidArgValue (name: string, value: string, reason: string): TypeErro
   return codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument '${name}' ${reason}. Received ${inspected}`)
 }
 
-// Percent-decoding. The host of a UNC path is shown as Unicode by `url-idna.ts`'s `toUnicode`, as `domainToUnicode` shows it.
+// Percent-decoding. The host of a UNC path is shown as `domainToUnicode` shows it, as Node does.
 
 const isHexCharByte = (byte: number | undefined): boolean => byte !== undefined && ((byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x46) || (byte >= 0x61 && byte <= 0x66))
 const hexByteToNumber = (byte: number): number => byte >= 0x61 ? byte - 0x57 : byte >= 0x41 ? byte - 0x37 : byte - 0x30
@@ -156,7 +156,7 @@ function getPathFromURLWin32 (url: FileUrlLike, hostname: string): string {
   pathname = pathname.replace(/\//g, '\\')
   pathname = decodeURIComponent(pathname)
   // A hostname makes it a UNC path.
-  if (hostname !== '') return `\\\\${toUnicode(hostname)}${pathname}`
+  if (hostname !== '') return `\\\\${domainToUnicode(hostname)}${pathname}`
   // Otherwise it is a local path that needs a drive letter.
   const letter = (pathname.codePointAt(1) ?? 0) | 0x20
   const sep = pathname.charAt(2)
@@ -206,7 +206,7 @@ function getPathBufferFromURLWin32 (url: FileUrlLike, hostname: string): ShimBuf
   const pathname = url.pathname.replace(/\//g, '\\')
   const decoded = percentDecode(Buffer.from(pathname, 'utf8'))
   const decodedPathname = Buffer.from(decoded.buffer as ArrayBuffer, decoded.byteOffset, decoded.byteLength)
-  if (hostname !== '') return Buffer.concat([Buffer.from('\\\\', 'ascii'), Buffer.from(toUnicode(hostname), 'utf8'), decodedPathname])
+  if (hostname !== '') return Buffer.concat([Buffer.from('\\\\', 'ascii'), Buffer.from(domainToUnicode(hostname), 'utf8'), decodedPathname])
   const letter = (decodedPathname[1] ?? 0) | 0x20
   const sep = decodedPathname[2]
   if (letter < CHAR_LOWERCASE_A || letter > CHAR_LOWERCASE_Z || sep !== CHAR_COLON) throw invalidFileUrlPath('must be absolute', url)
