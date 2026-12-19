@@ -15,6 +15,7 @@ additions says why this package). Durable: WebAssembly and the synchronous file 
 | `database.ts`, `statement.ts` | `DatabaseSync`, `StatementSync` |
 | `errors.ts`, `constants.ts`, `index.ts` | Node's error shapes, `sqlite.constants`, the module |
 | `functions.ts` | Scalar SQL functions written in JavaScript: how values cross, and how an exception fails the call |
+| `aggregate.ts`, `tagstore.ts`, `authorizer.ts`, `shape.ts` | `aggregate` (aggregate and window functions), `createTagStore` and its `SQLTagStore`, `setAuthorizer`, and what makes the classes list and fail as Node's do |
 | `session.ts` | `Session`, `createSession` and `applyChangeset`: the session extension of the engine, called through its WebAssembly exports |
 | `backup.ts`, `backup-copy.ts` | The module's `backup`, and the copy it shares with `better-sqlite3`'s `backup` |
 | `better-sqlite3.ts`, `better-sqlite3-statement.ts`, `better-sqlite3-binding.ts`, `better-sqlite3-errors.ts`, `better-sqlite3-backup.ts` | The `better-sqlite3` API over `DatabaseSync`: `Database`, `Statement`, how arguments bind, `SqliteError`, `backup` |
@@ -99,24 +100,55 @@ amendment); anywhere else `new DatabaseSync('<path>')` throws a named `OrivonShi
 one of the app's files, relative or under `/orivon/app`. As in Node, the directory must exist.
 
 **Built:** `DatabaseSync` (`open`, `close`, `exec`, `prepare`, `isOpen`, `isTransaction`, `location`,
-`enableDefensive`, `Symbol.dispose`; options `open`, `readOnly`, `enableForeignKeyConstraints`,
+`function`, `aggregate`, `createTagStore`, `createSession`, `applyChangeset`, `setAuthorizer`, `enableLoadExtension`,
+`loadExtension`, `enableDefensive`, `Symbol.dispose`; options `open`, `readOnly`, `enableForeignKeyConstraints`,
 `enableDoubleQuotedStringLiterals`, `timeout`, `readBigInts`, `returnArrays`, `allowBareNamedParameters`,
 `allowUnknownNamedParameters`, `defensive`), `StatementSync` (`run`, `get`, `all`, `iterate`, `columns`,
-`sourceSQL`, `expandedSQL`, and the four setters), `Session`, `backup`, `constants`. Values, errors, named and anonymous
+`sourceSQL`, `expandedSQL`, and the four setters), `SQLTagStore`, `Session`, `backup`, `constants`. Values, errors, named and anonymous
 parameters, and integer range checks are Node's, compared against Node's own `node:sqlite` in
-[`tests/statements.test.ts`](tests/statements.test.ts).
+[`tests/statements.test.ts`](tests/statements.test.ts) and [`tests/surface.test.ts`](tests/surface.test.ts), which also
+holds the shape of both classes: Node's method names, enumerable on the prototype, `isOpen`, `isTransaction`,
+`sourceSQL` and `expandedSQL` as own accessors, the `Symbol.for('sqlite-type')` marker, `TypeError: Illegal invocation`
+for a call on anything else, and an iterator that ends with `null`. Only a statement's first argument may be an object of
+named parameters; one anywhere else is a value that cannot be bound.
 
 `function(name, [options], fn)` takes Node's options `useBigIntArguments`, `varargs`, `deterministic` and
 `directOnly`, and Node's values and errors, compared against Node's own `node:sqlite` in
 [`tests/functions.test.ts`](tests/functions.test.ts).
 
-**Refused by name, `'not-built'`:** `aggregate`,
-`createTagStore`, `loadExtension`, `enableLoadExtension`, the `allowExtension` option.
+`aggregate(name, options)` registers an aggregate function, and a window function when `options.inverse` is given:
+`start` (a value or a function), `step`, `inverse`, `result`, `varargs`, `directOnly` and `useBigIntArguments`, with
+Node's checks, in Node's order, and its messages. The function takes as many arguments as the longer of `step` and
+`inverse` has after the accumulator; `deterministic` is not read and a `result` that is not a function is ignored, as
+Node does. An exception in any callback fails the statement and is thrown by the call that ran it. The callbacks are
+called in the order Node calls them, window frames included
+([`tests/aggregate.test.ts`](tests/aggregate.test.ts) compares each call).
 
-**Different from Node:** no locking and no WAL (`pragma journal_mode = wal` stays `delete`), so one
-connection uses a file at a time; `location()` returns the path as given, not resolved against a
+`createTagStore([maxSize])` returns an `SQLTagStore` (`all`, `get`, `iterate`, `run`, `clear`, `size()`, `capacity`,
+`db`): a cache of prepared statements by the text of a tagged template, 1000 by default, least recently used out first,
+unbounded for a negative size and none kept for zero ([`tests/tagstore.test.ts`](tests/tagstore.test.ts)). Its values
+bind as anonymous parameters only. `setAuthorizer(callback | null)` installs a callback that SQLite asks, while it
+prepares a statement, whether each step is allowed: it answers `constants.SQLITE_OK`, `SQLITE_DENY` or `SQLITE_IGNORE`,
+and a throw or a bad answer fails the call that prepared the statement with that error
+([`tests/authorizer.test.ts`](tests/authorizer.test.ts)).
+
+`enableLoadExtension(false)` returns, `enableLoadExtension(true)` and `loadExtension()` answer Node's
+`ERR_INVALID_STATE` for a database opened without `allowExtension`, which is every database here.
+
+**Refused by name, `'not-built'`:** the `allowExtension` option as `true`: a native extension cannot be loaded into
+WebAssembly.
+
+**Different from Node:** no locking, so one connection uses a file at a time; the write-ahead log works
+(`pragma journal_mode = wal`, checkpoints, [`tests/wal.test.ts`](tests/wal.test.ts)), but its index is memory in
+the engine's heap and no `-shm` file is made, and SQLite pads each commit in the log to a sector with a copy of its
+last frame, as it does where a file system does not promise powersafe overwrite, so a log is a little larger than
+Node's; `location()` returns the path as given, not resolved against a
 directory; a name is never a `file:` URI; the engine's defaults are its own (8 KiB pages, a 16 MiB page cache, and
-temporary tables and sorts in memory unless `pragma temp_store = file`).
+temporary tables and sorts in memory unless `pragma temp_store = file`); the classes are `class` declarations, so
+calling one without `new` is the engine's `TypeError` and not `ERR_CONSTRUCT_CALL_REQUIRED`, and a constructor has no
+own `arguments` or `caller`; a database has `enableDefensive` and the `defensive` option, which Node 24.11.1 lacks and
+later Nodes have; `setAuthorizer` and `enableLoadExtension(false)` on a closed database are `ERR_INVALID_STATE`, where
+Node 24.11.1 crashes.
 
 ## Sessions and changesets
 
@@ -153,10 +185,17 @@ post-initialisation all sit behind `await`, so even an `instantiateWasm` hook th
 changes it, at which point `ready.ts` can go). A top-level `await` in a module the bundle imports first
 finishes the start-up before app code runs. An explicit preload step in the fork runtime was not needed.
 
-**The VFS is `unix-none`'s locking with a rollback journal.** `xLock` and `xUnlock` succeed and
+**The VFS is `unix-none`'s locking with a rollback journal or a write-ahead log.** `xLock` and `xUnlock` succeed and
 `xCheckReservedLock` answers "no": nothing else writes a file this connection uses. The journal is a real file
 beside the database, so a crash leaves a hot journal that the next open plays back; the tests replay a crash at
-every file call of a large commit and check the result is the old state or the new one. A file SQLite may create is opened `wx+` and
+every file call of a large commit and check the result is the old state or the new one. The write-ahead log is a real
+file too (`-wal`), and the shared-memory calls (`xShmMap`, `xShmLock`, `xShmBarrier`, `xShmUnmap`) hand out zeroed
+32 KiB regions of the engine's heap for its index, one set for each open file, and grant every lock: with one
+connection nothing contends, and a log opened again is rebuilt from the file by SQLite's own recovery. A commit frame
+(a frame header that gives the database's size) ends the commit, so the write that follows it flushes every open
+file, and a lock released on the index flushes them again, at the end of a checkpoint: a commit is in the files
+when it returns whatever `synchronous` says, and a crash at any file call leaves the commits before it. The tests
+cut the log at every point of many commits and of a checkpoint, and inside its last commit. A file SQLite may create is opened `wx+` and
 falls back to `r+`; a temporary file (a `VACUUM` copy or a sort that spills, under `pragma temp_store = file`) is a file in `os.tmpdir()`, removed on
 close.
 

@@ -7,7 +7,12 @@ import { sqliteEngine, type Sqlite3 } from './engine.js'
 import { invalidArgType, invalidState, sqliteError, unbuilt } from './errors.js'
 import { orivonSqliteFiles } from './files.js'
 import { defineScalarFunction, type ScalarFunction } from './functions.js'
+import { defineAggregate, readAggregate } from './aggregate.js'
+import { setAuthorizer, type AuthorizerCallback } from './authorizer.js'
 import { applyChangesetTo, createSessionOn, deleteSessionsOf, type Session } from './session.js'
+import { exposeMethods, illegalInvocation } from './shape.js'
+import { createTagStore, type SQLTagStore } from './tagstore.js'
+import { codedError } from '../node-errors.js'
 import { failureOf, finalizeStatement, prepareStatement, type DatabaseState, type StatementSync } from './statement.js'
 
 export interface DatabaseSyncOptions {
@@ -40,9 +45,14 @@ const SQLITE_NOMEM = 7
 const states = new WeakMap<object, DatabaseState>()
 const forgotten = new FinalizationRegistry<DatabaseState>((state) => { closeState(state) })
 
+const SQLITE_TYPE = Symbol.for('sqlite-type')
+const INT32_MIN = -(2 ** 31)
+const INT32_MAX = 2 ** 31 - 1
+
 function pathText (path: unknown): string {
+  if (path instanceof URL && path.protocol !== 'file:') throw codedError(TypeError, 'ERR_INVALID_URL_SCHEME', 'The URL must be of scheme file:')
   const text = path instanceof URL
-    ? (path.protocol === 'file:' ? decodeURIComponent(path.pathname) : undefined)
+    ? decodeURIComponent(path.pathname)
     : path instanceof Uint8Array ? new TextDecoder().decode(path) : path
   if (typeof text !== 'string' || text.includes('\0')) {
     throw invalidArgType('The "path" argument must be a string, Uint8Array, or URL without null bytes.')
@@ -64,6 +74,14 @@ function closeState (state: DatabaseState): void {
   deleteSessionsOf(state)
   state.sqlite3.capi.sqlite3_close_v2(state.pointer)
   state.pointer = 0
+  if (state.authorizer !== undefined) state.sqlite3.wasm.uninstallFunction(state.authorizer)
+  state.authorizer = undefined
+}
+
+function stateOf (database: DatabaseSync): DatabaseState {
+  const state = states.get(database)
+  if (state === undefined) throw illegalInvocation()
+  return state
 }
 
 function live (state: DatabaseState): DatabaseState {
@@ -78,15 +96,12 @@ function configure (sqlite3: Sqlite3, db: number, setting: number, enabled: bool
 
 /** Registers a scalar function on an open `database` under `definition`'s rules: the route the `better-sqlite3` adapter takes, since its options and value rules are not Node's. */
 export function registerScalarFunction (database: DatabaseSync, definition: ScalarFunction): void {
-  const state = states.get(database)
-  if (state === undefined) throw invalidState('Illegal invocation')
-  defineScalarFunction(live(state), definition)
+  defineScalarFunction(live(stateOf(database)), definition)
 }
 
 /** The bytes of the database `schema` of an open `database`, as SQLite would write its file: the route for a database in memory, which no VFS serves. */
 export function exportDatabase (database: DatabaseSync, schema: string): Uint8Array {
-  const state = states.get(database)
-  if (state === undefined) throw invalidState('Illegal invocation')
+  const state = stateOf(database)
   const { sqlite3, pointer } = live(state)
   if (state.running > 0) throw invalidState('database is busy: a user-defined function is running on it')
   return sqlite3.capi.sqlite3_js_db_export(pointer, schema)
@@ -99,9 +114,7 @@ export function exportDatabase (database: DatabaseSync, schema: string): Uint8Ar
  * statement fails with SQLite's "file is not a database", as it does for a file.
  */
 export function importDatabase (database: DatabaseSync, bytes: Uint8Array, readOnly: boolean): void {
-  const state = states.get(database)
-  if (state === undefined) throw invalidState('Illegal invocation')
-  const { sqlite3, pointer } = live(state)
+  const { sqlite3, pointer } = live(stateOf(database))
   if (database.location() !== null) throw invalidState('only a database in memory can be loaded from bytes')
   const { capi, wasm } = sqlite3
   // An empty image is an empty database; the engine cannot be handed a zero-length allocation.
@@ -124,6 +137,10 @@ export class DatabaseSync {
   readonly #doubleQuotes: boolean
   readonly #defensive: boolean
   readonly #timeout: number
+  /** Whether the connection is open. */
+  declare readonly isOpen: boolean
+  /** Whether a transaction is in progress. */
+  declare readonly isTransaction: boolean
 
   constructor (path: string | Uint8Array | URL, options: DatabaseSyncOptions = {}) {
     const location = pathText(path)
@@ -131,7 +148,7 @@ export class DatabaseSync {
     const settings = options as Record<string, unknown>
     if (booleanOption(settings, 'allowExtension', false)) throw unbuilt('DatabaseSync', 'extensions are WebAssembly-only here and cannot be loaded')
     const timeout = settings.timeout ?? 0
-    if (typeof timeout !== 'number' || !Number.isInteger(timeout)) throw invalidArgType('The "options.timeout" argument must be an integer.')
+    if (typeof timeout !== 'number' || !Number.isInteger(timeout) || timeout < INT32_MIN || timeout > INT32_MAX || Object.is(timeout, -0)) throw invalidArgType('The "options.timeout" argument must be an integer.')
     this.#location = location
     this.#readOnly = booleanOption(settings, 'readOnly', false)
     this.#foreignKeys = booleanOption(settings, 'enableForeignKeyConstraints', true)
@@ -149,17 +166,18 @@ export class DatabaseSync {
       allowBareNamedParameters: booleanOption(settings, 'allowBareNamedParameters', true),
       allowUnknownNamedParameters: booleanOption(settings, 'allowUnknownNamedParameters', false)
     })
+    // Own accessors and a marker, as the native class's instances carry, so a database lists and serializes with its two states.
+    Object.defineProperty(this, 'isOpen', { get: () => stateOf(this).pointer !== 0, enumerable: true })
+    Object.defineProperty(this, 'isTransaction', { get: () => {
+      const state = live(stateOf(this))
+      return state.sqlite3.capi.sqlite3_get_autocommit(state.pointer) === 0
+    }, enumerable: true })
+    ;(this as unknown as Record<symbol, string>)[SQLITE_TYPE] = 'node:sqlite'
     if (shouldOpen) this.open()
   }
 
-  #state (): DatabaseState {
-    const state = states.get(this)
-    if (state === undefined) throw invalidState('Illegal invocation')
-    return state
-  }
-
   open (): void {
-    const state = this.#state()
+    const state = stateOf(this)
     if (state.pointer !== 0) throw invalidState('database is already open')
     const sqlite3 = sqliteEngine()
     const { capi, wasm } = sqlite3
@@ -197,52 +215,44 @@ export class DatabaseSync {
   }
 
   close (): void {
-    const state = live(this.#state())
+    const state = live(stateOf(this))
     if (state.running > 0) throw invalidState('database is busy: a user-defined function is running on it')
     forgotten.unregister(state)
     closeState(state)
   }
 
-  get isOpen (): boolean {
-    return this.#state().pointer !== 0
-  }
-
-  get isTransaction (): boolean {
-    const state = live(this.#state())
-    return state.sqlite3.capi.sqlite3_get_autocommit(state.pointer) === 0
-  }
-
-  location (dbName = 'main'): string | null {
-    const state = live(this.#state())
+  location (dbName: string = 'main'): string | null {
+    const state = live(stateOf(this))
+    if (typeof dbName !== 'string') throw invalidArgType('The "dbName" argument must be a string.')
     const name = state.sqlite3.capi.sqlite3_db_filename(state.pointer, dbName)
     return typeof name === 'string' && name !== '' ? name : null
   }
 
   exec (sql: string): void {
-    const state = live(this.#state())
+    const state = live(stateOf(this))
     if (typeof sql !== 'string') throw invalidArgType('The "sql" argument must be a string.')
     state.thrown = undefined
     if (state.sqlite3.capi.sqlite3_exec(state.pointer, sql, 0, 0, 0) !== 0) throw failureOf(state)
   }
 
   prepare (sql: string): StatementSync {
-    const state = live(this.#state())
+    const state = live(stateOf(this))
     if (typeof sql !== 'string') throw invalidArgType('The "sql" argument must be a string.')
     return prepareStatement(this, state, sql)
   }
 
   enableDefensive (active: boolean): void {
-    const state = live(this.#state())
+    const state = live(stateOf(this))
     if (typeof active !== 'boolean') throw invalidArgType('The "active" argument must be a boolean.')
     configure(state.sqlite3, state.pointer, DBCONFIG_DEFENSIVE, active)
   }
 
   [Symbol.dispose] (): void {
-    if (this.isOpen) this.close()
+    if (stateOf(this).pointer !== 0) this.close()
   }
 
   function (name: unknown, ...rest: unknown[]): void {
-    const state = live(this.#state())
+    const state = live(stateOf(this))
     if (typeof name !== 'string') throw invalidArgType('The "name" argument must be a string.')
     const [second, third] = rest
     const fn = typeof second === 'function' ? second : third
@@ -266,12 +276,38 @@ export class DatabaseSync {
   }
 
   // Sessions and changesets
-  createSession (...args: unknown[]): Session { return createSessionOn(this.#state(), args) }
-  applyChangeset (...args: unknown[]): boolean { return applyChangesetTo(this.#state(), args) }
+  createSession (...args: unknown[]): Session { return createSessionOn(stateOf(this), args) }
+  applyChangeset (...args: unknown[]): boolean { return applyChangesetTo(stateOf(this), args) }
 
   // Aggregates, tag stores and extensions
-  aggregate (): never { throw unbuilt('DatabaseSync.aggregate', 'user-defined aggregate functions are not built') }
-  createTagStore (): never { throw unbuilt('DatabaseSync.createTagStore', 'SQL tag stores are not built') }
-  loadExtension (): never { throw unbuilt('DatabaseSync.loadExtension', 'a native extension cannot be loaded into WebAssembly') }
-  enableLoadExtension (): never { throw unbuilt('DatabaseSync.enableLoadExtension', 'a native extension cannot be loaded into WebAssembly') }
+  aggregate (name: unknown, options: unknown): void {
+    const state = live(stateOf(this))
+    defineAggregate(state, readAggregate(name, options))
+  }
+
+  createTagStore (maxSize?: number): SQLTagStore {
+    const state = live(stateOf(this))
+    return createTagStore(this, maxSize, (sql) => prepareStatement(this, live(state), sql, true))
+  }
+
+  setAuthorizer (callback: AuthorizerCallback | null): void {
+    const state = stateOf(this)
+    if (callback !== null && typeof callback !== 'function') throw invalidArgType('The "callback" argument must be a function or null.')
+    setAuthorizer(live(state), callback)
+  }
+
+  // Extensions are native libraries: a database that allows them is refused at construction, so loading is never allowed.
+  enableLoadExtension (allow: boolean): void {
+    const state = stateOf(this)
+    if (typeof allow !== 'boolean') throw invalidArgType('The "allow" argument must be a boolean.')
+    if (allow) throw invalidState('Cannot enable extension loading because it was disabled at database creation.')
+    live(state)
+  }
+
+  loadExtension (_path: string, _entryPoint?: string): never {
+    live(stateOf(this))
+    throw invalidState('extension loading is not allowed')
+  }
 }
+
+exposeMethods(DatabaseSync.prototype, ['open', 'close', 'prepare', 'exec', 'function', 'createTagStore', 'location', 'aggregate', 'createSession', 'applyChangeset', 'enableLoadExtension', 'loadExtension', 'setAuthorizer', 'enableDefensive', Symbol.dispose])
