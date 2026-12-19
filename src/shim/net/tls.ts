@@ -115,6 +115,11 @@ export class TLSSocket extends Socket {
     return this.plan instanceof Error ? this.plan : undefined
   }
 
+  /** The browser verifies the certificate for the name it is dialled by, so this socket never dials an address of its own choosing. */
+  protected override resolvePlan (): undefined {
+    return undefined
+  }
+
   override connect (...args: readonly unknown[]): this {
     const { options } = normalizeConnectArgs(args)
     const host = typeof options.host === 'string' && options.host !== '' ? options.host : 'localhost'
@@ -263,6 +268,8 @@ export class Server extends NetServer {
     const listener = typeof optionsOrListener === 'function' ? optionsOrListener : maybeListener
     const secure = secureListener(options, 'tls.createServer')
     const serverOptions: ServerOptions = { ...acceptedSocketOptions(options), [kSecureAccept]: secure.accept }
+    // `tls.Server` is a `net.Server` in Node, so it takes the list and checks it, though `tls.connect` takes none.
+    if (options.blockList) serverOptions.blockList = options.blockList
     super(secure.listen, serverOptions)
     if (typeof listener === 'function') this.on('secureConnection', listener)
   }

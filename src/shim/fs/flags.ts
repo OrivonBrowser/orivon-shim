@@ -4,47 +4,85 @@
 // O_TRUNC in two steps (CREATE_IN_PLACE), and refuses (EINVAL) any other
 // combination no string flag expresses rather than opening it differently.
 //
-// O_NOFOLLOW and O_NONBLOCK are accepted and dropped: orivon.fs resolves a
-// symlink that stays inside the root transparently and denies one that would
-// leave it, and a file open never blocks.
+// Every O_* bit of fs.constants is accepted where honouring it is possible and refused by name where it is not.
+// O_NONBLOCK, O_NOFOLLOW, O_NOCTTY and O_NOATIME are accepted and dropped: orivon.fs resolves a symlink that stays
+// inside the root transparently and denies one that would leave it, a file open never blocks, no file here is a
+// terminal, and no access time is kept apart from the modification time. O_SYNC and O_DSYNC are carried to the handle,
+// which syncs after every write, and O_DIRECTORY makes the open fail ENOTDIR on anything that is not a folder
+// (handle.ts). O_DIRECT is refused: it asks for aligned, unbuffered I/O that no call here can promise.
 
 import { FS_CONSTANTS as C } from './constants.js'
 import { fsError } from './paths.js'
+import { invalidValue } from './arguments.js'
 
-const KNOWN_BITS = C.O_WRONLY | C.O_RDWR | C.O_CREAT | C.O_EXCL | C.O_TRUNC | C.O_APPEND | C.O_NONBLOCK | C.O_NOFOLLOW
+/** The bits dropped without a trace: nothing here could tell they were set. */
+const DROPPED_BITS = C.O_NONBLOCK | C.O_NOFOLLOW | C.O_NOCTTY | C.O_NOATIME
+const KNOWN_BITS = C.O_WRONLY | C.O_RDWR | C.O_CREAT | C.O_EXCL | C.O_TRUNC | C.O_APPEND | C.O_SYNC | C.O_DIRECTORY | C.O_DIRECT | DROPPED_BITS
 
 function refuse (why: string): never {
   throw fsError('EINVAL', `invalid argument (${why})`, 'open')
 }
 
-export function normalizeOpenFlags (flags: string | number | null | undefined): string {
-  if (flags === null || flags === undefined) return 'r'
-  if (typeof flags === 'string') return flags
+/** Every string Node's `stringToFlags` knows: a flag outside it is `ERR_INVALID_ARG_VALUE`, as Node's. */
+const FLAG_NAMES: ReadonlySet<string> = new Set([
+  'r', 'rs', 'sr', 'r+', 'rs+', 'sr+', 'w', 'wx', 'xw', 'w+', 'wx+', 'xw+',
+  'a', 'ax', 'xa', 'as', 'sa', 'a+', 'ax+', 'xa+', 'as+', 'sa+'
+])
+
+/** An open's flags as the shim carries them: the string orivon.fs takes, and what the handle does beside it. */
+export interface OpenRequest {
+  readonly flags: string
+  /** O_SYNC or O_DSYNC: every write is followed by a sync. */
+  readonly synchronous: boolean
+  /** O_DIRECTORY: the open fails ENOTDIR unless the path is a folder. */
+  readonly directory: boolean
+}
+
+export function openRequest (flags: string | number | null | undefined): OpenRequest {
+  if (flags === null || flags === undefined) return { flags: 'r', synchronous: false, directory: false }
+  if (typeof flags === 'string') {
+    if (!FLAG_NAMES.has(flags)) throw invalidValue('flags', flags)
+    return { flags, synchronous: false, directory: false }
+  }
+  if (typeof flags !== 'number') throw invalidValue('flags', flags)
   if (!Number.isInteger(flags) || flags < 0) refuse('flags must be a non-negative integer')
+  if ((flags & C.O_DIRECT) !== 0) refuse('O_DIRECT is not supported: no call here can promise aligned, unbuffered I/O')
+  const syncBits = flags & C.O_SYNC
+  if (syncBits !== 0 && syncBits !== C.O_DSYNC && syncBits !== C.O_SYNC) refuse(`flag bits ${syncBits} are not supported`)
   if ((flags & ~KNOWN_BITS) !== 0) refuse(`flag bits ${flags & ~KNOWN_BITS} are not supported`)
-  const access = flags & 3
+  const synchronous = (flags & C.O_DSYNC) !== 0
+  const directory = (flags & C.O_DIRECTORY) !== 0
+  const bits = flags & ~(DROPPED_BITS | C.O_SYNC | C.O_DIRECTORY)
+  const access = bits & 3
   if (access === 3) refuse('O_WRONLY | O_RDWR')
-  const create = (flags & C.O_CREAT) !== 0
-  const exclusive = (flags & C.O_EXCL) !== 0
-  const truncate = (flags & C.O_TRUNC) !== 0
-  const append = (flags & C.O_APPEND) !== 0
+  const create = (bits & C.O_CREAT) !== 0
+  const exclusive = (bits & C.O_EXCL) !== 0
+  const truncate = (bits & C.O_TRUNC) !== 0
+  const append = (bits & C.O_APPEND) !== 0
   const plus = access === C.O_RDWR ? '+' : ''
+  const request = (mapped: string): OpenRequest => ({ flags: mapped, synchronous, directory })
+  if (directory && (access !== C.O_RDONLY || create || exclusive || truncate || append)) refuse('O_DIRECTORY needs a read-only open and none of O_CREAT, O_EXCL, O_TRUNC and O_APPEND')
   if (access === C.O_RDONLY) {
     if (create || exclusive || truncate || append) refuse('O_CREAT, O_EXCL, O_TRUNC and O_APPEND need a writable open')
-    return 'r'
+    return request('r')
   }
   if (exclusive && !create) refuse('O_EXCL without O_CREAT')
   if (append) {
     if (!create) refuse('O_APPEND without O_CREAT')
     if (truncate) refuse('O_APPEND with O_TRUNC')
-    return `${exclusive ? 'ax' : 'a'}${plus}`
+    return request(`${exclusive ? 'ax' : 'a'}${plus}`)
   }
   if (truncate) {
     if (!create) refuse('O_TRUNC without O_CREAT')
-    return `${exclusive ? 'wx' : 'w'}${plus}`
+    return request(`${exclusive ? 'wx' : 'w'}${plus}`)
   }
-  if (create) return exclusive ? `wx${plus}` : CREATE_IN_PLACE
-  return 'r+'
+  if (create) return request(exclusive ? `wx${plus}` : CREATE_IN_PLACE)
+  return request('r+')
+}
+
+/** `openRequest`'s string alone, for a caller with nothing to do beside the flags. */
+export function normalizeOpenFlags (flags: string | number | null | undefined): string {
+  return openRequest(flags).flags
 }
 
 /**

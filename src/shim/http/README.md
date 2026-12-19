@@ -88,6 +88,13 @@ http server attaches to a connection on `'connection'`, which the secure listene
 `'secureConnection'` with the same socket, so a connection is served once, and `instanceof tls.Server`
 is false.
 
+**The `blockList` option goes where Node sends it.** `http.request` and `http.get` hand it to the plain socket they open,
+the agent's own options overriding the request's, so a listed address ends the request with `ERR_IP_BLOCKED` and a value
+that is no `net.BlockList` throws out of the call; every request opens its own socket, so none is exempt as a reused
+socket of Node's is. `https.createServer` takes it as `net.createServer` does and keeps it as `server.blockList`
+(`ERR_INVALID_ARG_TYPE` for a value that is no list), since Node's `https.Server` is a `tls.Server`. The https client and
+`http.createServer` ignore it, as Node's do: [`../net/README.md`](../net/README.md) says what the list checks.
+
 **`listen` takes the hosts `net.Server` takes.** A loopback host binds loopback only, under the
 local grant; no host asks for every interface and falls back to loopback when only the local
 grant is held: see [`../net/README.md`](../net/README.md).

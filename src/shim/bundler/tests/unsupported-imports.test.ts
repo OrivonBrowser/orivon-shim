@@ -1,6 +1,6 @@
 // What the table says importing an unsupported thing does. A Node module the package has nothing for ("No part of it
 // exists") fails the build, naming the specifier and the importer. A named import of an unsupported member of
-// `fs/promises` or `dns/promises` fails the build too, as esbuild's missing export; the same member through the default
+// `fs/promises` fails the build too, as esbuild's missing export; the same member through the default
 // export builds and refuses by name when called. Each case builds with the plugin and reads what esbuild says.
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -68,13 +68,15 @@ describe('a Node module the package has nothing for', () => {
   })
 })
 
-/** The members of `module` the table files as unsupported in a row that says a named import fails the build. */
+/** The members of `module` the table files as unsupported, in every row that says a named import fails the build. */
 function namedImportRefusals (module: string): string[] {
-  const row = table.modules.find((candidate) => candidate.name === module)?.rows.find((candidate) => candidate.level === 'unsupported' && candidate.note.includes('A named import of one of these fails the build'))
-  return [...(row?.members ?? [])]
+  const rows = table.modules.find((candidate) => candidate.name === module)?.rows ?? []
+  return rows
+    .filter((candidate) => candidate.level === 'unsupported' && candidate.note.includes('A named import of one of these fails the build'))
+    .flatMap((candidate) => candidate.members)
 }
 
-describe.each([['fs/promises', 9], ['dns/promises', 21]] as const)('a named import of an unsupported member of %s', (module, count) => {
+describe.each([['fs/promises', 0]] as const)('a named import of an unsupported member of %s', (module, count) => {
   const members = namedImportRefusals(module)
 
   it(`is one of the ${String(count)} the table lists`, () => {
@@ -98,5 +100,28 @@ describe('a named import of a supported member', () => {
   it('builds, for fs/promises and for dns/promises', async () => {
     expect(await errorsOf("import { readFile, writeFile, open } from 'fs/promises'\nglobalThis.x = [readFile, writeFile, open]\n", 'ok-fsp')).toEqual([])
     expect(await errorsOf("import { lookup } from 'dns/promises'\nglobalThis.x = lookup\n", 'ok-dnsp')).toEqual([])
+  })
+
+  it('builds for every member of dns/promises, which has no name left that refuses', async () => {
+    const names = 'lookup, lookupService, Resolver, getServers, setServers, resolve, resolve4, resolve6, resolveAny, resolveCaa, resolveCname, resolveMx, resolveNaptr, resolveNs, resolvePtr, resolveSoa, resolveSrv, resolveTlsa, resolveTxt, reverse, getDefaultResultOrder, setDefaultResultOrder'
+    expect(namedImportRefusals('dns/promises')).toEqual([])
+    expect(await errorsOf(`import { ${names} } from 'dns/promises'\nglobalThis.x = [${names}]\n`, 'ok-dnsp-all')).toEqual([])
+    expect(await errorsOf(`import { ${names} } from 'node:dns/promises'\nglobalThis.x = [${names}]\n`, 'ok-nodednsp-all')).toEqual([])
+  })
+
+  it('builds for the address resolvers, the result order and the error codes of dns/promises and dns', async () => {
+    const names = 'lookup, resolve, resolve4, resolve6, getDefaultResultOrder, setDefaultResultOrder, NODATA, NOTFOUND, TIMEOUT'
+    expect(await errorsOf(`import { ${names} } from 'dns/promises'\nglobalThis.x = [${names}]\n`, 'ok-dnsp-members')).toEqual([])
+    expect(await errorsOf(`import { ${names}, ADDRCONFIG, ALL, V4MAPPED } from 'dns'\nglobalThis.x = [${names}, ADDRCONFIG, ALL, V4MAPPED]\n`, 'ok-dns-members')).toEqual([])
+  })
+
+  it.each(['ADDRCONFIG', 'ALL', 'V4MAPPED'])('fails for %s of dns/promises, which Node exports from dns alone', async (flag) => {
+    const errors = await errorsOf(`import { ${flag} } from 'dns/promises'\nglobalThis.x = ${flag}\n`, `no-dnsp-${flag}`)
+    expect(errors.join('\n')).toMatch(new RegExp(`No matching export in .* for import "${flag}"`))
+  })
+
+  it('builds for the fs/promises members that check, link, truncate, measure and make folders', async () => {
+    const source = "import { chown, lchown, link, truncate, statfs, mkdtempDisposable } from 'fs/promises'\nglobalThis.x = [chown, lchown, link, truncate, statfs, mkdtempDisposable]\n"
+    expect(await errorsOf(source, 'ok-fsp-metadata')).toEqual([])
   })
 })

@@ -93,12 +93,10 @@ describe('installGlobals', () => {
       expect(target.process?.versions['node']).toBe(NODE_IDENTITY.node)
     })
 
-    // path-browserify's resolve() calls process.cwd() for any argument list
-    // that is still relative once fully processed (node_modules/path-browserify
-    // /index.js:124) -- before cwd() existed at all, that threw
-    // `TypeError: process.cwd is not a function` for any relative
-    // path.resolve() call, which is most of them.
-    it('exposes cwd() as a function, so path-browserify\'s resolve() does not throw', () => {
+    // Node's path.posix.resolve() (src/shim/polyfills/path-node.ts) calls process.cwd() for any argument list that
+    // is still relative once fully processed -- before cwd() existed at all, that threw
+    // `TypeError: process.cwd is not a function` for any relative path.resolve() call, which is most of them.
+    it('exposes cwd() as a function, so path.resolve() does not throw', () => {
       const { target } = install()
       expect(typeof target.process?.cwd).toBe('function')
       expect(typeof target.process?.cwd()).toBe('string')
