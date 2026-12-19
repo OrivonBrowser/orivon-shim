@@ -18,15 +18,22 @@
         {
           "level": "partial",
           "members": ["readFile", "appendFile"],
-          "note": "Ignore `signal` and `mode`, and `readFile` ignores `flag`. A numeric descriptor or a `FileHandle` is refused, and so is `encoding: 'buffer'` in `readFile`.",
-          "report": "flag, mode and signal are ignored",
+          "note": "`mode` is checked and not kept, as no file here has a mode. A descriptor from `openSync` fails `EBADF`: only one from `open` can be read or appended to.",
+          "report": "a descriptor from openSync fails EBADF",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["mkdir"],
+          "note": "`mode` is checked and not kept, as no file here has a mode. The rest is Node's, including the first folder a `recursive` call made.",
+          "report": "mode is checked and not kept",
           "absent": false
         },
         {
           "level": "partial",
-          "members": ["mkdir", "rm", "rmdir"],
-          "note": "`recursive` works. `mkdir` answers `undefined` where Node answers the first folder it made, and ignores `mode`. `rm` takes `maxRetries` and `retryDelay` and uses neither.",
-          "report": "mode and retry options are ignored",
+          "members": ["rm", "rmdir"],
+          "note": "`maxRetries` and `retryDelay` are checked and used by nothing: nothing is retried.",
+          "report": "maxRetries and retryDelay are not used",
           "absent": false
         },
         {
@@ -37,16 +44,16 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["mkdtemp"],
-          "note": "The folder name ends in 12 random characters, where Node adds 6.",
-          "report": "the folder name ends in 12 random characters",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
           "level": "partial",
           "members": ["open", "write"],
-          "note": "Descriptors start at 4 and belong to the callback functions only: one from `openSync` fails `EBADF` here, except in `closeSync`, which takes either. `open` ignores `mode`, and `write` has no options-object form.",
+          "note": "Descriptors start at 4 and belong to the callback functions only: one from `openSync` fails `EBADF` here, except in `closeSync`, which takes either. `open` checks `mode` and keeps none, and refuses the `O_DIRECT` flag by name.",
           "report": "descriptors are not shared with openSync",
           "absent": false
         },
@@ -60,8 +67,8 @@
         {
           "level": "partial",
           "members": ["read"],
-          "note": "Only the five-argument form works; the others never call back.",
-          "report": "only the five-argument form works",
+          "note": "Every argument form Node 24 takes works. Descriptors are in two tables: `read` takes only one from `open`, and `readSync` only one from `openSync`.",
+          "report": "descriptors are not shared with openSync",
           "absent": false
         },
         {
@@ -182,10 +189,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["constants"],
-          "note": "Holds `F_OK`, `R_OK`, `W_OK`, `X_OK` and the open flags `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_CREAT`, `O_EXCL`, `O_TRUNC`, `O_APPEND`, `O_NONBLOCK` and `O_NOFOLLOW`. The `COPYFILE_*` and `S_*` names read `undefined`.",
-          "report": "only the common flags are defined",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -299,15 +306,22 @@
         {
           "level": "partial",
           "members": ["readFile", "appendFile"],
-          "note": "Ignore `signal` and `mode`, and `readFile` ignores `flag`. A `FileHandle` is refused, and so is `encoding: 'buffer'` in `readFile`.",
-          "report": "flag, mode and signal are ignored",
+          "note": "`mode` is checked and not kept, as no file here has a mode.",
+          "report": "mode is checked and not kept",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["mkdir"],
+          "note": "`mode` is checked and not kept, as no file here has a mode. The rest is Node's, including the first folder a `recursive` call made.",
+          "report": "mode is checked and not kept",
           "absent": false
         },
         {
           "level": "partial",
-          "members": ["mkdir", "rm", "rmdir"],
-          "note": "`recursive` works. `mkdir` answers `undefined` where Node answers the first folder it made, and ignores `mode`. `rm` takes `maxRetries` and `retryDelay` and uses neither.",
-          "report": "mode and retry options are ignored",
+          "members": ["rm", "rmdir"],
+          "note": "`maxRetries` and `retryDelay` are checked and used by nothing: nothing is retried.",
+          "report": "maxRetries and retryDelay are not used",
           "absent": false
         },
         {
@@ -318,10 +332,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["mkdtemp"],
-          "note": "The folder name ends in 12 random characters, where Node adds 6.",
-          "report": "the folder name ends in 12 random characters",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -395,10 +409,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["constants"],
-          "note": "The same object as `fs.constants`: only the common flags are defined.",
-          "report": "only the common flags are defined",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {

@@ -82,11 +82,14 @@ import {
   doMkdtemp,
   type CpOptions
 } from './copy.js'
+import { abortError, getOptions, isDescriptor, mkdirOptions, removalOptions, validateFunction } from './arguments.js'
+import { openRequest } from './flags.js'
 import { FS_CONSTANTS } from './constants.js'
 import { getOrivon } from '../orivon-global.js'
 import {
+  appendPrepared,
+  decodeFile,
   doAccess,
-  doAppendFile,
   doMkdir,
   doReadFile,
   doReaddir,
@@ -100,6 +103,7 @@ import {
   doUnlink,
   doUtimes,
   doWriteFile,
+  prepareAppend,
   type MkdirOptions,
   type ReadFileOptions,
   type ReaddirOptions,
@@ -108,6 +112,7 @@ import {
   type WriteFileOptions
 } from './core.js'
 import {
+  mkdtempArguments,
   doAccessSync,
   doAppendFileSync,
   doCopyFileSync,
@@ -129,8 +134,8 @@ import {
 } from './core-sync.js'
 import type { NodeDirent } from './stats.js'
 import { Buffer } from 'buffer'
-import { decode, encodingOf } from '../encoding.js'
-import { toLinkedConfinedPath, type PathLike } from './paths.js'
+import { encodingOf } from '../encoding.js'
+import { pathText, toLinkedConfinedPath, type PathLike } from './paths.js'
 import { isRootPath, rootIsDirectoryError } from './root.js'
 import { guardedSync, retriedSync } from './sync-orivon.js'
 import { refusingProxy } from '../unimplemented.js'
@@ -201,10 +206,18 @@ function splitTail<Options> (args: readonly unknown[]): { options: Options | und
 // the implementation signature (the last one) still accepts the same
 // variadic tail every overload above it can produce.
 
-export function readFile (path: PathLike, callback: NodeCallback<Uint8Array | string>): void
-export function readFile (path: PathLike, options: ReadFileOptions | string, callback: NodeCallback<Uint8Array | string>): void
-export function readFile (path: PathLike, ...args: readonly unknown[]): void {
-  const { options, callback } = splitTail<ReadFileOptions | string>(args)
+export function readFile (path: PathLike | number, callback: NodeCallback<Uint8Array | string>): void
+export function readFile (path: PathLike | number, options: ReadFileOptions | string | null, callback: NodeCallback<Uint8Array | string>): void
+export function readFile (path: PathLike | number, ...args: readonly unknown[]): void {
+  // Node's own order: the callback, the options (encoding, flag, signal), an already aborted signal, then the flag and the path.
+  const callback = (args[1] ?? args[0]) as NodeCallback<Uint8Array | string>
+  validateFunction(callback, 'cb')
+  const options = getOptions(args[0], { flag: 'r' } as ReadFileOptions) as ReadFileOptions
+  if (!isDescriptor(path)) {
+    if (options.signal?.aborted === true) { callback(abortError(options.signal)); return }
+    openRequest(options.flag)
+    pathText(path)
+  }
   // `.then(onFulfilled, onRejected)`, never `.then(onFulfilled).catch(onRejected)`:
   // the two-callback form is the only one where a throw INSIDE onFulfilled
   // (here, inside the user's own callback) does not fall into onRejected and
@@ -212,7 +225,7 @@ export function readFile (path: PathLike, ...args: readonly unknown[]): void {
   // every wrapper below relies on this same shape for that guarantee. What the
   // callback throws is the process's uncaught exception (../uncaught.ts), as in
   // Node, and never a rejection of this promise.
-  doReadFile(path, encodingOf(options)).then(
+  doReadFile(path, options.encoding, { flag: options.flag, signal: options.signal }).then(
     (result) => { fromEventLoop(() => { callback(null, result) }) },
     (error) => { fromEventLoop(() => { callback(error as Error) }) }
   )
@@ -227,7 +240,7 @@ export function readFileSync (path: PathLike, options?: ReadFileOptions | string
   const confined = toLinkedConfinedPath(path, 'open')
   if (isRootPath(confined)) rootIsDirectoryError('read')
   const bytes = guardedSync(() => getOrivon().fs.readFileSync(confined), { syscall: 'open', path })
-  return decode(bytes, encodingOf(options))
+  return decodeFile(bytes, encodingOf(options))
 }
 
 /**
@@ -310,8 +323,11 @@ export function appendFileSync (path: PathLike, data: unknown, options?: WriteFi
   doAppendFileSync(path, data, options)
 }
 
-export function mkdirSync (path: PathLike, opts?: MkdirOptions): void {
-  doMkdirSync(path, opts)
+/** The folder `mkdir` with `recursive` made first, as Node answers; `undefined` when it made none. */
+export function mkdirSync (path: PathLike, options?: MkdirOptions | number | string | null): string | undefined {
+  const { recursive, mode } = mkdirOptions(options)
+  pathText(path)
+  return doMkdirSync(path, { recursive, mode })
 }
 
 export function readdirSync (path: PathLike, options?: ReaddirOptions | string | null): ReturnType<typeof doReaddirSync> {
@@ -319,10 +335,12 @@ export function readdirSync (path: PathLike, options?: ReaddirOptions | string |
 }
 
 export function rmSync (path: PathLike, opts?: RmOptions): void {
+  pathText(path)
   doRmSync(path, opts)
 }
 
 export function rmdirSync (path: PathLike, opts?: RmdirOptions): void {
+  pathText(path)
   doRmdirSync(path, opts)
 }
 
@@ -342,8 +360,10 @@ export function copyFileSync (src: PathLike, dest: PathLike, mode?: number): voi
   doCopyFileSync(src, dest, mode)
 }
 
-export function mkdtempSync (prefix: string): string {
-  return doMkdtempSync(prefix)
+export function mkdtempSync (prefix: PathLike, options: 'buffer' | { encoding: 'buffer' }): Buffer
+export function mkdtempSync (prefix: PathLike, options?: { encoding?: string | null } | string | null): string
+export function mkdtempSync (prefix: PathLike, options?: { encoding?: string | null } | string | null): string | Buffer {
+  return doMkdtempSync(prefix, options)
 }
 
 export interface RealpathOptions { encoding?: string | null }
@@ -373,22 +393,31 @@ export function writeFile (path: PathLike, data: unknown, ...args: readonly unkn
   )
 }
 
-export function appendFile (path: PathLike, data: unknown, callback: NodeCallback<void>): void
-export function appendFile (path: PathLike, data: unknown, options: WriteFileOptions | string, callback: NodeCallback<void>): void
-export function appendFile (path: PathLike, data: unknown, ...args: readonly unknown[]): void {
-  const { options, callback } = splitTail<WriteFileOptions | string>(args)
-  doAppendFile(path, data, options).then(
+export function appendFile (path: PathLike | number, data: unknown, callback: NodeCallback<void>): void
+export function appendFile (path: PathLike | number, data: unknown, options: WriteFileOptions | string | null, callback: NodeCallback<void>): void
+export function appendFile (path: PathLike | number, data: unknown, ...args: readonly unknown[]): void {
+  // Node's own order: the callback, then the options, the data and its encoding; an already aborted signal calls back at once.
+  const callback = (args[1] ?? args[0]) as NodeCallback<void>
+  validateFunction(callback, 'cb')
+  const request = prepareAppend(path, data, args[0])
+  if (request.signal?.aborted === true) { callback(abortError(request.signal)); return }
+  appendPrepared(path, request).then(
     () => { fromEventLoop(() => { callback(null) }) },
     (error) => { fromEventLoop(() => { callback(error as Error) }) }
   )
 }
 
-export function mkdir (path: PathLike, callback: NodeCallback<void>): void
-export function mkdir (path: PathLike, options: MkdirOptions, callback: NodeCallback<void>): void
+export function mkdir (path: PathLike, callback: NodeCallback<string | undefined>): void
+export function mkdir (path: PathLike, options: MkdirOptions | number | string | null, callback: NodeCallback<string | undefined>): void
 export function mkdir (path: PathLike, ...args: readonly unknown[]): void {
-  const { options, callback } = splitTail<MkdirOptions>(args)
-  doMkdir(path, options).then(
-    () => { fromEventLoop(() => { callback(null) }) },
+  // Node's own order: the mode and `recursive`, then the callback, then the path. A call with `recursive` calls back with the
+  // first folder it made; one without calls back with the error slot alone.
+  const callback = (typeof args[0] === 'function' ? args[0] : args[1]) as NodeCallback<string | undefined>
+  const { recursive, mode } = mkdirOptions(typeof args[0] === 'function' ? undefined : args[0])
+  validateFunction(callback, 'cb')
+  pathText(path)
+  doMkdir(path, { recursive, mode }).then(
+    (first) => { fromEventLoop(() => { if (recursive) callback(null, first); else callback(null) }) },
     (error) => { fromEventLoop(() => { callback(error as Error) }) }
   )
 }
@@ -432,7 +461,11 @@ export function lstat (path: PathLike, ...args: readonly unknown[]): void {
 export function rm (path: PathLike, callback: NodeCallback<void>): void
 export function rm (path: PathLike, options: RmOptions, callback: NodeCallback<void>): void
 export function rm (path: PathLike, ...args: readonly unknown[]): void {
-  const { options, callback } = splitTail<RmOptions>(args)
+  const callback = (typeof args[0] === 'function' ? args[0] : args[1]) as NodeCallback<void>
+  pathText(path)
+  const options = typeof args[0] === 'function' ? undefined : args[0]
+  removalOptions(options, true)
+  validateFunction(callback, 'cb')
   doRm(path, options).then(
     () => { fromEventLoop(() => { callback(null) }) },
     (error) => { fromEventLoop(() => { callback(error as Error) }) }
@@ -456,7 +489,12 @@ export function unlink (path: PathLike, callback: NodeCallback<void>): void {
 export function rmdir (path: PathLike, callback: NodeCallback<void>): void
 export function rmdir (path: PathLike, options: RmdirOptions, callback: NodeCallback<void>): void
 export function rmdir (path: PathLike, ...args: readonly unknown[]): void {
-  const { options, callback } = splitTail<RmdirOptions>(args)
+  // Node's own order: the callback, the path, then the options.
+  const callback = (typeof args[0] === 'function' ? args[0] : args[1]) as NodeCallback<void>
+  validateFunction(callback, 'cb')
+  pathText(path)
+  const options = typeof args[0] === 'function' ? undefined : args[0]
+  removalOptions(options, false)
   doRmdir(path, options).then(
     () => { fromEventLoop(() => { callback(null) }) },
     (error) => { fromEventLoop(() => { callback(error as Error) }) }
@@ -521,10 +559,12 @@ export function cp (src: PathLike, dest: PathLike, ...args: readonly unknown[]):
 }
 
 export function mkdtemp (prefix: PathLike, callback: NodeCallback<string | Buffer>): void
-export function mkdtemp (prefix: PathLike, options: { encoding?: string | null } | string, callback: NodeCallback<string | Buffer>): void
+export function mkdtemp (prefix: PathLike, options: { encoding?: string | null } | string | null, callback: NodeCallback<string | Buffer>): void
 export function mkdtemp (prefix: PathLike, ...args: readonly unknown[]): void {
-  const done = callbackOf(args.at(-1))
-  doMkdtemp(prefix, args.length > 1 ? args[0] as { encoding?: string | null } | string : undefined).then(
+  const done = callbackOf(typeof args[0] === 'function' ? args[0] : args[1])
+  const options = typeof args[0] === 'function' ? undefined : args[0]
+  mkdtempArguments(prefix, options)
+  doMkdtemp(prefix, options).then(
     (path) => { fromEventLoop(() => { done(null, path) }) },
     (error) => { fromEventLoop(() => { done(error as Error) }) }
   )

@@ -18,14 +18,17 @@ function orivonError (code: string, message: string): Error {
   return Object.assign(new Error(message), { code })
 }
 
-function installFakeOrivon (): {
+/** `errno` makes a missing path fail as the broker's real answer does, carrying the platform's `ENOENT`. */
+function installFakeOrivon (fake: { errno?: boolean } = {}): {
   files: Map<string, Uint8Array>
   stats: Map<string, FileStat>
   openCalls: Array<{ path: string, flags: string }>
+  mkdirCalls: Array<{ path: string, opts: unknown }>
 } {
   const files = new Map<string, Uint8Array>()
   const stats = new Map<string, FileStat>()
   const openCalls: Array<{ path: string, flags: string }> = []
+  const mkdirCalls: Array<{ path: string, opts: unknown }> = []
 
   ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
     fs: {
@@ -35,11 +38,11 @@ function installFakeOrivon (): {
         return data
       },
       writeFile: async (path: string, data: Uint8Array) => { files.set(path, data) },
-      mkdir: async () => {},
+      mkdir: async (path: string, opts?: unknown) => { mkdirCalls.push({ path, opts }) },
       readdir: async (path: string) => (path === 'torrents' ? ['a.bin', 'b.bin'] : []),
       stat: async (path: string) => {
         const stat = stats.get(path)
-        if (stat === undefined) throw orivonError('notFound', 'no such file')
+        if (stat === undefined) throw Object.assign(orivonError('notFound', 'no such file'), fake.errno === true ? { platformCode: 'ENOENT' } : {})
         return stat
       },
       rm: async () => {},
@@ -54,7 +57,7 @@ function installFakeOrivon (): {
     }
   } as unknown as Orivon)
 
-  return { files, stats, openCalls }
+  return { files, stats, openCalls, mkdirCalls }
 }
 
 afterEach(() => {
@@ -103,15 +106,43 @@ describe('fs.promises', () => {
   })
 
   it('mkdir / readdir / stat / rm / rename all resolve through the same core as the callback family', async () => {
-    const { stats } = installFakeOrivon()
+    const { stats } = installFakeOrivon({ errno: true })
     stats.set('piece-0', { size: 10, isFile: true, isDirectory: false, mtimeMs: 1000 })
+    stats.set('x', { size: 10, isFile: true, isDirectory: false, mtimeMs: 1000 })
     const { promises } = await import('../promises.js')
-    await expect(promises.mkdir('torrents/abc', { recursive: true })).resolves.toBeUndefined()
+    await expect(promises.mkdir('torrents/abc', { recursive: true })).resolves.toBe('torrents')
     await expect(promises.readdir('torrents')).resolves.toEqual(['a.bin', 'b.bin'])
     const stat = await promises.stat('piece-0')
     expect(stat.isFile()).toBe(true)
     await expect(promises.rm('x', { recursive: true })).resolves.toBeUndefined()
     await expect(promises.rename('a', 'b')).resolves.toBeUndefined()
+  })
+
+  it('mkdir answers the first folder a recursive call made, kept as the app wrote it, and nothing otherwise', async () => {
+    const { stats, mkdirCalls } = installFakeOrivon({ errno: true })
+    const folder = { size: 0, isFile: false, isDirectory: true, mtimeMs: 0 }
+    stats.set('torrents', folder)
+    stats.set('made', folder)
+    const { promises } = await import('../promises.js')
+    await expect(promises.mkdir('torrents/abc/def', { recursive: true })).resolves.toBe('torrents/abc')
+    await expect(promises.mkdir('fresh/a/b', { recursive: true })).resolves.toBe('fresh')
+    await expect(promises.mkdir('./fresh2/a', { recursive: true })).resolves.toBe('./fresh2')
+    await expect(promises.mkdir('made', { recursive: true })).resolves.toBeUndefined()
+    await expect(promises.mkdir('plain')).resolves.toBeUndefined()
+    await expect(promises.mkdir('plain2', { recursive: false })).resolves.toBeUndefined()
+    await expect(promises.mkdir('plain3', 0o755)).resolves.toBeUndefined()
+    expect(mkdirCalls.map((call) => call.path)).toEqual(['torrents/abc/def', 'fresh/a/b', './fresh2/a', 'made', 'plain', 'plain2', 'plain3'])
+  })
+
+  it('mkdir checks its mode and recursive as Node does and keeps neither', async () => {
+    const { mkdirCalls } = installFakeOrivon({ errno: true })
+    const { promises } = await import('../promises.js')
+    await expect(promises.mkdir('m1', { mode: 'abc' })).rejects.toMatchObject({ code: 'ERR_INVALID_ARG_VALUE' })
+    await expect(promises.mkdir('m2', { mode: -1 })).rejects.toMatchObject({ code: 'ERR_OUT_OF_RANGE' })
+    await expect(promises.mkdir('m3', { recursive: 1 as never })).rejects.toMatchObject({ code: 'ERR_INVALID_ARG_TYPE' })
+    await expect(promises.mkdir('m4', { mode: '0777' })).resolves.toBeUndefined()
+    await expect(promises.mkdir(5 as never)).rejects.toMatchObject({ code: 'ERR_INVALID_ARG_TYPE' })
+    expect(mkdirCalls).toEqual([{ path: 'm4', opts: undefined }])
   })
 
   it('open routes to the same fs.open/local-cursor mechanism as the callback family', async () => {
@@ -122,10 +153,14 @@ describe('fs.promises', () => {
     expect(openCalls).toEqual([{ path: 'piece-0', flags: 'r+' }])
   })
 
-  it('constants carries the same object fs.constants does', async () => {
+  it('constants carries the same object fs.constants does, every one of Node 24\'s Linux names', async () => {
     installFakeOrivon()
     const { promises } = await import('../promises.js')
-    expect(promises.constants).toEqual({ F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1, O_RDONLY: 0, O_WRONLY: 1, O_RDWR: 2, O_CREAT: 64, O_EXCL: 128, O_TRUNC: 512, O_APPEND: 1024, O_NONBLOCK: 2048, O_NOFOLLOW: 131072 })
+    const fs = (await import('../fs.js')).default
+    expect(promises.constants).toBe(fs.constants)
+    expect(Object.keys(promises.constants)).toHaveLength(56)
+    expect(promises.constants.O_SYNC).toBe(1052672)
+    expect(promises.constants.COPYFILE_FICLONE_FORCE).toBe(4)
   })
 
   it('rmdir removes an empty directory with no recursive option', async () => {
@@ -142,10 +177,14 @@ describe('fs.promises', () => {
     await expect(promises.rmdir('torrents')).rejects.toMatchObject({ code: 'ENOTEMPTY' })
   })
 
-  it('rmdir({ recursive: true }) removes the tree, skipping every check', async () => {
-    installFakeOrivon()
+  it('rmdir({ recursive: true }) looks at the path first, as Node does, then removes the tree', async () => {
+    const { stats } = installFakeOrivon({ errno: true })
+    stats.set('a-tree', { size: 0, isFile: false, isDirectory: true, mtimeMs: 0 })
+    stats.set('a-file', { size: 1, isFile: true, isDirectory: false, mtimeMs: 0 })
     const { promises } = await import('../promises.js')
     await expect(promises.rmdir('a-tree', { recursive: true })).resolves.toBeUndefined()
+    await expect(promises.rmdir('gone', { recursive: true })).rejects.toMatchObject({ code: 'ENOENT', syscall: 'stat' })
+    await expect(promises.rmdir('a-file', { recursive: true })).rejects.toMatchObject({ code: 'ENOTDIR', syscall: 'rmdir' })
   })
 
   it('realpath resolves to the normalised absolute path under the virtual root', async () => {
