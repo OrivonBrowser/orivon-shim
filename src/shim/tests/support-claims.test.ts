@@ -202,21 +202,62 @@ describe('where a member works but not as Node does', () => {
     expect([readable.map, readable.toArray, readable.closed]).toEqual([undefined, undefined, undefined])
   })
 
-  it('EventEmitter words the error of an unheard \'error\' event with util.inspect, which writes some values otherwise than Node', async () => {
+  it('EventEmitter words the error of an unheard \'error\' event with util.inspect, which writes many values otherwise than Node, and its row names each', async () => {
     const { EventEmitter: ShimEmitter } = await import('../polyfills/events.js')
     const { inspect } = await import('../polyfills/util.js')
+    const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ runtime: string, name: string, rows: Array<{ members: string[], note: string }> }> }
+    const note = table.modules.find((module) => module.runtime === 'node' && module.name === 'events')?.rows.find((row) => row.members.includes('once'))?.note ?? ''
     class Plain { a = 1 }
+    const cycle: Record<string, unknown> = { a: 1 }
+    cycle.self = cycle
     const emitted = (Emitter: new () => { emit: (name: string, value: unknown) => boolean }, value: unknown): { code: string, message: string, context: unknown } => {
       try { new Emitter().emit('error', value) } catch (error) { return error as { code: string, message: string, context: unknown } }
       throw new Error('an unheard error event did not throw')
     }
-    for (const value of [Symbol('s'), 10n, -0, new Map([[1, 2]]), new Plain(), 'it\'s "quoted"']) {
+    // Each value, with the words the row uses for it.
+    const differing: Array<[string, unknown]> = [
+      ['a string holding a single quote', 'can\'t connect'],
+      ['a string holding both kinds of quote', 'it\'s "quoted"'],
+      ['`-0`', -0],
+      ['a bigint', 10n],
+      ['a symbol', Symbol('s')],
+      ['a `Date`', new Date(0)],
+      ['a `Map`', new Map([[1, 2]])],
+      ['a `Set`', new Set([1])],
+      ['a typed array', new Uint8Array([1, 2])],
+      ['a boxed primitive', new Number(1)],
+      ['an object with no prototype', Object.assign(Object.create(null) as object, { a: 1 })],
+      ['an object with symbol keys', { [Symbol('k')]: 1 }],
+      ['a cycle', cycle],
+      ['a `Promise`', Promise.resolve(1)],
+      ['a `WeakMap`', new WeakMap()],
+      ['a class instance', new Plain()],
+      ['a class itself', class Itself {}],
+      ['an anonymous function', () => 1],
+      ['an array of more than 6 numbers', [1, 2, 3, 4, 5, 6, 7, 8]]
+    ]
+    for (const [words, value] of differing) {
       const shim = emitted(ShimEmitter as never, value)
       const node = emitted(NodeEmitter as never, value)
-      expect([shim.code, Object.is(shim.context, value)]).toEqual([node.code, true])
+      expect([words, shim.code, Object.is(shim.context, value)]).toEqual([words, node.code, true])
       expect(shim.message).toBe(`Unhandled error. (${inspect(value)})`)
       expect(node.message).toBe(`Unhandled error. (${nodeInspect(value)})`)
-      expect(shim.message).not.toBe(node.message)
+      expect([words, shim.message]).not.toEqual([words, node.message])
+      expect([words, note.includes(words)]).toEqual([words, true])
+    }
+    const equal: Array<[string, unknown]> = [
+      ['a string with no single quote', 'say "hi"'],
+      ['a number but `-0`', -5],
+      ['a boolean', true],
+      ['`null`', null],
+      ['`undefined`', undefined],
+      ['a regular expression', /x/g],
+      ['a named function', function named () {}],
+      ['a short plain object or array', { a: [1, 'b', null] }]
+    ]
+    for (const [words, value] of equal) {
+      expect([words, emitted(ShimEmitter as never, value).message]).toEqual([words, emitted(NodeEmitter as never, value).message])
+      expect([words, note.includes(words)]).toEqual([words, true])
     }
   })
 

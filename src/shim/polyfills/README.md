@@ -43,8 +43,10 @@ so an app subclasses it and compares it by identity, and `EventEmitter.call(this
 [`events-validate.ts`](events-validate.ts) holds the `ERR_*` errors and validators Node's `events` calls, and its `AbortError`.
 `emit` reads `EventEmitter.errorMonitor` and an emitter reads `EventEmitter.captureRejections` as they stand when
 it emits or is made, so whichever part defines them is the one the mechanism answers to. The message of the error an
-`'error'` event with no listener throws quotes the value through [`util.ts`](util.ts)'s `inspect`, which writes some
-values (a symbol, a bigint, a `Map`, a class instance) otherwise than Node. The `events` package stays a dependency
+`'error'` event with no listener throws quotes the value through [`util.ts`](util.ts)'s `inspect`, which is Node's only for
+a string with no single quote, a number but `-0`, a boolean, `null`, `undefined`, a regular expression, a named function and
+a short plain object or array; a string holding a single quote, a `Date`, a `Map` or `Set`, a typed array, a boxed primitive,
+a symbol, a bigint, a class instance and a cycle are among the values it writes otherwise. The `events` package stays a dependency
 for an app that imports it by name (`events/`).
 
 **`crypto` is polyfill-grade, not Orivon-grade**, and an app cannot tell which it is using:
