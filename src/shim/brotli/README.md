@@ -60,4 +60,5 @@ for the compiler that built the file (another compiler writes other bytes for th
 ## Licence
 
 The library is MIT, Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors: [`LICENSE-brotli.txt`](LICENSE-brotli.txt)
-is its notice, and the plugin's bundles carry it with the module (the generated file's header names it).
+is its notice, and the plugin's bundles carry it with the module: the generated file opens with it as a legal comment
+(`/*!`), which esbuild keeps.

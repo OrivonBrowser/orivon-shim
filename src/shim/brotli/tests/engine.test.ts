@@ -83,6 +83,20 @@ describe('the embedded module', () => {
     expect(licence).toContain('Permission is hereby granted, free of charge')
     expect(readFileSync(GENERATED, 'utf8')).toContain('LICENSE-brotli.txt')
   })
+
+  it('carries the library\'s MIT notice as a legal comment, which every bundle that holds the module keeps', () => {
+    // esbuild drops a `//` comment and keeps a `/*!` one.
+    const source = readFileSync(GENERATED, 'utf8')
+    expect(source.startsWith('/*!')).toBe(true)
+    for (const line of readFileSync(LICENCE, 'utf8').trim().split('\n')) expect(source).toContain(` * ${line}`.trimEnd())
+  })
+
+  it('is what the build script\'s template renders for the module the file holds', () => {
+    // The part of the file that is not the base64 text: the notice and the description, so a change to the template that the file did not follow is found without the toolchain.
+    const render = script.generatedSource(embedded(), BROTLI_ENGINE)
+    const head = (text: string): string => text.slice(0, text.indexOf('export const BROTLI_ENGINE_DEFLATED_BASE64'))
+    expect(head(readFileSync(GENERATED, 'utf8'))).toBe(head(render))
+  })
 })
 
 describe('the build script', () => {
