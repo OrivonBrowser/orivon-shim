@@ -147,15 +147,32 @@ as Node does. This path serves a resolver no server was set on; once one was, th
 ### `dns`: the DNS client, `Resolver` and `lookupService`
 
 **[`dns-client.ts`](dns-client.ts) sends a query the way c-ares sends it for Node 24.11.1.** The message is built by
-`dns-packet` (MIT, a runtime dependency) and sent over this folder's own `dgram` to each server of the channel in turn, so
-the site's UDP permissions decide what is reached, as for any datagram; an answer with the truncation bit set is asked again
-of the same server over this folder's own `net`, with the two-byte length prefix. Every server is tried `tries` times, each
-turn through the list waiting twice as long as the one before (`timeout`, capped by `maxTimeout`; never under 250 ms, and
-2000 ms when none is given). Any answer carrying the query's id is final whatever its rcode: Node turns off c-ares's retry on
-`SERVFAIL`, `NOTIMP` and `REFUSED`, so the first server that answers decides. A datagram another port sent, one with another
-id and one that repeats another question are ignored; one that is no message fails `EBADRESP`. A refused bind, send or connect
-is the site's own limit, not the server's: it fails the call as `denied` (naming the permission that would cover it) and is
-never retried. The UDP socket is bound on the first query and closed when the last one in flight is done.
+`dns-packet` (MIT, a runtime dependency) and sent over this folder's own `dgram` to the servers of the channel, one at a
+time, so the site's UDP permissions decide what is reached, as for any datagram; an answer with the truncation bit set is
+asked again of the same server over this folder's own `net`, with the two-byte length prefix, which may arrive in pieces. A
+query makes `tries` times as many attempts as the channel has servers, each full turn's worth waiting twice as long as the
+one before (`timeout`, capped by `maxTimeout`; never under 250 ms, and 2000 ms when none is given). Each attempt goes to the
+server that has failed the fewest times in a row, the first of the list on a tie: a timeout, a refused connection and an
+answer that is no message count against a server, an answer clears its count, and a new list starts every count at zero, so a
+server that failed stays behind the others for every later query of the channel until another fails (c-ares also asks it now
+and then once about five seconds have passed; this client does not). The waits are not c-ares's: with one silent server,
+Node 24.11.1 sends at 0, 3, 7 and 12 s at the defaults and gives up after about 22 s, and this client after 30 s. Any answer carrying
+the query's id is final whatever its rcode: Node turns off c-ares's retry on `SERVFAIL`, `NOTIMP` and `REFUSED`, so the first
+server that answers decides. A datagram another port sent, one with another id and one that repeats another question are
+ignored; one that is no message fails `EBADRESP`. The UDP socket is bound on the first query and closed when the last one in
+flight is done.
+
+**A refused bind, send or connect is the site's own limit, not the server's**: it fails the call at once as `denied` (`EACCES`
+with `orivonCode: 'denied'`, naming the permission that would cover it), is never retried, and no other server is asked. The
+browser reports a datagram the site may not send on the socket's `refusals`, never as a failed write, so
+[`dgram-socket.ts`](dgram-socket.ts) hands this client a module-internal `refusalsOf(socket)` (a `WeakMap`, not a member an app
+can reach), and a refusal that names the server ends the attempt as a denial naming `net.udp.send` and `host:port`. A socket for
+a server beyond this device is bound on every interface or not at all: when that bind is refused the `Socket`'s narrowing to a
+loopback bind is refused in turn, because a loopback socket reaches no other host, and the denial of the wide bind is the
+call's error.
+
+**The sockets are IPv4**, so a server named by an IPv6 address is never reached: `setServers` accepts it, as Node does, and every
+query to it ends `ETIMEOUT` (`ECONNREFUSED` where the browser reports the failed send), where Node's resolver reaches it.
 
 **[`dns-resolver.ts`](dns-resolver.ts) builds `Resolver` as Node builds it**: a base class holding the channel and the four
 calls every resolver has (`cancel`, `getServers`, `setServers`, `setLocalAddress`), and a subclass whose prototype carries one
@@ -197,8 +214,9 @@ are not the ones the documentation shows, and the file follows what Node 24.11.1
 - `resolveCname` is the target of the first CNAME of the answer, or the name that was asked when the answer has addresses
   and no CNAME.
 - Text is bytes: a TXT string and a CAA value read one character to a byte, so UTF-8 text arrives as its Latin-1 reading,
-  and a name writes the bytes it cannot show as `\DDD`. `dns-packet` has decoded the bytes first, so what is not UTF-8
-  arrives as U+FFFD, and a dot inside a label reads as a separator: names that hold either are the one place this differs.
+  and a name writes the bytes it cannot show as `\DDD`. `dns-packet` has decoded a name and a CAA value as UTF-8 first (it
+  keeps no raw bytes of either), so what is not UTF-8 arrives as U+FFFD (three characters for each such byte of a CAA value),
+  and a dot inside a name's label reads as a separator: a name or a CAA value that holds either is where this differs.
 - The time to live is in the answers of `A` and `AAAA` alone; every other type ignores `{ ttl: true }`.
 - One record the resolver cannot read (an empty TXT, an empty CAA value or tag, an empty TLSA certificate, a NAPTR or HINFO
   field or a CAA tag outside printable ASCII, a class other than `IN`, `CH` or `HS`, the flush bit) is `EBADRESP` for every
