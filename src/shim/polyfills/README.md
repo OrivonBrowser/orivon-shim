@@ -57,6 +57,22 @@ neither depends on `asn1.js` or `elliptic`, which are dependencies of `crypto-br
 X448, DSA, DH, other curves and JWK `AKP` are key types this build has no arithmetic for. The key-handling code is JavaScript
 and not constant-time ([`../support.json`](../support.json) files the names at the `security` level).
 
+**Keys are generated in JavaScript, from the platform's random source** ([`crypto-keygen.ts`](crypto-keygen.ts):
+`generateKey`, `generateKeySync`, `generateKeyPair`, `generateKeyPairSync`). [`crypto-keygen-args.ts`](crypto-keygen-args.ts) does
+what Node does before its job starts, in Node's order and words: the type, the options of each key type, the encodings asked
+for the public and the private key, the digest and curve names. What the job itself reports (a modulus under 512 bits, a public
+exponent OpenSSL refuses) is thrown by a synchronous call and handed to the callback of an asynchronous one. The key is made as
+`AsymmetricKey` and written through `KeyObject#export`, so an encoded key is what `export` writes for it. An EC key is a scalar
+drawn uniformly below the curve's order and its point ([`crypto-curves.ts`](crypto-curves.ts)); an X25519 scalar is clamped as
+RFC 7748 says. [`crypto-rsa-generation.ts`](crypto-rsa-generation.ts) searches RSA primes over `bigint`: a sieve of the primes
+below 2^15, then Miller-Rabin with the rounds of FIPS 186-5 (a chance of a composite below 2^-100). The search is a generator, so
+the synchronous forms run it to the end and hold the page (about 0.1 s at 2048 bits, 1 to 4 s at 4096 on a laptop), and the
+callback forms give the page back every 10 ms after asking Web Crypto for the two primes where it takes the size and the
+exponent (3 or 65537). Key types Node generates and the page has no arithmetic for (Ed448, X448, DSA, DH, the post-quantum
+types), other curves, explicit curve parameters, an RSA-PSS digest outside SHA-1 and SHA-2 and an RSA key above 16384 bits are
+refused by name. `generateKeyPair` carries `util.promisify`'s custom form so that a promisified call resolves with both keys,
+as Node's does through a symbol no script can reach.
+
 **[`util.ts`](util.ts) stands on the `util` package, and corrects it** (`d-0074`, Orivon's Rule 6, prefer mature components):
 `format`, `inspect` and the `types` predicates are costly to get right by hand. The cost is about
 thirty small pure-JS packages in any bundle importing `util`, which is every bundle using

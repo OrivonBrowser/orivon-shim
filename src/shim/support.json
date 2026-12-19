@@ -856,10 +856,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "security",
           "members": ["generateKey", "generateKeySync", "generateKeyPair", "generateKeyPairSync"],
-          "note": "Keys.",
-          "report": "key generation is not built",
+          "note": "Runs as JavaScript in the page, not as OpenSSL: keys are made in page memory and nothing is constant-time. Makes HMAC and AES keys and RSA, RSA-PSS, EC (P-256, P-384, P-521, secp256k1), Ed25519 and X25519 key pairs, with Node's options, encodings (PEM, DER, JWK, a passphrase) and errors, and `util.promisify(generateKeyPair)` resolves with both keys as in Node. Ed448, X448, DSA, DH, the post-quantum key types, other curves and explicit curve parameters, an RSA-PSS digest other than SHA-1 and SHA-2, and an RSA key above 16384 bits are refused by name. RSA takes about 0.1 s at 2048 bits and 1 to 4 s at 4096 bits (a laptop), and the synchronous forms hold the page while they search; the callback forms give the page back between steps and ask the platform's Web Crypto for the primes where it takes the key.",
+          "report": "not constant-time: keys are generated as JavaScript",
           "absent": false
         },
         {
