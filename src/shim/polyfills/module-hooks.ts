@@ -4,6 +4,8 @@
 // identity while nothing is registered; the registration lives with the code that fills it, so this file never grows a
 // dependency on it.
 
+import { loadThroughHooks, resolveThroughHooks } from './module-customization.js'
+
 /** What loading a file answers: the module format (`commonjs`, `json`, `module`) and its text or bytes. */
 export type LoadResult = { format: string, source: string | Uint8Array }
 
@@ -16,11 +18,10 @@ export function observeLoad (filename: string, source: string): void {
 
 /** The specifier resolved: `defaultResolve` while no hook is registered. `parentFilename` is the requiring file, if it has one. */
 export function resolveWithHooks (specifier: string, parentFilename: string | undefined, defaultResolve: (specifier: string) => string): string {
-  void parentFilename
-  return defaultResolve(specifier)
+  return resolveThroughHooks(specifier, parentFilename, defaultResolve)
 }
 
 /** The file loaded: `defaultLoad` while no hook is registered. */
 export function loadWithHooks (filename: string, defaultLoad: (filename: string) => LoadResult): LoadResult {
-  return defaultLoad(filename)
+  return loadThroughHooks(filename, defaultLoad)
 }

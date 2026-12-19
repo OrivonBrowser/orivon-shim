@@ -55,9 +55,9 @@ import {
 import {
   register,
   registerHooks,
-  stripTypeScriptTypes,
   syncBuiltinESMExports
-} from './generated/module.js'
+} from './module-customization.js'
+import { stripTypeScriptTypes } from './module-typescript.js'
 
 export const builtinModules: readonly string[] = [...new Set(SHIM_MODULE_MAP.map((entry) => entry.prefixOnly === true ? `node:${entry.specifier}` : entry.specifier))]
 
@@ -99,6 +99,14 @@ export {
   getCompileCacheDir,
   getSourceMapsSupport,
   setSourceMapsSupport
+}
+
+// lane d
+export {
+  register,
+  registerHooks,
+  stripTypeScriptTypes,
+  syncBuiltinESMExports
 }
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
