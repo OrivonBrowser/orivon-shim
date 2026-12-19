@@ -1259,7 +1259,7 @@
         {
           "level": "partial",
           "members": ["Buffer"],
-          "note": "Every static and prototype method of Node 24, with its argument checks, error codes and messages, the 8 KiB pool and the `base64url` encoding, on the `buffer` package's class. That class keeps its own `_isBuffer` and `TYPED_ARRAY_SUPPORT`, an `isBuffer` that reads `_isBuffer`, and the call form `Buffer(...)` of the package, which does not warn. `util.inspect` shows a buffer's extra properties in full only through Node's own inspector.",
+          "note": "Every static and prototype method of Node 24, with its argument checks, error codes and messages, the 8 KiB pool and the `base64url` encoding, on the `buffer` package's class. That class keeps its own `_isBuffer` and `TYPED_ARRAY_SUPPORT`, an `isBuffer` that reads `_isBuffer`, and the call form `Buffer(...)` of the package, which does not warn. A string longer than `kStringMaxLength` is the engine's `RangeError`, where Node throws `ERR_STRING_TOO_LONG`. `util.inspect` shows a buffer's extra properties in full only through Node's own inspector.",
           "report": "the class is the buffer package's, with Node's methods",
           "absent": false
         },
