@@ -72,6 +72,8 @@ function carry (runtime: RuntimeApi): void {
   runtime.define('zlib', require('zlib'))
   // missing-a
   // missing-b
+  runtime.define('trace_events', require('trace_events'))
+  runtime.define('v8', require('v8'))
   // missing-c
   // missing-d
   // missing-e

@@ -72,6 +72,8 @@ export const SHIM_MODULE_MAP: readonly ShimModuleEntry[] = [
   { specifier: 'readline', status: 'ready', kind: 'local', implementation: './polyfills/readline.js', note: 'Loads, so a library that only requires it at the top evaluates; every function (createInterface, Interface, cursorTo, ...) refuses by name. See polyfills/tests/terminal-modules.test.ts.' },
   // missing-a
   // missing-b
+  { specifier: 'v8', status: 'ready', kind: 'local', implementation: './v8/v8.js', note: 'serialize, deserialize and the Serializer and Deserializer classes over a JavaScript reader and writer of the V8 value serializer format; the heap functions report the page\'s own figures, and getHeapSnapshot, writeHeapSnapshot, queryObjects and promiseHooks refuse by name (v8/README.md).' },
+  { specifier: 'trace_events', status: 'ready', kind: 'local', implementation: './polyfills/trace-events.js', note: 'createTracing and getEnabledCategories over a counted set of enabled categories; nothing is traced, as a page has no trace sink for Node\'s categories.' },
   // missing-c
   // missing-d
   // missing-e

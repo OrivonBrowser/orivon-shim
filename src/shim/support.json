@@ -2044,6 +2044,86 @@
     },
     {
       "runtime": "node",
+      "name": "v8",
+      "about": "The engine's serializer and memory figures",
+      "rows": [
+        {
+          "level": "full",
+          "members": [
+            "Deserializer", "DefaultDeserializer", "deserialize", "takeCoverage", "stopCoverage",
+            "startupSnapshot"
+          ],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["serialize", "Serializer", "DefaultSerializer"],
+          "note": "Writes the bytes `node:v8` writes for every ordinary value, checked byte for byte against it. A few values are written in another form that reads back the same: a whole number V8 holds as a double, a two-byte string V8 sliced from a longer one, and an array with an accessor, read-only or non-configurable element. A `Proxy` is written as the object it stands for, where V8 refuses it.",
+          "report": "a few values are written in other bytes that read the same",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["getHeapStatistics", "getHeapSpaceStatistics", "getHeapCodeStatistics"],
+          "note": "Every key Node returns, as whole numbers. The sizes come from `performance.memory` where the page has it (Chromium) and are zero, with a 2 GiB limit, where it does not; the space sizes are all in `old_space`.",
+          "report": "sizes come from the page's own memory figures, or are zero",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["getCppHeapStatistics"],
+          "note": "Every key Node returns, with every size 0; the detailed form lists Node's five spaces, empty.",
+          "report": "every size is 0",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["cachedDataVersionTag"],
+          "note": "A 32-bit hash of the user agent, which changes when the browser does.",
+          "report": "a hash of the user agent",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["setFlagsFromString", "setHeapSnapshotNearHeapLimit"],
+          "note": "Validates its argument as Node does and sets nothing: a page cannot set the engine's flags or write a heap snapshot.",
+          "report": "checks its argument and sets nothing",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["GCProfiler"],
+          "note": "`stop()` returns the profile's frame with an empty `statistics`: a page does not report its collections.",
+          "report": "records no collections",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["isStringOneByteRepresentation"],
+          "note": "True when every character fits in one byte. V8 may also hold such a string in two bytes, which this cannot see.",
+          "report": "cannot see how the engine holds the string",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["getHeapSnapshot", "writeHeapSnapshot", "queryObjects"],
+          "note": "A page cannot read the engine's heap. A call throws by name.",
+          "report": "the engine's heap is not reachable from a page",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["promiseHooks"],
+          "note": "Data in Node, but it reads as a function that refuses when called, and each of its hooks refuses too.",
+          "report": "reads a function, not the value",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
       "name": "module",
       "about": "Loading modules",
       "rows": [
@@ -2222,6 +2302,20 @@
           "members": ["constants"],
           "note": "Data in Node, but it reads as a function that refuses when called.",
           "report": "reads a function, not the value",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "trace_events",
+      "about": "Trace categories",
+      "rows": [
+        {
+          "level": "different",
+          "members": ["createTracing", "getEnabledCategories"],
+          "note": "A `Tracing` keeps the categories it enables and `getEnabledCategories` reports them, as Node does; nothing is traced, as a page has no trace sink for Node's categories.",
+          "report": "records the enabled categories and traces nothing",
           "absent": false
         }
       ]
@@ -8556,8 +8650,6 @@
       "stream/consumers",
       "stream/web",
       "sys",
-      "trace_events",
-      "v8",
       "cluster",
       "inspector",
       "inspector/promises",
