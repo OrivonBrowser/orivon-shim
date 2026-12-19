@@ -18,7 +18,8 @@ import { MIMEParams, MIMEType } from './util-mime.js'
 import { parseEnv } from './dotenv.js'
 import { getCallSites, setTraceSigInt } from './util-call-sites.js'
 // util-c
-import { isDeepEqual } from './deep-equal.js'
+import { isDeepStrictEqual } from './deep-equal.js'
+import { parseArgs } from './util-parse-args.js'
 // util-d
 import * as brandChecks from './brand-checks.js'
 
@@ -96,7 +97,7 @@ export { MIMEType }
 export { parseEnv }
 export { setTraceSigInt }
 // util-c
-export function isDeepStrictEqual (a: unknown, b: unknown): boolean { return isDeepEqual(a, b, true) }
+export { isDeepStrictEqual, parseArgs }
 // util-d
 export const callbackify = utilPackage.callbackify
 export const deprecate = utilPackage.deprecate
@@ -129,6 +130,7 @@ export default nodeModule('util', {
   setTraceSigInt,
   // util-c
   isDeepStrictEqual,
+  parseArgs,
   // util-d
   types,
   // in no block

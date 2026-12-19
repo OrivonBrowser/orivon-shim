@@ -1384,10 +1384,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["isDeepStrictEqual"],
-          "note": "`isDeepStrictEqual` returns `true` for two different `URL`s and two `WeakSet`s.",
-          "report": "equal for two different URLs or two WeakSets",
+          "note": "A typed array of more than 65,536 elements is compared by its bytes and symbols, not asked for named own properties (the engine lists every index of a typed array with them).",
+          "report": "",
           "absent": false
         },
         {
@@ -1447,10 +1447,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["parseArgs"],
-          "note": "Each reads as a function that refuses when called, so a test such as `if (util.styleText)` is true and the call then refuses.",
-          "report": "not built: a call throws by name",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
