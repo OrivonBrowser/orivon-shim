@@ -4,14 +4,17 @@
 // pbkdf2 that reaches SubtleCrypto without `process.browser`, and a Sign and a
 // Verify that refuse `dsaEncoding: 'ieee-p1363'` by name (crypto-signature.ts), and KeyObject with the three
 // create*Key functions, which the package's sign, verify, RSA, cipher and HMAC functions accept (crypto-key-args.ts), and the
-// four generateKey* functions (crypto-keygen.ts).
+// four generateKey* functions (crypto-keygen.ts), and the one-shot sign, verify and diffieHellman (crypto-sign-oneshot.ts,
+// crypto-key-agreement.ts).
 // README.md's Design notes on T26 say what grade of primitive this is and is not.
 
 import cryptoBrowserify from 'crypto-browserify'
 import { createCipheriv, createDecipheriv, createHmac, privateDecrypt, privateEncrypt, publicDecrypt, publicEncrypt } from './crypto-key-args.js'
+import { diffieHellman } from './crypto-key-agreement.js'
 import { createPrivateKey, createPublicKey, createSecretKey, KeyObject } from './crypto-key-object.js'
 import { generateKey, generateKeyPair, generateKeyPairSync, generateKeySync } from './crypto-keygen.js'
 import { createSign, createVerify, Sign, Verify } from './crypto-signature.js'
+import { sign, verify } from './crypto-sign-oneshot.js'
 import { nodeModule } from './module-proxy.js'
 import { pbkdf2 } from './pbkdf2-native.js'
 import { randomInt } from './random-int.js'
@@ -29,6 +32,8 @@ export { KeyObject, createSecretKey, createPublicKey, createPrivateKey }
 export { createHmac, createCipheriv, createDecipheriv, publicEncrypt, privateEncrypt, publicDecrypt, privateDecrypt }
 // Key generation (crypto-keygen.ts).
 export { generateKey, generateKeySync, generateKeyPair, generateKeyPairSync }
+// The one-shot signatures (crypto-sign-oneshot.ts) and the key agreement of two KeyObjects (crypto-key-agreement.ts).
+export { sign, verify, diffieHellman }
 
 export const webcrypto = globalThis.crypto
 export const subtle = globalThis.crypto.subtle
@@ -40,6 +45,7 @@ export * from './generated/crypto.js'
 
 export default nodeModule('crypto', {
   ...cryptoBrowserify, createSign, createVerify, Sign, Verify, pbkdf2, webcrypto, subtle, getRandomValues, randomUUID, randomInt,
+  sign, verify, diffieHellman,
   KeyObject, createSecretKey, createPublicKey, createPrivateKey,
   createHmac, createCipheriv, createDecipheriv, publicEncrypt, privateEncrypt, publicDecrypt, privateDecrypt,
   generateKey, generateKeySync, generateKeyPair, generateKeyPairSync

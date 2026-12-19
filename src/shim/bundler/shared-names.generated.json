@@ -3,7 +3,7 @@
     "assert": ["Assert","CallTracker","doesNotMatch","ifError","partialDeepStrictEqual"],
     "buffer": ["resolveObjectURL","transcode"],
     "child_process": ["_forkChild"],
-    "crypto": ["Certificate","ECDH","X509Certificate","argon2","argon2Sync","checkPrime","checkPrimeSync","decapsulate","diffieHellman","encapsulate","generatePrime","generatePrimeSync","getCipherInfo","getCurves","getFips","hash","hkdf","hkdfSync","scrypt","scryptSync","secureHeapUsed","setEngine","setFips","sign","timingSafeEqual","verify"],
+    "crypto": ["Certificate","ECDH","X509Certificate","argon2","argon2Sync","checkPrime","checkPrimeSync","decapsulate","encapsulate","generatePrime","generatePrimeSync","getCipherInfo","getCurves","getFips","hash","hkdf","hkdfSync","scrypt","scryptSync","secureHeapUsed","setEngine","setFips","timingSafeEqual"],
     "dgram": ["_createSocketHandle"],
     "dns": ["Resolver","getDefaultResultOrder","getServers","lookupService","resolve","resolve4","resolve6","resolveAny","resolveCaa","resolveCname","resolveMx","resolveNaptr","resolveNs","resolvePtr","resolveSoa","resolveSrv","resolveTlsa","resolveTxt","reverse","setDefaultResultOrder","setServers"],
     "http": ["CloseEvent","MessageEvent","WebSocket","_connectionListener","setMaxIdleHTTPParsers"],

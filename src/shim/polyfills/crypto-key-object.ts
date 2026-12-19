@@ -29,7 +29,7 @@ type Tagged = Record<symbol, unknown>
 /** Node's inspected form of an argument in an ERR_INVALID_ARG_VALUE message: strings single-quoted, the rest as they print. */
 const shown = (value: unknown): string => typeof value === 'string' ? `'${value}'` : typeof value === 'symbol' ? value.toString() : String(value)
 
-function invalidValue (name: string, value: unknown, reason = 'is invalid'): TypeError & { code: string } {
+export function invalidValue (name: string, value: unknown, reason = 'is invalid'): TypeError & { code: string } {
   const kind = name.includes('.') ? 'property' : 'argument'
   return codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The ${kind} '${name}' ${reason}. Received ${shown(value)}`)
 }
@@ -43,11 +43,11 @@ function received (value: unknown): string {
   return `Received type string (${text.includes("'") && !text.includes('"') ? `"${text}"` : `'${text}'`})`
 }
 
-function wrongType (name: string, expected: string, value: unknown, noun: 'argument' | 'property' = name.includes('.') ? 'property' : 'argument'): TypeError & { code: string } {
+export function wrongType (name: string, expected: string, value: unknown, noun: 'argument' | 'property' = name.includes('.') ? 'property' : 'argument'): TypeError & { code: string } {
   return codedError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "${name}" ${noun} must be ${expected}. ${received(value)}`)
 }
 
-const wrongKeyObjectType = (actual: string, expected: string): TypeError & { code: string } =>
+export const wrongKeyObjectType = (actual: string, expected: string): TypeError & { code: string } =>
   codedError(TypeError, 'ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE', `Invalid key object type ${actual}, expected ${expected}.`)
 
 const incompatible = (text: string): Error & { code: string } => codedError(Error, 'ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS', text)
@@ -71,10 +71,10 @@ const refuse = (api: string, what: string): Error => refuseShim(api, 'unimplemen
 // ---------------------------------------------------------------------------------------------------- argument kinds
 
 const isArrayBuffer = (value: unknown): value is ArrayBuffer => value instanceof ArrayBuffer || (typeof SharedArrayBuffer !== 'undefined' && value instanceof SharedArrayBuffer)
-const isBinary = (value: unknown): value is ArrayBuffer | ArrayBufferView => isArrayBuffer(value) || ArrayBuffer.isView(value)
-const isCryptoKey = (value: unknown): boolean => typeof CryptoKey !== 'undefined' && value instanceof CryptoKey
+export const isBinary = (value: unknown): value is ArrayBuffer | ArrayBufferView => isArrayBuffer(value) || ArrayBuffer.isView(value)
+export const isCryptoKey = (value: unknown): boolean => typeof CryptoKey !== 'undefined' && value instanceof CryptoKey
 
-function bytesOf (value: ArrayBuffer | ArrayBufferView): Uint8Array {
+export function bytesOf (value: ArrayBuffer | ArrayBufferView): Uint8Array {
   return isArrayBuffer(value) ? new Uint8Array(value) : new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
 }
 
@@ -250,6 +250,8 @@ function exportPrivate (key: AsymmetricKey, type: string, format: string, cipher
 interface KeyInput { data: unknown, format: 'pem' | 'der' | 'jwk', type: unknown, passphrase: Uint8Array | undefined }
 
 const KEY_TYPES = 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView'
+const INPUT_TYPES_PUBLIC = ['pkcs1', 'pkcs8', 'spki', 'sec1']
+const INPUT_TYPES_PRIVATE = ['pkcs1', 'pkcs8', 'sec1']
 const PUBLIC_KEY_TYPES = 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, DataView, KeyObject, or CryptoKey'
 
 /** The key argument of createPublicKey and createPrivateKey, taken apart. A `KeyObject` or `CryptoKey` comes back as `data`. */
@@ -269,9 +271,11 @@ function readInput (key: unknown, forPublic: boolean): KeyInput {
   } else if (typeof data !== 'string' && !isBinary(data) && !(forPublic && (isKeyObject(data) || isCryptoKey(data)))) {
     throw wrongType('key.key', expected, data)
   }
+  // Node's own order and wording: the type, which a PEM that names one is held to as a DER is, then the passphrase.
+  if (format !== 'jwk' && (type !== undefined || format === 'der') && !(forPublic ? INPUT_TYPES_PUBLIC : INPUT_TYPES_PRIVATE).includes(type as string)) throw invalidValue('options.type', type)
   let secret: Uint8Array | undefined
   if (passphrase !== undefined) {
-    if (typeof passphrase !== 'string' && !isBinary(passphrase)) throw wrongType('key.passphrase', KEY_TYPES, passphrase)
+    if (typeof passphrase !== 'string' && !isBinary(passphrase)) throw invalidValue('options.passphrase', passphrase)
     secret = passphraseBytes(passphrase, encoding)
   }
   return { data, format, type, passphrase: secret }
@@ -321,8 +325,6 @@ function readKey (key: unknown, api: string, forPublic: boolean): AsymmetricKey 
       return decodeJwk(jwk, !forPublic, JWK_FAILURES)
     }
     if (format === 'pem') return decodeBytes(readPem(data as string | ArrayBuffer | ArrayBufferView, passphrase), passphrase, 'openssl')
-    const types = forPublic ? ['pkcs1', 'pkcs8', 'spki', 'sec1'] : ['pkcs1', 'pkcs8', 'sec1']
-    if (typeof type !== 'string' || !types.includes(type)) throw invalidValue('options.type', type)
     try {
       return decodeBytes(bytesOf(data as ArrayBuffer | ArrayBufferView), passphrase, 'throw', type === 'spki')
     } catch (error) {
