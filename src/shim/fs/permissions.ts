@@ -2,7 +2,7 @@
 // so each succeeds after the check that matters to a caller: the path exists
 // and is inside the app's files. A library that tightens a directory on first
 // start (`chmod 0700`) then runs; what it asked for is not stored, and stat
-// reports the fixed mode stats.ts documents. chown stays refused by name.
+// reports the fixed mode stats.ts documents. ownership.ts does the same for chown.
 
 import { doAccess } from './core.js'
 import { assertMode, confineSync, fsError, pathText, type PathLike } from './paths.js'

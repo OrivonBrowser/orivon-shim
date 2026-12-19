@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { FS_CONSTANTS as C } from '../constants.js'
-import { CREATE_IN_PLACE, normalizeOpenFlags, openFlagged, openFlaggedSync } from '../flags.js'
+import { CREATE_IN_PLACE, normalizeOpenFlags, openFlagged, openFlaggedSync, openRequest } from '../flags.js'
 
 describe('normalizeOpenFlags', () => {
   it('passes a string through untouched and defaults a missing flag to "r"', () => {
@@ -42,6 +42,35 @@ describe('normalizeOpenFlags', () => {
     ['a negative number', -1]
   ])('refuses %s with EINVAL', (_name, flags) => {
     expect(() => normalizeOpenFlags(flags)).toThrow(expect.objectContaining({ code: 'EINVAL' }))
+  })
+})
+
+describe('openRequest', () => {
+  it('reads what the flags ask beside the string orivon.fs takes: O_SYNC and O_DSYNC write through, O_DIRECTORY wants a folder', () => {
+    expect(openRequest(C.O_RDWR | C.O_SYNC)).toEqual({ flags: 'r+', synchronous: true, directory: false })
+    expect(openRequest(C.O_WRONLY | C.O_CREAT | C.O_TRUNC | C.O_DSYNC)).toEqual({ flags: 'w', synchronous: true, directory: false })
+    expect(openRequest(C.O_RDONLY | C.O_DIRECTORY)).toEqual({ flags: 'r', synchronous: false, directory: true })
+    expect(openRequest('r+')).toEqual({ flags: 'r+', synchronous: false, directory: false })
+    expect(openRequest(null)).toEqual({ flags: 'r', synchronous: false, directory: false })
+  })
+
+  it('drops the bits that change nothing here (O_NONBLOCK, O_NOFOLLOW, O_NOCTTY, O_NOATIME)', () => {
+    for (const bit of [C.O_NONBLOCK, C.O_NOFOLLOW, C.O_NOCTTY, C.O_NOATIME]) {
+      expect(openRequest(C.O_RDONLY | bit)).toEqual({ flags: 'r', synchronous: false, directory: false })
+    }
+  })
+
+  it('refuses a bit it cannot honour by its name: O_DIRECT, and O_DIRECTORY on a call that writes', () => {
+    expect(() => openRequest(C.O_RDONLY | C.O_DIRECT)).toThrow(expect.objectContaining({ code: 'EINVAL', message: expect.stringContaining('O_DIRECT') }))
+    expect(() => openRequest(C.O_RDWR | C.O_DIRECTORY)).toThrow(expect.objectContaining({ code: 'EINVAL' }))
+  })
+
+  it('checks a string as Node does: a flag Node does not know is ERR_INVALID_ARG_VALUE naming `flags`', () => {
+    for (const flags of ['nope', 'rr', 'R', '']) {
+      expect(() => openRequest(flags)).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_VALUE', message: expect.stringContaining("The argument 'flags' is invalid") }))
+    }
+    expect(() => openRequest({} as never)).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_VALUE' }))
+    for (const flags of ['r', 'r+', 'rs+', 'sr+', 'w', 'wx', 'xw+', 'a', 'as+', 'ax']) expect(openRequest(flags).flags).toBe(flags)
   })
 })
 
