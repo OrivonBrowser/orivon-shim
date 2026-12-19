@@ -1111,17 +1111,17 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["constants"],
-          "note": "On the default export it is a function that refuses when called, so `zlib.constants.Z_BEST_COMPRESSION` reads `undefined`.",
-          "report": "zlib.constants is not built",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["crc32"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
