@@ -92,6 +92,16 @@ describe('members the package predates', () => {
     expect(isDeepStrictEqual({ a: [1] }, { a: [1] })).toBe(true)
     expect(isDeepStrictEqual({ a: 1 }, { a: '1' })).toBe(false)
   })
+
+  it('isDeepStrictEqual tells two URLs, two WeakSets and two functions apart, as Node does', () => {
+    expect(isDeepStrictEqual(new URL('https://a.example/'), new URL('https://a.example/'))).toBe(true)
+    expect(isDeepStrictEqual(new URL('https://a.example/'), new URL('https://b.example/'))).toBe(false)
+    expect(isDeepStrictEqual(new WeakSet(), new WeakSet())).toBe(false)
+    expect(isDeepStrictEqual(() => 1, () => 1)).toBe(false)
+    const same = new WeakSet()
+    expect(isDeepStrictEqual(same, same)).toBe(true)
+    expect(util.isDeepStrictEqual).toBe(isDeepStrictEqual)
+  })
 })
 
 // A287: real only on the package's default export, so named here too --
@@ -115,8 +125,11 @@ describe('the default export', () => {
     expect((util as unknown as { isArray: (value: unknown) => boolean }).isArray([])).toBe(true)
   })
 
-  it('refuses a member it lacks by name, only when called', () => {
-    const { parseArgs } = util as unknown as { parseArgs: () => unknown }
-    expect(() => parseArgs()).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'util.parseArgs' }))
+  it('parses arguments as Node\'s parseArgs does', () => {
+    const { parseArgs } = util as unknown as { parseArgs: (config: object) => unknown }
+    const values = Object.assign(Object.create(null) as object, { file: 'a.txt', verbose: true })
+    expect(parseArgs({ args: ['--file', 'a.txt', '-v', 'rest'], options: { file: { type: 'string' }, verbose: { type: 'boolean', short: 'v' } }, allowPositionals: true }))
+      .toStrictEqual({ values, positionals: ['rest'] })
+    expect(() => parseArgs({ args: ['--nope'] })).toThrow(expect.objectContaining({ code: 'ERR_PARSE_ARGS_UNKNOWN_OPTION', message: "Unknown option '--nope'" }))
   })
 })

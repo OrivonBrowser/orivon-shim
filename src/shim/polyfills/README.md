@@ -156,3 +156,22 @@ own V8 stack, so positions are the bundle's and no more frames come back than th
 never changes; the test parses the real stack text of a child `node` and compares it with Node's own answer for each kind of
 frame. Its `setTraceSigInt` keeps nothing, and reads `isMainThread` from the registered symbol of
 [`../worker/symbols.ts`](../worker/symbols.ts), a leaf module, rather than importing `worker-threads.ts`.
+
+**Deep comparison is Node's own algorithm, once** ([`deep-equal.ts`](deep-equal.ts)): a port of Node 24.11.1's
+`lib/internal/util/comparisons.js`, with its primordials written as the intrinsics they hold and its binding calls as plain
+JavaScript. It exports `isDeepEqual(a, b, strict)`, `isDeepStrictEqual(a, b, skipPrototype?)` and
+`isPartialStrictEqual(actual, expected)`, which `util` and `assert` share, so two URLs, two functions, two WeakSets, a
+regexp's `lastIndex`, float zeros and `NaN`, sets and maps by Node's pool algorithm and a sparse array are answered as Node
+answers them. A `KeyObject` and a `CryptoKey` are compared as plain objects, because this module reaches neither class, a
+typed array of more than 65,536 elements is not asked for named own properties (the engine lists every index of one with
+them, which costs 170 ms per million and fails at ten million), and `isNativeError` asks `Error.isError` (an engine without
+it answers from the string tag). `tests/comparisons-node.test.ts`
+runs Node's `util.isDeepStrictEqual` and `assert`'s `deepEqual`, `deepStrictEqual`, `Assert({ skipPrototype })` and
+`partialDeepStrictEqual` beside it over a corpus of every kind of value and over seeded random pairs, each way round.
+
+**`util.parseArgs` is Node's parser** ([`util-parse-args.ts`](util-parse-args.ts)): `lib/internal/util/parse_args` ported
+whole, so `options`, `strict`, `allowPositionals`, `allowNegative`, `tokens`, `default`, the null-prototype `values` and
+every `ERR_PARSE_ARGS_*`, `ERR_INVALID_ARG_TYPE` and `ERR_INVALID_ARG_VALUE` message are Node's. With no `args` it slices
+`process.argv` where Node does (after the script, or after the executable when `process.execArgv` holds `-e`, `--eval`, `-p`
+or `--print`), and the shim's `process.argv` is empty, so an app passes its arguments. `tests/util-parse-args.test.ts`
+holds it to Node's own `parseArgs` over a corpus of usage and of every configuration error and over seeded argument lists.
