@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import type { UdpSocket } from '../../../contracts/handles.js'
 import { startDnsServer } from '../../tests/support/dns-test-server.js'
+import { asLinuxErrno } from '../../tests/support/linux-errno.js'
 import type { Handler, TestDnsServer } from '../../tests/support/dns-test-server.js'
 import { bindViaRealUdp } from '../../tests/support/real-udp-bridge.js'
 import { connectViaRealTcp } from '../../tests/support/real-tcp-connect.js'
@@ -69,6 +70,18 @@ function fields (error: unknown): unknown {
 }
 
 type Outcome = { value: unknown } | { error: unknown } | { thrown: unknown }
+
+/** An outcome of the host's Node with its errno as Node on Linux numbers it, the numbering the shim answers in (`EINVAL` is -22 there and -4071 on Windows). */
+function numberedAsLinux (outcome: Outcome): Outcome {
+  for (const key of ['error', 'thrown'] as const) {
+    if (!(key in outcome)) continue
+    const failed = (outcome as Record<typeof key, unknown>)[key]
+    if (typeof failed !== 'object' || failed === null) return outcome
+    const { code, errno } = failed as { code?: unknown, errno?: unknown }
+    return { [key]: { ...failed, errno: asLinuxErrno(code, errno) } } as Outcome
+  }
+  return outcome
+}
 
 /** One call of the callback form: what it hands the callback, what it throws, and how many arguments the callback got. */
 async function viaCallback (resolver: unknown, method: string, ...args: unknown[]): Promise<Outcome> {
@@ -310,7 +323,7 @@ describe.each(['callback', 'promise'] as const)('a resolver (%s form) asking a s
       : [['resolve4'], ['resolve4', 5], ['resolveMx', 5], ['resolve'], ['resolve', 'x', 'FOO'], ['resolve', 'x', 5], ['resolve', 'x', null], ['reverse', 'x'], ['reverse', 5], ['reverse', '1.2.3'], ['reverse', '256.1.1.1']]
     for (const [method, ...args] of cases) {
       const run = async (target: unknown): Promise<Outcome> => kind === 'callback' ? exactly(target, method as string, ...args) : await viaPromise(target, method as string, ...args)
-      const expected = await run(resolver)
+      const expected = numberedAsLinux(await run(resolver))
       expect(await run(shim), `${method as string}(${JSON.stringify(args)})`).toEqual(expected)
       expect('thrown' in expected || 'error' in expected, `${method as string}(${JSON.stringify(args)}) is a failure`).toBe(true)
     }

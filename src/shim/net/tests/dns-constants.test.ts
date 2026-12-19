@@ -6,6 +6,7 @@ import nodeDns from 'node:dns'
 import nodeDnsPromises from 'node:dns/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
+import { HOST_IS_LINUX } from '../../tests/support/linux-errno.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 
@@ -19,11 +20,17 @@ function dataOf (module: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(module).filter(([name, value]) => typeof value !== 'function' && name !== 'promises'))
 }
 
+/** The three hint flags as Node on Linux numbers them, the system the shim answers for: they are getaddrinfo's own flags, so Node on macOS and Windows gives `ADDRCONFIG` 1024, `ALL` 256 and `V4MAPPED` 2048. On a Linux host the host's Node is read instead. */
+const LINUX_HINTS = { ADDRCONFIG: 32, ALL: 16, V4MAPPED: 8 }
+
+/** The data of the host's `dns`, its hint flags as Node on Linux has them. */
+const asOnLinux = (data: Record<string, unknown>): Record<string, unknown> => HOST_IS_LINUX ? data : { ...data, ...LINUX_HINTS }
+
 describe('the constants of dns', () => {
   it('are the 27 Node has, with its values: the error codes as strings and the three hint flags as numbers', async () => {
     ;(globalThis as GlobalWithOrivon).orivon = {} as unknown as Orivon
     const dns = await import('../dns.js')
-    const expected = dataOf(nodeDns as unknown as Record<string, unknown>)
+    const expected = asOnLinux(dataOf(nodeDns as unknown as Record<string, unknown>))
     expect(Object.keys(expected)).toHaveLength(27)
     expect(expected.ADDRCONFIG).toBe(32)
     expect(expected.NODATA).toBe('ENODATA')
