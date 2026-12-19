@@ -42,6 +42,12 @@ async function fate (promise: Promise<unknown>): Promise<'resolved' | 'rejected'
   return await Promise.race([promise.then(() => 'resolved' as const, () => 'rejected' as const), sleep(60).then(() => 'pending' as const)])
 }
 
+/** The note of the `events` row that holds `EventEmitter` and `once`. */
+function eventEmitterRowNote (): string {
+  const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ runtime: string, name: string, rows: Array<{ members: string[], note: string }> }> }
+  return table.modules.find((module) => module.runtime === 'node' && module.name === 'events')?.rows.find((row) => row.members.includes('once'))?.note ?? ''
+}
+
 const closed: RealServer[] = []
 afterEach(async () => {
   await stopServers()
@@ -205,8 +211,7 @@ describe('where a member works but not as Node does', () => {
   it('EventEmitter words the error of an unheard \'error\' event with util.inspect, which writes many values otherwise than Node, and its row names each', async () => {
     const { EventEmitter: ShimEmitter } = await import('../polyfills/events.js')
     const { inspect } = await import('../polyfills/util.js')
-    const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ runtime: string, name: string, rows: Array<{ members: string[], note: string }> }> }
-    const note = table.modules.find((module) => module.runtime === 'node' && module.name === 'events')?.rows.find((row) => row.members.includes('once'))?.note ?? ''
+    const note = eventEmitterRowNote()
     class Plain { a = 1 }
     const cycle: Record<string, unknown> = { a: 1 }
     cycle.self = cycle
@@ -261,8 +266,8 @@ describe('where a member works but not as Node does', () => {
     }
   })
 
-  it('events.once on an EventTarget does not hear an event an earlier listener stopped with stopImmediatePropagation, nor an abort of its signal so stopped, where Node does', async () => {
-    const { once: shimOnce } = await import('../polyfills/events.js')
+  it('events.once does not hear an abort of its signal that an earlier listener stopped with stopImmediatePropagation, on any emitter, nor an event on an EventTarget so stopped, where Node does', async () => {
+    const { once: shimOnce, EventEmitter: ShimEmitter } = await import('../polyfills/events.js')
     const stopped = async (wait: (target: EventTarget) => Promise<unknown>): Promise<'resolved' | 'rejected' | 'pending'> => {
       const target = new EventTarget()
       target.addEventListener('x', (event) => event.stopImmediatePropagation())
@@ -272,15 +277,20 @@ describe('where a member works but not as Node does', () => {
     }
     expect(await stopped(async (target) => await shimOnce(target as never, 'x'))).toBe('pending')
     expect(await stopped(async (target) => await once(target, 'x'))).toBe('resolved')
-    const signalStopped = async (wait: typeof shimOnce | typeof once): Promise<'resolved' | 'rejected' | 'pending'> => {
+    const signalStopped = async (wait: (emitter: unknown, signal: AbortSignal) => Promise<unknown>, emitter: unknown): Promise<'resolved' | 'rejected' | 'pending'> => {
       const controller = new AbortController()
       controller.signal.addEventListener('abort', (event) => event.stopImmediatePropagation())
-      const outcome = fate((wait as typeof shimOnce)(new EventTarget() as never, 'y', { signal: controller.signal }))
+      const outcome = fate(wait(emitter, controller.signal))
       controller.abort()
       return await outcome
     }
-    expect(await signalStopped(shimOnce)).toBe('pending')
-    expect(await signalStopped(once)).toBe('rejected')
+    const shimWait = async (emitter: unknown, signal: AbortSignal): Promise<unknown> => await shimOnce(emitter as never, 'y', { signal })
+    const nodeWait = async (emitter: unknown, signal: AbortSignal): Promise<unknown> => await once(emitter as never, 'y', { signal })
+    expect(await signalStopped(shimWait, new EventTarget())).toBe('pending')
+    expect(await signalStopped(nodeWait, new EventTarget())).toBe('rejected')
+    expect(await signalStopped(shimWait, new (ShimEmitter as never as new () => object)())).toBe('pending')
+    expect(await signalStopped(nodeWait, new NodeEmitter())).toBe('rejected')
+    expect(eventEmitterRowNote()).toContain('whatever the emitter')
   })
 
   it('string_decoder strips a byte order mark and keeps the name ucs2', async () => {

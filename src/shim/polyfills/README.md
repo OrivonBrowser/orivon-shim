@@ -148,7 +148,8 @@ queue, watermarks, close events and `signal`), `addAbortListener` ([`events-abor
 function (Node's, over the prototype's `kCapture`), `captureRejectionSymbol` and `usingDomains`. The argument errors are
 Node's, from [`events-validate.ts`](events-validate.ts). Three things a page cannot do, and what is done instead: a
 platform `EventTarget` keeps its listeners out of reach, so `getEventListeners` answers `[]` for one and `setMaxListeners`
-keeps the count under Node's own symbol without ever warning; the listener of `addAbortListener` and of `on`'s `signal`
-is an ordinary `abort` listener, which an earlier listener's `stopImmediatePropagation()` can stop; and
+keeps the count under Node's own symbol without ever warning; the listener of `addAbortListener`, of `on`'s `signal`
+and of `once`'s `signal` (on any emitter) is an ordinary `abort` listener, and `once`'s on an `EventTarget` an ordinary event listener,
+which an earlier listener's `stopImmediatePropagation()` can stop, and a `once` so stopped never settles; and
 `EventEmitterAsyncResource` has the shim's async ids. [`tests/events-statics.test.ts`](tests/events-statics.test.ts) runs
 each beside `node:events`.
