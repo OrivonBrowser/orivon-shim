@@ -4,10 +4,10 @@
 // (events-async-resource.ts). The module is `EventEmitter` itself, as in Node:
 // `require('events') === require('events').EventEmitter`, so an app subclasses it and compares it by identity.
 //
-// The statics the emitter's own code reads (`errorMonitor`, and the default of `captureRejections` through the
-// accessor on the function) are defined here; `emit` and `init` read them when they run.
+// `errorMonitor` is the symbol `emit` itself listens for (events-emitter.ts), published here as the static; the default
+// of `captureRejections` is the accessor on the function over the prototype's slot, which `init` reads.
 
-import { EventEmitter, kCapture, type EmitterFunction } from './events-emitter.js'
+import { EventEmitter, kCapture, kErrorMonitor, type EmitterFunction } from './events-emitter.js'
 import { addAbortListener } from './events-abort.js'
 import { lazyEventEmitterAsyncResource, type EventEmitterAsyncResourceClass } from './events-async-resource.js'
 import { getEventListeners, getMaxListeners, kMaxEventTargetListeners, kMaxEventTargetListenersWarned, setMaxListeners } from './events-listeners.js'
@@ -60,7 +60,7 @@ Object.defineProperty(Events, 'EventEmitterAsyncResource', {
   configurable: true
 })
 
-Events.errorMonitor = Symbol('events.errorMonitor')
+Events.errorMonitor = kErrorMonitor
 
 // orivon:locked-global -- the target is the emitter's own constructor, never a page global
 Object.defineProperties(Events, {

@@ -269,8 +269,7 @@ describe("an 'error' event", () => {
 
   it('is heard first by the listeners of errorMonitor, which do not stop the throw', () => {
     same((EE) => {
-      const monitor = NodeEmitter.errorMonitor
-      ;(EE as unknown as { errorMonitor: symbol }).errorMonitor = monitor
+      const monitor = EE.errorMonitor
       const out: unknown[] = []
       const emitter = new EE()
       emitter.on(monitor, (error) => out.push(['monitor', error]))
@@ -279,6 +278,25 @@ describe("an 'error' event", () => {
       emitter.emit('error', 'heard')
       emitter.emit(monitor, 'direct')
       return [out, failing]
+    })
+  })
+
+  it('keeps hearing the symbol it was made with when the errorMonitor static is reassigned', () => {
+    same((EE) => {
+      const original = EE.errorMonitor
+      const other = Symbol('other')
+      const out: unknown[] = []
+      try {
+        ;(EE as unknown as { errorMonitor: symbol }).errorMonitor = other
+        const emitter = new EE()
+        emitter.on(original, (error) => out.push(['original', error]))
+        emitter.on(other, (error) => out.push(['other', error]))
+        emitter.on('error', () => {})
+        emitter.emit('error', 'x')
+      } finally {
+        ;(EE as unknown as { errorMonitor: symbol }).errorMonitor = original
+      }
+      return out
     })
   })
 

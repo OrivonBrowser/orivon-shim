@@ -6,9 +6,6 @@
 // `Symbol.for('nodejs.rejection')` method or to 'error', and listeners of `EventEmitter.errorMonitor` hear every
 // 'error' first.
 //
-// `errorMonitor` and the default of `captureRejections` are read off the function as they stand when an emitter is
-// made or emits, so whichever part of the module defines them (events.ts) is the one the mechanism answers to.
-//
 // What Node's `events` does that a page cannot, and what is done instead:
 // - A failed 'error' event carries Node's `kEnhanceStackBeforeInspector` hook; only Node's own fatal-exception report
 //   reads it, so here it is a property nothing reads.
@@ -58,12 +55,11 @@ interface EmitterFunction {
   init: (this: Internals, options?: EmitterOptions) => void
   listenerCount: (emitter: Internals, type: string | symbol) => number
   defaultMaxListeners: number
-  /** Defined by events.ts: the symbol a listener of it hears each 'error' on, and the default of the `captureRejections` option. */
-  errorMonitor?: symbol
-  captureRejections?: boolean
 }
 
 const kCapture = Symbol('kCapture')
+/** The symbol a listener of it hears each 'error' on; `EventEmitter.errorMonitor` (events.ts) is this value, which `emit` reads here. */
+const kErrorMonitor = Symbol('events.errorMonitor')
 const kShapeMode = Symbol('shapeMode')
 /** Node's `Symbol.for('nodejs.rejection')`: the method an emitter may have to take the rejection of a listener's promise. */
 const kRejection = Symbol.for('nodejs.rejection')
@@ -121,7 +117,7 @@ Emitter.init = function (this: Internals, options?: EmitterOptions) {
     this[kCapture] = Boolean(options.captureRejections)
   } else {
     // Assigning the kCapture property directly saves an expensive prototype lookup in a very sensitive hot path.
-    this[kCapture] = Emitter.prototype[kCapture] || Emitter.captureRejections === true
+    this[kCapture] = Emitter.prototype[kCapture]
   }
 }
 
@@ -201,8 +197,7 @@ Emitter.prototype.emit = function emit (this: Internals, type: string | symbol, 
 
   const events = this._events
   if (events !== undefined) {
-    const monitor = Emitter.errorMonitor
-    if (doError && monitor !== undefined && events[monitor] !== undefined) this.emit(monitor, ...args)
+    if (doError && events[kErrorMonitor] !== undefined) this.emit(kErrorMonitor, ...args)
     doError &&= events.error === undefined
   } else if (!doError) return false
 
@@ -576,5 +571,5 @@ function spliceOne (list: unknown[], index: number): void {
   list.pop()
 }
 
-export { Emitter as EventEmitter, kCapture }
+export { Emitter as EventEmitter, kCapture, kErrorMonitor }
 export type { EmitterFunction, EmitterOptions }
