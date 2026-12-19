@@ -8,6 +8,10 @@
   [`server-response.ts`](server-response.ts), [`outgoing-message.ts`](outgoing-message.ts)):
   `http.createServer` over `net.Server`, hence over `orivon.net.listen`. [`https-server.ts`](https-server.ts)
   is the same server over `../net/tls.ts`'s secure listener, hence over `orivon.net.listenSecure`.
+- **WebSocket** ([`websocket.ts`](websocket.ts), with [`websocket-frames.ts`](websocket-frames.ts) the RFC 6455
+  framing, [`websocket-protocol.ts`](websocket-protocol.ts) the handshake and the arguments, and
+  [`websocket-events.ts`](websocket-events.ts) the event classes): `http.WebSocket`, `http.CloseEvent` and
+  `http.MessageEvent`, over the client above.
 - **Shared** ([`parser.ts`](parser.ts) the message framing, [`request-parser.ts`](request-parser.ts)
   the request head, [`message.ts`](message.ts) `IncomingMessage`, [`headers.ts`](headers.ts),
   [`header-validation.ts`](header-validation.ts), [`status-codes.ts`](status-codes.ts)).
@@ -34,7 +38,8 @@ README's "What it must never import".
 | `http.STATUS_CODES`, `METHODS`, `maxHeaderSize`, `validateHeaderName`, `validateHeaderValue` | |
 | **Stored only:** `maxHeadersCount`, `maxRequestsPerSocket`, `connectionsCheckingInterval`, `insecureHTTPParser`, `joinDuplicateHeaders`, `highWaterMark` and the other options Node lists | No behaviour hangs on them: no header count or per-connection request cap is applied, and the timeouts below run on their own timers instead of a periodic sweep. |
 | `https.createServer([options][, listener])`, `new https.Server()` | The same server over `orivon.net.listenSecure`: its sockets are `TLSSocket`s, so `req.socket.encrypted` is `true`. The TLS options, and those it refuses by name, are in [`../net/README.md`](../net/README.md). |
-| **Not built:** `http.setMaxIdleHTTPParsers`, `Server[Symbol.asyncDispose]` | They refuse by name or are absent. |
+| `http.setMaxIdleHTTPParsers(max)` | Checks `max` as Node does and changes nothing: there is no pool of parsers. |
+| **Not built:** `http._connectionListener`, `Server[Symbol.asyncDispose]` | They refuse by name or are absent. |
 
 ## Design notes
 
@@ -94,6 +99,39 @@ that is no `net.BlockList` throws out of the call; every request opens its own s
 socket of Node's is. `https.createServer` takes it as `net.createServer` does and keeps it as `server.blockList`
 (`ERR_INVALID_ARG_TYPE` for a value that is no list), since Node's `https.Server` is a `tls.Server`. The https client and
 `http.createServer` ignore it, as Node's do: [`../net/README.md`](../net/README.md) says what the list checks.
+
+**`http.WebSocket` is the WHATWG client over this package's own `request`**, never the page's `WebSocket`: the opening
+handshake is an ordinary request with `Upgrade: websocket` (to `http.request` for `ws:`, to `https.request` for
+`wss:`), so it needs the same `orivon.net` grant and the browser checks a `wss:` certificate as it does for any request.
+Its URL, arguments, errors and events are Node's: `http:` and `https:` are read as `ws:` and `wss:`, a fragment or a
+repeated protocol is a `SyntaxError`, `close()` takes 1000 or 3000 to 4999 and a reason of 123 bytes at most, a send
+before `open` throws `InvalidStateError`, and an `error` event is always followed by `close` with code 1006. The
+second argument may also be `{ protocols, headers }`; `dispatcher` is accepted and ignored. What it does not do:
+
+- **No extension is offered**, so `extensions` is `''` and no frame is compressed, where Node offers `permessage-deflate`.
+- **A frame, and a message in parts, is capped at 128 MiB**: one past it fails the connection with 1009. The cap bounds
+  the page's memory, since a message is held whole and, while its parts are joined, twice; Node's has no cap this low
+  (it delivers a message of 129 MiB). A frame's header costs nothing: the payload is kept as the pieces that arrive and
+  joined when the last one has, so a header that announces more than the server sends allocates nothing. Whatever else
+  goes wrong while a message is read fails the connection the same way, with a close frame (1009 for a message that
+  cannot be allocated, 1011 otherwise) and `close` 1006, and never reaches the app as an uncaught error.
+- **The opening handshake is given up after 300 s**, counted from the socket's connect, as Node's is (its HTTP client's
+  headers timeout): `error`, then `close` 1006. Making the connection has no timeout here, where Node's gives up after
+  10 s. Neither has a timeout on the closing handshake: a server that answers a close frame but never ends the
+  connection leaves the socket `CLOSING`, until the connection ends.
+- **The headers option**: the app's headers replace the defaults of a fetch (`User-Agent`, `Accept`, `Accept-Language`,
+  `Accept-Encoding`, `Pragma`, `Cache-Control`), and the handshake's own (`Connection`, `Upgrade`, `Sec-WebSocket-Key`,
+  `Sec-WebSocket-Version`, `Sec-WebSocket-Protocol`, `Sec-Fetch-Mode`) replace the app's; `Host` is dropped and `Origin`
+  passes. Names go out in lower case, where Node sends them as written. A `Sec-WebSocket-Protocol` given there with no
+  `protocols` fails the connection, where Node opens it.
+- **A port of 0** is refused as a dial of port 0 is (`ECONNREFUSED`, as the `cause`), and dials nothing: the request
+  client reads 0 as the scheme's port.
+- **An `on*` attribute keeps a function and reads anything else back as `null`**, where Node reads an object back. A
+  handler set again leaves its old place among the listeners and goes to the end, as Node's does.
+- **Listeners run on the realm's own `EventTarget`**, so a listener that throws is reported as that realm reports it.
+- **`CloseEvent` and `MessageEvent` are the realm's own classes** (a page has both, as Node has both as globals), and
+  the stand-ins of `websocket-events.ts` only stand in where the realm has none. The `error` event carries a
+  `TypeError` that names the cause, and the error behind it as `cause`.
 
 **`listen` takes the hosts `net.Server` takes.** A loopback host binds loopback only, under the
 local grant; no host asks for every interface and falls back to loopback when only the local

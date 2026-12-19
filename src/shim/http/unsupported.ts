@@ -5,7 +5,7 @@
 import { type OrivonShimError, refuseShim } from '../errors.js'
 
 /**
- * A135: every OTHER http/https member (`setMaxIdleHTTPParsers`, `WebSocket`, ...)
+ * A135: every OTHER http/https member (`_connectionListener`, ...)
  * names the gap on the default export -- the shape a bundled CJS
  * `require('http'|'https')` resolves to -- instead of reading `undefined`.
  * Shared by http/http.ts and http/https.ts so both name it the same way.
