@@ -1257,14 +1257,14 @@
         },
         {
           "level": "partial",
-          "members": ["EventEmitter"],
-          "note": "Everything is Node's, down to the `_events` layout and the errors, except the message of the error an `'error'` event with no listener throws for a value that is not an `Error`: it quotes the value as `util.inspect` writes it, which differs from Node's for a symbol, a bigint, `-0`, a `Map`, a class instance and a string holding both kinds of quote. The `code` and `context` are Node's.",
-          "report": "an unheard error event words some values unlike Node",
+          "members": ["EventEmitter", "once"],
+          "note": "Both are Node's down to the errors, with two differences. The message of the error an `'error'` event with no listener throws for a value that is not an `Error` quotes the value as `util.inspect` writes it, which differs from Node's for a symbol, a bigint, `-0`, a `Map`, a class instance and a string holding both kinds of quote; the `code` and `context` are Node's. And `once` on an `EventTarget` is a listener like any other: it does not hear an event, or an abort of its `signal`, that an earlier listener stopped with `stopImmediatePropagation()`, which Node's still hears.",
+          "report": "some error texts and a stopped EventTarget event differ",
           "absent": false
         },
         {
           "level": "full",
-          "members": ["once", "listenerCount"],
+          "members": ["listenerCount"],
           "note": "",
           "report": "",
           "absent": false

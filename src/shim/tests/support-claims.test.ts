@@ -220,6 +220,28 @@ describe('where a member works but not as Node does', () => {
     }
   })
 
+  it('events.once on an EventTarget does not hear an event an earlier listener stopped with stopImmediatePropagation, nor an abort of its signal so stopped, where Node does', async () => {
+    const { once: shimOnce } = await import('../polyfills/events.js')
+    const stopped = async (wait: (target: EventTarget) => Promise<unknown>): Promise<'resolved' | 'rejected' | 'pending'> => {
+      const target = new EventTarget()
+      target.addEventListener('x', (event) => event.stopImmediatePropagation())
+      const outcome = fate(wait(target))
+      target.dispatchEvent(new Event('x'))
+      return await outcome
+    }
+    expect(await stopped(async (target) => await shimOnce(target as never, 'x'))).toBe('pending')
+    expect(await stopped(async (target) => await once(target, 'x'))).toBe('resolved')
+    const signalStopped = async (wait: typeof shimOnce | typeof once): Promise<'resolved' | 'rejected' | 'pending'> => {
+      const controller = new AbortController()
+      controller.signal.addEventListener('abort', (event) => event.stopImmediatePropagation())
+      const outcome = fate((wait as typeof shimOnce)(new EventTarget() as never, 'y', { signal: controller.signal }))
+      controller.abort()
+      return await outcome
+    }
+    expect(await signalStopped(shimOnce)).toBe('pending')
+    expect(await signalStopped(once)).toBe('rejected')
+  })
+
   it('string_decoder strips a byte order mark and keeps the name ucs2', async () => {
     const shim = await import('../polyfills/string-decoder.js')
     const bytes = Buffer.from([0xEF, 0xBB, 0xBF, 0x61])
