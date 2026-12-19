@@ -1488,24 +1488,28 @@
         },
         {
           "level": "partial",
-          "members": ["fileURLToPath", "pathToFileURL"],
-          "note": "POSIX forms only: `{ windows: true }` is ignored, and `pathToFileURL` drops a trailing slash.",
-          "report": "only POSIX paths are handled",
-          "absent": false
-        },
-        {
-          "level": "partial",
           "members": ["parse", "format", "resolve"],
           "note": "Plain HTTP URLs match Node. `parse` keeps the brackets of an IPv6 host and does not punycode an IDN host, and `format` ignores its options object.",
           "report": "legacy parsing differs for IPv6 and IDN hosts",
           "absent": false
         },
         {
+          "level": "partial",
+          "members": ["fileURLToPath", "pathToFileURL"],
+          "note": "POSIX forms only: `{ windows: true }` is ignored, and `pathToFileURL` drops a trailing slash.",
+          "report": "only POSIX paths are handled",
+          "absent": false
+        },
+        {
           "level": "unsupported",
-          "members": [
-            "URLPattern", "domainToASCII", "domainToUnicode", "fileURLToPathBuffer", "resolveObject",
-            "urlToHttpOptions"
-          ],
+          "members": ["domainToASCII", "domainToUnicode", "resolveObject"],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["URLPattern", "fileURLToPathBuffer", "urlToHttpOptions"],
           "note": "Refuses by name when called.",
           "report": "not built: a call throws by name",
           "absent": false
