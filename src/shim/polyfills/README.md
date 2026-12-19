@@ -40,6 +40,23 @@ package, the shim's own modules included, has it.
 T26 in [`security-model.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/architecture/security-model.md) (A132). Closing that
 would be a `src/contracts/` change, not one here.
 
+**A key is its material, written byte for byte as Node writes it** ([`crypto-key-object.ts`](crypto-key-object.ts):
+`KeyObject`, `createSecretKey`, `createPublicKey`, `createPrivateKey`). The material of a key sits in a table
+there, not on the object, and `export` is the only way to read it. [`crypto-key-encoding.ts`](crypto-key-encoding.ts)
+holds the encodings of `rsa`, `rsa-pss`, `ec` (P-256, P-384, P-521, secp256k1), `ed25519` and `x25519` (PKCS#1, PKCS#8,
+SEC1, SPKI, JWK), read by the structure of the bytes as OpenSSL's decoders do, so a `type` that names another form
+still reads; an EC point keeps the form it came in (compressed, hybrid), as OpenSSL keeps it.
+[`crypto-key-encryption.ts`](crypto-key-encryption.ts) holds the passphrase forms (PBES2 and the traditional
+`DEK-Info` PEM) for AES-CBC and 3DES-CBC. [`crypto-asn1.ts`](crypto-asn1.ts) is the small DER and PEM codec and
+[`crypto-curves.ts`](crypto-curves.ts) the `bigint` curve arithmetic that derives a public key from a private one;
+neither depends on `asn1.js` or `elliptic`, which are dependencies of `crypto-browserify` and not of this package.
+[`crypto-key-args.ts`](crypto-key-args.ts) turns a `KeyObject` in the key position of `createSign`, `createVerify`,
+`publicEncrypt`, `publicDecrypt`, `privateEncrypt`, `privateDecrypt`, `createCipheriv`, `createDecipheriv` and
+`createHmac` into the PEM or bytes `crypto-browserify` reads. What the page cannot do is refused by name: a CryptoKey
+(`KeyObject.from`, `toCryptoKey`, `createPublicKey(cryptoKey)`) needs the platform's asynchronous Web Crypto, and Ed448,
+X448, DSA, DH, other curves and JWK `AKP` are key types this build has no arithmetic for. The key-handling code is JavaScript
+and not constant-time ([`../support.json`](../support.json) files the names at the `security` level).
+
 **[`util.ts`](util.ts) stands on the `util` package, and corrects it** (`d-0074`, Orivon's Rule 6, prefer mature components):
 `format`, `inspect` and the `types` predicates are costly to get right by hand. The cost is about
 thirty small pure-JS packages in any bundle importing `util`, which is every bundle using

@@ -857,12 +857,16 @@
         },
         {
           "level": "unsupported",
-          "members": [
-            "KeyObject", "createPrivateKey", "createPublicKey", "createSecretKey", "generateKey",
-            "generateKeySync", "generateKeyPair", "generateKeyPairSync"
-          ],
+          "members": ["generateKey", "generateKeySync", "generateKeyPair", "generateKeyPairSync"],
           "note": "Keys.",
-          "report": "key objects and key generation are not built",
+          "report": "key generation is not built",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["KeyObject", "createSecretKey", "createPublicKey", "createPrivateKey"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL: keys sit in page memory and nothing is constant-time. Secret, RSA, RSA-PSS, EC (P-256, P-384, P-521, secp256k1), Ed25519 and X25519 keys are read and written as PEM, DER (PKCS#1, PKCS#8, SEC1, SPKI) and JWK, byte for byte as Node writes them, and a public key can come from an X.509 certificate. Other key types and curves (Ed448, X448, DSA, DH, P-224, Brainpool, JWK `AKP`) and a CryptoKey are refused by name, as are `KeyObject.from` and `toCryptoKey`, which the platform's asynchronous Web Crypto cannot serve. A protected private key is read with a PBES2 or traditional PEM passphrase under AES-CBC or 3DES-CBC and written under those ciphers only. The error of a key that fails to decode has Node's code and message but not OpenSSL's full error stack. A `KeyObject` is accepted wherever Node takes one in `createSign`, `createVerify`, `publicEncrypt`, `publicDecrypt`, `privateEncrypt`, `privateDecrypt`, `createCipheriv`, `createDecipheriv` and `createHmac`.",
+          "report": "not constant-time: keys are handled as JavaScript",
           "absent": false
         },
         {
