@@ -583,8 +583,8 @@ describe('usingDomains', () => {
   })
 })
 
-describe('what both lanes of the module give together', () => {
-  it('lets the module and its default share every static', () => {
+describe('the module and its default export', () => {
+  it('are one function with the same statics', () => {
     for (const [, events] of both) {
       expect(events.on).toBe(events.EventEmitter.on)
       expect(events.getEventListeners).toBe(events.EventEmitter.getEventListeners)
