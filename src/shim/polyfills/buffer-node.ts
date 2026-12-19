@@ -54,7 +54,10 @@ function brand (getter: (() => unknown) | undefined, value: unknown): boolean {
 }
 
 function isAnyArrayBuffer (value: unknown): value is ArrayBuffer | SharedArrayBuffer {
-  return typeof value === 'object' && value !== null && (brand(arrayBufferLength, value) || brand(sharedArrayBufferLength, value))
+  // A view and an array are never an ArrayBuffer, and they are what nearly every call passes: the brand getter throws for
+  // anything else, which costs microseconds, so only a value that could still be one is asked.
+  if (typeof value !== 'object' || value === null || ArrayBuffer.isView(value) || Array.isArray(value)) return false
+  return brand(arrayBufferLength, value) || brand(sharedArrayBufferLength, value)
 }
 
 function isUint8Array (value: unknown): value is Uint8Array {
