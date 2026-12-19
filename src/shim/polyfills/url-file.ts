@@ -150,8 +150,7 @@ function hasEncodedSlash (pathname: string, backslash: boolean): boolean {
   return false
 }
 
-function getPathFromURLWin32 (url: FileUrlLike): string {
-  const hostname = url.hostname
+function getPathFromURLWin32 (url: FileUrlLike, hostname: string): string {
   let pathname = url.pathname
   if (hasEncodedSlash(pathname, true)) throw invalidFileUrlPath('must not include encoded \\ or / characters', url)
   pathname = pathname.replace(/\//g, '\\')
@@ -165,38 +164,44 @@ function getPathFromURLWin32 (url: FileUrlLike): string {
   return pathname.slice(1)
 }
 
-function getPathFromURLPosix (url: FileUrlLike): string {
-  if (url.hostname !== '') throw invalidFileUrlHost()
+function getPathFromURLPosix (url: FileUrlLike, hostname: string): string {
+  if (hostname !== '') throw invalidFileUrlHost()
   const pathname = url.pathname
   if (hasEncodedSlash(pathname, false)) throw invalidFileUrlPath('must not include encoded / characters', url)
   return decodeURIComponent(pathname)
 }
 
-/** The first argument of `fileURLToPath` and `fileURLToPathBuffer`: a string parsed as a URL, or a URL; anything else, or a scheme but `file:`, throws. */
-function fileUrlArgument (path: unknown): FileUrlLike {
+/**
+ * The first argument of `fileURLToPath` and `fileURLToPathBuffer`: a string parsed as a URL, or a URL; anything else, or a
+ * scheme but `file:`, throws. With it comes its host as WHATWG reads it: `localhost` is an empty host of a `file:` URL, as
+ * ada makes it, where an engine's own parser may keep it. An object that only looks like a URL keeps the host it says.
+ */
+function fileUrlArgument (path: unknown): { url: FileUrlLike, hostname: string } {
   let url: unknown = path
+  let parsedHere = path instanceof URL
   if (typeof path === 'string') {
     try {
       url = new URL(path)
     } catch {
       throw invalidUrl(path)
     }
+    parsedHere = true
   } else if (!isURL(path)) {
     throw invalidArgType('path', 'of type string or an instance of URL', path)
   }
   if ((url as FileUrlLike).protocol !== 'file:') throw invalidUrlScheme()
-  return url as FileUrlLike
+  const hostname = (url as FileUrlLike).hostname
+  return { url: url as FileUrlLike, hostname: parsedHere && hostname.toLowerCase() === 'localhost' ? '' : hostname }
 }
 
 /** Node's `url.fileURLToPath(path[, { windows }])`. */
 export function fileURLToPath (path: string | URL, options?: FileUrlOptions): string {
   const windows = (options as FileUrlOptions | null | undefined)?.windows
-  const url = fileUrlArgument(path)
-  return (windows ?? isWindows()) ? getPathFromURLWin32(url) : getPathFromURLPosix(url)
+  const { url, hostname } = fileUrlArgument(path)
+  return (windows ?? isWindows()) ? getPathFromURLWin32(url, hostname) : getPathFromURLPosix(url, hostname)
 }
 
-function getPathBufferFromURLWin32 (url: FileUrlLike): ShimBuffer {
-  const hostname = url.hostname
+function getPathBufferFromURLWin32 (url: FileUrlLike, hostname: string): ShimBuffer {
   // The bytes are decoded literally, so an encoded separator is not looked for (a Shift-JIS `%5C` is a yen sign, not a backslash).
   const pathname = url.pathname.replace(/\//g, '\\')
   const decoded = percentDecode(Buffer.from(pathname, 'utf8'))
@@ -208,8 +213,8 @@ function getPathBufferFromURLWin32 (url: FileUrlLike): ShimBuffer {
   return Buffer.from(decodedPathname.buffer as ArrayBuffer, decodedPathname.byteOffset + 1, decodedPathname.length - 1)
 }
 
-function getPathBufferFromURLPosix (url: FileUrlLike): ShimBuffer {
-  if (url.hostname !== '') throw invalidFileUrlHost()
+function getPathBufferFromURLPosix (url: FileUrlLike, hostname: string): ShimBuffer {
+  if (hostname !== '') throw invalidFileUrlHost()
   const decoded = percentDecode(Buffer.from(url.pathname, 'utf8'))
   return Buffer.from(decoded.buffer as ArrayBuffer, decoded.byteOffset, decoded.byteLength)
 }
@@ -217,8 +222,8 @@ function getPathBufferFromURLPosix (url: FileUrlLike): ShimBuffer {
 /** Node's `url.fileURLToPathBuffer(path[, { windows }])`: the path as the raw percent-decoded bytes, which a string cannot hold when they are not UTF-8. */
 export function fileURLToPathBuffer (path: string | URL, options?: FileUrlOptions): ShimBuffer {
   const windows = (options as FileUrlOptions | null | undefined)?.windows
-  const url = fileUrlArgument(path)
-  return (windows ?? isWindows()) ? getPathBufferFromURLWin32(url) : getPathBufferFromURLPosix(url)
+  const { url, hostname } = fileUrlArgument(path)
+  return (windows ?? isWindows()) ? getPathBufferFromURLWin32(url, hostname) : getPathBufferFromURLPosix(url, hostname)
 }
 
 // pathToFileURL

@@ -107,6 +107,63 @@ describe('url.fileURLToPath', () => {
   })
 })
 
+/** A `URL` that keeps `localhost` as the host of a `file:` URL, as Chromium's parser does, where ada reads it as an empty host. */
+function urlKeepingLocalhost (Real: typeof URL): typeof URL {
+  return class extends Real {
+    #local: boolean
+    constructor (input: string | URL, base?: string | URL) {
+      super(input, base)
+      this.#local = /^file:\/\/localhost(?=[/?#\\]|$)/i.test(String(input))
+    }
+
+    override get hostname (): string { return this.#local ? 'localhost' : super.hostname }
+  }
+}
+
+describe('the host localhost of a file URL', () => {
+  const RealUrl = globalThis.URL
+  afterEach(() => { vi.unstubAllGlobals() })
+  const inputs = ['file://localhost/x', 'file://LOCALHOST/x', 'file://localhost/a%20b', 'file://localhost/', 'file://localhost', 'file://localhost/C:/x', 'file://localhost/a%2Fb']
+  const nodeAnswer = (buffer: boolean, input: string, windows: Windows): unknown =>
+    outcome(() => (buffer ? nodeUrl.fileURLToPathBuffer : nodeUrl.fileURLToPath)(input, forNode(withWindows(windows)) as never))
+  const shimAnswer = (buffer: boolean, input: string, windows: Windows): unknown =>
+    outcome(() => (buffer ? fileURLToPathBuffer : fileURLToPath)(input, withWindows(windows)))
+
+  it.each(inputs)('%s is read as an empty host from a string, as Node reads it, where the parser keeps localhost', (input) => {
+    for (const buffer of [false, true]) {
+      for (const windows of WINDOWS_VALUES) {
+        const node = nodeAnswer(buffer, input, windows)
+        vi.stubGlobal('URL', urlKeepingLocalhost(RealUrl))
+        expect(new URL(input).hostname).toBe('localhost')
+        expect(shimAnswer(buffer, input, windows), `buffer ${String(buffer)} windows ${String(windows)}`).toEqual(node)
+        vi.unstubAllGlobals()
+      }
+    }
+  })
+
+  it('is read as an empty host from a URL object of the engine, and from one whose hostname is localhost in any case', () => {
+    for (const hostname of ['localhost', 'LocalHost', 'LOCALHOST']) {
+      const real = new URL('file://localhost/a%20b')
+      const object = Object.create(URL.prototype, {
+        href: { value: real.href }, protocol: { value: 'file:' }, hostname: { value: hostname }, pathname: { value: real.pathname }
+      }) as URL
+      for (const windows of WINDOWS_VALUES) {
+        expect(outcome(() => fileURLToPath(object, withWindows(windows))), `${hostname} windows ${String(windows)}`).toEqual(outcome(() => nodeUrl.fileURLToPath(real, forNode(withWindows(windows)) as never)))
+        expect(outcome(() => fileURLToPathBuffer(object, withWindows(windows))), `${hostname} buffer windows ${String(windows)}`).toEqual(outcome(() => nodeUrl.fileURLToPathBuffer(real, forNode(withWindows(windows)) as never)))
+      }
+    }
+  })
+
+  it('stays a host for an object that only looks like a URL, as Node reads it', () => {
+    const like = { href: 'file:///x', protocol: 'file:', hostname: 'localhost', pathname: '/x' }
+    for (const windows of WINDOWS_VALUES) {
+      expect(outcome(() => fileURLToPath(like as never, withWindows(windows)))).toEqual(outcome(() => nodeUrl.fileURLToPath(like as never, forNode(withWindows(windows)) as never)))
+    }
+    expect(() => fileURLToPath(like as never)).toThrow(expect.objectContaining({ code: 'ERR_INVALID_FILE_URL_HOST' }))
+    expect(fileURLToPath(like as never, { windows: true })).toBe('\\\\localhost\\x')
+  })
+})
+
 describe('url.fileURLToPathBuffer', () => {
   const urls = [
     'file:///tmp/x', 'file:///tmp/a%20b', 'file:///tmp/a%2Fb', 'file:///a%5Cb', 'file:///a%', 'file:///a%zz%', 'file:///a%e2%82%ac', 'file:///a%ff%fe', 'file:///%E4%BD%A0',
