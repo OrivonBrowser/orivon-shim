@@ -3,14 +3,13 @@
 // parse/format/resolve API older Node code still calls, which the WHATWG URL
 // does not replace (it rejects a relative URL and has no Url object).
 
-import { nodeModule } from './module-proxy.js'
+import { nodeModule, nodeModuleRefusal } from './module-proxy.js'
 // url-a
 import { domainToASCII, domainToUnicode } from './url-idna.js'
 import { Url, format, parse, resolve, resolveObject } from './url-legacy.js'
 // url-b
 import { invalidArgType } from '../arg-errors.js'
 import { refusingExport } from '../generated-refusal.js'
-import { nodeModuleRefusal } from './module-proxy.js'
 import { fileURLToPath, fileURLToPathBuffer, pathToFileURL } from './url-file.js'
 
 export const URL = globalThis.URL

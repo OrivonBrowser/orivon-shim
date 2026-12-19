@@ -32,6 +32,7 @@ import { codedError } from '../node-errors.js'
 import { NODE_IDENTITY } from '../node-identity.js'
 import { Buffer } from './buffer.js'
 import { posix, win32 } from './path-node.js'
+import { toUnicode } from './url-idna.js'
 
 /** What `fileURLToPath` reads of a URL: Node accepts anything shaped like one. */
 interface FileUrlLike {
@@ -116,7 +117,7 @@ function invalidArgValue (name: string, value: string, reason: string): TypeErro
   return codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument '${name}' ${reason}. Received ${inspected}`)
 }
 
-// Percent-decoding and the host of a UNC path.
+// Percent-decoding. The host of a UNC path is shown as Unicode by `url-idna.ts`'s `toUnicode`, as `domainToUnicode` shows it.
 
 const isHexCharByte = (byte: number | undefined): boolean => byte !== undefined && ((byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x46) || (byte >= 0x61 && byte <= 0x66))
 const hexByteToNumber = (byte: number): number => byte >= 0x61 ? byte - 0x57 : byte >= 0x41 ? byte - 0x37 : byte - 0x30
@@ -135,67 +136,6 @@ function percentDecode (input: Uint8Array): Uint8Array {
     }
   }
   return length === input.length ? output : output.subarray(0, length)
-}
-
-const PUNYCODE_BASE = 36
-const PUNYCODE_T_MIN = 1
-const PUNYCODE_T_MAX = 26
-
-function adaptBias (delta: number, points: number, first: boolean): number {
-  delta = first ? Math.floor(delta / 700) : delta >> 1
-  delta += Math.floor(delta / points)
-  let k = 0
-  while (delta > (((PUNYCODE_BASE - PUNYCODE_T_MIN) * PUNYCODE_T_MAX) >> 1)) {
-    delta = Math.floor(delta / (PUNYCODE_BASE - PUNYCODE_T_MIN))
-    k += PUNYCODE_BASE
-  }
-  return k + Math.floor(((PUNYCODE_BASE - PUNYCODE_T_MIN + 1) * delta) / (delta + 38))
-}
-
-/** The value of a punycode digit character, or the base when it is none. */
-function punycodeDigit (code: number): number {
-  if (code >= 0x30 && code <= 0x39) return code - 0x16
-  if (code >= 0x41 && code <= 0x5a) return code - 0x41
-  if (code >= 0x61 && code <= 0x7a) return code - 0x61
-  return PUNYCODE_BASE
-}
-
-/** RFC 3492's decoder for the part of a label after `xn--`; `null` for what is not punycode. */
-function decodePunycode (input: string): string | null {
-  const output: number[] = []
-  const basic = input.lastIndexOf('-')
-  for (let at = 0; at < Math.max(basic, 0); at++) {
-    const code = input.charCodeAt(at)
-    if (code >= 0x80) return null
-    output.push(code)
-  }
-  let n = 128
-  let i = 0
-  let bias = 72
-  for (let index = basic > 0 ? basic + 1 : 0; index < input.length;) {
-    const previous = i
-    for (let weight = 1, k = PUNYCODE_BASE; ; k += PUNYCODE_BASE) {
-      if (index >= input.length) return null
-      const digit = punycodeDigit(input.charCodeAt(index++))
-      if (digit >= PUNYCODE_BASE) return null
-      i += digit * weight
-      const threshold = k <= bias ? PUNYCODE_T_MIN : k >= bias + PUNYCODE_T_MAX ? PUNYCODE_T_MAX : k - bias
-      if (digit < threshold) break
-      weight *= PUNYCODE_BASE - threshold
-    }
-    const count = output.length + 1
-    bias = adaptBias(i - previous, count, previous === 0)
-    n += Math.floor(i / count)
-    i %= count
-    if (n > 0x10ffff) return null
-    output.splice(i++, 0, n)
-  }
-  return String.fromCodePoint(...output)
-}
-
-/** The host of a UNC path as Node prints it: each `xn--` label of the (already parsed, lower case) hostname decoded, the rest kept. */
-function hostToUnicode (hostname: string): string {
-  return hostname.split('.').map((label) => (label.startsWith('xn--') ? decodePunycode(label.slice(4)) ?? label : label)).join('.')
 }
 
 // fileURLToPath
@@ -217,7 +157,7 @@ function getPathFromURLWin32 (url: FileUrlLike): string {
   pathname = pathname.replace(/\//g, '\\')
   pathname = decodeURIComponent(pathname)
   // A hostname makes it a UNC path.
-  if (hostname !== '') return `\\\\${hostToUnicode(hostname)}${pathname}`
+  if (hostname !== '') return `\\\\${toUnicode(hostname)}${pathname}`
   // Otherwise it is a local path that needs a drive letter.
   const letter = (pathname.codePointAt(1) ?? 0) | 0x20
   const sep = pathname.charAt(2)
@@ -261,7 +201,7 @@ function getPathBufferFromURLWin32 (url: FileUrlLike): ShimBuffer {
   const pathname = url.pathname.replace(/\//g, '\\')
   const decoded = percentDecode(Buffer.from(pathname, 'utf8'))
   const decodedPathname = Buffer.from(decoded.buffer as ArrayBuffer, decoded.byteOffset, decoded.byteLength)
-  if (hostname !== '') return Buffer.concat([Buffer.from('\\\\', 'ascii'), Buffer.from(hostToUnicode(hostname), 'utf8'), decodedPathname])
+  if (hostname !== '') return Buffer.concat([Buffer.from('\\\\', 'ascii'), Buffer.from(toUnicode(hostname), 'utf8'), decodedPathname])
   const letter = (decodedPathname[1] ?? 0) | 0x20
   const sep = decodedPathname[2]
   if (letter < CHAR_LOWERCASE_A || letter > CHAR_LOWERCASE_Z || sep !== CHAR_COLON) throw invalidFileUrlPath('must be absolute', url)
