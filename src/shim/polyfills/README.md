@@ -57,6 +57,18 @@ neither depends on `asn1.js` or `elliptic`, which are dependencies of `crypto-br
 X448, DSA, DH, other curves and JWK `AKP` are key types this build has no arithmetic for. The key-handling code is JavaScript
 and not constant-time ([`../support.json`](../support.json) files the names at the `security` level).
 
+**`sign`, `verify` and `diffieHellman` are Node's one-shot calls over the keys' arithmetic** ([`crypto-sign-oneshot.ts`](crypto-sign-oneshot.ts),
+[`crypto-key-agreement.ts`](crypto-key-agreement.ts)). Their arguments are read in Node's order and refuse with Node's errors; a key is a
+`KeyObject` or whatever `createPrivateKey` and `createPublicKey` read, alone or in an object with the options. The work is done by
+[`crypto-rsa-signature.ts`](crypto-rsa-signature.ts) (PKCS#1 v1.5 and PSS, with OpenSSL's rules for which padding, digest and salt length a key allows),
+[`crypto-ecdsa.ts`](crypto-ecdsa.ts) (DER and IEEE P1363), [`crypto-eddsa.ts`](crypto-eddsa.ts) and the curve arithmetic of
+[`crypto-curves.ts`](crypto-curves.ts); [`crypto-sign-digest.ts`](crypto-sign-digest.ts) names the digests, md5 to sha512 and ripemd160, and
+refuses by name the ones Node has and the page does not. A failure OpenSSL reports is a `JobFailure`
+([`crypto-sign-failure.ts`](crypto-sign-failure.ts)): thrown with its `code` when the call returns its result, and handed to the callback without one
+when there is a callback, as Node's jobs do; the callback runs after the call has returned, on the page's own thread. RSA PKCS#1 v1.5 and Ed25519
+signatures are Node's bytes; an ECDSA nonce and a PSS salt are drawn from the platform's random source, so those signatures differ from one call to the next.
+`createSign` and `createVerify` stay `crypto-browserify`'s, with the limits [`../support.json`](../support.json) states.
+
 **[`util.ts`](util.ts) stands on the `util` package, and corrects it** (`d-0074`, Orivon's Rule 6, prefer mature components):
 `format`, `inspect` and the `types` predicates are costly to get right by hand. The cost is about
 thirty small pure-JS packages in any bundle importing `util`, which is every bundle using

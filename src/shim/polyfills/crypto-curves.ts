@@ -67,9 +67,9 @@ export const CURVES: readonly Curve[] = [
 export const curveByOid = (oid: string): Curve | undefined => CURVES.find((curve) => curve.oid === oid)
 export const curveByJwk = (name: unknown): Curve | undefined => CURVES.find((curve) => curve.jwk === name)
 
-const mod = (value: bigint, modulus: bigint): bigint => { const rest = value % modulus; return rest >= 0n ? rest : rest + modulus }
+export const mod = (value: bigint, modulus: bigint): bigint => { const rest = value % modulus; return rest >= 0n ? rest : rest + modulus }
 
-function power (base: bigint, exponent: bigint, modulus: bigint): bigint {
+export function power (base: bigint, exponent: bigint, modulus: bigint): bigint {
   let result = 1n
   for (let b = mod(base, modulus), e = exponent; e > 0n; e >>= 1n) {
     if ((e & 1n) === 1n) result = (result * b) % modulus
@@ -78,10 +78,10 @@ function power (base: bigint, exponent: bigint, modulus: bigint): bigint {
   return result
 }
 
-const invert = (value: bigint, modulus: bigint): bigint => power(value, modulus - 2n, modulus)
+export const invert = (value: bigint, modulus: bigint): bigint => power(value, modulus - 2n, modulus)
 
 /** A point in Jacobian coordinates, `null` for the point at infinity. */
-type Jacobian = [bigint, bigint, bigint] | null
+export type Jacobian = [bigint, bigint, bigint] | null
 
 function double (curve: Curve, point: Jacobian): Jacobian {
   if (point === null) return null
@@ -95,7 +95,7 @@ function double (curve: Curve, point: Jacobian): Jacobian {
   return [x3, mod(m * (s - x3) - 8n * ySquared * ySquared, p), (2n * y * z) % p]
 }
 
-function add (curve: Curve, left: Jacobian, right: Jacobian): Jacobian {
+export function add (curve: Curve, left: Jacobian, right: Jacobian): Jacobian {
   if (left === null) return right
   if (right === null) return left
   const { p } = curve
@@ -117,7 +117,7 @@ function add (curve: Curve, left: Jacobian, right: Jacobian): Jacobian {
 }
 
 /** `scalar` times the point `(x, y)`, as affine coordinates; `undefined` for the point at infinity. */
-function multiply (curve: Curve, scalar: bigint, x: bigint, y: bigint): { x: bigint, y: bigint } | undefined {
+export function multiply (curve: Curve, scalar: bigint, x: bigint, y: bigint): { x: bigint, y: bigint } | undefined {
   let result: Jacobian = null
   const base: Jacobian = [x, y, 1n]
   for (let bit = scalar.toString(2).length - 1; bit >= 0; bit--) {
@@ -178,7 +178,7 @@ export function decodePoint (curve: Curve, bytes: Uint8Array): { x: bigint, y: b
 }
 
 // Curve25519 (RFC 7748, RFC 8032).
-const P25519 = (1n << 255n) - 19n
+export const P25519 = (1n << 255n) - 19n
 
 /** The X25519 function of RFC 7748 on a 32-byte scalar and u-coordinate. */
 export function x25519 (scalar: Uint8Array, u: Uint8Array): Uint8Array {
@@ -221,14 +221,14 @@ export function x25519 (scalar: Uint8Array, u: Uint8Array): Uint8Array {
 /** The X25519 public key of a private key: the function applied to the base point u = 9. */
 export const x25519PublicKey = (privateKey: Uint8Array): Uint8Array => x25519(privateKey, Uint8Array.of(9, ...new Array<number>(31).fill(0)))
 
-const D25519 = mod(-121665n * invert(121666n, P25519), P25519)
-const BX25519 = 15112221349535400772501151409588531511454012693041857206046113283949847762202n
-const BY25519 = 46316835694926478169428394003475163141307993866256225615783033603165251855960n
+export const D25519 = mod(-121665n * invert(121666n, P25519), P25519)
+export const BX25519 = 15112221349535400772501151409588531511454012693041857206046113283949847762202n
+export const BY25519 = 46316835694926478169428394003475163141307993866256225615783033603165251855960n
 
 /** A point of the Ed25519 curve in extended coordinates (X, Y, Z, T). */
-type Edwards = [bigint, bigint, bigint, bigint]
+export type Edwards = [bigint, bigint, bigint, bigint]
 
-function edwardsAdd (left: Edwards, right: Edwards): Edwards {
+export function edwardsAdd (left: Edwards, right: Edwards): Edwards {
   const p = P25519
   const [x1, y1, z1, t1] = left
   const [x2, y2, z2, t2] = right

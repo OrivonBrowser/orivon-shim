@@ -19,7 +19,6 @@ export const argon2Sync = refusingExport('argon2Sync', classify)
 export const checkPrime = refusingExport('checkPrime', classify)
 export const checkPrimeSync = refusingExport('checkPrimeSync', classify)
 export const decapsulate = refusingExport('decapsulate', classify)
-export const diffieHellman = refusingExport('diffieHellman', classify)
 export const encapsulate = refusingExport('encapsulate', classify)
 export const generateKey = refusingExport('generateKey', classify)
 export const generateKeyPair = refusingExport('generateKeyPair', classify)
@@ -38,9 +37,7 @@ export const scryptSync = refusingExport('scryptSync', classify)
 export const secureHeapUsed = refusingExport('secureHeapUsed', classify)
 export const setEngine = refusingExport('setEngine', classify)
 export const setFips = refusingExport('setFips', classify)
-export const sign = refusingExport('sign', classify)
 export const timingSafeEqual = refusingExport('timingSafeEqual', classify)
-export const verify = refusingExport('verify', classify)
 
 /**
  * Node `crypto` members this file has no stand-in for: real Node exposes each
