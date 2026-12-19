@@ -3,7 +3,15 @@
 
 import { inspect } from '../util.js'
 
-export interface AssertionErrorOptions { message?: string | undefined, actual?: unknown, expected?: unknown, operator?: string }
+export interface AssertionErrorOptions {
+  message?: unknown
+  actual?: unknown
+  expected?: unknown
+  operator?: string | undefined
+  stackStartFn?: Function | undefined
+  diff?: 'simple' | 'full' | undefined
+  details?: readonly unknown[] | undefined
+}
 
 export class AssertionError extends Error {
   readonly code = 'ERR_ASSERTION'
@@ -13,7 +21,7 @@ export class AssertionError extends Error {
   readonly generatedMessage: boolean
 
   constructor (options: AssertionErrorOptions) {
-    super(options.message ?? `${inspect(options.actual)} ${options.operator ?? '=='} ${inspect(options.expected)}`)
+    super(options.message === undefined || options.message === null ? `${inspect(options.actual)} ${options.operator ?? '=='} ${inspect(options.expected)}` : String(options.message))
     this.name = 'AssertionError'
     this.actual = options.actual
     this.expected = options.expected

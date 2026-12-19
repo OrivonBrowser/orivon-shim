@@ -236,6 +236,20 @@ describe('where a member works but not as Node does', () => {
     }
   })
 
+  it('assert.throws and assert.rejects fail where Node fails: an error of another message, a function that throws before it returns a promise', async () => {
+    const shim = (await import('../polyfills/assert.js')).default as unknown as typeof nodeAssert
+    const fields = (caught: unknown): unknown => caught instanceof Error ? { code: (caught as { code?: unknown }).code, operator: (caught as { operator?: unknown }).operator, thrown: caught.message.includes('abd') } : caught
+    const sync = (call: () => void): unknown => { try { call(); return 'passed' } catch (caught) { return fields(caught) } }
+    const another = (assert: typeof nodeAssert): unknown => sync(() => { assert.throws(() => { throw new Error('abd') }, new Error('abc')) })
+    expect(another(nodeAssert)).toMatchObject({ code: 'ERR_ASSERTION', operator: 'throws' })
+    expect(another(shim)).toEqual(another(nodeAssert))
+    const asynchronous = async (assert: typeof nodeAssert): Promise<unknown> => {
+      try { await assert.rejects(() => { throw new Error('abd') }, new Error('abc')); return 'passed' } catch (caught) { return fields(caught) }
+    }
+    expect(await asynchronous(nodeAssert)).toEqual({ code: undefined, operator: undefined, thrown: true })
+    expect(await asynchronous(shim)).toEqual(await asynchronous(nodeAssert))
+  })
+
   it('url.pathToFileURL drops a trailing slash, and fileURLToPath ignores { windows: true }', async () => {
     const shim = await import('../polyfills/url.js')
     expect(shim.pathToFileURL('/tmp/').href).toBe('file:///tmp')

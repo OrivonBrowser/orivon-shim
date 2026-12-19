@@ -167,3 +167,19 @@ The platform's own classes (`URL`, `URLSearchParams`) carry no Node `inspect.cus
 object. `tests/util-inspect.test.ts` and `tests/util-format.test.ts` hold the port to `node:util` over the corpus of
 `tests/util-inspect-cases.ts`, in 24 sets of options. No package stands under the engine: `node-inspect-extracted` prints what Node prints for 4,683 of that corpus's 4,872
 cases, the port for all 4,872.
+
+**`assert`'s checks of thrown values, `CallTracker` and `partialDeepStrictEqual` are Node 24.11.1's own code** (the files of
+[`assert/`](assert/) that [`assert.ts`](assert.ts) assembles). [`expected-error.ts`](assert/expected-error.ts) is `throws`,
+`rejects`, `doesNotThrow` and `doesNotReject` with Node's `expectedException`, `compareExceptionKey`, `expectsError`,
+`expectsNoError`, `getActual` and `waitForActual`, so a class, a RegExp, a validation function, an object of values and an Error
+are compared as Node compares them and the messages are Node's; [`call-tracker.ts`](assert/call-tracker.ts) is
+`internal/assert/calltracker.js`; [`partial.ts`](assert/partial.ts) is `partialDeepStrictEqual` over `isPartialStrictEqual`;
+[`argument-errors.ts`](assert/argument-errors.ts) words the argument errors they raise (`ERR_INVALID_ARG_TYPE` over a list of
+types, `ERR_AMBIGUOUS_ARGUMENT`, `ERR_INVALID_RETURN_VALUE`, `ERR_MISSING_ARGS`, `ERR_UNAVAILABLE_DURING_EXIT`). Node calls the
+checks of a thrown value as plain functions, so the `diff` option of an `Assert` instance never reaches them, and here it does
+not either; `partialDeepStrictEqual` reads it from the instance it was taken from, through [`options.ts`](assert/options.ts).
+`CallTracker` refuses `calls` while `process._exiting` is true, read when it is called. `rejects` and `doesNotReject` accept what
+`util.types.isPromise` accepts (and an object with a `then` and a `catch`), so a promise whose prototype was removed is refused.
+The tests (`tests/assert-expected-error.test.ts`, `assert-call-tracker.test.ts`, `assert-partial.test.ts`) run each call on
+Node's `assert` beside it, over every kind of thrown value against every kind of `expected` and message, and use Node's own
+`AssertionError` unless `ORIVON_ASSERT_B_SHIM_ERROR=1` asks for this build's, so what they prove is these files' own.
