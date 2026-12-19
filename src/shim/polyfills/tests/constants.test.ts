@@ -4,7 +4,9 @@ import * as nodeOs from 'node:os'
 import { describe, expect, it } from 'vitest'
 import constants from '../constants.js'
 
-const real = createRequire(import.meta.url)('node:constants') as Record<string, string | number>
+const nodeRequire = createRequire(import.meta.url)
+const real = nodeRequire('node:constants') as Record<string, string | number>
+const nodeCrypto = nodeRequire('node:crypto') as { constants: Record<string, string | number> }
 
 /**
  * Node's own `constants` are the oracle only where Node is what the shim presents: Linux on x86-64. macOS and Windows
@@ -44,16 +46,19 @@ describe('constants', () => {
   })
 
   it('has defaultCipherList beside defaultCoreCipherList: Node\'s string, a read-only enumerable data property', () => {
-    const descriptor = Object.getOwnPropertyDescriptor(constants, 'defaultCipherList')
-    expect(descriptor).toMatchObject({ writable: false, enumerable: true, configurable: false })
-    expect(typeof constants.defaultCipherList).toBe('string')
+    expect(Object.getOwnPropertyDescriptor(constants, 'defaultCipherList')).toEqual({
+      value: nodeCrypto.constants.defaultCipherList, writable: false, enumerable: true, configurable: false
+    })
     expect(constants.defaultCipherList).toBe(constants.defaultCoreCipherList)
     expect(Object.keys(constants).slice(-2)).toEqual(['defaultCoreCipherList', 'defaultCipherList'])
-    // Node's module has it only when `crypto` was loaded before `constants` was (it copies crypto's value then).
-    if (Object.hasOwn(real, 'defaultCipherList')) {
-      expect(descriptor).toEqual(Object.getOwnPropertyDescriptor(real, 'defaultCipherList'))
-      expect(constants.defaultCoreCipherList).toBe(real.defaultCoreCipherList)
-    }
+  })
+
+  it('holds the two cipher lists at the strings Node\'s own crypto.constants carries, which constants.generated.json was edited by hand to hold', () => {
+    // Node's `constants` module has `defaultCipherList` only when `crypto` was loaded before it was (it copies crypto's value
+    // then), so crypto.constants is the oracle for both; a module that did get it takes the same value.
+    expect(constants.defaultCipherList).toBe(nodeCrypto.constants.defaultCipherList)
+    expect(constants.defaultCoreCipherList).toBe(nodeCrypto.constants.defaultCoreCipherList)
+    for (const name of ['defaultCipherList', 'defaultCoreCipherList']) if (Object.hasOwn(real, name)) expect(constants[name], name).toBe(real[name])
   })
 
   it('is data, frozen like the rest of the shim\'s constant tables', () => {
