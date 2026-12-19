@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
 import { expect, it } from 'vitest'
 import { EXPORTED_FUNCTIONS, GENERATED_MODULE, LICENCE_FILE, renderGeneratedModule, writeZstdEngine, ZSTD_VERSION } from '../../../../scripts/build-zstd-engine.js'
+import { loadZstdEngine } from '../engine.js'
 import { ZSTD_ENGINE_BYTES, ZSTD_ENGINE_DEFLATED_BASE64, ZSTD_ENGINE_SHA256, ZSTD_ENGINE_VERSION } from '../engine-wasm.generated.js'
 
 // test:changed reads src/shim/ scripts/
@@ -38,8 +39,10 @@ it('imports only the clock and the exit the engine provides', () => {
   expect(WebAssembly.Module.imports(module).map((entry) => `${entry.module}.${entry.name}`).sort()).toEqual(['wasi_snapshot_preview1.clock_time_get'])
 })
 
-it('is zstd 1.5.7, the version Node 24.11.1 embeds', () => {
+it('is zstd 1.5.7, the version Node 24.11.1 embeds, as the module itself answers', async () => {
   expect(ZSTD_VERSION).toBe('1.5.7')
+  expect(ZSTD_ENGINE_VERSION).toBe(process.versions.zstd)
+  expect((await loadZstdEngine()).version()).toBe(process.versions.zstd)
 })
 
 it('carries the BSD licence of the release it was built from, as a legal comment', () => {
