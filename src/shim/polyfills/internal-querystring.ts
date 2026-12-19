@@ -25,7 +25,7 @@
 
 import { codedError } from '../node-errors.js'
 
-export const hexTable: string[] = []
+const hexTable: string[] = []
 for (let i = 0; i < 256; ++i) hexTable[i] = '%' + (i < 16 ? '0' : '') + i.toString(16).toUpperCase()
 
 /** Node's internal/querystring `encodeStr`: the UTF-8 percent-encoding of `str` but for the characters the table lets through. */
