@@ -2,8 +2,10 @@
 // disk, and Node's own `fs` can be asked the same question beside it. `twin` adds the synchronous channel: a Worker's
 // (with `open`) or the page's (without).
 
+import { sep } from 'node:path'
 import { vi } from 'vitest'
 import type { Orivon } from '../../../../contracts/capability-api.js'
+import { asLinuxErrno } from '../../../tests/support/linux-errno.js'
 import { createRealDiskFs, type RealDiskFs } from '../../../tests/support/real-disk-fs.js'
 
 const SYNCHRONOUS = Symbol.for('orivon.synchronous')
@@ -70,9 +72,13 @@ export async function rejectionOf (run: () => Promise<unknown>): Promise<Coded |
   return undefined
 }
 
-/** An error as it is compared with Node's: constructor name, code, errno, syscall and message, with `root` taken out of every path. */
+/**
+ * An error as it is compared with Node's: constructor name, code, errno, syscall and message, with `root` taken out of
+ * every path, joined by `/` or by the host's separator. The errno is the number Node on Linux gives the code: the shim
+ * answers as Node on Linux, and Node on another host numbers a code by its system (tests/support/linux-errno.ts).
+ */
 export function shapeOf (error: Coded | undefined, root = ''): unknown {
   if (error === undefined) return undefined
-  const text = (value: string | undefined): string | undefined => value === undefined || root === '' ? value : value.replaceAll(`${root}/`, '')
-  return { name: error.constructor.name, code: error.code, errno: error.errno, syscall: error.syscall, path: text(error.path), dest: text(error.dest), message: text(error.message) }
+  const text = (value: string | undefined): string | undefined => value === undefined || root === '' ? value : value.replaceAll(`${root}/`, '').replaceAll(`${root}${sep}`, '')
+  return { name: error.constructor.name, code: error.code, errno: asLinuxErrno(error.code, error.errno), syscall: error.syscall, path: text(error.path), dest: text(error.dest), message: text(error.message) }
 }

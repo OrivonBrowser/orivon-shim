@@ -1,10 +1,12 @@
 // The chown family (ownership.ts): Node's argument checks, in Node's order and words, then the check that the path or
 // descriptor exists, and nothing set. The argument errors are held to the Node running the tests, call by call; the
-// rest was measured on Node 24.11 first.
+// rest was measured on Node 24.11 first. Node on Windows sets no owner and checks nothing, so what is held to Node's
+// answer for a path or a descriptor runs on a Linux host, whose answer the shim gives.
 
 import nodeFs from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { HOST_IS_LINUX } from '../../tests/support/linux-errno.js'
 import { answerOf, loadShim, rejectionOf, shapeOf, thrownBy, unloadShim } from './support/shim-on-disk.js'
 
 afterEach(unloadShim)
@@ -115,7 +117,7 @@ describe('chown, lchown and their forms on a path', () => {
     expect(order).toEqual(['returned', 'callback'])
   })
 
-  it('a path that is not there fails as Node fails it, naming the call and the path as written', async () => {
+  it.skipIf(!HOST_IS_LINUX)('a path that is not there fails as Node fails it, naming the call and the path as written', async () => {
     const { fs, disk } = await loadShim('worker')
     for (const syscall of ['chown', 'lchown'] as const) {
       const real = thrownBy(() => { (nodeFs[`${syscall}Sync`] as Call)(join(disk.root, 'nope'), 0, 0) })
@@ -144,7 +146,7 @@ describe('chown, lchown and their forms on a path', () => {
 })
 
 describe('fchown and fchownSync on a descriptor', () => {
-  it('fchown succeeds on a descriptor from fs.open, calls back from the event loop, and an unknown descriptor reaches the callback as EBADF', async () => {
+  it.skipIf(!HOST_IS_LINUX)('fchown succeeds on a descriptor from fs.open, calls back from the event loop, and an unknown descriptor reaches the callback as EBADF', async () => {
     const { fs } = await loadShim('worker')
     await fs.promises.writeFile('a.txt', 'x')
     const [, fd] = await answerOf((done) => { fs.open('a.txt', done as never) }) as [null, number]
@@ -158,7 +160,7 @@ describe('fchown and fchownSync on a descriptor', () => {
     await answerOf((done) => { fs.close(fd, done) })
   })
 
-  it('fchownSync succeeds on a descriptor from openSync in a Worker, and is EBADF for any other, as Node words it', async () => {
+  it.skipIf(!HOST_IS_LINUX)('fchownSync succeeds on a descriptor from openSync in a Worker, and is EBADF for any other, as Node words it', async () => {
     const { fs } = await loadShim('worker')
     await fs.promises.writeFile('a.txt', 'x')
     const fd = fs.openSync('a.txt', 'r+')

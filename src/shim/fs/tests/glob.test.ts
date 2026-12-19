@@ -5,9 +5,10 @@
 // argument are compared with Node's word for word.
 
 import * as nodeFs from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, posix } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
+import { HOST_IS_LINUX } from '../../tests/support/linux-errno.js'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
 import type { NodeDirent } from '../stats.js'
 import { EXCLUDED, PATTERNS } from './support/glob-cases.js'
@@ -102,8 +103,8 @@ describe('Node\'s own cases of fs.glob', { timeout: 60_000 }, () => {
       for (const [pattern, expected] of PATTERNS) {
         const matches = await run(fs, way, pattern, { cwd: '/orivon/app/fixtures', withFileTypes: true, exclude: (value: unknown) => { told.push(value); return false } }) as NodeDirent[]
         expect(matches.every((entry) => entry instanceof Dirent), pattern).toBe(true)
-        const named = matches.map((entry) => join(entry.parentPath, entry.name).replace('/orivon/app/fixtures/', '')).sort()
-        expect(named, pattern).toEqual(sorted(expected.map((path) => (path.startsWith('/') ? path : join(path)))))
+        const named = matches.map((entry) => posix.join(entry.parentPath, entry.name).replace('/orivon/app/fixtures/', '')).sort()
+        expect(named, pattern).toEqual(sorted(expected.map((path) => (path.startsWith('/') ? path : posix.join(path)))))
       }
       expect(told.every((value) => value instanceof Dirent)).toBe(true)
     })
@@ -131,7 +132,9 @@ describe('Node\'s own cases of fs.glob', { timeout: 60_000 }, () => {
   })
 })
 
-describe('against real Node, on a tree with no link', () => {
+// The shim walks as Node on Linux does; Node on macOS and Windows matches names without case on their disks, and Windows
+// answers its own separator, so the comparison runs on a Linux host.
+describe.skipIf(!HOST_IS_LINUX)('against real Node, on a tree with no link', () => {
   const PLAIN = ['one.txt', 'two.md', '.hidden/x.txt', 'src/a.ts', 'src/b.ts', 'src/deep/c.ts', 'src/deep/d.js', 'docs/readme.md', 'docs/guide/start.md', 'Upper.TXT']
   const PATTERNS_BESIDE = [
     '*', '*.txt', '**', '**/*', '**/*.ts', '**/*.{ts,js}', 'src/**', 'src/*/*.ts', '**/deep/*', '*/', '**/*/', '.*', '.hidden/*', '**/.hidden/**',

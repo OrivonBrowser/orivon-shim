@@ -1,7 +1,9 @@
 // `utimes`, `lutimes`, `futimes`, their Sync forms and `fs.promises.utimes` and `lutimes` against a real directory
 // (tests/support/real-disk-fs.ts). Node's own `fs` (node:fs) sets the same times on a file of its own beside, so what a
 // `stat` answers afterwards is held to Node's, to the microsecond libuv keeps; what differs (the times live in a table of
-// this realm, not on the disk) is asserted as it is. Measured on Node 24 on Linux.
+// this realm, not on the disk) is asserted as it is. Measured on Node 24 on Linux. The shim keeps times as Node on Linux
+// does; Node on macOS and Windows keeps them as their disks do (other precision, other limits, birth times that move), so
+// what is held to Node's own times runs on a Linux host.
 
 import nodeFs from 'node:fs'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -9,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
+import { HOST_IS_LINUX } from '../../tests/support/linux-errno.js'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
 
 const SYNCHRONOUS = Symbol.for('orivon.synchronous')
@@ -67,7 +70,7 @@ const GIVEN: ReadonlyArray<readonly [string, unknown, unknown]> = [
 ]
 
 describe('utimes, lutimes and their Sync forms set what Node sets', () => {
-  it.each(GIVEN)('for %s, as callback, Sync and promise forms of utimes and lutimes alike', async (_what, atime, mtime) => {
+  it.skipIf(!HOST_IS_LINUX).each(GIVEN)('for %s, as callback, Sync and promise forms of utimes and lutimes alike', async (_what, atime, mtime) => {
     const { fs, node } = await load()
     fs.writeFileSync('f', 'abc')
     nodeFs.writeFileSync(join(node, 'f'), 'abc')
@@ -89,7 +92,7 @@ describe('utimes, lutimes and their Sync forms set what Node sets', () => {
     }
   })
 
-  it('moves the change time to now and leaves the birth time where the file was, as Node does', async () => {
+  it.skipIf(!HOST_IS_LINUX)('moves the change time to now and leaves the birth time where the file was, as Node does', async () => {
     const { fs, node } = await load()
     fs.writeFileSync('f', 'abc')
     nodeFs.writeFileSync(join(node, 'f'), 'abc')
@@ -233,7 +236,7 @@ describe('the times last while the file is what it was', () => {
     expect(timesOf(fs.statSync('i')!)).toEqual({ atimeMs: 5000, mtimeMs: 6000 })
   })
 
-  it('go with a folder to its new name, the files inside as well, and over what the new name held', async () => {
+  it('go with a folder to its new name, the files inside as well', async () => {
     const { fs } = await load()
     fs.mkdirSync('d/e', { recursive: true })
     fs.writeFileSync('d/e/x', '1')
@@ -253,6 +256,11 @@ describe('the times last while the file is what it was', () => {
     fs.rmSync('other', { recursive: true })
     fs.renameSync('other2', 'other')
     expect(timesOf(fs.statSync('other/e/x')!)).toEqual({ atimeMs: 5000, mtimeMs: 6000 })
+  })
+
+  // The disk under these tests is the host's: POSIX's rename replaces an empty folder, Windows refuses with EPERM.
+  it.skipIf(process.platform === 'win32')('a folder that arrives over a folder with times takes none of them', async () => {
+    const { fs } = await load()
     fs.mkdirSync('held')
     fs.utimesSync('held', 21, 22)
     fs.mkdirSync('arrives')
@@ -398,7 +406,7 @@ describe('the arguments are checked as Node checks them, and in its order', () =
     expect(shown(failure(() => { nodeFs.utimesSync(missing, 1, 1) }))).toMatchObject({ code: 'ENOENT', syscall: 'utime' })
   })
 
-  it('a time the host cannot hold is EINVAL after the file is found, and a missing file is ENOENT first', async () => {
+  it.skipIf(!HOST_IS_LINUX)('a time the host cannot hold is EINVAL after the file is found, and a missing file is ENOENT first', async () => {
     const { fs, node } = await load()
     fs.writeFileSync('f', 'abc')
     nodeFs.writeFileSync(join(node, 'f'), 'abc')
@@ -466,7 +474,7 @@ describe('the table of times', () => {
     expect(keptTimes('many/100000', host)).toMatchObject({ atimeMs: 5000 })
   })
 
-  it('reads a time in seconds as the host holds it: whole microseconds, as libuv cuts it', async () => {
+  it.skipIf(!HOST_IS_LINUX)('reads a time in seconds as the host holds it: whole microseconds, as libuv cuts it', async () => {
     const { hostMilliseconds } = await import('../times.js')
     const real = (seconds: number): number => {
       const dir = mkdtempSync(join(tmpdir(), 'orivon-times-'))

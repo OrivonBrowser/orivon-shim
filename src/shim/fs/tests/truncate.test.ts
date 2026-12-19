@@ -6,6 +6,7 @@
 import nodeFs from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { HOST_IS_LINUX } from '../../tests/support/linux-errno.js'
 import { answerOf, loadShim, rejectionOf, shapeOf, thrownBy, unloadShim } from './support/shim-on-disk.js'
 
 afterEach(unloadShim)
@@ -242,7 +243,8 @@ describe('ftruncateSync on a descriptor from openSync', () => {
     }
   })
 
-  it('is EINVAL on a descriptor opened to read, as Node says it', async () => {
+  // Node on Windows answers EPERM here; the shim answers as Node on Linux.
+  it.skipIf(!HOST_IS_LINUX)('is EINVAL on a descriptor opened to read, as Node says it', async () => {
     const { fs, disk } = await seeded('worker')
     const real = nodeFs.openSync(join(disk.root, 'a.txt'), 'r')
     const expected = shapeOf(thrownBy(() => { nodeFs.ftruncateSync(real, 1) }))
