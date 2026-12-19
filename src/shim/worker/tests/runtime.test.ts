@@ -384,6 +384,7 @@ describe('runFork', () => {
     expect(seen?.versions['node']).toBe(NODE_IDENTITY.node)
     expect(seen?.version).toBe(`v${NODE_IDENTITY.node}`)
     expect(seen?.release.name).toBe('node')
+    expect(Object.keys(seen?.versions ?? {})).toEqual(Object.keys(NODE_IDENTITY.versions))
     expect(seen?.platform).toBe('linux')
     expect(seen?.arch).toBe('x64')
     expect('browser' in (seen ?? {})).toBe(false)

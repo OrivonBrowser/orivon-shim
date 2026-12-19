@@ -24,14 +24,22 @@ describe('process fields', () => {
   // d-0594: apps are Node-shaped, so the fields a library reads to pick its Node path say Node.
   it('answers the fields libraries read as Node does', () => {
     const { process } = install()
-    expect(process.versions).toEqual({ node: NODE_BUILTIN_EXPORTS.nodeVersion })
+    expect(process.versions).toEqual(NODE_IDENTITY.versions)
+    expect(Object.keys(process.versions)).toHaveLength(27)
+    expect(process.versions['node']).toBe(NODE_BUILTIN_EXPORTS.nodeVersion)
     expect(process.argv).toEqual([])
     expect(process.execArgv).toEqual([])
     expect(process.execPath).toBe('')
     expect(process.pid).toBeGreaterThan(0)
     expect(process.title).toBe('node')
     expect(process.arch).toBe('x64')
-    expect(process.release.name).toBe('node')
+    expect(process.release).toEqual({
+      name: 'node',
+      lts: 'Krypton',
+      sourceUrl: `https://nodejs.org/download/release/v${NODE_BUILTIN_EXPORTS.nodeVersion}/node-v${NODE_BUILTIN_EXPORTS.nodeVersion}.tar.gz`,
+      headersUrl: `https://nodejs.org/download/release/v${NODE_BUILTIN_EXPORTS.nodeVersion}/node-v${NODE_BUILTIN_EXPORTS.nodeVersion}-headers.tar.gz`
+    })
+    expect(Object.keys(process.release)).toEqual(['name', 'lts', 'sourceUrl', 'headersUrl'])
     expect(process.umask()).toBe(0o022)
   })
 

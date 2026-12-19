@@ -1796,10 +1796,10 @@
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["release", "versions"],
-          "note": "`release` is `{ name: 'node' }` and `versions` holds `node` alone.",
-          "report": "only the node entry is filled",
+          "level": "different",
+          "members": ["versions", "config", "features", "moduleLoadList"],
+          "note": "Node 24.11.1's own values, recorded from Node: they describe Node's build (`v8`, `uv`, `openssl`, `modules` and `napi` among its 27 `versions`), not the engine that runs the page. `versions` has no `electron` or `chrome`, `features.inspector` is `false` because the page has no inspector, `config` is frozen at every depth as Node freezes it, and `moduleLoadList` is the list a fresh CommonJS program has.",
+          "report": "describes Node's build, not the page's engine",
           "absent": false
         },
         {
@@ -1882,21 +1882,21 @@
           "absent": true
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": [
             "getuid", "geteuid", "getgid", "getegid", "getgroups", "setuid", "seteuid", "setgid", "setegid",
             "setgroups", "initgroups"
           ],
-          "note": "Users and groups. Each reads `undefined`.",
-          "report": "reads undefined, so a call is a TypeError",
-          "absent": true
+          "note": "The page is a user who is not root: `getuid`, `geteuid`, `getgid` and `getegid` answer 1000 and `getgroups` `[1000]`, the ids `os.userInfo()` gives. The setters answer as Node does for such a user: the own id or name changes nothing, any other id throws `EPERM, Operation not permitted`, `setgroups` and `initgroups` always end in `EPERM`, and an argument that is not an id throws Node's `ERR_INVALID_ARG_TYPE` or `ERR_OUT_OF_RANGE`. The shim knows two names, `root` and `user`, so any other name throws `ERR_UNKNOWN_CREDENTIAL`, and a number is taken to be an existing id except 4294967295, where Node asks the system.",
+          "report": "answers as a user who is not root",
+          "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["setSourceMapsEnabled"],
-          "note": "Each reads `undefined`.",
-          "report": "reads undefined, so a call is a TypeError",
-          "absent": true
+          "level": "different",
+          "members": ["setSourceMapsEnabled", "sourceMapsEnabled"],
+          "note": "A validated flag, kept where the `module` source-map functions keep it. Nothing maps a stack, so `error.stack` is never rewritten.",
+          "report": "a flag is kept, nothing maps a stack",
+          "absent": false
         },
         {
           "level": "unsupported",
@@ -1967,14 +1967,34 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": [
-            "_preload_modules", "allowedNodeEnvironmentFlags", "argv0", "config", "debugPort", "domain",
-            "features", "finalization", "moduleLoadList", "report", "sourceMapsEnabled"
+            "_preload_modules", "allowedNodeEnvironmentFlags", "argv0", "domain", "release"
           ],
-          "note": "Each reads `undefined`.",
-          "report": "reads undefined",
-          "absent": true
+          "note": "`argv0` is `'node'`, `domain` is `null`, `_preload_modules` is `[]`, and `release` is Node 24.11.1's own four keys. `allowedNodeEnvironmentFlags` is Node's set of 268 flags, which `has` finds with or without their dashes, with `_` for `-` and with a `=value` dropped, and which `add`, `delete` and `clear` leave as it is, as Node's do.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["debugPort"],
+          "note": "`9229`, validated as Node validates a write (0 or a port from 1024 to 65535). Nothing listens.",
+          "report": "validated, and nothing listens",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["finalization"],
+          "note": "`register`, `registerBeforeExit` and `unregister` over `FinalizationRegistry` and the process's `'exit'` and `'beforeExit'` events. A tab that is closing fires neither, so nothing runs then.",
+          "report": "a closing tab runs none of the callbacks",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["report"],
+          "note": "Node's settings, validated as Node validates them, and `getReport()` answers a document with Node's keys whose values are the page's: ids and versions from `process`, the heap from `performance.memory` where Chromium has it, and no native stack, libuv handles or limits. `writeReport()` writes the JSON into the site's folder where the page has `fs`, and throws the `ENOENT` a missing folder throws where it has not. `reportOnFatalError` and `reportOnUncaughtException` are kept and write nothing.",
+          "report": "a report of the page, written to the site's folder",
+          "absent": false
         }
       ]
     },

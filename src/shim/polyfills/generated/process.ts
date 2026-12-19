@@ -32,24 +32,12 @@ export const dlopen = refusingExport('dlopen', classify)
 export const execve = refusingExport('execve', classify)
 export const getActiveResourcesInfo = refusingExport('getActiveResourcesInfo', classify)
 export const getBuiltinModule = refusingExport('getBuiltinModule', classify)
-export const getegid = refusingExport('getegid', classify)
-export const geteuid = refusingExport('geteuid', classify)
-export const getgid = refusingExport('getgid', classify)
-export const getgroups = refusingExport('getgroups', classify)
-export const getuid = refusingExport('getuid', classify)
 export const hasUncaughtExceptionCaptureCallback = refusingExport('hasUncaughtExceptionCaptureCallback', classify)
-export const initgroups = refusingExport('initgroups', classify)
 export const loadEnvFile = refusingExport('loadEnvFile', classify)
 export const openStdin = refusingExport('openStdin', classify)
 export const resourceUsage = refusingExport('resourceUsage', classify)
 export const send = refusingExport('send', classify)
-export const setSourceMapsEnabled = refusingExport('setSourceMapsEnabled', classify)
 export const setUncaughtExceptionCaptureCallback = refusingExport('setUncaughtExceptionCaptureCallback', classify)
-export const setegid = refusingExport('setegid', classify)
-export const seteuid = refusingExport('seteuid', classify)
-export const setgid = refusingExport('setgid', classify)
-export const setgroups = refusingExport('setgroups', classify)
-export const setuid = refusingExport('setuid', classify)
 export const threadCpuUsage = refusingExport('threadCpuUsage', classify)
 
 /**
@@ -57,4 +45,4 @@ export const threadCpuUsage = refusingExport('threadCpuUsage', classify)
  * as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
  * Checked by the freshness test above, so a member that changes shape is still seen.
  */
-export const DATA_GAPS: readonly string[] = ["_handleQueue","_pendingMessage","_preload_modules","allowedNodeEnvironmentFlags","argv0","channel","config","connected","debugPort","domain","execPath","features","finalization","moduleLoadList","report","sourceMapsEnabled","stdin"]
+export const DATA_GAPS: readonly string[] = ["_handleQueue","_pendingMessage","channel","connected","debugPort","execPath","sourceMapsEnabled","stdin"]

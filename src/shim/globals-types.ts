@@ -101,8 +101,74 @@ export interface ProcessMembersA {
   readonly unref: (maybeRefable?: unknown) => void
 }
 
+/** What `process.report` is: the settings Node's diagnostic report has and the two calls that make one. */
+export interface ProcessReport {
+  /** Writes the report as JSON through the site's folder, or throws where the page has no `fs`; answers the file name, `''` where the file could not be opened. */
+  writeReport: (file?: string | object, err?: object) => string
+  getReport: (err?: object) => Record<string, unknown>
+  directory: string
+  filename: string
+  compact: boolean
+  excludeNetwork: boolean
+  signal: string
+  reportOnFatalError: boolean
+  reportOnSignal: boolean
+  reportOnUncaughtException: boolean
+  excludeEnv: boolean
+}
+
+/** What `process.finalization` is: the three calls of Node's experimental end-of-process hook. */
+export interface ProcessFinalization {
+  readonly register: (object: object, callback: (object: object, event: 'exit') => void) => void
+  readonly registerBeforeExit: (object: object, callback: (object: object, event: 'beforeExit') => void) => void
+  readonly unregister: (object: object) => void
+}
+
 /** The `process` members of lane process-b: identity, users, the described build. */
-export interface ProcessMembersB {}
+export interface ProcessMembersB {
+  /** Node 24.11.1's own: `name`, `lts`, `sourceUrl` and `headersUrl`. It describes Node's release, not the engine that runs the page. */
+  readonly release: Readonly<Record<string, string>>
+  /**
+   * Node's 27 entries in its order (`node`, `v8`, `uv`, `openssl`, `modules` and the rest), `node` agreeing with `version`. They
+   * name Node's components, not the engine that runs the page: `electron` and `chrome` belong to an Electron port's own build and
+   * are never here.
+   */
+  readonly versions: Readonly<Record<string, string>>
+  /** `{ target_defaults, variables }` of Node's build, frozen at every depth as Node freezes it. */
+  readonly config: Readonly<{ target_defaults: unknown, variables: unknown }>
+  /** Node's `features`, with `inspector` false: the shim has no inspector. */
+  readonly features: Readonly<Record<string, boolean | string>>
+  /** What a fresh Node program has loaded. */
+  readonly moduleLoadList: string[]
+  /** `'node'`. */
+  readonly argv0: string
+  /** `null`: nothing here installs the `domain` module's active domain. */
+  domain: unknown
+  /** `[]`: nothing preloads a module. */
+  readonly _preload_modules: string[]
+  /** Node's `NodeEnvironmentFlagsSet`: 268 flags, `has` taking the forms NODE_OPTIONS does, `add`, `delete` and `clear` doing nothing. */
+  readonly allowedNodeEnvironmentFlags: ReadonlySet<string>
+  /** `9229`, or what an app set: validated as Node validates it, and nothing listens. */
+  debugPort: number
+  /** Whether a source-map support flag was set: nothing maps a stack. The flag is the registered slot `Symbol.for('orivon.process.sourceMaps')`. */
+  readonly sourceMapsEnabled: boolean
+  readonly setSourceMapsEnabled: (enabled: boolean) => void
+  readonly finalization: ProcessFinalization
+  readonly report: ProcessReport
+  /** The user and group of `os.userInfo()`: a user who is not root. */
+  readonly getuid: () => number
+  readonly geteuid: () => number
+  readonly getgid: () => number
+  readonly getegid: () => number
+  readonly getgroups: () => number[]
+  /** The own id or name does nothing, any other id is `EPERM`, as for a user who is not root, and a name the shim does not know is `ERR_UNKNOWN_CREDENTIAL`. */
+  readonly setuid: (id: number | string) => void
+  readonly seteuid: (id: number | string) => void
+  readonly setgid: (id: number | string) => void
+  readonly setegid: (id: number | string) => void
+  readonly setgroups: (groups: ReadonlyArray<number | string>) => never
+  readonly initgroups: (user: number | string, extraGroup: number | string) => never
+}
 
 /** The `process` members of lane process-c: stdio, warnings, time and terminals. */
 export interface ProcessMembersC {}
@@ -118,12 +184,6 @@ export interface ShimProcess extends ProcessMembersA, ProcessMembersB, ProcessMe
   readonly env: Record<string, string | undefined>
   /** `v` and the Node version the shim's surface is measured against. */
   readonly version: string
-  /**
-   * `node` alone. Every other key is a build fact of a real Node or Electron that the shim cannot state honestly:
-   * `modules` and `napi` pick a native addon's binary, and Orivon runs none (natives are WebAssembly);
-   * `electron` and `chrome` belong to an Electron port's own build, which knows its Electron.
-   */
-  readonly versions: Readonly<Record<string, string>>
   readonly argv: string[]
   readonly execArgv: string[]
   /** '' : a string, as every reader expects (`path.dirname(process.execPath)`), naming no binary: there is none to run. */
@@ -133,7 +193,6 @@ export interface ShimProcess extends ProcessMembersA, ProcessMembersB, ProcessMe
   readonly title: string
   /** 'x64', os.arch()'s answer too, on every host. A library that picks a native prebuild by it finds none and fails by name, as under Node without one. */
   readonly arch: NodeIdentity['arch']
-  readonly release: { readonly name: 'node' }
   readonly stdout: ShimStdio
   readonly stderr: ShimStdio
   readonly nextTick: <Args extends readonly unknown[]>(callback: (...args: Args) => void, ...args: Args) => void
