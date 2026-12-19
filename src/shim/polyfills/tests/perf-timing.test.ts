@@ -1,10 +1,9 @@
 // What the page's `performance` gains of Node's, held to Node's own `performance`: `timerify` (its wrapper, its errors, its results),
-// `nodeTiming` (its shape), `markResourceTiming` (its assertion, then the refusal) and the install that puts them on the platform's class.
+// `nodeTiming` (its shape), `markResourceTiming` (its assertion, then no entry) and the install that puts them on the platform's class.
 
 import { createHistogram as nodeCreateHistogram, performance as nodePerformance, PerformanceEntry as NodePerformanceEntry } from 'node:perf_hooks'
 import { inspect as nodeInspect } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { OrivonShimError } from '../../errors.js'
 import { createHistogram } from '../perf-histogram.js'
 import { createLoopStart, createNodeTiming, createTimerify, installNodeMembers, markResourceTiming, pageNodeMembers, type NodeMembers } from '../perf-timing.js'
 
@@ -178,7 +177,7 @@ describe('nodeTiming has the shape of Node\'s', () => {
   })
 })
 
-describe('markResourceTiming asserts as Node\'s does, then refuses', () => {
+describe('markResourceTiming asserts as Node\'s does, then adds no entry', () => {
   it('has Node\'s length, and a name', () => {
     expect(markResourceTiming.length).toBe(nodePerformance.markResourceTiming.length)
     expect(markResourceTiming.name).toBe('markResourceTiming')
@@ -191,13 +190,36 @@ describe('markResourceTiming asserts as Node\'s does, then refuses', () => {
     expect(thrown(call(markResourceTiming as never))).toEqual(node)
   })
 
-  it.each([[''], ['local']])('refuses by name for the cache mode %j, which Node takes', (mode) => {
-    let error: unknown
-    try { markResourceTiming({ startTime: 1, endTime: 2 }, 'http://x/', 'fetch', globalThis, mode as '' | 'local', {}, 200) } catch (caught) { error = caught }
-    expect(error).toBeInstanceOf(OrivonShimError)
-    expect((error as OrivonShimError).api).toBe('performance.markResourceTiming')
-    expect((error as OrivonShimError).reason).toBe('not-applicable')
-    expect(() => nodePerformance.markResourceTiming({ startTime: 1, endTime: 2 }, 'http://x/', 'fetch', globalThis, mode as '' | 'local', {}, 200)).not.toThrow()
+  it.each([[''], ['local']])('answers undefined and throws nothing for the cache mode %j, which Node takes', (mode) => {
+    const timing = { startTime: 1, endTime: 2 }
+    expect(markResourceTiming(timing, 'http://x/', 'fetch', globalThis, mode as '' | 'local', {}, 200)).toBeUndefined()
+    expect(thrown(() => markResourceTiming(timing, 'http://x/', 'fetch', globalThis, mode as '' | 'local', {}, 200))).toBeUndefined()
+    expect(() => nodePerformance.markResourceTiming(timing as never, 'http://x/', 'fetch', globalThis, mode as '' | 'local', {} as never, 200)).not.toThrow()
+  })
+
+  it('adds no entry to the platform\'s timeline', () => {
+    const before = globalThis.performance.getEntriesByType('resource').length
+    markResourceTiming({ startTime: 1, endTime: 2 }, 'http://x/not-an-entry', 'fetch', globalThis, '', {}, 200)
+    expect(globalThis.performance.getEntriesByType('resource')).toHaveLength(before)
+    expect(globalThis.performance.getEntriesByName('http://x/not-an-entry')).toEqual([])
+  })
+
+  it('lets a fetch implementation that read it once at load call it when each response body ends, as undici does, with nothing thrown', async () => {
+    // undici reads `performance.markResourceTiming` once when it loads, then calls the bare function from the end of each body.
+    class Performance {}
+    installNodeMembers(Performance, pageNodeMembers())
+    const read = (Performance.prototype as unknown as { markResourceTiming: typeof markResourceTiming }).markResourceTiming
+    const bodyEnds = (): Promise<unknown> => new Promise((resolve, reject) => {
+      setTimeout(() => {
+        try {
+          resolve(read({ startTime: 1, endTime: 2 }, 'http://x/', 'fetch', globalThis, '', { encodedBodySize: 5, decodedBodySize: 5 }, 200))
+        } catch (error) {
+          reject(error)
+        }
+      }, 0)
+    })
+    await expect(bodyEnds()).resolves.toBeUndefined()
+    await expect(bodyEnds()).resolves.toBeUndefined()
   })
 })
 

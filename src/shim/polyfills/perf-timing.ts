@@ -3,7 +3,7 @@
 // from what a page can read, and `installNodeMembers` defines them on the platform's `Performance` class where it has none, so
 // the page's own `performance` carries them as Node's does. What a page cannot give is said where it differs: a timerified
 // call reaches the histogram but no `PerformanceObserver`, which has no way to be handed an entry of type `function`;
-// `markResourceTiming` validates and refuses, since the page's resource buffer is the browser's own.
+// `markResourceTiming` validates, then adds no entry and answers `undefined`, since the page's resource buffer is the browser's own.
 //
 // Copyright Joyent, Inc. and other Node contributors.
 //
@@ -27,7 +27,6 @@
 // USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 import { invalidArgType, receivedText } from '../arg-errors.js'
-import { refuseShim } from '../errors.js'
 import { codedError } from '../node-errors.js'
 import { eventLoopUtilization, loopIdleTime, pageLoop, type LoopEnvironment } from './perf-event-loop.js'
 import { isHistogram, validateObject } from './perf-histogram.js'
@@ -39,7 +38,7 @@ export interface NodeMembers {
   timerify: (fn: (...args: never[]) => unknown, options?: object) => (...args: unknown[]) => unknown
   eventLoopUtilization: (util1?: unknown, util2?: unknown) => unknown
   nodeTiming: object
-  markResourceTiming: (...args: unknown[]) => never
+  markResourceTiming: (...args: unknown[]) => undefined
 }
 
 // ---- timerify ----
@@ -156,15 +155,13 @@ function internalAssertion (message: string): Error & { code: string } {
 
 /**
  * Node's `markResourceTiming(timingInfo, requestedUrl, initiatorType, global, cacheMode, bodyInfo, responseStatus, deliveryType)` takes the
- * timing of one fetch, builds a `PerformanceResourceTiming` and queues it. It asserts its `cacheMode` as Node does, then refuses by name:
- * the page's resource-timing buffer is the browser's, and nothing adds an entry to it.
+ * timing of one fetch, builds a `PerformanceResourceTiming` and queues it. It asserts its `cacheMode` as Node does, then answers
+ * `undefined` and adds no entry: the page's resource-timing buffer is the browser's, and nothing adds an entry to it. A fetch
+ * implementation that reads this function once and calls it when each response body ends (undici does) goes on working.
  */
-export function markResourceTiming (_timingInfo: unknown, _requestedUrl: unknown, _initiatorType: unknown, _global: unknown, cacheMode: unknown, _bodyInfo?: unknown, _responseStatus?: unknown, _deliveryType: unknown = ''): never {
+export function markResourceTiming (_timingInfo: unknown, _requestedUrl: unknown, _initiatorType: unknown, _global: unknown, cacheMode: unknown, _bodyInfo?: unknown, _responseStatus?: unknown, _deliveryType: unknown = ''): undefined {
   if (!(cacheMode === '' || cacheMode === 'local')) throw internalAssertion("cache must be an empty string or 'local'")
-  throw refuseShim(
-    'performance.markResourceTiming', 'not-applicable',
-    "performance.markResourceTiming cannot add an entry: a page's resource-timing buffer belongs to the browser, and no API adds an entry to it."
-  )
+  return undefined
 }
 
 // ---- the page's own ----
