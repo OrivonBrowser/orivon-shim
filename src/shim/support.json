@@ -1426,10 +1426,24 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["parseEnv", "getCallSites", "diff", "setTraceSigInt", "MIMEType", "MIMEParams"],
-          "note": "Each reads as a function that refuses when called, so a test such as `if (util.styleText)` is true and the call then refuses.",
-          "report": "not built: a call throws by name",
+          "level": "full",
+          "members": ["MIMEType", "MIMEParams", "diff", "parseEnv"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["getCallSites"],
+          "note": "`getCallSites` reads the stack text the page's engine writes, so a position is the line and column of the script the page loaded (a bundle), `scriptId` is a number this build gives each script, and no more frames come back than the page's `Error.stackTraceLimit` allows, which this build never changes. A function V8 named from an assignment to a capitalised object (`Foo.run = function () {}`) reads as `run`. `options.sourceMap` is checked and has no effect: the page has no source map to read.",
+          "report": "positions are the bundle's, no script ids",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["setTraceSigInt"],
+          "note": "`setTraceSigInt` checks where it is called (a thread refuses, as in Node) and keeps nothing: no SIGINT reaches a page.",
+          "report": "does nothing: no SIGINT reaches a page",
           "absent": false
         },
         {

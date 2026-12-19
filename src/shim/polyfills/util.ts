@@ -13,6 +13,10 @@ import utilPackage from 'util/util.js'
 import { nodeModule } from './module-proxy.js'
 // util-a
 // util-b
+import { diff } from './util-diff.js'
+import { MIMEParams, MIMEType } from './util-mime.js'
+import { parseEnv } from './dotenv.js'
+import { getCallSites, setTraceSigInt } from './util-call-sites.js'
 // util-c
 import { isDeepEqual } from './deep-equal.js'
 // util-d
@@ -85,6 +89,12 @@ export const debuglog = utilPackage.debuglog
 export const format = utilPackage.format
 export const inspect = utilPackage.inspect
 // util-b
+export { diff }
+export { getCallSites }
+export { MIMEParams }
+export { MIMEType }
+export { parseEnv }
+export { setTraceSigInt }
 // util-c
 export function isDeepStrictEqual (a: unknown, b: unknown): boolean { return isDeepEqual(a, b, true) }
 // util-d
@@ -111,6 +121,12 @@ export default nodeModule('util', {
   ...utilPackage,
   // util-a
   // util-b
+  diff,
+  getCallSites,
+  MIMEParams,
+  MIMEType,
+  parseEnv,
+  setTraceSigInt,
   // util-c
   isDeepStrictEqual,
   // util-d
