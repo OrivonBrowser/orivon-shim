@@ -7,6 +7,7 @@ import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
 import { loadSqliteEngine, sqliteEngine } from '../engine.js'
 import type { Sqlite3 } from '../engine.js'
+import { C_STACK_BYTES, C_STACK_RESERVE } from '../stack.js'
 import { loadTestEngine } from './support/engine.js'
 
 // test:changed reads src/shim/sqlite/engine-types.ts
@@ -90,5 +91,27 @@ describe('the names engine-types.ts declares', () => {
   it('the VFS installer is present', async () => {
     await loadTestEngine()
     expect(typeof (sqliteEngine() as Sqlite3).vfs.installVfs).toBe('function')
+  })
+})
+
+describe('the C stack that stack.ts guards', () => {
+  it('starts where the pinned build puts it, and its far end is where the static data stops', async () => {
+    await loadTestEngine()
+    const { wasm } = sqliteEngine()
+    // Measured on the pinned build: the stack pointer of an engine with nothing running is the stack's top, and the stack
+    // is the C_STACK_BYTES below it, right after the static data (the engine's globals) and ahead of the heap. An upgrade
+    // that moves either must set C_STACK_BYTES again from these numbers before anything else.
+    const top = wasm.exports.emscripten_stack_get_current()
+    expect(top).toBe(787648)
+    const end = top - C_STACK_BYTES
+    expect(end).toBe(263360)
+    const heap = wasm.heap8u()
+    let lastStatic = end - 1
+    while (lastStatic > 0 && heap[lastStatic] === 0) lastStatic--
+    // The last static object ends within a few bytes of the stack's end, and the stack's far end is untouched: a stack
+    // larger than C_STACK_BYTES would leave a gap below `end`, a smaller one would put static data above it.
+    expect(end - lastStatic).toBeLessThan(128)
+    expect(heap.subarray(end, end + 128 * 1024).every((byte) => byte === 0)).toBe(true)
+    expect(C_STACK_RESERVE).toBeLessThan(C_STACK_BYTES / 4)
   })
 })

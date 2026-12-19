@@ -7,6 +7,7 @@ import { codedError } from '../node-errors.js'
 import type { Sqlite3 } from './engine.js'
 import { invalidArgType, invalidArgValue, invalidState, outOfRange, sqliteError } from './errors.js'
 import { exposeMethods, illegalInvocation } from './shape.js'
+import { checkCStack } from './stack.js'
 
 export type SQLInputValue = null | number | bigint | string | ArrayBufferView
 /** An anonymous parameter, or an object naming parameters. */
@@ -108,6 +109,7 @@ function flag (statement: StatementSync, value: unknown, name: string): boolean 
 export function prepareStatement (owner: object, database: DatabaseState, sql: string, forTagStore = false): StatementSync {
   const { sqlite3 } = database
   const { capi, wasm } = sqlite3
+  checkCStack(sqlite3)
   const out = wasm.allocPtr()
   let pointer: number
   database.thrown = undefined
@@ -246,6 +248,7 @@ function columnNames (state: StatementState): string[] {
 /** Steps once; anything but a row or completion is the statement's error, thrown after the statement is reset. */
 function step (state: StatementState): number {
   const { sqlite3 } = state.database
+  checkCStack(sqlite3)
   state.database.thrown = undefined
   state.stepping = true
   let rc: number

@@ -5,6 +5,7 @@
 
 import { codedError } from '../node-errors.js'
 import { invalidArgType, invalidState, sqliteError } from './errors.js'
+import { checkCStack } from './stack.js'
 import type { DatabaseState } from './statement.js'
 
 const SQLITE_ABORT = 4
@@ -138,6 +139,7 @@ export function createSessionOn (database: DatabaseState, args: readonly unknown
   }
   const { sqlite3, pointer: db } = openDatabase(database)
   const { wasm } = sqlite3
+  checkCStack(sqlite3)
   const out = wasm.allocPtr()
   const scope = wasm.scopedAllocPush()
   let pointer: number
@@ -207,6 +209,7 @@ export function applyChangesetTo (database: DatabaseState, args: readonly unknow
   const onConflict = optionalFunction(settings, 'onConflict')
   const filter = ownFunction(settings, 'filter')
   const { wasm } = sqlite3
+  checkCStack(sqlite3)
   // Once a callback throws, none runs again: the apply ends skipping every table and aborting every conflict, then the call throws.
   const raised: Array<{ readonly error: unknown }> = []
   const filterPointer = filter === undefined

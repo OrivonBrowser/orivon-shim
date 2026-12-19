@@ -13,6 +13,7 @@ import { applyChangesetTo, createSessionOn, deleteSessionsOf, type Session } fro
 import { exposeMethods, illegalInvocation } from './shape.js'
 import { createTagStore, type SQLTagStore } from './tagstore.js'
 import { codedError } from '../node-errors.js'
+import { checkCStack } from './stack.js'
 import { failureOf, finalizeStatement, prepareStatement, type DatabaseState, type StatementSync } from './statement.js'
 
 export interface DatabaseSyncOptions {
@@ -231,6 +232,7 @@ export class DatabaseSync {
   exec (sql: string): void {
     const state = live(stateOf(this))
     if (typeof sql !== 'string') throw invalidArgType('The "sql" argument must be a string.')
+    checkCStack(state.sqlite3)
     state.thrown = undefined
     if (state.sqlite3.capi.sqlite3_exec(state.pointer, sql, 0, 0, 0) !== 0) throw failureOf(state)
   }

@@ -11,6 +11,7 @@ additions says why this package). Durable: WebAssembly and the synchronous file 
 |---|---|
 | `engine.ts`, `ready.ts` | Loading the engine once; the module a bundle imports first |
 | `engine-types.ts` | The part of the package's API used, typed by hand |
+| `stack.ts` | The engine's C stack: what is left of it, checked where a call enters the engine |
 | `vfs.ts`, `files.ts`, `buffered-file.ts` | The SQLite VFS over the app's files, and the calls it makes |
 | `database.ts`, `statement.ts` | `DatabaseSync`, `StatementSync` |
 | `errors.ts`, `constants.ts`, `index.ts` | Node's error shapes, `sqlite.constants`, the module |
@@ -189,6 +190,16 @@ post-initialisation all sit behind `await`, so even an `instantiateWasm` hook th
 ([`tests/engine-surface.test.ts`](tests/engine-surface.test.ts) measures this and fails if a release
 changes it, at which point `ready.ts` can go). A top-level `await` in a module the bundle imports first
 finishes the start-up before app code runs. An explicit preload step in the fork runtime was not needed.
+
+**A callback that enters the engine again is bounded by the engine's C stack, which nothing else guards.** SQLite calls
+JavaScript (an authorizer, a function, an aggregate, a changeset callback) and the JavaScript can call the engine: an
+authorizer that prepares a statement runs itself again, about 2 KiB of C stack a level. The stack is the first thing in
+linear memory after SQLite's static data, so WebAssembly does not trap at its end: a recursion past it overwrites the
+engine's own state, and every later statement of the realm fails. `prepare`, `step`, `exec`, `createSession` and
+`applyChangeset` therefore read the stack pointer first ([`stack.ts`](stack.ts)) and throw `RangeError: Maximum call stack
+size exceeded`, as Node does for the same recursion, with 64 KiB left. The stack's size is the pinned build's, measured
+([`tests/engine-surface.test.ts`](tests/engine-surface.test.ts) fails when an upgrade moves it, and
+[`tests/c-stack.test.ts`](tests/c-stack.test.ts) holds the recursions).
 
 **The VFS is `unix-none`'s locking with a rollback journal or a write-ahead log.** `xLock` and `xUnlock` succeed and
 `xCheckReservedLock` answers "no": nothing else writes a file this connection uses, which `xOpen` makes true within one

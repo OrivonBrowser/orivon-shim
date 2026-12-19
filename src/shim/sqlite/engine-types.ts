@@ -79,6 +79,8 @@ export interface SqliteStruct {
 
 /** The engine's own exports: the C functions, called with raw pointers and 64-bit integers as `bigint`. */
 export interface SqliteExports {
+  /** The C stack pointer: the engine's own export, read to see how much of the stack a nested call has left. */
+  emscripten_stack_get_current (): Pointer
   /** Frees a buffer SQLite allocated and handed over (a changeset). */
   sqlite3_free (pointer: Pointer): void
   /** The session extension: `schema` and `table` are C strings, and `table` is 0 for every table. */
