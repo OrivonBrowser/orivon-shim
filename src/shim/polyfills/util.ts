@@ -1,36 +1,32 @@
-// `util` module target (module-map.ts). The `util` package supplies types, deprecate, callbackify and the legacy isX
-// helpers: the parts most costly to get right by hand. Node's own engine supplies format, formatWithOptions, inspect,
-// stripVTControlCharacters, styleText and debuglog (util-inspect.ts and the files beside it). This file adds what the
-// package gets wrong or predates: a promisify keyed on Node's registry symbol
-// (the package's own is a private Symbol no library can set), inherits with
-// Node's setPrototypeOf semantics (the package's `inherits` replaces the
-// prototype, dropping methods already on it), isDeepStrictEqual, the
-// TextEncoder/TextDecoder Node re-exports, and the `types` checks of a kind with an internal slot (brand-checks.ts: the
-// package answers from a tag or a prototype, which an impostor carries). README.md's Design notes has why
-// the package is used despite its dependency tree.
+// `util` module target (module-map.ts). Node's own code supplies format, formatWithOptions, inspect,
+// stripVTControlCharacters, styleText and debuglog (util-inspect.ts and the files beside it), the deep comparisons
+// (deep-equal.ts), parseArgs, MIMEType, diff, parseEnv, getCallSites, callbackify, deprecate, the system errors and the
+// abort helpers (the util-*.ts files beside this one). The `util` package supplies isArray, _extend, the legacy isX
+// helpers and the base of `types`. This file adds what the package gets wrong or predates: a promisify keyed on Node's
+// registry symbol (the package's own is a private Symbol no library can set), inherits with Node's setPrototypeOf
+// semantics (the package's `inherits` replaces the prototype, dropping methods already on it), the TextEncoder and
+// TextDecoder Node re-exports, toUSVString, and the `types` checks of a kind with an internal slot (brand-checks.ts: the
+// package answers from a tag or a prototype, which an impostor carries). README.md's Design notes has why the package
+// is used despite its dependency tree.
 
 import utilPackage from 'util/util.js'
+import * as brandChecks from './brand-checks.js'
+import { isDeepStrictEqual } from './deep-equal.js'
+import { parseEnv } from './dotenv.js'
 import { nodeModule } from './module-proxy.js'
-// util-a
+import { aborted, transferableAbortController, transferableAbortSignal } from './util-abort.js'
+import { getCallSites, setTraceSigInt } from './util-call-sites.js'
+import { callbackify } from './util-callbackify.js'
 import { debuglog } from './util-debuglog.js'
+import { deprecate } from './util-deprecate.js'
+import { diff } from './util-diff.js'
 import { format, formatWithOptions } from './util-format.js'
 import { inspect } from './util-inspect.js'
 import { stripVTControlCharacters } from './util-inspect-width.js'
-import { styleText } from './util-style.js'
-// util-b
-import { diff } from './util-diff.js'
 import { MIMEParams, MIMEType } from './util-mime.js'
-import { parseEnv } from './dotenv.js'
-import { getCallSites, setTraceSigInt } from './util-call-sites.js'
-// util-c
-import { isDeepStrictEqual } from './deep-equal.js'
 import { parseArgs } from './util-parse-args.js'
-// util-d
-import { aborted, transferableAbortController, transferableAbortSignal } from './util-abort.js'
-import { callbackify } from './util-callbackify.js'
-import { deprecate } from './util-deprecate.js'
+import { styleText } from './util-style.js'
 import { _errnoException, _exceptionWithHostPort, getSystemErrorMap, getSystemErrorMessage, getSystemErrorName } from './util-system-errors.js'
-import * as brandChecks from './brand-checks.js'
 
 // Typed as `Function`, matching @types/node's own signature for
 // util.inherits -- callers pass an ordinary pre-ES6-class constructor
@@ -90,29 +86,28 @@ export const TextDecoder = globalThis.TextDecoder
 export const isArray = utilPackage.isArray
 export const _extend = utilPackage._extend
 
-// The named exports and the members of the default export are grouped by the names built together, so a block
-// changes without touching its neighbours: util-a the inspect engine and what formats through it (format, inspect,
-// debuglog, styleText), util-b MIME types, diff, dotenv and call sites, util-c deep comparison and argument
-// parsing, util-d system errors, deprecation, abort signals and the type checks.
-// util-a
-export { debuglog, debuglog as debug, format, formatWithOptions, inspect, stripVTControlCharacters, styleText }
-// util-b
-export { diff }
-export { getCallSites }
-export { MIMEParams }
-export { MIMEType }
-export { parseEnv }
-export { setTraceSigInt }
-// util-c
-export { isDeepStrictEqual, parseArgs }
-// util-d
+export { debuglog as debug }
 export {
   aborted,
   callbackify,
+  debuglog,
   deprecate,
+  diff,
+  format,
+  formatWithOptions,
+  getCallSites,
   getSystemErrorMap,
   getSystemErrorMessage,
   getSystemErrorName,
+  inspect,
+  isDeepStrictEqual,
+  MIMEParams,
+  MIMEType,
+  parseArgs,
+  parseEnv,
+  setTraceSigInt,
+  stripVTControlCharacters,
+  styleText,
   transferableAbortController,
   transferableAbortSignal,
   _errnoException,
@@ -141,40 +136,35 @@ export * from './generated/util.js'
 
 export default nodeModule('util', {
   ...utilPackage,
-  // util-a
-  debug: debuglog,
-  debuglog,
-  format,
-  formatWithOptions,
-  inspect,
-  stripVTControlCharacters,
-  styleText,
-  // util-b
-  diff,
-  getCallSites,
-  MIMEParams,
-  MIMEType,
-  parseEnv,
-  setTraceSigInt,
-  // util-c
-  isDeepStrictEqual,
-  parseArgs,
-  // util-d
   aborted,
   callbackify,
+  debug: debuglog,
+  debuglog,
   deprecate,
+  diff,
+  format,
+  formatWithOptions,
+  getCallSites,
   getSystemErrorMap,
   getSystemErrorMessage,
   getSystemErrorName,
+  inherits,
+  inspect,
+  isDeepStrictEqual,
+  MIMEParams,
+  MIMEType,
+  parseArgs,
+  parseEnv,
+  promisify,
+  setTraceSigInt,
+  stripVTControlCharacters,
+  styleText,
+  TextDecoder,
+  TextEncoder,
   toUSVString,
   transferableAbortController,
   transferableAbortSignal,
-  _errnoException,
-  _exceptionWithHostPort,
   types,
-  // in no block
-  inherits,
-  promisify,
-  TextEncoder,
-  TextDecoder
+  _errnoException,
+  _exceptionWithHostPort
 })

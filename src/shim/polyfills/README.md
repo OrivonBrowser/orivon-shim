@@ -41,7 +41,9 @@ T26 in [`security-model.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/ma
 would be a `src/contracts/` change, not one here.
 
 **[`util.ts`](util.ts) stands on the `util` package, and corrects it** (`d-0074`, Orivon's Rule 6, prefer mature components):
-the `types` predicates, `deprecate` and `callbackify` are costly to get right by hand. The cost is about
+the `types` predicates are costly to get right by hand, and `isArray`, `_extend` and the legacy `is*` helpers are the package's
+own. `inspect`, `format`, `callbackify`, `deprecate` and the rest of what Node's `util` does are Node's own code, in the files
+named below. The cost is about
 thirty small pure-JS packages in any bundle importing `util`, which is every bundle using
 `stream`. The package reads `process.env.NODE_DEBUG` at load, so it needs the `process` global
 installed first. What `util.ts` replaces, and why: its header.
@@ -148,8 +150,8 @@ cases, the port for all 4,872.
 **`util`'s MIME types, diff, dotenv parser and call sites are Node's code or Node's grammar, held to Node.**
 [`util-mime.ts`](util-mime.ts) is `MIMEType` and `MIMEParams` of `lib/internal/mime.js` (the WHATWG MIME Sniffing parser, with
 the parameters parsed on first use), [`myers-diff.ts`](myers-diff.ts) is `lib/internal/assert/myers_diff.js` (`myersDiff`,
-`printMyersDiff`, `printSimpleMyersDiff`: `util.diff` in [`util-diff.ts`](util-diff.ts) and `assert`'s messages share it),
-and [`dotenv.ts`](dotenv.ts) is Node's C++ dotenv grammar (`util.parseEnv`, and what `process.loadEnvFile` reads) written as
+`printMyersDiff`, `printSimpleMyersDiff`: `util.diff` in [`util-diff.ts`](util-diff.ts) is built on it),
+and [`dotenv.ts`](dotenv.ts) is Node's C++ dotenv grammar (`util.parseEnv`) written as
 the same steps over one string, quirks included. Each is tested against `node:util` beside it over hand-written and seeded
 inputs. [`util-call-sites.ts`](util-call-sites.ts) is the one that cannot match: `getCallSites` parses the text of the page's
 own V8 stack, so positions are the bundle's and no more frames come back than the page's `Error.stackTraceLimit`, which it
@@ -164,8 +166,8 @@ JavaScript. It exports `isDeepEqual(a, b, strict)`, `isDeepStrictEqual(a, b, ski
 regexp's `lastIndex`, float zeros and `NaN`, sets and maps by Node's pool algorithm and a sparse array are answered as Node
 answers them. A `KeyObject` and a `CryptoKey` are compared as plain objects, because this module reaches neither class, a
 typed array of more than 65,536 elements is not asked for named own properties (the engine lists every index of one with
-them, which costs 170 ms per million and fails at ten million), and `isNativeError` asks `Error.isError` (an engine without
-it answers from the string tag). `tests/comparisons-node.test.ts`
+them, which costs 170 ms per million and fails at ten million). `isNativeError` is the one of
+[`brand-checks.ts`](brand-checks.ts), which `util.types` and `inspect` ask too. `tests/comparisons-node.test.ts`
 runs Node's `util.isDeepStrictEqual` and `assert`'s `deepEqual`, `deepStrictEqual`, `Assert({ skipPrototype })` and
 `partialDeepStrictEqual` beside it over a corpus of every kind of value and over seeded random pairs, each way round.
 
