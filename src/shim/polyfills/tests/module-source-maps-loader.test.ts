@@ -132,6 +132,18 @@ describe('module.findSourceMap over the shim loader', () => {
   })
 })
 
+describe('a map comment Node cannot read', () => {
+  it.each([['a base64 data URL with no data', 'data:application/json;base64'], ['an address that is not one', 'http://']])('fails the require of the file, as Node does, for %s', (_name, value) => {
+    files.set('lib/odd.js', `exports.odd = 1\n//# sourceMappingURL=${value}\n`)
+    setSourceMapsSupport(true)
+    expect(() => require()('./lib/odd')).toThrow()
+    expect(Module._cache[`${VIRTUAL_ROOT}/lib/odd.js`]).toBeUndefined()
+    expect(moduleNamespace.findSourceMap(`${VIRTUAL_ROOT}/lib/odd.js`)).toBeUndefined()
+    setSourceMapsSupport(false)
+    expect(require()('./lib/odd')).toEqual({ odd: 1 })
+  })
+})
+
 describe('the members of module this lane owns', () => {
   it('are on the class and as named exports, the same objects', () => {
     for (const name of ['SourceMap', 'constants', 'enableCompileCache', 'findSourceMap', 'flushCompileCache', 'getCompileCacheDir', 'getSourceMapsSupport', 'setSourceMapsSupport'] as const) {
