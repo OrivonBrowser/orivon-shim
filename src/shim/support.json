@@ -749,17 +749,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["getCACertificates", "setDefaultCACertificates"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
-          "absent": false
-        },
-        {
-          "level": "unsupported",
-          "members": ["rootCertificates"],
-          "note": "Each reads as a function that refuses when called, so a comparison with the value never matches.",
-          "report": "reads a function, not the value",
+          "level": "different",
+          "members": ["rootCertificates", "getCACertificates", "setDefaultCACertificates"],
+          "note": "`rootCertificates` and `getCACertificates('bundled')` are Node 24.11.1's 146 roots, frozen: a bundle that uses `tls` as an object carries about 210 KB more. The browser verifies against its own store, which a page cannot read, so `getCACertificates('system')` and `('extra')` answer an empty list and `('default')` is the bundled list until `setDefaultCACertificates` sets one. That call reads the certificates and rejects what Node rejects, keeps them in the order given (Node answers in its store's order), and from then on `tls.connect` and `https.request` send the list as `ca` when a call names none; the browser then also checks each address the name resolves to against the site's permission, as it does for any connection that names its own `ca`. `createServer` is not affected. The browser accepts a `ca` of 64 entries and 512 KiB at most, so `[...rootCertificates, mine]` is refused: join the PEMs into one string.",
+          "report": "the browser's own store decides; the system list is empty",
           "absent": false
         }
       ]
