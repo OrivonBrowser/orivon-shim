@@ -11,10 +11,7 @@ import { otherNetMember } from '../net.js'
 
 const classify = otherNetMember
 
-export const BlockList = refusingExport('BlockList', classify)
-export const SocketAddress = refusingExport('SocketAddress', classify)
 export const _createServerHandle = refusingExport('_createServerHandle', classify)
-export const _normalizeArgs = refusingExport('_normalizeArgs', classify)
 export const getDefaultAutoSelectFamily = refusingExport('getDefaultAutoSelectFamily', classify)
 export const getDefaultAutoSelectFamilyAttemptTimeout = refusingExport('getDefaultAutoSelectFamilyAttemptTimeout', classify)
 export const setDefaultAutoSelectFamily = refusingExport('setDefaultAutoSelectFamily', classify)
