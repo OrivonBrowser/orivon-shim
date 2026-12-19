@@ -9,12 +9,21 @@ function withSeparators (value: number): string {
   return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, '_')
 }
 
+/** A received string as Node shows it: cut to 25 characters and `...` beyond 28, in the first quotes it does not contain. */
+function shownString (value: string): string {
+  const text = value.length > 28 ? `${value.slice(0, 25)}...` : value
+  if (!text.includes("'")) return `'${text}'`
+  if (!text.includes('"')) return `"${text}"`
+  if (!text.includes('`') && !text.includes('${')) return `\`${text}\``
+  return `'${text}'`
+}
+
 /** The `Received ...` tail of an ERR_INVALID_ARG_TYPE message. */
 export function receivedText (value: unknown): string {
   if (value === undefined || value === null) return `Received ${String(value)}`
   if (typeof value === 'function') return `Received function ${value.name}`
   if (typeof value === 'object') return `Received an instance of ${value.constructor?.name ?? 'Object'}`
-  const shown = typeof value === 'string' ? `'${value}'` : String(value)
+  const shown = typeof value === 'string' ? shownString(value) : typeof value === 'bigint' ? `${value}n` : Object.is(value, -0) ? '-0' : String(value)
   return `Received type ${typeof value} (${shown})`
 }
 

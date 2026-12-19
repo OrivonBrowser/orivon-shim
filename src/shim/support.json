@@ -440,17 +440,17 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["matchesGlob", "_makeLong"],
-          "note": "Refuse by name.",
-          "report": "not built: a call throws by name",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["win32"],
-          "note": "Every `path.win32` function is missing: `win32` reads as a function with no members, so `path.win32.join` throws a bare `TypeError`.",
-          "report": "the Windows flavour is not built",
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]
@@ -478,17 +478,17 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["matchesGlob", "_makeLong"],
-          "note": "Refuse by name.",
-          "report": "not built: a call throws by name",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["win32"],
-          "note": "Reads as a function with no members.",
-          "report": "the Windows flavour is not built",
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]

@@ -51,12 +51,13 @@ describe('subpath targets', () => {
 })
 
 describe('package-backed wrappers', () => {
-  it('path keeps path-browserify\'s answers and refuses win32 by name', async () => {
+  it('path keeps path-browserify\'s answers and has Node\'s own win32 beside them', async () => {
     const path = await import('../polyfills/path.js')
     expect(path.join('/orivon/app', 'a', '..', 'b')).toBe('/orivon/app/b')
     expect(path.default.basename('/x/y.txt', '.txt')).toBe('y')
-    const { win32 } = path.default as unknown as { win32: () => unknown }
-    expect(refusalOf(() => win32())).toMatchObject({ name: 'OrivonShimError', api: 'path.win32' })
+    const { win32 } = path.default as unknown as { win32: { join: (...parts: string[]) => string } }
+    expect(win32.join('C:\\app', 'a', '..', 'b')).toBe('C:\\app\\b')
+    expect(path.win32).toBe(win32)
   })
 
   it('crypto keeps crypto-browserify\'s hashes and adds the platform\'s Web Crypto members', async () => {

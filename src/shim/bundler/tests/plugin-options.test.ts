@@ -117,7 +117,7 @@ describe('modules: shared', () => {
     // The module behind the free name `process` is an input of every such build, and in no bundle that never names it.
     // An `import` of a module whose object answers names it does not own goes through the ES module over the module's stub.
     expect(inputs.sort()).toEqual([
-      'main.js', 'orivon-shim-free:process', 'orivon-shim-shared-names:fs', 'orivon-shim-shared-names:path',
+      'main.js', 'orivon-shim-free:process', 'orivon-shim-shared-names:fs',
       'orivon-shim-shared:electron', 'orivon-shim-shared:events', 'orivon-shim-shared:fs', 'orivon-shim-shared:path'
     ])
     expect(text).not.toContain('runtime.process')

@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NODE_BUILTIN_EXPORTS } from '../node-builtin-exports.js'
 import type { SupportModule, SupportTable } from '../support-table.js'
-import { electronProblems, loadElectron, loadSurface, memberProblems, notARefusal } from './support/support-surface.js'
+import { electronProblems, loadElectron, loadSurface, memberProblems, notARefusal, type Surface } from './support/support-surface.js'
 
 const table = JSON.parse(readFileSync(fileURLToPath(new URL('../support.json', import.meta.url)), 'utf8')) as SupportTable
 const nodeModules = table.modules.filter((module) => module.runtime === 'node')
@@ -79,7 +79,10 @@ describe('refusal and presence as a row means them', () => {
   it('a table that files a working member as unsupported, or a refusal as working, is found out', async () => {
     const surface = await loadSurface('path')
     expect(memberProblems(surface, 'path', 'join', 'unsupported', false)[0]).toMatch(/marked unsupported but a call/)
-    expect(memberProblems(surface, 'path', 'win32', 'full', false)[0]).toMatch(/is a refusal|reads undefined/)
+    const refusing = (): never => { throw new Error('refuses') }
+    const held: Surface = { def: { gone: undefined, refuses: refusing }, ns: undefined, judgedBy: 'default' }
+    expect(memberProblems(held, 'path', 'gone', 'full', false)[0]).toMatch(/reads undefined/)
+    expect(memberProblems(held, 'path', 'refuses', 'full', false)[0]).toMatch(/is a refusal/)
     expect(memberProblems(surface, 'path', 'join', 'unsupported', true)[0]).toMatch(/marked absent but reads function/)
     expect(memberProblems(surface, 'path', 'join', 'full', false)).toEqual([])
   })
