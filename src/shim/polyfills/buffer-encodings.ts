@@ -23,6 +23,9 @@ export function encodingOf (name: unknown): Encoding | undefined {
   }
 }
 
+/** The typed array's own `subarray`: a Buffer's is replaced, and these codecs must not depend on it. */
+const subarrayOf = (bytes: Uint8Array, start: number, end: number): Uint8Array => Uint8Array.prototype.subarray.call(bytes, start, end)
+
 const textEncoder = new TextEncoder()
 const utf8Decoder = new TextDecoder('utf-8', { fatal: false, ignoreBOM: true })
 
@@ -30,7 +33,7 @@ const utf8Decoder = new TextDecoder('utf-8', { fatal: false, ignoreBOM: true })
 function unitsToString (bytes: Uint8Array, start: number, end: number, mask: number): string {
   let out = ''
   for (let at = start; at < end; at += 8192) {
-    const piece = Array.from(bytes.subarray(at, Math.min(at + 8192, end)), (byte) => byte & mask)
+    const piece = Array.from(subarrayOf(bytes, at, Math.min(at + 8192, end)), (byte) => byte & mask)
     out += String.fromCharCode(...piece)
   }
   return out
@@ -126,7 +129,7 @@ const HEX_DIGITS = '0123456789abcdef'
 export function writeEncoded (bytes: Uint8Array, encoding: Encoding, text: string, offset: number, capacity: number): number {
   switch (encoding) {
     case 'utf8':
-      return textEncoder.encodeInto(text, bytes.subarray(offset, offset + capacity)).written
+      return textEncoder.encodeInto(text, subarrayOf(bytes, offset, offset + capacity)).written
     case 'ucs2': {
       const units = Math.min(text.length, capacity >> 1)
       for (let at = 0; at < units; at++) {
@@ -163,7 +166,7 @@ export function encodeString (text: string, encoding: Encoding): Uint8Array {
   if (encoding === 'utf8') return textEncoder.encode(text)
   const room = encoding === 'ucs2' ? text.length * 2 : encoding === 'hex' ? text.length >> 1 : encoding === 'base64' || encoding === 'base64url' ? Math.ceil(text.length * 3 / 4) + 3 : text.length
   const bytes = new Uint8Array(room)
-  return bytes.subarray(0, writeEncoded(bytes, encoding, text, 0, room))
+  return subarrayOf(bytes, 0, writeEncoded(bytes, encoding, text, 0, room))
 }
 
 /** `Buffer.byteLength` for a string: Node's estimate, which for base64 reads the padding and not the characters between. */
@@ -189,7 +192,7 @@ export function encodedLength (text: string, encoding: Encoding): number {
 /** The text of `bytes[start, end)` in `encoding`, as Node's `<encoding>Slice` reads it. */
 export function decodeBytes (bytes: Uint8Array, encoding: Encoding, start: number, end: number): string {
   switch (encoding) {
-    case 'utf8': return utf8Decoder.decode(bytes.subarray(start, end))
+    case 'utf8': return utf8Decoder.decode(subarrayOf(bytes, start, end))
     case 'ucs2': {
       const units = (end - start) >> 1
       let out = ''

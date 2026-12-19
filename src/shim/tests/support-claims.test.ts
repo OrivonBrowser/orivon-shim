@@ -16,7 +16,7 @@ import nodePath from 'node:path'
 import { StringDecoder as NodeStringDecoder } from 'node:string_decoder'
 import { setTimeout as nodeSleep } from 'node:timers/promises'
 import { randomFillSync as nodeRandomFillSync } from 'node:crypto'
-import { constants as nodeBufferConstants } from 'node:buffer'
+import { constants as nodeBufferConstants, kStringMaxLength as nodeBufferKStringMaxLength } from 'node:buffer'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createServerFactory } from '../net/server.js'
 import { createServer as createHttpServer, kListen } from '../http/server.js'
@@ -247,13 +247,17 @@ describe('where a member works but not as Node does', () => {
     expect(await fate(nodeSleep('abc' as never, 'v'))).toBe('rejected')
   })
 
-  it('buffer lacks base64url and copyBytesFrom, and reports a smaller kMaxLength', async () => {
+  it('buffer has base64url and copyBytesFrom and reports Node\'s limits, and is still not Node\'s own class', async () => {
     const shim = await import('../polyfills/buffer.js')
-    expect(() => shim.Buffer.from('a').toString('base64url' as never)).toThrow(/Unknown encoding/)
-    expect(Buffer.from('a').toString('base64url')).toBe('YQ')
-    expect((shim.Buffer as unknown as { copyBytesFrom?: unknown }).copyBytesFrom).toBeUndefined()
-    expect(shim.kMaxLength).toBe(2147483647)
-    expect(nodeBufferConstants.MAX_LENGTH).toBe(9007199254740991)
+    expect(shim.Buffer.from('a').toString('base64url')).toBe(Buffer.from('a').toString('base64url'))
+    expect(typeof (shim.Buffer as unknown as typeof Buffer).copyBytesFrom).toBe('function')
+    expect(shim.kMaxLength).toBe(nodeBufferConstants.MAX_LENGTH)
+    expect(shim.kStringMaxLength).toBe(nodeBufferKStringMaxLength)
+    expect({ ...shim.constants }).toEqual({ ...nodeBufferConstants })
+    expect(shim.default.constants).toBe(shim.constants)
+    // What keeps `Buffer` partial: the package's own marker, which Node's class does not carry.
+    expect((shim.Buffer as unknown as { TYPED_ARRAY_SUPPORT?: boolean }).TYPED_ARRAY_SUPPORT).toBe(true)
+    expect((Buffer as unknown as { TYPED_ARRAY_SUPPORT?: boolean }).TYPED_ARRAY_SUPPORT).toBeUndefined()
   })
 
   it('zlib.codes is on the default export only, without the -4 and -6 entries', async () => {

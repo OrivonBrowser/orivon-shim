@@ -14,6 +14,7 @@
 // In the tab, in a Worker, and in a frame that already has a `process`, it does nothing.
 
 import bufferPackage from 'buffer/'
+import { installNodeBuffer } from '../polyfills/buffer-node.js'
 import { tabOf } from '../../shim-electron/hidden-frame.js'
 import { crossingOf } from '../../shim-electron/realm-crossing.js'
 import { RUNTIME_GLOBAL, type RealmGlobal } from '../../shim-electron/seams.js'
@@ -25,6 +26,7 @@ export function giveFrameGlobals (frame: RealmGlobal): void {
   const tab = tabOf(frame)?.tab
   if (tab === undefined) return
   installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }, frame as unknown as GlobalsTarget)
+  installNodeBuffer(bufferPackage.Buffer as unknown as Parameters<typeof installNodeBuffer>[0])
   const target = frame
   Object.defineProperty(target, 'Buffer', { value: bufferPackage.Buffer, writable: true, configurable: true, enumerable: false })
   // A literal of this module, which the frame evaluates: the frame's own object, holding the tab's strings.

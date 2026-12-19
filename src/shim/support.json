@@ -1163,15 +1163,15 @@
         {
           "level": "partial",
           "members": ["Buffer"],
-          "note": "Lacks `copyBytesFrom`, a few prototype methods and the `base64url` encoding.",
-          "report": "no base64url encoding",
+          "note": "Every static and prototype method of Node 24, with its argument checks, error codes and messages, the 8 KiB pool and the `base64url` encoding, on the `buffer` package's class. That class keeps its own `_isBuffer` and `TYPED_ARRAY_SUPPORT`, an `isBuffer` that reads `_isBuffer`, and the call form `Buffer(...)` of the package, which does not warn. `util.inspect` shows a buffer's extra properties in full only through Node's own inspector.",
+          "report": "the class is the buffer package's, with Node's methods",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["kMaxLength"],
-          "note": "Reads 2147483647, where Node 24 reports 9007199254740991.",
-          "report": "the size limit is lower than Node's",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -1182,10 +1182,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["constants", "kStringMaxLength"],
-          "note": "Read as functions that refuse when called, and are missing from named imports.",
-          "report": "reads a function, not the value",
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]
