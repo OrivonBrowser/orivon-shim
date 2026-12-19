@@ -16,9 +16,6 @@ export const Http2ServerResponse = refusingExport('Http2ServerResponse', classif
 export const connect = refusingExport('connect', classify)
 export const createSecureServer = refusingExport('createSecureServer', classify)
 export const createServer = refusingExport('createServer', classify)
-export const getDefaultSettings = refusingExport('getDefaultSettings', classify)
-export const getPackedSettings = refusingExport('getPackedSettings', classify)
-export const getUnpackedSettings = refusingExport('getUnpackedSettings', classify)
 export const performServerHandshake = refusingExport('performServerHandshake', classify)
 
 /**

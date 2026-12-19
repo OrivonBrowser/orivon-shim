@@ -51,8 +51,16 @@ installed first. What `util.ts` replaces, and why: its header.
 `readline` has no member yet and each refuses as *unimplemented*. `http2` carries Node's real
 `constants` ([`http2-constants.generated.json`](http2-constants.generated.json), a snapshot of
 one Node version), which `http2-wrapper` and `undici` destructure as they evaluate; every
-function refuses as *not-built*, since `orivon.net` carries no HTTP/2 session, and a client
-falls back to HTTP/1.1 on the error.
+function that needs a session refuses as *not-built*, since `orivon.net` carries no HTTP/2
+session, and a client falls back to HTTP/1.1 on the error.
+
+**`http2`'s SETTINGS functions are Node's own** ([`http2-settings.ts`](http2-settings.ts)):
+`getDefaultSettings`, `getPackedSettings` and `getUnpackedSettings` only read and write the payload of a
+SETTINGS frame, so they need no session. Node keeps the settings in one `Uint32Array` that its HTTP/2 library
+packs; the same array is kept here, so what Node does with it, such as truncating a fractional value, reading a
+`customSettings` id below seven as a position in that array or answering `undefined` for a value the protocol
+forbids (an `initialWindowSize` above 2^31 - 1), happens here too.
+`polyfills/tests/http2-settings.test.ts` runs Node's own `http2` beside them over seeded inputs.
 
 **`constants` is data from real Node** ([`constants.generated.json`](constants.generated.json), a snapshot of one
 Node version, Linux's numbering like `node-errors.ts`): the deprecated flat merge of `os`, `fs` and `crypto`
