@@ -1,5 +1,5 @@
 // `zlib` module target (module-map.ts): browserify-zlib, which is gzip and
-// deflate only. Every brotli member refuses by name when called: the package
+// deflate only, with Node's Brotli members added from brotli.ts: the package
 // predates Node's brotli support (docs/planning/shim-dependency-review.md).
 //
 // The one-shot functions are wrapped so their input may be any ArrayBufferView or an ArrayBuffer,
@@ -8,6 +8,17 @@
 
 import browserifyZlib from 'browserify-zlib'
 import { nodeModule } from './module-proxy.js'
+import {
+  BrotliCompress,
+  BrotliDecompress,
+  brotliCompress,
+  brotliCompressSync,
+  brotliDecompress,
+  brotliDecompressSync,
+  createBrotliCompress,
+  createBrotliDecompress,
+  defineBrotliFactories
+} from './brotli.js'
 
 /** The Buffer class the package itself checks for, found from what it returns: the page and the package may not share one. */
 let packageBuffer: { from: (...args: unknown[]) => unknown, isBuffer: (value: unknown) => boolean } | undefined
@@ -46,11 +57,31 @@ export const gunzipSync = acceptingViews(browserifyZlib.gunzipSync)
 export const inflateRaw = acceptingViews(browserifyZlib.inflateRaw)
 export const inflateRawSync = acceptingViews(browserifyZlib.inflateRawSync)
 
+export {
+  BrotliCompress,
+  BrotliDecompress,
+  brotliCompress,
+  brotliCompressSync,
+  brotliDecompress,
+  brotliDecompressSync,
+  createBrotliCompress,
+  createBrotliDecompress
+}
+
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/zlib.js'
 
-export default nodeModule('zlib', {
+const known = {
   ...browserifyZlib,
   deflate, deflateSync, gzip, gzipSync, deflateRaw, deflateRawSync, unzip, unzipSync, inflate, inflateSync,
-  gunzip, gunzipSync, inflateRaw, inflateRawSync
-})
+  gunzip, gunzipSync, inflateRaw, inflateRawSync,
+  BrotliCompress,
+  BrotliDecompress,
+  brotliCompress,
+  brotliCompressSync,
+  brotliDecompress,
+  brotliDecompressSync
+}
+defineBrotliFactories(known)
+
+export default nodeModule('zlib', known)
