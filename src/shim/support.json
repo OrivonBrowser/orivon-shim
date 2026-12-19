@@ -1825,7 +1825,14 @@
         },
         {
           "level": "partial",
-          "members": ["send", "disconnect", "connected", "stdin"],
+          "members": ["send", "disconnect", "connected"],
+          "note": "Only in a forked child. On a page they read `undefined`.",
+          "report": "only in a forked child",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["stdin"],
           "note": "Only in a forked child. On a page they read `undefined`.",
           "report": "only in a forked child",
           "absent": false
@@ -1858,11 +1865,7 @@
         },
         {
           "level": "unsupported",
-          "members": [
-            "binding", "getBuiltinModule", "loadEnvFile", "openStdin", "getActiveResourcesInfo",
-            "setUncaughtExceptionCaptureCallback", "hasUncaughtExceptionCaptureCallback",
-            "setSourceMapsEnabled"
-          ],
+          "members": ["setSourceMapsEnabled"],
           "note": "Each reads `undefined`.",
           "report": "reads undefined, so a call is a TypeError",
           "absent": true
@@ -1870,8 +1873,37 @@
         {
           "level": "unsupported",
           "members": [
-            "_debugEnd", "_debugProcess", "_disconnect", "_fatalException", "_getActiveHandles",
-            "_getActiveRequests", "_kill", "_linkedBinding", "_rawDebug", "_send",
+            "openStdin", "setUncaughtExceptionCaptureCallback", "hasUncaughtExceptionCaptureCallback"
+          ],
+          "note": "Each reads `undefined`.",
+          "report": "reads undefined, so a call is a TypeError",
+          "absent": true
+        },
+        {
+          "level": "unsupported",
+          "members": ["binding", "getBuiltinModule", "loadEnvFile", "getActiveResourcesInfo"],
+          "note": "Each reads `undefined`.",
+          "report": "reads undefined, so a call is a TypeError",
+          "absent": true
+        },
+        {
+          "level": "unsupported",
+          "members": ["_disconnect", "_kill", "_send"],
+          "note": "Node internals. Each reads `undefined`.",
+          "report": "reads undefined, so a call is a TypeError",
+          "absent": true
+        },
+        {
+          "level": "unsupported",
+          "members": ["_fatalException", "_rawDebug"],
+          "note": "Node internals. Each reads `undefined`.",
+          "report": "reads undefined, so a call is a TypeError",
+          "absent": true
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "_debugEnd", "_debugProcess", "_getActiveHandles", "_getActiveRequests", "_linkedBinding",
             "_startProfilerIdleNotifier", "_stopProfilerIdleNotifier", "_tickCallback"
           ],
           "note": "Node internals. Each reads `undefined`.",
@@ -1882,8 +1914,17 @@
           "level": "unsupported",
           "members": [
             "_events", "_eventsCount", "_exiting", "_handleQueue", "_maxListeners", "_pendingMessage",
-            "_preload_modules", "allowedNodeEnvironmentFlags", "argv0", "channel", "config", "debugPort",
-            "domain", "features", "finalization", "moduleLoadList", "report", "sourceMapsEnabled"
+            "channel"
+          ],
+          "note": "Each reads `undefined`.",
+          "report": "reads undefined",
+          "absent": true
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "_preload_modules", "allowedNodeEnvironmentFlags", "argv0", "config", "debugPort", "domain",
+            "features", "finalization", "moduleLoadList", "report", "sourceMapsEnabled"
           ],
           "note": "Each reads `undefined`.",
           "report": "reads undefined",

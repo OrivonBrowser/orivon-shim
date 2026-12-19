@@ -45,7 +45,19 @@ export interface ShimStdio {
   write: (chunk: unknown, encodingOrCallback?: unknown, callback?: () => void) => boolean
 }
 
-export interface ShimProcess {
+/** The `process` members of lane process-a: control, signals, ending, IPC members and the emitter's layout. */
+export interface ProcessMembersA {}
+
+/** The `process` members of lane process-b: identity, users, the described build. */
+export interface ProcessMembersB {}
+
+/** The `process` members of lane process-c: stdio, warnings, time and terminals. */
+export interface ProcessMembersC {}
+
+/** The `process` members of lane process-d: usage, built-in modules, handles and internals. */
+export interface ProcessMembersD {}
+
+export interface ShimProcess extends ProcessMembersA, ProcessMembersB, ProcessMembersC, ProcessMembersD {
   readonly [Symbol.toStringTag]: 'process'
   /** 'linux' on every host: the platform whose rules the app's files follow (node-identity.ts), so a library takes its POSIX paths and XDG directories. */
   readonly platform: NodeIdentity['platform']

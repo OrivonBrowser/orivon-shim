@@ -374,6 +374,37 @@ export function installGlobals (
     }
   }
 
+  // process-a begin
+  // process-a end
+
+  // process-b begin
+  // process-b end
+
+  // process-c begin
+  // process-c end
+
+  // process-d begin
+  // process-d end
+
+  // shared, no lane edits
+  // Node's coded error, built here because installGlobals may not import node-errors.ts's codedError: `name` stays
+  // the constructor's, `code` is set, and Node prints the header as `TypeError [CODE]: message` in the stack and in
+  // String(error). V8 writes the stack header when `stack` is first read, so the name carries the code for that read only.
+  function nodeError<C extends new (message: string) => Error> (Constructor: C, code: string, message: string): InstanceType<C> & { code: string } {
+    const error = new Constructor(message) as InstanceType<C> & { code: string }
+    error.name = `${error.name} [${code}]`
+    void error.stack
+    delete (error as { name?: string }).name
+    error.code = code
+    Object.defineProperty(error, 'toString', {
+      value (this: Error) { return `${this.name} [${code}]: ${this.message}` },
+      writable: true,
+      enumerable: false,
+      configurable: true
+    })
+    return error
+  }
+
   const process: ShimProcess = {
     // '[object process]' in Node, which is how detect-node-style checks tell it apart.
     [Symbol.toStringTag]: 'process',
@@ -408,7 +439,20 @@ export function installGlobals (
     removeAllListeners: (event) => { if (event === undefined) listeners.clear(); else listeners.delete(event); return process },
     emit,
     listeners: (event) => (listeners.get(event) ?? []).map((entry) => entry.listener),
-    listenerCount: (event) => listeners.get(event)?.length ?? 0
+    listenerCount: (event) => listeners.get(event)?.length ?? 0,
+
+    // process-a begin
+    // process-a end
+
+    // process-b begin
+    // process-b end
+
+    // process-c begin
+    // process-c end
+
+    // process-d begin
+    // process-d end
+
   }
 
   // Plain assignments, never a locked defineProperty: ADR-0021, an app may

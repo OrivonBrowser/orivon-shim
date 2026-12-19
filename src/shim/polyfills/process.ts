@@ -10,12 +10,25 @@ const forward = (name: string): Call => (...args) => current()[name]!(...args)
 
 const proc = globalThis.process
 
-export const { env, argv, execArgv, platform, version, versions, pid, ppid, title, arch, release, stdout, stderr } = proc
+// process-a
+export const {} = proc
 
-export const nextTick = forward('nextTick')
+// process-b
+export const { release, versions } = proc
+
+// process-c
+export const { stdout, stderr } = proc
 export const emitWarning = forward('emitWarning')
-export const cwd = forward('cwd')
 export const uptime = forward('uptime')
+export const hrtime = Object.assign(forward('hrtime'), { bigint: () => (current().hrtime as unknown as { bigint: () => bigint }).bigint() })
+
+// process-d
+export const {} = proc
+
+// shared
+export const { env, argv, execArgv, platform, version, pid, ppid, title, arch } = proc
+export const nextTick = forward('nextTick')
+export const cwd = forward('cwd')
 export const memoryUsage = forward('memoryUsage')
 export const umask = forward('umask')
 export const exit = forward('exit')
@@ -28,7 +41,6 @@ export const removeAllListeners = forward('removeAllListeners')
 export const emit = forward('emit')
 export const listeners = forward('listeners')
 export const listenerCount = forward('listenerCount')
-export const hrtime = Object.assign(forward('hrtime'), { bigint: () => (current().hrtime as unknown as { bigint: () => bigint }).bigint() })
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/process.js'
