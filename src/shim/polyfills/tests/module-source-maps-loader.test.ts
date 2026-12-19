@@ -12,8 +12,8 @@ import { constants } from '../module-compile-cache.js'
 import { SourceMap } from '../module-source-map.js'
 import { getSourceMapsSupport, setSourceMapsSupport } from '../module-source-maps.js'
 
-/** What `require('module')` holds of this lane's names, which the class types as unknown members. */
-interface LaneC {
+/** What `require('module')` holds of the source-map and compile-cache names, which the class types as unknown members. */
+interface SourceMapMembers {
   SourceMap: typeof SourceMap
   constants: typeof constants
   enableCompileCache: () => unknown
@@ -22,7 +22,7 @@ interface LaneC {
   getCompileCacheDir: () => unknown
   getSourceMapsSupport: () => unknown
 }
-const ModuleDefault = ModuleExport as unknown as LaneC
+const ModuleDefault = ModuleExport as unknown as SourceMapMembers
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 
@@ -144,7 +144,7 @@ describe('a map comment Node cannot read', () => {
   })
 })
 
-describe('the members of module this lane owns', () => {
+describe('the source-map and compile-cache members of module', () => {
   it('are on the class and as named exports, the same objects', () => {
     for (const name of ['SourceMap', 'constants', 'enableCompileCache', 'findSourceMap', 'flushCompileCache', 'getCompileCacheDir', 'getSourceMapsSupport', 'setSourceMapsSupport'] as const) {
       expect((ModuleDefault as unknown as Record<string, unknown>)[name], name).toBeDefined()

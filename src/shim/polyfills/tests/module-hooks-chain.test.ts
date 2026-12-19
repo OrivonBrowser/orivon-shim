@@ -298,7 +298,7 @@ describe('the hooks of registerHooks, through require', () => {
       })
     })
 
-    // Only the hook's own call is compared: the error of the default resolve is the loader's (lane a), not the chain's.
+    // Only the hook's own call is compared: the error of the default resolve is the loader's, not the chain's.
     it('a name that is no builtin, in the form only a builtin has, is still shown to the hook first', () => {
       same((given) => {
         const handle = given.register({ resolve (specifier: string, context: object, next: (...args: unknown[]) => unknown) { given.log.push(['resolve', specifier]); return next(specifier, context) } })

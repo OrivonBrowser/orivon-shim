@@ -121,7 +121,7 @@ DEP0151 (an ES-module `main` read as CommonJS) is not emitted.
 **`module` is `Module`, the class a `require` is built on** ([`module.ts`](module.ts)): the default export is the constructor
 function itself, as in Node, so `require('module') === require('module').Module`, `new Module(id, parent)` has Node's
 fields and `Module.call(this, id, parent)` works for a library that inherits from it. Its static members are assigned
-in `module.ts`, in four groups of one name per line, so a function an app replaces there (`Module._load`,
+in `module.ts`, one name per line, so a function an app replaces there (`Module._load`,
 `Module._resolveFilename`, `Module._extensions['.ts']`) is what every later `require` calls. The class is
 [`module-class.ts`](module-class.ts) (`load`, `require`, `_compile`, `parent`, `wrap`, `wrapper`), the order a request is
 answered in [`module-load.ts`](module-load.ts) (`_load`, the `.js`, `.json` and `.node` handlers, `createRequire`, `_preloadModules`, `runMain`), where a
