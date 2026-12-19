@@ -25,10 +25,25 @@ function isAbsent (error: unknown): boolean {
   return code !== undefined && ABSENT.has(code)
 }
 
+/**
+ * The text of the file `statByReading` read last, with its path. A page with no synchronous channel finds a file by reading it,
+ * and the load that follows takes that text (`takeProbed`) instead of reading the file again.
+ */
+let probed: { path: string, text: string } | undefined
+
+/** What the last probe of `path` read, once; undefined when the last probe was of another file or has been taken. */
+export function takeProbed (path: string): string | undefined {
+  const held = probed
+  probed = undefined
+  return held !== undefined && held.path === path ? held.text : undefined
+}
+
 /** A page with no synchronous channel can still read a file: a read that works is a file, and one that fails EISDIR is a folder. */
-function statByReading (path: string): number {
+function statByReading (path: string, isLoaded: ((path: string) => boolean) | undefined): number {
+  // A file a module was loaded from is a file: there is nothing to read to learn it, which is the one cost a spelling of an already loaded file would have.
+  if (isLoaded?.(path) === true) return 0
   try {
-    readFileSync(path)
+    probed = { path, text: readFileSync(path, 'utf8') as string }
     return 0
   } catch (error) {
     if (codeOf(error) === 'EISDIR') return 1
@@ -37,35 +52,40 @@ function statByReading (path: string): number {
   }
 }
 
-/** The app's own fs, as resolution reads it. */
-export const shimResolveFs: ResolveFs = {
-  stat (path) {
-    try {
-      const stats = statSync(path, { throwIfNoEntry: false })
-      if (stats === undefined) return -2
-      return stats.isDirectory() ? 1 : 0
-    } catch (error) {
-      if (codeOf(error) === 'ERR_ORIVON_FS_SYNC_UNSUPPORTED') return statByReading(path)
-      if (isAbsent(error)) return -2
-      throw error
-    }
-  },
-  readText (path) {
-    try {
-      return readFileSync(path, 'utf8') as string
-    } catch (error) {
-      if (isAbsent(error)) return undefined
-      throw error
-    }
-  },
-  realpath (path) {
-    try {
-      return realpathSync(path) as string
-    } catch {
-      return path
+/** The app's own fs, as resolution reads it; `isLoaded` says which file names a module has been loaded from, so a page without a synchronous channel does not read them to find them. */
+export function makeShimResolveFs (isLoaded?: (path: string) => boolean): ResolveFs {
+  return {
+    stat (path) {
+      try {
+        const stats = statSync(path, { throwIfNoEntry: false })
+        if (stats === undefined) return -2
+        return stats.isDirectory() ? 1 : 0
+      } catch (error) {
+        if (codeOf(error) === 'ERR_ORIVON_FS_SYNC_UNSUPPORTED') return statByReading(path, isLoaded)
+        if (isAbsent(error)) return -2
+        throw error
+      }
+    },
+    readText (path) {
+      if (probed?.path === path) return probed.text
+      try {
+        return readFileSync(path, 'utf8') as string
+      } catch (error) {
+        if (isAbsent(error)) return undefined
+        throw error
+      }
+    },
+    realpath (path) {
+      try {
+        return realpathSync(path) as string
+      } catch {
+        return path
+      }
     }
   }
 }
+
+export const shimResolveFs: ResolveFs = makeShimResolveFs()
 
 const MAPPED = new Map(SHIM_MODULE_MAP.map((entry) => [entry.specifier, entry.prefixOnly === true] as const))
 
@@ -109,6 +129,8 @@ export interface InstallOptions {
   readonly canBeRequiredWithoutScheme?: (id: string) => boolean
   /** Which requests are answered as written, with no file looked for; the shim's `Module` passes `isAddonRequest`. */
   readonly answeredAsWritten?: (request: string) => boolean
+  /** Which file names a module has been loaded from; the shim's `Module` passes a look in `Module._cache`. */
+  readonly isLoaded?: (filename: string) => boolean
 }
 
 /**
@@ -118,7 +140,7 @@ export interface InstallOptions {
  */
 export function installResolution (Module: Function & ResolutionTarget, options: InstallOptions = {}): ResolutionEnv {
   const statics = Module as unknown as ModuleStatics & { findPackageJSON: (specifier?: unknown, base?: unknown) => string | undefined }
-  const fs = options.fs ?? shimResolveFs
+  const fs = options.fs ?? (options.isLoaded === undefined ? shimResolveFs : makeShimResolveFs(options.isLoaded))
   const env: ResolutionEnv = {
     fs,
     module: statics,
@@ -134,9 +156,11 @@ export function installResolution (Module: Function & ResolutionTarget, options:
   statics._nodeModulePaths = function (from: string): string[] { return nodeModulePaths(from) }
   statics._resolveLookupPaths = function (request: string, parent?: ModuleLike | null): string[] | null { return resolveLookupPaths(env, request, parent) }
   statics._findPath = function (request: string, paths: readonly string[] | null | undefined, isMain: boolean, ...rest: [conditions?: ReadonlySet<string>]): string | false {
+    probed = undefined
     return findPath(env, request, paths, isMain, ...rest)
   }
   statics._resolveFilename = function (request: string, parent?: ModuleLike | null, isMain?: boolean, resolveOptions?: unknown): string {
+    probed = undefined
     return resolveFilename(env, request, parent, isMain, resolveOptions)
   }
   ;(statics as unknown as { _initPaths: () => void })._initPaths = function (): void { initPaths(env) }
@@ -158,11 +182,14 @@ export function installResolution (Module: Function & ResolutionTarget, options:
     },
     configurable: true
   })
-  statics.findPackageJSON = function findPackageJSON (): string | undefined {
+  const findPackageJSON = function (): string | undefined {
     // eslint-disable-next-line prefer-rest-params
     return findPackageJson(env, Array.prototype.slice.call(arguments))
   }
-  Object.defineProperty(statics.findPackageJSON, 'length', { value: 1, configurable: true })
+  // Written out, so a build that renames a local does not rename the function.
+  Object.defineProperty(findPackageJSON, 'name', { value: 'findPackageJSON', configurable: true })
+  Object.defineProperty(findPackageJSON, 'length', { value: 1, configurable: true })
+  statics.findPackageJSON = findPackageJSON
   ;(statics as unknown as { _initPaths: () => void })._initPaths()
   return env
 }

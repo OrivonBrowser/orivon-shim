@@ -2104,27 +2104,32 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["findPackageJSON"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "partial",
-          "members": [
-            "_findPath", "_initPaths", "_nodeModulePaths", "_resolveFilename", "_resolveLookupPaths"
-          ],
-          "note": "Relative and absolute paths and builtins only: a bare package name throws `MODULE_NOT_FOUND`, and no `node_modules` folder is searched.",
-          "report": "bare package names are not found",
+          "level": "different",
+          "members": ["_findPath", "_initPaths", "_resolveFilename", "_resolveLookupPaths"],
+          "note": "Node 24's resolution, with its errors and `requireStack`: files, folders, `.json`, `main`, `exports`, `imports`, a package's own name, `options.paths` and a replaced `_findPath` or `_resolveLookupPaths` that every later `require` goes through. Only the app's own folder is searched: a package is found in a `node_modules` folder there once something has written it at run time, and no install prefix, home folder or `NODE_PATH` entry outside it is. A request for a `.node` file is answered as written, never looked for. The conditions are `require`, `node`, `node-addons` and `module-sync`; `--conditions` has no effect.",
+          "report": "searches only the app's own folder",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
+          "members": ["_nodeModulePaths"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
           "members": ["_pathCache", "globalPaths"],
-          "note": "Objects and arrays in Node. Each reads `undefined`.",
-          "report": "reads undefined",
-          "absent": true
+          "note": "Node's objects: `_pathCache` is kept as Node keeps it, and `globalPaths` holds the `NODE_PATH` entries and the app's own `.node_modules` and `.node_libraries` folders, with no install prefix and no home folder.",
+          "report": "no install prefix or home folder in the paths",
+          "absent": false
         },
         {
           "level": "unsupported",

@@ -13,6 +13,8 @@ type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 
 const files = new Map<string, string>()
 const reads: string[] = []
+/** The reads that named a file of the fake: a probe of a name that is no file, or of a folder, is not one. */
+const contentReads = (): string[] => reads.filter((path) => files.has(path))
 
 function fail (code: string): Error {
   return Object.assign(new Error(code), { name: 'OrivonError', code: code === 'ENOENT' ? 'notFound' : code === 'EISDIR' ? 'invalid' : 'denied', platformCode: code })
@@ -25,7 +27,7 @@ beforeEach(() => {
     fs: {
       readFileSync: (path: string) => {
         reads.push(path)
-        if (path.endsWith('.d') || path === 'lib') throw fail('EISDIR')
+        if (path.endsWith('.d') || path === 'lib' || [...files.keys()].some((key) => key.startsWith(`${path}/`))) throw fail('EISDIR')
         const text = files.get(path)
         if (text === undefined) throw fail('ENOENT')
         return new TextEncoder().encode(text)
@@ -58,7 +60,7 @@ describe('cjs-loader', () => {
     expect(r('./lib/a')).toBe(first)
     expect(r('./lib/a.js')).toBe(first)
     expect((r('./lib/b') as { a: unknown, again: unknown }).again).toBe(first)
-    expect(reads).toEqual(['lib/b', 'lib/b.js'])
+    expect(contentReads()).toEqual(['lib/b.js'])
   })
 
   it('reads the file again after its cache entry is deleted', () => {
@@ -69,10 +71,10 @@ describe('cjs-loader', () => {
     reads.length = 0
     files.set('lib/a.js', 'module.exports = { n: 2 }')
     expect(r('./lib/a')).toEqual({ n: 2 })
-    expect(reads).toEqual(['lib/a', 'lib/a.js'])
+    expect(contentReads()).toEqual(['lib/a.js'])
   })
 
-  it('tries the exact name, .js, .cjs, .json, then /index.js', () => {
+  it('tries the exact name, .js, .json, .node, then the folder\'s package.json main and index, and has no .cjs extension, as Node 24 has none', () => {
     files.set('exact', 'module.exports = "exact"')
     files.set('one.js', 'module.exports = "js"')
     files.set('two.cjs', 'module.exports = "cjs"')
@@ -81,7 +83,8 @@ describe('cjs-loader', () => {
     const r = require()
     expect(r('./exact')).toBe('exact')
     expect(r('./one')).toBe('js')
-    expect(r('./two')).toBe('cjs')
+    expect(r('./two.cjs')).toBe('cjs')
+    expect(() => r('./two')).toThrowError(expect.objectContaining({ code: 'MODULE_NOT_FOUND' }) as Error)
     expect(r('./three')).toEqual({ k: 3 })
     expect(r('./dir')).toBe('index')
     expect(r('./dir/')).toBe('index')
@@ -90,7 +93,7 @@ describe('cjs-loader', () => {
   it('a directory that shadows the exact name falls through to the next candidate', () => {
     files.set('lib.js', 'module.exports = "file"')
     expect(require()('./lib')).toBe('file')
-    expect(reads).toEqual(['lib', 'lib.js'])
+    expect(reads.filter((path) => path === 'lib' || path === 'lib.js')).toEqual(['lib', 'lib.js'])
   })
 
   it('resolves an absolute path under the virtual root', () => {
@@ -139,11 +142,19 @@ describe('cjs-loader', () => {
     expect(typeof (r('async_hooks') as { AsyncResource: unknown }).AsyncResource).toBe('function')
   })
 
-  it('any other bare specifier throws MODULE_NOT_FOUND, saying there is no node_modules resolution', () => {
+  it('any other bare specifier throws Node\'s MODULE_NOT_FOUND, naming its requirers, and a package written into the app\'s own node_modules is found', () => {
     files.set('user.js', "try { require('bufferutil') } catch (e) { exports.code = e.code }")
     expect(require()('./user')).toEqual({ code: 'MODULE_NOT_FOUND' })
-    expect(() => require()('lodash')).toThrow(/does not search node_modules/)
+    let error: unknown
+    try { require()('lodash') } catch (caught) { error = caught }
+    expect((error as Error).message).toBe(`Cannot find module 'lodash'\nRequire stack:\n- ${VIRTUAL_ROOT}/main.js`)
+    expect((error as { code: string, requireStack: string[] }).requireStack).toEqual([`${VIRTUAL_ROOT}/main.js`])
     expect(() => require()('node:nonesuch')).toThrow(OrivonShimError)
+    files.set('node_modules/lodash/package.json', '{"name":"lodash","main":"lib/index.js"}')
+    files.set('node_modules/lodash/lib/index.js', 'module.exports = { chunk: 1 }')
+    const fresh = require()
+    expect(fresh('lodash')).toEqual({ chunk: 1 })
+    expect(fresh.resolve('lodash')).toBe(`${VIRTUAL_ROOT}/node_modules/lodash/lib/index.js`)
   })
 
   it('a module\'s require resolves from its own directory, and its stack names its requirers', () => {

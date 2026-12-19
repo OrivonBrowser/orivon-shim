@@ -85,21 +85,38 @@ more. Provisional: what would settle it is the platform's `AsyncContext`, which 
 one channel per name held by a `WeakRef`, `bindStore`/`runStores` over `AsyncLocalStorage`, and
 `tracingChannel`. A subscriber that throws surfaces on the next tick, as in Node.
 
-**The run-time `require` reads files and names builtins; it never searches `node_modules`**
+**The run-time `require` resolves as Node 24 does, in the app's own folder**
 ([`cjs-loader.ts`](cjs-loader.ts), behind `createRequire` and a forked child's global
-`require`). A relative or absolute path loads through the exact name, `.js`, `.cjs`, `.json` and
-`/index.js`, read with the shim's `readFileSync` (so it works on a page as well as in a Worker)
+`require`). A file is read with the shim's `readFileSync` (so it works on a page as well as in a Worker)
 and evaluated by `vm.compileFunction` with `(exports, require, module, __filename, __dirname)`.
 That evaluation needs the served CSP's `'unsafe-eval'`, which a page's document and the child
 host's document both carry, and a Worker started from a `blob:` URL inherits; where a CSP refuses
 it the call fails with a named error, never silently. A bare name is answered from
-[`cjs-builtins.ts`](cjs-builtins.ts)'s table, or fails `MODULE_NOT_FOUND` with a message that says
-there is no `node_modules` resolution: `ws`'s `try { require('bufferutil') }` depends on that
-code. `child_process`, `wasi`, `worker_threads` and `electron` are left out of the table, since
+[`cjs-builtins.ts`](cjs-builtins.ts)'s table, or looked for as Node looks for a package: in the
+`node_modules` folders from the requiring file's folder up to the app's root, through each
+package's `exports`, `main` and `index`, and failing `MODULE_NOT_FOUND` with Node's message and
+`requireStack`: `ws`'s `try { require('bufferutil') }` depends on that code. Nothing outside the
+app's own folder is searched, so a package is found there only when something wrote it at run
+time. `child_process`, `wasi`, `worker_threads` and `electron` are left out of the table, since
 each stands on machinery a loader should not pull into every bundle; `registerBuiltin` adds
 one. Every module's `require` shares one cache, keyed by resolved path. Cycles return the partial
-exports as Node does, and a module that throws is dropped from the cache. Provisional: package
-resolution would settle whether a `node_modules` directory ever appears in an app's own fs.
+exports as Node does, and a module that throws is dropped from the cache.
+
+**Resolution is Node 24's, from its own source, held to Node by comparison**
+([`module-resolution.ts`](module-resolution.ts), [`module-esm-resolve.ts`](module-esm-resolve.ts),
+[`module-package-json.ts`](module-package-json.ts), [`module-resolve-statics.ts`](module-resolve-statics.ts)).
+`_resolveFilename`, `_findPath`, `_resolveLookupPaths`, `_nodeModulePaths`, `_initPaths`, `_pathCache`,
+`globalPaths` and `findPackageJSON` follow `lib/internal/modules/cjs/loader.js` and the `exports` and `imports`
+resolution it shares with `import`, over the app's own fs; every call between them goes through `Module`, so a function
+a library puts on one is the one the others call, and `Module._stat` and `Module._readPackage` are replaceable, with
+Node's one experimental warning. The tests of `tests/module-resolve*.test.ts` build one folder tree twice, in a real
+temporary folder for Node and in a fake app fs for this code, and each lookup of the corpus must give the same answer,
+the same error (class, code, message, `requireStack`, path fields) and the same warnings, and the same
+`Module._pathCache` afterwards. What differs on purpose: only the app's own folder is searched (no install prefix, no
+home folder, no `NODE_PATH` entry outside it), a request for a `.node` file is answered as written, `package.json` is read
+again on each lookup where Node keeps it for the process, the conditions are fixed (`--conditions` has no effect), a file
+that a page can only find by reading is read once and handed to the load that follows, and Node's deprecation
+DEP0151 (an ES-module `main` read as CommonJS) is not emitted.
 
 **`module` is `Module`, the class a `require` is built on** ([`module.ts`](module.ts)): the default export is the constructor
 function itself, as in Node, so `require('module') === require('module').Module`, `new Module(id, parent)` has Node's

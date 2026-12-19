@@ -331,8 +331,10 @@ export function resolveFilename (env: ResolutionEnv, request: string, parent?: M
   } else {
     paths = M._resolveLookupPaths(request, parent)
   }
-  if (env.answeredAsWritten?.(request) === true && !isRelative(request) && !isAbsolute(request)) return request
-  if (request[0] === '#' && (parent?.filename || parent?.id === '<repl>')) {
+  // A request for an addon is answered as written before any file is read: no `package.json` is looked at for it.
+  const addon = env.answeredAsWritten?.(request) === true
+  if (addon && !isRelative(request) && !isAbsolute(request)) return request
+  if (!addon && request[0] === '#' && (parent?.filename || parent?.id === '<repl>')) {
     const parentPath = parent?.filename ?? `${proc().cwd()}/`
     const pkg = getNearestParentPackageJSON(env.fs, parentPath)
     if (pkg?.data.imports != null) {
@@ -344,8 +346,7 @@ export function resolveFilename (env: ResolutionEnv, request: string, parent?: M
       }
     }
   }
-  const parentPath = trySelfParentPath(parent)
-  const selfResolved = trySelf(env, parentPath, request, conditions)
+  const selfResolved = addon ? false : trySelf(env, trySelfParentPath(parent), request, conditions)
   if (selfResolved) {
     const list = paths ?? []
     M._pathCache[`${request}\x00${list.length === 1 ? list[0] as string : list.join('\x00')}`] = selfResolved
