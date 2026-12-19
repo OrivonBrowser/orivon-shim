@@ -1018,13 +1018,13 @@
     {
       "runtime": "node",
       "name": "http2",
-      "about": "Loads, so constants can be read",
+      "about": "Loads, so constants can be read, and SETTINGS frames can be packed and read",
       "rows": [
         {
           "level": "unsupported",
           "members": [
             "connect", "createServer", "createSecureServer", "Http2ServerRequest", "Http2ServerResponse",
-            "getDefaultSettings", "getPackedSettings", "getUnpackedSettings", "performServerHandshake"
+            "performServerHandshake"
           ],
           "note": "The module itself loads, so a library that only reads its constants still works.",
           "report": "no HTTP/2 session exists: a call throws by name",
@@ -1034,6 +1034,13 @@
           "level": "full",
           "members": ["constants", "sensitiveHeaders"],
           "note": "Node's names, copied from one Node version.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["getDefaultSettings", "getPackedSettings", "getUnpackedSettings"],
+          "note": "",
           "report": "",
           "absent": false
         }
