@@ -1,7 +1,8 @@
 // Internationalised domain names for `url`: Node's `domainToASCII` and `domainToUnicode`, and the `toASCII` the legacy
 // `url.parse` runs on a host. The mapping and validity tables of IDNA (UTS 46) are the platform's: the host parser a
 // `URL` runs on a special scheme applies them, as Node's C++ applies ada's on the same call. What this file adds is the
-// RFC 3492 decoder behind `domainToUnicode`, and the care that keeps the host parser to the one job asked of it.
+// RFC 3492 decoder behind `domainToUnicode`, the check of every ASCII `xn--` label (an engine's host parser may take one as
+// it stands), and the care that keeps the host parser to the one job asked of it.
 
 import { codedError } from '../node-errors.js'
 
@@ -114,33 +115,51 @@ function standIn (text: string): { stood: string, restore: (answer: string) => s
 }
 
 /**
+ * The Unicode text an ASCII `xn--` label stands for, or null when IDNA does not allow the label: it does not decode, it
+ * decodes to ASCII only (whatwg/url#760), or the host parser does not turn the text back into this very label (the mapping
+ * or normalisation would change it, or it is not a valid label). ada checks each such label itself; an engine whose host
+ * parser takes any ASCII `xn--` label as it stands needs this check, or a label that decodes to a dot, an override or a
+ * zero-width space shows a host other than the one the URL points to.
+ */
+function decodedXnLabel (label: string): string | null {
+  const lower = label.toLowerCase()
+  const decoded = decodePunycode(lower.slice(4))
+  if (decoded === null || !NON_ASCII.test(decoded)) return null
+  const { stood, restore } = standIn(decoded)
+  if (HOST_DELIMITERS.test(stood)) return null
+  const probed = parsedHostname(`${stood}.a`)
+  return probed !== null && restore(probed) === `${lower}.a` ? decoded : null
+}
+
+/** Whether every `xn--` label of an ASCII host is one IDNA allows. */
+function xnLabelsAllowed (host: string): boolean {
+  return host.split('.').every((label) => !label.startsWith('xn--') || decodedXnLabel(label) !== null)
+}
+
+/**
  * ada's `to_ascii` as `url.parse` calls it, for a host the parse loop has already cut at the characters that end one: ''
- * for what it refuses. A host with no non-ASCII letter and no `xn--` label is its lower-case self; an `xn--` label is
- * checked by the host parser, and any other host goes through it whole (the mapping can join or split labels). The parser
+ * for what it refuses. A host with no non-ASCII letter and no `xn--` label is its lower-case self; each `xn--` label is
+ * checked here, and any other host goes through the host parser whole (the mapping can join or split labels). The parser
  * also reads numbers as an IPv4 address, so a probe label that is no number follows the host.
  */
 export function toASCII (domain: string): string {
   if (!NON_ASCII.test(domain)) {
     const lower = domain.toLowerCase()
-    if (!lower.includes('xn--')) return lower
-    for (const label of lower.split('.')) {
-      if (!label.startsWith('xn--')) continue
-      const { stood } = standIn(label)
-      if (HOST_DELIMITERS.test(stood) || parsedHostname(`${stood}.a`) !== `${stood}.a`) return ''
-    }
-    return lower
+    return lower.includes('xn--') && !xnLabelsAllowed(lower) ? '' : lower
   }
   const { stood, restore } = standIn(domain)
   if (HOST_DELIMITERS.test(stood)) return ''
   const probed = parsedHostname(`${stood}.a`)
-  return probed === null ? '' : restore(probed.slice(0, -2))
+  if (probed === null) return ''
+  const ascii = restore(probed.slice(0, -2))
+  return xnLabelsAllowed(ascii) ? ascii : ''
 }
 
-/** ada's `to_unicode`: each `xn--` label of an ASCII hostname decoded, and a label that does not decode kept as it is. */
+/** ada's `to_unicode`: each `xn--` label of an ASCII hostname decoded, and a label IDNA does not allow kept as it is. */
 export function toUnicode (domain: string): string {
   return domain.split('.').map((label) => {
     if (!label.startsWith('xn--')) return label
-    return decodePunycode(label.slice(4)) ?? label
+    return decodedXnLabel(label) ?? label
   }).join('.')
 }
 
@@ -148,12 +167,13 @@ function missingDomain (): TypeError & { code: string } {
   return codedError(TypeError, 'ERR_MISSING_ARGS', 'The "domain" argument must be specified')
 }
 
-/** `url.domainToASCII(domain)`: the host the platform's parser makes of it, '' for a domain it refuses. */
+/** `url.domainToASCII(domain)`: the host the platform's parser makes of it, '' for a domain it refuses or whose `xn--` label IDNA does not allow. */
 export function domainToASCII (domain?: unknown): string {
   if (arguments.length < 1) throw missingDomain()
   const text = `${domain as string}`
   if (text === '') return ''
-  return parsedHostname(text) ?? ''
+  const host = parsedHostname(text)
+  return host !== null && xnLabelsAllowed(host) ? host : ''
 }
 
 /** `url.domainToUnicode(domain)`: that host with each `xn--` label shown as the Unicode it stands for. */
@@ -162,5 +182,5 @@ export function domainToUnicode (domain?: unknown): string {
   const text = `${domain as string}`
   if (text === '') return ''
   const host = parsedHostname(text)
-  return host === null ? '' : toUnicode(host)
+  return host !== null && xnLabelsAllowed(host) ? toUnicode(host) : ''
 }

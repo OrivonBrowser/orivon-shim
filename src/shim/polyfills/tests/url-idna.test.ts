@@ -1,11 +1,12 @@
 // domainToASCII and domainToUnicode against the local `node:url`, over valid, mixed-case, full-width, `ß`, joiner, bidi,
 // over-long and invalid labels, over every way a domain can be refused, and over the RFC 3492 samples. Node's `URL` is
 // ada, so these hold the shim's decoder and its care of the platform's host parser to ada's answers; Chromium's own IDNA
-// tables are the engine's and are not seen from here.
+// tables are the engine's and are not seen from here, except for the one behaviour a stand-in parser reproduces: an ASCII
+// `xn--` label taken as it stands.
 
 import * as nodeUrl from 'node:url'
-import { describe, expect, it } from 'vitest'
-import url, { domainToASCII, domainToUnicode } from '../url.js'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import url, { domainToASCII, domainToUnicode, format, parse } from '../url.js'
 import { toASCII, toUnicode } from '../url-idna.js'
 
 /** Node's own test pairs (test-url-domain-ascii-unicode.js). */
@@ -147,5 +148,96 @@ describe('the decoder behind domainToUnicode', () => {
     expect(toASCII('0x7f.é')).toBe('0x7f.xn--9ca')
     expect(toASCII('é.0x7f')).toBe('xn--9ca.0x7f')
     expect(toASCII('é\u0001')).toBe('xn--\u0001-9fa')
+  })
+})
+
+/**
+ * A `URL` whose host parser answers as Chromium's does for a host with an ASCII `xn--` label: the label is taken as it
+ * stands, lower-cased and unchecked, where ada decodes it and refuses one that is not valid IDNA. Any other host goes to
+ * the real parser, and the constructor reads only the `http://<host>/` form these tests build.
+ */
+function urlTakingXnLabelsUnchecked (Real: typeof URL): typeof URL {
+  const unchecked = (host: string): boolean => /^[\x21-\x7e]*$/.test(host) && /(^|\.)xn--/i.test(host) && !/[#%/:<>?@[\\\]^|]/.test(host)
+  class Unchecked extends Real {
+    #host: string | undefined
+    constructor (input: string | URL, base?: string | URL) {
+      const host = /^http:\/\/([^/]*)\/$/.exec(String(input))?.[1]
+      if (host !== undefined && unchecked(host)) {
+        super('http://x/')
+        this.#host = host.toLowerCase()
+      } else super(input, base)
+    }
+
+    override get hostname (): string { return this.#host ?? super.hostname }
+    override set hostname (value: string) {
+      if (unchecked(`${value}`)) {
+        this.#host = `${value}`.toLowerCase()
+        return
+      }
+      this.#host = undefined
+      super.hostname = value
+    }
+
+    override get href (): string { return this.#host === undefined ? super.href : `${super.protocol}//${this.#host}${super.pathname}${super.search}${super.hash}` }
+  }
+  return Unchecked
+}
+
+describe('a host parser that takes every ASCII xn-- label as it stands, as Chromium\'s does', () => {
+  const RealUrl = globalThis.URL
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  /** Hosts whose `xn--` label decodes to text IDNA refuses (a full-width dot, an ideographic full stop, a right-to-left override, a zero-width space, U+0080, an all-ASCII label), and the same behind other labels. */
+  const spoofed = [
+    'xn--googlecom-b854c.evil.example', 'xn--googlecom-bk3h.evil.example', 'xn--moc-4q0a.evil.example', 'xn--paypal-gf0c.evil.example',
+    'xn--a-ba.evil.example', 'xn--Google-.evil.example', 'xn--paypal-.evil.example', 'xn--google-.com', 'xn--a.com', 'XN--GOOGLE-.COM',
+    'é.xn--google-.com', 'xn--google-.é.com', 'a.xn--mnchen-3ya.xn--a', 'xn--mnchen-3ya.xn--google-.de'
+  ]
+  /** Hosts with an `xn--` label IDNA allows, one of which is Cyrillic text that looks Latin: both Node and the shim take them. */
+  const valid = ['xn--paypallogin-kx3f.evil.example', 'xn--pypal-4ve.evil.example', 'xn--mnchen-3ya.de', 'XN--MNCHEN-3YA.DE', 'a.xn--mnchen-3ya.xn--mnchen-3ya', 'é.xn--mnchen-3ya.com']
+  const thrown = (call: () => unknown): unknown => { try { return call() } catch (error) { return `THROW ${(error as { code?: string }).code}` } }
+
+  it('is what the stand-in does: the unchecked label reaches the shim', () => {
+    vi.stubGlobal('URL', urlTakingXnLabelsUnchecked(RealUrl))
+    expect(new URL('http://xn--google-.com/').hostname).toBe('xn--google-.com')
+    expect(nodeUrl.domainToASCII('xn--google-.com')).toBe('')
+  })
+
+  it.each([...spoofed, ...valid])('%s is answered as Node answers it by domainToASCII, domainToUnicode and parse', (host) => {
+    vi.stubGlobal('URL', urlTakingXnLabelsUnchecked(RealUrl))
+    expect(domainToASCII(host)).toBe(nodeUrl.domainToASCII(host))
+    expect(domainToUnicode(host)).toBe(nodeUrl.domainToUnicode(host))
+    expect(thrown(() => parse(`http://${host}/`).hostname)).toBe(thrown(() => nodeUrl.parse(`http://${host}/`).hostname))
+  })
+
+  it.each([...spoofed, ...valid].filter((host) => !/[^\x00-\x7f]/.test(host)))('%s: a URL for it is never formatted as a host other than the one it points to', (host) => {
+    vi.stubGlobal('URL', urlTakingXnLabelsUnchecked(RealUrl))
+    const shown = format(new URL(`http://${host}/`), { unicode: true })
+    if (nodeUrl.domainToASCII(host) !== '') return expect(shown).toBe(nodeUrl.format(new RealUrl(`http://${host}/`), { unicode: true }))
+    // Only a label IDNA allows is shown as the text it stands for; the others stay the label the URL points to.
+    const shownLabel = (label: string): string => (nodeUrl.domainToUnicode(label) === '' ? label : nodeUrl.domainToUnicode(label))
+    expect(shown).toBe(`http://${host.toLowerCase().split('.').map(shownLabel).join('.')}/`)
+  })
+
+  it('keeps a label it will not decode, and decodes the one it will', () => {
+    vi.stubGlobal('URL', urlTakingXnLabelsUnchecked(RealUrl))
+    expect(toUnicode('xn--google-.com')).toBe('xn--google-.com')
+    expect(toUnicode('xn--a.com')).toBe('xn--a.com')
+    expect(toUnicode('xn--googlecom-b854c.evil.example')).toBe('xn--googlecom-b854c.evil.example')
+    expect(toUnicode('xn--moc-4q0a.evil.example')).toBe('xn--moc-4q0a.evil.example')
+    expect(toUnicode('xn--mnchen-3ya.xn--google-.de')).toBe('münchen.xn--google-.de')
+  })
+
+  it.each(['xn--google-.com', 'xn--a.com', 'xn--googlecom-b854c.evil.example', 'xn--moc-4q0a.evil.example', 'xn--paypal-gf0c.evil.example', 'a.xn--google-'])('toASCII refuses %s', (host) => {
+    vi.stubGlobal('URL', urlTakingXnLabelsUnchecked(RealUrl))
+    expect(toASCII(host)).toBe('')
+    expect(toASCII(`é.${host}`)).toBe('')
+  })
+
+  it('still turns a host with Unicode and a valid label into ASCII', () => {
+    vi.stubGlobal('URL', urlTakingXnLabelsUnchecked(RealUrl))
+    expect(toASCII('MÜNCHEN.xn--mnchen-3ya.de')).toBe('xn--mnchen-3ya.xn--mnchen-3ya.de')
+    expect(toASCII('xn--mnchen-3ya.de')).toBe('xn--mnchen-3ya.de')
+    expect(toASCII('xn--pypal-4ve.example')).toBe('xn--pypal-4ve.example')
   })
 })
