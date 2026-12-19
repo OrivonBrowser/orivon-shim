@@ -131,6 +131,71 @@ describe('a host that refuses to compile WebAssembly synchronously', () => {
   })
 })
 
+describe('a host that refuses WebAssembly altogether', () => {
+  const real = { Module: WebAssembly.Module, compile: WebAssembly.compile, instantiate: WebAssembly.instantiate }
+  const refusal = (): Error => new WebAssembly.CompileError('WebAssembly.compile(): Refused to compile or instantiate WebAssembly module because \'wasm-unsafe-eval\' is not an allowed source')
+  const refuse = (): void => {
+    const target = WebAssembly as unknown as Record<string, unknown>
+    target.Module = function () { throw refusal() }
+    target.compile = async () => { throw refusal() }
+    target.instantiate = async () => { throw refusal() }
+  }
+  const allow = (): void => { Object.assign(WebAssembly, real) }
+  /** What a callback form answers, or `never` when it is not called within a second: a hang is a failure, not a timeout. */
+  const answer = async (start: (done: (error: (Error & { code?: string }) | null, result?: Buffer) => void) => void): Promise<{ error: (Error & { code?: string }) | null, result?: Buffer | undefined } | 'never'> => {
+    return await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve('never'), 1000)
+      start((error, result) => { clearTimeout(timer); resolve({ error, result }) })
+    })
+  }
+
+  it('reports the failure through the callback of every call, forgets the failed load, and a later call works', async () => {
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown): void => { unhandled.push(reason) }
+    process.on('unhandledRejection', onUnhandled)
+    vi.resetModules()
+    refuse()
+    try {
+      const fresh = await import('../../polyfills/zlib.js') as unknown as Zlib
+      const first = await answer((done) => { fresh.zstdCompress(tiny, done) })
+      expect(first).not.toBe('never')
+      expect((first as { error: Error & { code?: string } }).error.code).toBe('ERR_ZLIB_INITIALIZATION_FAILED')
+      // The rejected load is not kept: the second call asks the host again, and is answered, not parked behind the first failure.
+      const second = await answer((done) => { fresh.zstdDecompress(node.zstdCompressSync(tiny), done) })
+      expect(second).not.toBe('never')
+      expect((second as { error: Error & { code?: string } }).error.code).toBe('ERR_ZLIB_INITIALIZATION_FAILED')
+
+      allow()
+      const third = await answer((done) => { fresh.zstdCompress(tiny, done) })
+      expect(third).not.toBe('never')
+      expect((third as { error: Error | null }).error).toBeNull()
+      expect(node.zstdDecompressSync((third as { result: Buffer }).result).equals(tiny)).toBe(true)
+    } finally {
+      allow()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      process.off('unhandledRejection', onUnhandled)
+    }
+    expect(unhandled).toEqual([])
+  })
+
+  it('reports it through the error event of a stream, which is destroyed', async () => {
+    vi.resetModules()
+    refuse()
+    try {
+      const fresh = await import('../../polyfills/zlib.js') as unknown as Zlib
+      const stream = fresh.createZstdCompress()
+      const error = await new Promise<Error & { code?: string }>((resolve) => {
+        stream.on('error', resolve)
+        stream.write(tiny)
+      })
+      expect(error.code).toBe('ERR_ZLIB_INITIALIZATION_FAILED')
+      expect(stream.destroyed).toBe(true)
+    } finally {
+      allow()
+    }
+  })
+})
+
 describe('memory and size', () => {
   it('gives back what a stream held: a hundred streams leave the engine no larger than a few', async () => {
     const engine = await loadZstdEngine()

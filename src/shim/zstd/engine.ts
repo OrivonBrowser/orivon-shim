@@ -118,7 +118,7 @@ export function isZstdEngineLoaded (): boolean {
   return engine !== undefined
 }
 
-/** Loads and instantiates the engine once; later calls return the same promise. */
+/** Loads and instantiates the engine once; later calls return the same promise. A load that fails is forgotten, so the next call tries again. */
 export function loadZstdEngine (): Promise<ZstdEngine> {
   loading ??= (async () => {
     let memory: WebAssembly.Memory | undefined
@@ -127,7 +127,10 @@ export function loadZstdEngine (): Promise<ZstdEngine> {
     memory = exportsOf(instance).memory
     engine = new ZstdEngine(exportsOf(instance))
     return engine
-  })()
+  })().catch((error: unknown) => {
+    loading = undefined
+    throw error
+  })
   return loading
 }
 

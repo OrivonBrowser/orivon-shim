@@ -265,6 +265,9 @@ export class ZstdHandle implements ZlibHandle {
         return
       }
       later(finish)
+    }, (error: unknown) => {
+      // The host would not compile or start the module (a policy without 'wasm-unsafe-eval'): the stream fails as Node's does when it cannot start its library.
+      this.onerror?.call(this, `the zstd engine could not be started: ${error instanceof Error ? error.message : String(error)}`, -1, 'ERR_ZLIB_INITIALIZATION_FAILED')
     })
   }
 
