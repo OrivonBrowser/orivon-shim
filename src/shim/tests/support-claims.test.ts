@@ -223,17 +223,20 @@ describe('where a member works but not as Node does', () => {
     expect((new NodeStringDecoder('ucs2') as unknown as { encoding: string }).encoding).toBe('utf16le')
   })
 
-  it('assert passes three checks Node fails', async () => {
+  it('assert passes two checks Node fails, and fails the third as Node does', async () => {
     const shim = (await import('../polyfills/assert.js')).default as unknown as typeof nodeAssert
     const pairs: Array<[string, () => void, () => void]> = [
       ['match(5, /5/)', () => shim.match(5 as never, /5/), () => nodeAssert.match(5 as never, /5/)],
-      ['throws with another message', () => shim.throws(() => { throw new Error('abd') }, new Error('abc')), () => nodeAssert.throws(() => { throw new Error('abd') }, new Error('abc'))],
-      ['deepStrictEqual of two URLs', () => shim.deepStrictEqual(new URL('http://a'), new URL('http://b')), () => nodeAssert.deepStrictEqual(new URL('http://a'), new URL('http://b'))]
+      ['throws with another message', () => shim.throws(() => { throw new Error('abd') }, new Error('abc')), () => nodeAssert.throws(() => { throw new Error('abd') }, new Error('abc'))]
     ]
     for (const [, shimCall, nodeCall] of pairs) {
       expect(shimCall).not.toThrow()
       expect(nodeCall).toThrow()
     }
+    // Two different URLs are not strictly deep-equal: the comparison is Node's own, so the shim refuses as Node does.
+    expect(() => shim.deepStrictEqual(new URL('http://a'), new URL('http://b'))).toThrow()
+    expect(() => nodeAssert.deepStrictEqual(new URL('http://a'), new URL('http://b'))).toThrow()
+    expect(() => shim.deepStrictEqual(new URL('http://a'), new URL('http://a'))).not.toThrow()
   })
 
   it('url.pathToFileURL drops a trailing slash, and fileURLToPath ignores { windows: true }', async () => {
