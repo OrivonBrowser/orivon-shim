@@ -98,3 +98,13 @@ a function that `StringDecoder.call(this, encoding)` can extend (`iconv-lite` do
 `body-parser` reads), `buffer.isUtf8` and `isAscii` exist (`ws` prefers them, and destructuring a
 refusing stand-in would have made it pick one that throws), and `util.types.isProxy` returns false,
 since a Proxy cannot be told from its target in userland (a request timer asks it of every socket).
+
+**`crypto`'s prime functions are JavaScript over BigInt** ([`crypto-prime.ts`](crypto-prime.ts) holds Node's arguments,
+options, results and errors; [`crypto-prime-math.ts`](crypto-prime-math.ts) the arithmetic). A number is tested by trial
+division with the primes below 2000, then by Miller-Rabin: exact below 3.3e24, and above it to base 2 and to
+`checks` random bases (64, or 128 above 2048 bits, for `checks: 0`, as OpenSSL does). A search draws random numbers of
+the size with the top two bits set (the top bit alone when `add` is given), or walks the numbers of the class `p = rem
+(mod add)` from a random member. The callback forms run the same steps in slices of about 8 ms between turns of the
+event loop: a page stays responsive, but nothing runs on another thread. `bits` is always exact, so a request no
+prime of that size fits throws `ERR_OUT_OF_RANGE`, where OpenSSL searches forever or answers a longer prime. Nothing
+here is constant-time.

@@ -6,6 +6,7 @@
 // README.md's Design notes on T26 say what grade of primitive this is and is not.
 
 import cryptoBrowserify from 'crypto-browserify'
+import { checkPrime, checkPrimeSync, generatePrime, generatePrimeSync } from './crypto-prime.js'
 import { createSign, createVerify, Sign, Verify } from './crypto-signature.js'
 import { nodeModule } from './module-proxy.js'
 import { pbkdf2 } from './pbkdf2-native.js'
@@ -19,6 +20,7 @@ export const {
 } = cryptoBrowserify
 
 export { createSign, createVerify, Sign, Verify, pbkdf2, randomInt }
+export { checkPrime, checkPrimeSync, generatePrime, generatePrimeSync }
 
 export const webcrypto = globalThis.crypto
 export const subtle = globalThis.crypto.subtle
@@ -29,5 +31,6 @@ export function randomUUID (): string { return globalThis.crypto.randomUUID() }
 export * from './generated/crypto.js'
 
 export default nodeModule('crypto', {
+  checkPrime, checkPrimeSync, generatePrime, generatePrimeSync,
   ...cryptoBrowserify, createSign, createVerify, Sign, Verify, pbkdf2, webcrypto, subtle, getRandomValues, randomUUID, randomInt
 })
