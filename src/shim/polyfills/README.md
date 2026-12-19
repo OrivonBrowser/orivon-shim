@@ -6,7 +6,7 @@ hand-written `assert`, `querystring`, `string_decoder`, `timers`, `url` and `str
 `module` (`createRequire`: a native addon's `.node` path over [`../addon/`](../addon/), and any other file through [`cjs-loader.ts`](cjs-loader.ts)),
 `worker_threads` (`Worker` over [`../child-process/`](../child-process/)'s Web Worker runtime,
 `isMainThread`/`parentPort`/`workerData` read at evaluation time) and `vm`
-(code run in the page's own context), and the modules a server's dependency graph asks for as it
+(code run in the page's own realm, and contexts that are a scope in front of it), and the modules a server's dependency graph asks for as it
 loads: `tty`, `readline`, `http2`, `diagnostics_channel`, `async_hooks`, `perf_hooks`, `console` (with a real `Console` class over any writable streams) and `process`.
 
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
@@ -125,3 +125,22 @@ unchanged on POSIX. [`path.ts`](path.ts) wraps `posix` as the module's default e
 pointing back at it. The tests hold each flavour to the calls Node's own `test-path-*.js` make
 (`tests/path-posix-cases.ts`, `tests/path-win32-cases.ts`) and, on Node 24.11.1 on Linux, to Node beside it over generated
 paths and over every kind of value that is no path.
+
+**A `vm` context is a scope in front of the page's realm, not a second realm, and not a security boundary.**
+[`vm-context.ts`](vm-context.ts) keeps a registry of the objects `createContext` made contexts and the engine that runs
+code in one: a script runs as a direct `eval` inside two `with` statements ([`vm-scope.ts`](vm-scope.ts)), the first over a
+proxy of the sandbox (so `this`, `globalThis` and a free name all read and write it) and the second over a guard that
+keeps the page's own globals out of reach by name and lets an undeclared assignment create a property of the sandbox.
+`acorn` ([`vm-source.ts`](vm-source.ts)) reads each script once: `var` and function declarations end on the sandbox
+(the functions through a second evaluation of their text alone, so they exist before the script runs), `let`, `const` and
+`class` bindings stay in the context for later scripts through closures made beside the declaration, and a dynamic
+`import()` is renamed to the engine's own handler. Every change to the text keeps the line breaks and every character
+before it where it was, except that a `let`, `const` or `class` declaration is followed by a call that records it, which
+moves the rest of its line, so a stack frame names the line the caller wrote. The intrinsics are the page's own, so the
+code can reach the page and `orivon` (`({}).constructor.constructor('return globalThis')()`), and `[] instanceof Array`
+holds inside; a context's `console` has Node's method names and prints nothing. The row of `support.json` says what else
+differs. `Script#createCachedData` returns the shim's own marker and the source's length, not engine data. The entry
+points the rest of the module builds on are `contextRecordOf`, `evaluateIn`, `functionIn` and `scopeOf`;
+[`vm-script.ts`](vm-script.ts) holds `Script` and the calls that run one, [`vm-options.ts`](vm-options.ts) checks the
+options as Node does, and [`vm.ts`](vm.ts) assembles the module. `tests/vm-context.test.ts` runs the same cases on Node's
+`vm` and the shim's and asserts the differences by name.

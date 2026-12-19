@@ -2006,7 +2006,7 @@
         {
           "level": "security",
           "members": ["runInThisContext", "Script"],
-          "note": "Run only if your site allows `'unsafe-eval'`, which weakens its own content security policy. `Script` supports only `runInThisContext`.",
+          "note": "Runs in the page's own realm and is not a security boundary: code can reach the page and `orivon`; needs `'unsafe-eval'`, which weakens your site's own content security policy. `Script` also has `runInContext`, `runInNewContext`, `createCachedData`, `sourceURL` and `sourceMapURL`, and the constructor raises a syntax error as Node's does. `createCachedData` returns the shim's own marker, not engine data, so `cachedDataRejected` is `true` for data from anywhere else. `timeout` and `breakOnSigint` are checked and not enforced: a synchronous run cannot be interrupted. `displayErrors` is accepted and a stack trace is not headed with the source line.",
           "report": "needs 'unsafe-eval', which weakens the site's policy",
           "absent": false
         },
@@ -2018,19 +2018,24 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["isContext"],
-          "note": "Always returns false.",
-          "report": "always answers false",
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["createContext", "runInContext", "runInNewContext", "createScript"],
+          "note": "Runs in the page's own realm and is not a security boundary: code can reach the page and `orivon`; needs `'unsafe-eval'`. `createContext` contextifies the object: its properties are the code's globals and the page's (`window`, `fetch`, `orivon`, `process`) are not found by name. `var` and function declarations become properties of the object; `let`, `const` and `class` stay in the context for later runs, without a temporal dead zone across runs. The intrinsics are the page's own, so `[] instanceof Array` is true inside a context and an `Error` thrown inside is the page's `Error`, where Node's are another realm's. A function called by name sees the context's global as `this`, a strict one too, and one called any other way with no receiver sees the page's global. A function declared inside a block, and a `var` in text passed to `eval`, stay local to the run. Text passed to `eval` is not read for assignments: one to a name nothing declares lands on the page's global. `contextCodeGeneration: { strings: false }` stops `eval` and `Function` by name only. `importModuleDynamically` is honoured through its callback and refuses for the main-context loader. `timeout` and `microtaskMode: 'afterEvaluate'` are checked and not enforced.",
+          "report": "not a security boundary; needs 'unsafe-eval'",
           "absent": false
         },
         {
           "level": "unsupported",
-          "members": [
-            "createContext", "runInContext", "runInNewContext", "createScript", "measureMemory"
-          ],
-          "note": "There is no separate context to run code in.",
-          "report": "there is no separate context to run code in",
+          "members": ["measureMemory"],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
           "absent": false
         },
         {
