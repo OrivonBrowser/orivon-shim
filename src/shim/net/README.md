@@ -61,8 +61,8 @@ in the broker, so a context that trusts its own `ca` and also the roots (`addRoo
 Versions, ciphers, curves, signature algorithms, revocation lists and session options are kept and never sent: the browser
 negotiates those. A certificate, key or bundle is not parsed when the context is built, so what Node refuses then, the
 broker refuses at the connection, as it does `cert: [a, b], key: [k1, k2]`, Node's RSA plus ECDSA pair: a connection takes one
-certificate and one key. A `secureContext` option of a server is ignored, as Node 24 ignores it: a Node server builds
-its context from `cert`, `key` and the other options. The six `DEFAULT_*` and `CLIENT_RENEG_*` values live on the object
+certificate and one key. A server refuses a `secureContext` option by name, where Node 24 ignores it (a Node server
+builds its context from `cert`, `key` and the other options): pass `cert` and `key`. The six `DEFAULT_*` and `CLIENT_RENEG_*` values live on the object
 `tls`'s default export wraps, so an assignment by an app reaches `createSecureContext`, and a named import reads the starting value.
 
 **The trust anchors of `tls`: `rootCertificates`, `getCACertificates`, `setDefaultCACertificates`.** The browser verifies a
