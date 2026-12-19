@@ -165,7 +165,7 @@ before anything is sent. A resolver starts with no server, so nothing is asked o
 server list as Node does (a bare address, `host:port` for IPv4, `[v6]` and `[v6]:port`; duplicates kept once, port 0 as 53)
 and writes it back as the system does. [`dns-errors.ts`](dns-errors.ts) words the errors of a call and checks its arguments.
 
-**[`dns-records.ts`](dns-records.ts) turns a response into the array a call gives**, per record type; **[`dns-services.ts`](dns-services.ts)
+**[`dns-records.ts`](dns-records.ts) turns a response into the array a call gives**, per record type (its section follows); **[`dns-services.ts`](dns-services.ts)
 holds the port names `lookupService` gives**, a fixed table of the common TCP services, since a page has no services file. The
 host name of `lookupService` is the first `PTR` answer of the servers the app set.
 
@@ -173,3 +173,31 @@ host name of `lookupService` is the first `PTR` answer of the servers the app se
 a UDP socket and, when asked, a TCP listener on the same port), point Node's own `dns.Resolver` and the shim's at it, and
 compare what each gives back and what the server saw each of them ask. The shim's sockets are real loopback sockets handed
 over by a fake broker (`real-udp-bridge.ts`, `real-tcp-connect.ts`).
+
+### `dns`: the shape of a record's answer
+
+**[`dns-records.ts`](dns-records.ts) turns a decoded DNS message into what Node's resolver answers**, for every type
+`resolve` takes (`A`, `AAAA`, `ANY`, `CAA`, `CNAME`, `MX`, `NAPTR`, `NS`, `PTR`, `SOA`, `SRV`, `TLSA`, `TXT`), and nothing
+else: it asks no server and holds no state. [`dns-records-node.test.ts`](tests/dns-records-node.test.ts) is its proof: a
+DNS server in the test process, Node's own `dns.Resolver` asking it every call on every message, the same message given to
+`shapeAnswers`, and the two answers (or error codes) deep-equal down to array holes and `undefined` members. Node's shapes
+are not the ones the documentation shows, and the file follows what Node 24.11.1 does:
+
+- `resolveMx`, `resolveSrv` and `resolveCaa` put a `type` on every entry; `resolveSoa` and `resolveNaptr` have a `type`
+  member that is `undefined`; the entries of `ANY` have their own `type`, except the TLSA ones, which never do.
+- `resolveSoa` answers one object, the first SOA; its three intervals are 32-bit signed numbers, as Node's are, so a
+  refresh of 4294967295 reads `-1`.
+- `resolveCaa`'s `critical` is the whole flags byte, and the tag names the member that holds the value.
+- `resolveTlsa` leaves a hole in its array for each record of the answer section that stands before a TLSA record, and
+  `ANY` counts those holes from the entries before them.
+- `resolveCname` is the target of the first CNAME of the answer, or the name that was asked when the answer has addresses
+  and no CNAME.
+- Text is bytes: a TXT string and a CAA value read one character to a byte, so UTF-8 text arrives as its Latin-1 reading,
+  and a name writes the bytes it cannot show as `\DDD`. `dns-packet` has decoded the bytes first, so what is not UTF-8
+  arrives as U+FFFD, and a dot inside a label reads as a separator: names that hold either are the one place this differs.
+- The time to live is in the answers of `A` and `AAAA` alone; every other type ignores `{ ttl: true }`.
+- One record the resolver cannot read (an empty TXT, an empty CAA value or tag, an empty TLSA certificate, a NAPTR or HINFO
+  field or a CAA tag outside printable ASCII, a class other than `IN`, `CH` or `HS`, the flush bit) is `EBADRESP` for every
+  call, in whichever section of the message it stands; an answer section with nothing in it is `ENODATA`; an answer with
+  records but none of the type is `ENODATA` for `A`, `AAAA`, `CNAME`, `NS` and `PTR` (an answer of CNAMEs alone is an empty
+  array for `A` and `AAAA`), `EBADRESP` for `SOA`, and an empty array for the rest.
