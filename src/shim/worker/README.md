@@ -4,6 +4,7 @@
 (`runtime.ts`, with `runtime-spawn.ts` for a WASI program or a WASI 0.2 component,
 `runtime-fork.ts` for an app module, and `runtime-thread.ts` for one run as a `worker_threads`
 thread, sharing `runtime-fork.ts`'s `setupChildProcess` for the Node process a child gets), the
+thread hub that numbers and registers the threads of one process (`thread-hub.ts`), the
 page-side server and Worker-side client that carry the Worker's `orivon.*` calls to the page
 (`orivon-server.ts`, `orivon-client.ts`), the shared-memory channel for its synchronous calls
 (`sync-channel.ts`), `node-port.ts` (a web `MessagePort` in Node's shape: `worker_threads`'
@@ -141,13 +142,31 @@ double-counted. `unref()`, `close()`, or the last listener going away all releas
 Node, a message a thread posts on `parentPort` just before it exits can reach the parent after
 `'exit'`: the two travel on separate channels, and nothing orders one against the other yet.
 
-**A `worker_threads.Worker` nested in a forked child keeps that child alive while it is ref'd**
-(the default): `runtime-fork.ts` publishes its own `Liveness` under `FORK_LIVENESS_SYMBOL`, which
-`thread.ts`'s `Worker` reads off `globalThis` at construction and refs; nothing does outside a
-fork, where nothing here ever exits on its own. Both this and `WORKER_THREADS_SYMBOL` (what a
-thread's own `isMainThread`/`parentPort`/`workerData` and a nested-thread refusal read) are
-registered symbols in `symbols.ts`, a leaf module, so every bundle's copy of the shim agrees on
-the same one and the page's `worker_threads` names them without importing the runtime.
+**A `worker_threads.Worker` nested in a forked child or a thread keeps that child or thread alive while
+it is ref'd** (the default): `runtime-fork.ts` and `runtime-thread.ts` each publish their own `Liveness`
+under `FORK_LIVENESS_SYMBOL`, which `thread.ts`'s `Worker` reads off `globalThis` at construction and
+refs; nothing does on the page, where nothing here ever exits on its own. This,
+`WORKER_THREADS_SYMBOL` (what a thread's own `isMainThread`/`parentPort`/`workerData` read) and
+`THREAD_HUB_SYMBOL` (below) are registered symbols in `symbols.ts` and `thread-hub.ts`, leaf modules, so
+every bundle's copy of the shim agrees on the same one and the page's `worker_threads` names them
+without importing the runtime.
+
+**Threads are numbered and registered by the thread hub** (`thread-hub.ts`). The root realm (the page,
+or a forked child's main) holds a `RootHub`: the counter that numbers its threads 1, 2, 3 as Node does,
+and a registry from a thread id to the control port that thread was started with. A thread that starts
+threads holds a `LinkHub` over its own control port instead: it numbers them from a block of ids it was
+given at its start (blocks start at 2**20, 4096 ids each, the upper half handed on to threads of its
+own), or from one `SharedArrayBuffer` counter where the site is cross-origin isolated, which numbers
+every thread in the order started, as Node does. It tells the root of each thread it starts, so an id
+never repeats and the root can reach any thread by id. A nested thread's `orivon.*` calls are served
+through the thread that started it, and it ends when that thread ends, whichever way: the
+`ParentChannel` `runtime-thread.ts` hands `setupChildProcess` stops the threads on its `'exit'`.
+
+**`eval: true` runs the string as a script in the thread's own global scope** (`runtime-thread.ts`'s
+`runWorkerScript`): `var` and function declarations are globals, `this` is the global object, and
+`module`, `exports`, `__filename` (`[worker eval]`) and `__dirname` (`.`) are globals beside `require`.
+It is the engine's `eval`, so it needs the site's policy to allow `'unsafe-eval'`; where it does not,
+the `EvalError` reaches the parent's `'error'` and the thread ends with exit code 1.
 
 **The stdout sink posts a copy of each chunk**, never the host's own array: transferring it would
 detach it, and the host reads its length afterwards for `fd_write`'s byte count, which a libc

@@ -1960,17 +1960,17 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "security",
           "members": ["Worker"],
-          "note": "No `eval: true` and no nested threads.",
-          "report": "no eval and no nested threads",
+          "note": "`eval: true` runs the string with the engine's `eval` in the thread, so it needs your site to allow `'unsafe-eval'`, which weakens its own content security policy; where the site does not, the thread ends with the engine's `EvalError`. A thread may start threads of its own, and they end with it. `execArgv` is checked against Node's flag names, but no flag has an effect. `resourceLimits` is reported and never enforced, so a thread over it is not stopped and `ERR_WORKER_OUT_OF_MEMORY` never comes. `getHeapStatistics` and `cpuUsage` are estimates, and `getHeapSnapshot`, `startCpuProfile` and `startHeapProfile` refuse by name. A message a thread posts just before it ends can arrive after `'exit'`.",
+          "report": "eval needs 'unsafe-eval', which weakens the site's policy",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["threadId"],
-          "note": "On the page or in a forked child they read `true`, `null`, `0`, `null` and `{}`. In a thread they read what the runtime set, and `resourceLimits` stays `{}`.",
-          "report": "resourceLimits is never filled in",
+          "note": "0 on the page and in a forked child. A thread started from the page or a forked child reads 1, 2, 3 in the order started, as in Node. A thread started inside a thread reads an id from a block of its own, so the id never repeats but is not the next number, unless the site is cross-origin isolated, where every thread takes the next number as in Node.",
+          "report": "a nested thread's id is unique, not the next number",
           "absent": false
         },
         {
