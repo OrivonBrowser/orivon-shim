@@ -610,6 +610,36 @@ describe('runFork', () => {
     expect(seen).toHaveLength(1)
     expect(parent.posts.some((post) => post.type === 'exit')).toBe(false)
   })
+
+  it('gives an uncaught error to the capture callback and the monitor, and to no uncaughtException listener, as in Node', async () => {
+    const scope = fakeScope()
+    const parent = fakeParent()
+    const heard: Array<[string, unknown]> = []
+    await runFork(forkStart(await orivonPort()), parent, scope, async () => {
+      const proc = scope.process as unknown as { on: (event: string, listener: (error: unknown) => void) => void, setUncaughtExceptionCaptureCallback: (callback: (error: unknown) => void) => void }
+      proc.setUncaughtExceptionCaptureCallback((error) => { heard.push(['capture', error]) })
+      proc.on('uncaughtException', (error) => { heard.push(['listener', error]) })
+      proc.on('uncaughtExceptionMonitor', (error) => { heard.push(['monitor', error]) })
+    })
+    const later = new Error('later')
+    scope.dispatch(Object.assign(new Event('error', { cancelable: true }), { error: later }))
+    expect(heard).toEqual([['monitor', later], ['capture', later]])
+    expect(parent.posts.some((post) => post.type === 'exit')).toBe(false)
+  })
+
+  it('names an unhandled rejection \'unhandledRejection\' to an uncaughtException listener, as Node does', async () => {
+    const scope = fakeScope()
+    const parent = fakeParent()
+    const seen: unknown[][] = []
+    await runFork(forkStart(await orivonPort()), parent, scope, async () => {
+      (scope.process as unknown as { on: (event: string, listener: (...args: unknown[]) => void) => void }).on('uncaughtException', (...args) => { seen.push(args) })
+    })
+    const reason = new Error('rejected')
+    scope.dispatch(Object.assign(new Event('unhandledrejection', { cancelable: true }), { reason }))
+    scope.dispatch(Object.assign(new Event('error', { cancelable: true }), { error: reason }))
+    expect(seen).toEqual([[reason, 'unhandledRejection'], [reason, 'uncaughtException']])
+    expect(parent.posts.some((post) => post.type === 'exit')).toBe(false)
+  })
 })
 
 describe('runThread', () => {

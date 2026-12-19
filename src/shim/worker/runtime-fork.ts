@@ -56,8 +56,8 @@ export interface ChildProcessSetup {
   readonly write: (stream: StreamName) => BaseProcess['stdout']['write']
   /** Posts 'exit' and closes the scope; each caller decides what still counts as pending. */
   readonly end: (code: number | null, signal?: string | null) => void
-  /** An uncaught error or rejection: an app 'uncaughtException' listener may swallow it, otherwise it ends the child with code 1. */
-  readonly crash: (error: unknown) => void
+  /** An uncaught error or rejection: the capture callback or an app 'uncaughtException' listener may take it, otherwise it ends the child with code 1. */
+  readonly crash: (error: unknown, fromPromise?: boolean) => void
 }
 
 function serialize (message: unknown, serialization: ForkStart['serialization']): unknown {
@@ -123,9 +123,9 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
     throw new ChildExit()
   }
 
-  const crash = (error: unknown): void => {
+  const crash = (error: unknown, fromPromise = false): void => {
     if (error instanceof ChildExit || exited) return
-    if (proc.emit('uncaughtException', error, 'uncaughtException')) return
+    if (proc._fatalException(error, fromPromise)) return
     if (start.type === 'thread') {
       // Raw, not a WireError: a worker_threads.Worker relays this as its own 'error' event
       // (child.ts's 'crash'). Node prints nothing to stderr for a thread's own uncaught error,
@@ -146,7 +146,7 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
     end(1)
   }
   scope.addEventListener('error', (event) => { event.preventDefault(); crash((event as ErrorEvent).error) })
-  scope.addEventListener('unhandledrejection', (event) => { event.preventDefault(); crash((event as PromiseRejectionEvent).reason) })
+  scope.addEventListener('unhandledrejection', (event) => { event.preventDefault(); crash((event as PromiseRejectionEvent).reason, true) })
 
   return { proc, liveness, write, end, crash }
 }
