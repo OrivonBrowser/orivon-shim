@@ -6,15 +6,6 @@
 // builds drops its stand-in on the next regeneration. Do not hand-edit -- regenerate with
 // ORIVON_WRITE_SHIM_REFUSALS=1 npx vitest run src/shim/tests/generated-refusals.test.ts
 
-import { refusingExport } from '../../generated-refusal.js'
-import { otherFsMember } from '../fs.js'
-
-const classify = otherFsMember
-
-export const Utf8Stream = refusingExport('Utf8Stream', classify)
-export const openAsBlob = refusingExport('openAsBlob', classify)
-export const unwatchFile = refusingExport('unwatchFile', classify)
-export const watchFile = refusingExport('watchFile', classify)
 
 /**
  * Node `fs` members this file has no stand-in for: real Node exposes each

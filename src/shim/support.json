@@ -322,17 +322,24 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["watchFile", "unwatchFile", "openAsBlob"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "level": "different",
+          "members": ["watchFile", "unwatchFile"],
+          "note": "Poll with `stat` as Node does: the first stat at once, then one an `interval` after it began (5007 ms by default), one poller for a path whatever its listeners, and a path with no file answers an all-zero `Stats`. The `Stats` are this shim's, so a change of size, kind or modification time is heard, where Node also hears one of owner or permissions. Each stat is a call to `orivon.fs`, and a browser slows the timers of a hidden page to one a second.",
+          "report": "polls with stat; owner and permission changes are not heard",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "partial",
+          "members": ["openAsBlob"],
+          "note": "The file is read when `openAsBlob` is called and the `Blob` holds its bytes, where Node's `Blob` reads the file when it is read and fails once the file has changed. A path with no file rejects with Node's `TypeError`, which Node throws; a folder rejects with the read's own error; the `Blob`'s `type` is the platform's, in lower case.",
+          "report": "the Blob holds the bytes read when it was called",
+          "absent": false
+        },
+        {
+          "level": "partial",
           "members": ["Utf8Stream"],
-          "note": "A class.",
-          "report": "the class is not built",
+          "note": "Node 24.11.1's class over this shim's `open`, `write`, `fsync`, `close` and `mkdir`, and over `options.fs` as in Node. Descriptors 1 and 2 fail `EBADF`, since no descriptor of this shim names them. `sync: true` opens and writes with the `*Sync` calls, so it works only in a Worker of a cross-origin isolated site, and `fsync: true` and a synchronous flush call `fs.fsyncSync`, which works where that does. `contentMode: 'buffer'` fails as it does in Node 24.11.1.",
+          "report": "descriptors 1 and 2 fail EBADF; sync needs a Worker",
           "absent": false
         }
       ]
