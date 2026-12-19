@@ -136,13 +136,18 @@ export function shimAssets (): readonly { readonly name: string, readonly path: 
 }
 
 /**
- * What the shim's own packages import in place of a row of the table, each name with the row that answers it. A package
- * written for bundlers asks for the npm package of a builtin by Node's trailing-slash escape (readable-stream's `process/`),
- * and bundling that gives a bundle a second `process`, whose `stdout` is not the page's and whose `nextTick` waits for a
- * timer. Only an importer in the shim's own tree is answered: an app that writes `process/` asked for the npm package.
+ * What the shim's own packages import in place of a row of the table, each name with the row that answers it, so a bundle
+ * carries one implementation of each:
+ * - `process/`: a package written for bundlers asks for the npm package of a builtin by Node's trailing-slash escape
+ *   (readable-stream's), and bundling it gives a bundle a second `process`, whose `stdout` is not the page's and whose
+ *   `nextTick` waits for a timer;
+ * - `readable-stream`: browserify-sign's `Sign` and `Verify` and hash-base's hashes extend this package (npm nests a
+ *   readable-stream 2 below each), so their streams were not the page's classes and emitted no `'close'`.
+ * Only an importer in the shim's own tree is answered: an app that writes `process/` or `readable-stream` asked for that package.
  */
 const OWN_TREE_ROWS: Readonly<Record<string, string>> = {
-  'process/': 'process'
+  'process/': 'process',
+  'readable-stream': 'stream'
 }
 
 /** Node's own escape for an npm package named like a builtin: `events/` is the package. */

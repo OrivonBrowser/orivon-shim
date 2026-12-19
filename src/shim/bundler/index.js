@@ -206,7 +206,8 @@ function shimAssets() {
   return [{ name: "sqlite3.wasm", path: join(shimPackageDir("@sqlite.org/sqlite-wasm"), "dist", "sqlite3.wasm") }];
 }
 var OWN_TREE_ROWS = {
-  "process/": "process"
+  "process/": "process",
+  "readable-stream": "stream"
 };
 function packageRequest(name) {
   return NODE_BUILTINS.has(name) ? `${name}/` : name;

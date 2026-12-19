@@ -36,7 +36,7 @@ function pageGlobal (): { sandbox: Record<string, unknown>, ticks: { count: numb
     clearTimeout,
     setImmediate,
     ReadableStream, WritableStream, TransformStream, CountQueuingStrategy, ByteLengthQueuingStrategy, AbortController, AbortSignal,
-    TextEncoder, TextDecoder, Uint8Array, Promise, Symbol, Error, TypeError, RangeError, Event, EventTarget,
+    TextEncoder, TextDecoder, Uint8Array, Promise, Symbol, Error, TypeError, RangeError, Event, EventTarget, crypto: globalThis.crypto,
     process: {
       env: {},
       version: 'v24.11.1',
@@ -47,6 +47,7 @@ function pageGlobal (): { sandbox: Record<string, unknown>, ticks: { count: numb
   }
   sandbox.self = sandbox
   sandbox.globalThis = sandbox
+  sandbox.global = sandbox
   return { sandbox, ticks, timers }
 }
 
@@ -143,5 +144,86 @@ describe('the page stream in a page bundle', () => {
     const { sandbox } = pageGlobal()
     runInNewContext(code, sandbox)
     expect(await (sandbox.out as Promise<unknown>)).toEqual({ ended: false, written: ['x\n', 'later\n'] })
+  })
+
+  describe('the streams of the crypto packages', () => {
+    const CRYPTO_ENTRY = `
+      import { Buffer } from 'buffer'
+      import crypto from 'crypto'
+      import { Readable, Writable, Transform, pipeline, finished } from 'stream'
+      import { pipeline as pipelineAsync } from 'stream/promises'
+      globalThis.Buffer = Buffer
+      const collect = (out) => new Writable({ write (chunk, _encoding, callback) { out.push(chunk.toString('hex')); callback() } })
+      const result = {}
+      result.instances = {
+        ripemd160: crypto.createHash('ripemd160') instanceof Transform,
+        sha256: crypto.createHash('sha256') instanceof Transform,
+        sign: crypto.createSign('sha256') instanceof Writable,
+        verify: crypto.createVerify('sha256') instanceof Writable
+      }
+      globalThis.out = (async () => {
+        result.events = {}
+        for (const algorithm of ['ripemd160', 'sha256', 'md5']) {
+          const events = (result.events[algorithm] = [])
+          const hash = crypto.createHash(algorithm)
+          for (const name of ['finish', 'end', 'close', 'error']) hash.on(name, () => { events.push(name) })
+          hash.on('data', (chunk) => { events.push('data' + chunk.length) })
+          hash.end('abc')
+        }
+        const signEvents = (result.events.sign = [])
+        const signer = crypto.createSign('sha256')
+        for (const name of ['finish', 'close', 'error']) signer.on(name, () => { signEvents.push(name) })
+        signer.end('abc')
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        result.pipeline = {}
+        for (const algorithm of ['ripemd160', 'sha256']) {
+          const digest = []
+          await new Promise((resolve, reject) => { pipeline(Readable.from([Buffer.from('abc')]), crypto.createHash(algorithm), collect(digest), (error) => { error ? reject(error) : resolve() }) })
+          const digestAsync = []
+          await pipelineAsync(Readable.from([Buffer.from('abc')]), crypto.createHash(algorithm), collect(digestAsync))
+          const hash = crypto.createHash(algorithm)
+          const finishedWith = await new Promise((resolve) => { finished(hash, (error) => { resolve(error ? error.code : 'ok') }); hash.resume(); hash.end('x') })
+          result.pipeline[algorithm] = { digest, digestAsync, finishedWith }
+        }
+        result.signPipeline = await new Promise((resolve) => { pipeline(Readable.from(['abc']), crypto.createSign('sha256'), (error) => { resolve(error ? error.code : 'ok') }) })
+        const piped = crypto.createHash('ripemd160')
+        const pipedOut = []
+        Readable.from([Buffer.from('abc')]).pipe(piped).pipe(collect(pipedOut))
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        result.pipe = pipedOut
+        return result
+      })()
+    `
+
+    it('are the page\'s own classes and work with pipe, pipeline and finished, as Node\'s do', async () => {
+      const code = await bundled(CRYPTO_ENTRY)
+      const { sandbox } = pageGlobal()
+      runInNewContext(code, sandbox)
+      const out = await (sandbox.out as Promise<{ events: Record<string, string[]> }>)
+      const sorted = (events: Record<string, string[]>): Record<string, string[]> => Object.fromEntries(Object.entries(events).map(([name, list]) => [name, [...list].sort()]))
+      // Node's, measured: `Hash` answers `instanceof Transform` and `Sign` `instanceof Writable`, and each ends with one 'close'.
+      expect(out).toEqual({
+        instances: { ripemd160: true, sha256: true, sign: true, verify: true },
+        events: expect.anything(),
+        pipeline: {
+          ripemd160: { digest: ['8eb208f7e05d987a9b044a8e98c6b087f15a0bfc'], digestAsync: ['8eb208f7e05d987a9b044a8e98c6b087f15a0bfc'], finishedWith: 'ok' },
+          sha256: { digest: ['ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'], digestAsync: ['ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'], finishedWith: 'ok' }
+        },
+        signPipeline: 'ok',
+        pipe: ['8eb208f7e05d987a9b044a8e98c6b087f15a0bfc']
+      })
+      expect(sorted(out.events)).toEqual({
+        ripemd160: ['close', 'data20', 'end', 'finish'],
+        sha256: ['close', 'data32', 'end', 'finish'],
+        md5: ['close', 'data16', 'end', 'finish'],
+        sign: ['close', 'finish']
+      })
+    })
+
+    it('leave one readable-stream in a bundle that holds crypto and stream', async () => {
+      const built = await build(`import crypto from 'crypto'\nimport { Readable } from 'stream'\nglobalThis.keep = [crypto.createHash, crypto.createSign, Readable]`)
+      const copies = new Set(Object.keys(built.metafile.inputs).map((input) => /^(.*node_modules\/readable-stream)\//.exec(input)?.[1]).filter((copy) => copy !== undefined))
+      expect([...copies]).toEqual(['node_modules/readable-stream'])
+    })
   })
 })
