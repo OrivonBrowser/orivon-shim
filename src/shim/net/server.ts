@@ -18,7 +18,7 @@ import { EventEmitter } from 'events'
 import type { TcpServer, TcpSocket } from '../../contracts/handles.js'
 import { Socket, type SocketOptions } from './socket.js'
 import { codedError, toNodeError } from '../node-errors.js'
-import { validatePort } from './args.js'
+import { isPipeName, validatePort } from './args.js'
 import { refusedOpen } from './refused.js'
 import { refuseShim } from '../errors.js'
 import { openAtScope, scopeForHost } from '../bind-scope.js'
@@ -65,7 +65,7 @@ function parseListenArgs (args: readonly unknown[]): ParsedListen {
       callback
     }
   }
-  if (typeof first === 'string' && Number.isNaN(Number(first))) return { port: 0, host: undefined, path: first, callback }
+  if (isPipeName(first)) return { port: 0, host: undefined, path: first, callback }
   return {
     port: first === undefined || first === null ? 0 : validatePort(first),
     host: typeof second === 'string' ? second : undefined,

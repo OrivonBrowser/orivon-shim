@@ -10,12 +10,19 @@ import { getOrivon } from '../orivon-global.js'
 import { Socket, createConnectFactory } from './socket.js'
 import { Server, createServerFactory } from './server.js'
 import { isIP, isIPv4, isIPv6 } from './isip.js'
+import { BlockList } from './block-list.js'
+import { SocketAddress } from './socket-address.js'
+import { normalizeArgs } from './args.js'
 import { refusingProxy } from '../unimplemented.js'
 import { refuseShim } from '../errors.js'
 
 export { Socket } from './socket.js'
 export { Server } from './server.js'
 export { isIP, isIPv4, isIPv6 } from './isip.js'
+export { BlockList } from './block-list.js'
+export { SocketAddress } from './socket-address.js'
+// Node's own name for its argument normaliser (lib/net.js): the one `connect`, `Socket#connect` and `listen` read their overloads with.
+export { normalizeArgs as _normalizeArgs } from './args.js'
 // Node's net.Stream is a legacy alias for net.Socket, not a separate class.
 export { Socket as Stream } from './socket.js'
 
@@ -41,6 +48,6 @@ export * from './generated/net.js'
 // A135: anything else read off this default export (a bundled CJS
 // `require('net')`'s own shape) names the gap instead of reading `undefined`.
 export default refusingProxy(
-  { connect, createConnection: connect, Socket, Stream: Socket, createServer, Server, isIP, isIPv4, isIPv6 },
+  { connect, createConnection: connect, Socket, Stream: Socket, createServer, Server, isIP, isIPv4, isIPv6, BlockList, SocketAddress, _normalizeArgs: normalizeArgs },
   otherNetMember
 )

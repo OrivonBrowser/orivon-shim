@@ -14,7 +14,9 @@ export function receivedText (value: unknown): string {
   if (value === undefined || value === null) return `Received ${String(value)}`
   if (typeof value === 'function') return `Received function ${value.name}`
   if (typeof value === 'object') return `Received an instance of ${value.constructor?.name ?? 'Object'}`
-  const shown = typeof value === 'string' ? `'${value}'` : String(value)
+  const shown = typeof value === 'string'
+    ? `'${value}'`
+    : typeof value === 'bigint' ? `${String(value)}n` : Object.is(value, -0) ? '-0' : String(value)
   return `Received type ${typeof value} (${shown})`
 }
 

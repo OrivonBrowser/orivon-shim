@@ -116,3 +116,21 @@ port still get Node's `EADDRINUSE`.
 
 **[`dgram-socket.ts`](dgram-socket.ts) validates a send before the broker sees it**, as Node does:
 the broker's write path drops a malformed datagram silently.
+
+**`BlockList`, `SocketAddress` and `_normalizeArgs` are pure computation and ask for no permission.**
+[`ip-address.ts`](ip-address.ts) reads an address text as libuv does (`uv_ip4_addr`, `uv_ip6_addr`: no leading zero in an
+IPv4 part, a `%zone` cut off), writes it as `uv_inet_ntop` does (`::1:2` is `::0.1.0.2`, the longest run of zero groups
+is `::`), and compares and matches as Node's `node_sockaddr.cc` does, rule for rule, including the ones that look odd: a
+prefix that ends on a whole byte ignores the byte after it, and an IPv4 rule holds the IPv4-mapped form of an address.
+[`socket-address.ts`](socket-address.ts) and [`block-list.ts`](block-list.ts) keep Node's shape: their state sits under
+a symbol (`isSocketAddress` and `isBlockList` ask for it), a rule list is read newest first, and the errors are Node's
+(`ERR_INVALID_ARG_TYPE`, `ERR_INVALID_ARG_VALUE`, `ERR_OUT_OF_RANGE`, `ERR_INVALID_ADDRESS`, with their messages).
+Neither survives `postMessage`, `structuredClone` or `workerData`: the browser copies an object's own string-keyed
+properties and drops its prototype and its symbols, so a copy is a plain object. An IPv6 flow label above 20 bits is a
+RangeError, where Node ends the process on an assertion. [`inspect-value.ts`](inspect-value.ts) writes the values an error
+message quotes as `util.inspect` writes them, for the shapes the messages hold, because the page's `util.inspect` runs no
+custom inspector and breaks lines differently; the classes' own `nodejs.util.inspect.custom` methods use the `inspect` the
+caller passes, so Node's `util.inspect` prints them as Node prints its own.
+`normalizeArgs` in [`args.ts`](args.ts) is Node's `net._normalizeArgs`: the `[options, callback]` pair of `connect`,
+`Socket#connect` and `listen`, marked with a symbol so that `Socket#connect` takes a pair it made as it is, as Node's does.
+A string that reads as a negative number names a pipe there, as in Node.

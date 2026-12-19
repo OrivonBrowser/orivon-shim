@@ -507,18 +507,32 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["isIP"],
-          "note": "Differs from Node on a few unusual inputs.",
-          "report": "a few unusual inputs answer differently",
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["BlockList", "SocketAddress"],
+          "note": "Pure values with Node's methods, errors and rule texts. One sent through `postMessage`, `structuredClone` or `workerData` arrives as a plain object without its methods, where Node's arrives as the class. An IPv6 flow label above 20 bits throws a RangeError, where Node ends the process. The page's `util.inspect` prints either as `{}`.",
+          "report": "one posted to a worker arrives as a plain object",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["_normalizeArgs"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
           "level": "unsupported",
           "members": [
-            "BlockList", "SocketAddress", "getDefaultAutoSelectFamily", "setDefaultAutoSelectFamily",
+            "getDefaultAutoSelectFamily", "setDefaultAutoSelectFamily",
             "getDefaultAutoSelectFamilyAttemptTimeout", "setDefaultAutoSelectFamilyAttemptTimeout",
-            "_createServerHandle", "_normalizeArgs"
+            "_createServerHandle"
           ],
           "note": "Refuses by name when called.",
           "report": "not built: a call throws by name",
