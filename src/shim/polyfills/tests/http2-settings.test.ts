@@ -17,7 +17,8 @@ const check = (...bytes: number[]): string => Buffer.from(bytes).toString('hex')
 function outcome (call: () => unknown): unknown {
   try {
     const value = call()
-    if (value instanceof Uint8Array) return { bytes: hex(value) }
+    // `toString('hex')` is what separates a Buffer from a plain Uint8Array, which joins its numbers with commas.
+    if (value instanceof Uint8Array) return { bytes: hex(value), asHex: (value as Buffer).toString('hex') }
     if (typeof value === 'object' && value !== null) {
       const custom = (value as { customSettings?: object }).customSettings
       return { value, prototype: Object.getPrototypeOf(value) === null ? 'null' : 'Object', keys: Reflect.ownKeys(value), customKeys: custom === undefined ? undefined : Reflect.ownKeys(custom) }
@@ -44,7 +45,8 @@ describe('getPackedSettings, from Node\'s test-http2-getpackedsettings.js', () =
 
   it('answers a Buffer of the length it packed, and an empty one for no settings', () => {
     const packed = http2.getPackedSettings({ headerTableSize: 1 })!
-    expect(Buffer.isBuffer(Buffer.from(packed))).toBe(true)
+    // A plain Uint8Array answers toString() with its numbers joined by commas, ignoring the encoding.
+    expect(packed.toString('base64')).toBe('AAEAAAAB')
     expect(packed.length).toBe(6)
     expect(http2.getPackedSettings()!.length).toBe(0)
     expect(http2.getPackedSettings({})!.length).toBe(0)
