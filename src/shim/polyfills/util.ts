@@ -58,6 +58,7 @@ export function promisify<T extends Function> (original: T): (...args: unknown[]
     })
   }
   Object.setPrototypeOf(promisified, Object.getPrototypeOf(original) as object)
+  // orivon:locked-global -- `promisified` is the function an app is handed, never a page global; it takes `original`'s own descriptors as they are, as Node does
   Object.defineProperties(promisified, Object.getOwnPropertyDescriptors(original))
   ;(promisified as unknown as Record<symbol, unknown>)[PROMISIFY_CUSTOM] = promisified
   return promisified

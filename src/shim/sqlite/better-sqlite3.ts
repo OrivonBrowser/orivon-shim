@@ -217,7 +217,9 @@ class DatabaseImpl {
       exclusive: { value: variants('BEGIN EXCLUSIVE') },
       database: { value: this, enumerable: true }
     }
+    // orivon:locked-global -- `made` is the transaction function an app is handed, never a page global; the properties are the ones better-sqlite3 defines on it, read-only as there
     Object.defineProperties(made, properties)
+    // orivon:locked-global -- the same properties on each variant of that transaction function, never a page global
     for (const name of ['deferred', 'immediate', 'exclusive'] as const) Object.defineProperties(made[name], properties)
     return made
   }
