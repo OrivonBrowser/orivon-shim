@@ -15,6 +15,7 @@ import { nodeModule } from './module-proxy.js'
 // util-b
 // util-c
 import { isDeepStrictEqual } from './deep-equal.js'
+import { parseArgs } from './util-parse-args.js'
 // util-d
 import * as brandChecks from './brand-checks.js'
 
@@ -86,7 +87,7 @@ export const format = utilPackage.format
 export const inspect = utilPackage.inspect
 // util-b
 // util-c
-export { isDeepStrictEqual }
+export { isDeepStrictEqual, parseArgs }
 // util-d
 export const callbackify = utilPackage.callbackify
 export const deprecate = utilPackage.deprecate
@@ -113,6 +114,7 @@ export default nodeModule('util', {
   // util-b
   // util-c
   isDeepStrictEqual,
+  parseArgs,
   // util-d
   types,
   // in no block

@@ -1433,10 +1433,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["parseArgs"],
-          "note": "Each reads as a function that refuses when called, so a test such as `if (util.styleText)` is true and the call then refuses.",
-          "report": "not built: a call throws by name",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
