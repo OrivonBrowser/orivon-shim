@@ -5,6 +5,7 @@
 // webtorrent's own torrent.js calls `stat.mtime.getTime()`, which a plain `mtimeMs` field would not satisfy.
 
 import type { FileStat } from '../../contracts/handles.js'
+import { keptTimes } from './times.js'
 
 interface StatsFields<Value extends number | bigint> {
   readonly dev: Value
@@ -191,7 +192,7 @@ function inodeOf (identity: string): number {
  * `identity` is the confined path the stat was taken of: two stats of one path
  * agree on `ino`, and two paths differ. orivon.fs reports only size, kind and
  * mtime, so every other field is a fixed, plausible answer (README.md's Design
- * notes has the list) and atime, ctime and birthtime all follow mtime. `linkTarget` is given for the stat of a symbolic link
+ * notes has the list) and atime, ctime and birthtime all follow mtime, unless the times of the file were set (times.ts). `linkTarget` is given for the stat of a symbolic link
  * (links.ts): the entry reads as a link whose size is its target's byte length, with the mode `lstat` gives a link.
  * orivon.fs never reports a symlink as its own kind (handle-contracts.md's FileHandle section: symlinks that would
  * escape confinement are denied before any access, and one that does not escape resolves transparently to whatever it
@@ -200,6 +201,7 @@ function inodeOf (identity: string): number {
 export function toNodeStats (stat: FileStat, identity = '', linkTarget?: string): NodeStats {
   const link = linkTarget !== undefined
   const size = link ? new TextEncoder().encode(linkTarget).length : stat.size
+  const times = keptTimes(identity, stat)
   return new NewStats(
     1,
     link ? S_IFLNK | 0o777 : stat.isDirectory ? S_IFDIR | 0o700 : S_IFREG | 0o600,
@@ -211,10 +213,10 @@ export function toNodeStats (stat: FileStat, identity = '', linkTarget?: string)
     inodeOf(identity),
     size,
     link ? 0 : Math.ceil(size / BLOCK_SIZE) * (BLOCK_SIZE / 512),
-    stat.mtimeMs,
-    stat.mtimeMs,
-    stat.mtimeMs,
-    stat.mtimeMs
+    times?.atimeMs ?? stat.mtimeMs,
+    times?.mtimeMs ?? stat.mtimeMs,
+    times?.ctimeMs ?? stat.mtimeMs,
+    times?.birthtimeMs ?? stat.mtimeMs
   )
 }
 

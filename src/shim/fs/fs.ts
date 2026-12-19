@@ -34,7 +34,7 @@ import {
   type NodeStats,
   type StatOptions
 } from './stats.js'
-import { toUnixTimestamp } from './timestamp.js'
+import { checkedTimes, toUnixTimestamp } from './timestamp.js'
 import {
   close,
   closeSync,
@@ -44,6 +44,8 @@ import {
   fstatSync,
   fsync,
   ftruncate,
+  futimes,
+  futimesSync,
   open,
   openHandle,
   openSync,
@@ -96,6 +98,7 @@ import {
   doStat,
   doSymlink,
   doUnlink,
+  doUtimes,
   doWriteFile,
   type MkdirOptions,
   type ReadFileOptions,
@@ -120,6 +123,7 @@ import {
   doStatSync,
   doSymlinkSync,
   doUnlinkSync,
+  doUtimesSync,
   doWriteFileSync,
   existsSyncCore
 } from './core-sync.js'
@@ -144,6 +148,8 @@ export {
   fstatSync,
   fsync,
   ftruncate,
+  futimes,
+  futimesSync,
   open,
   openSync,
   read,
@@ -261,6 +267,39 @@ export function lstatSync (path: PathLike, options: StatSyncOptions & { bigint: 
 export function lstatSync (path: PathLike, options?: StatSyncOptions): NodeStats | undefined
 export function lstatSync (path: PathLike, options?: StatSyncOptions): NodeStats | NodeBigIntStats | undefined {
   return statOrUndefined(() => doLstatSync(path), options)
+}
+
+/**
+ * `utimes(path, atime, mtime, callback)`, which Node checks in this order: the callback, the path, each time. The times
+ * are kept in a table of this page or Worker (times.ts), not on the disk, and a `stat` of the file answers them.
+ */
+export function utimes (path: PathLike, atime: unknown, mtime: unknown, callback: NodeCallback<void>): void {
+  const done = callbackOf(callback)
+  const times = checkedTimes(path, atime, mtime)
+  doUtimes(path, times.atime, times.mtime, 'utime').then(
+    () => { fromEventLoop(() => { done(null) }) },
+    (error) => { fromEventLoop(() => { done(error as Error) }) }
+  )
+}
+
+/** `lutimes`: as `utimes`, but a link the shim keeps is not followed: its own times are set. */
+export function lutimes (path: PathLike, atime: unknown, mtime: unknown, callback: NodeCallback<void>): void {
+  const done = callbackOf(callback)
+  const times = checkedTimes(path, atime, mtime)
+  doUtimes(path, times.atime, times.mtime, 'lutime').then(
+    () => { fromEventLoop(() => { done(null) }) },
+    (error) => { fromEventLoop(() => { done(error as Error) }) }
+  )
+}
+
+export function utimesSync (path: PathLike, atime: unknown, mtime: unknown): void {
+  const times = checkedTimes(path, atime, mtime)
+  doUtimesSync(path, times.atime, times.mtime, 'utime')
+}
+
+export function lutimesSync (path: PathLike, atime: unknown, mtime: unknown): void {
+  const times = checkedTimes(path, atime, mtime)
+  doUtimesSync(path, times.atime, times.mtime, 'lutime')
 }
 
 export function writeFileSync (path: PathLike, data: unknown, options?: WriteFileOptions | string | null): void {
@@ -581,10 +620,14 @@ export default refusingProxy({
   fstatSync,
   fsync,
   ftruncate,
+  futimes,
+  futimesSync,
   lchmod,
   lchmodSync,
   lstat,
   lstatSync,
+  lutimes,
+  lutimesSync,
   mkdir,
   mkdirSync,
   mkdtemp,
@@ -616,6 +659,8 @@ export default refusingProxy({
   symlinkSync,
   unlink,
   unlinkSync,
+  utimes,
+  utimesSync,
   watch,
   write,
   writeFile,

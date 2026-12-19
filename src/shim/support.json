@@ -210,10 +210,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["utimes", "futimes", "lutimes", "utimesSync", "futimesSync", "lutimesSync"],
-          "note": "File times.",
-          "report": "file times cannot be set",
+          "level": "different",
+          "members": ["utimes", "futimes", "lutimes", "utimesSync", "lutimesSync"],
+          "note": "The times are kept in a table of this page or Worker, not on the disk. A `stat` of the file answers them, with the change time set to the call, until the file is written, removed or replaced: the table then finds another size or modification time and drops them. `rename` moves them. Another realm of the site, a WASI program, a child process and the disk never see them, and a reload loses them. The table holds 100000 files. `lutimes` sets the times of a link the shim keeps, `futimes` takes a descriptor from `open`, and a time of `NaN` is left as it is. `utimesSync` and `lutimesSync` work on the page, and in a Worker they need `crossOriginIsolated`.",
+          "report": "times live in a table of this page or Worker",
           "absent": false
         },
         {
@@ -228,6 +228,13 @@
           "members": ["Dirent", "Stats"],
           "note": "",
           "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["futimesSync"],
+          "note": "As `futimes`, over a descriptor from `openSync`: it works only in a Worker of a site whose manifest sets `crossOriginIsolated`, since the page has no descriptor of that kind.",
+          "report": "works only in a cross-origin isolated Worker",
           "absent": false
         },
         {
@@ -395,10 +402,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["utimes", "lutimes"],
-          "note": "Called through `fs.promises` each refuses by name. A named import of one of these fails the build.",
-          "report": "not built: a named import fails the build",
+          "note": "As `fs.utimes` and `fs.lutimes`: the times are kept in a table of this page or Worker, not on the disk, and only a `stat` of the file in this realm answers them.",
+          "report": "times live in a table of this page or Worker",
           "absent": false
         },
         {

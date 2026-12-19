@@ -58,6 +58,7 @@ async function syncAnswers (target: string): Promise<Record<string, Answer>> {
     if (['renameSync', 'copyFileSync', 'cpSync', 'linkSync'].includes(name)) return [target, `${target}2`]
     if (name === 'symlinkSync') return ['elsewhere', target]
     if (name === 'chmodSync' || name === 'lchmodSync') return [target, 0o644]
+    if (name === 'utimesSync' || name === 'lutimesSync') return [target, 1, 1]
     if (name === 'mkdtempSync') return [`${target}-`]
     return [target]
   }

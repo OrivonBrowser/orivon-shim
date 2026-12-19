@@ -29,6 +29,8 @@ import { assertMode, confine, confineSync, fsError, guarded, type PathLike } fro
 import { refuseShim } from '../errors.js'
 import { invalidArgType, outOfRangeError } from '../arg-errors.js'
 import { isAppendFlag, LocalCursor, SyncLocalCursor } from './cursor.js'
+import { toUnixTimestamp } from './timestamp.js'
+import { keepTimes } from './times.js'
 import {
   assertRootOpenAllowed, isRootPath, rootDirectoryHandle, rootDirectoryHandleSync, rootReadError, rootTruncateError, rootWriteError
 } from './root.js'
@@ -156,6 +158,12 @@ export class NodeFileHandle extends EventEmitter {
       if (!existed) announce(confined, 'rename')
       return wrapped
     }, { syscall: 'open', path })
+  }
+
+  /** `futimes`: the times are kept for the path the handle was opened on (times.ts). A static, so no member of Node's FileHandle is added. */
+  static async setTimes (handle: NodeFileHandle, atime: number, mtime: number): Promise<void> {
+    const stat = await handle.track(guarded(async () => await handle.handle.stat(), { syscall: 'futime' }))
+    keepTimes(handle.identity, stat, atime, mtime, 'futime')
   }
 
   /** Records `operation` as in flight until it settles, and hands it back untouched. */
@@ -435,6 +443,22 @@ export function fstat (fd: number, ...args: readonly unknown[]): void {
   handle.stat().then((stat) => { fromEventLoop(() => { callback(null, statsFor(stat, bigint)) }) }, (error) => { fromEventLoop(() => { callback(error as Error) }) })
 }
 
+/**
+ * `futimes(fd, atime, mtime, callback)`: Node reads the times first (named `atime` and `mtime`), then the callback, then the
+ * descriptor. The times are kept for the path the descriptor was opened on (times.ts).
+ */
+export function futimes (fd: number, atime: unknown, mtime: unknown, callback: NodeCallback<void>): void {
+  const [accessed, modified] = [toUnixTimestamp(atime, 'atime'), toUnixTimestamp(mtime, 'mtime')]
+  if (typeof callback !== 'function') throw invalidArgType('cb', 'of type function', callback)
+  assertFd(fd)
+  const handle = asyncHandleOf(fd, 'futime')
+  if (handle instanceof Error) { queueFromEventLoop(() => { callback(handle) }); return }
+  NodeFileHandle.setTimes(handle, accessed, modified).then(
+    () => { fromEventLoop(() => { callback(null) }) },
+    (error) => { fromEventLoop(() => { callback(error as Error) }) }
+  )
+}
+
 export function ftruncate (fd: number, callback: NodeCallback<void>): void
 export function ftruncate (fd: number, length: number, callback: NodeCallback<void>): void
 export function ftruncate (fd: number, ...args: readonly unknown[]): void {
@@ -532,6 +556,11 @@ class SyncNodeFileHandle {
 
   stat (): NodeStats { return guardedSync(() => toNodeStats(this.handle.stat(), this.identity), { syscall: 'fstat' }) }
 
+  /** `futimesSync`: as NodeFileHandle.setTimes. */
+  static setTimes (handle: SyncNodeFileHandle, atime: number, mtime: number): void {
+    keepTimes(handle.identity, guardedSync(() => handle.handle.stat(), { syscall: 'futime' }), atime, mtime, 'futime')
+  }
+
   close (): void {
     openByFdSync.delete(this.fd)
     guardedSync(() => { this.handle.close() }, { syscall: 'close' })
@@ -593,6 +622,13 @@ export function writevSync (fd: number, buffers: readonly ArrayBufferView[], pos
   assertBufferArray(buffers)
   const joined = joinedViews(buffers)
   return writeSync(fd, joined, 0, joined.length, typeof position === 'number' ? position : null)
+}
+
+/** `futimesSync(fd, atime, mtime)`: as `futimes`, over a descriptor of `openSync`, so in a Worker only. */
+export function futimesSync (fd: number, atime: unknown, mtime: unknown): void {
+  const [accessed, modified] = [toUnixTimestamp(atime, 'atime'), toUnixTimestamp(mtime, 'mtime')]
+  assertFd(fd)
+  SyncNodeFileHandle.setTimes(syncHandleOf(fd, 'futime'), accessed, modified)
 }
 
 export function fstatSync (fd: number, options: StatOptions & { bigint: true }): NodeBigIntStats

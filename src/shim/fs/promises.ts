@@ -11,13 +11,14 @@ import { doChmod } from './permissions.js'
 import { watchPromise } from './watch.js'
 import {
   doAccess, doAppendFile, doMkdir, doReaddir, doReadFile, doReadlink, doRealpath, doRename, doRm, doRmdir, doStat,
-  doSymlink, doUnlink, doWriteFile,
+  doSymlink, doUnlink, doUtimes, doWriteFile,
   type MkdirOptions, type ReaddirOptions, type ReadFileOptions, type RmdirOptions, type RmOptions, type WriteFileOptions
 } from './core.js'
 import { statsFor, wantsBigInt, type NodeBigIntStats, type NodeDirent, type NodeStats, type StatOptions } from './stats.js'
 import { FS_CONSTANTS } from './constants.js'
 import { encodingOf } from '../encoding.js'
 import type { PathLike } from './paths.js'
+import { checkedTimes } from './timestamp.js'
 import { refusingProxy } from '../unimplemented.js'
 import { refuseShim } from '../errors.js'
 import { Buffer } from 'buffer'
@@ -62,6 +63,16 @@ async function lstat (path: PathLike, options?: StatOptions): Promise<NodeStats>
 async function lstat (path: PathLike, options?: StatOptions): Promise<NodeStats | NodeBigIntStats> {
   const bigint = wantsBigInt(options)
   return statsFor(await doStat(path, 'lstat'), bigint)
+}
+
+async function utimes (path: PathLike, atime: unknown, mtime: unknown): Promise<void> {
+  const times = checkedTimes(path, atime, mtime)
+  await doUtimes(path, times.atime, times.mtime, 'utime')
+}
+
+async function lutimes (path: PathLike, atime: unknown, mtime: unknown): Promise<void> {
+  const times = checkedTimes(path, atime, mtime)
+  await doUtimes(path, times.atime, times.mtime, 'lutime')
 }
 
 async function rm (path: PathLike, opts?: RmOptions): Promise<void> {
@@ -137,6 +148,7 @@ export const promises = refusingProxy({
   cp,
   lchmod: chmod,
   lstat,
+  lutimes,
   mkdir,
   mkdtemp,
   open: openHandle,
@@ -151,6 +163,7 @@ export const promises = refusingProxy({
   stat,
   symlink,
   unlink,
+  utimes,
   watch: watchPromise,
   writeFile
 }, otherFsPromisesMember)
@@ -165,6 +178,7 @@ export {
   cp,
   chmod as lchmod,
   lstat,
+  lutimes,
   mkdir,
   mkdtemp,
   openHandle as open,
@@ -179,6 +193,7 @@ export {
   stat,
   symlink,
   unlink,
+  utimes,
   watchPromise as watch,
   writeFile
 }
