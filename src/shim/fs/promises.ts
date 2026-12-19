@@ -121,36 +121,60 @@ function otherFsPromisesMember (prop: string) {
 }
 
 export const promises = refusingProxy({
-  open: openHandle,
-  opendir,
   access,
-  chmod,
-  lchmod: chmod,
-  watch: watchPromise,
-  readFile,
-  writeFile,
   appendFile,
-  rename,
-  unlink,
-  rmdir,
-  realpath,
-  readlink,
-  symlink,
-  mkdir,
-  readdir,
-  stat,
-  lstat,
-  rm,
-  copyFile,
-  cp,
-  mkdtemp,
+  chmod,
   // Data, not a function -- same A169 exception fs/fs.ts's own `known`
   // object documents for the top-level fs.constants.
-  constants: FS_CONSTANTS
+  constants: FS_CONSTANTS,
+  copyFile,
+  cp,
+  lchmod: chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  open: openHandle,
+  opendir,
+  readFile,
+  readdir,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  rmdir,
+  stat,
+  symlink,
+  unlink,
+  watch: watchPromise,
+  writeFile
 }, otherFsPromisesMember)
 
 // The `fs/promises` module target (module-map.ts) is this file itself: the
 // same object as fs.promises, as default export and as named members.
-export { openHandle as open, opendir, access, chmod, chmod as lchmod, watchPromise as watch, readFile, writeFile, appendFile, rename, unlink, rmdir, realpath, readlink, symlink, mkdir, readdir, stat, lstat, rm, copyFile, cp, mkdtemp }
+export {
+  access,
+  appendFile,
+  chmod,
+  copyFile,
+  cp,
+  chmod as lchmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  openHandle as open,
+  opendir,
+  readFile,
+  readdir,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  rmdir,
+  stat,
+  symlink,
+  unlink,
+  watchPromise as watch,
+  writeFile
+}
 export const constants = FS_CONSTANTS
 export default promises

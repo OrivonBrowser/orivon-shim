@@ -90,6 +90,21 @@ function badFdSync (fd: number, syscall: string): Error & { code: string } {
   return openByFd.has(fd) ? crossFamilyFd(syscall, 'fs.open') : badFd(syscall)
 }
 
+/**
+ * The open handle of `fd` in the callback and promise family, or the `badFdAsync` error for `syscall`. The error is returned, not
+ * thrown, because the callback family hands it to its callback (an `instanceof Error` tells the two apart; a handle is no Error).
+ */
+export function asyncHandleOf (fd: number, syscall: string): NodeFileHandle | (Error & { code: string }) {
+  return openByFd.get(fd) ?? badFdAsync(fd, syscall)
+}
+
+/** The open handle of `fd` in the *Sync family, or the `badFdSync` error for `syscall`, thrown. */
+export function syncHandleOf (fd: number, syscall: string): SyncNodeFileHandle {
+  const handle = openByFdSync.get(fd)
+  if (handle === undefined) throw badFdSync(fd, syscall)
+  return handle
+}
+
 /** Node's FileHandle is an event emitter, and its one event is `'close'` (emitted by the first `close()`, see below). */
 export class NodeFileHandle extends EventEmitter {
   readonly fd: number
@@ -302,8 +317,8 @@ function reportClose (closing: Promise<void>, callback: NodeCallback<void>): voi
 }
 
 export function close (fd: number, callback: NodeCallback<void> = throwFailure): void {
-  const handle = openByFd.get(fd)
-  if (handle === undefined) { callback(badFdAsync(fd, 'close')); return }
+  const handle = asyncHandleOf(fd, 'close')
+  if (handle instanceof Error) { callback(handle); return }
   reportClose(handle.close(), callback)
 }
 
@@ -311,8 +326,8 @@ export function read (
   fd: number, buffer: Uint8Array, offset: number, length: number, position: number | null,
   callback: (error: Error | null, bytesRead: number, buffer: Uint8Array) => void
 ): void {
-  const handle = openByFd.get(fd)
-  if (handle === undefined) { callback(badFdAsync(fd, 'read'), 0, buffer); return }
+  const handle = asyncHandleOf(fd, 'read')
+  if (handle instanceof Error) { callback(handle, 0, buffer); return }
   handle.read(buffer, offset, length, position).then(
     (result) => { fromEventLoop(() => { callback(null, result.bytesRead, result.buffer) }) },
     (error) => { fromEventLoop(() => { callback(error as Error, 0, buffer) }) }
@@ -354,8 +369,8 @@ export function write (fd: number, data: Uint8Array | string, ...args: readonly 
     length = typeof rest[1] === 'number' ? rest[1] : buffer.length - offset
     position = rest.length > 2 ? rest[2] as number | null : null
   }
-  const handle = openByFd.get(fd)
-  if (handle === undefined) { callback(badFdAsync(fd, 'write'), 0, buffer); return }
+  const handle = asyncHandleOf(fd, 'write')
+  if (handle instanceof Error) { callback(handle, 0, buffer); return }
   handle.write(buffer, offset, length, position).then(
     (result) => { fromEventLoop(() => { callback(null, result.bytesWritten, result.buffer) }) },
     (error) => { fromEventLoop(() => { callback(error as Error, 0, buffer) }) }
@@ -396,8 +411,8 @@ export function writev (fd: number, buffers: readonly ArrayBufferView[], ...args
   if (typeof callback !== 'function') throw invalidArgType('cb', 'of type function', callback)
   const done = callback as WritevCallback
   const position = typeof args[0] === 'number' ? args[0] : null
-  const handle = openByFd.get(fd)
-  if (handle === undefined) { queueFromEventLoop(() => { done(badFdAsync(fd, 'write'), 0, buffers) }); return }
+  const handle = asyncHandleOf(fd, 'write')
+  if (handle instanceof Error) { queueFromEventLoop(() => { done(handle, 0, buffers) }); return }
   handle.writev(buffers, position).then(
     (result) => { fromEventLoop(() => { done(null, result.bytesWritten, buffers) }) },
     (error) => { fromEventLoop(() => { done(error as Error, 0, buffers) }) }
@@ -405,8 +420,8 @@ export function writev (fd: number, buffers: readonly ArrayBufferView[], ...args
 }
 
 export function fstat (fd: number, callback: NodeCallback<NodeStats>): void {
-  const handle = openByFd.get(fd)
-  if (handle === undefined) { callback(badFdAsync(fd, 'fstat')); return }
+  const handle = asyncHandleOf(fd, 'fstat')
+  if (handle instanceof Error) { callback(handle); return }
   handle.stat().then((stat) => { fromEventLoop(() => { callback(null, stat) }) }, (error) => { fromEventLoop(() => { callback(error as Error) }) })
 }
 
@@ -415,8 +430,8 @@ export function ftruncate (fd: number, length: number, callback: NodeCallback<vo
 export function ftruncate (fd: number, ...args: readonly unknown[]): void {
   const callback = args[args.length - 1] as NodeCallback<void>
   const length = args.length > 1 ? args[0] as number : 0
-  const handle = openByFd.get(fd)
-  if (handle === undefined) { callback(badFdAsync(fd, 'ftruncate')); return }
+  const handle = asyncHandleOf(fd, 'ftruncate')
+  if (handle instanceof Error) { callback(handle); return }
   handle.truncate(length).then(() => { fromEventLoop(() => { callback(null) }) }, (error) => { fromEventLoop(() => { callback(error as Error) }) })
 }
 
@@ -432,8 +447,8 @@ export function fchmodSync (fd: number, mode: unknown): void {
 }
 
 export function fsync (fd: number, callback: NodeCallback<void>): void {
-  const handle = openByFd.get(fd)
-  if (handle === undefined) { callback(badFdAsync(fd, 'fsync')); return }
+  const handle = asyncHandleOf(fd, 'fsync')
+  if (handle instanceof Error) { callback(handle); return }
   handle.sync().then(() => { fromEventLoop(() => { callback(null) }) }, (error) => { fromEventLoop(() => { callback(error as Error) }) })
 }
 
@@ -542,8 +557,7 @@ export function closeSync (fd: number): void {
 export function readSync (
   fd: number, buffer: Uint8Array, offset: number, length: number, position: number | null = null
 ): number {
-  const handle = openByFdSync.get(fd)
-  if (handle === undefined) throw badFdSync(fd, 'read')
+  const handle = syncHandleOf(fd, 'read')
   return handle.read(buffer, offset, length, position).bytesRead
 }
 
@@ -551,8 +565,7 @@ export function readSync (
 export function writeSync (fd: number, buffer: Uint8Array, offset?: number, length?: number, position?: number | null): number
 export function writeSync (fd: number, data: string, position?: number | null, encoding?: string): number
 export function writeSync (fd: number, data: Uint8Array | string, a?: number | null, b?: number | string, c?: number | null): number {
-  const handle = openByFdSync.get(fd)
-  if (handle === undefined) throw badFdSync(fd, 'write')
+  const handle = syncHandleOf(fd, 'write')
   if (typeof data === 'string') {
     const position = typeof a === 'number' ? a : null
     const buffer = encode(data, typeof b === 'string' ? b : undefined)
@@ -573,7 +586,6 @@ export function writevSync (fd: number, buffers: readonly ArrayBufferView[], pos
 }
 
 export function fstatSync (fd: number): NodeStats {
-  const handle = openByFdSync.get(fd)
-  if (handle === undefined) throw badFdSync(fd, 'fstat')
+  const handle = syncHandleOf(fd, 'fstat')
   return handle.stat()
 }

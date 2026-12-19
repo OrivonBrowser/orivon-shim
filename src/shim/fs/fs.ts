@@ -27,25 +27,91 @@
 
 import { type NodeStats } from './stats.js'
 import {
-  open, openHandle, openSync, close, closeSync, read, readSync, write, writeSync, writev, writevSync, fstat, fstatSync, fchmod, fchmodSync,
-  ftruncate, fsync, type NodeCallback
+  close,
+  closeSync,
+  fchmod,
+  fchmodSync,
+  fstat,
+  fstatSync,
+  fsync,
+  ftruncate,
+  open,
+  openHandle,
+  openSync,
+  read,
+  readSync,
+  write,
+  writeSync,
+  writev,
+  writevSync,
+  type NodeCallback
 } from './handle.js'
-import { Dir, opendir, opendirSync } from './dir.js'
-import { createReadStream, createWriteStream } from './streams.js'
-import { chmod, lchmod, chmodSyncWith } from './permissions.js'
-import { watch, FSWatcher } from './watch.js'
+import {
+  Dir,
+  opendir,
+  opendirSync
+} from './dir.js'
+import {
+  createReadStream,
+  createWriteStream
+} from './streams.js'
+import {
+  chmod,
+  chmodSyncWith,
+  lchmod
+} from './permissions.js'
+import {
+  FSWatcher,
+  watch
+} from './watch.js'
 import { promises } from './promises.js'
-import { doCopyFile, doCp, doMkdtemp, type CpOptions } from './copy.js'
+import {
+  doCopyFile,
+  doCp,
+  doMkdtemp,
+  type CpOptions
+} from './copy.js'
 import { FS_CONSTANTS } from './constants.js'
 import { getOrivon } from '../orivon-global.js'
 import {
-  doAccess, doAppendFile, doMkdir, doReaddir, doReadFile, doReadlink, doRealpath, doRename, doRm, doRmdir, doStat,
-  doSymlink, doUnlink, doWriteFile,
-  type MkdirOptions, type ReaddirOptions, type ReadFileOptions, type RmdirOptions, type RmOptions, type WriteFileOptions
+  doAccess,
+  doAppendFile,
+  doMkdir,
+  doReadFile,
+  doReaddir,
+  doReadlink,
+  doRealpath,
+  doRename,
+  doRm,
+  doRmdir,
+  doStat,
+  doSymlink,
+  doUnlink,
+  doWriteFile,
+  type MkdirOptions,
+  type ReadFileOptions,
+  type ReaddirOptions,
+  type RmOptions,
+  type RmdirOptions,
+  type WriteFileOptions
 } from './core.js'
 import {
-  doAccessSync, doAppendFileSync, doCopyFileSync, doLstatSync, doMkdirSync, doMkdtempSync, doReaddirSync,
-  doReadlinkSync, doRealpathSync, doRenameSync, doRmSync, doRmdirSync, doStatSync, doSymlinkSync, doUnlinkSync, doWriteFileSync,
+  doAccessSync,
+  doAppendFileSync,
+  doCopyFileSync,
+  doLstatSync,
+  doMkdirSync,
+  doMkdtempSync,
+  doReaddirSync,
+  doReadlinkSync,
+  doRealpathSync,
+  doRenameSync,
+  doRmSync,
+  doRmdirSync,
+  doStatSync,
+  doSymlinkSync,
+  doUnlinkSync,
+  doWriteFileSync,
   existsSyncCore
 } from './core-sync.js'
 import type { NodeDirent } from './stats.js'
@@ -60,11 +126,41 @@ import { toNodeError } from '../node-errors.js'
 import { invalidArgType } from '../arg-errors.js'
 import { fromEventLoop } from '../uncaught.js'
 
-export { open, close, read, write, writev, fstat, ftruncate, fsync, openSync, closeSync, readSync, writeSync, writevSync, fstatSync, fchmod, fchmodSync } from './handle.js'
-export { Dir, opendir, opendirSync } from './dir.js'
-export { chmod, lchmod } from './permissions.js'
-export { watch, FSWatcher } from './watch.js'
-export { createReadStream, createWriteStream } from './streams.js'
+export {
+  close,
+  closeSync,
+  fchmod,
+  fchmodSync,
+  fstat,
+  fstatSync,
+  fsync,
+  ftruncate,
+  open,
+  openSync,
+  read,
+  readSync,
+  write,
+  writeSync,
+  writev,
+  writevSync
+} from './handle.js'
+export {
+  Dir,
+  opendir,
+  opendirSync
+} from './dir.js'
+export {
+  chmod,
+  lchmod
+} from './permissions.js'
+export {
+  FSWatcher,
+  watch
+} from './watch.js'
+export {
+  createReadStream,
+  createWriteStream
+} from './streams.js'
 export { promises } from './promises.js'
 // Named as well as on the default export below: a bundled `require('fs')`
 // reads named exports only, so data living solely on `default` is undefined.
@@ -431,14 +527,72 @@ export function otherFsMember (prop: string) {
 export * from './generated/fs.js'
 
 export default refusingProxy({
-  readFile, readFileSync, writeFile, writeFileSync, appendFile, unlink, access,
-  mkdir, readdir, stat, lstat, rm, rmdir, rename, realpath, readlink, symlink, open, close, read, write, writev, fstat, ftruncate, fsync, promises, opendir, Dir,
-  createReadStream, createWriteStream,
-  statSync, lstatSync, mkdirSync, readdirSync, rmSync, rmdirSync, renameSync, existsSync, accessSync,
-  copyFile, cp, mkdtemp, appendFileSync, unlinkSync, copyFileSync, mkdtempSync, realpathSync, readlinkSync, symlinkSync, openSync, closeSync, readSync, writeSync, writevSync, opendirSync, fstatSync,
-  chmod, chmodSync, lchmod, lchmodSync, fchmod, fchmodSync, watch, FSWatcher,
+  Dir,
+  FSWatcher,
+  access,
+  accessSync,
+  appendFile,
+  appendFileSync,
+  chmod,
+  chmodSync,
+  close,
+  closeSync,
   // fs.constants is data (POSIX flag numbers), not a function -- a
   // throwing-function refusal (A169) would misreport its own type, so this
   // is a real object rather than routed through otherFsMember.
-  constants: FS_CONSTANTS
+  constants: FS_CONSTANTS,
+  copyFile,
+  copyFileSync,
+  cp,
+  createReadStream,
+  createWriteStream,
+  existsSync,
+  fchmod,
+  fchmodSync,
+  fstat,
+  fstatSync,
+  fsync,
+  ftruncate,
+  lchmod,
+  lchmodSync,
+  lstat,
+  lstatSync,
+  mkdir,
+  mkdirSync,
+  mkdtemp,
+  mkdtempSync,
+  open,
+  openSync,
+  opendir,
+  opendirSync,
+  promises,
+  read,
+  readFile,
+  readFileSync,
+  readSync,
+  readdir,
+  readdirSync,
+  readlink,
+  readlinkSync,
+  realpath,
+  realpathSync,
+  rename,
+  renameSync,
+  rm,
+  rmSync,
+  rmdir,
+  rmdirSync,
+  stat,
+  statSync,
+  symlink,
+  symlinkSync,
+  unlink,
+  unlinkSync,
+  watch,
+  write,
+  writeFile,
+  writeFileSync,
+  writeSync,
+  writev,
+  writevSync
 }, otherFsMember)

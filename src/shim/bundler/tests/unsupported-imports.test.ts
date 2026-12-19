@@ -68,10 +68,12 @@ describe('a Node module the package has nothing for', () => {
   })
 })
 
-/** The members of `module` the table files as unsupported in a row that says a named import fails the build. */
+/** The members of `module` the table files as unsupported, in every row that says a named import fails the build. */
 function namedImportRefusals (module: string): string[] {
-  const row = table.modules.find((candidate) => candidate.name === module)?.rows.find((candidate) => candidate.level === 'unsupported' && candidate.note.includes('A named import of one of these fails the build'))
-  return [...(row?.members ?? [])]
+  const rows = table.modules.find((candidate) => candidate.name === module)?.rows ?? []
+  return rows
+    .filter((candidate) => candidate.level === 'unsupported' && candidate.note.includes('A named import of one of these fails the build'))
+    .flatMap((candidate) => candidate.members)
 }
 
 describe.each([['fs/promises', 9], ['dns/promises', 21]] as const)('a named import of an unsupported member of %s', (module, count) => {

@@ -218,21 +218,60 @@
         },
         {
           "level": "unsupported",
-          "members": [
-            "truncate", "truncateSync", "ftruncateSync", "fsyncSync", "fdatasync", "fdatasyncSync", "cpSync",
-            "exists", "glob", "globSync", "readv", "readvSync", "statfs", "statfsSync", "watchFile",
-            "unwatchFile", "openAsBlob", "mkdtempDisposableSync", "_toUnixTimestamp"
-          ],
-          "note": "The last one is a Node internal.",
+          "members": ["_toUnixTimestamp"],
+          "note": "A Node internal.",
           "report": "not built: a call throws by name",
           "absent": false
         },
         {
           "level": "unsupported",
-          "members": [
-            "Dirent", "Stats", "ReadStream", "WriteStream", "FileReadStream", "FileWriteStream", "Utf8Stream"
-          ],
+          "members": ["Dirent", "Stats"],
           "note": "Classes. A `Stats` or `Dirent` a function returns is a plain object, so `instanceof` fails. Its `isSymbolicLink()` is true for a link the shim keeps (see `symlink`) and false for everything else.",
+          "report": "the class is not built",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "truncate", "truncateSync", "ftruncateSync", "fsyncSync", "fdatasync", "fdatasyncSync", "exists",
+            "statfs", "statfsSync", "mkdtempDisposableSync"
+          ],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["glob", "globSync", "readv", "readvSync"],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["ReadStream", "WriteStream", "FileReadStream", "FileWriteStream"],
+          "note": "Classes.",
+          "report": "the class is not built",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["cpSync"],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["watchFile", "unwatchFile", "openAsBlob"],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["Utf8Stream"],
+          "note": "A class.",
           "report": "the class is not built",
           "absent": false
         }
@@ -357,10 +396,22 @@
         },
         {
           "level": "unsupported",
-          "members": [
-            "chown", "lchown", "link", "utimes", "lutimes", "truncate", "glob", "statfs", "mkdtempDisposable"
-          ],
+          "members": ["utimes", "lutimes"],
           "note": "Called through `fs.promises` each refuses by name. A named import of one of these fails the build.",
+          "report": "not built: a named import fails the build",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["chown", "lchown", "link", "truncate", "statfs", "mkdtempDisposable"],
+          "note": "Called through `fs.promises` each refuses by name. A named import of one of these fails the build.",
+          "report": "not built: a named import fails the build",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["glob"],
+          "note": "Called through `fs.promises` it refuses by name. A named import of one of these fails the build.",
           "report": "not built: a named import fails the build",
           "absent": false
         }
