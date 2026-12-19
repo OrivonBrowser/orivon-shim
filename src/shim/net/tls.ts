@@ -104,6 +104,11 @@ export class TLSSocket extends Socket {
     return this.plan instanceof Error ? this.plan : undefined
   }
 
+  /** The browser verifies the certificate for the name it is dialled by, so this socket never dials an address of its own choosing. */
+  protected override resolvePlan (): undefined {
+    return undefined
+  }
+
   override connect (...args: readonly unknown[]): this {
     const { options } = normalizeConnectArgs(args)
     const host = typeof options.host === 'string' && options.host !== '' ? options.host : 'localhost'

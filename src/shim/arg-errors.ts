@@ -3,10 +3,15 @@
 
 import { codedError } from './node-errors.js'
 
-/** `1234567` as `1_234_567`: Node writes a number beyond 2^32 this way in an out-of-range message. */
+/** An integer beyond 2^32 as Node writes it in an out-of-range message: groups of three digits from the right, split by `_`, applied to the digits of its text whatever they are (`1e+21` is `1e_+21`). */
 function withSeparators (value: number): string {
-  if (Math.abs(value) <= 2 ** 32) return String(value)
-  return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, '_')
+  const text = String(value)
+  if (!Number.isInteger(value) || Math.abs(value) <= 2 ** 32) return text
+  const first = text.startsWith('-') ? 1 : 0
+  let grouped = ''
+  let end = text.length
+  for (; end >= first + 4; end -= 3) grouped = `_${text.slice(end - 3, end)}${grouped}`
+  return `${text.slice(0, end)}${grouped}`
 }
 
 /** The `Received ...` tail of an ERR_INVALID_ARG_TYPE message. */
@@ -14,7 +19,7 @@ export function receivedText (value: unknown): string {
   if (value === undefined || value === null) return `Received ${String(value)}`
   if (typeof value === 'function') return `Received function ${value.name}`
   if (typeof value === 'object') return `Received an instance of ${value.constructor?.name ?? 'Object'}`
-  const shown = typeof value === 'string' ? `'${value}'` : String(value)
+  const shown = typeof value === 'string' ? `'${value}'` : typeof value === 'bigint' ? `${value}n` : String(value)
   return `Received type ${typeof value} (${shown})`
 }
 

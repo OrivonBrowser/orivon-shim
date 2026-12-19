@@ -28,6 +28,7 @@ import { getOrivon } from '../orivon-global.js'
 import { isIP } from './isip.js'
 import { refusedConnect } from './refused.js'
 import { connectPort, normalizeConnectArgs, type ConnectTarget } from './args.js'
+import { ConnectAbandoned, ConnectFailure, dialResolved, planConnect, type ConnectContext, type LookupPlan } from './connect-lookup.js'
 import { fromEventLoop } from '../uncaught.js'
 
 export type NetDialFn = (opts: ConnectOptions) => Promise<TcpSocket>
@@ -63,6 +64,8 @@ export class Socket extends Duplex {
   bytesRead = 0
   /** Node's `socket.timeout`: the idle timeout last set with setTimeout(), undefined until one is. */
   timeout: number | undefined
+  /** The `address:port` of every address a connect that resolved its host tried, once it tried several; absent otherwise, as in Node. */
+  declare autoSelectFamilyAttemptedAddresses?: string[]
 
   protected readonly dial: NetDialFn
   private handle: TcpSocket | null = null
@@ -107,6 +110,7 @@ export class Socket extends Duplex {
       this.destroy(systemError('EISCONN', 'connect', { address: host, port }))
       return this
     }
+    const plan = this.resolvePlan(options, host)
     if (callback !== undefined) this.once('connect', callback)
     this.connecting = true
     this.refreshIdleTimer()
@@ -116,10 +120,9 @@ export class Socket extends Duplex {
     // Queued (limit-retry.ts's dialQueue); a socket destroyed while it waited is never dialled.
     const abandon = new AbortController()
     this.dialAbort = abandon
-    const promise = (async () => await dialQueue(async () => {
-      if (this.destroyed) throw socketClosedError()
-      return await this.dial({ host, port, signal: abandon.signal })
-    }))()
+    const promise = plan === undefined
+      ? (async () => await this.dialByName(host, port, abandon.signal))()
+      : dialResolved(this.connectContext(host, port, options.port, abandon.signal), plan)
     this.connectPromise = promise
     // Two-argument then(): a throw from a 'connect' listener is the app's own
     // uncaught exception (../uncaught.ts), never caught here to destroy the socket.
@@ -133,9 +136,47 @@ export class Socket extends Duplex {
     }, (error: unknown) => {
       this.dialAbort = undefined
       this.connecting = false
-      fromEventLoop(() => { this.failDial(error, host, port) })
+      fromEventLoop(() => {
+        if (error instanceof ConnectFailure) this.destroy(error.error)
+        else if (error instanceof ConnectAbandoned) this.destroy()
+        else this.failDial(error, host, port)
+      })
     })
     return this
+  }
+
+  /**
+   * How a connect to `host` finds the address it dials (`connect-lookup.ts`), or `undefined` to hand the name to the
+   * browser. A TLS socket never resolves: the browser verifies the certificate for the name it is given.
+   */
+  protected resolvePlan (options: ConnectTarget, host: string): LookupPlan | undefined {
+    return planConnect(options, host)
+  }
+
+  /** One dial of the host by its name, waiting its turn in the realm's dial queue; a socket destroyed while it waited is never dialled. */
+  private async dialByName (host: string, port: number, signal: AbortSignal): Promise<TcpSocket> {
+    return await dialQueue(async () => {
+      if (this.destroyed) throw socketClosedError()
+      return await this.dial({ host, port, signal })
+    })
+  }
+
+  /** What a connect that resolves its host does with this socket: its events, its dial queue and its errors. */
+  private connectContext (host: string, port: number, askedPort: unknown, signal: AbortSignal): ConnectContext {
+    return {
+      host,
+      port,
+      askedPort,
+      signal,
+      emit: (event, ...args) => { fromEventLoop(() => { this.emit(event, ...args) }) },
+      dialAddress: async (address, attempt) => await dialQueue(async () => {
+        if (this.destroyed || attempt.aborted) throw socketClosedError()
+        return await this.dial({ host: address, port, signal: attempt })
+      }),
+      dialName: async () => await this.dialByName(host, port, signal),
+      failure: (error, address) => this.connectFailure(error, address, port),
+      attempted: (list) => { this.autoSelectFamilyAttemptedAddresses = list }
+    }
   }
 
   /** What a subclass announces once connected; a TLS socket adds 'secureConnect'. */

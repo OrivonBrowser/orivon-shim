@@ -118,10 +118,10 @@ describe('net/net.ts', () => {
     installFakeOrivon()
     const net = (await import('../net.js')).default as unknown as Record<string, () => unknown>
     const { OrivonShimError } = await import('../../errors.js')
-    expect(() => net.getDefaultAutoSelectFamily).not.toThrow()
-    expect(() => net.getDefaultAutoSelectFamily!()).toThrow(OrivonShimError)
+    expect(() => net._createServerHandle).not.toThrow()
+    expect(() => net._createServerHandle!()).toThrow(OrivonShimError)
     try {
-      net.getDefaultAutoSelectFamily!()
+      net._createServerHandle!()
     } catch (error) {
       expect((error as InstanceType<typeof OrivonShimError>).reason).toBe('unimplemented')
     }
@@ -133,8 +133,8 @@ describe('net/net.ts', () => {
   it('typeof, optional chaining and destructuring over an unbuilt member never throw', async () => {
     installFakeOrivon()
     const net = (await import('../net.js')).default as unknown as Record<string, unknown>
-    expect(typeof net.getDefaultAutoSelectFamily).toBe('function')
-    expect(() => net.getDefaultAutoSelectFamily ?? undefined).not.toThrow()
-    expect(() => { const { getDefaultAutoSelectFamily } = net as { getDefaultAutoSelectFamily?: unknown }; return getDefaultAutoSelectFamily }).not.toThrow()
+    expect(typeof net._createServerHandle).toBe('function')
+    expect(() => net._createServerHandle ?? undefined).not.toThrow()
+    expect(() => { const { _createServerHandle } = net as { _createServerHandle?: unknown }; return _createServerHandle }).not.toThrow()
   })
 })
