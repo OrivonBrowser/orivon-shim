@@ -4,8 +4,9 @@
 // Node lacks reads `undefined`, as `support.json` says.
 //
 // Corrections, each measured against Node 24.11.1 (tests/stream-node-24.test.ts):
-// - the package runs its callbacks through the `process` module it bundles, whose `nextTick` is a timer; here it is the
-//   page's `process.nextTick`, so a stream's events interleave with promise continuations as they do on Node;
+// - the package's `process` is the page's: the esbuild plugin resolves the `process/` the package asks for to the shim's
+//   `process`, so a stream's callbacks run on the page's `process.nextTick` and interleave with promise continuations as
+//   they do on Node, and `pipe` leaves the page's `process.stdout` open;
 // - the default buffer is 64 KiB, as Node's on Linux (the package keeps 16 KiB);
 // - `Readable.from` has Node 24's body (stream-from.ts);
 // - `duplexPair` (stream-duplex-pair.ts) and the six `fromWeb`/`toWeb` adapters (stream-web.ts), which the package lacks
@@ -13,7 +14,6 @@
 // - `_isArrayBufferView`, `Writable#[Symbol.asyncDispose]` and `Readable#[Symbol.asyncDispose]` as async functions, and
 //   `Duplex#destroy` the one of `Writable`; `Readable#asIndexedPairs`, which Node 24 removed, is gone.
 
-import packageProcess from 'readable-stream/lib/internal/shims/process.js'
 import stream from 'readable-stream/lib/stream.js'
 import { abortError } from '../node-errors.js'
 import { duplexPair } from './stream-duplex-pair.js'
@@ -21,17 +21,6 @@ import { readableFrom, type FromReadableClass } from './stream-from.js'
 import { installWebAdapters } from './stream-web.js'
 
 const { Duplex, Readable, Writable, finished } = stream
-
-// A package's own `process` is the page's when the bundler resolved `process/` to the Node global; under a browser build
-// it is a shim whose `nextTick` waits for a timer. Read at call time: the global is installed before any stream runs.
-if ((packageProcess as unknown) !== globalThis.process) {
-  const timerNextTick = packageProcess.nextTick
-  packageProcess.nextTick = function nextTick (callback: (...args: unknown[]) => void, ...args: unknown[]): void {
-    const page = (globalThis as { process?: { nextTick?: typeof process.nextTick } }).process
-    if (typeof page?.nextTick === 'function') page.nextTick(callback, ...args)
-    else (timerNextTick as (...args: unknown[]) => void)(callback, ...args)
-  } as typeof packageProcess.nextTick
-}
 
 stream.setDefaultHighWaterMark(false, 64 * 1024)
 

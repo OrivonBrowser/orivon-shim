@@ -32,8 +32,9 @@ back to itself. `stream` and `events` keep the package's own object as their def
 them and compare them by identity, and a `Proxy` default would make `EventEmitter` differ from
 `EventEmitter.EventEmitter`. So a member they lack reads `undefined`. `events` is the package itself.
 [`stream.ts`](stream.ts) is readable-stream 4 (Node 18's streams), corrected on the package's own objects to what Node
-24.11.1 has, so every caller of the package, the shim's own modules included, sees it: the page's `process.nextTick` for
-the package's callbacks (the `process` package it bundles waits for a timer), a 64 KiB default buffer, `Readable.from`
+24.11.1 has, so every caller of the package, the shim's own modules included, sees it: the page's `process` for the
+package's callbacks and its `pipe` (the bundler plugin resolves the `process/` the package asks for to the shim's `process`;
+the npm `process` package waits for a timer), a 64 KiB default buffer, `Readable.from`
 ([`stream-from.ts`](stream-from.ts)), `duplexPair` ([`stream-duplex-pair.ts`](stream-duplex-pair.ts)), `fromWeb` and
 `toWeb` over the platform's web streams ([`stream-web.ts`](stream-web.ts)), the `Symbol.asyncDispose` methods and
 `_isArrayBufferView`. `stream/promises` is the package's `promises` object, the same object as `stream.promises`.

@@ -135,6 +135,16 @@ export function shimAssets (): readonly { readonly name: string, readonly path: 
   return [{ name: 'sqlite3.wasm', path: join(shimPackageDir('@sqlite.org/sqlite-wasm'), 'dist', 'sqlite3.wasm') }]
 }
 
+/**
+ * What the shim's own packages import in place of a row of the table, each name with the row that answers it. A package
+ * written for bundlers asks for the npm package of a builtin by Node's trailing-slash escape (readable-stream's `process/`),
+ * and bundling that gives a bundle a second `process`, whose `stdout` is not the page's and whose `nextTick` waits for a
+ * timer. Only an importer in the shim's own tree is answered: an app that writes `process/` asked for the npm package.
+ */
+const OWN_TREE_ROWS: Readonly<Record<string, string>> = {
+  'process/': 'process'
+}
+
 /** Node's own escape for an npm package named like a builtin: `events/` is the package. */
 function packageRequest (name: string): string {
   return NODE_BUILTINS.has(name) ? `${name}/` : name
@@ -395,6 +405,29 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
         return args.kind === 'require-call' ? requireWrapper(path) : { path }
       })
       build.onResolve({ filter: /^@electron\/remote\/main$/ }, (args) => optional.shared?.(REMOTE_MAIN, args) ?? { path: REMOTE_MAIN_MODULE })
+      const answerRow = async (entry: AliasTable['entries'][number], args: OnResolveArgs): Promise<OnResolveResult> => {
+        // The runtime holds a module under its bare name, which answers the `node:` form too, and under the prefixed one where Node offers only that.
+        const stub = optional.shared?.(entry.prefixOnly === true ? `node:${entry.specifier}` : entry.specifier, args)
+        if (stub !== undefined) return stub
+        if (entry.kind === 'local') {
+          const path = join(SHIM_DIR, entry.implementation.replace(/\.js$/, '.ts'))
+          // A CommonJS `require('assert')` is the module object itself in Node, and `require('process')` is the global: esbuild would hand it a copy of the ES module's namespace.
+          return args.kind === 'require-call' ? requireWrapper(path) : { path }
+        }
+        // Asked from inside the package, so esbuild finds the copy Node finds for the shim, wherever npm put it.
+        packageRows[entry.specifier] ??= build.resolve(packageRequest(entry.implementation), { kind: args.kind, resolveDir: shimPackageDir(entry.implementation), pluginData: PACKAGE_RESOLVE_MARK })
+        const resolved = await packageRows[entry.specifier]!
+        return resolved.errors.length > 0 ? { errors: resolved.errors } : { path: resolved.path }
+      }
+      // Before the browser-field resolver below, which answers every import of the shim's tree.
+      for (const [name, specifier] of Object.entries(OWN_TREE_ROWS)) {
+        const entry = TABLE.entries.find((candidate) => candidate.specifier === specifier)
+        if (entry === undefined) continue
+        build.onResolve({ filter: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}$`) }, async (args) => {
+          if (args.pluginData === PACKAGE_RESOLVE_MARK || !isShimTree(args.importer)) return undefined
+          return await answerRow(entry, args)
+        })
+      }
       build.onResolve({ filter: /.*/ }, async (args) => {
         if (args.pluginData === PACKAGE_RESOLVE_MARK || !isShimTree(args.importer)) return undefined
         return await resolveBrowserField(build, args)
@@ -404,18 +437,7 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
         build.onResolve({ filter: new RegExp(entry.prefixOnly === true ? `^node:${escaped}$` : `^(?:node:)?${escaped}$`) }, async (args) => {
           // A package row's own inner resolve passes back through here.
           if (args.pluginData === PACKAGE_RESOLVE_MARK) return undefined
-          // The runtime holds a module under its bare name, which answers the `node:` form too, and under the prefixed one where Node offers only that.
-          const stub = optional.shared?.(entry.prefixOnly === true ? `node:${entry.specifier}` : entry.specifier, args)
-          if (stub !== undefined) return stub
-          if (entry.kind === 'local') {
-            const path = join(SHIM_DIR, entry.implementation.replace(/\.js$/, '.ts'))
-            // A CommonJS `require('assert')` is the module object itself in Node, and `require('process')` is the global: esbuild would hand it a copy of the ES module's namespace.
-            return args.kind === 'require-call' ? requireWrapper(path) : { path }
-          }
-          // Asked from inside the package, so esbuild finds the copy Node finds for the shim, wherever npm put it.
-          packageRows[entry.specifier] ??= build.resolve(packageRequest(entry.implementation), { kind: args.kind, resolveDir: shimPackageDir(entry.implementation), pluginData: PACKAGE_RESOLVE_MARK })
-          const resolved = await packageRows[entry.specifier]!
-          return resolved.errors.length > 0 ? { errors: resolved.errors } : { path: resolved.path }
+          return await answerRow(entry, args)
         })
       }
       // One onLoad, for this package's own TypeScript and no other file: it compiles each with `shimTsconfigRaw` and

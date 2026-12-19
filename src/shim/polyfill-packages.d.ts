@@ -55,8 +55,3 @@ declare module 'readable-stream/lib/stream.js' {
   }
   export = streams
 }
-
-declare module 'readable-stream/lib/internal/shims/process.js' {
-  const packageProcess: { nextTick: typeof process.nextTick }
-  export default packageProcess
-}
