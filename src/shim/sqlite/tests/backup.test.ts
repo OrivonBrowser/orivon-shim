@@ -24,6 +24,8 @@ interface Side {
 
 let folder: string
 let fs: MemorySyncFs
+/** The file databases of this module a test opened and did not close. */
+const leftOpen: DatabaseSync[] = []
 
 const mine: Side = {
   name: 'this module',
@@ -48,7 +50,11 @@ beforeEach(() => {
   fs.install()
   fs.files.set('backups/keep.txt', { bytes: new Uint8Array([1]), length: 1 })
 })
-afterEach(() => { fs.uninstall() })
+afterEach(() => {
+  // A connection to a file still open would refuse the next test's open of the same file (vfs.ts keeps the engine's open files).
+  for (const db of leftOpen.splice(0)) if (db.isOpen) db.close()
+  fs.uninstall()
+})
 
 const shape = (error: unknown): unknown => {
   const { name, message, code, errcode, errstr } = (error ?? {}) as Record<string, unknown>
@@ -83,6 +89,7 @@ function both (label: string, scenario: (side: Side) => Promise<unknown>): void 
 /** A database in memory with `rows` rows, in a table with a primary key. */
 function filled (side: Side, rows = 50, path = ':memory:'): Database {
   const db = new side.Database(path)
+  if (side === mine && path !== ':memory:') leftOpen.push(db as DatabaseSync)
   db.exec('create table t (id integer primary key, body text)')
   db.exec('begin')
   const insert = db.prepare('insert into t (body) values (?)')

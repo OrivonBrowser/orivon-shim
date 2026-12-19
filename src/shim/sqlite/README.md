@@ -138,7 +138,12 @@ and a throw or a bad answer fails the call that prepared the statement with that
 **Refused by name, `'not-built'`:** the `allowExtension` option as `true`: a native extension cannot be loaded into
 WebAssembly.
 
-**Different from Node:** no locking, so one connection uses a file at a time; the write-ahead log works
+**Different from Node:** no locking, so one connection uses a file at a time, and the engine holds the app to it: a
+second `DatabaseSync` on a database file the same engine has open (any spelling of its path, read-only or not), an
+`ATTACH` of it and a `VACUUM INTO` it throw `database is locked` (`errcode` 5), where Node allows several connections.
+Close a connection before another opens its file: one that is only dropped still holds it until it is collected. **A
+connection to the file in another `Worker` or process is not seen from here**, and two of them corrupt the file or lose
+commits, so an app opens each database file in one thread only. The write-ahead log works
 (`pragma journal_mode = wal`, checkpoints, [`tests/wal.test.ts`](tests/wal.test.ts)), but its index is memory in
 the engine's heap and no `-shm` file is made, and SQLite pads each commit in the log to a sector with a copy of its
 last frame, as it does where a file system does not promise powersafe overwrite, so a log is a little larger than
@@ -186,7 +191,8 @@ changes it, at which point `ready.ts` can go). A top-level `await` in a module t
 finishes the start-up before app code runs. An explicit preload step in the fork runtime was not needed.
 
 **The VFS is `unix-none`'s locking with a rollback journal or a write-ahead log.** `xLock` and `xUnlock` succeed and
-`xCheckReservedLock` answers "no": nothing else writes a file this connection uses. The journal is a real file
+`xCheckReservedLock` answers "no": nothing else writes a file this connection uses, which `xOpen` makes true within one
+engine by refusing a second open of a database file as `SQLITE_BUSY`. The journal is a real file
 beside the database, so a crash leaves a hot journal that the next open plays back; the tests replay a crash at
 every file call of a large commit and check the result is the old state or the new one. The write-ahead log is a real
 file too (`-wal`), and the shared-memory calls (`xShmMap`, `xShmLock`, `xShmBarrier`, `xShmUnmap`) hand out zeroed

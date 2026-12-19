@@ -2099,7 +2099,7 @@
         {
           "level": "partial",
           "members": ["DatabaseSync"],
-          "note": "Open a database file only in a forked child or an isolated Worker, and only one connection at a time. `allowExtension: true` throws, since a native extension cannot be loaded into WebAssembly.",
+          "note": "Open a database file only in a forked child or an isolated Worker, and only one connection at a time: a second `DatabaseSync`, `ATTACH` or `VACUUM INTO` on a file this thread has open throws `database is locked`, where Node allows several, and a connection to the file in another Worker is not detected and corrupts it. `allowExtension: true` throws, since a native extension cannot be loaded into WebAssembly.",
           "report": "a file database needs a forked child or Worker",
           "absent": false
         },

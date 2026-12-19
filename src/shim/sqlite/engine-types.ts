@@ -9,6 +9,7 @@ type Method = (...args: never[]) => number
 
 /** SQLite's own function of the C API, as the package's `capi` exposes it. */
 export interface SqliteCapi {
+  readonly SQLITE_BUSY: number
   readonly SQLITE_CANTOPEN: number
   readonly SQLITE_ERROR: number
   readonly SQLITE_IOERR: number
@@ -26,6 +27,7 @@ export interface SqliteCapi {
   readonly SQLITE_OPEN_CREATE: number
   readonly SQLITE_OPEN_DELETEONCLOSE: number
   readonly SQLITE_OPEN_EXCLUSIVE: number
+  readonly SQLITE_OPEN_MAIN_DB: number
   readonly SQLITE_OPEN_READWRITE: number
   readonly SQLITE_UTF8: number
   readonly SQLITE_DETERMINISTIC: number

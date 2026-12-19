@@ -1,9 +1,13 @@
 // A SQLite VFS over the app's files (files.ts), registered through the
 // package's JavaScript VFS interface. No locking, like SQLite's own
-// `unix-none`: one connection uses a database file at a time. The rollback
-// journal, or the write-ahead log, is a real file beside the database, so a
-// commit is durable and only the pages a transaction changed are written. The
-// write-ahead log's index is shared memory in the engine's heap, not a file.
+// `unix-none`: one connection uses a database file at a time, and the VFS
+// holds to that: a second open of a database file this engine has open is
+// refused as `SQLITE_BUSY`, which is also what `ATTACH` and `VACUUM INTO` of
+// such a file get. A connection in another Worker is not seen from here. The
+// rollback journal, or the write-ahead log, is a real file beside the
+// database, so a commit is durable and only the pages a transaction changed
+// are written. The write-ahead log's index is shared memory in the engine's
+// heap, not a file.
 
 import { bufferedFile, type BufferedFile } from './buffered-file.js'
 import { orivonSqliteFiles, type SqliteFile, type SqliteOpenMode } from './files.js'
@@ -25,6 +29,8 @@ interface OpenFile {
   readonly file: BufferedFile
   readonly path: string
   readonly deleteOnClose: boolean
+  /** Whether SQLite opened the file as a named main database (not a journal, a log, or a temporary file). */
+  readonly database: boolean
 }
 
 const installed = new WeakSet<object>()
@@ -221,9 +227,16 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
             else if (!(flags & capi.SQLITE_OPEN_CREATE)) mode = 'readwrite'
             else mode = (flags & capi.SQLITE_OPEN_EXCLUSIVE) || !named ? 'create-exclusive' : 'create'
             if (open.size === 0) accessed.clear()
+            const database = named && (flags & capi.SQLITE_OPEN_MAIN_DB) !== 0
+            // Two connections on one file would each keep their own cache and write-ahead log index, and lose each other's commits.
+            if (database) {
+              for (const held of open.values()) {
+                if (held.database && files.isSameFile(held.path, path)) return fail(new Error(`database file ${path} is already open on this engine`), capi.SQLITE_BUSY)
+              }
+            }
             const file = bufferedFile(files.open(path, mode))
             accessed.set(path, true)
-            open.set(pFile, { file, path, deleteOnClose: !named || (flags & capi.SQLITE_OPEN_DELETEONCLOSE) !== 0 })
+            open.set(pFile, { file, path, deleteOnClose: !named || (flags & capi.SQLITE_OPEN_DELETEONCLOSE) !== 0, database })
             const sqliteFile = new capi.sqlite3_file(pFile)
             sqliteFile.$pMethods = ioMethods.pointer
             sqliteFile.dispose()

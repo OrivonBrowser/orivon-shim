@@ -18,10 +18,18 @@ beforeEach(() => {
   fs.install()
   fs.files.set('backups/keep.txt', { bytes: new Uint8Array([1]), length: 1 })
 })
-afterEach(() => { fs.uninstall() })
+afterEach(() => {
+  // A connection to a file still open would refuse the next test's open of the same file (vfs.ts keeps the engine's open files).
+  for (const db of leftOpen.splice(0)) if (db.open) db.close()
+  fs.uninstall()
+})
+
+/** The databases of `filled` a test did not close. */
+const leftOpen: Array<InstanceType<typeof Database>> = []
 
 function filled (path = SOURCE, rows = 50): InstanceType<typeof Database> {
   const db = new Database(path)
+  leftOpen.push(db)
   db.exec('create table t (id integer primary key, body text); create index t_body on t (body)')
   db.pragma('user_version = 7')
   db.pragma('application_id = 1234')
@@ -94,6 +102,7 @@ describe('the copy', () => {
   it('copies a database opened read-only', async () => {
     filled().close()
     const readonly = new Database(SOURCE, { readonly: true })
+    leftOpen.push(readonly)
     await readonly.backup(COPY)
     expect(counted(COPY)).toBe(50)
   })
@@ -165,7 +174,7 @@ describe('a copy that cannot be made', () => {
     }
     expect(fs.contents('data/main.sqlite3')).toEqual(before)
     db.prepare('insert into t (body) values (?)').run('still the open file')
-    expect(new Database('data/main.sqlite3').prepare('select count(*) from t').pluck().get()).toBe(51)
+    expect(db.prepare('select count(*) from t').pluck().get()).toBe(51)
   })
 
   it('over another database attached to the connection is refused', async () => {
