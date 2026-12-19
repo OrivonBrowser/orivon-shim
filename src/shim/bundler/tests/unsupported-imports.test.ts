@@ -76,7 +76,7 @@ function namedImportRefusals (module: string): string[] {
     .flatMap((candidate) => candidate.members)
 }
 
-describe.each([['fs/promises', 9], ['dns/promises', 21]] as const)('a named import of an unsupported member of %s', (module, count) => {
+describe.each([['fs/promises', 0], ['dns/promises', 21]] as const)('a named import of an unsupported member of %s', (module, count) => {
   const members = namedImportRefusals(module)
 
   it(`is one of the ${String(count)} the table lists`, () => {
@@ -100,5 +100,10 @@ describe('a named import of a supported member', () => {
   it('builds, for fs/promises and for dns/promises', async () => {
     expect(await errorsOf("import { readFile, writeFile, open } from 'fs/promises'\nglobalThis.x = [readFile, writeFile, open]\n", 'ok-fsp')).toEqual([])
     expect(await errorsOf("import { lookup } from 'dns/promises'\nglobalThis.x = lookup\n", 'ok-dnsp')).toEqual([])
+  })
+
+  it('builds for the fs/promises members that check, link, truncate, measure and make folders', async () => {
+    const source = "import { chown, lchown, link, truncate, statfs, mkdtempDisposable } from 'fs/promises'\nglobalThis.x = [chown, lchown, link, truncate, statfs, mkdtempDisposable]\n"
+    expect(await errorsOf(source, 'ok-fsp-metadata')).toEqual([])
   })
 })
