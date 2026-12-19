@@ -180,13 +180,14 @@ describe('where a member works but not as Node does', () => {
     expect((shim.inspect as unknown as { custom?: unknown }).custom).toBeUndefined()
   })
 
-  it('util/types answers differently for an async generator, a look-alike error and a Proxy', async () => {
+  it('util/types answers as Node does for an async generator and a look-alike error, and differently for a Proxy', async () => {
     const shim = await import('../polyfills/util-types.js')
     const types = (shim.default ?? shim) as typeof nodeTypes
     async function * gen (): AsyncGenerator<number> { yield 1 }
-    expect(types.isAsyncFunction(gen)).toBe(false)
+    expect(types.isAsyncFunction(gen)).toBe(true)
     expect(nodeTypes.isAsyncFunction(gen)).toBe(true)
-    expect(types.isNativeError(Object.create(Error.prototype))).toBe(true)
+    expect(types.isGeneratorFunction(gen)).toBe(nodeTypes.isGeneratorFunction(gen))
+    expect(types.isNativeError(Object.create(Error.prototype))).toBe(false)
     expect(nodeTypes.isNativeError(Object.create(Error.prototype))).toBe(false)
     expect(types.isProxy(new Proxy({}, {}))).toBe(false)
     expect(nodeTypes.isProxy(new Proxy({}, {}))).toBe(true)

@@ -8,12 +8,17 @@
 // answer. Nothing here reads a property of the value, runs an app's code or changes the value, except what `isPromise`
 // has to ask of a Proxy and of a value that says it is a promise (its own comment).
 //
+// `isAsyncFunction` and `isGeneratorFunction` read the function's source text (util-function-kind.ts): Node reads the kind
+// the engine recorded, which no call exposes, and the text is what the engine recorded it from.
+//
 // Not here: `isMapIterator`, `isSetIterator` and `isGeneratorObject`. The only methods their intrinsics have are
 // `next` and `return`, which advance the value, so a check that does not change it cannot be a brand check.
 
+import { functionKind } from './util-function-kind.js'
+
 type Probe = (value: object) => unknown
 
-const descriptorGetter = (prototype: object, name: string): ((this: unknown) => unknown) | undefined =>
+const descriptorGetter = (prototype: object, name: string | symbol): ((this: unknown) => unknown) | undefined =>
   Object.getOwnPropertyDescriptor(prototype, name)?.get
 
 /** A check that is true when `probe` returns: only an object can have a slot, so a primitive never reaches it. */
@@ -52,18 +57,20 @@ const ignoreRejection = (): void => {}
 const BUILT_IN = /\{\s*\[native code\]\s*\}\s*$/
 
 /**
- * Whether a prototype of `value` has a built-in `Promise` for its own `constructor`: the chain of a promise of any
+ * Whether a prototype of `value` has a built-in `name` for its own `constructor`: the chain of a promise or an error of any
  * realm, and of a subclass. Reading it is a walk of the chain and the descriptors on it, which runs no getter.
  */
-function namesPromise (value: object): boolean {
+function namesBuiltIn (value: object, name: string): boolean {
   let prototype = Reflect.getPrototypeOf(value)
   for (let depth = 0; prototype !== null && depth < 1000; depth++) {
     const made = Reflect.getOwnPropertyDescriptor(prototype, 'constructor')?.value as unknown
-    if (typeof made === 'function' && made.name === 'Promise' && BUILT_IN.test(Reflect.apply(functionToString, made, []))) return true
+    if (typeof made === 'function' && made.name === name && BUILT_IN.test(Reflect.apply(functionToString, made, []))) return true
     prototype = Reflect.getPrototypeOf(prototype)
   }
   return false
 }
+
+const namesPromise = (value: object): boolean => namesBuiltIn(value, 'Promise')
 
 /**
  * Node reads the slot of a promise and changes nothing. A script cannot: `then` is the one call that throws for a
@@ -94,3 +101,41 @@ export function isPromise (value: unknown): boolean {
     return false
   }
 }
+
+export const isAsyncFunction = (value: unknown): boolean => functionKind(value).async
+export const isGeneratorFunction = (value: unknown): boolean => functionKind(value).generator
+
+const errorIsError = (Error as unknown as { isError?: (value: unknown) => boolean }).isError
+const structuredCloneIntrinsic = typeof structuredClone === 'function' ? structuredClone : undefined
+const objectToString = Object.prototype.toString
+
+/**
+ * Whether the value has the internal slot of an error: `Error.isError` where the engine has it, as an error of another
+ * realm, a `DOMException` and a subclass answer, and false for `Object.create(Error.prototype)`. An engine without it is
+ * asked through a structured clone, which copies the slot's `name`, `message` and `stack` into a new error: the value is
+ * cloned only when a prototype of it names a built-in `Error`, and what differs there is a clone that cannot be made (an
+ * error whose `cause` cannot be cloned, one whose `name` is a getter that throws) and an error with no built-in `Error` in
+ * its prototype chain, which answer false. There a Proxy is asked for its prototype, which runs its `getPrototypeOf`
+ * trap, as `isPromise`'s check does.
+ */
+export function isNativeError (value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false
+  if (errorIsError !== undefined) return Reflect.apply(errorIsError, Error, [value]) === true
+  if (structuredCloneIntrinsic === undefined || !namesBuiltIn(value, 'Error')) return false
+  try {
+    const copy: unknown = Reflect.apply(structuredCloneIntrinsic, globalThis, [value])
+    if (typeof copy !== 'object' || copy === null) return false
+    const tag = Reflect.apply(objectToString, copy, []) as string
+    return tag === '[object Error]' || tag === '[object DOMException]'
+  } catch {
+    return false
+  }
+}
+
+/** The `type` getter of the platform's `CryptoKey`, which throws for anything that is not one. */
+export const isCryptoKey = slot(through(typeof CryptoKey === 'undefined' ? undefined : descriptorGetter(CryptoKey.prototype, 'type')))
+
+const typedArrayTag = descriptorGetter(Reflect.getPrototypeOf(Int8Array.prototype) as object, Symbol.toStringTag)
+/** The getter every typed array's tag comes from answers `Float16Array` for one of that kind and `undefined` for anything else, whatever tag the value carries. */
+export const isFloat16Array = (value: unknown): boolean =>
+  typedArrayTag !== undefined && typeof value === 'object' && value !== null && Reflect.apply(typedArrayTag, value, []) === 'Float16Array'

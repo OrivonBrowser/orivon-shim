@@ -16,6 +16,10 @@ import { nodeModule } from './module-proxy.js'
 // util-c
 import { isDeepEqual } from './deep-equal.js'
 // util-d
+import { aborted, transferableAbortController, transferableAbortSignal } from './util-abort.js'
+import { callbackify } from './util-callbackify.js'
+import { deprecate } from './util-deprecate.js'
+import { _errnoException, _exceptionWithHostPort, getSystemErrorMap, getSystemErrorMessage, getSystemErrorName } from './util-system-errors.js'
 import * as brandChecks from './brand-checks.js'
 
 // Typed as `Function`, matching @types/node's own signature for
@@ -88,8 +92,22 @@ export const inspect = utilPackage.inspect
 // util-c
 export function isDeepStrictEqual (a: unknown, b: unknown): boolean { return isDeepEqual(a, b, true) }
 // util-d
-export const callbackify = utilPackage.callbackify
-export const deprecate = utilPackage.deprecate
+export {
+  aborted,
+  callbackify,
+  deprecate,
+  getSystemErrorMap,
+  getSystemErrorMessage,
+  getSystemErrorName,
+  transferableAbortController,
+  transferableAbortSignal,
+  _errnoException,
+  _exceptionWithHostPort
+}
+/** Node's `util.toUSVString`: the text of `input` with each unpaired surrogate replaced by U+FFFD. */
+export function toUSVString (input: unknown): string {
+  return (`${input as string}` as string & { toWellFormed: () => string }).toWellFormed()
+}
 /**
  * The `util` package throws for these three, which need engine internals. A library that asks (a
  * request timer asks `isProxy(socket)` for every socket it sees) must get an answer: a Proxy cannot
@@ -114,6 +132,17 @@ export default nodeModule('util', {
   // util-c
   isDeepStrictEqual,
   // util-d
+  aborted,
+  callbackify,
+  deprecate,
+  getSystemErrorMap,
+  getSystemErrorMessage,
+  getSystemErrorName,
+  toUSVString,
+  transferableAbortController,
+  transferableAbortSignal,
+  _errnoException,
+  _exceptionWithHostPort,
   types,
   // in no block
   inherits,
