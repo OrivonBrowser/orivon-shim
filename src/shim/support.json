@@ -289,7 +289,7 @@
         {
           "level": "partial",
           "members": ["glob", "globSync"],
-          "note": "Walk as Node 24 does, through `lstat` and `readdir`, matched by `minimatch` with the options Node gives it, for `cwd`, `exclude` (a function or patterns), `withFileTypes` and a list of patterns. A pattern that has to list the site's root folder fails `EACCES`, as `readdir` of it does, where Node would list it. `globSync` works only in a Worker of a site whose manifest sets `crossOriginIsolated`, and fails `ENOSYS` in a picked folder, which `glob` walks.",
+          "note": "Walk as Node 24 does, through `lstat` and `readdir`, matched by `minimatch` with the options Node gives it, for `cwd`, `exclude` (a function or patterns), `withFileTypes` and a list of patterns. A pattern that has to list the site's root folder fails `EACCES`, as `readdir` of it does, where Node would list it. `globSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does; it fails `ENOSYS` in a picked folder, which `glob` walks.",
           "report": "a pattern that lists the site's root fails EACCES",
           "absent": false
         },

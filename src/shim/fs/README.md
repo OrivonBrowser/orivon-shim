@@ -376,7 +376,7 @@ with no file answers an all-zero `Stats` (`BigIntStats` with `bigint`) for `curr
 listener)` takes one listener, `unwatchFile(path)` every one, and the poll stops with the last. `persistent: false`, `ref` and
 `unref` count as Node's do, a watcher shared by two calls being held by each, and an unreferenced one leaves its pending timer
 unreferenced, so a forked child may end. Each poll is one `orivon.fs.stat`, which a hidden page's slowed timers delay. The `Stats`
-are this shim's (`ino` of the path, `dev` 1, the times from `mtime`), so what Node hears of an owner or permission change is not
+are this shim's (`ino` of the path, `dev` 1, the times `utimes` set or else the `mtime`), so a `utimes` is heard, and what Node hears of an owner or permission change is not
 heard, and a file whose size and time stay as they were is not a change.
 
 **`fs.openAsBlob` reads the file when it is called** ([`blob.ts`](blob.ts)). The arguments are checked as Node checks them, before
