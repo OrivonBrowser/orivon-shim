@@ -18,35 +18,49 @@
         {
           "level": "partial",
           "members": ["readFile", "appendFile"],
-          "note": "Ignore `signal` and `mode`, and `readFile` ignores `flag`. A numeric descriptor or a `FileHandle` is refused, and so is `encoding: 'buffer'` in `readFile`.",
-          "report": "flag, mode and signal are ignored",
+          "note": "`mode` is checked and not kept, as no file here has a mode. A descriptor from `openSync` fails `EBADF`: only one from `open` can be read or appended to.",
+          "report": "a descriptor from openSync fails EBADF",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["mkdir"],
+          "note": "`mode` is checked and not kept, as no file here has a mode. The rest is Node's, including the first folder a `recursive` call made.",
+          "report": "mode is checked and not kept",
           "absent": false
         },
         {
           "level": "partial",
-          "members": ["mkdir", "rm", "rmdir"],
-          "note": "`recursive` works. `mkdir` answers `undefined` where Node answers the first folder it made, and ignores `mode`. `rm` takes `maxRetries` and `retryDelay` and uses neither.",
-          "report": "mode and retry options are ignored",
+          "members": ["rm", "rmdir"],
+          "note": "`maxRetries` and `retryDelay` are checked and used by nothing: nothing is retried.",
+          "report": "maxRetries and retryDelay are not used",
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["copyFile", "cp"],
-          "note": "A file is read whole and then written, so a copy is not atomic and a file larger than memory fails. `cp` ignores `dereference`, `preserveTimestamps` and `verbatimSymlinks`.",
-          "report": "a copy is not atomic and reads the whole file",
+          "level": "different",
+          "members": ["cp"],
+          "note": "Answers as Node does, with its errors and its words, but a time that `preserveTimestamps` keeps lives in the page and only the shim's `stat` shows it, permission bits are not copied, and entries are copied in the order the folder lists them, so a copy that fails part way may stop with other files done. A link is copied as a link the shim keeps, its target resolved against the app's folder unless `verbatimSymlinks` is set.",
+          "report": "kept times live in the page, no permission bits are copied",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
+          "members": ["copyFile"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
           "members": ["mkdtemp"],
-          "note": "The folder name ends in 12 random characters, where Node adds 6.",
-          "report": "the folder name ends in 12 random characters",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
           "level": "partial",
           "members": ["open", "write"],
-          "note": "Descriptors start at 4 and belong to the callback functions only: one from `openSync` fails `EBADF` here, except in `closeSync`, which takes either. `open` ignores `mode`, and `write` has no options-object form.",
+          "note": "Descriptors start at 4 and belong to the callback functions only: one from `openSync` fails `EBADF` here, except in `closeSync`, which takes either. `open` checks `mode` and keeps none, and refuses the `O_DIRECT` flag by name.",
           "report": "descriptors are not shared with openSync",
           "absent": false
         },
@@ -60,8 +74,8 @@
         {
           "level": "partial",
           "members": ["read"],
-          "note": "Only the five-argument form works; the others never call back.",
-          "report": "only the five-argument form works",
+          "note": "Every argument form Node 24 takes works. Descriptors are in two tables: `read` takes only one from `open`, and `readSync` only one from `openSync`.",
+          "report": "descriptors are not shared with openSync",
           "absent": false
         },
         {
@@ -105,9 +119,9 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["opendir", "opendirSync", "Dir"],
-          "note": "The folder is listed whole when it opens, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive` is ignored, as in `readdir`, `bufferSize` changes nothing, and `encoding` does not change the names, which stay strings. A `Dir` yields plain objects, so `instanceof fs.Dirent` fails. `opendirSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does.",
+          "note": "The folder is listed whole when it opens, and each folder inside it when its entry is read, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive`, `bufferSize` and `encoding` work as Node's do, a link is listed and never opened, and the entries are `fs.Dirent` objects. A `bufferSize` Node refuses raises an error there that nothing can catch and leaves the promise pending; here the promise is rejected. A read takes its entry when it is called, and `readSync` and `closeSync` answer at once, where Node refuses them while its handle is fetching the next batch from the folder; here they are refused only while a folder met by a recursive read is being listed. A read asked after a `close()` that is waiting is rejected `ERR_DIR_CLOSED`, where Node throws it from its queue and the promise never settles. `opendirSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does.",
           "report": "the folder is listed whole when it opens",
           "absent": false
         },
@@ -175,17 +189,17 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["createReadStream", "createWriteStream"],
-          "note": "Ignore `highWaterMark` and `autoClose`, and the stream is not an `fs.ReadStream` or `fs.WriteStream`.",
-          "report": "stream options such as highWaterMark are ignored",
+          "note": "Answer an `fs.ReadStream` or `fs.WriteStream`. The `fs` and `signal` options are ignored, and a `FileHandle` given as `fd` is read and written itself and kept open until the stream ends, as in Node.",
+          "report": "the fs and signal options are ignored",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["constants"],
-          "note": "Holds `F_OK`, `R_OK`, `W_OK`, `X_OK` and the open flags `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_CREAT`, `O_EXCL`, `O_TRUNC`, `O_APPEND`, `O_NONBLOCK` and `O_NOFOLLOW`. The `COPYFILE_*` and `S_*` names read `undefined`.",
-          "report": "only the common flags are defined",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -196,44 +210,136 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["chown", "fchown", "lchown", "chownSync", "fchownSync", "lchownSync"],
-          "note": "Ownership.",
-          "report": "no user or group exists to set",
+          "note": "Check their arguments and that the path or descriptor exists, then do nothing: no owner is stored, so a call that asks for another user succeeds where Node fails `EPERM`. `lchown` follows a link the shim keeps. `chownSync` and `lchownSync` work on the page, and `fchownSync` needs a descriptor from `openSync`, so a Worker of a site whose manifest sets `crossOriginIsolated`.",
+          "report": "the owner is checked, never set",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["link", "linkSync"],
-          "note": "Hard links.",
+          "note": "Fail with `EPERM`, naming both paths, once the arguments are checked, the source exists and the destination is free, as on a volume with no hard links: no second name is made, and a library that falls back on a copy works. `linkSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `existsSync` does.",
           "report": "hard links cannot be made",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["utimes", "futimes", "lutimes", "utimesSync", "futimesSync", "lutimesSync"],
-          "note": "File times.",
-          "report": "file times cannot be set",
+          "level": "different",
+          "members": ["utimes", "futimes", "lutimes", "utimesSync", "lutimesSync"],
+          "note": "The times are kept in a table of this page or Worker, not on the disk. A `stat` of the file answers them, with the change time set to the call, until the file is written, removed or replaced: the table then finds another size or modification time and drops them. `rename` moves them. Another realm of the site, a WASI program, a child process and the disk never see them, and a reload loses them. The table holds 100000 files. `lutimes` sets the times of a link the shim keeps, `futimes` takes a descriptor from `open`, and a time of `NaN` is left as it is. `utimesSync` and `lutimesSync` work on the page, and in a Worker they need `crossOriginIsolated`.",
+          "report": "times live in a table of this page or Worker",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": [
-            "truncate", "truncateSync", "ftruncateSync", "fsyncSync", "fdatasync", "fdatasyncSync", "cpSync",
-            "exists", "glob", "globSync", "readv", "readvSync", "statfs", "statfsSync", "watchFile",
-            "unwatchFile", "openAsBlob", "mkdtempDisposableSync", "_toUnixTimestamp"
-          ],
-          "note": "The last one is a Node internal.",
-          "report": "not built: a call throws by name",
+          "level": "full",
+          "members": ["_toUnixTimestamp"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": [
-            "Dirent", "Stats", "ReadStream", "WriteStream", "FileReadStream", "FileWriteStream", "Utf8Stream"
-          ],
-          "note": "Classes. A `Stats` or `Dirent` a function returns is a plain object, so `instanceof` fails. Its `isSymbolicLink()` is true for a link the shim keeps (see `symlink`) and false for everything else.",
-          "report": "the class is not built",
+          "level": "full",
+          "members": ["Dirent", "Stats"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["futimesSync"],
+          "note": "As `futimes`, over a descriptor from `openSync`: it works only in a Worker of a site whose manifest sets `crossOriginIsolated`, since the page has no descriptor of that kind.",
+          "report": "works only in a cross-origin isolated Worker",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["truncate", "fdatasync", "exists"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["truncateSync"],
+          "note": "On the page the file is read, cut or padded with zeros and written back, so a file or a length over 2 MiB is refused, and a length of 0 writes an empty file. In a Worker, which needs `crossOriginIsolated`, it truncates the opened file in place.",
+          "report": "a file or length over 2 MiB is refused on the page",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["ftruncateSync", "fsyncSync", "fdatasyncSync"],
+          "note": "Work on a descriptor from `openSync` only, so in a Worker of a site whose manifest sets `crossOriginIsolated`: on the page no such descriptor exists and they fail `EBADF`.",
+          "report": "works only in a cross-origin isolated Worker",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["statfs", "statfsSync"],
+          "note": "Answer fixed figures for any path that exists: 4096-byte blocks, 2^30 blocks and files, all free, and type 0. `bigint: true` is honoured. `statfsSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `existsSync` does.",
+          "report": "the figures are fixed answers",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["mkdtempDisposableSync"],
+          "note": "The folder is made as `mkdtemp` makes it, so its name and its errors are that row's. A template ending in `X` prints no warning, and `encoding: 'buffer'` throws, as in Node 24.11.1. Works on the page, and in a Worker it needs `crossOriginIsolated`, as `mkdtempSync` does.",
+          "report": "the folder is made as mkdtemp makes it",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["glob", "globSync"],
+          "note": "Walk as Node 24 does, through `lstat` and `readdir`, matched by `minimatch` with the options Node gives it, for `cwd`, `exclude` (a function or patterns), `withFileTypes` and a list of patterns. A pattern that has to list the site's root folder fails `EACCES`, as `readdir` of it does, where Node would list it. `globSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does; it fails `ENOSYS` in a picked folder, which `glob` walks.",
+          "report": "a pattern that lists the site's root fails EACCES",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["readv"],
+          "note": "Works on a descriptor from `open`, not one from `openSync`. The views are read as one `read` into a buffer as long as all of them, which is split across the views, so that buffer is held in memory a second time.",
+          "report": "the views are read as one read, then split",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["readvSync"],
+          "note": "Works only in a Worker of a site whose manifest sets `crossOriginIsolated`, on a descriptor from `openSync`. The views are read as one `readSync`, then split.",
+          "report": "works only in a cross-origin isolated Worker",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["ReadStream", "WriteStream", "FileReadStream", "FileWriteStream"],
+          "note": "`FileReadStream` and `FileWriteStream` are the same classes, as in Node. They are constructors that a library can call with `apply(this, arguments)` and subclass with its own `open()`, as graceful-fs and fs-extra do, and a `class` can extend them. They derive from the page's `stream`, which has no `_construct`, so a class opens its file itself (or waits for the `open()` that replaced its own) and destroys itself at the end, at `finish` and on an error. The `fs` and `signal` options are ignored, and a `FileHandle` given as `fd` is read and written itself and kept open until the stream ends, as in Node.",
+          "report": "built on the page's stream, which has no _construct",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["cpSync"],
+          "note": "`cp` over the synchronous calls. Works on the page, where a file over 2 MiB is refused, and in a Worker it needs `crossOriginIsolated`. A path in a picked folder fails `ENOSYS`: copy it with `cp`. With `dereference` it follows links as `cp` does, where Node 24.11.1's own `cpSync` refuses a link to a file, and a file kept under `force: false` keeps its own times. The limits of `cp` apply too.",
+          "report": "a file over 2 MiB is refused, a pick fails ENOSYS",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["watchFile", "unwatchFile"],
+          "note": "Poll with `stat` as Node does: the first stat at once, then one an `interval` after it began (5007 ms by default), one poller for a path whatever its listeners, and a path with no file answers an all-zero `Stats`. The `Stats` are this shim's, so a change of size, kind or modification time is heard, where Node also hears one of owner or permissions. Each stat is a call to `orivon.fs`, and a browser slows the timers of a hidden page to one a second.",
+          "report": "polls with stat; owner and permission changes are not heard",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["openAsBlob"],
+          "note": "The file is read when `openAsBlob` is called and the `Blob` holds its bytes, where Node's `Blob` reads the file when it is read and fails once the file has changed. A path with no file rejects with Node's `TypeError`, which Node throws; a folder rejects with the read's own error; the `Blob`'s `type` is the platform's, in lower case.",
+          "report": "the Blob holds the bytes read when it was called",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["Utf8Stream"],
+          "note": "Node 24.11.1's class over this shim's `open`, `write`, `fsync`, `close` and `mkdir`, and over `options.fs` as in Node. Descriptors 1 and 2 fail `EBADF`, since no descriptor of this shim names them. `sync: true` opens and writes with the `*Sync` calls, so it works only in a Worker of a cross-origin isolated site, and `fsync: true` and a synchronous flush call `fs.fsyncSync`, which works where that does. `contentMode: 'buffer'` fails as it does in Node 24.11.1.",
+          "report": "descriptors 1 and 2 fail EBADF; sync needs a Worker",
           "absent": false
         }
       ]
@@ -253,42 +359,56 @@
         {
           "level": "partial",
           "members": ["readFile", "appendFile"],
-          "note": "Ignore `signal` and `mode`, and `readFile` ignores `flag`. A `FileHandle` is refused, and so is `encoding: 'buffer'` in `readFile`.",
-          "report": "flag, mode and signal are ignored",
+          "note": "`mode` is checked and not kept, as no file here has a mode.",
+          "report": "mode is checked and not kept",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["mkdir"],
+          "note": "`mode` is checked and not kept, as no file here has a mode. The rest is Node's, including the first folder a `recursive` call made.",
+          "report": "mode is checked and not kept",
           "absent": false
         },
         {
           "level": "partial",
-          "members": ["mkdir", "rm", "rmdir"],
-          "note": "`recursive` works. `mkdir` answers `undefined` where Node answers the first folder it made, and ignores `mode`. `rm` takes `maxRetries` and `retryDelay` and uses neither.",
-          "report": "mode and retry options are ignored",
+          "members": ["rm", "rmdir"],
+          "note": "`maxRetries` and `retryDelay` are checked and used by nothing: nothing is retried.",
+          "report": "maxRetries and retryDelay are not used",
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["copyFile", "cp"],
-          "note": "A file is read whole and then written, so a copy is not atomic and a file larger than memory fails. `cp` ignores `dereference`, `preserveTimestamps` and `verbatimSymlinks`.",
-          "report": "a copy is not atomic and reads the whole file",
+          "level": "different",
+          "members": ["cp"],
+          "note": "Answers as Node does, with its errors and its words, but a time that `preserveTimestamps` keeps lives in the page and only the shim's `stat` shows it, permission bits are not copied, and entries are copied in the order the folder lists them, so a copy that fails part way may stop with other files done. A link is copied as a link the shim keeps, its target resolved against the app's folder unless `verbatimSymlinks` is set.",
+          "report": "kept times live in the page, no permission bits are copied",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
+          "members": ["copyFile"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
           "members": ["mkdtemp"],
-          "note": "The folder name ends in 12 random characters, where Node adds 6.",
-          "report": "the folder name ends in 12 random characters",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["open"],
-          "note": "The `FileHandle` lacks `readLines`, `readv`, `utimes`, `chown`, `getAsyncId` and `readableWebStream`, and refuses `createReadStream` and `createWriteStream`. Its `writev` joins the buffers into one write.",
-          "report": "the FileHandle lacks readLines and other methods",
+          "note": "The `FileHandle` has every member Node's has. `read`, `write`, `writeFile`, `appendFile` and `readFile` take the forms, options and checks Node's take, `writeFile` writing an iterable too, and only the size of the pieces between two looks at a `signal` differs, so an abort lands at another byte. Its `writev` joins the buffers into one write. `readLines` gives the lines of the handle's stream to `on('line')`, `on('close')`, `close()` and `for await` as a `readline.Interface` does, but is not one: no prompt, history or `question`. `chmod` and `chown` check their arguments and set nothing, `utimes` keeps the times in the shim and not in the file, `datasync` is `sync`, and `getAsyncId` counts handles, with no async hooks behind it. `createReadStream` and `createWriteStream` ignore an `fs` option, which Node refuses with `ERR_METHOD_NOT_IMPLEMENTED`. The descriptor leaves the table when `close()` is called, so `fs.fstat(fh.fd)` made while a call is still running is `EBADF`, where Node answers.",
+          "report": "writev joins the buffers; readLines is not an Interface",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["opendir"],
-          "note": "As `fs.opendir`: the folder is listed whole when it opens, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive` is ignored, as in `readdir`, `bufferSize` changes nothing, and `encoding` does not change the names, which stay strings. The `Dir` yields plain objects, so `instanceof fs.Dirent` fails.",
+          "note": "As `fs.opendir`: the folder is listed whole when it opens, and each folder inside it when its entry is read, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive`, `bufferSize` and `encoding` work as Node's do, and a link is listed and never opened. A `bufferSize` Node refuses raises an error there that nothing can catch and leaves the promise pending; here the promise is rejected. The `Dir` it gives is the one of `fs.opendir`, and its calls made while another is waiting differ as that row says.",
           "report": "the folder is listed whole when it opens",
           "absent": false
         },
@@ -349,19 +469,59 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["constants"],
-          "note": "The same object as `fs.constants`: only the common flags are defined.",
-          "report": "only the common flags are defined",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": [
-            "chown", "lchown", "link", "utimes", "lutimes", "truncate", "glob", "statfs", "mkdtempDisposable"
-          ],
-          "note": "Called through `fs.promises` each refuses by name. A named import of one of these fails the build.",
-          "report": "not built: a named import fails the build",
+          "level": "different",
+          "members": ["utimes", "lutimes"],
+          "note": "As `fs.utimes` and `fs.lutimes`: the times are kept in a table of this page or Worker, not on the disk, and only a `stat` of the file in this realm answers them.",
+          "report": "times live in a table of this page or Worker",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["chown", "lchown"],
+          "note": "Check their arguments and that the path exists, then do nothing: no owner is stored. `lchown` follows a link the shim keeps.",
+          "report": "the owner is checked, never set",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["link"],
+          "note": "Fails with `EPERM`, naming both paths, once the arguments are checked, the source exists and the destination is free, as on a volume with no hard links: no second name is made.",
+          "report": "hard links cannot be made",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["truncate"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["statfs"],
+          "note": "Answers fixed figures for any path that exists: 4096-byte blocks, 2^30 blocks and files, all free, and type 0. `bigint: true` is honoured.",
+          "report": "the figures are fixed answers",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["mkdtempDisposable"],
+          "note": "The folder is made as `mkdtemp` makes it, so its name and its errors are that row's. A template ending in `X` prints no warning, and `encoding: 'buffer'` rejects, as in Node 24.11.1.",
+          "report": "the folder is made as mkdtemp makes it",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["glob"],
+          "note": "An async generator over the walk of `fs.glob`, with its options. A pattern that has to list the site's root folder rejects `EACCES`, where Node would list it.",
+          "report": "a pattern that lists the site's root fails EACCES",
           "absent": false
         }
       ]
@@ -382,24 +542,24 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["format"],
-          "note": "Drops the dot when `ext` has none.",
-          "report": "an extension without a dot loses its dot",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["matchesGlob", "_makeLong"],
-          "note": "Refuse by name.",
-          "report": "not built: a call throws by name",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["win32"],
-          "note": "Every `path.win32` function is missing: `win32` reads as a function with no members, so `path.win32.join` throws a bare `TypeError`.",
-          "report": "the Windows flavour is not built",
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]
@@ -420,24 +580,24 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["format"],
-          "note": "Drops the dot when `ext` has none.",
-          "report": "an extension without a dot loses its dot",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["matchesGlob", "_makeLong"],
-          "note": "Refuse by name.",
-          "report": "not built: a call throws by name",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["win32"],
-          "note": "Reads as a function with no members.",
-          "report": "the Windows flavour is not built",
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]
@@ -465,17 +625,24 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["userInfo", "version", "machine", "getPriority", "setPriority"],
-          "note": "Refuse by name.",
-          "report": "not built: a call throws by name",
+          "level": "different",
+          "members": ["userInfo", "version", "machine"],
+          "note": "Answer fixed placeholders that agree with `platform` and `arch`: `userInfo` is a user that is not root (`uid` and `gid` 1000, `username` `'user'`, `homedir()`, `shell` `'/bin/sh'`) and honours `encoding`, `version` is `'#1 SMP PREEMPT_DYNAMIC'`, `machine` is `'x86_64'`.",
+          "report": "answers a fixed placeholder",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
+          "members": ["getPriority", "setPriority"],
+          "note": "Check their arguments as Node does. `getPriority` answers 0 for every process and `setPriority` keeps no priority, and neither ever fails with a system error (Node's `ESRCH`, `EACCES`, `EPERM`).",
+          "report": "answers 0 and keeps no priority",
+          "absent": false
+        },
+        {
+          "level": "full",
           "members": ["constants", "devNull"],
-          "note": "The default export holds a function that refuses by name, so `os.constants.signals` is `undefined`; a named import is `undefined`.",
-          "report": "reads a function, not the value",
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]
@@ -495,31 +662,51 @@
         {
           "level": "partial",
           "members": ["connect", "createConnection", "Socket", "Stream"],
-          "note": "IPv4 only. The source-address, `family` and `lookup` options are ignored, there are no Unix sockets, and the stream members Node 24 added, such as `map`, `toArray`, `closed` and `writableEnded`, are `undefined`.",
-          "report": "only IPv4 works, and no Unix sockets",
+          "note": "A name with no `lookup` and no `family` is resolved and dialled by the browser, which picks the address and tries the others itself. `lookup` and `family` work as in Node, and the address they pick is dialled: a permission that names the host and not that address refuses it, and a `family`, or a `lookup` that answers one of the host's own addresses, then goes on by the name, so the browser picks either family: the family is kept only under a permission that covers the address (`*`, or the address itself), and an address the name does not resolve to stays refused. `localAddress` and `localPort` are checked and ignored, as the browser binds no local end. `blockList` works as in Node for every address the shim can see: an IP address, the one `lookup` or `family` picked, and each address of a name, which the shim looks up itself first; a listed one ends the connect with `ERR_IP_BLOCKED` before it is dialled. The address the browser picks for a name is checked once connected, and a listed one is closed before the app sees `connect`: its TCP handshake did happen. `localhost` is refused when the list holds either loopback address. When a name has an address on the list the others are dialled by address, so a permission that names only the host refuses them, and neither a `family` nor a refused address goes on by the name. `tls.connect` ignores the option, as Node does. There are no Unix sockets, and the stream members Node 24 added, such as `map`, `toArray`, `closed` and `writableEnded`, are `undefined`.",
+          "report": "no Unix sockets; a local address or port is ignored",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": [
+            "getDefaultAutoSelectFamily", "setDefaultAutoSelectFamily",
+            "getDefaultAutoSelectFamilyAttemptTimeout", "setDefaultAutoSelectFamilyAttemptTimeout"
+          ],
+          "note": "Store and check their values as Node does, and answer them back. They steer only a connect that names a `lookup` or a `family`: for any other name the browser resolves it and picks the address itself, so they change nothing there.",
+          "report": "they steer only connects with a lookup or family",
           "absent": false
         },
         {
           "level": "partial",
           "members": ["createServer", "Server"],
-          "note": "The port must be 1024 or higher and declared in the manifest. Binds only loopback or every interface, and IPv4 only. `close()` frees the port at once and closes every accepted socket, where Node only stops accepting.",
+          "note": "The port must be 1024 or higher and declared in the manifest. Binds only loopback or every interface, and IPv4 only. `close()` frees the port at once and closes every accepted socket, where Node only stops accepting. `blockList` works as in Node: a connection from an address the list holds is closed with no `connection` and no `drop`.",
           "report": "binds IPv4 only; the port must be declared",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["isIP"],
-          "note": "Differs from Node on a few unusual inputs.",
-          "report": "a few unusual inputs answer differently",
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["BlockList", "SocketAddress"],
+          "note": "Pure values with Node's methods, errors and rule texts. One sent through `postMessage`, `structuredClone` or `workerData` arrives as a plain object without its methods, where Node's arrives as the class. An IPv6 flow label above 20 bits throws a RangeError, where Node ends the process. The page's `util.inspect` prints either as `{}`.",
+          "report": "one posted to a worker arrives as a plain object",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["_normalizeArgs"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
           "level": "unsupported",
-          "members": [
-            "BlockList", "SocketAddress", "getDefaultAutoSelectFamily", "setDefaultAutoSelectFamily",
-            "getDefaultAutoSelectFamilyAttemptTimeout", "setDefaultAutoSelectFamilyAttemptTimeout",
-            "_createServerHandle", "_normalizeArgs"
-          ],
+          "members": ["_createServerHandle"],
           "note": "Refuses by name when called.",
           "report": "not built: a call throws by name",
           "absent": false
@@ -555,39 +742,65 @@
         {
           "level": "different",
           "members": ["lookup"],
-          "note": "The host must be in a permission you hold. Private and loopback answers are filtered out.",
+          "note": "Answered by the browser's own name resolution, so every name it resolves answers, a `.eth` name included. The host must be in a permission you hold. Private and loopback answers are filtered out.",
           "report": "{0} must be covered by a permission you hold",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["promises"],
-          "note": "Holds `lookup` only: every other member of it refuses by name.",
-          "report": "dns.promises holds only lookup",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
+          "members": ["getDefaultResultOrder", "setDefaultResultOrder"],
+          "note": "`lookup` arranges its answers by the order, as Node's does, and a value other than `verbatim`, `ipv4first` or `ipv6first` throws Node's error. A connection the browser opens by name picks its own address, so the order does not reach `net.connect`.",
+          "report": "the order does not reach a connection by name",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["resolve4", "resolve6"],
+          "note": "While no server has been set, answered through the same lookup as `lookup`, which is the browser's own name resolution, so every name it resolves answers, a `.eth` name included: the host must be in a permission you hold, private and loopback answers are filtered out, and the answer keeps the addresses of the family asked for. A name that does not exist fails `ENOTFOUND` and one with no address of the family `ENODATA`, worded `queryA ENOTFOUND host`. `{ ttl: true }` gives `ttl: 0`, since the lookup carries no time to live. Once the app has set servers (`setServers`, or a `Resolver`'s own), the query goes to them as every other record type does, and `ttl` is the record's.",
+          "report": "{0} needs a permission you hold unless a server is set",
+          "absent": false
+        },
+        {
+          "level": "different",
           "members": [
-            "Resolver", "resolve", "reverse", "lookupService", "resolve4", "resolve6", "resolveAny",
-            "resolveCaa", "resolveCname", "resolveMx", "resolveNaptr", "resolveNs", "resolvePtr",
-            "resolveSoa", "resolveSrv", "resolveTlsa", "resolveTxt", "getServers", "setServers",
-            "getDefaultResultOrder", "setDefaultResultOrder"
+            "resolve", "resolveAny", "resolveCaa", "resolveCname", "resolveMx", "resolveNaptr", "resolveNs",
+            "resolvePtr", "resolveSoa", "resolveSrv", "resolveTlsa", "resolveTxt", "reverse"
           ],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "note": "Ask the servers the app set, not the system's: Node's default list is the computer's resolver, which a page has no way to read, so the default list is empty and a call with no server set fails `UNKNOWN_ARES_ERROR` (`reverse`: `ENOTFOUND`). The query is a DNS message sent over `dgram` (a truncated answer is asked again over `net`), so the site's UDP and TCP permissions for each server's address apply, and a call the permissions refuse fails at once as the refusal says (`EACCES`, `orivonCode: 'denied'`, naming the permission that would cover it), not as a timeout, and no other server is asked. The sockets are IPv4, so a server named by an IPv6 address is never reached: the call ends `ETIMEOUT` (`ECONNREFUSED` where the browser reports the failed send), where Node's resolver reaches it. `tries`, `timeout` and `maxTimeout` are Node's options and the error codes are Node's. Each attempt goes to the server that has failed the fewest times in a row, the first of the list on a tie, and an answer clears a server's count, as c-ares chooses it; c-ares also asks a server that failed now and then once about five seconds have passed, and this resolver does not. The waits are not c-ares's: a call that a silent server never answers gives up after a different time than in Node (at the defaults, after about 22 s there and 30 s here). The answers have the shapes Node 24.11.1 gives, which are not all the ones its documentation shows: `resolveMx`, `resolveSrv` and `resolveCaa` put a `type` on every entry; `resolveSoa` answers the first SOA as one object whose intervals are signed 32-bit numbers (a refresh of 4294967295 reads `-1`); `resolveCaa`'s `critical` is the whole flags byte; `resolveTlsa` leaves a hole in its array for each record that stands before a TLSA one; `resolveCname` answers the target of the first CNAME of the response, or the name asked when it holds addresses and no CNAME; `resolveAny` joins the types in Node's fixed order, each entry with its own `type`; a TXT string and a CAA value read one character to a byte, so UTF-8 text arrives as its Latin-1 reading; and `{ ttl: true }` changes `resolve4` and `resolve6` only. A response with a record the resolver cannot read (an empty TXT, a class other than `IN`, `CH` or `HS`, ...) fails every call `EBADRESP`; one with nothing in its answer section fails `ENODATA`; one with records but none of the type is `ENODATA` for `A`, `AAAA`, `CNAME`, `NS` and `PTR`, `EBADRESP` for `SOA`, and an empty array for the other types. The shim reads a name and a CAA value through `dns-packet` first, so a name or a CAA value whose bytes are not UTF-8 arrives with U+FFFD in their place (three characters for each such byte in a CAA value, which is read one character to a byte), and a dot inside a name's label reads as a separator: the places a shape differs from Node's. No hosts file is read and no search domain is added. `resolve(name)`, `resolve(name, 'A')` and `resolve(name, 'AAAA')` follow the `resolve4` row: while no server is set they ask the browser's own name resolution, so every name it resolves answers, a `.eth` name included, and every other record type needs servers the app sets.",
+          "report": "{0} asks the servers you set; none is set at first",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
+          "members": ["Resolver", "getServers", "setServers"],
+          "note": "A resolver starts with no server (Node's starts with the system's list), so `getServers()` is `[]` until `setServers` is called. A server written with port `0` is the default port, 53, where Node's own call aborts the process. A server named by an IPv6 address is accepted, as Node accepts it, and never reached: the sockets are IPv4, so a query to it ends `ETIMEOUT` (`ECONNREFUSED` where the browser reports the failed send). `setLocalAddress` validates and keeps its addresses and uses neither: the browser binds the socket.",
+          "report": "starts with no server; setLocalAddress does nothing",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["lookupService"],
+          "note": "The host name is the first `PTR` answer of the servers the app set (none set: `ENOTFOUND`, as `reverse`), and the service name comes from a fixed table of the common TCP port names written into the package, not the system's services file; a port the table lacks is named by its number.",
+          "report": "service names come from a fixed table",
+          "absent": false
+        },
+        {
+          "level": "full",
           "members": [
             "ADDRCONFIG", "ADDRGETNETWORKPARAMS", "ALL", "BADFAMILY", "BADFLAGS", "BADHINTS", "BADNAME",
             "BADQUERY", "BADRESP", "BADSTR", "CANCELLED", "CONNREFUSED", "DESTRUCTION", "EOF", "FILE",
             "FORMERR", "LOADIPHLPAPI", "NODATA", "NOMEM", "NONAME", "NOTFOUND", "NOTIMP", "NOTINITIALIZED",
             "REFUSED", "SERVFAIL", "TIMEOUT", "V4MAPPED"
           ],
-          "note": "Each reads as a function that refuses when called, so a comparison with the value never matches.",
-          "report": "reads a function, not the code",
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]
@@ -600,32 +813,58 @@
         {
           "level": "different",
           "members": ["lookup"],
-          "note": "The host must be in a permission you hold. Private and loopback answers are filtered out.",
+          "note": "Answered by the browser's own name resolution, so every name it resolves answers, a `.eth` name included. The host must be in a permission you hold. Private and loopback answers are filtered out.",
           "report": "{0} must be covered by a permission you hold",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": [
-            "Resolver", "resolve", "reverse", "lookupService", "resolve4", "resolve6", "resolveAny",
-            "resolveCaa", "resolveCname", "resolveMx", "resolveNaptr", "resolveNs", "resolvePtr",
-            "resolveSoa", "resolveSrv", "resolveTlsa", "resolveTxt", "getServers", "setServers",
-            "getDefaultResultOrder", "setDefaultResultOrder"
-          ],
-          "note": "Through `dns.promises` each refuses by name. A named import of one of these fails the build.",
-          "report": "not built: a named import fails the build",
+          "level": "different",
+          "members": ["getDefaultResultOrder", "setDefaultResultOrder"],
+          "note": "`lookup` arranges its answers by the order, as Node's does, and a value other than `verbatim`, `ipv4first` or `ipv6first` throws Node's error. A connection the browser opens by name picks its own address, so the order does not reach `net.connect`.",
+          "report": "the order does not reach a connection by name",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
+          "members": ["resolve4", "resolve6"],
+          "note": "While no server has been set, answered through the same lookup as `lookup`, which is the browser's own name resolution, so every name it resolves answers, a `.eth` name included: the host must be in a permission you hold, private and loopback answers are filtered out, and the answer keeps the addresses of the family asked for. A name that does not exist fails `ENOTFOUND` and one with no address of the family `ENODATA`, worded `queryA ENOTFOUND host`. `{ ttl: true }` gives `ttl: 0`, since the lookup carries no time to live. Once the app has set servers (`setServers`, or a `Resolver`'s own), the query goes to them as every other record type does, and `ttl` is the record's.",
+          "report": "{0} needs a permission you hold unless a server is set",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": [
+            "resolve", "resolveAny", "resolveCaa", "resolveCname", "resolveMx", "resolveNaptr", "resolveNs",
+            "resolvePtr", "resolveSoa", "resolveSrv", "resolveTlsa", "resolveTxt", "reverse"
+          ],
+          "note": "Ask the servers the app set, not the system's: Node's default list is the computer's resolver, which a page has no way to read, so the default list is empty and a call with no server set fails `UNKNOWN_ARES_ERROR` (`reverse`: `ENOTFOUND`). The query is a DNS message sent over `dgram` (a truncated answer is asked again over `net`), so the site's UDP and TCP permissions for each server's address apply, and a call the permissions refuse fails at once as the refusal says (`EACCES`, `orivonCode: 'denied'`, naming the permission that would cover it), not as a timeout, and no other server is asked. The sockets are IPv4, so a server named by an IPv6 address is never reached: the call ends `ETIMEOUT` (`ECONNREFUSED` where the browser reports the failed send), where Node's resolver reaches it. `tries`, `timeout` and `maxTimeout` are Node's options and the error codes are Node's. Each attempt goes to the server that has failed the fewest times in a row, the first of the list on a tie, and an answer clears a server's count, as c-ares chooses it; c-ares also asks a server that failed now and then once about five seconds have passed, and this resolver does not. The waits are not c-ares's: a call that a silent server never answers gives up after a different time than in Node (at the defaults, after about 22 s there and 30 s here). The answers have the shapes Node 24.11.1 gives, which are not all the ones its documentation shows: `resolveMx`, `resolveSrv` and `resolveCaa` put a `type` on every entry; `resolveSoa` answers the first SOA as one object whose intervals are signed 32-bit numbers (a refresh of 4294967295 reads `-1`); `resolveCaa`'s `critical` is the whole flags byte; `resolveTlsa` leaves a hole in its array for each record that stands before a TLSA one; `resolveCname` answers the target of the first CNAME of the response, or the name asked when it holds addresses and no CNAME; `resolveAny` joins the types in Node's fixed order, each entry with its own `type`; a TXT string and a CAA value read one character to a byte, so UTF-8 text arrives as its Latin-1 reading; and `{ ttl: true }` changes `resolve4` and `resolve6` only. A response with a record the resolver cannot read (an empty TXT, a class other than `IN`, `CH` or `HS`, ...) fails every call `EBADRESP`; one with nothing in its answer section fails `ENODATA`; one with records but none of the type is `ENODATA` for `A`, `AAAA`, `CNAME`, `NS` and `PTR`, `EBADRESP` for `SOA`, and an empty array for the other types. The shim reads a name and a CAA value through `dns-packet` first, so a name or a CAA value whose bytes are not UTF-8 arrives with U+FFFD in their place (three characters for each such byte in a CAA value, which is read one character to a byte), and a dot inside a name's label reads as a separator: the places a shape differs from Node's. No hosts file is read and no search domain is added. `resolve(name)`, `resolve(name, 'A')` and `resolve(name, 'AAAA')` follow the `resolve4` row: while no server is set they ask the browser's own name resolution, so every name it resolves answers, a `.eth` name included, and every other record type needs servers the app sets.",
+          "report": "{0} asks the servers you set; none is set at first",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["Resolver", "getServers", "setServers"],
+          "note": "A resolver starts with no server (Node's starts with the system's list), so `getServers()` is `[]` until `setServers` is called. A server written with port `0` is the default port, 53, where Node's own call aborts the process. A server named by an IPv6 address is accepted, as Node accepts it, and never reached: the sockets are IPv4, so a query to it ends `ETIMEOUT` (`ECONNREFUSED` where the browser reports the failed send). `setLocalAddress` validates and keeps its addresses and uses neither: the browser binds the socket.",
+          "report": "starts with no server; setLocalAddress does nothing",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["lookupService"],
+          "note": "The host name is the first `PTR` answer of the servers the app set (none set: `ENOTFOUND`, as `reverse`), and the service name comes from a fixed table of the common TCP port names written into the package, not the system's services file; a port the table lacks is named by its number.",
+          "report": "service names come from a fixed table",
+          "absent": false
+        },
+        {
+          "level": "full",
           "members": [
             "ADDRGETNETWORKPARAMS", "BADFAMILY", "BADFLAGS", "BADHINTS", "BADNAME", "BADQUERY", "BADRESP",
             "BADSTR", "CANCELLED", "CONNREFUSED", "DESTRUCTION", "EOF", "FILE", "FORMERR", "LOADIPHLPAPI",
             "NODATA", "NOMEM", "NONAME", "NOTFOUND", "NOTIMP", "NOTINITIALIZED", "REFUSED", "SERVFAIL",
             "TIMEOUT"
           ],
-          "note": "Each reads as a function that refuses when called, so a comparison with the value never matches.",
-          "report": "reads a function, not the code",
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]
@@ -648,7 +887,7 @@
         {
           "level": "security",
           "members": ["request", "get", "Agent", "ClientRequest", "globalAgent"],
-          "note": "Proxy agents have no effect: a request you meant to send through a proxy goes straight out. Also one connection per request, no pooling, and trailers come back empty.",
+          "note": "Proxy agents have no effect: a request you meant to send through a proxy goes straight out. Also one connection per request, no pooling, and trailers come back empty. `blockList` is passed to the socket as in Node, an agent's overriding the request's: a listed address ends the request with `ERR_IP_BLOCKED`, and the address the browser picks for a name is checked once connected.",
           "report": "a proxy agent is ignored: the request goes straight out",
           "absent": false
         },
@@ -678,14 +917,14 @@
         {
           "level": "security",
           "members": ["request", "get", "Agent", "globalAgent"],
-          "note": "The browser makes the TLS connection, not your code: see `tls.connect`. The `http` client's limits apply too.",
+          "note": "The browser makes the TLS connection, not your code: see `tls.connect`. The `http` client's limits apply too. `blockList` is ignored, as in Node.",
           "report": "the browser checks the certificate, not your code",
           "absent": false
         },
         {
           "level": "partial",
           "members": ["createServer", "Server"],
-          "note": "Serves the site's own certificate and key over a listener it holds a grant for. It is an `http.Server`, not a `tls.Server`, and refuses `SNICallback`, `secureContext`, session-ticket options and a second certificate.",
+          "note": "Serves the site's own certificate and key over a listener it holds a grant for. It is an `http.Server`, not a `tls.Server`, and refuses `SNICallback`, `secureContext`, session-ticket options and a second certificate. `blockList` works as `tls.createServer`'s does, and a listed client completes its handshake before it is closed, where Node closes it before any byte.",
           "report": "one certificate only; no SNICallback",
           "absent": false
         }
@@ -713,7 +952,7 @@
         {
           "level": "partial",
           "members": ["createServer", "Server"],
-          "note": "Serves the site's own certificate and key over a listener it holds a grant for. One certificate only: `SNICallback`, `secureContext` and session-ticket options refuse. `minVersion` and `ciphers` are dropped.",
+          "note": "Serves the site's own certificate and key over a listener it holds a grant for. One certificate only: `SNICallback`, `secureContext` and session-ticket options refuse. `minVersion` and `ciphers` are dropped. `blockList` works as `net.createServer`'s does, but a listed client completes its handshake before it is closed, where Node closes it before any byte.",
           "report": "one certificate only; version pins are dropped",
           "absent": false
         },

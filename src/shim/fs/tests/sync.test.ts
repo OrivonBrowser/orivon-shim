@@ -220,15 +220,25 @@ describe('rmdirSync, over the synchronous twin', () => {
     expect(() => fs.rmdirSync('missing')).toThrow(expect.objectContaining({ code: 'ENOENT' }))
   })
 
-  it('{ recursive: true } removes the tree, skipping every check, exactly like rmSync', async () => {
+  it('{ recursive: true } looks at the path first, as Node does, and then removes the tree', async () => {
     const calls = installSyncTwin({
-      stat: () => { throw new Error('must not be called') },
+      stat: () => ({ size: 0, isFile: false, isDirectory: true, mtimeMs: 0 }),
       readdir: () => { throw new Error('must not be called') },
       rm: () => {}
     })
     const fs = await import('../fs.js')
     expect(() => fs.rmdirSync('a-tree', { recursive: true })).not.toThrow()
-    expect(calls).toEqual([{ member: 'rm', args: ['a-tree', { recursive: true }] }])
+    expect(calls).toEqual([{ member: 'stat', args: ['a-tree'] }, { member: 'rm', args: ['a-tree', { recursive: true }] }])
+  })
+
+  it('{ recursive: true } on a missing path is ENOENT from `lstat`, and on a file ENOTDIR, as Node answers them', async () => {
+    installSyncTwin({ stat: () => { throw orivonError('notFound', 'ENOENT') }, rm: () => { throw new Error('must not be called') } })
+    let fs = await import('../fs.js')
+    expect(() => fs.rmdirSync('gone', { recursive: true })).toThrow(expect.objectContaining({ code: 'ENOENT', syscall: 'lstat' }))
+    vi.resetModules()
+    installSyncTwin({ stat: () => ({ size: 3, isFile: true, isDirectory: false, mtimeMs: 0 }), rm: () => { throw new Error('must not be called') } })
+    fs = await import('../fs.js')
+    expect(() => fs.rmdirSync('a-file', { recursive: true })).toThrow(expect.objectContaining({ code: 'ENOTDIR', syscall: 'rmdir' }))
   })
 })
 
@@ -296,11 +306,19 @@ describe('the Worker-only *Sync calls, over the synchronous twin', () => {
     expect(entries[1]?.isDirectory()).toBe(true)
   })
 
-  it('rmSync ignores ENOENT when force is set, over the twin', async () => {
-    installSyncTwin({ rm: () => { throw orivonError('notFound', 'ENOENT') } })
+  it('rmSync fails ENOENT from the `lstat` Node makes first, and ignores it when force is set, over the twin', async () => {
+    const calls = installSyncTwin({ stat: () => { throw orivonError('notFound', 'ENOENT') }, rm: () => { throw orivonError('notFound', 'ENOENT') } })
     const fs = await import('../fs.js')
-    expect(() => fs.rmSync('gone')).toThrow(expect.objectContaining({ code: 'ENOENT' }))
+    expect(() => fs.rmSync('gone')).toThrow(expect.objectContaining({ code: 'ENOENT', syscall: 'lstat' }))
     expect(() => fs.rmSync('gone', { force: true })).not.toThrow()
+    expect(calls.map((call) => call.member)).toEqual(['stat', 'stat'])
+  })
+
+  it('rmSync of a folder without recursive is ERR_FS_EISDIR, and asks the twin to remove nothing', async () => {
+    const calls = installSyncTwin({ stat: () => ({ size: 0, isFile: false, isDirectory: true, mtimeMs: 0 }), rm: () => {} })
+    const fs = await import('../fs.js')
+    expect(() => fs.rmSync('a-folder')).toThrow(expect.objectContaining({ code: 'ERR_FS_EISDIR', syscall: 'rm' }))
+    expect(calls.map((call) => call.member)).toEqual(['stat'])
   })
 
   it('renameSync and unlinkSync call the twin', async () => {
@@ -320,6 +338,7 @@ describe('the Worker-only *Sync calls, over the synchronous twin', () => {
   it('copyFileSync reads then writes through the twin', async () => {
     const written: Record<string, Uint8Array> = {}
     installSyncTwin({
+      stat: (path: string) => { if (path !== 'src.txt') throw orivonError('notFound', 'ENOENT'); return { size: 5, isFile: true, isDirectory: false, mtimeMs: 0 } },
       readFile: (path: string) => (path === 'src.txt' ? new TextEncoder().encode('bytes') : (() => { throw orivonError('notFound') })()),
       writeFile: (path: string, data: Uint8Array) => { written[path] = data }
     })
@@ -328,13 +347,13 @@ describe('the Worker-only *Sync calls, over the synchronous twin', () => {
     expect(new TextDecoder().decode(written['dest.txt'])).toBe('bytes')
   })
 
-  it('mkdtempSync appends a random suffix and creates it through the twin', async () => {
+  it('mkdtempSync appends six random characters and creates it through the twin', async () => {
     const created: string[] = []
     installSyncTwin({ mkdir: (path: string) => { created.push(path) } })
     const fs = await import('../fs.js')
     const path = fs.mkdtempSync('orivon-')
     expect(path.startsWith('orivon-')).toBe(true)
-    expect(path.length).toBe('orivon-'.length + 12)
+    expect(path.length).toBe('orivon-'.length + 6)
     expect(created).toEqual([path])
   })
 })
@@ -407,7 +426,8 @@ describe('every *Sync export creates os.tmpdir() on first use, like the async tw
     const { dirs } = installTmpdirTwin()
     dirs.add('tmp/leftover')
     const fs = await import('../fs.js')
-    expect(() => fs.rmSync(`${VIRTUAL_TMPDIR}/leftover`)).not.toThrow()
+    expect(() => fs.rmSync(`${VIRTUAL_TMPDIR}/leftover`)).toThrow(expect.objectContaining({ code: 'ERR_FS_EISDIR' }))
+    expect(() => fs.rmSync(`${VIRTUAL_TMPDIR}/leftover`, { recursive: true })).not.toThrow()
   })
 
   it('renameSync and unlinkSync', async () => {
@@ -421,6 +441,7 @@ describe('every *Sync export creates os.tmpdir() on first use, like the async tw
     const dirs = new Set<string>(['.'])
     installSyncTwin({
       mkdir: (p: string) => { dirs.add(p) },
+      stat: () => ({ size: 5, isFile: true, isDirectory: false, mtimeMs: 0 }),
       readFile: () => new TextEncoder().encode('bytes'),
       writeFile: () => {}
     })
@@ -460,7 +481,8 @@ describe("on the page, whose synchronous twin has the path-based members and no 
     fs.renameSync('d/f', 'd/h')
     fs.rmSync('d', { recursive: true })
 
-    expect(calls.map((c) => c.member)).toEqual(['mkdir', 'writeFile', 'readFile', 'writeFile', 'stat', 'readdir', 'rename', 'rm'])
+    // `mkdir` with `recursive` first probes for the folders it will make, to answer the first one; copyFileSync looks at both ends first: the source and the destination.
+    expect(calls.map((c) => c.member)).toEqual(['stat', 'mkdir', 'writeFile', 'stat', 'stat', 'readFile', 'writeFile', 'stat', 'readdir', 'rename', 'rm'])
   })
 
   it('refuses a handle-based call by name, as an unsupported error and not a bare TypeError', async () => {

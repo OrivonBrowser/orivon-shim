@@ -356,8 +356,15 @@ export class ClientRequest extends Writable {
   get connection (): RequestSocket | null { return this.socket }
 }
 
+/**
+ * The plain socket of a request. Its `blockList` is the request's, or the agent's, which overrides it as in Node: the
+ * socket refuses a listed address as `net.connect` does, and a value that is no `net.BlockList` throws out of the
+ * request.
+ */
 function plainSocket (options: ResolvedRequestOptions, dial: NetDialFn): RequestSocket {
-  return new Socket({ [kDial]: dial }).connect({ host: options.host, port: options.port })
+  const agentOptions = (options.agent as { options?: Record<string, unknown> } | null | undefined)?.options
+  const { blockList } = { ...options.raw, ...agentOptions }
+  return new Socket({ [kDial]: dial, blockList }).connect({ host: options.host, port: options.port })
 }
 
 export interface HttpModuleOptions {

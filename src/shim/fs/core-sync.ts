@@ -12,7 +12,8 @@
 // so each function below is core.ts's matching do*() with `await` and
 // `confine`'s tmpdir Promise both replaced by their synchronous equivalents.
 
-import { NodeDirent, toNodeStats, type NodeStats } from './stats.js'
+import { direntOf, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
+import { dropTimesUnder, keepTimes, moveTimes } from './times.js'
 import {
   assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootReaddirError, rootStat
 } from './root.js'
@@ -26,46 +27,60 @@ import { pickedExistsSync, pickedPresenceSync } from './picked.js'
 import { openHandleSync } from './handle.js'
 import { announce, announceWrite, watchersExist } from './notices.js'
 import { guardedSync, syncFs, trySyncFs, tryStatSync, type SyncOrivonFs } from './sync-orivon.js'
+import type { FsCall } from './errors.js'
 import { toNodeError } from '../node-errors.js'
 import { encode, encodingOf } from '../encoding.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
-import { assertLinkEncoding, linkTargetResult } from './core.js'
-import type { MkdirOptions, ReaddirOptions, ReadFileOptions, RmdirOptions, RmOptions, WriteFileOptions } from './core.js'
+import { assertLinkEncoding, cutAtSeparator, linkTargetResult, pathIsDirectoryError, warnRecursiveRmdir } from './core.js'
+import type { Found, MkdirOptions, ReaddirOptions, ReadFileOptions, WriteFileOptions } from './core.js'
+import { getOptions, invalidType, removalOptions, warnedOnce } from './arguments.js'
 import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
 import type { FileStat } from '../../contracts/handles.js'
 import { Buffer } from 'buffer'
 import { dirname, join } from 'path/posix'
 
-export function doStatSync (path: PathLike): NodeStats {
+/** core.ts's findStat, blocking: `api` names the call that asked in the refusal where there is no synchronous channel. */
+export function findStatSync (path: PathLike, syscall: string, api: string, follows: boolean): Found {
   const ancestor = ancestorOf(pathText(path))
-  if (ancestor !== undefined) return toNodeStats(ancestorStat(), ancestor.path)
-  let confined = confineSync(path, 'stat', 'fs.statSync')
-  if (isRootPath(confined)) return toNodeStats(rootStat(), confined)
-  const statAt = (at: string): FileStat => guardedSync(() => syncFs('fs.statSync').stat(at), { syscall: 'stat', path })
+  if (ancestor !== undefined) return { stat: ancestorStat(), identity: ancestor.path }
+  let confined = confineSync(path, syscall, api, follows)
+  if (isRootPath(confined)) return { stat: rootStat(), identity: confined }
+  if (!follows) {
+    let stat: FileStat
+    try {
+      stat = guardedSync(() => syncFs(api).stat(confined), { syscall, path })
+    } catch (error) {
+      forgetMissing(keyOf(confined))
+      throw error
+    }
+    return { stat, identity: confined, linkTarget: linkTargetOfSync(keyOf(confined), stat) }
+  }
+  const statAt = (at: string): FileStat => guardedSync(() => syncFs(api).stat(at), { syscall, path })
   let stat = statAt(confined)
   if (meetsNewLinkSync(keyOf(confined), stat)) {
     // The empty file is a link another realm made: follow it now that the table names it.
-    confined = confineSync(path, 'stat', 'fs.statSync')
-    if (isRootPath(confined)) return toNodeStats(rootStat(), confined)
+    confined = confineSync(path, syscall, api)
+    if (isRootPath(confined)) return { stat: rootStat(), identity: confined }
     stat = statAt(confined)
   }
-  return toNodeStats(stat, confined)
+  return { stat, identity: confined }
+}
+
+export function doStatSync (path: PathLike): NodeStats {
+  const { stat, identity } = findStatSync(path, 'stat', 'fs.statSync', true)
+  return toNodeStats(stat, identity)
 }
 
 /** doStat's `lstat`, blocking: the last component is not followed, so a link answers as one. */
 export function doLstatSync (path: PathLike): NodeStats {
-  const ancestor = ancestorOf(pathText(path))
-  if (ancestor !== undefined) return toNodeStats(ancestorStat(), ancestor.path)
-  const confined = confineSync(path, 'lstat', 'fs.lstatSync', false)
-  if (isRootPath(confined)) return toNodeStats(rootStat(), confined)
-  let stat: FileStat
-  try {
-    stat = guardedSync(() => syncFs('fs.lstatSync').stat(confined), { syscall: 'lstat', path })
-  } catch (error) {
-    forgetMissing(keyOf(confined))
-    throw error
-  }
-  return toNodeStats(stat, confined, linkTargetOfSync(keyOf(confined), stat))
+  const { stat, identity, linkTarget } = findStatSync(path, 'lstat', 'fs.lstatSync', false)
+  return toNodeStats(stat, identity, linkTarget)
+}
+
+/** doUtimes, blocking: the same checks and the same table of times (times.ts). */
+export function doUtimesSync (path: PathLike, atime: number, mtime: number, syscall: 'utime' | 'lutime'): void {
+  const { stat, identity } = findStatSync(path, syscall, syscall === 'utime' ? 'fs.utimesSync' : 'fs.lutimesSync', syscall === 'utime')
+  keepTimes(identity, stat, atime, mtime, syscall, pathText(path))
 }
 
 export function doWriteFileSync (path: PathLike, data: unknown, options: WriteFileOptions | string | null | undefined): void {
@@ -85,7 +100,7 @@ export function doAppendFileSync (path: PathLike, data: unknown, options: WriteF
 }
 
 /** core.ts's writeThroughHandle, blocking: one open plus one cursor-relative write, over fs/handle.ts's SyncNodeFileHandle. */
-function writeThroughHandleSync (path: PathLike, bytes: Uint8Array, flags: string): void {
+function writeThroughHandleSync (path: PathLike, bytes: Uint8Array, flags: string | number): void {
   const handle = openHandleSync(path, flags)
   try {
     handle.write(bytes, 0, bytes.length)
@@ -96,14 +111,40 @@ function writeThroughHandleSync (path: PathLike, bytes: Uint8Array, flags: strin
   handle.close()
 }
 
-export function doMkdirSync (path: PathLike, opts: MkdirOptions | undefined): void {
+/** core.ts's firstFolderMade, blocking: the folder `mkdir` with `recursive` makes first, or `undefined` when the path exists. */
+function firstFolderMadeSync (text: string, exists: (spelling: string) => boolean): string | undefined {
+  let missing: string | undefined
+  for (let spelling: string | undefined = text; spelling !== undefined; spelling = cutAtSeparator(spelling)) {
+    if (spelling === '' || exists(spelling)) break
+    missing = spelling
+  }
+  return missing
+}
+
+/** core.ts's folderOrFileExists over the synchronous twin. */
+function folderOrFileExistsSync (spelling: string): boolean {
+  if (ancestorOf(spelling) !== undefined) return true
+  try {
+    const confined = confineSync(spelling, 'mkdir', 'fs.mkdirSync')
+    if (isRootPath(confined)) return true
+    guardedSync(() => { syncFs('fs.mkdirSync').stat(confined) }, { syscall: 'mkdir', path: spelling })
+    return true
+  } catch (error) {
+    return (error as { code?: string }).code !== 'ENOENT'
+  }
+}
+
+/** core.ts's doMkdir, blocking: the same answer, the first folder made when `recursive` made any. */
+export function doMkdirSync (path: PathLike, opts: MkdirOptions | undefined, call: FsCall = { syscall: 'mkdir', path }): string | undefined {
   const ancestor = ancestorOf(pathText(path))
-  if (ancestor !== undefined) { assertAncestorMkdirAllowed(ancestor, opts); return }
+  if (ancestor !== undefined) { assertAncestorMkdirAllowed(ancestor, opts); return undefined }
   const confined = confineSync(path, 'mkdir', 'fs.mkdirSync')
-  if (isRootPath(confined)) { assertRootMkdirAllowed(opts); return }
-  const existed = opts?.recursive === true && watchersExist() && tryStatSync(confined) === true
-  guardedSync(() => { syncFs('fs.mkdirSync').mkdir(confined, opts) }, { syscall: 'mkdir', path })
-  if (!existed) announce(confined, 'rename')
+  if (isRootPath(confined)) { assertRootMkdirAllowed(opts); return undefined }
+  const recursive = opts?.recursive === true
+  const first = recursive ? firstFolderMadeSync(pathText(path), folderOrFileExistsSync) : undefined
+  guardedSync(() => { syncFs('fs.mkdirSync').mkdir(confined, recursive ? { recursive: true } : undefined) }, call)
+  if (!recursive || first !== undefined) announce(confined, 'rename')
+  return first
 }
 
 /** core.ts's doReaddir, blocking: `syscall` and `api` name the call that asked (`readdirSync`, `opendirSync`) in its errors and in the refusal where there is no synchronous channel. */
@@ -114,7 +155,7 @@ export function doReaddirSync (path: PathLike, options: ReaddirOptions | string 
   if (ancestor !== undefined) {
     const entry = ancestor.child
     if (typeof options === 'object' && options?.withFileTypes === true) {
-      return [new NodeDirent(entry, typeof path === 'string' ? path : ancestor.path, ancestorStat())]
+      return [direntOf(entry, typeof path === 'string' ? path : ancestor.path, ancestorStat())]
     }
     return encodingOf(options) === 'buffer' ? [Buffer.from(entry)] : [entry]
   }
@@ -127,23 +168,26 @@ export function doReaddirSync (path: PathLike, options: ReaddirOptions | string 
     return names.map((name) => {
       let stat: FileStat | undefined
       try { stat = fs.stat(join(confined, name)) } catch { stat = undefined }
-      return new NodeDirent(name, parentPath, stat, stat !== undefined && linkTargetOfSync(keyOf(join(confined, name)), stat) !== undefined)
+      return direntOf(name, parentPath, stat, stat !== undefined && linkTargetOfSync(keyOf(join(confined, name)), stat) !== undefined)
     })
   }
   return encodingOf(options) === 'buffer' ? names.map((name) => Buffer.from(name)) : names
 }
 
-export function doRmSync (path: PathLike, opts: RmOptions | undefined): void {
+export function doRmSync (path: PathLike, opts: unknown): void {
+  const options = removalOptions(opts, true)
   const confined = confineSync(path, 'rm', 'fs.rmSync', false)
   if (isRootPath(confined)) rootNotRemovableError('rm')
-  const brokerOpts = opts?.recursive === undefined ? undefined : { recursive: opts.recursive }
+  const brokerOpts = { recursive: options.recursive }
   try {
+    if (!options.recursive && guardedSync(() => syncFs('fs.rmSync').stat(confined), { syscall: 'lstat', path }).isDirectory) throw pathIsDirectoryError(path)
     // Node's rm reports a missing path from the lstat it makes first.
     guardedSync(() => { syncFs('fs.rmSync').rm(confined, brokerOpts) }, { syscall: 'lstat', path })
   } catch (error) {
-    if (opts?.force === true && (error as { code?: string }).code === 'ENOENT') return
+    if (options.force && (error as { code?: string }).code === 'ENOENT') return
     throw error
   }
+  dropTimesUnder(confined)
   forgetLinksUnder(confined)
   announce(confined, 'rename')
 }
@@ -166,13 +210,18 @@ function forgetLinksUnder (confined: string): void {
  * remove primitive, which always needs it for a directory, empty or not.
  * `{ recursive: true }` skips every check and removes the whole tree.
  */
-export function doRmdirSync (path: PathLike, opts: RmdirOptions | undefined): void {
+export function doRmdirSync (path: PathLike, opts: unknown): void {
+  const options = removalOptions(opts, false)
+  if (options.recursive) warnRecursiveRmdir()
   const confined = confineSync(path, 'rmdir', 'fs.rmdirSync', false)
   if (isRootPath(confined)) rootNotRemovableError('rmdir')
   const fs = syncFs('fs.rmdirSync')
   const call = { syscall: 'rmdir', path }
-  if (opts?.recursive === true) {
+  if (options.recursive) {
+    const found = guardedSync(() => fs.stat(confined), { syscall: 'lstat', path })
+    if (!found.isDirectory) throw fsError('ENOTDIR', 'not a directory', 'rmdir', pathText(path))
     guardedSync(() => { fs.rm(confined, { recursive: true }) }, call)
+    dropTimesUnder(confined)
     forgetLinksUnder(confined)
     announce(confined, 'rename')
     return
@@ -182,6 +231,7 @@ export function doRmdirSync (path: PathLike, opts: RmdirOptions | undefined): vo
   const entries = guardedSync(() => fs.readdir(confined), call)
   if (entries.length > 0) throw fsError('ENOTEMPTY', 'directory not empty', 'rmdir', pathText(path))
   guardedSync(() => { fs.rm(confined, { recursive: true }) }, call)
+  dropTimesUnder(confined)
   forgetLinksUnder(confined)
   announce(confined, 'rename')
 }
@@ -202,6 +252,7 @@ export function doRenameSync (from: PathLike, to: PathLike): void {
   const target = confineSync(to, 'rename', 'fs.renameSync', false)
   if (isRootPath(source) || isRootPath(target)) rootNotRemovableError('rename')
   guardedSync(() => { syncFs('fs.renameSync').rename(source, target) }, { syscall: 'rename', path: from, dest: to })
+  moveTimes(source, target)
   const [oldKey, newKey] = [keyOf(source), keyOf(target)]
   if (touchesLinks(oldKey) || touchesLinks(newKey)) {
     moveLinks(oldKey, newKey)
@@ -215,6 +266,7 @@ export function doUnlinkSync (path: PathLike): void {
   const confined = confineSync(path, 'unlink', 'fs.unlinkSync', false)
   if (isRootPath(confined)) rootNotRemovableError('unlink')
   guardedSync(() => { syncFs('fs.unlinkSync').rm(confined) }, { syscall: 'unlink', path })
+  dropTimesUnder(confined)
   if (linkAt(keyOf(confined)) !== undefined) {
     dropLink(keyOf(confined))
     try { flushTableSync('fs.unlinkSync') } catch { /* kept for the next write of the table */ }
@@ -303,48 +355,48 @@ export function doSymlinkSync (target: PathLike, path: PathLike): void {
   announce(confined, 'rename')
 }
 
-const COPYFILE_EXCL = 1
-
-/** copyFileSync over the twin's readFile/writeFile -- orivon.fs has no copy primitive of its own, sync or async. `mode`'s only bit this can honour is COPYFILE_EXCL: a stat-then-write race (fs/fs.ts's own "fs.access's mode" note has the same shape of gap), not atomic, but this fs has no exclusive-create flag to ask the broker for instead. */
-export function doCopyFileSync (src: PathLike, dest: PathLike, mode: number | undefined): void {
-  const fs = syncFs('fs.copyFileSync')
-  toConfinedPath(src, 'copyfile')
-  toConfinedPath(dest, 'copyfile')
-  const from = confineSync(src, 'copyfile', 'fs.copyFileSync')
-  const to = confineSync(dest, 'copyfile', 'fs.copyFileSync')
-  if (isRootPath(from)) rootIsDirectoryError('open')
-  if (mode !== undefined && (mode & COPYFILE_EXCL) !== 0 && (isRootPath(to) || tryStatOk(fs, to))) {
-    throw fsError('EEXIST', 'file already exists', 'copyfile', pathText(src), pathText(dest))
-  }
-  if (isRootPath(to)) rootIsDirectoryError('open')
-  const call = { syscall: 'copyfile', path: src, dest }
-  const bytes = guardedSync(() => fs.readFile(from), call)
-  const existed = !watchersExist() || tryStatOk(fs, to)
-  guardedSync(() => { fs.writeFile(to, bytes) }, call)
-  announceWrite(to, existed)
-}
-
-function tryStatOk (fs: SyncOrivonFs, path: string): boolean {
-  try {
-    fs.stat(path)
-    return true
-  } catch {
-    return false
-  }
-}
-
 const MKDTEMP_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+/** The largest multiple of the alphabet's length a byte can reach: a byte past it is drawn again, so every character is as likely as any other. */
+const MKDTEMP_LIMIT = 256 - (256 % MKDTEMP_CHARS.length)
 
-/** mkdtempSync over mkdir: orivon.fs has no atomic exclusive-create, so a name collision (vanishingly unlikely at 12 random characters) retries with a fresh one instead of failing. */
-export function doMkdtempSync (prefix: string): string {
+/** How many names `mkdtemp` tries before giving up on a folder that keeps existing. */
+export const MKDTEMP_ATTEMPTS = 10
+
+const warnNonPortable = warnedOnce()
+
+/**
+ * The checks Node makes of `mkdtemp`'s arguments before it asks for a folder, thrown from the call itself in the callback and
+ * synchronous forms: the options (an encoding), then the prefix's type, then a warning, printed once, for a prefix ending in `X`
+ * (templates ending in `X` are not portable). `text` is the prefix as a string.
+ */
+export function mkdtempArguments (prefix: unknown, options: unknown): { readonly text: string, readonly encoding: string | null | undefined } {
+  const given = getOptions(options, {} as { encoding?: string | null })
+  if (typeof prefix !== 'string' && !(prefix instanceof Uint8Array) && !(prefix instanceof URL)) {
+    throw invalidType('prefix', 'of type string or an instance of Buffer or URL', prefix)
+  }
+  const text = pathText(prefix)
+  if (text.endsWith('X')) warnNonPortable('mkdtemp() templates ending with X are not portable. For details see: https://nodejs.org/api/fs.html')
+  return { text, encoding: given.encoding }
+}
+
+/** An empty prefix is `EINVAL`, which Node words with a path of five `X`. */
+export function assertMkdtempPrefix (text: string): void {
+  if (text === '') throw fsError('EINVAL', 'invalid argument', 'mkdtemp', 'XXXXX')
+}
+
+/** mkdtempSync over mkdir: orivon.fs has no atomic exclusive-create, so a name collision (vanishingly unlikely at six random characters) retries with a fresh one instead of failing. */
+export function doMkdtempSync (prefix: PathLike, options?: unknown): string | Buffer {
+  const { text, encoding } = mkdtempArguments(prefix, options)
+  assertMkdtempPrefix(text)
   const fs = syncFs('fs.mkdtempSync')
-  for (let attempt = 0; attempt < 10; attempt++) {
-    const path = `${prefix}${randomSuffix()}`
+  const call = { syscall: 'mkdtemp', path: `${text}XXXXXX` }
+  for (let attempt = 0; attempt < MKDTEMP_ATTEMPTS; attempt++) {
+    const path = `${text}${randomSuffix()}`
     const confined = confineSync(path, 'mkdtemp', 'fs.mkdtempSync')
     try {
-      guardedSync(() => { fs.mkdir(confined) }, { syscall: 'mkdtemp', path: `${prefix}XXXXXX` })
+      guardedSync(() => { fs.mkdir(confined) }, call)
       announce(confined, 'rename')
-      return path
+      return linkTargetResult(path, encoding)
     } catch (error) {
       // guardedSync already mapped this to a Node-shaped error -- checking
       // toNodeError(error).code again here would overwrite a real errno with
@@ -352,14 +404,19 @@ export function doMkdtempSync (prefix: string): string {
       if ((error as { code?: string }).code !== 'EEXIST') throw error
     }
   }
-  throw fsError('EEXIST', 'file already exists', 'mkdtemp', `${prefix}XXXXXX`)
+  throw fsError('EEXIST', 'file already exists', 'mkdtemp', `${text}XXXXXX`)
 }
 
+/** The six random characters Node's `mkdtemp` adds, from its alphabet (letters and digits). */
 export function randomSuffix (): string {
-  const bytes = new Uint8Array(12)
-  globalThis.crypto.getRandomValues(bytes)
   let out = ''
-  for (const byte of bytes) out += MKDTEMP_CHARS[byte % MKDTEMP_CHARS.length]
+  const bytes = new Uint8Array(16)
+  while (out.length < 6) {
+    globalThis.crypto.getRandomValues(bytes)
+    for (const byte of bytes) {
+      if (byte < MKDTEMP_LIMIT && out.length < 6) out += MKDTEMP_CHARS[byte % MKDTEMP_CHARS.length]
+    }
+  }
   return out
 }
 

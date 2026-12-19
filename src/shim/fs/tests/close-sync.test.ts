@@ -109,9 +109,10 @@ describe('closeSync of a descriptor from fs.promises.open', () => {
     const handle = await fs.promises.open('promised.txt', 'w')
     let closes = 0
     handle.on('close', () => { closes++ })
-    fs.closeSync(handle.fd)
+    const { fd } = handle
+    fs.closeSync(fd)
     expect(closes).toBe(1)
-    expect((await failuresOn(fs, handle.fd)).fstat?.code).toBe('EBADF')
+    expect((await failuresOn(fs, fd)).fstat?.code).toBe('EBADF')
     expect(closes).toBe(1)
     await later()
   })

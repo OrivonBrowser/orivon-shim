@@ -4,39 +4,55 @@
 // exposes the identical object at both `fs.constants` and
 // `fs.promises.constants`.
 
-import { openHandle } from './handle.js'
+import { NodeFileHandle, openHandle } from './handle.js'
 import { doOpendir, type Dir, type OpendirOptions } from './dir.js'
-import { doCopyFile, doCp, doMkdtemp, type CpOptions } from './copy.js'
+import { doCopyFile, doMkdtemp } from './copy.js'
+import { doCp, type CpOptions } from './cp.js'
+import { globIterate, type GlobOptions } from './glob.js'
 import { doChmod } from './permissions.js'
+import { getOptions, mkdirOptions } from './arguments.js'
+import { doChown } from './ownership.js'
+import { doLink } from './hard-links.js'
+import { doTruncate } from './truncate.js'
+import { doStatfs, type StatfsOptions } from './statfs.js'
+import { mkdtempDisposable } from './disposable.js'
 import { watchPromise } from './watch.js'
 import {
   doAccess, doAppendFile, doMkdir, doReaddir, doReadFile, doReadlink, doRealpath, doRename, doRm, doRmdir, doStat,
-  doSymlink, doUnlink, doWriteFile,
+  doSymlink, doUnlink, doUtimes, doWriteFile,
   type MkdirOptions, type ReaddirOptions, type ReadFileOptions, type RmdirOptions, type RmOptions, type WriteFileOptions
 } from './core.js'
-import type { NodeDirent, NodeStats } from './stats.js'
+import { statsFor, wantsBigInt, type NodeBigIntStats, type NodeDirent, type NodeStats, type StatOptions } from './stats.js'
 import { FS_CONSTANTS } from './constants.js'
 import { encodingOf } from '../encoding.js'
-import type { PathLike } from './paths.js'
+import { pathText, type PathLike } from './paths.js'
+import { checkedTimes } from './timestamp.js'
 import { refusingProxy } from '../unimplemented.js'
 import { refuseShim } from '../errors.js'
 import { Buffer } from 'buffer'
 
 
-async function readFile (path: PathLike, options?: ReadFileOptions | string): Promise<Uint8Array | string> {
-  return await doReadFile(path, encodingOf(options))
+async function readFile (path: PathLike | NodeFileHandle, options?: ReadFileOptions | string | null): Promise<Uint8Array | string> {
+  const given = getOptions(options, { flag: 'r' } as ReadFileOptions) as ReadFileOptions
+  if (!(path instanceof NodeFileHandle)) pathText(path)
+  // A `FileHandle` is read from where it stands, and an empty flag is `r`, as Node's promise form reads them.
+  return await doReadFile(path, given.encoding, { flag: given.flag === '' ? 'r' : given.flag, signal: given.signal })
 }
 
 async function writeFile (path: PathLike, data: unknown, options?: WriteFileOptions | string): Promise<void> {
   await doWriteFile(path, data, options)
 }
 
-async function appendFile (path: PathLike, data: unknown, options?: WriteFileOptions | string): Promise<void> {
+async function appendFile (path: PathLike | NodeFileHandle, data: unknown, options?: WriteFileOptions | string | null): Promise<void> {
+  if (!(path instanceof NodeFileHandle)) pathText(path)
   await doAppendFile(path, data, options)
 }
 
-async function mkdir (path: PathLike, opts?: MkdirOptions): Promise<void> {
-  await doMkdir(path, opts)
+async function mkdir (path: PathLike, options?: MkdirOptions | number | string | null): Promise<string | undefined> {
+  const { recursive, mode } = mkdirOptions(options, true)
+  pathText(path)
+  const first = await doMkdir(path, { recursive, mode })
+  return recursive ? first : undefined
 }
 
 async function readdir (path: PathLike, options: ReaddirOptions & { withFileTypes: true }): Promise<readonly NodeDirent[]>
@@ -50,15 +66,32 @@ async function opendir (path: PathLike, options?: OpendirOptions | string | null
   return await doOpendir(path, options)
 }
 
-async function stat (path: PathLike): Promise<NodeStats> {
-  return await doStat(path)
+async function stat (path: PathLike, options: StatOptions & { bigint: true }): Promise<NodeBigIntStats>
+async function stat (path: PathLike, options?: StatOptions): Promise<NodeStats>
+async function stat (path: PathLike, options?: StatOptions): Promise<NodeStats | NodeBigIntStats> {
+  const bigint = wantsBigInt(options)
+  return statsFor(await doStat(path), bigint)
 }
 
-async function lstat (path: PathLike): Promise<NodeStats> {
-  return await doStat(path, 'lstat')
+async function lstat (path: PathLike, options: StatOptions & { bigint: true }): Promise<NodeBigIntStats>
+async function lstat (path: PathLike, options?: StatOptions): Promise<NodeStats>
+async function lstat (path: PathLike, options?: StatOptions): Promise<NodeStats | NodeBigIntStats> {
+  const bigint = wantsBigInt(options)
+  return statsFor(await doStat(path, 'lstat'), bigint)
+}
+
+async function utimes (path: PathLike, atime: unknown, mtime: unknown): Promise<void> {
+  const times = checkedTimes(path, atime, mtime)
+  await doUtimes(path, times.atime, times.mtime, 'utime')
+}
+
+async function lutimes (path: PathLike, atime: unknown, mtime: unknown): Promise<void> {
+  const times = checkedTimes(path, atime, mtime)
+  await doUtimes(path, times.atime, times.mtime, 'lutime')
 }
 
 async function rm (path: PathLike, opts?: RmOptions): Promise<void> {
+  pathText(path)
   await doRm(path, opts)
 }
 
@@ -71,7 +104,8 @@ async function unlink (path: PathLike): Promise<void> {
 }
 
 async function rmdir (path: PathLike, opts?: RmdirOptions): Promise<void> {
-  await doRmdir(path, opts)
+  pathText(path)
+  await doRmdir(path, opts, true)
 }
 
 /** `encoding: 'buffer'` returns the path as a Buffer, same shorthand fs/fs.ts's callback/sync realpath share. */
@@ -90,7 +124,7 @@ async function symlink (target: PathLike, path: PathLike, _type?: string | null)
   await doSymlink(target, path)
 }
 
-async function copyFile (src: PathLike, dest: PathLike, mode?: number): Promise<void> {
+async function copyFile (src: PathLike, dest: PathLike, mode?: number | null): Promise<void> {
   await doCopyFile(src, dest, mode)
 }
 
@@ -98,8 +132,13 @@ async function cp (src: PathLike, dest: PathLike, options?: CpOptions): Promise<
   await doCp(src, dest, options)
 }
 
-async function mkdtemp (prefix: PathLike, options?: { encoding?: string | null } | string): Promise<string | Buffer> {
+async function mkdtemp (prefix: PathLike, options?: { encoding?: string | null } | string | null): Promise<string | Buffer> {
   return await doMkdtemp(prefix, options)
+}
+
+/** The matches as an async iterator (glob.ts): a bad argument is the first `next()`'s rejection, as Node's. */
+async function * glob (pattern: string | readonly string[], options?: GlobOptions): AsyncGenerator<string | NodeDirent> {
+  yield * globIterate(pattern, options)
 }
 
 /** `mode` is accepted for Node signature parity; doAccess's own header says why it cannot be distinguished. */
@@ -112,6 +151,28 @@ async function chmod (path: PathLike, mode: unknown): Promise<void> {
   await doChmod(path, mode)
 }
 
+/** The arguments are checked and the path must exist; nothing is set (ownership.ts). */
+async function chown (path: PathLike, uid: number, gid: number): Promise<void> {
+  await doChown(path, uid, gid, 'chown')
+}
+
+async function lchown (path: PathLike, uid: number, gid: number): Promise<void> {
+  await doChown(path, uid, gid, 'lchown')
+}
+
+/** Always `EPERM` once the arguments, the source and the destination are checked (hard-links.ts). */
+async function link (existingPath: PathLike, newPath: PathLike): Promise<void> {
+  await doLink(existingPath, newPath)
+}
+
+async function truncate (path: PathLike, length: number | null = 0): Promise<void> {
+  await doTruncate(path, length)
+}
+
+async function statfs (path: PathLike, options?: StatfsOptions): ReturnType<typeof doStatfs> {
+  return await doStatfs(path, options)
+}
+
 function otherFsPromisesMember (prop: string) {
   return refuseShim(
     `fs.promises.${prop}`, 'unimplemented',
@@ -121,36 +182,78 @@ function otherFsPromisesMember (prop: string) {
 }
 
 export const promises = refusingProxy({
-  open: openHandle,
-  opendir,
   access,
-  chmod,
-  lchmod: chmod,
-  watch: watchPromise,
-  readFile,
-  writeFile,
   appendFile,
-  rename,
-  unlink,
-  rmdir,
-  realpath,
-  readlink,
-  symlink,
-  mkdir,
-  readdir,
-  stat,
-  lstat,
-  rm,
-  copyFile,
-  cp,
-  mkdtemp,
+  chmod,
+  chown,
   // Data, not a function -- same A169 exception fs/fs.ts's own `known`
   // object documents for the top-level fs.constants.
-  constants: FS_CONSTANTS
+  constants: FS_CONSTANTS,
+  copyFile,
+  cp,
+  glob,
+  lchmod: chmod,
+  lchown,
+  link,
+  lstat,
+  lutimes,
+  mkdir,
+  mkdtemp,
+  mkdtempDisposable,
+  open: openHandle,
+  opendir,
+  readFile,
+  readdir,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  rmdir,
+  stat,
+  statfs,
+  symlink,
+  truncate,
+  unlink,
+  utimes,
+  watch: watchPromise,
+  writeFile
 }, otherFsPromisesMember)
 
 // The `fs/promises` module target (module-map.ts) is this file itself: the
 // same object as fs.promises, as default export and as named members.
-export { openHandle as open, opendir, access, chmod, chmod as lchmod, watchPromise as watch, readFile, writeFile, appendFile, rename, unlink, rmdir, realpath, readlink, symlink, mkdir, readdir, stat, lstat, rm, copyFile, cp, mkdtemp }
+export {
+  access,
+  appendFile,
+  chmod,
+  chown,
+  copyFile,
+  cp,
+  glob,
+  chmod as lchmod,
+  lchown,
+  link,
+  lstat,
+  lutimes,
+  mkdir,
+  mkdtemp,
+  mkdtempDisposable,
+  openHandle as open,
+  opendir,
+  readFile,
+  readdir,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  rmdir,
+  stat,
+  statfs,
+  symlink,
+  truncate,
+  unlink,
+  utimes,
+  watchPromise as watch,
+  writeFile
+}
 export const constants = FS_CONSTANTS
 export default promises

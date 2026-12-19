@@ -12,6 +12,7 @@
 
 import { Server as HttpServer, kListen, type HttpServerOptions, type RequestListener } from './server.js'
 import { kSecureAccept } from '../net/server.js'
+import { blockListOption } from '../net/block-list-option.js'
 import { secureListener } from '../net/tls.js'
 import { refuseServerMethod } from '../net/tls-server-options.js'
 
@@ -20,7 +21,11 @@ export class Server extends HttpServer {
     const options: HttpServerOptions = typeof optionsOrListener === 'function' ? {} : optionsOrListener ?? {}
     const listener = typeof optionsOrListener === 'function' ? optionsOrListener : maybeListener
     const secure = secureListener(options, 'https.createServer')
+    // In Node an https.Server is a tls.Server, so it takes the list and checks it as `net.createServer` does; an
+    // http.Server hands the net server fixed options and takes none.
+    const blockList = blockListOption({ blockList: options.blockList })
     super({ ...options, [kListen]: options[kListen] ?? secure.listen, [kSecureAccept]: secure.accept }, listener)
+    if (blockList !== undefined) this.blockList = blockList
   }
 
   addContext (): never { throw refuseServerMethod('https.Server', 'addContext') }

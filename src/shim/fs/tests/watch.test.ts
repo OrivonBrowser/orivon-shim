@@ -327,9 +327,20 @@ describe('fs.promises.watch', () => {
 })
 
 describe('watchFile', () => {
-  it('still refuses by name', async () => {
+  it('polls with stat as Node does: once for a path that is not there, then for each change, and not after unwatchFile', async () => {
     installFakeOrivon()
     const fs = await import('../fs.js')
-    expect(() => (fs.default as unknown as Record<string, () => void>).watchFile!()).toThrow(/fs\.watchFile/)
+    const heard: string[] = []
+    const listener = (curr: { size: number }, prev: { size: number }): void => { heard.push(`${curr.size}<-${prev.size}`) }
+    const watcher = fs.watchFile('users/a.json', { interval: 10, persistent: false }, listener)
+    await settle()
+    await write(fs, 'users/a.json', 'abc')
+    await settle()
+    expect(heard).toEqual(['0<-0', '3<-0'])
+    fs.unwatchFile('users/a.json', listener)
+    await write(fs, 'users/a.json', 'abcdef')
+    await settle()
+    expect(heard).toHaveLength(2)
+    expect(watcher.listenerCount('change')).toBe(0)
   })
 })

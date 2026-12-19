@@ -285,8 +285,6 @@ function seeded (seed: number): () => number {
 
 const NUMBERS = [0, 1, 2, 5, 6, 100, 16383, 16384, 20000, 65535, 65536, 2 ** 24 - 1, 2 ** 24, 2 ** 31 - 1, 2 ** 31, 2 ** 32 - 2, 2 ** 32 - 1, 2 ** 32, 2 ** 40, -1, -0, 1.5, 0.5, 2.5, 65535.5, NaN, Infinity, -Infinity]
 const OTHERS: unknown[] = [undefined, null, true, false, '', '5', 'abc', {}, [], [1], 5n, Symbol('s'), new Date(0)]
-/** Where Node shows the value itself in an ERR_INVALID_ARG_TYPE message the bigint is left out: arg-errors.ts's `receivedText` writes `5` where Node writes `5n`, and that helper is shared. */
-const NOT_AN_OBJECT = OTHERS.filter((other) => typeof other !== 'bigint')
 const NAMES = ['headerTableSize', 'enablePush', 'initialWindowSize', 'maxFrameSize', 'maxConcurrentStreams', 'maxHeaderListSize', 'maxHeaderSize', 'enableConnectProtocol']
 const CUSTOM_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '0', '-1', '9999', '65535', '65536', '1.5', '2.5', '0x10', '', ' 9 ', 'abc', 'NaN', 'Infinity']
 
@@ -294,14 +292,14 @@ function randomSettings (random: () => number): unknown {
   const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)]!
   const value = (): unknown => random() < 0.8 ? pick(NUMBERS) : pick(OTHERS)
   const top = random()
-  if (top < 0.03) return pick(NOT_AN_OBJECT)
+  if (top < 0.03) return pick(OTHERS)
   const settings: Record<string, unknown> = {}
   for (const name of NAMES) {
     if (random() < 0.22) settings[name] = name.startsWith('enable') && random() < 0.7 ? random() < 0.5 : value()
   }
   if (random() < 0.4) {
     const kind = random()
-    if (kind < 0.1) settings.customSettings = pick(NOT_AN_OBJECT)
+    if (kind < 0.1) settings.customSettings = pick(OTHERS)
     else {
       const custom: Record<string, unknown> = {}
       const count = random() < 0.05 ? 11 + Math.floor(random() * 3) : Math.floor(random() * 5)

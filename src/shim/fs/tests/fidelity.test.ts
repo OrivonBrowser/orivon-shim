@@ -58,7 +58,9 @@ describe('readdir', () => {
       ['a.txt', true, false, false],
       ['sub', false, true, false]
     ])
-    expect(entries[0]).toMatchObject({ parentPath: 'data', path: 'data' })
+    // Node 24 has `parentPath` only: its `path` was removed.
+    expect(entries[0]).toMatchObject({ parentPath: 'data' })
+    expect('path' in entries[0]!).toBe(false)
   })
 
   it('the callback form takes the same options', async () => {
