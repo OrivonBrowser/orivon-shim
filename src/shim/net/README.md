@@ -2,7 +2,7 @@
 
 **What lives here.** Everything built on `orivon.net`: `net.Socket`/`net.Server`, `tls`
 (`TLSSocket` over `connectSecure`, `tls.Server` over `listenSecure`), `dgram` over `udpBind`, and
-`dns`'s address calls over `lookup`.
+`dns`'s address calls over `lookup` and its DNS client over `dgram` and `net`.
 
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
 [`../node-errors.ts`](../node-errors.ts), [`../unimplemented.ts`](../unimplemented.ts),
@@ -135,8 +135,41 @@ what c-ares refuses before it asks (an empty label, a label past 63 characters, 
 `ESERVFAIL` for the browser's own failures, `errno` present and `undefined`, the callback given the error alone. A refusal
 stays `denied`. The answer has no time to live, so `{ ttl: true }` gives `ttl: 0`, the value Node itself gives an answer from
 a hosts file, which tells a cache to ask again. `localhost` and names under it answer loopback without asking the browser,
-as Node does. Every record type that needs a DNS client (`resolveMx`, `resolveTxt`, `reverse`, `Resolver`, ...) still refuses
-by name, and so does `resolve` of such a type.
+as Node does. This path serves a resolver no server was set on; once one was, the query goes to the client below.
 
 **[`dns-constants.ts`](dns-constants.ts) holds the 27 values `dns` exports as data**, Node 24's own; `dns/promises` and
 `dns.promises` hold the 24 error codes and not the three hint flags, as Node's do.
+
+### `dns`: the DNS client, `Resolver` and `lookupService`
+
+**[`dns-client.ts`](dns-client.ts) sends a query the way c-ares sends it for Node 24.11.1.** The message is built by
+`dns-packet` (MIT, a runtime dependency) and sent over this folder's own `dgram` to each server of the channel in turn, so
+the site's UDP permissions decide what is reached, as for any datagram; an answer with the truncation bit set is asked again
+of the same server over this folder's own `net`, with the two-byte length prefix. Every server is tried `tries` times, each
+turn through the list waiting twice as long as the one before (`timeout`, capped by `maxTimeout`; never under 250 ms, and
+2000 ms when none is given). Any answer carrying the query's id is final whatever its rcode: Node turns off c-ares's retry on
+`SERVFAIL`, `NOTIMP` and `REFUSED`, so the first server that answers decides. A datagram another port sent, one with another
+id and one that repeats another question are ignored; one that is no message fails `EBADRESP`. A refused bind, send or connect
+is the site's own limit, not the server's: it fails the call as `denied` (naming the permission that would cover it) and is
+never retried. The UDP socket is bound on the first query and closed when the last one in flight is done.
+
+**[`dns-resolver.ts`](dns-resolver.ts) builds `Resolver` as Node builds it**: a base class holding the channel and the four
+calls every resolver has (`cancel`, `getServers`, `setServers`, `setLocalAddress`), and a subclass whose prototype carries one
+method per record type, named and measured as Node's (`queryMx`, two parameters), for the callback form and the promise
+form. The module's own functions are those methods bound to a default resolver; `dns.setServers` replaces the default of both
+forms and `dns.promises.setServers` the promise form's alone. A name goes on the wire in lower case, without its trailing dot,
+as punycode when it has non-ASCII characters (the engine's host parsing), and a name Node refuses with `EBADNAME` is refused
+before anything is sent. A resolver starts with no server, so nothing is asked of a third party until the app names one;
+`resolve4` and `resolve6` then answer through the lookup (above), `reverse` fails `ENOTFOUND` and every other type fails
+`UNKNOWN_ARES_ERROR`, which is what Node's resolver answers for an empty list. [`dns-servers.ts`](dns-servers.ts) reads a
+server list as Node does (a bare address, `host:port` for IPv4, `[v6]` and `[v6]:port`; duplicates kept once, port 0 as 53)
+and writes it back as the system does. [`dns-errors.ts`](dns-errors.ts) words the errors of a call and checks its arguments.
+
+**[`dns-records.ts`](dns-records.ts) turns a response into the array a call gives**, per record type; **[`dns-services.ts`](dns-services.ts)
+holds the port names `lookupService` gives**, a fixed table of the common TCP services, since a page has no services file. The
+host name of `lookupService` is the first `PTR` answer of the servers the app set.
+
+**The tests ask a DNS server in the test process** ([`../tests/support/dns-test-server.ts`](../tests/support/dns-test-server.ts):
+a UDP socket and, when asked, a TCP listener on the same port), point Node's own `dns.Resolver` and the shim's at it, and
+compare what each gives back and what the server saw each of them ask. The shim's sockets are real loopback sockets handed
+over by a fake broker (`real-udp-bridge.ts`, `real-tcp-connect.ts`).

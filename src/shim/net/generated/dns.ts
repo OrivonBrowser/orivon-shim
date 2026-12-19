@@ -6,27 +6,6 @@
 // builds drops its stand-in on the next regeneration. Do not hand-edit -- regenerate with
 // ORIVON_WRITE_SHIM_REFUSALS=1 npx vitest run src/shim/tests/generated-refusals.test.ts
 
-import { refusingExport } from '../../generated-refusal.js'
-import { otherDnsMember } from '../dns.js'
-
-const classify = otherDnsMember
-
-export const Resolver = refusingExport('Resolver', classify)
-export const getServers = refusingExport('getServers', classify)
-export const lookupService = refusingExport('lookupService', classify)
-export const resolveAny = refusingExport('resolveAny', classify)
-export const resolveCaa = refusingExport('resolveCaa', classify)
-export const resolveCname = refusingExport('resolveCname', classify)
-export const resolveMx = refusingExport('resolveMx', classify)
-export const resolveNaptr = refusingExport('resolveNaptr', classify)
-export const resolveNs = refusingExport('resolveNs', classify)
-export const resolvePtr = refusingExport('resolvePtr', classify)
-export const resolveSoa = refusingExport('resolveSoa', classify)
-export const resolveSrv = refusingExport('resolveSrv', classify)
-export const resolveTlsa = refusingExport('resolveTlsa', classify)
-export const resolveTxt = refusingExport('resolveTxt', classify)
-export const reverse = refusingExport('reverse', classify)
-export const setServers = refusingExport('setServers', classify)
 
 /**
  * Node `dns` members this file has no stand-in for: real Node exposes each

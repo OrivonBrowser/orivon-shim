@@ -336,15 +336,17 @@ describe('resolve: A and AAAA, and the names Node knows for the rest', () => {
     expect((await failureOf((cb) => { dns.resolve('a..b', cb) })).error).toMatchObject({ code: 'EBADNAME', syscall: 'queryA' })
   })
 
-  it.each(['ANY', 'CAA', 'CNAME', 'MX', 'NAPTR', 'NS', 'PTR', 'SOA', 'SRV', 'TLSA', 'TXT'])('refuses %s records by name, for the callback form and the promise form', async (type) => {
+  it.each(['ANY', 'CAA', 'CNAME', 'MX', 'NAPTR', 'NS', 'PTR', 'SOA', 'SRV', 'TLSA', 'TXT'])('fails %s records as a resolver with no server fails them in Node, in the callback form and the promise form', async (type) => {
     installFakeOrivon(async () => V4_ONLY)
     const dns = await import('../dns.js')
-    const { OrivonShimError } = await import('../../errors.js')
-    const callbackError = (() => { try { dns.resolve('x.example', type, () => {}) } catch (error) { return error } return undefined })()
-    expect(callbackError).toBeInstanceOf(OrivonShimError)
-    expect(callbackError).toMatchObject({ api: 'dns.resolve', reason: 'unimplemented' })
-    expect((callbackError as Error).message).toContain(type)
-    expect(() => dns.promises.resolve('x.example', type)).toThrow(OrivonShimError)
+    const empty = new nodeDns.Resolver()
+    empty.setServers([])
+    const expected = (await failureOf((cb) => { empty.resolve('x.example', type, cb) })).error
+    expect(expected.code).toBe('UNKNOWN_ARES_ERROR')
+    const fields = (error: Error & Record<string, unknown>): unknown => ({ message: error.message, code: error.code, syscall: error.syscall, hostname: error.hostname, errno: error.errno, own: Object.getOwnPropertyNames(error) })
+    expect(fields((await failureOf((cb) => { dns.resolve('x.example', type, cb) })).error)).toEqual(fields(expected))
+    const rejected = await dns.promises.resolve('x.example', type).then(() => undefined, (failed: unknown) => failed as Error & Record<string, unknown>)
+    expect(fields(rejected as Error & Record<string, unknown>)).toEqual(fields(expected))
   })
 
   const cases: Array<[string, unknown[]]> = [
@@ -386,14 +388,24 @@ describe('resolve: A and AAAA, and the names Node knows for the rest', () => {
   })
 })
 
-describe('what dns still refuses by name beside these', () => {
-  it('names every other record type and the DNS client, so a call says what is missing', async () => {
+describe('every member Node\'s dns has', () => {
+  const MEMBERS = ['Resolver', 'getServers', 'lookupService', 'resolve', 'resolve4', 'resolve6', 'resolveAny', 'resolveCaa', 'resolveCname', 'resolveMx', 'resolveNaptr', 'resolveNs', 'resolvePtr', 'resolveSoa', 'resolveSrv', 'resolveTlsa', 'resolveTxt', 'reverse', 'setServers']
+
+  it('is a function of the name and the number of parameters Node gives it, on dns and on dns.promises', async () => {
+    installFakeOrivon(async () => V4_ONLY)
+    const dns = await import('../dns.js')
+    const shape = (value: unknown): unknown => ({ type: typeof value, name: (value as { name?: string }).name, length: (value as { length?: number }).length })
+    for (const name of MEMBERS) {
+      expect(shape((dns.default as unknown as Record<string, unknown>)[name]), `dns.${name}`).toEqual(shape((nodeDns as unknown as Record<string, unknown>)[name]))
+      expect(shape((dns.promises as unknown as Record<string, unknown>)[name]), `dns.promises.${name}`).toEqual(shape((nodeDnsPromises as unknown as Record<string, unknown>)[name]))
+    }
+  })
+
+  it('leaves a name that is no member of Node\'s dns refused by name when it is called', async () => {
     installFakeOrivon(async () => V4_ONLY)
     const dns = await import('../dns.js')
     const { OrivonShimError } = await import('../../errors.js')
-    for (const name of ['resolveMx', 'resolveTxt', 'resolveSrv', 'resolveCname', 'resolveNs', 'resolveSoa', 'resolveCaa', 'resolveAny', 'reverse', 'lookupService', 'getServers', 'setServers']) {
-      expect(() => (dns.default as unknown as Record<string, () => unknown>)[name]!(), name).toThrow(OrivonShimError)
-      expect(() => (dns.promises as unknown as Record<string, () => unknown>)[name]!(), name).toThrow(OrivonShimError)
-    }
+    expect(() => (dns.default as unknown as Record<string, () => unknown>).resolveHttps!()).toThrow(OrivonShimError)
+    expect(() => (dns.promises as unknown as Record<string, () => unknown>).resolveHttps!()).toThrow(OrivonShimError)
   })
 })

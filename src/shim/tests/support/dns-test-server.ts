@@ -1,0 +1,96 @@
+// A DNS server in the test process: a UDP socket (and, on request, a TCP listener on the same port) that answers each
+// question from a handler, with the messages built by dns-packet. A test points Node's own `dns.Resolver` and the
+// shim's at it, and compares what each gives back and what the server saw each of them ask.
+
+import { createSocket } from 'node:dgram'
+import { createServer, type Server as TcpServer } from 'node:net'
+import dnsPacket from 'dns-packet'
+import type { EncodableAnswer, Packet, Question } from 'dns-packet'
+
+/** What a handler answers: records, an rcode, header flags (`TRUNCATED_RESPONSE`), or `'drop'` to stay silent. */
+export interface Reply {
+  readonly rcode?: number
+  readonly flags?: number
+  readonly answers?: EncodableAnswer[]
+  readonly authorities?: EncodableAnswer[]
+  readonly additionals?: EncodableAnswer[]
+}
+
+export type Handler = (question: Question, query: Packet, protocol: 'udp' | 'tcp') => Reply | 'drop'
+
+export interface Asked {
+  readonly protocol: 'udp' | 'tcp'
+  readonly type: string
+  readonly name: string
+  readonly flags: number
+  readonly id: number
+  readonly at: number
+}
+
+export interface TestDnsServer {
+  readonly port: number
+  /** Every question received, in order. */
+  readonly asked: Asked[]
+  close (): Promise<void>
+}
+
+function messageFor (query: Packet, reply: Reply): Buffer {
+  const rcode = reply.rcode ?? 0
+  return dnsPacket.encode({
+    type: 'response',
+    id: query.id,
+    flags: dnsPacket.RECURSION_AVAILABLE | dnsPacket.RECURSION_DESIRED | (reply.flags ?? 0) | rcode,
+    questions: query.questions,
+    answers: reply.answers ?? [],
+    authorities: reply.authorities ?? [],
+    additionals: reply.additionals ?? []
+  })
+}
+
+/** Starts a server on a loopback port; `tcp` also listens on it over TCP, where the same handler answers with `'tcp'`. */
+export async function startDnsServer (handler: Handler, options: { tcp?: boolean } = {}): Promise<TestDnsServer> {
+  const asked: Asked[] = []
+  const started = Date.now()
+  const udp = createSocket('udp4')
+  udp.on('message', (message, from) => {
+    const query = dnsPacket.decode(message)
+    const question = query.questions[0] as Question
+    asked.push({ protocol: 'udp', type: question.type, name: question.name, flags: query.flags, id: query.id, at: Date.now() - started })
+    const reply = handler(question, query, 'udp')
+    if (reply !== 'drop') udp.send(messageFor(query, reply), from.port, from.address)
+  })
+  await new Promise<void>((resolve) => { udp.bind(0, '127.0.0.1', resolve) })
+  const port = udp.address().port
+  let tcp: TcpServer | undefined
+  if (options.tcp === true) {
+    tcp = createServer((socket) => {
+      let received = Buffer.alloc(0)
+      socket.on('error', () => {})
+      socket.on('data', (chunk) => {
+        received = Buffer.concat([received, chunk])
+        const query = dnsPacket.streamDecode(received)
+        if (query === null) return
+        received = Buffer.alloc(0)
+        const question = query.questions[0] as Question
+        asked.push({ protocol: 'tcp', type: question.type, name: question.name, flags: query.flags, id: query.id, at: Date.now() - started })
+        const reply = handler(question, query, 'tcp')
+        if (reply !== 'drop') {
+          const body = messageFor(query, reply)
+          const framed = Buffer.alloc(body.length + 2)
+          framed.writeUInt16BE(body.length, 0)
+          body.copy(framed, 2)
+          socket.write(framed)
+        }
+      })
+    })
+    await new Promise<void>((resolve) => { (tcp as TcpServer).listen(port, '127.0.0.1', resolve) })
+  }
+  return {
+    port,
+    asked,
+    close: async () => {
+      udp.close()
+      await new Promise<void>((resolve) => { if (tcp === undefined) resolve(); else tcp.close(() => { resolve() }) })
+    }
+  }
+}

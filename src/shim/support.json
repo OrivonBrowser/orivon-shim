@@ -560,10 +560,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["promises"],
-          "note": "Holds `lookup`, `resolve`, `resolve4`, `resolve6`, the two result-order functions and the error codes: every other member refuses by name.",
-          "report": "dns.promises holds only part of dns",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -576,15 +576,32 @@
         {
           "level": "different",
           "members": ["resolve4", "resolve6"],
-          "note": "Answered through the same lookup as `lookup`: the host must be in a permission you hold, private and loopback answers are filtered out, and the answer keeps the addresses of the family asked for. A name that does not exist fails `ENOTFOUND` and one with no address of the family `ENODATA`, worded `queryA ENOTFOUND host`. `{ ttl: true }` gives `ttl: 0`, since the lookup carries no time to live.",
-          "report": "{0} needs a permission you hold; ttl is always 0",
+          "note": "While no server has been set, answered through the same lookup as `lookup`: the host must be in a permission you hold, private and loopback answers are filtered out, and the answer keeps the addresses of the family asked for. A name that does not exist fails `ENOTFOUND` and one with no address of the family `ENODATA`, worded `queryA ENOTFOUND host`. `{ ttl: true }` gives `ttl: 0`, since the lookup carries no time to live. Once the app has set servers (`setServers`, or a `Resolver`'s own), the query goes to them as every other record type does, and `ttl` is the record's.",
+          "report": "{0} needs a permission you hold unless a server is set",
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["resolve"],
-          "note": "Answers `A` (the default) and `AAAA` as `resolve4` and `resolve6` do; every other record type throws by name.",
-          "report": "only A and AAAA records are answered",
+          "level": "different",
+          "members": [
+            "resolve", "resolveAny", "resolveCaa", "resolveCname", "resolveMx", "resolveNaptr", "resolveNs",
+            "resolvePtr", "resolveSoa", "resolveSrv", "resolveTlsa", "resolveTxt", "reverse"
+          ],
+          "note": "Ask the servers the app set, not the system's: Node's default list is the computer's resolver, which a page has no way to read, so the default list is empty and a call with no server set fails `UNKNOWN_ARES_ERROR` (`reverse`: `ENOTFOUND`). The query is a DNS message sent over `dgram` (a truncated answer is asked again over `net`), so the site's UDP and TCP permissions for each server's address apply, and a call the permissions refuse fails as the refusal says, not as a timeout. Retries, `timeout`, `tries`, `maxTimeout`, the error codes and the answers' shapes are Node's. No hosts file is read and no search domain is added. `resolve(name)` and `resolve(name, 'A')` follow the `resolve4` row.",
+          "report": "{0} asks the servers you set; none is set at first",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["Resolver", "getServers", "setServers"],
+          "note": "A resolver starts with no server (Node's starts with the system's list), so `getServers()` is `[]` until `setServers` is called. A server written with port `0` is the default port, 53, where Node's own call aborts the process. `setLocalAddress` validates and keeps its addresses and uses neither: the browser binds the socket.",
+          "report": "starts with no server; setLocalAddress does nothing",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["lookupService"],
+          "note": "The host name is the first `PTR` answer of the servers the app set (none set: `ENOTFOUND`, as `reverse`), and the service name comes from a fixed table of the common TCP port names written into the package, not the system's services file; a port the table lacks is named by its number.",
+          "report": "service names come from a fixed table",
           "absent": false
         },
         {
@@ -597,17 +614,6 @@
           ],
           "note": "",
           "report": "",
-          "absent": false
-        },
-        {
-          "level": "unsupported",
-          "members": [
-            "Resolver", "reverse", "lookupService", "resolveAny", "resolveCaa", "resolveCname", "resolveMx",
-            "resolveNaptr", "resolveNs", "resolvePtr", "resolveSoa", "resolveSrv", "resolveTlsa",
-            "resolveTxt", "getServers", "setServers"
-          ],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
           "absent": false
         }
       ]
@@ -634,15 +640,32 @@
         {
           "level": "different",
           "members": ["resolve4", "resolve6"],
-          "note": "Answered through the same lookup as `lookup`: the host must be in a permission you hold, private and loopback answers are filtered out, and the answer keeps the addresses of the family asked for. A name that does not exist fails `ENOTFOUND` and one with no address of the family `ENODATA`, worded `queryA ENOTFOUND host`. `{ ttl: true }` gives `ttl: 0`, since the lookup carries no time to live.",
-          "report": "{0} needs a permission you hold; ttl is always 0",
+          "note": "While no server has been set, answered through the same lookup as `lookup`: the host must be in a permission you hold, private and loopback answers are filtered out, and the answer keeps the addresses of the family asked for. A name that does not exist fails `ENOTFOUND` and one with no address of the family `ENODATA`, worded `queryA ENOTFOUND host`. `{ ttl: true }` gives `ttl: 0`, since the lookup carries no time to live. Once the app has set servers (`setServers`, or a `Resolver`'s own), the query goes to them as every other record type does, and `ttl` is the record's.",
+          "report": "{0} needs a permission you hold unless a server is set",
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["resolve"],
-          "note": "Answers `A` (the default) and `AAAA` as `resolve4` and `resolve6` do; every other record type throws by name.",
-          "report": "only A and AAAA records are answered",
+          "level": "different",
+          "members": [
+            "resolve", "resolveAny", "resolveCaa", "resolveCname", "resolveMx", "resolveNaptr", "resolveNs",
+            "resolvePtr", "resolveSoa", "resolveSrv", "resolveTlsa", "resolveTxt", "reverse"
+          ],
+          "note": "Ask the servers the app set, not the system's: Node's default list is the computer's resolver, which a page has no way to read, so the default list is empty and a call with no server set fails `UNKNOWN_ARES_ERROR` (`reverse`: `ENOTFOUND`). The query is a DNS message sent over `dgram` (a truncated answer is asked again over `net`), so the site's UDP and TCP permissions for each server's address apply, and a call the permissions refuse fails as the refusal says, not as a timeout. Retries, `timeout`, `tries`, `maxTimeout`, the error codes and the answers' shapes are Node's. No hosts file is read and no search domain is added. `resolve(name)` and `resolve(name, 'A')` follow the `resolve4` row.",
+          "report": "{0} asks the servers you set; none is set at first",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["Resolver", "getServers", "setServers"],
+          "note": "A resolver starts with no server (Node's starts with the system's list), so `getServers()` is `[]` until `setServers` is called. A server written with port `0` is the default port, 53, where Node's own call aborts the process. `setLocalAddress` validates and keeps its addresses and uses neither: the browser binds the socket.",
+          "report": "starts with no server; setLocalAddress does nothing",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["lookupService"],
+          "note": "The host name is the first `PTR` answer of the servers the app set (none set: `ENOTFOUND`, as `reverse`), and the service name comes from a fixed table of the common TCP port names written into the package, not the system's services file; a port the table lacks is named by its number.",
+          "report": "service names come from a fixed table",
           "absent": false
         },
         {
@@ -655,17 +678,6 @@
           ],
           "note": "",
           "report": "",
-          "absent": false
-        },
-        {
-          "level": "unsupported",
-          "members": [
-            "Resolver", "reverse", "lookupService", "resolveAny", "resolveCaa", "resolveCname", "resolveMx",
-            "resolveNaptr", "resolveNs", "resolvePtr", "resolveSoa", "resolveSrv", "resolveTlsa",
-            "resolveTxt", "getServers", "setServers"
-          ],
-          "note": "Through `dns.promises` each refuses by name. A named import of one of these fails the build.",
-          "report": "not built: a named import fails the build",
           "absent": false
         }
       ]

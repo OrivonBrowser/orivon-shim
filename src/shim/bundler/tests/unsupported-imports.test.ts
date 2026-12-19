@@ -1,6 +1,6 @@
 // What the table says importing an unsupported thing does. A Node module the package has nothing for ("No part of it
 // exists") fails the build, naming the specifier and the importer. A named import of an unsupported member of
-// `fs/promises` or `dns/promises` fails the build too, as esbuild's missing export; the same member through the default
+// `fs/promises` fails the build too, as esbuild's missing export; the same member through the default
 // export builds and refuses by name when called. Each case builds with the plugin and reads what esbuild says.
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -74,7 +74,7 @@ function namedImportRefusals (module: string): string[] {
   return [...(row?.members ?? [])]
 }
 
-describe.each([['fs/promises', 9], ['dns/promises', 16]] as const)('a named import of an unsupported member of %s', (module, count) => {
+describe.each([['fs/promises', 9]] as const)('a named import of an unsupported member of %s', (module, count) => {
   const members = namedImportRefusals(module)
 
   it(`is one of the ${String(count)} the table lists`, () => {
@@ -98,6 +98,13 @@ describe('a named import of a supported member', () => {
   it('builds, for fs/promises and for dns/promises', async () => {
     expect(await errorsOf("import { readFile, writeFile, open } from 'fs/promises'\nglobalThis.x = [readFile, writeFile, open]\n", 'ok-fsp')).toEqual([])
     expect(await errorsOf("import { lookup } from 'dns/promises'\nglobalThis.x = lookup\n", 'ok-dnsp')).toEqual([])
+  })
+
+  it('builds for every member of dns/promises, which has no name left that refuses', async () => {
+    const names = 'lookup, lookupService, Resolver, getServers, setServers, resolve, resolve4, resolve6, resolveAny, resolveCaa, resolveCname, resolveMx, resolveNaptr, resolveNs, resolvePtr, resolveSoa, resolveSrv, resolveTlsa, resolveTxt, reverse, getDefaultResultOrder, setDefaultResultOrder'
+    expect(namedImportRefusals('dns/promises')).toEqual([])
+    expect(await errorsOf(`import { ${names} } from 'dns/promises'\nglobalThis.x = [${names}]\n`, 'ok-dnsp-all')).toEqual([])
+    expect(await errorsOf(`import { ${names} } from 'node:dns/promises'\nglobalThis.x = [${names}]\n`, 'ok-nodednsp-all')).toEqual([])
   })
 
   it('builds for the address resolvers, the result order and the error codes of dns/promises and dns', async () => {
