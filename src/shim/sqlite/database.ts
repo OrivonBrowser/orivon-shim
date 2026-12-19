@@ -46,6 +46,8 @@ const states = new WeakMap<object, DatabaseState>()
 const forgotten = new FinalizationRegistry<DatabaseState>((state) => { closeState(state) })
 /** The state of every connection open now. It holds no `DatabaseSync`, so a connection nobody references is still collected and closed. */
 const openStates = new Set<DatabaseState>()
+/** What must still be done with a connection before it closes, kept apart from the object so it does not keep the connection reachable. */
+const beforeClosing = new WeakMap<object, Set<() => void>>()
 
 const SQLITE_TYPE = Symbol.for('sqlite-type')
 const INT32_MIN = -(2 ** 31)
@@ -100,6 +102,17 @@ function configure (sqlite3: Sqlite3, db: number, setting: number, enabled: bool
 /** Registers a scalar function on an open `database` under `definition`'s rules: the route the `better-sqlite3` adapter takes, since its options and value rules are not Node's. */
 export function registerScalarFunction (database: DatabaseSync, definition: ScalarFunction): void {
   defineScalarFunction(live(stateOf(database)), definition)
+}
+
+/**
+ * Runs `callback` once, when `database` is about to close if that comes first, and answers a function that withdraws it.
+ * A copy begun on a connection that is closed before the copy is made is made by then.
+ */
+export function beforeClose (database: DatabaseSync, callback: () => void): () => void {
+  const callbacks = beforeClosing.get(database) ?? new Set<() => void>()
+  beforeClosing.set(database, callbacks)
+  callbacks.add(callback)
+  return () => { callbacks.delete(callback) }
 }
 
 /** The file of every database held open now by any connection of this engine, the main one and each attached one, as the connection was given it: a file in use, which a copy must not replace. */
@@ -235,6 +248,7 @@ export class DatabaseSync {
   close (): void {
     const state = live(stateOf(this))
     if (state.running > 0) throw invalidState('database is busy: a user-defined function is running on it')
+    for (const callback of [...beforeClosing.get(this) ?? []]) callback()
     forgotten.unregister(state)
     closeState(state)
   }

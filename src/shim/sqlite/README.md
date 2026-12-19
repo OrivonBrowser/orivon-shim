@@ -266,13 +266,18 @@ same copy serves `better-sqlite3`'s `Database#backup` and the module's `backup(s
 ([`backup-copy.ts`](backup-copy.ts) holds it; each entry point keeps its own checks and errors). The module's `backup`
 checks its arguments at the call, in Node's order, and answers a Promise of the pages written: the page count of the copy,
 which is compacted, so it can be smaller than the source's and than Node's (the engine's pages are 8 KiB where Node's are
-4 KiB, so counts past a few pages differ anyway). `progress` is called once, after the copy is complete and before it
-replaces the destination, with `{ totalPages, remainingPages: 0 }`; a callback that throws leaves the destination as
-it was. A destination of `:memory:`, the empty name or the `temp` schema is a database that vanishes, so nothing is
+4 KiB, so counts past a few pages differ anyway). Nothing runs inside the call. The copy is made when the code that
+called `backup` has run to its end, so a write made right after the call is in it, as in Node (a connection closed first
+makes its copy as it closes); `progress` runs in a later task, and the copy replaces the destination in a task after that,
+so the Promise settles after the call has returned. `progress` is called only when the source has more pages than `rate`
+(100 when none is given; a `rate` below 1 copies all at once), and then once, with the counts of Node's first call,
+`{ totalPages, remainingPages: totalPages - rate }`, where Node calls it after every step of `rate` pages; a callback
+that throws leaves the destination as it was. A destination of `:memory:`, the empty name or the `temp` schema is a database that vanishes, so nothing is
 written and the source's page count is answered. A destination that is a file is opened as a database through the VFS
 before anything is written, so SQLite plays back a hot journal it left, replays and checkpoints a log it left, and refuses
 bytes that are not a database with `file is not a database` (error 26) as Node does, leaving the file as it was; the copy
-then replaces it whole, with no journal or log left beside it to play onto the copy. `rate` is checked and not used (Node never finishes with a `rate` of 0). The copy of a file database needs the
+then replaces it whole, with no journal or log left beside it to play onto the copy. `rate` is checked and read only for
+`progress` (Node never finishes with a `rate` of 0; this module does). The copy of a file database needs the
 synchronous file calls: on the page, `backup` to a file rejects with the refusal `new DatabaseSync('<path>')` gives.
 The package's build exports none of `sqlite3_backup_init`, `_step` and `_finish`. For a database in a file the copy is
 `VACUUM INTO`, which gives the guarantee a database the app holds open needs: a consistent snapshot of what was
@@ -280,7 +285,8 @@ committed when it ran, written through the VFS of the open database, so a destin
 refused as any other path is. A database in memory, which that VFS does not serve, is written from the engine's export
 of it. The copy goes to a file beside `destination` and is renamed over it, so a failure leaves `destination` as it
 was and a reader never sees half a file. It differs from SQLite's backup in three ways: it does not start inside a
-transaction, it runs to the end in one step with no chance for other work between pages, and a file's copy is compacted
+transaction, it runs to the end in one step with no chance for other work between pages (a write made while Node's copy
+runs is carried into it, and one made here after the copy step is not), and a file's copy is compacted
 (free pages are not carried over) while keeping the page size, `user_version` and `application_id`. It refuses a
 destination that is a database any connection of the app has open (the main one and every attached one) or its journal,
 and the `-wal` or `-shm` of one with `file is not a database`, as Node does for a log that exists (Node writes the copy

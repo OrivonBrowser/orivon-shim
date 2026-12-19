@@ -455,34 +455,110 @@ describe('a destination that is a file already', () => {
   })
 })
 
+describe('when it copies, and when it reports, as Node does', () => {
+  both('progress is not called before backup() has returned, and is called afterwards when the source has more pages than the rate', async (side) => {
+    const db = filled(side, 400)
+    let calls = 0
+    const done = side.backup(db, side.path('late.db'), { rate: 1, progress () { calls++ } })
+    const atReturn = calls
+    await done
+    return { atReturn, called: calls > 0 }
+  })
+  both('progress is not called for a source with no more pages than the rate, which is 100 when none is given', async (side) => {
+    let calls = 0
+    await side.backup(filled(side, 20), side.path('few.db'), { progress () { calls++ } })
+    await side.backup(filled(side, 400), side.path('rate.db'), { rate: 5000, progress () { calls++ } })
+    return calls
+  })
+  both('progress is not called with a rate below 1, which copies everything at once', async (side) => {
+    let calls = 0
+    await side.backup(filled(side, 400), side.path('all.db'), { rate: -1, progress () { calls++ } })
+    return calls
+  })
+  both('progress is called when the destination vanishes, too', async (side) => {
+    let calls = 0
+    await side.backup(filled(side, 400), ':memory:', { rate: 1, progress () { calls++ } })
+    return calls > 0
+  })
+  both('progress is called with the source\'s total and the pages left after a step, and never with none left', async (side) => {
+    const db = filled(side, 400)
+    const seen: Array<{ totalPages: number, remainingPages: number }> = []
+    await side.backup(db, side.path('shape.db'), { rate: 2, progress (info: { totalPages: number, remainingPages: number }) { seen.push(info) } })
+    const total = pageCount(db)
+    return { first: seen[0]?.totalPages === total && seen[0].remainingPages === total - 2, noneEmpty: seen.every((info) => info.remainingPages > 0) }
+  })
+
+  both('a write made right after the call is in the copy', async (side) => {
+    // A rate of 1 makes Node's copy many steps, so the write cannot lose a race with a copy that ends in the first.
+    const db = filled(side, 400)
+    const done = side.backup(db, side.path('later.db'), { rate: 1 })
+    db.exec("insert into t (body) values ('later')")
+    await done
+    return count(side, side.path('later.db'))
+  })
+  both('a source closed right after the call is copied as it was', async (side) => {
+    const db = filled(side, 1000)
+    const done = side.backup(db, side.path('closed.db'))
+    db.close()
+    return { outcome: await done.then(() => 'resolved', (error: Error) => error.message), rows: count(side, side.path('closed.db')) }
+  })
+
+  it('replaces the destination in a task after the one that made the copy, and calls progress before it', async () => {
+    filled(mine, 2, '/orivon/app/backups/old.db').close()
+    const order: string[] = []
+    const done = backup(filled(mine, 300), mine.path('old.db'), { rate: 1, progress: () => { order.push(`progress, destination has ${String(count(mine, mine.path('old.db')))}`) } })
+    await Promise.resolve()
+    order.push(`a microtask later, destination has ${String(count(mine, mine.path('old.db')))}, ${String([...fs.files.keys()].filter((key) => key.includes('backup-')).length)} copy beside it`)
+    await done
+    order.push(`resolved, destination has ${String(count(mine, mine.path('old.db')))}`)
+    expect(order).toEqual([
+      'a microtask later, destination has 2, 1 copy beside it',
+      'progress, destination has 2',
+      'resolved, destination has 300'
+    ])
+  })
+  it('is not in the destination\'s place when backup() returns, whatever the destination was', async () => {
+    const done = backup(filled(mine, 30), mine.path('fresh.db'))
+    expect(fs.files.has('backups/fresh.db')).toBe(false)
+    await done
+    expect(fs.files.has('backups/fresh.db')).toBe(true)
+  })
+})
+
 describe('where it differs from Node, as the table says', () => {
   const SOURCE = '/orivon/app/data/source.db'
 
-  it('calls progress once, after the copy is made and before it replaces the destination, with the pages written and none remaining', async () => {
+  it('calls progress at most once, from a later task, after the copy is made and before it replaces the destination, with the first step\'s counts', async () => {
     const db = filled(mine, 300)
+    const sourcePages = pageCount(db)
     const seen: unknown[] = []
     let atTheCall: number | undefined
-    const pages = await backup(db, mine.path('p.db'), {
+    let returned = false
+    const done = backup(db, mine.path('p.db'), {
       rate: 1,
       progress: function (this: unknown, ...args: unknown[]) {
-        seen.push([this, args])
+        seen.push([this, args, returned])
         atTheCall = fs.files.has('backups/p.db') ? 1 : 0
       }
     })
-    expect(seen).toEqual([[null, [{ totalPages: pages, remainingPages: 0 }]]])
+    returned = true
+    expect(seen).toEqual([])
+    const pages = await done
+    expect(pages).toBeGreaterThan(1)
+    expect(seen).toEqual([[null, [{ totalPages: sourcePages, remainingPages: sourcePages - 1 }], true]])
     expect(atTheCall).toBe(0)
     expect(count(mine, mine.path('p.db'))).toBe(300)
   })
 
   it('does not wait for a progress callback that returns a promise', async () => {
-    await expect(backup(filled(mine, 3), mine.path('p.db'), { progress: () => new Promise(() => undefined) })).resolves.toBeGreaterThan(0)
+    await expect(backup(filled(mine, 3), mine.path('p.db'), { rate: 1, progress: () => new Promise(() => undefined) })).resolves.toBeGreaterThan(0)
   })
 
   it('leaves the destination as it was when progress throws, and writes no other file', async () => {
     filled(mine, 2, '/orivon/app/backups/old.db').close()
     const before = fs.contents('backups/old.db')
     const stop = new Error('stop')
-    await expect(backup(filled(mine, 40), mine.path('old.db'), { progress: () => { throw stop } })).rejects.toBe(stop)
+    await expect(backup(filled(mine, 40), mine.path('old.db'), { rate: 1, progress: () => { throw stop } })).rejects.toBe(stop)
     expect(fs.contents('backups/old.db')).toEqual(before)
     expect([...fs.files.keys()].some((key) => key.includes('backup-'))).toBe(false)
   })
@@ -529,14 +605,6 @@ describe('where it differs from Node, as the table says', () => {
     expect(fs.contents('data/source.db')).toEqual(before)
     db.exec("insert into t (body) values ('later')")
     expect((db.prepare('select count(*) as n from t').get() as { n: number }).n).toBe(11)
-  })
-
-  it('is a snapshot of what was committed when it was asked for', async () => {
-    const db = filled(mine, 10)
-    const done = backup(db, mine.path('s.db'))
-    db.exec("insert into t (body) values ('later')")
-    await done
-    expect(count(mine, mine.path('s.db'))).toBe(10)
   })
 
   it('refuses a destination outside the app\'s files', async () => {
