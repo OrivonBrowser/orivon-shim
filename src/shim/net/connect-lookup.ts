@@ -42,15 +42,13 @@
 import type { TcpSocket } from '../../contracts/handles.js'
 import { invalidOption } from '../arg-errors.js'
 import { codedError, systemError } from '../node-errors.js'
-import { lookup as shimLookup } from './dns.js'
+import { ADDRCONFIG } from './dns-constants.js'
+import { lookup as shimLookup } from './dns-lookup.js'
 import { isIP } from './isip.js'
 import { addressesMatch, parseIPv4, parseIPv6, type Address } from './ip-address.js'
 import { ipBlocked, isBlocked, type AddressScreen } from './block-list-option.js'
 import { attemptTimeoutOption, getDefaultAutoSelectFamily, getDefaultAutoSelectFamilyAttemptTimeout } from './auto-select-family.js'
 import type { ConnectTarget } from './args.js'
-
-/** `dns.ADDRCONFIG` on the platform the shim answers for (`linux`, see `../node-identity.ts`): what Node asks a lookup for unless `family` is 4 or 6. */
-const ADDRCONFIG = 32
 
 export type LookupFunction = (hostname: string, options: Record<string, unknown>, callback: (...answer: unknown[]) => void) => unknown
 
