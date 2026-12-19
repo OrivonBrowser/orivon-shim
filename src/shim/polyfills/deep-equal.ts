@@ -8,8 +8,6 @@
 // What differs: Node also compares a `KeyObject` by `equals()` and a `CryptoKey` by its algorithm, usages and key; this
 // module has neither class, so both are compared as plain objects here. A typed array of more than 65,536 elements is
 // not asked for own properties that are named (`MAX_LISTED_ELEMENTS` says why); its bytes and its symbols are compared.
-// `isNativeError` asks `Error.isError`, which the engine ships from V8 13.6; an engine without it answers from the
-// string tag, which an object can carry without being an error.
 //
 // Copyright Node.js contributors. All rights reserved.
 //
@@ -31,7 +29,7 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 // IN THE SOFTWARE.
 
-import { isAnyArrayBuffer, isDate, isMap, isRegExp, isSet, isWeakMap, isWeakSet } from './brand-checks.js'
+import { isAnyArrayBuffer, isDate, isMap, isNativeError, isRegExp, isSet, isWeakMap, isWeakSet } from './brand-checks.js'
 
 // A comparison reads properties of any value, as Node's does: its operands are `any` where it does.
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -69,12 +67,6 @@ const isFloat16Array = (value: unknown): boolean => tagOfView(value) === 'Float1
 const isFloat32Array = (value: unknown): boolean => tagOfView(value) === 'Float32Array'
 const isFloat64Array = (value: unknown): boolean => tagOfView(value) === 'Float64Array'
 
-function isNativeError (value: unknown): boolean {
-  if (typeof value !== 'object' || value === null) return false
-  const asked = (Error as unknown as { isError?: (value: unknown) => boolean }).isError
-  if (typeof asked === 'function') return asked(value)
-  return objectToString(value) === '[object Error]'
-}
 /** An Error of any realm, or an object that inherits from this realm's `Error`. */
 const isError = (value: unknown): boolean => isNativeError(value) || hasInstanceOfError(value)
 

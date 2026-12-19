@@ -12,6 +12,9 @@
 // A bound function, a Proxy and a built-in answer `function () { [native code] }`: neither, as in Node.
 
 const functionToString = Function.prototype.toString
+// Held from load, so a script that replaces one of them afterwards changes no answer (`util.inspect` asks this file).
+const charCodeAt = String.prototype.charCodeAt
+const apply = Reflect.apply
 const getPrototypeOf = Reflect.getPrototypeOf
 const AsyncFunctionPrototype = getPrototypeOf(async function () {})
 
@@ -25,7 +28,7 @@ const NEITHER: FunctionKind = { async: false, generator: false }
 /** White space and line terminators of ECMAScript: what `\s` matches. */
 function isWhite (char: string | undefined): boolean {
   if (char === undefined) return false
-  const code = char.charCodeAt(0)
+  const code = apply(charCodeAt, char, [0]) as number
   return (code >= 9 && code <= 13) || code === 32 || code === 0xa0 || code === 0x1680 || (code >= 0x2000 && code <= 0x200a) ||
     code === 0x2028 || code === 0x2029 || code === 0x202f || code === 0x205f || code === 0x3000 || code === 0xfeff
 }
@@ -50,7 +53,7 @@ function isAt (source: string, at: number, word: string): boolean {
 /** Whether `char` can continue an identifier: an ASCII letter, digit, `_`, `$`, a backslash escape, or any character beyond ASCII that is not white space. */
 function isIdentifierPart (char: string | undefined): boolean {
   if (char === undefined) return false
-  const code = char.charCodeAt(0)
+  const code = apply(charCodeAt, char, [0]) as number
   if (code < 128) return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 36 || code === 92
   return !isWhite(char)
 }
@@ -71,7 +74,7 @@ function skipTrivia (source: string, at: number): number {
       break
     }
   }
-  return Math.min(at, source.length)
+  return at < source.length ? at : source.length
 }
 
 /** Whether the word `word` starts at `at`, and is the whole of its identifier. */
@@ -191,7 +194,7 @@ export function functionKind (value: unknown): FunctionKind {
   if (typeof value !== 'function') return NEITHER
   let source: string
   try {
-    source = Reflect.apply(functionToString, value, []) as string
+    source = apply(functionToString, value, []) as string
   } catch {
     return NEITHER
   }

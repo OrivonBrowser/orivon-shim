@@ -14,7 +14,6 @@ import {
   BigIntPrototypeValueOf,
   BooleanPrototypeValueOf,
   FunctionPrototypeSymbolHasInstance,
-  FunctionPrototypeToString,
   NumberIsInteger,
   NumberPrototypeValueOf,
   ObjectGetOwnPropertyDescriptor,
@@ -23,14 +22,14 @@ import {
   ObjectPrototypePropertyIsEnumerable,
   ObjectPrototypeToString,
   ReflectOwnKeys,
-  RegExpPrototypeExec,
   StringPrototypeValueOf,
   SymbolPrototypeValueOf,
   SymbolToStringTag,
   TypedArrayPrototypeGetSymbolToStringTag
 } from './util-primordials.js'
+import { isNativeError } from './brand-checks.js'
 
-export { isAnyArrayBuffer, isArrayBuffer, isDataView, isDate, isMap, isPromise, isRegExp, isSet, isWeakMap, isWeakSet } from './brand-checks.js'
+export { isAnyArrayBuffer, isArrayBuffer, isAsyncFunction, isDataView, isDate, isGeneratorFunction, isMap, isNativeError, isPromise, isRegExp, isSet, isWeakMap, isWeakSet } from './brand-checks.js'
 
 /** The property filters of V8's `GetOwnNonIndexProperties`. */
 export const ALL_PROPERTIES = 0
@@ -121,8 +120,6 @@ export const isTypedArray = (value: unknown): boolean => {
   try { return TypedArrayPrototypeGetSymbolToStringTag(value) !== undefined } catch { return false }
 }
 
-const errorIsError = (Error as unknown as { isError?: (value: unknown) => boolean }).isError
-
 /** Whether a string tag, a data property or an accessor, is anywhere on the chain of `value`: asked of descriptors, so no getter runs. */
 function hasTag (value: object): boolean {
   let current: object | null = value
@@ -131,13 +128,6 @@ function hasTag (value: object): boolean {
     current = ObjectGetPrototypeOf(current) as object | null
   }
   return false
-}
-
-/** `Error.isError` where the engine has it; otherwise an object whose built-in tag is `Error` and which carries no tag of its own. */
-export const isNativeError = (value: unknown): boolean => {
-  if (typeof value !== 'object' || value === null) return false
-  if (errorIsError !== undefined) return errorIsError(value)
-  return !hasTag(value) && ObjectPrototypeToString(value) === '[object Error]'
 }
 
 /** Whether `value` is an error: a native one of any realm, or an instance of this realm's `Error`. */
@@ -151,12 +141,8 @@ export const isArgumentsObject = (value: unknown): boolean => {
   return ObjectPrototypeHasOwnProperty(value, 'length') && !hasTag(value) && ObjectPrototypeToString(value) === '[object Arguments]'
 }
 
-const asyncFunctionPrototype = ObjectGetPrototypeOf(async function () {}) as object
-const generatorFunctionPrototype = ObjectGetPrototypeOf(function * () {}) as object
-const asyncGeneratorFunctionPrototype = ObjectGetPrototypeOf(async function * () {}) as object
 const mapIteratorPrototype = ObjectGetPrototypeOf(new Map().entries()) as object
 const setIteratorPrototype = ObjectGetPrototypeOf(new Set().values()) as object
-const NATIVE_FUNCTION = /^function\s*\(\)\s*\{\s*\[native code\]\s*\}$/
 
 /** Whether `prototype` is on the chain of `value`. */
 function chainHas (value: object, prototype: object): boolean {
@@ -167,17 +153,6 @@ function chainHas (value: object, prototype: object): boolean {
   }
   return false
 }
-
-/** A bound function has the prototype of its target and the source `function () { [native code] }`, which no script function has. */
-function isBound (value: Function): boolean {
-  return RegExpPrototypeExec(NATIVE_FUNCTION, FunctionPrototypeToString(value) as string) !== null
-}
-
-export const isAsyncFunction = (value: unknown): boolean =>
-  typeof value === 'function' && !isBound(value) && (chainHas(value, asyncFunctionPrototype) || chainHas(value, asyncGeneratorFunctionPrototype))
-
-export const isGeneratorFunction = (value: unknown): boolean =>
-  typeof value === 'function' && !isBound(value) && (chainHas(value, generatorFunctionPrototype) || chainHas(value, asyncGeneratorFunctionPrototype))
 
 export const isMapIterator = (value: unknown): boolean => typeof value === 'object' && value !== null && chainHas(value, mapIteratorPrototype)
 export const isSetIterator = (value: unknown): boolean => typeof value === 'object' && value !== null && chainHas(value, setIteratorPrototype)
