@@ -1487,10 +1487,10 @@
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["parse", "format", "resolve"],
-          "note": "Plain HTTP URLs match Node. `parse` keeps the brackets of an IPv6 host and does not punycode an IDN host, and `format` ignores its options object.",
-          "report": "legacy parsing differs for IPv6 and IDN hosts",
+          "level": "full",
+          "members": ["parse", "format", "resolve", "resolveObject"],
+          "note": "Node's own `lib/url.js` rules, including its refusal of a host IDNA turns into something unsafe. A host is made ASCII by the platform's own host parser, as `domainToASCII` does.",
+          "report": "",
           "absent": false
         },
         {
@@ -1501,10 +1501,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["domainToASCII", "domainToUnicode", "resolveObject"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "level": "full",
+          "members": ["domainToASCII", "domainToUnicode"],
+          "note": "The platform's own host parser answers, as it does for `URL`, so the engine's IDNA tables decide which domains it accepts; a label's `xn--` form is decoded by the shim.",
+          "report": "",
           "absent": false
         },
         {

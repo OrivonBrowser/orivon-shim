@@ -38,7 +38,13 @@ describe('url', () => {
     "http://h/it's",
     '/rel path?x=1 2',
     'http://h/a%20b',
-    'javascript:alert("a b")'
+    'javascript:alert("a b")',
+    'http://münchen.de/straße?q=ü#frag',
+    'http://MÜNCHEN.DE:8080/',
+    'http://xn--mnchen-3ya.de/',
+    'http://[::1]:80/x',
+    'http://[2001:DB8::1]/a?b#c',
+    '//[::1]/relative-to-scheme'
   ])('legacy parse(%s) matches Node', (input) => {
     const ours = parse(input)
     const node = nodeUrl.parse(input)
@@ -80,7 +86,10 @@ describe('url', () => {
     ['http://example.com/', '/one'],
     ['http://example.com/one', '/two'],
     ['http://example.com/a/b', '../c'],
-    ['one/two', 'three']
+    ['one/two', 'three'],
+    ['/one/two/three', '../../../../four'],
+    ['http://example.com/a', '../../../b'],
+    ['a/b', '../../../c']
   ])('resolve(%s, %s) matches Node', (from, to) => {
     expect(resolve(from, to)).toBe(nodeUrl.resolve(from, to))
   })
@@ -90,6 +99,17 @@ describe('url', () => {
     expect(format(parts)).toBe(nodeUrl.format(parts))
     expect(format(new URL('https://example.com/y?b=2'))).toBe('https://example.com/y?b=2')
     expect(url.format('https://example.com/z')).toBe('https://example.com/z')
+  })
+
+  it.each([
+    [{ auth: false }],
+    [{ fragment: false }],
+    [{ search: false }],
+    [{ unicode: true }],
+    [{ unicode: true, auth: false, fragment: false, search: false }]
+  ])('format of a URL with the options %j matches Node', (options) => {
+    const target = new URL('http://user:pass@xn--mnchen-3ya.de:8080/a?b=c#d')
+    expect(format(target, options)).toBe(nodeUrl.format(target, options))
   })
 })
 

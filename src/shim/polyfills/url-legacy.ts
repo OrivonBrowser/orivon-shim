@@ -1,0 +1,1045 @@
+// Node 24.11.1's legacy `url` API (lib/url.js): `Url`, `parse`, `format`, `resolve` and `resolveObject`, over the same
+// rules, so every field of a parsed URL and every refusal is Node's own. Node's primordials are written as the methods
+// they call, its validators and error constructors as this package's, and the C++ it asks for the WHATWG form of
+// `format` (a `URL` with options) and for IDNA is `url-idna.ts` over the platform's `URL`.
+//
+// Copyright Joyent, Inc. and other Node contributors.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a
+// copy of this software and associated documentation files (the
+// "Software"), to deal in the Software without restriction, including
+// without limitation the rights to use, copy, modify, merge, publish,
+// distribute, sublicense, and/or sell copies of the Software, and to permit
+// persons to whom the Software is furnished to do so, subject to the
+// following conditions:
+//
+// The above copyright notice and this permission notice shall be included
+// in all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+// OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+// MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+// NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+// OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+// USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+import { invalidArgType } from '../arg-errors.js'
+import { codedError } from '../node-errors.js'
+import { parse as parseQuery, stringify as stringifyQuery, type ParsedUrlQuery } from './querystring.js'
+import { toASCII, toUnicode } from './url-idna.js'
+
+/** The fields of a parsed URL, and the five methods Node puts on `Url.prototype`. */
+export interface Url {
+  protocol: string | null
+  slashes: boolean | null
+  auth: string | null
+  host: string | null
+  port: string | null
+  hostname: string | null
+  hash: string | null
+  search: string | null
+  query: string | ParsedUrlQuery | null
+  pathname: string | null
+  path: string | null
+  href: string | null
+  parse (url: string, parseQueryString?: boolean, slashesDenoteHost?: boolean): this
+  format (): string
+  resolve (relative: string): string
+  resolveObject (relative: string | Url): Url
+  parseHost (): void
+}
+
+export interface UrlConstructor {
+  new (): Url
+  prototype: Url
+}
+
+/** What `format` reads of a URL-shaped object: any of the fields of a parsed URL. */
+export type UrlFormatInput = Partial<Omit<Url, 'parse' | 'format' | 'resolve' | 'resolveObject' | 'parseHost'>>
+
+/** Node's `url.format` options for a WHATWG `URL`. */
+export interface UrlFormatOptions {
+  auth?: boolean
+  fragment?: boolean
+  search?: boolean
+  unicode?: boolean
+}
+
+const CHAR_TAB = 9
+const CHAR_LINE_FEED = 10
+const CHAR_CARRIAGE_RETURN = 13
+const CHAR_SPACE = 32
+const CHAR_HASH = 35
+const CHAR_DOUBLE_QUOTE = 34
+const CHAR_PERCENT = 37
+const CHAR_SINGLE_QUOTE = 39
+const CHAR_SEMICOLON = 59
+const CHAR_LEFT_ANGLE_BRACKET = 60
+const CHAR_RIGHT_ANGLE_BRACKET = 62
+const CHAR_QUESTION_MARK = 63
+const CHAR_AT = 64
+const CHAR_LEFT_SQUARE_BRACKET = 91
+const CHAR_BACKWARD_SLASH = 92
+const CHAR_RIGHT_SQUARE_BRACKET = 93
+const CHAR_CIRCUMFLEX_ACCENT = 94
+const CHAR_GRAVE_ACCENT = 96
+const CHAR_LEFT_CURLY_BRACKET = 123
+const CHAR_VERTICAL_LINE = 124
+const CHAR_RIGHT_CURLY_BRACKET = 125
+const CHAR_FORWARD_SLASH = 47
+const CHAR_COLON = 58
+const CHAR_NO_BREAK_SPACE = 160
+const CHAR_ZERO_WIDTH_NOBREAK_SPACE = 65279
+
+/** Protocols that can allow "unsafe" and "unwise" characters. */
+const unsafeProtocol: ReadonlySet<string | undefined> = new Set(['javascript', 'javascript:'])
+/** Protocols that never have a hostname. */
+const hostlessProtocol: ReadonlySet<string | undefined> = new Set(['javascript', 'javascript:'])
+/** Protocols that always contain a // bit. */
+const slashedProtocol: ReadonlySet<string | null | undefined> = new Set([
+  'http', 'http:', 'https', 'https:', 'ftp', 'ftp:', 'gopher', 'gopher:', 'file', 'file:', 'ws', 'ws:', 'wss', 'wss:'
+])
+
+const protocolPattern = /^[a-z0-9.+-]+:/i
+const portPattern = /:[0-9]*$/
+const hostPattern = /^\/\/[^@/]+@[^@/]+/
+/** Special case for a simple path URL. */
+const simplePathPattern = /^(\/\/?(?!\/)[^?\s]*)(\?[^\s]*)?$/
+const hostnameMaxLen = 255
+
+// This prevents some common spoofing bugs due to the use of IDNA toASCII: the intersection of "forbidden host code point"
+// in the WHATWG URL Standard and the characters of the host parsing loop, with ':' (protocol spoofing), '@' (parts of
+// the hostname taken for auth) and '[' and ']' (a non-IPv6 hostname taken for IPv6) added.
+const forbiddenHostChars = /[\0\t\n\r #%/:<>?@[\\\]^|]/
+/** For IPv6, '[', ']' and ':' are permitted. */
+const forbiddenHostCharsIpv6 = /[\0\t\n\r #%/<>?@\\^|]/
+
+// The two deprecations Node prints at run time, each once for the life of this module, and never when `process.noDeprecation` is set.
+// Node skips DEP0169 for a call made from a file under node_modules; a bundle holds no file paths, so here it is printed for those calls too.
+let urlParseWarned = false
+let warnInvalidPort = true
+
+function emitDeprecation (message: string, code: string): void {
+  const host = (globalThis as { process?: { noDeprecation?: boolean, emitWarning?: (message: string, type: string, code: string) => void } }).process
+  if (host?.noDeprecation === true) return
+  host?.emitWarning?.(message, 'DeprecationWarning', code)
+}
+
+function invalidUrl (input: string): TypeError & { code: string, input: string } {
+  return Object.assign(codedError(TypeError, 'ERR_INVALID_URL', 'Invalid URL'), { input })
+}
+
+function validateString (value: unknown, name: string): asserts value is string {
+  if (typeof value !== 'string') throw invalidArgType(name, 'of type string', value)
+}
+
+// Original url.parse() API
+
+function UrlFunction (this: Url): void {
+  this.protocol = null
+  this.slashes = null
+  this.auth = null
+  this.host = null
+  this.port = null
+  this.hostname = null
+  this.hash = null
+  this.search = null
+  this.query = null
+  this.pathname = null
+  this.path = null
+  this.href = null
+}
+// A bundler may rename the function; an inspected parse result is still shown as `Url`.
+Object.defineProperty(UrlFunction, 'name', { value: 'Url', configurable: true })
+
+export const Url = UrlFunction as unknown as UrlConstructor
+
+function urlParse (url: string | Url, parseQueryString?: boolean, slashesDenoteHost?: boolean): Url {
+  if (!urlParseWarned) {
+    urlParseWarned = true
+    emitDeprecation(
+      '`url.parse()` behavior is not standardized and prone to ' +
+      'errors that have security implications. Use the WHATWG URL API ' +
+      'instead. CVEs are not issued for `url.parse()` vulnerabilities.',
+      'DEP0169'
+    )
+  }
+
+  if (url instanceof Url) return url
+
+  const urlObject = new Url()
+  urlObject.parse(url, parseQueryString, slashesDenoteHost)
+  return urlObject
+}
+
+function isIpv6Hostname (hostname: string): boolean {
+  return hostname.charCodeAt(0) === CHAR_LEFT_SQUARE_BRACKET && hostname.charCodeAt(hostname.length - 1) === CHAR_RIGHT_SQUARE_BRACKET
+}
+
+Url.prototype.parse = function parse (this: Url, url: string, parseQueryString?: boolean, slashesDenoteHost?: boolean): Url {
+  validateString(url, 'url')
+
+  // Copy chrome, IE, opera backslash-handling behavior.
+  // Back slashes before the query string get converted to forward slashes
+  // See: https://code.google.com/p/chromium/issues/detail?id=25916
+  let hasHash = false
+  let hasAt = false
+  let start = -1
+  let end = -1
+  let rest = ''
+  let lastPos = 0
+  for (let i = 0, inWs = false, split = false; i < url.length; ++i) {
+    const code = url.charCodeAt(i)
+
+    // Find first and last non-whitespace characters for trimming
+    const isWs = code < 33 || code === CHAR_NO_BREAK_SPACE || code === CHAR_ZERO_WIDTH_NOBREAK_SPACE
+    if (start === -1) {
+      if (isWs) continue
+      lastPos = start = i
+    } else if (inWs) {
+      if (!isWs) {
+        end = -1
+        inWs = false
+      }
+    } else if (isWs) {
+      end = i
+      inWs = true
+    }
+
+    // Only convert backslashes while we haven't seen a split character
+    if (!split) {
+      switch (code) {
+        case CHAR_AT:
+          hasAt = true
+          break
+        case CHAR_HASH:
+          hasHash = true
+          split = true
+          break
+        case CHAR_QUESTION_MARK:
+          split = true
+          break
+        case CHAR_BACKWARD_SLASH:
+          if (i - lastPos > 0) rest += url.slice(lastPos, i)
+          rest += '/'
+          lastPos = i + 1
+          break
+      }
+    } else if (!hasHash && code === CHAR_HASH) {
+      hasHash = true
+    }
+  }
+
+  // Check if string was non-empty (including strings with only whitespace)
+  if (start !== -1) {
+    if (lastPos === start) {
+      // We didn't convert any backslashes
+
+      if (end === -1) {
+        if (start === 0) rest = url
+        else rest = url.slice(start)
+      } else {
+        rest = url.slice(start, end)
+      }
+    } else if (end === -1 && lastPos < url.length) {
+      // We converted some backslashes and have only part of the entire string
+      rest += url.slice(lastPos)
+    } else if (end !== -1 && lastPos < end) {
+      // We converted some backslashes and have only part of the entire string
+      rest += url.slice(lastPos, end)
+    }
+  }
+
+  if (!slashesDenoteHost && !hasHash && !hasAt) {
+    // Try fast path regexp
+    const simplePath = simplePathPattern.exec(rest)
+    if (simplePath !== null) {
+      this.path = rest
+      this.href = rest
+      this.pathname = simplePath[1] ?? null
+      if (simplePath[2]) {
+        this.search = simplePath[2]
+        if (parseQueryString) {
+          this.query = parseQuery(this.search.slice(1))
+        } else {
+          this.query = this.search.slice(1)
+        }
+      } else if (parseQueryString) {
+        this.search = null
+        this.query = Object.create(null) as ParsedUrlQuery
+      }
+      return this
+    }
+  }
+
+  const protoMatch = protocolPattern.exec(rest)
+  let proto: string | undefined
+  let lowerProto: string | undefined
+  if (protoMatch !== null) {
+    proto = protoMatch[0]
+    lowerProto = proto.toLowerCase()
+    this.protocol = lowerProto
+    rest = rest.slice(proto.length)
+  }
+
+  // Figure out if it's got a host
+  // user@server is *always* interpreted as a hostname, and url
+  // resolution will treat //foo/bar as host=foo,path=bar because that's
+  // how the browser resolves relative URLs.
+  let slashes: boolean | undefined
+  if (slashesDenoteHost || proto !== undefined || hostPattern.test(rest)) {
+    slashes = rest.charCodeAt(0) === CHAR_FORWARD_SLASH && rest.charCodeAt(1) === CHAR_FORWARD_SLASH
+    if (slashes && !(proto !== undefined && hostlessProtocol.has(lowerProto))) {
+      rest = rest.slice(2)
+      this.slashes = true
+    }
+  }
+
+  if (!hostlessProtocol.has(lowerProto) && (slashes === true || (proto !== undefined && !slashedProtocol.has(proto)))) {
+    // there's a hostname.
+    // the first instance of /, ?, ;, or # ends the host.
+    //
+    // If there is an @ in the hostname, then non-host chars *are* allowed
+    // to the left of the last @ sign, unless some host-ending character
+    // comes *before* the @-sign.
+    // URLs are obnoxious.
+    //
+    // ex:
+    // http://a@b@c/ => user:a@b host:c
+    // http://a@b?@c => user:a host:b path:/?@c
+
+    let hostEnd = -1
+    let atSign = -1
+    let nonHost = -1
+    for (let i = 0; i < rest.length; ++i) {
+      switch (rest.charCodeAt(i)) {
+        case CHAR_TAB:
+        case CHAR_LINE_FEED:
+        case CHAR_CARRIAGE_RETURN:
+          // WHATWG URL removes tabs, newlines, and carriage returns. Let's do that too.
+          rest = rest.slice(0, i) + rest.slice(i + 1)
+          i -= 1
+          break
+        case CHAR_SPACE:
+        case CHAR_DOUBLE_QUOTE:
+        case CHAR_PERCENT:
+        case CHAR_SINGLE_QUOTE:
+        case CHAR_SEMICOLON:
+        case CHAR_LEFT_ANGLE_BRACKET:
+        case CHAR_RIGHT_ANGLE_BRACKET:
+        case CHAR_BACKWARD_SLASH:
+        case CHAR_CIRCUMFLEX_ACCENT:
+        case CHAR_GRAVE_ACCENT:
+        case CHAR_LEFT_CURLY_BRACKET:
+        case CHAR_VERTICAL_LINE:
+        case CHAR_RIGHT_CURLY_BRACKET:
+          // Characters that are never ever allowed in a hostname from RFC 2396
+          if (nonHost === -1) nonHost = i
+          break
+        case CHAR_HASH:
+        case CHAR_FORWARD_SLASH:
+        case CHAR_QUESTION_MARK:
+          // Find the first instance of any host-ending characters
+          if (nonHost === -1) nonHost = i
+          hostEnd = i
+          break
+        case CHAR_AT:
+          // At this point, either we have an explicit point where the
+          // auth portion cannot go past, or the last @ char is the decider.
+          atSign = i
+          nonHost = -1
+          break
+      }
+      if (hostEnd !== -1) break
+    }
+    start = 0
+    if (atSign !== -1) {
+      this.auth = decodeURIComponent(rest.slice(0, atSign))
+      start = atSign + 1
+    }
+    if (nonHost === -1) {
+      this.host = rest.slice(start)
+      rest = ''
+    } else {
+      this.host = rest.slice(start, nonHost)
+      rest = rest.slice(nonHost)
+    }
+
+    // pull out port.
+    this.parseHost()
+
+    // We've indicated that there is a hostname,
+    // so even if it's empty, it has to be present.
+    if (typeof this.hostname !== 'string') this.hostname = ''
+
+    const hostname = this.hostname
+
+    // If hostname begins with [ and ends with ]
+    // assume that it's an IPv6 address.
+    const ipv6Hostname = isIpv6Hostname(hostname)
+
+    // validate a little.
+    if (!ipv6Hostname) {
+      rest = getHostname(this, rest, hostname, url)
+    }
+
+    if (this.hostname.length > hostnameMaxLen) {
+      this.hostname = ''
+    } else {
+      // Hostnames are always lower case.
+      this.hostname = this.hostname.toLowerCase()
+    }
+
+    if (this.hostname !== '') {
+      if (ipv6Hostname) {
+        if (forbiddenHostCharsIpv6.test(this.hostname)) {
+          throw invalidUrl(url)
+        }
+      } else {
+        // IDNA Support: Returns a punycoded representation of "domain".
+        // It only converts parts of the domain name that
+        // have non-ASCII characters, i.e. it doesn't matter if
+        // you call it with a domain that already is ASCII-only.
+        this.hostname = toASCII(this.hostname)
+
+        // Prevent two potential routes of hostname spoofing.
+        // 1. If this.hostname is empty, it must have become empty due to toASCII
+        //    since we checked this.hostname above.
+        // 2. If any of forbiddenHostChars appears in this.hostname, it must have
+        //    also gotten in due to toASCII. This is since getHostname would have
+        //    filtered them out otherwise.
+        // Rather than trying to correct this by moving the non-host part into
+        // the pathname as we've done in getHostname, throw an exception to
+        // convey the severity of this issue.
+        if (this.hostname === '' || forbiddenHostChars.test(this.hostname)) {
+          throw invalidUrl(url)
+        }
+      }
+    }
+
+    const p = this.port ? ':' + this.port : ''
+    const h = this.hostname || ''
+    this.host = h + p
+
+    // strip [ and ] from the hostname
+    // the host field still retains them, though
+    if (ipv6Hostname) {
+      this.hostname = this.hostname.slice(1, -1)
+      if (rest[0] !== '/') {
+        rest = '/' + rest
+      }
+    }
+  }
+
+  // Now rest is set to the post-host stuff.
+  // Chop off any delim chars.
+  if (!unsafeProtocol.has(lowerProto)) {
+    // First, make 100% sure that any "autoEscape" chars get
+    // escaped, even if encodeURIComponent doesn't think they
+    // need to be.
+    rest = autoEscapeStr(rest)
+  }
+
+  let questionIdx = -1
+  let hashIdx = -1
+  for (let i = 0; i < rest.length; ++i) {
+    const code = rest.charCodeAt(i)
+    if (code === CHAR_HASH) {
+      this.hash = rest.slice(i)
+      hashIdx = i
+      break
+    } else if (code === CHAR_QUESTION_MARK && questionIdx === -1) {
+      questionIdx = i
+    }
+  }
+
+  if (questionIdx !== -1) {
+    if (hashIdx === -1) {
+      this.search = rest.slice(questionIdx)
+      this.query = rest.slice(questionIdx + 1)
+    } else {
+      this.search = rest.slice(questionIdx, hashIdx)
+      this.query = rest.slice(questionIdx + 1, hashIdx)
+    }
+    if (parseQueryString) {
+      this.query = parseQuery(this.query)
+    }
+  } else if (parseQueryString) {
+    // No query string, but parseQueryString still requested
+    this.search = null
+    this.query = Object.create(null) as ParsedUrlQuery
+  }
+
+  const useQuestionIdx = questionIdx !== -1 && (hashIdx === -1 || questionIdx < hashIdx)
+  const firstIdx = useQuestionIdx ? questionIdx : hashIdx
+  if (firstIdx === -1) {
+    if (rest.length > 0) this.pathname = rest
+  } else if (firstIdx > 0) {
+    this.pathname = rest.slice(0, firstIdx)
+  }
+  if (slashedProtocol.has(lowerProto) && this.hostname && !this.pathname) {
+    this.pathname = '/'
+  }
+
+  // To support http.request
+  if (this.pathname || this.search) {
+    const p = this.pathname || ''
+    const s = this.search || ''
+    this.path = p + s
+  }
+
+  // Finally, reconstruct the href based on what has been validated.
+  this.href = this.format()
+  return this
+}
+
+function getHostname (self: Url, rest: string, hostname: string, url: string): string {
+  for (let i = 0; i < hostname.length; ++i) {
+    const code = hostname.charCodeAt(i)
+    const isValid = code !== CHAR_FORWARD_SLASH && code !== CHAR_BACKWARD_SLASH && code !== CHAR_HASH && code !== CHAR_QUESTION_MARK && code !== CHAR_COLON
+
+    if (!isValid) {
+      // If leftover starts with :, then it represents an invalid port.
+      // But url.parse() is lenient about it for now.
+      // Issue a warning and continue.
+      if (warnInvalidPort && code === CHAR_COLON) {
+        emitDeprecation(`The URL ${url} is invalid. Future versions of Node.js will throw an error.`, 'DEP0170')
+        warnInvalidPort = false
+      }
+      self.hostname = hostname.slice(0, i)
+      return `/${hostname.slice(i)}${rest}`
+    }
+  }
+  return rest
+}
+
+// Escaped characters. Use empty strings to fill up unused entries.
+const escapedCodes: string[] = []
+for (const [code, escaped] of [
+  [9, '%09'], [10, '%0A'], [13, '%0D'], [32, '%20'], [34, '%22'], [39, '%27'], [60, '%3C'], [62, '%3E'], [92, '%5C'],
+  [94, '%5E'], [96, '%60'], [123, '%7B'], [124, '%7C'], [125, '%7D']
+] as Array<[number, string]>) escapedCodes[code] = escaped
+
+// Automatically escape all delimiters and unwise characters from RFC 2396.
+// Also escape single quotes in case of an XSS attack.
+// Return the escaped string.
+function autoEscapeStr (rest: string): string {
+  let escaped = ''
+  let lastEscapedPos = 0
+  for (let i = 0; i < rest.length; ++i) {
+    // `escaped` contains substring up to the last escaped character.
+    const escapedChar = escapedCodes[rest.charCodeAt(i)]
+    if (escapedChar !== undefined && escapedChar !== '') {
+      // Concat if there are ordinary characters in the middle.
+      if (i > lastEscapedPos) escaped += rest.slice(lastEscapedPos, i)
+      escaped += escapedChar
+      lastEscapedPos = i + 1
+    }
+  }
+  if (lastEscapedPos === 0) return rest // Nothing has been escaped.
+
+  // There are ordinary characters at the end.
+  if (lastEscapedPos < rest.length) escaped += rest.slice(lastEscapedPos)
+
+  return escaped
+}
+
+const hexTable: string[] = []
+for (let i = 0; i < 256; ++i) hexTable[i] = '%' + (i < 16 ? '0' : '') + i.toString(16).toUpperCase()
+
+/** Node's internal/querystring `encodeStr`: the UTF-8 percent-encoding of `str` but for the characters the table lets through. */
+function encodeStr (str: string, noEscapeTable: readonly number[]): string {
+  const len = str.length
+  if (len === 0) return ''
+
+  let out = ''
+  let lastPos = 0
+  let i = 0
+
+  outer:
+  for (; i < len; i++) {
+    let c = str.charCodeAt(i)
+
+    // ASCII
+    while (c < 0x80) {
+      if (noEscapeTable[c] !== 1) {
+        if (lastPos < i) out += str.slice(lastPos, i)
+        lastPos = i + 1
+        out += hexTable[c]
+      }
+
+      if (++i === len) break outer
+
+      c = str.charCodeAt(i)
+    }
+
+    if (lastPos < i) out += str.slice(lastPos, i)
+
+    // Multi-byte characters ...
+    if (c < 0x800) {
+      lastPos = i + 1
+      out += hexTable[0xC0 | (c >> 6)]! + hexTable[0x80 | (c & 0x3F)]!
+      continue
+    }
+    if (c < 0xD800 || c >= 0xE000) {
+      lastPos = i + 1
+      out += hexTable[0xE0 | (c >> 12)]! + hexTable[0x80 | ((c >> 6) & 0x3F)]! + hexTable[0x80 | (c & 0x3F)]!
+      continue
+    }
+    // Surrogate pair
+    ++i
+
+    if (i >= len) throw codedError(URIError, 'ERR_INVALID_URI', 'URI malformed')
+
+    const c2 = str.charCodeAt(i) & 0x3FF
+
+    lastPos = i + 1
+    c = 0x10000 + (((c & 0x3FF) << 10) | c2)
+    out += hexTable[0xF0 | (c >> 18)]! + hexTable[0x80 | ((c >> 12) & 0x3F)]! + hexTable[0x80 | ((c >> 6) & 0x3F)]! + hexTable[0x80 | (c & 0x3F)]!
+  }
+  if (lastPos === 0) return str
+  if (lastPos < len) return out + str.slice(lastPos)
+  return out
+}
+
+// Format a parsed object into a url string
+
+/** What ada's `url::format` does for Node: a `URL` with its fragment, search or credentials left out, or its host shown as Unicode. */
+function formatWhatwg (source: URL, fragment: boolean, unicode: boolean, search: boolean, auth: boolean): string {
+  const out = new URL(source.href)
+  if (!fragment) out.hash = ''
+  if (!search) out.search = ''
+  if (!auth) {
+    out.username = ''
+    out.password = ''
+  }
+  const href = out.href
+  const hostname = out.hostname
+  if (!unicode || hostname === '') return href
+  // The host sits after the scheme's `//` and any credentials, up to the first `/`, `?` or `#`; credentials hold none of them unescaped.
+  const authorityStart = href.indexOf('//') + 2
+  let authorityEnd = href.length
+  for (let i = authorityStart; i < href.length; i++) {
+    const code = href.charCodeAt(i)
+    if (code === CHAR_FORWARD_SLASH || code === CHAR_QUESTION_MARK || code === CHAR_HASH) {
+      authorityEnd = i
+      break
+    }
+  }
+  const at = href.lastIndexOf('@', authorityEnd - 1)
+  const hostStart = at >= authorityStart ? at + 1 : authorityStart
+  return href.slice(0, hostStart) + toUnicode(hostname) + href.slice(hostStart + hostname.length)
+}
+
+function urlFormat (urlObject: string | UrlFormatInput | URL, options?: UrlFormatOptions): string {
+  // Ensure it's an object, and not a string url.
+  // If it's an object, this is a no-op.
+  // this way, you can call urlParse() on strings
+  // to clean up potentially wonky urls.
+  if (typeof urlObject === 'string') {
+    urlObject = urlParse(urlObject)
+  } else if (typeof urlObject !== 'object' || urlObject === null) {
+    throw invalidArgType('urlObject', 'one of type object or string', urlObject)
+  } else if (urlObject instanceof URL) {
+    let fragment = true
+    let unicode = false
+    let search = true
+    let auth = true
+
+    if (options) {
+      if (typeof options !== 'object' || Array.isArray(options)) throw invalidArgType('options', 'of type object', options)
+
+      if (options.fragment != null) fragment = Boolean(options.fragment)
+      if (options.unicode != null) unicode = Boolean(options.unicode)
+      if (options.search != null) search = Boolean(options.search)
+      if (options.auth != null) auth = Boolean(options.auth)
+    }
+
+    return formatWhatwg(urlObject, fragment, unicode, search, auth)
+  }
+
+  return Url.prototype.format.call(urlObject as Url)
+}
+
+// These characters do not need escaping:
+// ! - . _ ~
+// ' ( ) * :
+// digits
+// alpha (uppercase)
+// alpha (lowercase)
+const noEscapeAuth: readonly number[] = [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0x00 - 0x0F
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0x10 - 0x1F
+  0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 0, // 0x20 - 0x2F
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, // 0x30 - 0x3F
+  0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 0x40 - 0x4F
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, // 0x50 - 0x5F
+  0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 0x60 - 0x6F
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0 // 0x70 - 0x7F
+]
+
+Url.prototype.format = function format (this: Url): string {
+  let auth = this.auth || ''
+  if (auth) {
+    auth = encodeStr(auth, noEscapeAuth)
+    auth += '@'
+  }
+
+  let protocol = this.protocol || ''
+  if (protocol && protocol.charCodeAt(protocol.length - 1) !== 58 /* : */) {
+    protocol += ':'
+  }
+
+  let pathname = this.pathname || ''
+  let hash = this.hash || ''
+  let host = ''
+  let query = ''
+
+  if (this.host) {
+    host = auth + this.host
+  } else if (this.hostname) {
+    host = auth + (this.hostname.includes(':') && !isIpv6Hostname(this.hostname) ? '[' + this.hostname + ']' : this.hostname)
+    if (this.port) {
+      host += ':' + String(this.port)
+    }
+  }
+
+  if (this.query !== null && typeof this.query === 'object') {
+    query = stringifyQuery(this.query)
+  }
+  let search = this.search || (query && ('?' + query)) || ''
+
+  if (pathname.includes('#') || pathname.includes('?')) {
+    let newPathname = ''
+    let lastPos = 0
+    const len = pathname.length
+    for (let i = 0; i < len; i++) {
+      const code = pathname.charCodeAt(i)
+      if (code === CHAR_HASH || code === CHAR_QUESTION_MARK) {
+        if (i > lastPos) {
+          newPathname += pathname.slice(lastPos, i)
+        }
+        newPathname += (code === CHAR_HASH ? '%23' : '%3F')
+        lastPos = i + 1
+      }
+    }
+    if (lastPos < len) {
+      newPathname += pathname.slice(lastPos)
+    }
+    pathname = newPathname
+  }
+
+  // Only the slashedProtocols get the //.  Not mailto:, xmpp:, etc.
+  // unless they had them to begin with.
+  if (this.slashes || slashedProtocol.has(protocol)) {
+    if (this.slashes || host) {
+      if (pathname && pathname.charCodeAt(0) !== CHAR_FORWARD_SLASH) pathname = '/' + pathname
+      host = '//' + host
+    } else if (protocol.length >= 4 && protocol.charCodeAt(0) === 102 /* f */ && protocol.charCodeAt(1) === 105 /* i */ && protocol.charCodeAt(2) === 108 /* l */ && protocol.charCodeAt(3) === 101 /* e */) {
+      host = '//'
+    }
+  }
+
+  // Escape '#' in search.
+  if (search.includes('#')) {
+    search = search.replaceAll('#', '%23')
+  }
+
+  if (hash && hash.charCodeAt(0) !== CHAR_HASH) {
+    hash = '#' + hash
+  }
+  if (search && search.charCodeAt(0) !== CHAR_QUESTION_MARK) {
+    search = '?' + search
+  }
+
+  return protocol + host + pathname + search + hash
+}
+
+function urlResolve (source: string | Url, relative: string): string {
+  return urlParse(source, false, true).resolve(relative)
+}
+
+Url.prototype.resolve = function resolve (this: Url, relative: string): string {
+  return this.resolveObject(urlParse(relative, false, true)).format()
+}
+
+function urlResolveObject (source: string | Url, relative: string | Url): string | Url {
+  if (!source) return relative
+  return urlParse(source, false, true).resolveObject(relative)
+}
+
+/** Node's internal/util `spliceOne`: removes `list[index]` in place. */
+function spliceOne (list: string[], index: number): void {
+  for (; index + 1 < list.length; index++) list[index] = list[index + 1]!
+  list.pop()
+}
+
+Url.prototype.resolveObject = function resolveObject (this: Url, relative: string | Url): Url {
+  if (typeof relative === 'string') {
+    const rel = new Url()
+    rel.parse(relative, false, true)
+    relative = rel
+  }
+
+  const result = new Url()
+  Object.assign(result, this)
+
+  // Hash is always overridden, no matter what.
+  // even href="" will remove it.
+  result.hash = relative.hash
+
+  // If the relative url is empty, then there's nothing left to do here.
+  if (relative.href === '') {
+    result.href = result.format()
+    return result
+  }
+
+  // Hrefs like //foo/bar always cut to the protocol.
+  if (relative.slashes && !relative.protocol) {
+    // Take everything except the protocol from relative
+    const relativeWithoutProtocol = Object.keys(relative).reduce<Record<string, unknown>>((acc, key) => {
+      if (key !== 'protocol') {
+        acc[key] = (relative as unknown as Record<string, unknown>)[key]
+      }
+      return acc
+    }, {})
+    Object.assign(result, relativeWithoutProtocol)
+
+    // urlParse appends trailing / to urls like http://www.example.com
+    if (slashedProtocol.has(result.protocol) && result.hostname && !result.pathname) {
+      result.path = result.pathname = '/'
+    }
+
+    result.href = result.format()
+    return result
+  }
+
+  if (relative.protocol && relative.protocol !== result.protocol) {
+    // If it's a known url protocol, then changing
+    // the protocol does weird things
+    // first, if it's not file:, then we MUST have a host,
+    // and if there was a path
+    // to begin with, then we MUST have a path.
+    // if it is file:, then the host is dropped,
+    // because that's known to be hostless.
+    // anything else is assumed to be absolute.
+    if (!slashedProtocol.has(relative.protocol)) {
+      Object.assign(result, relative)
+      result.href = result.format()
+      return result
+    }
+
+    result.protocol = relative.protocol
+    if (!relative.host && !/^file:?$/.test(relative.protocol) && !hostlessProtocol.has(relative.protocol)) {
+      const relPath = (relative.pathname || '').split('/')
+      while (relPath.length && !(relative.host = relPath.shift()!));
+      relative.host ||= ''
+      relative.hostname ||= ''
+      if (relPath[0] !== '') relPath.unshift('')
+      if (relPath.length < 2) relPath.unshift('')
+      result.pathname = relPath.join('/')
+    } else {
+      result.pathname = relative.pathname
+    }
+    result.search = relative.search
+    result.query = relative.query
+    result.host = relative.host || ''
+    result.auth = relative.auth
+    result.hostname = relative.hostname || relative.host
+    result.port = relative.port
+    // To support http.request
+    if (result.pathname || result.search) {
+      const p = result.pathname || ''
+      const s = result.search || ''
+      result.path = p + s
+    }
+    result.slashes ||= relative.slashes
+    result.href = result.format()
+    return result
+  }
+
+  const isSourceAbs = (result.pathname && result.pathname.charAt(0) === '/')
+  const isRelAbs = (relative.host || (relative.pathname && relative.pathname.charAt(0) === '/'))
+  let mustEndAbs = Boolean(isRelAbs || isSourceAbs || (result.host && relative.pathname))
+  const removeAllDots = mustEndAbs
+  let srcPath: string[] = (result.pathname && result.pathname.split('/')) || []
+  const relPath: string[] = (relative.pathname && relative.pathname.split('/')) || []
+  const noLeadingSlashes = result.protocol && !slashedProtocol.has(result.protocol)
+
+  // If the url is a non-slashed url, then relative
+  // links like ../.. should be able
+  // to crawl up to the hostname, as well.  This is strange.
+  // result.protocol has already been set by now.
+  // Later on, put the first path part into the host field.
+  if (noLeadingSlashes) {
+    result.hostname = ''
+    result.port = null
+    if (result.host) {
+      if (srcPath[0] === '') srcPath[0] = result.host
+      else srcPath.unshift(result.host)
+    }
+    result.host = ''
+    if (relative.protocol) {
+      relative.hostname = null
+      relative.port = null
+      result.auth = null
+      if (relative.host) {
+        if (relPath[0] === '') relPath[0] = relative.host
+        else relPath.unshift(relative.host)
+      }
+      relative.host = null
+    }
+    mustEndAbs &&= relPath[0] === '' || srcPath[0] === ''
+  }
+
+  if (isRelAbs) {
+    // it's absolute.
+    if (relative.host || relative.host === '') {
+      if (result.host !== relative.host) result.auth = null
+      result.host = relative.host
+      result.port = relative.port
+    }
+    if (relative.hostname || relative.hostname === '') {
+      if (result.hostname !== relative.hostname) result.auth = null
+      result.hostname = relative.hostname
+    }
+    result.search = relative.search
+    result.query = relative.query
+    srcPath = relPath
+    // Fall through to the dot-handling below.
+  } else if (relPath.length) {
+    // it's relative
+    // throw away the existing file, and take the new path instead.
+    srcPath ||= []
+    srcPath.pop()
+    srcPath = srcPath.concat(relPath)
+    result.search = relative.search
+    result.query = relative.query
+  } else if (relative.search !== null && relative.search !== undefined) {
+    // Just pull out the search.
+    // like href='?foo'.
+    // Put this after the other two cases because it simplifies the booleans
+    if (noLeadingSlashes) {
+      result.hostname = result.host = srcPath.shift() as string
+      // Occasionally the auth can get stuck only in host.
+      // This especially happens in cases like
+      // url.resolveObject('mailto:local1@domain1', 'local2@domain2')
+      const authInHost = result.host && result.host.indexOf('@') > 0 && result.host.split('@')
+      if (authInHost) {
+        result.auth = authInHost.shift()!
+        result.host = result.hostname = authInHost.shift()!
+      }
+    }
+    result.search = relative.search
+    result.query = relative.query
+    // To support http.request
+    if (result.pathname !== null || result.search !== null) {
+      result.path = (result.pathname ? result.pathname : '') + (result.search ? result.search : '')
+    }
+    result.href = result.format()
+    return result
+  }
+
+  if (!srcPath.length) {
+    // No path at all. All other things were already handled above.
+    result.pathname = null
+    // To support http.request
+    if (result.search) {
+      result.path = '/' + result.search
+    } else {
+      result.path = null
+    }
+    result.href = result.format()
+    return result
+  }
+
+  // If a url ENDs in . or .., then it must get a trailing slash.
+  // however, if it ends in anything else non-slashy,
+  // then it must NOT get a trailing slash.
+  let last = srcPath[srcPath.length - 1]
+  const hasTrailingSlash = (((result.host || relative.host || srcPath.length > 1) && (last === '.' || last === '..')) || last === '')
+
+  // Strip single dots, resolve double dots to parent dir
+  // if the path tries to go above the root, `up` ends up > 0
+  let up = 0
+  for (let i = srcPath.length - 1; i >= 0; i--) {
+    last = srcPath[i]
+    if (last === '.') {
+      spliceOne(srcPath, i)
+    } else if (last === '..') {
+      spliceOne(srcPath, i)
+      up++
+    } else if (up) {
+      spliceOne(srcPath, i)
+      up--
+    }
+  }
+
+  // If the path is allowed to go above the root, restore leading ..s
+  if (!mustEndAbs && !removeAllDots) {
+    while (up--) {
+      srcPath.unshift('..')
+    }
+  }
+
+  if (mustEndAbs && srcPath[0] !== '' && (!srcPath[0] || srcPath[0].charAt(0) !== '/')) {
+    srcPath.unshift('')
+  }
+
+  if (hasTrailingSlash && srcPath.join('/').at(-1) !== '/') {
+    srcPath.push('')
+  }
+
+  const isAbsolute = srcPath[0] === '' || (srcPath[0] && srcPath[0].charAt(0) === '/')
+
+  // put the host back
+  if (noLeadingSlashes) {
+    result.hostname = result.host = isAbsolute ? '' : srcPath.length ? srcPath.shift()! : ''
+    // Occasionally the auth can get stuck only in host.
+    // This especially happens in cases like
+    // url.resolveObject('mailto:local1@domain1', 'local2@domain2')
+    const authInHost = result.host && result.host.indexOf('@') > 0 ? result.host.split('@') : false
+    if (authInHost) {
+      result.auth = authInHost.shift()!
+      result.host = result.hostname = authInHost.shift()!
+    }
+  }
+
+  mustEndAbs ||= Boolean(result.host && srcPath.length)
+
+  if (mustEndAbs && !isAbsolute) {
+    srcPath.unshift('')
+  }
+
+  if (!srcPath.length) {
+    result.pathname = null
+    result.path = null
+  } else {
+    result.pathname = srcPath.join('/')
+  }
+
+  // To support request.http
+  if (result.pathname !== null || result.search !== null) {
+    result.path = (result.pathname ? result.pathname : '') + (result.search ? result.search : '')
+  }
+  result.auth = relative.auth || result.auth
+  result.slashes ||= relative.slashes
+  result.href = result.format()
+  return result
+}
+
+Url.prototype.parseHost = function parseHost (this: Url): void {
+  let host = this.host as string
+  const matched = portPattern.exec(host)
+  if (matched !== null) {
+    const port = matched[0]
+    if (port !== ':') {
+      this.port = port.slice(1)
+    }
+    host = host.slice(0, host.length - port.length)
+  }
+  if (host) this.hostname = host
+}
+
+export { urlParse as parse, urlFormat as format, urlResolve as resolve, urlResolveObject as resolveObject }
