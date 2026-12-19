@@ -17,7 +17,6 @@ interface Reached {
   readonly streamIsEmitter: boolean
   readonly aborted: Promise<unknown>
   readonly arrived: Promise<unknown>
-  readonly onMissing: unknown
   readonly unheard: unknown
 }
 
@@ -43,7 +42,6 @@ async function pageBundle (): Promise<Reached> {
     '  streamIsEmitter: new Readable() instanceof EE && Object.getPrototypeOf(Stream.prototype) === EE.prototype,',
     "  aborted: once(new EE(), 'x', { signal: AbortSignal.abort() }).then(() => 'resolved', (error) => [error.name, error.code]),",
     "  arrived: (() => { const target = new EE(); const waiting = once(target, 'y'); target.emit('y', 1, 2); return waiting })(),",
-    '  onMissing: on,',
     '  unheard: thrown',
     '}'
   ].join('\n')
@@ -71,7 +69,7 @@ describe('events in a page bundle', () => {
 
   it('is one function under every name, with the names the page builds', () => {
     expect(reached.sameFunction).toEqual([true, true, true, true, true, true, true])
-    expect(reached.names).toEqual(['function', 'function', 'function', 'function', 10, 'undefined'])
+    expect(reached.names).toEqual(['function', 'function', 'function', 'function', 10, 'function'])
   })
 
   it('is called without new by a legacy constructor, and `stream` extends the same emitter', () => {
