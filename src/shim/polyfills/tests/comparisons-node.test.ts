@@ -64,6 +64,7 @@ const sym = Symbol('s')
 const sym2 = Symbol('t')
 const shared = { a: 1 }
 const fn = (): number => 1
+// orivon:locked-global -- a value built for a comparison test, never a page global
 const withSymbol = (value: object, key: symbol, enumerable: boolean): object => Object.defineProperty(value, key, { value: 1, enumerable, configurable: true, writable: true })
 const withExtra = <T extends object>(value: T, extra: Record<PropertyKey, unknown>): T => Object.assign(value, extra)
 
@@ -100,6 +101,7 @@ function cyclicError (message: string): Error {
   return error
 }
 
+// orivon:locked-global -- a value built for a comparison test, never a page global
 const throwingGetter = (): object => Object.defineProperty({}, 'boom', { enumerable: true, get () { throw new Error('getter') } })
 const sparse = (): unknown[] => { const value: unknown[] = []; value[2] = 'c'; value.length = 4; return value }
 const aSet = (...items: unknown[]): Set<unknown> => new Set(items)
@@ -157,7 +159,9 @@ const CORPUS: Array<[string, unknown, unknown]> = [
   ['an arguments object', (function (..._: unknown[]) { return arguments })(1, 2), (function (..._: unknown[]) { return arguments })(1, 2)],
   ['an arguments object and an array', (function (..._: unknown[]) { return arguments })(1, 2), [1, 2]],
   ['a getter that throws', throwingGetter(), throwingGetter()],
+  // orivon:locked-global -- a value built for a comparison test, never a page global
   ['an accessor and a value', Object.defineProperty({}, 'a', { enumerable: true, get: () => 1 }), { a: 1 }],
+  // orivon:locked-global -- a value built for a comparison test, never a page global
   ['a non-enumerable key', Object.defineProperty({ a: 1 }, 'hidden', { value: 1 }), { a: 1 }],
   ['numeric keys', { 1: 'a', 2: 'b' }, { 2: 'b', 1: 'a' }],
 
@@ -285,6 +289,7 @@ const CORPUS: Array<[string, unknown, unknown]> = [
   ['an error with an own key', withExtra(new Error('x'), { code: 1 }), new Error('x')],
   ['errors with the same own key', withExtra(new Error('x'), { code: 1 }), withExtra(new Error('x'), { code: 1 })],
   ['errors with different stacks', Object.assign(new Error('x'), { stack: 'a' }), Object.assign(new Error('x'), { stack: 'b' })],
+  // orivon:locked-global -- a value built for a comparison test, never a page global
   ['an error with an enumerable message', Object.defineProperty(new Error('x'), 'message', { enumerable: true, value: 'x' }), new Error('x')],
   ['errors with different enumerable names', Object.assign(new Error('x'), { name: 'A' }), Object.assign(new Error('x'), { name: 'B' })],
   ['an error and an object', new Error('x'), { message: 'x', name: 'Error' }],
