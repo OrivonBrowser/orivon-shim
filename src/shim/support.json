@@ -37,10 +37,17 @@
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["copyFile", "cp"],
-          "note": "A file is read whole and then written, so a copy is not atomic and a file larger than memory fails. `cp` ignores `dereference`, `preserveTimestamps` and `verbatimSymlinks`.",
-          "report": "a copy is not atomic and reads the whole file",
+          "level": "different",
+          "members": ["cp"],
+          "note": "Answers as Node does, with its errors and its words, but a time that `preserveTimestamps` keeps lives in the page and only the shim's `stat` shows it, permission bits are not copied, and entries are copied in the order the folder lists them, so a copy that fails part way may stop with other files done. A link is copied as a link the shim keeps, its target resolved against the app's folder unless `verbatimSymlinks` is set.",
+          "report": "kept times live in the page, no permission bits are copied",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["copyFile"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -282,7 +289,7 @@
         {
           "level": "partial",
           "members": ["glob", "globSync"],
-          "note": "Walk as Node 24 does, through `lstat` and `readdir`, matched by `minimatch` with the options Node gives it, for `cwd`, `exclude` (a function or patterns), `withFileTypes` and a list of patterns. A pattern that has to list the site's root folder fails `EACCES`, as `readdir` of it does, where Node would list it. `globSync` works only in a Worker of a site whose manifest sets `crossOriginIsolated`, and fails `ENOSYS` in a picked folder, which `glob` walks.",
+          "note": "Walk as Node 24 does, through `lstat` and `readdir`, matched by `minimatch` with the options Node gives it, for `cwd`, `exclude` (a function or patterns), `withFileTypes` and a list of patterns. A pattern that has to list the site's root folder fails `EACCES`, as `readdir` of it does, where Node would list it. `globSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does; it fails `ENOSYS` in a picked folder, which `glob` walks.",
           "report": "a pattern that lists the site's root fails EACCES",
           "absent": false
         },
@@ -308,24 +315,31 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "partial",
           "members": ["cpSync"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "note": "`cp` over the synchronous calls. Works on the page, where a file over 2 MiB is refused, and in a Worker it needs `crossOriginIsolated`. A path in a picked folder fails `ENOSYS`: copy it with `cp`. With `dereference` it follows links as `cp` does, where Node 24.11.1's own `cpSync` refuses a link to a file, and a file kept under `force: false` keeps its own times. The limits of `cp` apply too.",
+          "report": "a file over 2 MiB is refused, a pick fails ENOSYS",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["watchFile", "unwatchFile", "openAsBlob"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "level": "different",
+          "members": ["watchFile", "unwatchFile"],
+          "note": "Poll with `stat` as Node does: the first stat at once, then one an `interval` after it began (5007 ms by default), one poller for a path whatever its listeners, and a path with no file answers an all-zero `Stats`. The `Stats` are this shim's, so a change of size, kind or modification time is heard, where Node also hears one of owner or permissions. Each stat is a call to `orivon.fs`, and a browser slows the timers of a hidden page to one a second.",
+          "report": "polls with stat; owner and permission changes are not heard",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "partial",
+          "members": ["openAsBlob"],
+          "note": "The file is read when `openAsBlob` is called and the `Blob` holds its bytes, where Node's `Blob` reads the file when it is read and fails once the file has changed. A path with no file rejects with Node's `TypeError`, which Node throws; a folder rejects with the read's own error; the `Blob`'s `type` is the platform's, in lower case.",
+          "report": "the Blob holds the bytes read when it was called",
+          "absent": false
+        },
+        {
+          "level": "partial",
           "members": ["Utf8Stream"],
-          "note": "A class.",
-          "report": "the class is not built",
+          "note": "Node 24.11.1's class over this shim's `open`, `write`, `fsync`, `close` and `mkdir`, and over `options.fs` as in Node. Descriptors 1 and 2 fail `EBADF`, since no descriptor of this shim names them. `sync: true` opens and writes with the `*Sync` calls, so it works only in a Worker of a cross-origin isolated site, and `fsync: true` and a synchronous flush call `fs.fsyncSync`, which works where that does. `contentMode: 'buffer'` fails as it does in Node 24.11.1.",
+          "report": "descriptors 1 and 2 fail EBADF; sync needs a Worker",
           "absent": false
         }
       ]
@@ -364,10 +378,17 @@
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["copyFile", "cp"],
-          "note": "A file is read whole and then written, so a copy is not atomic and a file larger than memory fails. `cp` ignores `dereference`, `preserveTimestamps` and `verbatimSymlinks`.",
-          "report": "a copy is not atomic and reads the whole file",
+          "level": "different",
+          "members": ["cp"],
+          "note": "Answers as Node does, with its errors and its words, but a time that `preserveTimestamps` keeps lives in the page and only the shim's `stat` shows it, permission bits are not copied, and entries are copied in the order the folder lists them, so a copy that fails part way may stop with other files done. A link is copied as a link the shim keeps, its target resolved against the app's folder unless `verbatimSymlinks` is set.",
+          "report": "kept times live in the page, no permission bits are copied",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["copyFile"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {

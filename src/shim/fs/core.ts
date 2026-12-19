@@ -338,7 +338,7 @@ export interface Found {
 }
 
 /** The stat that `stat`, `lstat` and `utimes` and its family are made of; `syscall` is the call Node names in the errors of the one that asked. */
-async function findStat (path: PathLike, syscall: string, follows: boolean): Promise<Found> {
+export async function findStat (path: PathLike, syscall: string, follows: boolean): Promise<Found> {
   const picked = pickedTarget(path, syscall)
   if (picked !== undefined) return { stat: await pickedStat(picked), identity: picked.path }
   const ancestor = ancestorOf(pathText(path))

@@ -214,8 +214,8 @@ there changes, only the shim's `fs` sees a link, and a WASI program, a child pro
   nothing. It makes the entry file first and the empty file second, so an empty file another realm finds already has its entry; when another realm already holds an entry for the path, the call is `EEXIST` and that link is left as it is. `readlink`
   answers the target in the encoding asked, `EINVAL` for a path that is not a link and `ENOENT` for a missing one, in Node's shape. `lstat` of a link has
   `isSymbolicLink()`, the byte length of the target as `size` and mode `0o120777`; `Dirent`s say the same. `rm -r` and `rmdir -r` drop the entries
-  under the folder, and `rename` moves a link's entry, those under a folder with it, and drops any at the destination. `copyFile` and `cp` read their
-  source through the following calls, so a link copies as its target's content. `link`, `linkSync` and `fs.promises.link` (hard links) fail `EPERM`; see the section on ownership, hard links and the rest below.
+  under the folder, and `rename` moves a link's entry, those under a folder with it, and drops any at the destination. `copyFile` reads its
+  source through the following calls, so a link copies as its target's content, and `cp` copies a link as a link (see Copying). `link`, `linkSync` and `fs.promises.link` (hard links) fail `EPERM`; see the section on ownership, hard links and the rest below.
 - *Limits.* The entries are read and written by this shim only: a link made by a program outside it (the broker's own, which it follows inside the root
   and denies outside it) is not one here. Two realms that make the *same* link at the same instant race: through `open` with `wx` one makes the
   entry and the other is `EEXIST`, but the page's synchronous channel has no `wx` for a write, so there the call looks for the entry and then
@@ -331,19 +331,46 @@ none is known, it stops posting its notices; a watcher that subscribes later ann
 posting resumes. A persistent
 watcher (the default) keeps a forked child alive until `close()` or `unref()`, as it keeps a Node
 process; `persistent: false` does not. `fs.promises.watch` is an async iterator over the same
-events, and `signal` closes either form. `watchFile` and `unwatchFile` refuse by name: they poll,
-which would see writes from outside the shim too, and no consumer has asked. Provisional: whether
-`orivon.fs` should carry a real change feed, which would settle the outside-the-shim gap.
+events, and `signal` closes either form. `watchFile` and `unwatchFile` poll instead (below), so they
+see writes from outside the shim too. Provisional: whether `orivon.fs` should carry a real change feed,
+which would settle the outside-the-shim gap for `fs.watch`.
 
-**Copying and temp folders: `copy.ts` makes the stat, read, write and mkdir calls the app could make itself, so a copy reaches nothing those calls could not.**
+**Copying and temp folders: every copy is made of the stat, read, write, unlink and mkdir calls the app could make itself, so a copy reaches nothing those calls could not.**
 Neither `orivon.fs` nor a pick has a copy or a temp-folder primitive, and a new one would be a `src/contracts/` change for a
-convenience. `copyFile` reads a file whole and writes it (not atomic, and bounded by memory); `cp` walks a tree one entry at a
-time, after the conflict checks Node makes (folder over file, file over folder, onto itself, into its own subfolder), and
-asks `filter` for every entry. Each call goes through `core.ts`, so a stand-in path is answered by its pick and any other path is
-confined to the app's files, and a copy may cross between the two. `mkdtemp` is a `mkdir` without `recursive`, the one
-exclusive-create the broker has: a name already taken fails `EEXIST` and a fresh one is drawn. Its suffix is six letters and digits drawn
-evenly, as Node's is and as `mkdtempSync`'s (`core-sync.ts`), and an error of the callback and promise forms names the folder it
-tried where the synchronous form names the template, as Node's do.
+convenience. Each call goes through `core.ts` (or `core-sync.ts`), so a stand-in path is answered by its pick and any other path
+is confined to the app's files, and a copy may cross between the two. The files: [`copy.ts`](copy.ts) (`copyFile`, `mkdtemp`),
+[`copy-sync.ts`](copy-sync.ts) (`copyFileSync`), [`cp.ts`](cp.ts) and [`cp-sync.ts`](cp-sync.ts) (`cp`, `cpSync`),
+[`cp-options.ts`](cp-options.ts) and [`copy-arguments.ts`](copy-arguments.ts) (what both take and how they fail).
+
+- *`copyFile` and `copyFileSync` stream.* The source and the destination are opened as handles and the bytes go across in
+  chunks of `READ_CHUNK` (1 MiB), so a file is never held whole and one larger than memory copies. The steps and the order
+  are libuv's: the source is stat-ed (`ENOENT`), the destination is looked at (`EEXIST` under `COPYFILE_EXCL`, `EISDIR` for a
+  folder, nothing done when both are the same file), the destination is opened (made, or emptied), and only then is a source
+  that is a folder (`EISDIR`) or `COPYFILE_FICLONE_FORCE` (`ENOTSUP`: nothing here can clone, as on a volume with no reflinks)
+  refused, which removes the destination the call opened, the one that was there before included, as libuv does. `COPYFILE_FICLONE`
+  copies. An error is worded as the `copyfile` call words it, naming both paths. `mode` is read as Node's binding reads it (a
+  number is cut to a whole number, then must be 0 to 7). A copy from a folder above the app's files is `EISDIR` before the
+  destination is looked at. Not atomic, as in Node. In a Worker the twin has `open`, so `copyFileSync` streams too; on the page it
+  has none, so the file is read whole and written whole, and one over 2 MiB is refused there, as every synchronous call is.
+- *`cp` is Node's own algorithm* over those calls: the options are checked in Node's order and words (`cp-options.ts`), then each
+  path is checked as `checkPaths` checks it (the same file, a folder over a file or a file over a folder, a folder into its own
+  subfolder), `filter` is asked for every entry, and a refused copy raises Node's `SystemError` (`ERR_FS_CP_*`, with `info`).
+  With `force` (the default) a file that is there is unlinked first, so a link there is replaced and never written through;
+  `errorOnExist` and `force: false` leave it. `dereference` follows links and copies what they lead to, and otherwise a link is
+  copied as a link the shim keeps, its target resolved against the folder of the link it was read from (kept as written under
+  `verbatimSymlinks`). `preserveTimestamps` gives each copied file the source's `atime` and `mtime` through the times table
+  (`times.ts`, with the limits its section lists), and a folder none. `cpSync` is the same walk over the synchronous calls.
+- *What differs.* The times a copy keeps live in this page or Worker, not on disk. Permission bits are not copied (the shim keeps
+  none). Entries are copied in the order `readdir` lists a folder, so a copy that fails part way may stop with other files done
+  than Node's. `cpSync` fails `ENOSYS` on a picked path (the pick answers only asynchronously), and on the page a file over 2 MiB
+  is refused. Node 24.11.1's own `cpSync` has two answers the shim does not copy: with `dereference` it refuses a link to a file
+  and copies the links of a folder as links, and under `force: false` it sets the times of a file it kept.
+  [`tests/copy-against-node.test.ts`](tests/copy-against-node.test.ts) runs the same scenarios (about 250) by Node's `fs` and by the
+  shim over a real folder and holds them to one answer; the five that differ are named in it.
+
+`mkdtemp` is a `mkdir` without `recursive`, the one exclusive-create the broker has: a name already taken fails `EEXIST` and a
+fresh one is drawn. Its suffix is six letters and digits drawn evenly, as Node's is and as `mkdtempSync`'s (`core-sync.ts`), and an
+error of the callback and promise forms names the folder it tried where the synchronous form names the template, as Node's do.
 
 **Arguments: `arguments.ts` and `io-arguments.ts` hold Node's checks, so no call reads them its own way.** A call that takes options, a
 mode, a descriptor or a buffer checks them before it asks for anything, in Node's order and words (`ERR_INVALID_ARG_TYPE`,
@@ -356,3 +383,33 @@ asking which of the path's own spellings, cut at each separator, is missing: one
 `orivon.fs.mkdir` has no way to report itself. `rm` and `rmdir` look at the path first, as Node does, so a missing path and a folder
 without `recursive` fail with Node's errors. `flags.ts` takes the `O_*` bits it can honour (`O_SYNC` and `O_DSYNC` sync after every write,
 `O_DIRECTORY` wants a folder, four more change nothing here) and refuses the others by name.
+
+**`fs.watchFile` polls with `stat`, as Node's does** ([`watch-file.ts`](watch-file.ts)). It is libuv's `uv_fs_poll` told in
+JavaScript: the first `stat` is made at once, the next an `interval` after it began (5007 ms unless given, less the time the
+`stat` took), and the listener hears `(curr, prev)` when the answer differs from the last good one in `ctime`, `mtime`,
+`birthtime`, `size`, `mode`, `ino`, `uid`, `gid` or `dev`, or when the `stat` starts or stops failing with another error. A path
+with no file answers an all-zero `Stats` (`BigIntStats` with `bigint`) for `curr` and `prev` alike, once at the start. One
+`StatWatcher` serves a path under any spelling of it, and the options of a second call change nothing; `unwatchFile(path,
+listener)` takes one listener, `unwatchFile(path)` every one, and the poll stops with the last. `persistent: false`, `ref` and
+`unref` count as Node's do, a watcher shared by two calls being held by each, and an unreferenced one leaves its pending timer
+unreferenced, so a forked child may end. Each poll is one `orivon.fs.stat`, which a hidden page's slowed timers delay. The `Stats`
+are this shim's (`ino` of the path, `dev` 1, the times `utimes` set or else the `mtime`), so a `utimes` is heard, and what Node hears of an owner or permission change is not
+heard, and a file whose size and time stay as they were is not a change.
+
+**`fs.openAsBlob` reads the file when it is called** ([`blob.ts`](blob.ts)). The arguments are checked as Node checks them, before
+anything is read, and a bad one throws where the call is made. The Blob holds the file's bytes, which `orivon.fs` cannot hand out
+as a lazy reference, so a change made to the file afterwards is not seen, where Node's Blob fails to read after one. A path with no
+file rejects with Node's own `TypeError` (`ERR_INVALID_ARG_VALUE`, `Unable to open file as blob`), which Node throws; a folder, or a
+path outside the app's files, rejects with the error `readFile` gives, where Node answers a Blob that fails when read. The Blob's
+`type` is the platform's, lower case, where Node keeps the text it was given, and a Blob of Node's is not cloneable where this one is.
+
+**`fs.Utf8Stream` is Node 24.11.1's class** ([`utf8-stream.ts`](utf8-stream.ts)), written out line for line, over the `fs` members
+it calls (`open`, `openSync`, `write`, `writeSync`, `fsync`, `fsyncSync`, `close`, `mkdir`, `mkdirSync`), taken from this package's
+`fs` when a stream is made and replaceable by `options.fs`. A `dest` is opened with `open`, or with `openSync` when `sync` is true,
+and a descriptor is one of those two tables' (1 and 2 are in neither, so a write to them fails `EBADF`, and closing them is skipped,
+as Node skips it). `sync: true` therefore works in a Worker of a cross-origin isolated site only, as `openSync` and `writeSync` do. A
+synchronous stream's descriptor lives in the table `fs.close` does not read, so the stream closes it with `closeSync` when
+`fs.close` says `EBADF`, one tick later; its `fsync` before the close fails the same way, which the class ignores, as it ignores
+an `fsync` error there. `fsync: true` and a synchronous `flushSync` call `fs.fsyncSync`. What Node 24.11.1 does wrong is kept:
+`contentMode: 'buffer'` loses its first chunk and then stops with a `TypeError`, and `periodicFlush` flushes with a null callback,
+which throws on every beat; both are the version's own, and the tests run Node's class beside this one to hold them equal.

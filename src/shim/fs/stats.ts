@@ -252,6 +252,13 @@ export function statsFor (stats: NodeStats, bigint: boolean): NodeStats | NodeBi
   return bigint ? toBigIntStats(stats) : stats
 }
 
+/** Node's all-zero `Stats` (`BigIntStats` for `bigint`): what a poll of a path that is not there hands the listener, made as any other and without the deprecation warning of `new fs.Stats`. */
+export function zeroedStats (bigint: boolean): NodeStats | NodeBigIntStats {
+  return bigint
+    ? new NewBigIntStats(0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n)
+    : new NewStats(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+}
+
 // The type of an entry, as libuv numbers them (UV_DIRENT_*).
 const UV_DIRENT_UNKNOWN = 0
 const UV_DIRENT_FILE = 1
