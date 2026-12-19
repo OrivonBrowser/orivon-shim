@@ -117,3 +117,15 @@ unchanged on POSIX. [`path.ts`](path.ts) wraps `posix` as the module's default e
 pointing back at it. The tests hold each flavour to the calls Node's own `test-path-*.js` make
 (`tests/path-posix-cases.ts`, `tests/path-win32-cases.ts`) and, on Node 24.11.1 on Linux, to Node beside it over generated
 paths and over every kind of value that is no path.
+
+**`util`'s MIME types, diff, dotenv parser and call sites are Node's code or Node's grammar, held to Node.**
+[`util-mime.ts`](util-mime.ts) is `MIMEType` and `MIMEParams` of `lib/internal/mime.js` (the WHATWG MIME Sniffing parser, with
+the parameters parsed on first use), [`myers-diff.ts`](myers-diff.ts) is `lib/internal/assert/myers_diff.js` (`myersDiff`,
+`printMyersDiff`, `printSimpleMyersDiff`: `util.diff` in [`util-diff.ts`](util-diff.ts) and `assert`'s messages share it),
+and [`dotenv.ts`](dotenv.ts) is Node's C++ dotenv grammar (`util.parseEnv`, and what `process.loadEnvFile` reads) written as
+the same steps over one string, quirks included. Each is tested against `node:util` beside it over hand-written and seeded
+inputs. [`util-call-sites.ts`](util-call-sites.ts) is the one that cannot match: `getCallSites` parses the text of the page's
+own V8 stack, so positions are the bundle's and no more frames come back than the page's `Error.stackTraceLimit`, which it
+never changes; the test parses the real stack text of a child `node` and compares it with Node's own answer for each kind of
+frame. Its `setTraceSigInt` keeps nothing, and reads `isMainThread` from the registered symbol of
+[`../worker/symbols.ts`](../worker/symbols.ts), a leaf module, rather than importing `worker-threads.ts`.
