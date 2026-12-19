@@ -74,11 +74,16 @@ export async function rejectionOf (run: () => Promise<unknown>): Promise<Coded |
 
 /**
  * An error as it is compared with Node's: constructor name, code, errno, syscall and message, with `root` taken out of
- * every path, joined by `/` or by the host's separator. The errno is the number Node on Linux gives the code: the shim
- * answers as Node on Linux, and Node on another host numbers a code by its system (tests/support/linux-errno.ts).
+ * every path, joined by `/` or by the host's separator, and the host's separator in what is left read as `/`, the
+ * separator of the shim's paths. The errno is the number Node on Linux gives the code: the shim answers as Node on
+ * Linux, and Node on another host numbers a code by its system (tests/support/linux-errno.ts).
  */
 export function shapeOf (error: Coded | undefined, root = ''): unknown {
   if (error === undefined) return undefined
-  const text = (value: string | undefined): string | undefined => value === undefined || root === '' ? value : value.replaceAll(`${root}/`, '').replaceAll(`${root}${sep}`, '')
+  const text = (value: string | undefined): string | undefined => {
+    if (value === undefined || root === '') return value
+    const inside = value.replaceAll(`${root}/`, '').replaceAll(`${root}${sep}`, '')
+    return sep === '/' ? inside : inside.replaceAll(sep, '/')
+  }
   return { name: error.constructor.name, code: error.code, errno: asLinuxErrno(error.code, error.errno), syscall: error.syscall, path: text(error.path), dest: text(error.dest), message: text(error.message) }
 }

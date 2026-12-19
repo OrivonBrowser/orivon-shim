@@ -13,6 +13,9 @@ afterEach(unloadShim)
 
 type Call = (...args: unknown[]) => unknown
 
+/** The paths whose open fails, run beside Node: a missing file on every host, a folder on Linux (Node on Windows opens a folder to write and fails the truncate instead). */
+const ON_HOST = HOST_IS_LINUX ? ['nope', 'folder'] : ['nope']
+
 type GlobalWithOrivon = typeof globalThis & { orivon: { fs: { open: (...args: unknown[]) => Promise<{ close: () => Promise<void> }> } } }
 
 /** Counts the handles opened over orivon.fs, and how many of them were closed, so a call that leaves one open shows. */
@@ -97,7 +100,7 @@ describe('truncate and fs.promises.truncate', () => {
   it('fail as the open of Node fails: a missing file is ENOENT and a folder EISDIR, both naming open and the path', async () => {
     const { fs, disk } = await seeded('worker')
     await fs.promises.mkdir('folder')
-    for (const name of ['nope', 'folder']) {
+    for (const name of ON_HOST) {
       const expected = shapeOf(thrownBy(() => { nodeFs.truncateSync(join(disk.root, name), 1) }), disk.root)
       expect(expected).toMatchObject({ syscall: 'open', path: name })
       expect(shapeOf(thrownBy(() => { fs.truncateSync(name, 1) }))).toEqual(expected)
@@ -216,7 +219,7 @@ describe('truncateSync on the page, where the twin has no handle', () => {
   it('fails as the open of Node fails, and checks its arguments as Node does', async () => {
     const { fs, disk } = await seeded('page')
     await fs.promises.mkdir('folder')
-    for (const name of ['nope', 'folder']) {
+    for (const name of ON_HOST) {
       expect(shapeOf(thrownBy(() => { fs.truncateSync(name, 1) }))).toEqual(shapeOf(thrownBy(() => { nodeFs.truncateSync(join(disk.root, name), 1) }), disk.root))
     }
     for (const length of ['3', 1.5, null]) {
