@@ -111,7 +111,7 @@ describe('crypto.hkdfSync', () => {
   it('reads the bytes of a KeyObject when called, and leaves the key as it was', () => {
     const key = createSecretKey(Buffer.from('key'))
     const before = hexOf(hkdfSync('sha256', key, 'salt', 'info', 16))
-    const exported = key.export() as Buffer
+    const exported = (key as unknown as { export: () => Buffer }).export()
     exported.fill(0)
     expect(hexOf(hkdfSync('sha256', key, 'salt', 'info', 16))).toBe(before)
   })
