@@ -112,9 +112,9 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["opendir", "opendirSync", "Dir"],
-          "note": "The folder is listed whole when it opens, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive` is ignored, as in `readdir`, `bufferSize` changes nothing, and `encoding` does not change the names, which stay strings. `opendirSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does.",
+          "note": "The folder is listed whole when it opens, and each folder inside it when its entry is read, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive`, `bufferSize` and `encoding` work as Node's do, and the entries are `fs.Dirent` objects. A `bufferSize` Node refuses raises an error there that nothing can catch and leaves the promise pending; here the promise is rejected. `opendirSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does.",
           "report": "the folder is listed whole when it opens",
           "absent": false
         },
@@ -378,16 +378,16 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["open"],
-          "note": "The `FileHandle` lacks `readLines`, `readv`, `utimes`, `chown`, `getAsyncId` and `readableWebStream`, and refuses `createReadStream` and `createWriteStream`. Its `writev` joins the buffers into one write.",
-          "report": "the FileHandle lacks readLines and other methods",
+          "note": "The `FileHandle` has every member Node's has. Its `writev` joins the buffers into one write. `readLines` gives the lines of the handle's stream to `on('line')`, `on('close')`, `close()` and `for await` as a `readline.Interface` does, but is not one: no prompt, history or `question`. `chmod` and `chown` check their arguments and set nothing, `utimes` keeps the times in the shim and not in the file, `datasync` is `sync`, and `getAsyncId` counts handles, with no async hooks behind it. `read` and `write` take their arguments one after the other, not as an options object, and `read` needs a buffer: Node allocates one when it is given none.",
+          "report": "writev joins the buffers; readLines is not an Interface",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["opendir"],
-          "note": "As `fs.opendir`: the folder is listed whole when it opens, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive` is ignored, as in `readdir`, `bufferSize` changes nothing, and `encoding` does not change the names, which stay strings.",
+          "note": "As `fs.opendir`: the folder is listed whole when it opens, and each folder inside it when its entry is read, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive`, `bufferSize` and `encoding` work as Node's do. A `bufferSize` Node refuses raises an error there that nothing can catch and leaves the promise pending; here the promise is rejected.",
           "report": "the folder is listed whole when it opens",
           "absent": false
         },

@@ -14,8 +14,8 @@
 // snapshot -- real Node's own documented hazard for concurrent fs.read/
 // fs.write on one fd, not a bug introduced here.
 //
-// SCOPE LIMIT: FileHandle#createReadStream/createWriteStream below refuse by name: no Node stream is built over
-// the handle's readable()/writable() yet.
+// FileHandle#createReadStream/createWriteStream make the stream classes of streams.ts over the handle itself, which they
+// keep open until they end (hold/release below), as Node's do.
 
 import { EventEmitter } from 'events'
 import type { FileHandle } from '../../contracts/handles.js'
@@ -25,11 +25,15 @@ import { decode, encode, encodingOf } from '../encoding.js'
 import { toBytesJoined } from '../stream-bytes.js'
 import { announce, canCreate, watchersExist } from './notices.js'
 import { openFlagged, openFlaggedSync, openRequest, type OpenRequest } from './flags.js'
-import { parseFileMode, validateFunction } from './arguments.js'
+import { parseFileMode, validateBoolean, validateFunction, validateObject } from './arguments.js'
 import { PAST_EVERY_FILE, readArguments, writeArguments } from './io-arguments.js'
 import { assertMode, confine, confineSync, fsError, guarded, pathText, type PathLike } from './paths.js'
-import { refuseShim } from '../errors.js'
 import { invalidArgType, outOfRangeError } from '../arg-errors.js'
+import { codedError } from '../node-errors.js'
+import { validatedOwner } from './argument-checks.js'
+import { ReadStream, WriteStream, type ReadStreamOptions, type WriteStreamOptions } from './streams.js'
+import { Interface as LineInterface } from './lines.js'
+import { webStreamOf } from './web-stream.js'
 import { isAppendFlag, LocalCursor, SyncLocalCursor } from './cursor.js'
 import { toUnixTimestamp } from './timestamp.js'
 import { keepTimes } from './times.js'
@@ -109,24 +113,50 @@ export function syncHandleOf (fd: number, syscall: string): SyncNodeFileHandle {
   return handle
 }
 
-/** Node's FileHandle is an event emitter, and its one event is `'close'` (emitted by the first `close()`, see below). */
+/** Node's own error for a call on a handle that is closed: not a system error, so it has no errno and no message of the OS. */
+function closedHandleError (syscall: string): Error & { code: string, syscall: string } {
+  return Object.assign(new Error('file closed'), { code: 'EBADF', syscall })
+}
+
+/** Node's ERR_INVALID_STATE: a call the handle's state does not allow. */
+function invalidState (reason: string): Error & { code: string } {
+  return codedError(Error, 'ERR_INVALID_STATE', `Invalid state: ${reason}`)
+}
+
+/** The number `getAsyncId` hands the next handle: Node's is the id its async hooks give the handle, which this shim has no hooks to give. */
+let nextAsyncId = 1
+
+/**
+ * Node's FileHandle is an event emitter, and its one event is `'close'` (emitted by the first `close()`, see below).
+ * It counts what keeps it open: the owner's own claim, each call in flight and each stream made over it. `close()` ends the
+ * owner's claim, and the file is closed once the count reaches 0, so a read begun before the close is answered and a stream
+ * over the handle ends first. From then on `fd` is `-1` and every call is `EBADF`, `file closed`, naming the call.
+ */
 export class NodeFileHandle extends EventEmitter {
-  readonly fd: number
+  /** The descriptor number the tables know this handle by, which `fd` reads until the handle is closed. */
+  private readonly descriptor: number
   private readonly handle: FileHandle
   private readonly cursor: LocalCursor
   /** True only for the root-directory handle fs/root.ts builds -- read/write/truncate short-circuit before ever reaching `this.handle`'s own (unreachable in practice) versions of them, so their fabricated Node errno codes reach the caller unmangled by guarded()'s toNodeError, which only knows how to translate a real OrivonError. */
   private readonly isRoot: boolean
   /** The confined path, which `stat()` derives `ino` from so it agrees with a stat of the same path. */
   private readonly identity: string
+  private readonly asyncId = nextAsyncId++
+  /** False once the file is closed, or on its way to be: what makes `fd` read `-1`. */
+  private live = true
+  private claims = 1
+  /** The close, from the first `close()` until the file is closed. */
+  private closing: Promise<void> | null = null
+  private settleClosing: { resolve: () => void, reject: (error: unknown) => void } | null = null
   private closeEmitted = false
+  /** `readableWebStream` was called: it is allowed once, as Node's is. */
+  private locked = false
   /** O_SYNC or O_DSYNC: every write is followed by a sync. */
   private synchronous = false
-  /** The calls started on this handle that have not settled: what `closeSync` closes behind. */
-  private readonly pending = new Set<Promise<unknown>>()
 
   private constructor (fd: number, handle: FileHandle, cursor: LocalCursor, identity: string, isRoot = false) {
     super()
-    this.fd = fd
+    this.descriptor = fd
     this.handle = handle
     this.cursor = cursor
     this.identity = identity
@@ -177,47 +207,107 @@ export class NodeFileHandle extends EventEmitter {
 
   /** `futimes`: the times are kept for the path the handle was opened on (times.ts). A static, so no member of Node's FileHandle is added. */
   static async setTimes (handle: NodeFileHandle, atime: number, mtime: number): Promise<void> {
-    const stat = await handle.track(guarded(async () => await handle.handle.stat(), { syscall: 'futime' }))
+    const stat = await handle.call('futime', async () => await guarded(async () => await handle.handle.stat(), { syscall: 'futime' }))
     keepTimes(handle.identity, stat, atime, mtime, 'futime')
   }
 
-  /** Records `operation` as in flight until it settles, and hands it back untouched. */
-  private track<T> (operation: Promise<T>): Promise<T> {
-    this.pending.add(operation)
-    const settled = (): void => { this.pending.delete(operation) }
-    operation.then(settled, settled)
-    return operation
+  /** What a stream made over the handle (streams.ts) does to keep it open until the stream ends. Statics, so no member of Node's FileHandle is added. */
+  static hold (handle: NodeFileHandle): void { handle.claims += 1 }
+
+  static release (handle: NodeFileHandle): void { handle.unclaim() }
+
+  /** The descriptor number, `-1` once the handle is closed. */
+  get fd (): number { return this.live ? this.descriptor : -1 }
+
+  getAsyncId (): number { return this.asyncId }
+
+  /** Node's `fsCall`: a closed handle fails `EBADF` naming `syscall`; an open one cannot close under the call. */
+  private async call<T> (syscall: string, operation: () => Promise<T>): Promise<T> {
+    if (!this.live) throw closedHandleError(syscall)
+    this.claims += 1
+    try {
+      return await operation()
+    } finally {
+      this.unclaim()
+    }
   }
 
-  async read (buffer: Uint8Array, offset = 0, length: number = buffer.length - offset, position: number | null = null): Promise<NodeFsReadResult> {
-    if (this.isRoot) rootReadError()
-    const bytesRead = await this.track(guarded(async () => await this.cursor.run(position, async (at) => {
-      const bytes = await this.handle.read({ position: at, length })
-      buffer.set(bytes, offset)
-      return bytes.length
-    }), { syscall: 'read' }))
-    return { bytesRead, buffer }
+  /** One claim fewer: the one that was keeping the file open being the last, it is closed now, and whoever asked to close it is told. */
+  private unclaim (): void {
+    if (this.claims <= 0) return
+    this.claims -= 1
+    if (this.claims !== 0) return
+    const settle = this.settleClosing
+    this.settleClosing = null
+    const closing = this.startClose()
+    if (settle === null) closing.catch(() => {})
+    else closing.then(settle.resolve, settle.reject)
   }
 
-  async write (buffer: Uint8Array, offset = 0, length: number = buffer.length - offset, position: number | null = null): Promise<NodeFsWriteResult> {
-    if (this.isRoot) rootWriteError()
-    const data = offset === 0 && length === buffer.length ? buffer : buffer.subarray(offset, offset + length)
-    const bytesWritten = await this.track(guarded(async () => await this.cursor.run(position, async (at) => await this.handle.write({ position: at, data })), { syscall: 'write' }))
-    if (this.synchronous) await this.sync()
-    announce(this.identity, 'change')
-    return { bytesWritten, buffer }
+  /** Closes the file now: `fd` reads `-1` from here on. */
+  private startClose (): Promise<void> {
+    this.live = false
+    return guarded(async () => { await this.handle.close() }, { syscall: 'close' })
+  }
+
+  async read (buffer: Uint8Array, offset = 0, wanted?: number, position: number | null = null): Promise<NodeFsReadResult> {
+    return await this.call('read', async () => {
+      const length = wanted ?? buffer.length - offset
+      if (this.isRoot) rootReadError()
+      const bytesRead = await guarded(async () => await this.cursor.run(position, async (at) => {
+        const bytes = await this.handle.read({ position: at, length })
+        buffer.set(bytes, offset)
+        return bytes.length
+      }), { syscall: 'read' })
+      return { bytesRead, buffer }
+    })
+  }
+
+  /** Node's FileHandle#readv: the views' bytes as one `read` as long as all of them, then cut across the views in order (as `fs.readv`, below). */
+  async readv (buffers: readonly ArrayBufferView[], position?: unknown): Promise<{ bytesRead: number, buffers: readonly ArrayBufferView[] }> {
+    return await this.call('readv', async () => {
+      assertBufferArray(buffers)
+      if (buffers.length === 0) throw noViewsError()
+      const joined = new Uint8Array(viewsLength(buffers))
+      const { bytesRead } = await this.read(joined, 0, joined.length, readvPosition(position))
+      spreadInto(buffers, joined, bytesRead)
+      return { bytesRead, buffers }
+    })
+  }
+
+  async write (buffer: Uint8Array, offset = 0, wanted?: number, position: number | null = null): Promise<NodeFsWriteResult> {
+    return await this.call('write', async () => {
+      const length = wanted ?? buffer.length - offset
+      if (this.isRoot) rootWriteError()
+      const data = offset === 0 && length === buffer.length ? buffer : buffer.subarray(offset, offset + length)
+      const bytesWritten = await guarded(async () => await this.cursor.run(position, async (at) => await this.handle.write({ position: at, data })), { syscall: 'write' })
+      if (this.synchronous) await this.sync()
+      announce(this.identity, 'change')
+      return { bytesWritten, buffer }
+    })
   }
 
   /** Real Node's FileHandle#writev: the views, in order, as one `write` -- so a null position writes at the cursor and moves it, as `write` does. */
   async writev (buffers: readonly ArrayBufferView[], position?: number | null): Promise<NodeFsWritevResult> {
-    assertBufferArray(buffers)
-    const joined = joinedViews(buffers)
-    const { bytesWritten } = await this.write(joined, 0, joined.length, typeof position === 'number' ? position : null)
-    return { bytesWritten, buffers }
+    return await this.call('writev', async () => {
+      assertBufferArray(buffers)
+      const joined = joinedViews(buffers)
+      const { bytesWritten } = await this.write(joined, 0, joined.length, typeof position === 'number' ? position : null)
+      return { bytesWritten, buffers }
+    })
   }
 
   /** Real Node's FileHandle#writeFile: the bytes go in at the current position, never truncating first, so a second call continues after the first. */
   async writeFile (data: unknown, options?: { encoding?: string | null } | string | null): Promise<void> {
+    await this.call('writeFile', async () => { await this.writeAll(data, options) })
+  }
+
+  /** Real Node's FileHandle#appendFile: an alias of writeFile, since the handle's own flags already say where a write lands. Node's closed-handle error names `writeFile` for both. */
+  async appendFile (data: unknown, options?: { encoding?: string | null } | string | null): Promise<void> {
+    await this.call('writeFile', async () => { await this.writeAll(data, options) })
+  }
+
+  private async writeAll (data: unknown, options: { encoding?: string | null } | string | null | undefined): Promise<void> {
     const bytes = encode(data, encodingOf(options))
     let written = 0
     while (written < bytes.length) {
@@ -225,67 +315,95 @@ export class NodeFileHandle extends EventEmitter {
     }
   }
 
-  /** Real Node's FileHandle#appendFile: an alias of writeFile, since the handle's own flags already say where a write lands. */
-  async appendFile (data: unknown, options?: { encoding?: string | null } | string | null): Promise<void> { await this.writeFile(data, options) }
-
   /** Real Node's FileHandle#readFile: from the current position to the end of the file, moving the position, so a second call finds nothing left. An unknown encoding fails before a byte is read. */
   async readFile (options?: { encoding?: string | null } | string | null): Promise<Uint8Array | string> {
-    const encoding = encodingOf(options)
-    decode(new Uint8Array(0), encoding)
-    const chunk = new Uint8Array(READ_CHUNK)
-    const parts: Uint8Array[] = []
-    for (;;) {
-      const { bytesRead } = await this.read(chunk, 0, READ_CHUNK)
-      if (bytesRead === 0) break
-      parts.push(chunk.slice(0, bytesRead))
-    }
-    return decode(toBytesJoined(parts), encoding)
+    return await this.call('readFile', async () => {
+      const encoding = encodingOf(options)
+      decode(new Uint8Array(0), encoding)
+      const chunk = new Uint8Array(READ_CHUNK)
+      const parts: Uint8Array[] = []
+      for (;;) {
+        const { bytesRead } = await this.read(chunk, 0, READ_CHUNK)
+        if (bytesRead === 0) break
+        parts.push(chunk.slice(0, bytesRead))
+      }
+      return decode(toBytesJoined(parts), encoding)
+    })
   }
 
   async stat (options: StatOptions & { bigint: true }): Promise<NodeBigIntStats>
   async stat (options?: StatOptions): Promise<NodeStats>
   async stat (options?: StatOptions): Promise<NodeStats | NodeBigIntStats> {
-    const bigint = wantsBigInt(options)
-    return statsFor(await this.track(guarded(async () => toNodeStats(await this.handle.stat(), this.identity), { syscall: 'fstat' })), bigint)
+    return await this.call('fstat', async () => {
+      const bigint = wantsBigInt(options)
+      return statsFor(await guarded(async () => toNodeStats(await this.handle.stat(), this.identity), { syscall: 'fstat' }), bigint)
+    })
   }
 
   async truncate (length = 0): Promise<void> {
-    if (this.isRoot) rootTruncateError()
-    await this.track(guarded(async () => { await this.handle.truncate(length) }, { syscall: 'ftruncate' }))
-    announce(this.identity, 'change')
+    await this.call('ftruncate', async () => {
+      if (this.isRoot) rootTruncateError()
+      await guarded(async () => { await this.handle.truncate(length) }, { syscall: 'ftruncate' })
+      announce(this.identity, 'change')
+    })
   }
 
   // No file-vs-directory branch, on purpose: whatever `getOrivon().fs.open` does with a directory path and flags 'r'
   // (fsync of a directory works on Linux/macOS and is EISDIR on some others) is exactly what this passes through, and
   // @seald-io/nedb's directory fsync already tolerates the platforms where opening one fails. For the ROOT (this.isRoot),
   // `this.handle` is fs/root.ts's own fake, whose sync() already resolves.
-  async sync (): Promise<void> { await this.track(guarded(async () => { await this.handle.sync() }, { syscall: 'fsync' })) }
+  async sync (): Promise<void> {
+    await this.call('fsync', async () => { await guarded(async () => { await this.handle.sync() }, { syscall: 'fsync' }) })
+  }
 
   /** Real Node's FileHandle#datasync -- fdatasync, a lighter-weight sync. orivon.fs's FileHandle contract has one durability primitive, not two (handles.ts's own FileHandle doc), so this is the same call as sync() under a second name, matching what a ported dependency expects to find. */
-  async datasync (): Promise<void> { await this.track(guarded(async () => { await this.handle.sync() }, { syscall: 'fdatasync' })) }
+  async datasync (): Promise<void> {
+    await this.call('fdatasync', async () => { await guarded(async () => { await this.handle.sync() }, { syscall: 'fdatasync' }) })
+  }
 
   /** No mode to set (permissions.ts): succeeds while the descriptor is open. */
-  async chmod (mode: unknown): Promise<void> { assertMode(mode) }
+  async chmod (mode: unknown): Promise<void> {
+    await this.call('fchmod', async () => { assertMode(mode) })
+  }
 
-  /** Node's order: the close starts, then the first call emits `'close'` (a listener's error leaves the call), then the call returns the close's promise. */
-  close (): Promise<void> {
-    openByFd.delete(this.fd)
-    const closing = guarded(async () => { await this.handle.close() }, { syscall: 'close' })
-    this.emitClose()
-    return closing
+  /** The ids are checked, as `fs.fchown` checks them, and nothing is set (ownership.ts). */
+  async chown (uid: unknown, gid: unknown): Promise<void> {
+    await this.call('fchown', async () => {
+      validatedOwner(uid, 'uid')
+      validatedOwner(gid, 'gid')
+    })
+  }
+
+  /** The times are read as `futimes` reads them (atime first), then kept for the path the handle was opened on (times.ts). */
+  async utimes (atime: unknown, mtime: unknown): Promise<void> {
+    await this.call('futimes', async () => {
+      const accessed = toUnixTimestamp(atime, 'atime')
+      const modified = toUnixTimestamp(mtime, 'mtime')
+      await NodeFileHandle.setTimes(this, accessed, modified)
+    })
   }
 
   /**
-   * `fs.closeSync`'s close: the descriptor leaves the table and `'close'` is emitted at once, and the handle closes only when every
-   * call already started on it has settled, so a write begun before the close is on disk when the handle goes. The wait is outside
-   * `guarded`: a pending call needs a slot of the queue, and the close must not hold one while it waits for it.
+   * Node's order: the close starts, then the first call emits `'close'` (a listener's error leaves the call), then the call
+   * returns the close's promise. An own property, as Node's is, so it works taken off the handle. The descriptor leaves the
+   * table at once. The file closes when no call and no stream is using it, so a write begun before the close is on disk when it goes.
    */
-  closeBehindPending (): Promise<void> {
-    openByFd.delete(this.fd)
-    const closing = Promise.allSettled([...this.pending]).then(async () => { await guarded(async () => { await this.handle.close() }, { syscall: 'close' }) })
+  readonly close = (): Promise<void> => {
+    if (!this.live) return Promise.resolve()
+    if (this.closing !== null) return this.closing
+    openByFd.delete(this.descriptor)
+    this.claims -= 1
+    if (this.claims === 0) {
+      this.closing = this.startClose().finally(this.forgetClosing)
+    } else {
+      this.closing = new Promise<void>((resolve, reject) => { this.settleClosing = { resolve, reject } }).finally(this.forgetClosing)
+    }
+    const closing = this.closing
     this.emitClose()
     return closing
   }
+
+  private readonly forgetClosing = (): void => { this.closing = null }
 
   private emitClose (): void {
     if (this.closeEmitted) return
@@ -293,21 +411,46 @@ export class NodeFileHandle extends EventEmitter {
     this.emit('close')
   }
 
-  /** Real Node's own FileHandle stream methods: no Node stream is built over the handle's readable()/writable() yet, so these refuse by name rather than return one that moves no byte. */
-  createReadStream (_opts?: { start?: number, end?: number }): never {
-    throw refuseShim(
-      'FileHandle#createReadStream', 'not-built',
-      'FileHandle#createReadStream is not built in the shim. Use fs.createReadStream(path), read() ' +
-      'positionally, or fs.readFile() for whole-file access.'
-    )
+  async [Symbol.asyncDispose] (): Promise<void> { await this.close() }
+
+  /**
+   * A byte `ReadableStream` over the rest of the file (web-stream.ts). `type` has no effect beyond a warning, and with `autoClose`
+   * the handle is closed when the stream ends. Allowed once: the handle is locked by the first call, even one that failed on its
+   * options, and the lock is not lifted when the stream ends.
+   */
+  readableWebStream (options: unknown = {}): ReadableStream<Uint8Array> {
+    if (!this.live) throw invalidState('The FileHandle is closed')
+    if (this.closing !== null) throw invalidState('The FileHandle is closing')
+    if (this.locked) throw invalidState('The FileHandle is locked')
+    this.locked = true
+    validateObject(options, 'options')
+    const { type = 'bytes', autoClose = false } = options as { type?: unknown, autoClose?: unknown }
+    validateBoolean(autoClose, 'options.autoClose')
+    if (type !== 'bytes') {
+      const emit = (globalThis as { process?: { emitWarning?: (message: string, type?: string) => void } }).process?.emitWarning
+      if (typeof emit === 'function') emit.call((globalThis as { process?: unknown }).process, 'A non-"bytes" options.type has no effect. A byte-oriented steam is always created.', 'ExperimentalWarning')
+    }
+    return webStreamOf({
+      read: async (view) => (await this.read(view, 0, view.byteLength)).bytesRead,
+      close: async () => { await this.close() },
+      hold: () => { NodeFileHandle.hold(this) },
+      release: () => { NodeFileHandle.release(this) },
+      onClose: (listener) => { this.once('close', listener) }
+    }, autoClose)
   }
 
-  createWriteStream (_opts?: { start?: number }): never {
-    throw refuseShim(
-      'FileHandle#createWriteStream', 'not-built',
-      'FileHandle#createWriteStream is not built in the shim. Use fs.createWriteStream(path), write() ' +
-      'positionally, or fs.writeFile() for whole-file access.'
-    )
+  /** `fs.ReadStream` over this handle (streams.ts): it reads from where the handle is and closes the handle when it ends, unless `autoClose` is false. */
+  createReadStream (options?: ReadStreamOptions): ReadStream {
+    return new ReadStream(undefined, { ...options, fd: this })
+  }
+
+  createWriteStream (options?: WriteStreamOptions): WriteStream {
+    return new WriteStream(undefined, { ...options, fd: this })
+  }
+
+  /** The lines of the handle's read stream (lines.ts), which is made as `createReadStream` makes it. */
+  readLines (options?: ReadStreamOptions): LineInterface {
+    return new LineInterface(this.createReadStream(options))
   }
 }
 
@@ -715,7 +858,7 @@ export function openSync (path: PathLike, flags: string | number | null = DEFAUL
 export function closeSync (fd: number): void {
   const asynchronous = openByFd.get(fd)
   if (asynchronous !== undefined) {
-    reportClose(asynchronous.closeBehindPending(), throwFailure)
+    reportClose(asynchronous.close(), throwFailure)
     return
   }
   const handle = openByFdSync.get(fd)
