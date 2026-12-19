@@ -12,7 +12,6 @@ import { nodeModuleRefusal } from '../module-proxy.js'
 const classify = (prop: string) => nodeModuleRefusal('crypto', prop)
 
 export const Certificate = refusingExport('Certificate', classify)
-export const ECDH = refusingExport('ECDH', classify)
 export const KeyObject = refusingExport('KeyObject', classify)
 export const X509Certificate = refusingExport('X509Certificate', classify)
 export const argon2 = refusingExport('argon2', classify)
@@ -31,19 +30,11 @@ export const generateKeyPairSync = refusingExport('generateKeyPairSync', classif
 export const generateKeySync = refusingExport('generateKeySync', classify)
 export const generatePrime = refusingExport('generatePrime', classify)
 export const generatePrimeSync = refusingExport('generatePrimeSync', classify)
-export const getCipherInfo = refusingExport('getCipherInfo', classify)
-export const getCurves = refusingExport('getCurves', classify)
-export const getFips = refusingExport('getFips', classify)
-export const hash = refusingExport('hash', classify)
 export const hkdf = refusingExport('hkdf', classify)
 export const hkdfSync = refusingExport('hkdfSync', classify)
 export const scrypt = refusingExport('scrypt', classify)
 export const scryptSync = refusingExport('scryptSync', classify)
-export const secureHeapUsed = refusingExport('secureHeapUsed', classify)
-export const setEngine = refusingExport('setEngine', classify)
-export const setFips = refusingExport('setFips', classify)
 export const sign = refusingExport('sign', classify)
-export const timingSafeEqual = refusingExport('timingSafeEqual', classify)
 export const verify = refusingExport('verify', classify)
 
 /**

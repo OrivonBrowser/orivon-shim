@@ -40,6 +40,20 @@ package, the shim's own modules included, has it.
 T26 in [`security-model.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/architecture/security-model.md) (A132). Closing that
 would be a `src/contracts/` change, not one here.
 
+**`crypto` members that stand on a file of their own.** [`crypto-timing-safe-equal.ts`](crypto-timing-safe-equal.ts)
+compares every byte with no early exit (a page gives no constant-time guarantee, which the table says).
+[`crypto-hash.ts`](crypto-hash.ts) is Node 24's one-shot `hash` over the page's `createHash`, so its algorithms are
+`createHash`'s and any other fails as an unknown digest. [`crypto-ecdh.ts`](crypto-ecdh.ts) is the `ECDH` class over
+`elliptic` for six curves (`createECDH` makes it, `getCurves` lists them): a private key comes from the page's random
+source, a curve OpenSSL has and the page lacks is refused by name, and any other name is Node's `Invalid EC curve name`.
+[`crypto-cipher-info.ts`](crypto-cipher-info.ts) holds Node's answer for each of the 35 names `createCipheriv` takes, read from
+Node 24, and gives `undefined` for the rest. [`crypto-openssl.ts`](crypto-openssl.ts) answers as a Node with no FIPS provider,
+no engine and no secure heap, and refuses `setFips(true)`. [`crypto-bytes.ts`](crypto-bytes.ts) is the byte-and-encoding
+rule they share: a string in an encoding or binary data in, a `Buffer` or a string out. Their tests run the same call on
+Node's own `crypto` and compare what each did (`tests/support/crypto-outcome.ts`), and
+[`../bundler/tests/crypto-one-shot-page-build.test.ts`](../bundler/tests/crypto-one-shot-page-build.test.ts) does so in the
+build a page gets, where `createHash` and `createCipheriv` are the JavaScript ones.
+
 **[`util.ts`](util.ts) stands on the `util` package, and corrects it** (`d-0074`, Orivon's Rule 6, prefer mature components):
 `format`, `inspect` and the `types` predicates are costly to get right by hand. The cost is about
 thirty small pure-JS packages in any bundle importing `util`, which is every bundle using
