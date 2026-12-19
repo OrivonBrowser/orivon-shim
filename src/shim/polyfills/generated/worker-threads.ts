@@ -11,7 +11,6 @@ import { nodeModuleRefusal } from '../module-proxy.js'
 
 const classify = (prop: string) => nodeModuleRefusal('worker_threads', prop)
 
-export const markAsUncloneable = refusingExport('markAsUncloneable', classify)
 export const postMessageToThread = refusingExport('postMessageToThread', classify)
 
 /**

@@ -1941,7 +1941,7 @@
         {
           "level": "full",
           "members": ["MessageChannel", "MessagePort", "BroadcastChannel"],
-          "note": "The platform's own.",
+          "note": "A port is Node's shape over the platform's, and a `BroadcastChannel` is the platform's with a refusal of a value that holds an uncloneable object.",
           "report": "",
           "absent": false
         },
@@ -1955,8 +1955,8 @@
         {
           "level": "different",
           "members": ["markAsUntransferable", "isMarkedAsUntransferable"],
-          "note": "The mark is recorded and `postMessage` never consults it, so a marked `ArrayBuffer` in a `transferList` is transferred anyway.",
-          "report": "a marked buffer is still transferred",
+          "note": "A port, a `Worker` and a `BroadcastChannel` of this package refuse a marked object in a `transferList` as Node does. The platform's `structuredClone` and a bare `postMessage` never read the mark.",
+          "report": "the platform's own postMessage ignores the mark",
           "absent": false
         },
         {
@@ -1989,9 +1989,23 @@
         },
         {
           "level": "unsupported",
-          "members": ["receiveMessageOnPort", "markAsUncloneable", "postMessageToThread"],
+          "members": ["postMessageToThread"],
           "note": "Refuses by name when called.",
           "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["receiveMessageOnPort"],
+          "note": "Reads what has reached the port: a message posted from this realm at once, one from another thread only after the caller returns to its event loop, so a thread that waits in `Atomics.wait` and then reads a message another thread posted finds none.",
+          "report": "a message from another thread arrives after a wait",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["markAsUncloneable"],
+          "note": "A port, a `Worker` and a `BroadcastChannel` of this package refuse a value that holds a marked object with a `DataCloneError`, as Node's do. The platform's `structuredClone` and a bare `postMessage` never read the mark.",
+          "report": "the platform's own postMessage ignores the mark",
           "absent": false
         },
         {

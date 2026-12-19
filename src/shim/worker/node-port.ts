@@ -14,8 +14,18 @@
 // rather than a fix).
 // Never patch MessagePort.prototype: every other module here keeps using
 // the real one, and a wrapped port is a distinct object holding one.
+//
+// A wrapper owns the queue of what has reached it and nobody has read: a started port delivers from it, one message
+// to a task, and `receiveMessageOnPort` takes from it synchronously. A web port delivers only by event, so a wrapper
+// reads its own port eagerly into the queue. A pair made by `createMessageChannel` has no web channel while both ends
+// stay in this realm: `postMessage` clones into the other end's queue at once, which is what lets the other end read it
+// the same turn, as Node's does. The first time either end is handed to the platform (`rawPort`, for a transfer) a web
+// channel opens, and the messages the leaving end had not read travel through it first.
 
 import { EventEmitter } from 'events'
+import { refuseUncloneable } from '../uncloneable.js'
+import { refuseUntransferable } from '../untransferable.js'
+import { codedError } from '../node-errors.js'
 
 const INTERNAL = Symbol('orivon.node-message-port')
 const wrappers = new WeakMap<MessagePort, NodeMessagePort>()
@@ -39,11 +49,43 @@ function toRaw (item: unknown): unknown {
   return item instanceof NodeMessagePort ? item.rawPort() : item
 }
 
+/** Runs `task` in a task of its own, after the microtasks and the timers already due: a delivery is never synchronous with the post that caused it. */
+function nextTask (task: () => void): void {
+  const bell = new MessageChannel()
+  bell.port1.onmessage = () => { bell.port1.close(); task() }
+  bell.port2.postMessage(null)
+}
+
+/** Every web port in a cloned message, at any depth: they must be named in a transfer list to travel again. */
+function portsIn (value: unknown, found: Set<MessagePort> = new Set(), seen: Set<object> = new Set()): MessagePort[] {
+  if (typeof value !== 'object' || value === null || seen.has(value)) return [...found]
+  seen.add(value)
+  if (value instanceof MessagePort) { found.add(value); return [...found] }
+  if (value instanceof Map) for (const [key, item] of value) { portsIn(key, found, seen); portsIn(item, found, seen) }
+  else if (value instanceof Set) for (const item of value) portsIn(item, found, seen)
+  else for (const item of Object.values(value)) portsIn(item, found, seen)
+  return [...found]
+}
+
+function wrapReceived (item: unknown): unknown {
+  return item instanceof MessagePort ? wrapPort(item) : item
+}
+
+let linkPair: (first: NodeMessagePort, second: NodeMessagePort) => void
+
 /** Node's MessagePort/MessageChannel shape (module-map.ts's worker_threads target re-exports this as both). */
 export class NodeMessagePort extends EventEmitter {
-  readonly #port: MessagePort
+  /** The web port under this one; none while a pair made by `createMessageChannel` has not left this realm. */
+  #port: MessagePort | undefined
   readonly #onActive?: ((active: boolean) => void) | undefined
   readonly #domListeners = new Map<string, Map<DomListener, (...args: any[]) => void>>()
+  /** What has reached this port and no one has read, as `event.data` carries it (ports in it are still web ports). */
+  readonly #queue: unknown[] = []
+  /** The other end of a pair that has not left this realm, and for life the end it was made with. */
+  #peer: NodeMessagePort | undefined
+  #twin: NodeMessagePort | undefined
+  #peerGone = false
+  #drainPending = false
   #started = false
   #refd = true
   #closed = false
@@ -51,12 +93,35 @@ export class NodeMessagePort extends EventEmitter {
   #onmessageAttr: DomListener | null = null
   #onmessageerrorAttr: DomListener | null = null
 
-  constructor (port: MessagePort, internal: symbol, onActive?: (active: boolean) => void) {
+  static {
+    linkPair = (first, second) => {
+      first.#peer = first.#twin = second
+      second.#peer = second.#twin = first
+    }
+  }
+
+  constructor (port: MessagePort | undefined, internal: symbol, onActive?: (active: boolean) => void) {
     if (internal !== INTERNAL) throw new TypeError('Illegal constructor')
     super()
-    this.#port = port
     this.#onActive = onActive
-    this.#port.addEventListener('close', () => { this.#onClosed() })
+    if (port !== undefined) this.#adopt(port)
+  }
+
+  /** Makes `port` this wrapper's own and reads it eagerly into the queue (Node's own port holds a message until someone reads it). */
+  #adopt (port: MessagePort): void {
+    this.#port = port
+    this.#peer = undefined
+    wrappers.set(port, this)
+    port.addEventListener('close', () => { this.#onClosed() })
+    port.onmessage = (event: MessageEvent) => {
+      this.#queue.push(event.data)
+      if (this.#started && !this.#drainPending) this.#deliverOne()
+    }
+    port.onmessageerror = (event: MessageEvent) => { if (this.#started) this.emit('messageerror', event.data) }
+    // A started port holds a Node process open as Node's own does; one nobody listens on does not.
+    if (this.#started) (port as { ref?: () => void }).ref?.()
+    else (port as { unref?: () => void }).unref?.()
+    if (this.#closed) port.close()
   }
 
   get onmessage (): DomListener | null { return this.#onmessageAttr }
@@ -145,19 +210,33 @@ export class NodeMessagePort extends EventEmitter {
   start (): void {
     if (this.#started) return
     this.#started = true
-    this.#port.onmessage = (event: MessageEvent) => {
-      this.emit('message', mapOneLevel(event.data, (item) => item instanceof MessagePort ? wrapPort(item) : item))
-    }
-    this.#port.onmessageerror = (event: MessageEvent) => { this.emit('messageerror', event.data) }
+    ;(this.#port as { ref?: () => void } | undefined)?.ref?.()
     this.#syncActive()
+    if (this.#queue.length > 0) this.#scheduleDrain()
   }
 
   /** `transferList` also takes Node's `{ transfer: [...] }` form (measured), not only a bare array. */
   postMessage (value: unknown, transferListOrOptions: readonly unknown[] | { readonly transfer?: readonly unknown[] } = []): void {
     const list = (Array.isArray(transferListOrOptions) ? transferListOrOptions : (transferListOrOptions as { readonly transfer?: readonly unknown[] }).transfer) ?? []
+    refuseUntransferable(list)
+    // Before the one-level unwrapping below, which copies a plain object and with it forgets its mark.
+    refuseUncloneable(value)
     const rawValue = mapOneLevel(value, toRaw)
     const rawTransfer = list.map(toRaw) as Transferable[]
-    this.#port.postMessage(rawValue, rawTransfer)
+    const peer = this.#peer
+    // Both ends in this realm and no port to hand over: the other end has the clone before this returns.
+    if (peer !== undefined && !rawTransfer.some((item) => item instanceof MessagePort)) {
+      const clone = structuredClone(rawValue, rawTransfer.length > 0 ? { transfer: rawTransfer } : undefined)
+      if (!this.#closed) peer.#receive(clone)
+      return
+    }
+    this.#channel().postMessage(rawValue, rawTransfer)
+  }
+
+  /** The oldest message no one has read, in Node's `{ message }` shape, or `undefined`: it is not delivered to a listener afterwards. The one reader of the queue. */
+  takeMessage (): { message: unknown } | undefined {
+    if (this.#queue.length === 0) return undefined
+    return { message: mapOneLevel(this.#queue.shift(), wrapReceived) }
   }
 
   ref (): this { this.#refd = true; this.#syncActive(); return this }
@@ -166,7 +245,9 @@ export class NodeMessagePort extends EventEmitter {
 
   close (): void {
     if (this.#closed) return
-    this.#port.close()
+    this.#port?.close()
+    const peer = this.#peer
+    if (peer !== undefined) peer.#peerClosed()
     this.#onClosed()
   }
 
@@ -179,8 +260,64 @@ export class NodeMessagePort extends EventEmitter {
     if (this.#active) { this.#active = false; this.#onActive?.(false) }
   }
 
-  /** The web MessagePort this wraps, unwrapped for a real postMessage's value or transfer list. */
-  rawPort (): MessagePort { return this.#port }
+  /** The web port this wraps, unwrapped for a real postMessage's value or transfer list: asking for it is what lets a pair leave this realm. */
+  rawPort (): MessagePort {
+    const peer = this.#peer
+    if (this.#port === undefined && peer !== undefined) {
+      const channel = new MessageChannel()
+      this.#adopt(channel.port1)
+      peer.#adopt(channel.port2)
+    }
+    this.#replay()
+    return this.#port as MessagePort
+  }
+
+  /** What this port had not delivered goes ahead of everything the other end sends from now on, through the other end's own web port. A port with no such twin keeps it (it cannot be handed on). */
+  #replay (): void {
+    const twin = this.#twin
+    const through = twin === undefined ? undefined : twin.#port
+    if (through === undefined || this.#queue.length === 0) return
+    for (const entry of this.#queue.splice(0)) {
+      try { through.postMessage(entry, portsIn(entry)) } catch { /* the twin has left already: nothing can carry it */ }
+    }
+  }
+
+  #channel (): MessagePort {
+    return this.#port ?? this.rawPort()
+  }
+
+  /** A clone from the other end of a pair in this realm. */
+  #receive (data: unknown): void {
+    if (this.#closed) return
+    this.#queue.push(data)
+    if (this.#started && !this.#closed) this.#scheduleDrain()
+  }
+
+  #peerClosed (): void {
+    if (this.#closed) return
+    this.#peerGone = true
+    this.#scheduleDrain()
+  }
+
+  #deliverOne (): void {
+    this.emit('message', mapOneLevel(this.#queue.shift(), wrapReceived))
+  }
+
+  /** One message to a task, the rest after it, so what a listener awaits has run before the next one is called, as in Node. */
+  #scheduleDrain (): void {
+    if (this.#drainPending) return
+    this.#drainPending = true
+    nextTask(() => {
+      this.#drainPending = false
+      const more = (): boolean => this.#started && !this.#closed && this.#queue.length > 0
+      try {
+        if (more()) this.#deliverOne()
+      } finally {
+        if (more()) this.#scheduleDrain()
+        else if (this.#peerGone) this.#onClosed()
+      }
+    })
+  }
 
   // Edge-triggered: on() calls this once directly and once through start(), and a caller's own
   // ref()/onActive is often a plain counter (runtime-thread.ts's liveness.ref()/unref()), which a
@@ -199,14 +336,24 @@ export function wrapPort (port: MessagePort, onActive?: (active: boolean) => voi
   let wrapper = wrappers.get(port)
   if (wrapper === undefined) {
     wrapper = new NodeMessagePort(port, INTERNAL, onActive)
-    wrappers.set(port, wrapper)
   }
   return wrapper
 }
 
+/** Two ends that read each other's messages the turn they are posted, with no web channel until one of them leaves this realm. */
 export function createMessageChannel (): { port1: NodeMessagePort, port2: NodeMessagePort } {
-  const channel = new MessageChannel()
-  return { port1: wrapPort(channel.port1), port2: wrapPort(channel.port2) }
+  const port1 = new NodeMessagePort(undefined, INTERNAL)
+  const port2 = new NodeMessagePort(undefined, INTERNAL)
+  linkPair(port1, port2)
+  return { port1, port2 }
+}
+
+/** `worker_threads.receiveMessageOnPort`: what has already reached `port` and no listener has taken; the next message, never one another thread posts while this one waits. */
+export function receiveMessageOnPort (port: unknown): { message: unknown } | undefined {
+  if (!(port instanceof NodeMessagePort)) {
+    throw codedError(TypeError, 'ERR_INVALID_ARG_TYPE', 'The "port" argument must be a MessagePort instance')
+  }
+  return port.takeMessage()
 }
 
 /** What a raw `postMessage` needs instead of a wrapped port found in a value: `workerData` and a `Worker`'s own transferList each cross this way. */
