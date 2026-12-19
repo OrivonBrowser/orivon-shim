@@ -3,6 +3,7 @@
 // become arrays, '+' is a space, a malformed escape is kept rather than
 // thrown) that URLSearchParams does not share.
 
+import { Buffer } from './buffer.js'
 import { nodeModule } from './module-proxy.js'
 
 export type ParsedUrlQuery = Record<string, string | string[]>
@@ -12,6 +13,57 @@ interface StringifyOptions { encodeURIComponent?: (text: string) => string }
 
 export function escape (text: unknown): string {
   return encodeURIComponent(typeof text === 'string' ? text : String(text))
+}
+
+/** The Buffer this package hands out, which is not the type of the platform's own. */
+type ShimBuffer = InstanceType<typeof Buffer>
+
+/** The value of a hex digit's character code, or -1: Node's `unhexTable`. */
+function hexValue (code: number): number {
+  if (code >= 0x30 && code <= 0x39) return code - 0x30
+  if (code >= 0x41 && code <= 0x46) return code - 0x37
+  if (code >= 0x61 && code <= 0x66) return code - 0x57
+  return -1
+}
+
+/**
+ * Node's `querystring.unescapeBuffer`: percent-escapes decoded to bytes, `+` a space when `decodeSpaces`. A malformed escape
+ * stays as its characters, and a character past U+00FF is cut to its low byte, as Node's own does.
+ */
+export function unescapeBuffer (s: string, decodeSpaces?: boolean): ShimBuffer {
+  const out = Buffer.allocUnsafe(s.length)
+  let index = 0
+  let outIndex = 0
+  const maxLength = s.length - 2
+  // Whether some hex escape has been decoded: if none, the buffer is as long as the string.
+  let hasHex = false
+  while (index < s.length) {
+    let currentChar = String.prototype.charCodeAt.call(s, index)
+    if (currentChar === 43 /* '+' */ && decodeSpaces) {
+      out[outIndex++] = 32
+      index++
+      continue
+    }
+    if (currentChar === 37 /* '%' */ && index < maxLength) {
+      currentChar = String.prototype.charCodeAt.call(s, ++index)
+      const hexHigh = hexValue(currentChar)
+      if (!(hexHigh >= 0)) {
+        out[outIndex++] = 37
+        continue
+      }
+      const hexLow = hexValue(String.prototype.charCodeAt.call(s, ++index))
+      if (!(hexLow >= 0)) {
+        out[outIndex++] = 37
+        index--
+      } else {
+        hasHex = true
+        currentChar = hexHigh * 16 + hexLow
+      }
+    }
+    out[outIndex++] = currentChar
+    index++
+  }
+  return hasHex ? out.subarray(0, outIndex) as ShimBuffer : out
 }
 
 /** decodeURIComponent, falling back to decoding each valid %XX byte and keeping the rest, as Node's does for a malformed escape. */
@@ -76,4 +128,7 @@ export const encode = stringify
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/querystring.js'
 
-export default nodeModule('querystring', { decode, encode, escape, parse, stringify, unescape })
+export default nodeModule('querystring', {
+  decode, encode, escape, parse, stringify, unescape,
+  unescapeBuffer
+})

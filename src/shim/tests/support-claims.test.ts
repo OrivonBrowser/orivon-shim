@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
 import { once } from 'node:events'
 import { connect, createServer as createRealServer, type Server as RealServer } from 'node:net'
 import { format as nodeFormat, inspect as nodeInspect, types as nodeTypes } from 'node:util'
-import { pathToFileURL as nodePathToFileURL } from 'node:url'
+import { fileURLToPath as nodeFileURLToPath, pathToFileURL as nodePathToFileURL } from 'node:url'
 import nodeAssert from 'node:assert'
 import nodeOs from 'node:os'
 import nodePath from 'node:path'
@@ -230,12 +230,13 @@ describe('where a member works but not as Node does', () => {
     }
   })
 
-  it('url.pathToFileURL drops a trailing slash, and fileURLToPath ignores { windows: true }', async () => {
+  it('url.pathToFileURL keeps a trailing slash, and both file URL functions read { windows: true } as Node does', async () => {
     const shim = await import('../polyfills/url.js')
-    expect(shim.pathToFileURL('/tmp/').href).toBe('file:///tmp')
-    // `windows: false` is Node's answer for a POSIX path on every host; the default takes the host's own (`file:///D:/tmp/` on Windows).
-    expect(nodePathToFileURL('/tmp/', { windows: false }).href).toBe('file:///tmp/')
-    expect((shim.fileURLToPath as (url: string, options: object) => string)('file:///C:/x/y', { windows: true })).toBe('/C:/x/y')
+    expect(shim.pathToFileURL('/tmp/').href).toBe('file:///tmp/')
+    expect(shim.pathToFileURL('/tmp/').href).toBe(nodePathToFileURL('/tmp/', { windows: false }).href)
+    expect(shim.fileURLToPath('file:///C:/x/y', { windows: true })).toBe('C:\\x\\y')
+    expect(shim.fileURLToPath('file:///C:/x/y', { windows: true })).toBe(nodeFileURLToPath('file:///C:/x/y', { windows: true }))
+    expect(shim.pathToFileURL('C:\\x y\\', { windows: true }).href).toBe(nodePathToFileURL('C:\\x y\\', { windows: true }).href)
   })
 
   it('timers/promises rejects an aborted sleep with a plain Error named AbortError, and takes a delay that is not a number', async () => {

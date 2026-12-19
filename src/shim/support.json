@@ -1494,10 +1494,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["fileURLToPath", "pathToFileURL"],
-          "note": "POSIX forms only: `{ windows: true }` is ignored, and `pathToFileURL` drops a trailing slash.",
-          "report": "only POSIX paths are handled",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -1508,10 +1508,17 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["URLPattern", "fileURLToPathBuffer", "urlToHttpOptions"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "level": "full",
+          "members": ["fileURLToPathBuffer", "urlToHttpOptions"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["URLPattern"],
+          "note": "The platform's own, as `URL` is: the page engine's pattern parser answers where Node's answers with ada, so an exotic pattern or an internationalised input may differ.",
+          "report": "",
           "absent": false
         }
       ]
@@ -1529,10 +1536,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["unescapeBuffer"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]
