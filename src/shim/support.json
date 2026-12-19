@@ -2236,7 +2236,7 @@
         {
           "level": "different",
           "members": ["Performance"],
-          "note": "The page's own `Performance` class, which now carries Node's four extra members: `timerify` records into a histogram but no `PerformanceObserver` receives its entries, `eventLoopUtilization` and `nodeTiming` are estimates read off the page's timers, and `markResourceTiming` refuses by name.",
+          "note": "The page's own `Performance` class, which carries Node's four extra members: `timerify` records into a histogram but no `PerformanceObserver` receives its entries, `eventLoopUtilization` and `nodeTiming` are estimates read off the page's timers, and `markResourceTiming` refuses by name.",
           "report": "the page's class, with estimated timings",
           "absent": false
         },
