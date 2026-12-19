@@ -88,8 +88,9 @@ for what `setTimeout`, `setInterval`, `setImmediate`, `process.nextTick` and `qu
 The wrappers are plain assignments on the global object and on `process`, made only while a hook holds a callback or
 an `AsyncLocalStorage` holds a store, never at import. The last disable puts each function back, and only where the
 global still holds the wrapper: what another party installed since stays, and the wrapper under it passes every call
-through. A function an app took before (`const { setTimeout } = globalThis`) is never seen, nor are the shim's own
-calls on the originals it holds (`globals.ts`), and a `Timeout` ended by `close()` reports no `destroy`. A native
+through. A function an app took before (`const { setTimeout } = globalThis`) is never seen, nor is a timer scheduled
+before the wrappers went on, nor are the shim's own calls on the originals it holds (`globals.ts`), and a `Timeout`
+ended by `close()` reports no `destroy`. A native
 promise, an `await` and every I/O resource are never reported, `promiseResolve` never fires, and a store does not
 follow an `await`, a `.then` or the callback of an event, a fetch, a stream or a worker message. `destroy` reaches the
 hooks from a microtask after the call that ended the resource, where Node's comes from a later turn of its loop, and for a
