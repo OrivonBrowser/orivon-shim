@@ -65,8 +65,9 @@ describe('package-backed wrappers', () => {
     expect(crypto.default.createHash).toBe(crypto.createHash)
     expect(crypto.randomUUID()).toMatch(/^[0-9a-f-]{36}$/)
     expect(crypto.default.webcrypto).toBe(globalThis.crypto)
-    const { X509Certificate } = crypto.default as unknown as { X509Certificate: () => unknown }
-    expect(refusalOf(() => X509Certificate())).toMatchObject({ name: 'OrivonShimError', api: 'crypto.X509Certificate' })
+    // Every member of Node's crypto is built, so none is a refusing stand-in: path, zlib and buffer below hold that check.
+    expect(crypto.default.X509Certificate).toBe(crypto.X509Certificate)
+    expect(typeof crypto.X509Certificate).toBe('function')
   })
 
   it('zlib round-trips gzip and refuses brotli by name', async () => {
