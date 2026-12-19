@@ -2208,7 +2208,7 @@
         {
           "level": "different",
           "members": ["performance"],
-          "note": "The page's own `performance`, whose class carries Node's four extra members: `timerify` records into a histogram but no `PerformanceObserver` receives its entries, `eventLoopUtilization` and `nodeTiming` are estimates read off the page's timers, and `markResourceTiming` checks its cache mode, then adds no entry to the timeline and answers `undefined`, where Node answers the entry.",
+          "note": "The page's own `performance`, whose class carries Node's four extra members: `timerify` records into a histogram but no `PerformanceObserver` receives its entries, `eventLoopUtilization` and `nodeTiming` are estimates read off the page's timers, and `markResourceTiming` checks its cache mode, then adds no entry to the timeline and answers `undefined`, where Node answers the entry. `performance.toJSON()` and `JSON.stringify(performance)` answer Chromium's `timeOrigin`, `timing` and `navigation`, where Node answers `nodeTiming`, `timeOrigin` and `eventLoopUtilization`. `nodeTiming.idleTime` reads 0 until `eventLoopUtilization` is first called, and `nodeStart` and `v8Start` read 0.",
           "report": "the page's performance, with estimated timings",
           "absent": false
         },
@@ -2236,7 +2236,7 @@
         {
           "level": "different",
           "members": ["Performance"],
-          "note": "The page's own `Performance` class, which carries Node's four extra members: `timerify` records into a histogram but no `PerformanceObserver` receives its entries, `eventLoopUtilization` and `nodeTiming` are estimates read off the page's timers, and `markResourceTiming` checks its cache mode, then adds no entry to the timeline and answers `undefined`, where Node answers the entry.",
+          "note": "The page's own `Performance` class, which carries Node's four extra members: `timerify` records into a histogram but no `PerformanceObserver` receives its entries, `eventLoopUtilization` and `nodeTiming` are estimates read off the page's timers, and `markResourceTiming` checks its cache mode, then adds no entry to the timeline and answers `undefined`, where Node answers the entry. `performance.toJSON()` and `JSON.stringify(performance)` answer Chromium's `timeOrigin`, `timing` and `navigation`, where Node answers `nodeTiming`, `timeOrigin` and `eventLoopUtilization`. `nodeTiming.idleTime` reads 0 until `eventLoopUtilization` is first called, and `nodeStart` and `v8Start` read 0.",
           "report": "the page's class, with estimated timings",
           "absent": false
         },

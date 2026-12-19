@@ -7,6 +7,8 @@ import { performance as nodePerformance, PerformanceObserver as NodePerformanceO
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import type { SupportTable } from '../../support-table.js'
+import { createEventLoopUtilization } from '../perf-event-loop.js'
+import { pageNodeMembers } from '../perf-timing.js'
 
 const table = JSON.parse(readFileSync(fileURLToPath(new URL('../../support.json', import.meta.url)), 'utf8')) as SupportTable
 const rowOf = (member: string): { level: string, note: string, report: string, members: readonly string[] } | undefined =>
@@ -59,5 +61,41 @@ describe('the row of PerformanceObserverEntryList and PerformanceResourceTiming'
 
   it('has a report line that says the classes are the page\'s own', () => {
     expect(row?.report).toMatch(/^the page's own classes/)
+  })
+})
+
+describe('the rows of performance and Performance', () => {
+  const rows = [rowOf('performance'), rowOf('Performance')]
+
+  it('are filed at `different`, each as a row of its own', () => {
+    expect(rows.map((row) => row?.level)).toEqual(['different', 'different'])
+    expect(rows[0]).not.toBe(rows[1])
+  })
+
+  it.each([0, 1])('row %i names what a caller meets of the members Node adds and of the page\'s own performance', (at) => {
+    const note = rows[at]?.note ?? ''
+    expect(note).toContain('adds no entry to the timeline and answers `undefined`')
+    expect(note).toContain('where Node answers the entry')
+    expect(note).toContain('`performance.toJSON()` and `JSON.stringify(performance)` answer Chromium\'s `timeOrigin`, `timing` and `navigation`')
+    expect(note).toContain('where Node answers `nodeTiming`, `timeOrigin` and `eventLoopUtilization`')
+    expect(note).toContain('`nodeTiming.idleTime` reads 0 until `eventLoopUtilization` is first called')
+    expect(note).toContain('`nodeStart` and `v8Start` read 0')
+    expect(note).not.toContain('refuses')
+  })
+
+  it('holds what the note says of Node to Node: toJSON answers nodeTiming, timeOrigin and eventLoopUtilization, and the two starts are real times', () => {
+    expect(Object.keys(nodePerformance.toJSON())).toEqual(['nodeTiming', 'timeOrigin', 'eventLoopUtilization'])
+    expect(nodePerformance.nodeTiming.nodeStart).toBeGreaterThan(0)
+    expect(nodePerformance.nodeTiming.v8Start).toBeGreaterThan(0)
+  })
+
+  it('holds what the note says of the shim to the shim: idleTime is 0 until the first eventLoopUtilization call, and the starts are 0', () => {
+    const meter = createEventLoopUtilization()
+    expect(meter.idleTime()).toBe(0)
+    meter.eventLoopUtilization()
+    expect(meter.idleTime()).toBeGreaterThanOrEqual(0)
+    const timing = pageNodeMembers().nodeTiming as { nodeStart: number, v8Start: number }
+    expect(timing.nodeStart).toBe(0)
+    expect(timing.v8Start).toBe(0)
   })
 })
