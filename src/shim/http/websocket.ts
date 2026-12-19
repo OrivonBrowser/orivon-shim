@@ -384,15 +384,17 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
     }
   }
 
-  // The state names are constants of the class and of every instance, and read-only, as Node's are.
+  // The state names are constants of the class and of every instance, and read-only, as Node's are. The prototype goes
+  // through a local name because scripts/check-page-globals.mjs reads a call whose target is a plain identifier.
+  const prototype = WebSocket.prototype
   Object.defineProperty(WebSocket, 'CONNECTING', { value: CONNECTING, enumerable: true })
   Object.defineProperty(WebSocket, 'OPEN', { value: OPEN, enumerable: true })
   Object.defineProperty(WebSocket, 'CLOSING', { value: CLOSING, enumerable: true })
   Object.defineProperty(WebSocket, 'CLOSED', { value: CLOSED, enumerable: true })
-  Object.defineProperty(WebSocket.prototype, 'CONNECTING', { value: CONNECTING, enumerable: true })
-  Object.defineProperty(WebSocket.prototype, 'OPEN', { value: OPEN, enumerable: true })
-  Object.defineProperty(WebSocket.prototype, 'CLOSING', { value: CLOSING, enumerable: true })
-  Object.defineProperty(WebSocket.prototype, 'CLOSED', { value: CLOSED, enumerable: true })
+  Object.defineProperty(prototype, 'CONNECTING', { value: CONNECTING, enumerable: true })
+  Object.defineProperty(prototype, 'OPEN', { value: OPEN, enumerable: true })
+  Object.defineProperty(prototype, 'CLOSING', { value: CLOSING, enumerable: true })
+  Object.defineProperty(prototype, 'CLOSED', { value: CLOSED, enumerable: true })
 
   return WebSocket as unknown as typeof globalThis.WebSocket
 }
