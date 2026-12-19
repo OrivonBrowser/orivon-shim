@@ -1673,8 +1673,15 @@
           "absent": false
         },
         {
+          "level": "different",
+          "members": ["CallTracker"],
+          "note": "`calls` called from a `process.on('exit')` handler works, where Node refuses it with `ERR_UNAVAILABLE_DURING_EXIT`: it reads `process._exiting`, which the shim's `process` does not set.",
+          "report": "calls works in an exit handler where Node refuses",
+          "absent": false
+        },
+        {
           "level": "full",
-          "members": ["CallTracker", "partialDeepStrictEqual"],
+          "members": ["partialDeepStrictEqual"],
           "note": "",
           "report": "",
           "absent": false
