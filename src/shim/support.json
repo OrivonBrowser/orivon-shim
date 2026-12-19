@@ -1652,10 +1652,10 @@
           "absent": false
         },
         {
-          "level": "full",
+          "level": "different",
           "members": ["throws"],
-          "note": "",
-          "report": "",
+          "note": "A message prints each value as `util.inspect` prints it here, so a value `inspect` cannot read as Node does prints differently: a Promise is always `<pending>`, a live Proxy is read through its traps, a Map or Set iterator prints `<items unknown>`, and an object a class made whose prototype was removed is named `Object`. The layout, the diff, the fields and the first line of the stack are Node's.",
+          "report": "a message that prints a Promise or Proxy differs",
           "absent": false
         },
         {
@@ -1680,15 +1680,22 @@
           "absent": false
         },
         {
-          "level": "full",
+          "level": "different",
           "members": ["partialDeepStrictEqual"],
-          "note": "",
-          "report": "",
+          "note": "A message prints each value as `util.inspect` prints it here, so a value `inspect` cannot read as Node does prints differently: a Promise is always `<pending>`, a live Proxy is read through its traps, a Map or Set iterator prints `<items unknown>`, and an object a class made whose prototype was removed is named `Object`. The layout, the diff, the fields and the first line of the stack are Node's.",
+          "report": "a message that prints a Promise or Proxy differs",
           "absent": false
         },
         {
           "level": "different",
-          "members": ["rejects", "doesNotReject"],
+          "members": ["rejects"],
+          "note": "A promise whose prototype was set to `null`, or whose `constructor` is not a function, is refused with `ERR_INVALID_ARG_TYPE`, where Node accepts it: no script can read the internal slot that makes an object a promise without attaching a handler to it (see `util.types.isPromise`). A message prints each value as `util.inspect` prints it here, so a Promise is always `<pending>` and a live Proxy is read through its traps.",
+          "report": "refuses a promise whose prototype was removed",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["doesNotReject"],
           "note": "A promise whose prototype was set to `null`, or whose `constructor` is not a function, is refused with `ERR_INVALID_ARG_TYPE`, where Node accepts it: no script can read the internal slot that makes an object a promise without attaching a handler to it (see `util.types.isPromise`).",
           "report": "refuses a promise whose prototype was removed",
           "absent": false
