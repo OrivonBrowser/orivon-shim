@@ -31,14 +31,14 @@ export interface ReadArguments {
 }
 
 /** Node's `validateOffsetLengthRead`. */
-function validateOffsetLengthRead (offset: number, length: number, bufferLength: number): void {
+export function validateOffsetLengthRead (offset: number, length: number, bufferLength: number): void {
   if (offset < 0) throw outOfRangeError('offset', '>= 0', offset)
   if (length < 0) throw outOfRangeError('length', '>= 0', length)
   if (offset + length > bufferLength) throw outOfRangeError('length', `<= ${bufferLength - offset}`, length)
 }
 
 /** Node's `validateOffsetLengthWrite`. */
-function validateOffsetLengthWrite (offset: number, length: number, byteLength: number): void {
+export function validateOffsetLengthWrite (offset: number, length: number, byteLength: number): void {
   if (offset > byteLength) throw outOfRangeError('offset', `<= ${byteLength}`, offset)
   if (length > byteLength - offset) throw outOfRangeError('length', `<= ${byteLength - offset}`, length)
   if (length < 0) throw outOfRangeError('length', '>= 0', length)
@@ -55,7 +55,7 @@ function bigintText (value: bigint): string {
 }
 
 /** Node's `validatePosition`, answered as the position a read asks the file for: `null` for "where the descriptor is" (`-1`, or none given). */
-function readPosition (position: unknown, length: number): ReadPosition {
+export function readPosition (position: unknown, length: number): ReadPosition {
   if (position === undefined || position === null) return null
   if (typeof position === 'number') {
     validateInteger(position, 'position', -1)
@@ -75,12 +75,12 @@ function readPosition (position: unknown, length: number): ReadPosition {
 interface ReadOptionsObject { offset?: unknown, length?: unknown, position?: unknown, buffer?: unknown }
 
 /** The fields of an options object, each as the destructuring default of Node's code finds it: an absent field is `undefined`. */
-function fieldsOf (options: unknown): ReadOptionsObject {
+export function fieldsOf (options: unknown): ReadOptionsObject {
   return (options ?? {}) as ReadOptionsObject
 }
 
 /** The 16 KiB buffer `fs.read` makes for a call that gave none. */
-function defaultBuffer (): ArrayBufferView {
+export function defaultBuffer (): ArrayBufferView {
   return Buffer.alloc(16384)
 }
 

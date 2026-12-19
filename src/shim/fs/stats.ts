@@ -301,6 +301,14 @@ export class Dirent {
 export type NodeDirent = Dirent
 
 /**
+ * The same entry under another name and parent: what `opendir` hands out when the names are read in an encoding (a `Buffer` for
+ * `buffer`, a string for the others) or the folder was opened with a path that is not a string (a `Buffer`, as Node's are).
+ */
+export function direntNamed (entry: Dirent, name: string | Uint8Array, parentPath: string | Uint8Array): Dirent {
+  return new Dirent(name as string, entry[kType], parentPath as string)
+}
+
+/**
  * An entry of `readdir(path, { withFileTypes: true })`. orivon.fs.readdir returns names only, so the kind comes from a
  * stat per entry; an entry that vanished between the two calls reads as neither file nor directory. `link` says the entry
  * is a symbolic link the shim keeps (links.ts): it is neither a file nor a folder, whatever its own file is.

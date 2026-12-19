@@ -119,9 +119,9 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["opendir", "opendirSync", "Dir"],
-          "note": "The folder is listed whole when it opens, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive` is ignored, as in `readdir`, `bufferSize` changes nothing, and `encoding` does not change the names, which stay strings. `opendirSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does.",
+          "note": "The folder is listed whole when it opens, and each folder inside it when its entry is read, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive`, `bufferSize` and `encoding` work as Node's do, a link is listed and never opened, and the entries are `fs.Dirent` objects. A `bufferSize` Node refuses raises an error there that nothing can catch and leaves the promise pending; here the promise is rejected. A read takes its entry when it is called, and `readSync` and `closeSync` answer at once, where Node refuses them while its handle is fetching the next batch from the folder; here they are refused only while a folder met by a recursive read is being listed. A read asked after a `close()` that is waiting is rejected `ERR_DIR_CLOSED`, where Node throws it from its queue and the promise never settles. `opendirSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does.",
           "report": "the folder is listed whole when it opens",
           "absent": false
         },
@@ -191,7 +191,7 @@
         {
           "level": "partial",
           "members": ["createReadStream", "createWriteStream"],
-          "note": "Answer an `fs.ReadStream` or `fs.WriteStream`. The `fs` and `signal` options are ignored, and a `FileHandle` given as `fd` is used by its descriptor number.",
+          "note": "Answer an `fs.ReadStream` or `fs.WriteStream`. The `fs` and `signal` options are ignored, and a `FileHandle` given as `fd` is read and written itself and kept open until the stream ends, as in Node.",
           "report": "the fs and signal options are ignored",
           "absent": false
         },
@@ -310,7 +310,7 @@
         {
           "level": "different",
           "members": ["ReadStream", "WriteStream", "FileReadStream", "FileWriteStream"],
-          "note": "`FileReadStream` and `FileWriteStream` are the same classes, as in Node. They are constructors that a library can call with `apply(this, arguments)` and subclass with its own `open()`, as graceful-fs and fs-extra do, and a `class` can extend them. They derive from the page's `stream`, which has no `_construct`, so a class opens its file itself (or waits for the `open()` that replaced its own) and destroys itself at the end, at `finish` and on an error. The `fs` and `signal` options are ignored, and a `FileHandle` given as `fd` is used by its descriptor number.",
+          "note": "`FileReadStream` and `FileWriteStream` are the same classes, as in Node. They are constructors that a library can call with `apply(this, arguments)` and subclass with its own `open()`, as graceful-fs and fs-extra do, and a `class` can extend them. They derive from the page's `stream`, which has no `_construct`, so a class opens its file itself (or waits for the `open()` that replaced its own) and destroys itself at the end, at `finish` and on an error. The `fs` and `signal` options are ignored, and a `FileHandle` given as `fd` is read and written itself and kept open until the stream ends, as in Node.",
           "report": "built on the page's stream, which has no _construct",
           "absent": false
         },
@@ -399,16 +399,16 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["open"],
-          "note": "The `FileHandle` lacks `readLines`, `readv`, `utimes`, `chown`, `getAsyncId` and `readableWebStream`, and refuses `createReadStream` and `createWriteStream`. Its `writev` joins the buffers into one write.",
-          "report": "the FileHandle lacks readLines and other methods",
+          "note": "The `FileHandle` has every member Node's has. `read`, `write`, `writeFile`, `appendFile` and `readFile` take the forms, options and checks Node's take, `writeFile` writing an iterable too, and only the size of the pieces between two looks at a `signal` differs, so an abort lands at another byte. Its `writev` joins the buffers into one write. `readLines` gives the lines of the handle's stream to `on('line')`, `on('close')`, `close()` and `for await` as a `readline.Interface` does, but is not one: no prompt, history or `question`. `chmod` and `chown` check their arguments and set nothing, `utimes` keeps the times in the shim and not in the file, `datasync` is `sync`, and `getAsyncId` counts handles, with no async hooks behind it. `createReadStream` and `createWriteStream` ignore an `fs` option, which Node refuses with `ERR_METHOD_NOT_IMPLEMENTED`. The descriptor leaves the table when `close()` is called, so `fs.fstat(fh.fd)` made while a call is still running is `EBADF`, where Node answers.",
+          "report": "writev joins the buffers; readLines is not an Interface",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["opendir"],
-          "note": "As `fs.opendir`: the folder is listed whole when it opens, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive` is ignored, as in `readdir`, `bufferSize` changes nothing, and `encoding` does not change the names, which stay strings.",
+          "note": "As `fs.opendir`: the folder is listed whole when it opens, and each folder inside it when its entry is read, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive`, `bufferSize` and `encoding` work as Node's do, and a link is listed and never opened. A `bufferSize` Node refuses raises an error there that nothing can catch and leaves the promise pending; here the promise is rejected. The `Dir` it gives is the one of `fs.opendir`, and its calls made while another is waiting differ as that row says.",
           "report": "the folder is listed whole when it opens",
           "absent": false
         },

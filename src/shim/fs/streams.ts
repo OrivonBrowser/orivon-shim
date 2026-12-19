@@ -2,8 +2,9 @@
 // `fs.createReadStream`/`fs.createWriteStream` over them. Each is a real `stream.Readable`/`Writable` whose reads and writes go
 // to a descriptor of fs/handle.ts's own table (the one `fs.open` hands out), one positional call per chunk, never over the
 // handle's readable()/writable(), which an older Orivon build's page lacks. Running over the descriptor, not those, is
-// provisional: README.md section Design notes, "createReadStream/createWriteStream". `FileHandle#createReadStream` and
-// `createWriteStream`, the instance methods, still refuse by name: these classes own their file's whole life.
+// provisional: README.md section Design notes, "createReadStream/createWriteStream". Made over a `FileHandle`
+// (`FileHandle#createReadStream`, `createWriteStream`, or `fd: handle`), a stream reads and writes through that handle and
+// holds it open until the stream is destroyed, which then closes it; the handle's own `close()` ends the stream, as in Node.
 //
 // OLD-STYLE CONSTRUCTORS, ON PURPOSE: graceful-fs (so fs-extra, and most of what reads files) takes `fs.ReadStream`, makes a
 // subclass of its own with `Object.create(ReadStream.prototype)`, replaces its `open()`, and starts the base with
@@ -35,8 +36,8 @@ export interface ReadStreamOptions {
   flags?: string | number
   mode?: number
   encoding?: string
-  /** A descriptor from `fs.open`: the stream reads it and the path is ignored. */
-  fd?: number | null
+  /** A descriptor from `fs.open`, or a `FileHandle`: the stream reads it and the path is ignored. */
+  fd?: number | NodeFileHandle | null
   autoClose?: boolean
   emitClose?: boolean
   start?: number
@@ -49,7 +50,7 @@ export interface WriteStreamOptions {
   flags?: string | number
   mode?: number
   encoding?: string
-  fd?: number | null
+  fd?: number | NodeFileHandle | null
   autoClose?: boolean
   emitClose?: boolean
   start?: number
@@ -89,14 +90,14 @@ export interface WriteStream extends Writable, FileStreamFields {
 }
 
 export interface ReadStreamConstructor {
-  new (path: PathLike | null, options?: ReadStreamOptions | string): ReadStream
-  (path: PathLike | null, options?: ReadStreamOptions | string): ReadStream
+  new (path: PathLike | null | undefined, options?: ReadStreamOptions | string): ReadStream
+  (path: PathLike | null | undefined, options?: ReadStreamOptions | string): ReadStream
   readonly prototype: ReadStream
 }
 
 export interface WriteStreamConstructor {
-  new (path: PathLike | null, options?: WriteStreamOptions | string): WriteStream
-  (path: PathLike | null, options?: WriteStreamOptions | string): WriteStream
+  new (path: PathLike | null | undefined, options?: WriteStreamOptions | string): WriteStream
+  (path: PathLike | null | undefined, options?: WriteStreamOptions | string): WriteStream
   readonly prototype: WriteStream
 }
 
@@ -107,6 +108,7 @@ const kBusy = Symbol('busy')
 const kIoDone = Symbol('ioDone')
 const kAutoClose = Symbol('autoClose')
 const kClosed = Symbol('closed')
+const kHandle = Symbol('handle')
 
 /** What a stream keeps besides Node's own fields. */
 interface Internals {
@@ -117,6 +119,8 @@ interface Internals {
   [kAutoClose]: boolean
   /** 'close' has been emitted. */
   [kClosed]: boolean
+  /** The `FileHandle` the stream was made over, which it reads, writes and closes in place of a descriptor of the table. */
+  [kHandle]?: NodeFileHandle
 }
 
 type ReadStreamInstance = ReadStream & Internals
@@ -147,7 +151,7 @@ function pathArgument (path: unknown): string | Uint8Array {
 
 /** What both constructors do before the `Readable` or `Writable` is started: say which file the stream is on. */
 function nameFile (stream: FileStreamInstance, path: unknown, options: Record<string, unknown>, defaultFlags: string): void {
-  // A `FileHandle` is its descriptor: the stream reads or writes the same one, and closes it with the stream.
+  // A `FileHandle` is read and written itself, and held open until the stream ends: its descriptor is `-1` once it is closed.
   const fd = options.fd instanceof NodeFileHandle ? options.fd.fd : options.fd
   if (fd === undefined || fd === null) {
     stream.fd = null
@@ -160,6 +164,17 @@ function nameFile (stream: FileStreamInstance, path: unknown, options: Record<st
   if (!Number.isInteger(fd)) throw outOfRangeError('fd', 'an integer', fd)
   if (fd < 0 || fd > 0x7fffffff) throw outOfRangeError('fd', '>= 0 && <= 2147483647', fd)
   stream.fd = fd
+  if (options.fd instanceof NodeFileHandle) stream[kHandle] = options.fd
+}
+
+/** A stream made over a handle keeps it open until the stream ends, and the handle ending ends the stream, as Node's does; this is done once the options have been accepted. */
+function watchHandle (stream: FileStreamInstance): void {
+  const handle = stream[kHandle]
+  if (handle === undefined) return
+  NodeFileHandle.hold(handle)
+  const onHandleClose = (): void => { stream.close() }
+  handle.once('close', onHandleClose)
+  stream.once('close', () => { handle.off('close', onHandleClose) })
 }
 
 /**
@@ -214,13 +229,15 @@ function closeFile (stream: FileStreamInstance, error: Error | null, done: (erro
   const fd = stream.fd
   if (fd === null) { done(error); return }
   stream.fd = null
+  const held = stream[kHandle]
   void (async () => {
-    const handle = asyncHandleOf(fd, 'close')
+    const handle = held ?? asyncHandleOf(fd, 'close')
     if (handle instanceof Error) { done(handle); return }
     let cause = error
     if (stream.flush === true) {
       try { await handle.sync() } catch (flushError) { cause = error ?? flushError as Error }
     }
+    if (held !== undefined) NodeFileHandle.release(held)
     try {
       await handle.close()
       done(cause)
@@ -275,6 +292,7 @@ export const ReadStream = function ReadStream (this: unknown, path: unknown, opt
   Reflect.apply(Readable, stream, [{ ...options, highWaterMark: options.highWaterMark ?? DEFAULT_CHUNK_SIZE, autoDestroy: false }])
   stream.once('end', () => { if (stream.autoClose) stream.destroy() })
   stream.once('close', () => { stream[kClosed] = true })
+  watchHandle(stream)
   stream[kReady] = begin(stream, openReadFs)
   return undefined
 } as unknown as ReadStreamConstructor
@@ -302,6 +320,7 @@ export const WriteStream = function WriteStream (this: unknown, path: unknown, o
   if (typeof options.encoding === 'string' && options.encoding !== '') stream.setDefaultEncoding(options.encoding as BufferEncoding)
   stream.once('finish', () => { if (stream.autoClose) stream.destroy() })
   stream.once('close', () => { stream[kClosed] = true })
+  watchHandle(stream)
   stream[kReady] = begin(stream, openWriteFs)
   return undefined
 } as unknown as WriteStreamConstructor
@@ -347,7 +366,7 @@ Object.defineProperty(readPrototype, '_read', {
       const wanted = stream.pos !== undefined ? Math.min(stream.end - stream.pos + 1, size) : Math.min(stream.end - stream.bytesRead + 1, size)
       if (wanted <= 0) { fromEventLoop(() => { stream.push(null) }); return }
       const buffer = Buffer.alloc(wanted)
-      const handle = asyncHandleOf(stream.fd ?? -1, 'read')
+      const handle = stream[kHandle] ?? asyncHandleOf(stream.fd ?? -1, 'read')
       let bytesRead = 0
       let failure: Error | undefined
       stream[kBusy] = true
@@ -430,7 +449,7 @@ async function writeAll (stream: WriteStreamInstance, bytes: Uint8Array, positio
   let done = 0
   let retries = 0
   while (done < bytes.length) {
-    const handle = asyncHandleOf(stream.fd ?? -1, 'write')
+    const handle = stream[kHandle] ?? asyncHandleOf(stream.fd ?? -1, 'write')
     if (handle instanceof Error) return handle
     const { bytesWritten } = await handle.write(bytes, done, bytes.length - done, position === undefined ? null : position + done)
     if (stream.destroyed) return undefined
@@ -451,8 +470,11 @@ Object.defineProperty(writePrototype, 'close', {
       if (this[kClosed]) { queueFromEventLoop(() => { callback() }); return }
       this.once('close', () => { callback() })
     }
-    // A stream that keeps its descriptor is released when it finishes.
-    if (!this.autoClose) this.once('finish', () => { this.destroy() })
+    // A stream that keeps its descriptor is released when it finishes, or now when it has.
+    if (!this.autoClose) {
+      if (this.writableFinished) this.destroy()
+      else this.once('finish', () => { this.destroy() })
+    }
     this.end()
   }
 })
