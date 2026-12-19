@@ -68,12 +68,12 @@ constants. `graceful-fs` and `random-access-file` read their open flags from it 
 
 **`url`'s file URL conversions are Node's own, over the engine's `URL`** ([`url-file.ts`](url-file.ts)):
 `fileURLToPath`, `fileURLToPathBuffer` and `pathToFileURL` are `lib/internal/url.js` and the path escaping of
-`src/node_url.cc`, with `{ windows }` read as Node reads it, drive letters, UNC hosts (an `xn--` host decoded by a
-small RFC 3492 decoder in the file), an encoded separator refused, and Node's errors. A call with no `windows` answers
+`src/node_url.cc`, with `{ windows }` read as Node reads it, drive letters, UNC hosts (an `xn--` host shown as Unicode
+by [`url-idna.ts`](url-idna.ts)'s decoder, the one the domain conversion uses), an encoded separator refused, and Node's errors. A call with no `windows` answers
 as Node does on Linux, as the app's `process.platform` says, whatever the host runs. A UNC path whose host the URL
 parser refuses throws `ERR_INVALID_URL`, where Node aborts the process. The parser is the engine's, so what Chromium and
 Node's ada disagree on is a difference these functions carry, as `URL` and `URLPattern` do (both the engine's own).
-`urlToHttpOptions` is in [`url.ts`](url.ts), and `querystring.unescapeBuffer` in [`querystring.ts`](querystring.ts).
+`urlToHttpOptions` is in [`url.ts`](url.ts).
 
 **`os` answers as a Linux x64 machine.** [`os.ts`](os.ts) keeps `platform()`, `type()` and `arch()` equal to
 `process`'s, and `userInfo()`, `version()` and `machine()` answer fixed placeholders that agree with them (a user
@@ -151,3 +151,15 @@ a label that is not plain ASCII or begins with `xn--`, keeping it from reading a
 character that ada lets stand. The tests hold the module to Node beside it over Node's own test inputs and over seeded
 sweeps (`tests/url-legacy-cases.ts`, `tests/url-legacy.test.ts`, `tests/url-legacy-sweep.test.ts`,
 `tests/url-idna.test.ts`); they run on Node's `URL`, which is ada, so Chromium's own tables are not seen by them.
+
+**`querystring` is Node's own code.** [`querystring.ts`](querystring.ts) is `lib/querystring.js` of Node 24.11.1 (`parse`,
+`stringify`, `escape`, `unescape`, `unescapeBuffer`, `decode` and `encode`) with its primordials written as the globals
+they name, and [`internal-querystring.ts`](internal-querystring.ts) its `internal/querystring` (the percent-encoder that
+`escape` and the legacy `url.format` share, and the hex-digit table `parse` reads). `parse` and `stringify` read `escape`
+and `unescape` from the module's object when they run, so an app that replaces either on `require('querystring')` changes
+them as in Node, and the functions keep Node's names (`qsEscape`, `qsUnescape`) and lengths. A malformed escape is decoded
+from the bytes `unescapeBuffer` makes, read as UTF-8 by a `TextDecoder` that keeps a leading U+FEFF, which is what
+`Buffer.prototype.toString` shows, so the answer does not depend on the page's `Buffer` decoder. `tests/querystring-differential.test.ts`
+holds every function to Node beside it over seeded input: separators and assignments of more than a character,
+`maxKeys`, a custom `decodeURIComponent` (and one that throws), a replaced `escape` or `unescape`, a lone surrogate, wide
+characters beside a malformed escape.

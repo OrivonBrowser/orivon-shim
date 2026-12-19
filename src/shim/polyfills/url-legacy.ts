@@ -26,6 +26,7 @@
 
 import { invalidArgType } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
+import { encodeStr } from './internal-querystring.js'
 import { parse as parseQuery, stringify as stringifyQuery, type ParsedUrlQuery } from './querystring.js'
 import { toASCII, toUnicode } from './url-idna.js'
 
@@ -543,64 +544,6 @@ function autoEscapeStr (rest: string): string {
   if (lastEscapedPos < rest.length) escaped += rest.slice(lastEscapedPos)
 
   return escaped
-}
-
-const hexTable: string[] = []
-for (let i = 0; i < 256; ++i) hexTable[i] = '%' + (i < 16 ? '0' : '') + i.toString(16).toUpperCase()
-
-/** Node's internal/querystring `encodeStr`: the UTF-8 percent-encoding of `str` but for the characters the table lets through. */
-function encodeStr (str: string, noEscapeTable: readonly number[]): string {
-  const len = str.length
-  if (len === 0) return ''
-
-  let out = ''
-  let lastPos = 0
-  let i = 0
-
-  outer:
-  for (; i < len; i++) {
-    let c = str.charCodeAt(i)
-
-    // ASCII
-    while (c < 0x80) {
-      if (noEscapeTable[c] !== 1) {
-        if (lastPos < i) out += str.slice(lastPos, i)
-        lastPos = i + 1
-        out += hexTable[c]
-      }
-
-      if (++i === len) break outer
-
-      c = str.charCodeAt(i)
-    }
-
-    if (lastPos < i) out += str.slice(lastPos, i)
-
-    // Multi-byte characters ...
-    if (c < 0x800) {
-      lastPos = i + 1
-      out += hexTable[0xC0 | (c >> 6)]! + hexTable[0x80 | (c & 0x3F)]!
-      continue
-    }
-    if (c < 0xD800 || c >= 0xE000) {
-      lastPos = i + 1
-      out += hexTable[0xE0 | (c >> 12)]! + hexTable[0x80 | ((c >> 6) & 0x3F)]! + hexTable[0x80 | (c & 0x3F)]!
-      continue
-    }
-    // Surrogate pair
-    ++i
-
-    if (i >= len) throw codedError(URIError, 'ERR_INVALID_URI', 'URI malformed')
-
-    const c2 = str.charCodeAt(i) & 0x3FF
-
-    lastPos = i + 1
-    c = 0x10000 + (((c & 0x3FF) << 10) | c2)
-    out += hexTable[0xF0 | (c >> 18)]! + hexTable[0x80 | ((c >> 12) & 0x3F)]! + hexTable[0x80 | ((c >> 6) & 0x3F)]! + hexTable[0x80 | (c & 0x3F)]!
-  }
-  if (lastPos === 0) return str
-  if (lastPos < len) return out + str.slice(lastPos)
-  return out
 }
 
 // Format a parsed object into a url string
