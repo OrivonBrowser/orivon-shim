@@ -57,10 +57,9 @@ export function childrenOf (node: Asn1): Asn1[] {
 
 export const hasTag = (node: Asn1 | undefined, tag: number): node is Asn1 => node !== undefined && node.tag === tag
 
+/** The big-endian integer `bytes` hold. Read through its hex text, which `BigInt` parses in time linear in the length: shifting a byte in at a time costs the square of it, and a key's numbers come from the caller. */
 export function bytesToBigInt (bytes: Uint8Array): bigint {
-  let value = 0n
-  for (const byte of bytes) value = (value << 8n) | BigInt(byte)
-  return value
+  return bytes.length === 0 ? 0n : BigInt(`0x${Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('hex')}`)
 }
 
 /** `value` big-endian, in `length` bytes when given (left-padded with zeros), else in as few as hold it (one for zero). */

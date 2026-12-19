@@ -82,6 +82,18 @@ function privateOperation (key: RsaKey, value: bigint): bigint {
 
 const publicOperation = (key: RsaKey, value: bigint): bigint => power(value, key.e, key.n)
 
+// What OpenSSL's public operation refuses before it computes: a modulus above 16384 bits, an exponent not below the
+// modulus, and above 3072 bits of modulus an exponent of more than 64 bits. The private operation has no such limits.
+const MAX_MODULUS_BITS = 16384
+const SMALL_MODULUS_BITS = 3072
+const MAX_EXPONENT_BITS = 64
+
+function publicKeyUsable (key: RsaKey): boolean {
+  const bits = bitLength(key.n)
+  if (bits > MAX_MODULUS_BITS || key.e >= key.n) return false
+  return bits <= SMALL_MODULUS_BITS || bitLength(key.e) <= MAX_EXPONENT_BITS
+}
+
 // ---------------------------------------------------------------------------------------------------- PKCS#1 v1.5
 
 /** `00 01 FF.. 00 DigestInfo`, `size` bytes, or `undefined` where the digest does not fit in it with the 11 bytes of padding. */
@@ -168,9 +180,10 @@ export function signRsa (key: RsaKey, digest: Digest | undefined, message: Uint8
   return bigIntToBytes(privateOperation(key, bytesToBigInt(encoded)), size)
 }
 
-/** `crypto.verify` for an RSA or RSA-PSS key. A signature that does not fit is `false`, never an error. */
+/** `crypto.verify` for an RSA or RSA-PSS key. A signature that does not fit, and a key OpenSSL will not run a public operation with, is `false`, never an error. */
 export function verifyRsa (key: RsaKey, digest: Digest | undefined, message: Uint8Array, signature: Uint8Array, options: RsaOptions): boolean {
   const mode = modeOf(key, digest, options, 'verify', 'crypto.verify')
+  if (!publicKeyUsable(key)) return false
   const size = sizeOf(key)
   if (signature.length !== size) return false
   const value = bytesToBigInt(signature)
