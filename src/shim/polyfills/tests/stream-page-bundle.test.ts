@@ -102,6 +102,14 @@ describe('the page stream in a page bundle', () => {
     expect(Object.keys(built.metafile.inputs).filter((input) => /node_modules\/process\//.test(input))).toEqual([])
   })
 
+  it('leaves an app\'s own `process/`, `string_decoder/` and `readable-stream` to the packages it asked for', async () => {
+    const built = await build(`import a from 'process/'\nimport b from 'string_decoder/'\nimport c from 'readable-stream'\nglobalThis.keep = [a, b, c]`)
+    const inputs = Object.keys(built.metafile.inputs)
+    expect(inputs).toContain('node_modules/process/browser.js')
+    expect(inputs.some((input) => /^node_modules\/string_decoder\/lib\//.test(input))).toBe(true)
+    expect(inputs).toContain('node_modules/readable-stream/lib/ours/browser.js')
+  })
+
   it('does not recurse when the app makes the npm `process` browser shim its global process', async () => {
     const code = await bundled(`
       import { Readable } from 'stream'
