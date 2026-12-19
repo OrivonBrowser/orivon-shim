@@ -81,6 +81,24 @@ bound sees `undefined`. `createHook` returns a hook that never fires, since no r
 reported; `express`'s `on-finished` wraps every response in an `AsyncResource` and needs no
 more. Provisional: what would settle it is the platform's `AsyncContext`, which no engine ships.
 
+**`perf_hooks` is the page's own `performance`, plus what Node adds to it.** The entry classes and `performance` are the platform's;
+`Performance`, `PerformanceObserverEntryList` and `PerformanceResourceTiming` are the platform's classes too, judged against
+Chromium's documented members, since the unit suite runs under Node and cannot show a Chromium fact. `createHistogram`
+([`perf-histogram.ts`](perf-histogram.ts)) is Node's `RecordableHistogram` over a JavaScript port of the bucket arithmetic of HdrHistogram_c, the
+library Node's native histogram is: a value counts in the bucket that keeps `figures` significant digits, `min`, `max`, the percentiles and the
+mean read the lowest, highest or middle value of that bucket, and `percentiles` walks the library's percentile iterator (a recorded 123456 reads back as
+123519). Counts live in a `Float64Array`, and the arithmetic that can pass 2^53 (the sum behind the mean, which wraps as Node's 64-bit sum does) runs in BigInt, so a histogram as
+wide as Node's answers as Node's does. `tests/perf-histogram.test.ts` holds every read, option and argument error to Node's own histogram on seeded corpora. A layout the library
+cannot hold (a `lowest` and `figures` that leave no room) throws a `RangeError` where Node ends its process, and a histogram posted to a Worker is refused by the
+page's structured clone where Node's arrives as a histogram. `monitorEventLoopDelay` ([`perf-event-loop.ts`](perf-event-loop.ts)) is Node's `ELDHistogram` filled by a
+repeating timer that records the time since its last tick in nanoseconds, never keeping the page alive; the engine clamps a page's timers, so it measures the
+page's timers and not a loop's. `eventLoopUtilization` is an estimate: the first call starts one low-rate timer whose lateness beyond four milliseconds counts as
+active time, the rest of the time since that call as idle, and lateness while the tab is hidden, which is throttling and not work, as idle, so it never reads busier
+than the loop was. The four members Node adds to `performance` ([`perf-timing.ts`](perf-timing.ts)) are defined on the platform's `Performance` class when
+`perf_hooks` loads, each only where absent: `timerify` records into its histogram but no platform `PerformanceObserver` receives its `function` entries,
+`nodeTiming` reads its milestones from the page's time origin and the time the shim loaded, and `markResourceTiming` asserts as Node does and then refuses by name,
+since a page's resource-timing buffer belongs to the browser.
+
 **`diagnostics_channel` is real JavaScript** ([`diagnostics-channel.ts`](diagnostics-channel.ts)):
 one channel per name held by a `WeakRef`, `bindStore`/`runStores` over `AsyncLocalStorage`, and
 `tracingChannel`. A subscriber that throws surfaces on the next tick, as in Node.

@@ -2201,27 +2201,45 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["performance"],
-          "note": "The page's own `performance`: Node-only members such as `timerify`, `eventLoopUtilization` and `nodeTiming` read `undefined`.",
-          "report": "the page's own performance object",
+          "note": "The page's own `performance`, whose class carries Node's four extra members: `timerify` records into a histogram but no `PerformanceObserver` receives its entries, `eventLoopUtilization` and `nodeTiming` are estimates read off the page's timers, and `markResourceTiming` refuses by name.",
+          "report": "the page's performance, with estimated timings",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": [
-            "monitorEventLoopDelay", "createHistogram", "Performance", "PerformanceObserverEntryList",
-            "PerformanceResourceTiming"
-          ],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "level": "different",
+          "members": ["monitorEventLoopDelay"],
+          "note": "Records the time between ticks of a repeating timer, which the engine clamps to four milliseconds once timers nest and to a second in a hidden tab, so it measures the page's timers and not libuv's loop; one sent to a Worker arrives as a plain object without its methods, where Node's arrives as the class.",
+          "report": "measures the page's timer, not the loop",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["constants"],
-          "note": "Data in Node, but it reads as a function that refuses when called.",
-          "report": "reads a function, not the value",
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["createHistogram"],
+          "note": "Node's histogram over the same bucket arithmetic, equal to Node's on every corpus tried; one sent to a Worker or MessagePort is refused by the page's structured clone, where Node's arrives as a histogram, and a layout the arithmetic cannot hold throws a RangeError where Node ends its process.",
+          "report": "cannot be posted to a Worker",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["Performance"],
+          "note": "The page's own `Performance` class, which now carries Node's four extra members: `timerify` records into a histogram but no `PerformanceObserver` receives its entries, `eventLoopUtilization` and `nodeTiming` are estimates read off the page's timers, and `markResourceTiming` refuses by name.",
+          "report": "the page's class, with estimated timings",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["PerformanceObserverEntryList", "PerformanceResourceTiming"],
+          "note": "The page's own classes: every member Node's has is in Chromium's documented list, which is read here, not measured, since the unit suite runs under Node.",
+          "report": "",
           "absent": false
         }
       ]
