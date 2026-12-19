@@ -54,8 +54,50 @@ export interface ProcessMembersB {}
 /** The `process` members of lane process-c: stdio, warnings, time and terminals. */
 export interface ProcessMembersC {}
 
+/** A CPU reading in microseconds: what `process.cpuUsage()` answers, and the shape of the reading it takes back. */
+export interface CpuUsage {
+  user: number
+  system: number
+}
+
+/**
+ * What a module that starts something the process waits on tells `process.getActiveResourcesInfo()`: set on the realm's
+ * global under `Symbol.for('orivon.process.resources')`. `kind` is Node's own type name for the resource (`'ProcessWrap'`
+ * for a child process, `'FSReqCallback'` for a request: a name that ends in Req, ReqWrap, ConnectWrap, ShutdownWrap,
+ * WriteWrap or SendWrap lists the owner as a request, any other as a handle); `owner` is the object `_getActiveHandles()`
+ * or `_getActiveRequests()` returns, and one with a `hasRef()` that answers `false` is not counted. The shim's own
+ * timers need no entry: they are read from their own tables.
+ */
+export interface ProcessResources {
+  add: (kind: string, owner: object) => void
+  remove: (owner: object) => void
+}
+
 /** The `process` members of lane process-d: usage, built-in modules, handles and internals. */
-export interface ProcessMembersD {}
+export interface ProcessMembersD {
+  /** Microseconds since the realm started, all of it `user`: a page cannot read its CPU time. A previous reading is checked as Node checks it and subtracted. */
+  readonly cpuUsage: (previous?: CpuUsage) => CpuUsage
+  readonly threadCpuUsage: (previous?: CpuUsage) => CpuUsage
+  /** Node's 16 keys: the CPU times as above and `maxRSS` from the engine's heap reading where it has one; the rest 0. */
+  readonly resourceUsage: () => Record<string, number>
+  readonly availableMemory: () => number
+  readonly constrainedMemory: () => number
+  /** `'Timeout'` and `'Immediate'` for each of the shim's own that is still ref'd, and the kinds a module registered. */
+  readonly getActiveResourcesInfo: () => string[]
+  readonly _getActiveHandles: () => object[]
+  readonly _getActiveRequests: () => object[]
+  /** `config`, and `constants`, `util` and `os` where the polyfills that hold them are loaded; every other name throws Node's `No such module`. */
+  readonly binding: (name: string) => unknown
+  /** The module of `id` or `node:id` where it is a Node built-in and the bundle holds it; else `undefined`. */
+  readonly getBuiltinModule: (id: string) => unknown
+  readonly loadEnvFile: (path?: string | Uint8Array | URL) => void
+  readonly _linkedBinding: (name: string) => never
+  readonly _debugProcess: (pid: number) => void
+  readonly _debugEnd: () => void
+  readonly _startProfilerIdleNotifier: () => void
+  readonly _stopProfilerIdleNotifier: () => void
+  readonly _tickCallback: () => void
+}
 
 export interface ShimProcess extends ProcessMembersA, ProcessMembersB, ProcessMembersC, ProcessMembersD {
   readonly [Symbol.toStringTag]: 'process'

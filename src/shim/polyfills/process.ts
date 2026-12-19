@@ -23,7 +23,23 @@ export const uptime = forward('uptime')
 export const hrtime = Object.assign(forward('hrtime'), { bigint: () => (current().hrtime as unknown as { bigint: () => bigint }).bigint() })
 
 // process-d
-export const {} = proc
+export const cpuUsage = forward('cpuUsage')
+export const threadCpuUsage = forward('threadCpuUsage')
+export const resourceUsage = forward('resourceUsage')
+export const availableMemory = forward('availableMemory')
+export const constrainedMemory = forward('constrainedMemory')
+export const getActiveResourcesInfo = forward('getActiveResourcesInfo')
+export const _getActiveHandles = forward('_getActiveHandles')
+export const _getActiveRequests = forward('_getActiveRequests')
+export const binding = forward('binding')
+export const getBuiltinModule = forward('getBuiltinModule')
+export const loadEnvFile = forward('loadEnvFile')
+export const _linkedBinding = forward('_linkedBinding')
+export const _debugProcess = forward('_debugProcess')
+export const _debugEnd = forward('_debugEnd')
+export const _startProfilerIdleNotifier = forward('_startProfilerIdleNotifier')
+export const _stopProfilerIdleNotifier = forward('_stopProfilerIdleNotifier')
+export const _tickCallback = forward('_tickCallback')
 
 // shared
 export const { env, argv, execArgv, platform, version, pid, ppid, title, arch } = proc

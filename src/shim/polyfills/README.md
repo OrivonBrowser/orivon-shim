@@ -106,6 +106,16 @@ export is the global itself, so a bundled `require('process') === process`. The 
 forward to the global at call time, and the data members are what the global holds when the module
 loads.
 
+**`process.getBuiltinModule`, `binding` and `loadEnvFile` read their data from slots, not imports.** `globals.ts`
+installs `process` and may import nothing, so these three look up, at call time, a function set on the realm's
+global under `Symbol.for('orivon.process.builtins')`, `'orivon.process.binding'` and `'orivon.process.parseEnv'`.
+[`process-lookups.ts`](process-lookups.ts) sets them from [`cjs-builtins.ts`](cjs-builtins.ts)'s registry as that
+module loads: a bundle that never loads the registry (nothing in it does a run-time `require`, imports `module`, or
+starts a forked child) answers `undefined` for `getBuiltinModule` and `No such module` for `constants`, `util` and
+`os`. Which ids are Node's, and the four that need the `node:` prefix, is that file's list, held to the running Node by
+`tests/process-builtins.test.ts`. What a module starts and the process should list as pending (`getActiveResourcesInfo`)
+is registered under `Symbol.for('orivon.process.resources')`; the shim's own timers need no entry.
+
 **Four members that `express` and `got` reach through their dependencies are answered, not
 refused.** `url.Url` is the legacy class (`parseurl` builds one with `new Url()`), `StringDecoder` is
 a function that `StringDecoder.call(this, encoding)` can extend (`iconv-lite` does, for every body
