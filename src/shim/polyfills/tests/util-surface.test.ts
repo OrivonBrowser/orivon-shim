@@ -74,6 +74,16 @@ describe('members the package predates', () => {
     expect(isDeepStrictEqual({ a: [1] }, { a: [1] })).toBe(true)
     expect(isDeepStrictEqual({ a: 1 }, { a: '1' })).toBe(false)
   })
+
+  it('isDeepStrictEqual tells two URLs, two WeakSets and two functions apart, as Node does', () => {
+    expect(isDeepStrictEqual(new URL('https://a.example/'), new URL('https://a.example/'))).toBe(true)
+    expect(isDeepStrictEqual(new URL('https://a.example/'), new URL('https://b.example/'))).toBe(false)
+    expect(isDeepStrictEqual(new WeakSet(), new WeakSet())).toBe(false)
+    expect(isDeepStrictEqual(() => 1, () => 1)).toBe(false)
+    const same = new WeakSet()
+    expect(isDeepStrictEqual(same, same)).toBe(true)
+    expect(util.isDeepStrictEqual).toBe(isDeepStrictEqual)
+  })
 })
 
 // A287: real only on the package's default export, so named here too --

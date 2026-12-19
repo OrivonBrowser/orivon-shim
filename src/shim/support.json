@@ -1384,10 +1384,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["isDeepStrictEqual"],
-          "note": "`isDeepStrictEqual` returns `true` for two different `URL`s and two `WeakSet`s.",
-          "report": "equal for two different URLs or two WeakSets",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {

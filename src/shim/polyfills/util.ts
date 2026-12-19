@@ -14,7 +14,7 @@ import { nodeModule } from './module-proxy.js'
 // util-a
 // util-b
 // util-c
-import { isDeepEqual } from './deep-equal.js'
+import { isDeepStrictEqual } from './deep-equal.js'
 // util-d
 import * as brandChecks from './brand-checks.js'
 
@@ -86,7 +86,7 @@ export const format = utilPackage.format
 export const inspect = utilPackage.inspect
 // util-b
 // util-c
-export function isDeepStrictEqual (a: unknown, b: unknown): boolean { return isDeepEqual(a, b, true) }
+export { isDeepStrictEqual }
 // util-d
 export const callbackify = utilPackage.callbackify
 export const deprecate = utilPackage.deprecate
