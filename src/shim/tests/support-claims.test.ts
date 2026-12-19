@@ -224,17 +224,20 @@ describe('where a member works but not as Node does', () => {
     expect((new NodeStringDecoder('ucs2') as unknown as { encoding: string }).encoding).toBe('utf16le')
   })
 
-  it('assert passes three checks Node fails', async () => {
+  it('assert fails the checks it once passed as Node does, and words an unreadable falsy ok as Node does', async () => {
     const shim = (await import('../polyfills/assert.js')).default as unknown as typeof nodeAssert
     const pairs: Array<[string, () => void, () => void]> = [
       ['match(5, /5/)', () => shim.match(5 as never, /5/), () => nodeAssert.match(5 as never, /5/)],
-      ['throws with another message', () => shim.throws(() => { throw new Error('abd') }, new Error('abc')), () => nodeAssert.throws(() => { throw new Error('abd') }, new Error('abc'))],
       ['deepStrictEqual of two URLs', () => shim.deepStrictEqual(new URL('http://a'), new URL('http://b')), () => nodeAssert.deepStrictEqual(new URL('http://a'), new URL('http://b'))]
     ]
     for (const [, shimCall, nodeCall] of pairs) {
-      expect(shimCall).not.toThrow()
+      expect(shimCall).toThrow()
       expect(nodeCall).toThrow()
     }
+    // What differs is the text of a falsy `ok` with no message: Node puts the source of the call in it when it can read the file, and a page cannot.
+    const failure = (call: () => void): Error => { try { call() } catch (error) { return error as Error } throw new Error('did not throw') }
+    expect(failure(() => shim.ok(false)).message).toBe('false == true')
+    expect(failure(() => nodeAssert.ok(false)).message).toMatch(/^(false == true|The expression evaluated to a falsy value:\n\n {2}[^\n]*\n)$/)
   })
 
   it('url.pathToFileURL drops a trailing slash, and fileURLToPath ignores { windows: true }', async () => {

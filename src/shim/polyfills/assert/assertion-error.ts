@@ -34,6 +34,7 @@ import { myersDiff, printMyersDiff, printSimpleMyersDiff } from '../myers-diff.j
 import { validateObject } from '../util-argument-checks.js'
 import { isError } from '../util-inspect-bindings.js'
 import { inspect } from '../util-inspect.js'
+import { nullPrototype } from './argument-checks.js'
 import type { DiffMode } from './options.js'
 
 /** One recorded failure of an `AssertionError`'s `details` option: the fields Node copies under numbered names. */
@@ -90,11 +91,11 @@ function isErrorStackTraceLimitWritable (): boolean {
 /** A plain copy of an error (and of its `cause`, when that is an error too), so the stacks of the copies stay out of the message. */
 function copyError (source: Error): Error {
   const target = Object.assign({ __proto__: Object.getPrototypeOf(source) as object | null }, source) as Error
-  Object.defineProperty(target, 'message', { __proto__: null, value: source.message })
+  Object.defineProperty(target, 'message', nullPrototype({ value: source.message }))
   if (Object.prototype.hasOwnProperty.call(source, 'cause')) {
     let { cause } = source
     if (isError(cause)) cause = copyError(cause as Error)
-    Object.defineProperty(target, 'cause', { __proto__: null, value: cause })
+    Object.defineProperty(target, 'cause', nullPrototype({ value: cause }))
   }
   return target
 }
@@ -381,13 +382,12 @@ export class AssertionError extends Error {
     if (writable) Error.stackTraceLimit = limit
 
     this.generatedMessage = !message
-    Object.defineProperty(this, 'name', {
-      __proto__: null,
+    Object.defineProperty(this, 'name', nullPrototype({
       value: 'AssertionError [ERR_ASSERTION]',
       enumerable: false,
       writable: true,
       configurable: true
-    })
+    }))
     this.code = 'ERR_ASSERTION'
     if (details) {
       this.actual = undefined

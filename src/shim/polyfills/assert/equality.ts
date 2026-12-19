@@ -38,6 +38,12 @@ import { AssertionError, innerFail } from './assertion-error.js'
 import { diffOf, kOptions } from './options.js'
 import type { AssertOptions } from './options.js'
 
+const regExpExec = RegExp.prototype.exec
+/** `RegExp.prototype.exec` as it stood when this module loaded, whatever an app does to the one it has since. */
+function RegExpPrototypeExec (regexp: RegExp, string: string): RegExpExecArray | null {
+  return Reflect.apply(regExpExec, regexp, [string]) as RegExpExecArray | null
+}
+
 let warned = false
 
 /** Whether the instance a method was called on asked for `skipPrototype`: `undefined` when it is no instance. */
@@ -50,7 +56,7 @@ function getErrMessage (_fn: Function): string | undefined {
   return undefined
 }
 
-function innerOk (fn: Function, argLen: number, value: unknown, message: unknown): void {
+export function innerOk (fn: Function, argLen: number, value: unknown, message: unknown): void {
   if (!value) {
     let generatedMessage = false
 
@@ -79,11 +85,6 @@ function innerOk (fn: Function, argLen: number, value: unknown, message: unknown
 /** The callable `assert(value, message)` and `assert.ok`. */
 export function ok (...args: unknown[]): void {
   innerOk(ok, args.length, args[0], args[1])
-}
-
-/** `Assert.prototype.ok`: a function of its own, as Node keeps it apart from the module's callable. */
-export const okMethod: (...args: unknown[]) => void = function ok (...args: unknown[]): void {
-  innerOk(okMethod, args.length, args[0], args[1])
 }
 
 /** `assert.strict(value, message)`, the callable of the strict variant. */
@@ -273,7 +274,7 @@ function internalMatch (string: unknown, regexp: unknown, message: unknown, fn: 
     throw invalidArgType('regexp', 'an instance of RegExp', regexp)
   }
   const match = operator === 'match'
-  if (typeof string !== 'string' || (regexp.exec(string) !== null) !== match) {
+  if (typeof string !== 'string' || (RegExpPrototypeExec(regexp as RegExp, string) !== null) !== match) {
     if (message instanceof Error) {
       throw message
     }

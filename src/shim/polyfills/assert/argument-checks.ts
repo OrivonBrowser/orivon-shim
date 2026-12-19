@@ -34,3 +34,8 @@ export function validateOneOf (value: unknown, name: string, allowed: readonly s
     throw invalidArgValue(name, value, `must be one of: ${allowed.map((entry) => `'${entry}'`).join(', ')}`)
   }
 }
+
+/** A descriptor (or options object) with no prototype, so nothing an app adds to `Object.prototype` is read through it. */
+export function nullPrototype<T extends object> (value: T): T {
+  return Object.setPrototypeOf(value, null) as T
+}
