@@ -1,6 +1,7 @@
-// The errors `assert`'s methods throw before they compare anything, worded as Node 24.11.1's `internal/errors` words them:
-// `ERR_INVALID_ARG_TYPE` over a list of accepted types, `ERR_INVALID_ARG_VALUE`, `ERR_INVALID_RETURN_VALUE`,
-// `ERR_AMBIGUOUS_ARGUMENT`, `ERR_MISSING_ARGS` and `ERR_UNAVAILABLE_DURING_EXIT`. `src/shim/arg-errors.ts` words the
+// The errors `assert`'s methods and the `Assert` class throw before they compare anything, worded as Node 24.11.1's
+// `internal/errors` words them: `ERR_INVALID_ARG_TYPE` over a list of accepted types, `ERR_INVALID_ARG_VALUE`,
+// `ERR_INVALID_RETURN_VALUE`, `ERR_AMBIGUOUS_ARGUMENT`, `ERR_MISSING_ARGS`, `ERR_CONSTRUCT_CALL_REQUIRED` and
+// `ERR_UNAVAILABLE_DURING_EXIT`, with the checks that raise them. `src/shim/arg-errors.ts` words the
 // single-type case; the list form and the specific-type text of a received object are here because `assert` is where a
 // value of any kind arrives (a thrown value, a rejected promise's reason, a function's return).
 //
@@ -27,7 +28,7 @@
 
 import { outOfRangeError } from '../../arg-errors.js'
 import { codedError } from '../../node-errors.js'
-import { inspect } from '../util.js'
+import { inspect } from '../util-inspect.js'
 
 type Coded<E extends Error> = E & { code: string }
 
@@ -130,6 +131,11 @@ export function missingArgs (...names: string[]): Coded<TypeError> {
   return codedError(TypeError, 'ERR_MISSING_ARGS', `The ${formatList(quoted, 'and')} argument${names.length > 1 ? 's' : ''} must be specified`)
 }
 
+/** `ERR_CONSTRUCT_CALL_REQUIRED`: a class called as a function. */
+export function constructCallRequired (name: string): Coded<TypeError> {
+  return codedError(TypeError, 'ERR_CONSTRUCT_CALL_REQUIRED', `Class constructor ${name} cannot be invoked without \`new\``)
+}
+
 /** `ERR_UNAVAILABLE_DURING_EXIT`: a call made while the process runs its exit handlers. */
 export function unavailableDuringExit (): Coded<Error> {
   return codedError(Error, 'ERR_UNAVAILABLE_DURING_EXIT', 'Cannot call function in process exit handler')
@@ -146,4 +152,11 @@ export function validateUint32 (value: unknown, name: string, positive = false):
   if (!Number.isInteger(value)) throw outOfRangeError(name, 'an integer', value)
   const min = positive ? 1 : 0
   if (value < min || value > 4_294_967_295) throw outOfRangeError(name, `>= ${min} && <= 4294967295`, value)
+}
+
+/** `value` must be one of `allowed`, as `validateOneOf` of Node's `internal/validators` checks it. */
+export function validateOneOf (value: unknown, name: string, allowed: readonly string[]): void {
+  if (!allowed.includes(value as string)) {
+    throw invalidArgValue(name, value, `must be one of: ${allowed.map((entry) => `'${entry}'`).join(', ')}`)
+  }
 }

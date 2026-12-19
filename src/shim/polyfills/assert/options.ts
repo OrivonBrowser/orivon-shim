@@ -17,3 +17,8 @@ export const kOptions = Symbol('options')
 export function diffOf (self: unknown): DiffMode | undefined {
   return (self as { [kOptions]?: AssertOptions } | null | undefined)?.[kOptions]?.diff
 }
+
+/** A descriptor (or options object) with no prototype, so nothing an app adds to `Object.prototype` is read through it. */
+export function nullPrototype<T extends object> (value: T): T {
+  return Object.setPrototypeOf(value, null) as T
+}

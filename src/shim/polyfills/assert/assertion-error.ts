@@ -34,8 +34,7 @@ import { myersDiff, printMyersDiff, printSimpleMyersDiff } from '../myers-diff.j
 import { validateObject } from '../util-argument-checks.js'
 import { isError } from '../util-inspect-bindings.js'
 import { inspect } from '../util-inspect.js'
-import { nullPrototype } from './argument-checks.js'
-import type { DiffMode } from './options.js'
+import { nullPrototype, type DiffMode } from './options.js'
 
 /** One recorded failure of an `AssertionError`'s `details` option: the fields Node copies under numbered names. */
 export interface AssertionDetail { message?: unknown, actual?: unknown, expected?: unknown, operator?: string, stack?: unknown }

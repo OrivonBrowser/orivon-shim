@@ -29,7 +29,7 @@
 import { nodeModule } from './module-proxy.js'
 import { deprecate } from './util-deprecate.js'
 // assert-a
-import { constructCallRequired, nullPrototype, validateOneOf } from './assert/argument-checks.js'
+import { constructCallRequired, validateOneOf } from './assert/argument-errors.js'
 import { AssertionError } from './assert/assertion-error.js'
 import {
   deepEqual,
@@ -48,7 +48,7 @@ import {
   strictEqual
 } from './assert/equality.js'
 import { okMethod } from './assert/ok-method.js'
-import { kOptions } from './assert/options.js'
+import { kOptions, nullPrototype } from './assert/options.js'
 import type { AssertOptions } from './assert/options.js'
 // assert-b
 import { CallTracker as UndeprecatedCallTracker } from './assert/call-tracker.js'

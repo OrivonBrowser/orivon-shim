@@ -195,8 +195,9 @@ holds the members, their order, their identities and the options of `Assert` to 
 `expectsNoError`, `getActual` and `waitForActual`, so a class, a RegExp, a validation function, an object of values and an Error
 are compared as Node compares them and the messages are Node's; [`call-tracker.ts`](assert/call-tracker.ts) is
 `internal/assert/calltracker.js`; [`partial.ts`](assert/partial.ts) is `partialDeepStrictEqual` over `isPartialStrictEqual`;
-[`argument-errors.ts`](assert/argument-errors.ts) words the argument errors they raise (`ERR_INVALID_ARG_TYPE` over a list of
-types, `ERR_AMBIGUOUS_ARGUMENT`, `ERR_INVALID_RETURN_VALUE`, `ERR_MISSING_ARGS`, `ERR_UNAVAILABLE_DURING_EXIT`). Node calls the
+[`argument-errors.ts`](assert/argument-errors.ts) words the argument errors every `assert` method and the `Assert` class raise
+(`ERR_INVALID_ARG_TYPE` over a list of types, `ERR_AMBIGUOUS_ARGUMENT`, `ERR_INVALID_RETURN_VALUE`, `ERR_MISSING_ARGS`,
+`ERR_CONSTRUCT_CALL_REQUIRED`, `ERR_UNAVAILABLE_DURING_EXIT`). Node calls the
 checks of a thrown value as plain functions, so the `diff` option of an `Assert` instance never reaches them, and here it does
 not either; `partialDeepStrictEqual` reads it from the instance it was taken from, through [`options.ts`](assert/options.ts).
 `CallTracker` refuses `calls` while `process._exiting` is true, read when it is called. `rejects` and `doesNotReject` accept what
