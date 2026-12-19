@@ -898,7 +898,10 @@ describe('two realms around each other', () => {
     const { fs, disk: made } = await load()
     const second = await anotherRealm()
     const held = holdEntryCreation(2)
+    // Each realm lists the folder with calls that finish in either order, so `other` starts once `first` is parked: the gate
+    // numbers the realms in the order they arrive, and `release(1)` must free `other`.
     const first = fs.promises.symlink('one', 'a')
+    await held.whenParked(1)
     const other = second.promises.symlink('two', 'b')
     await held.whenParked(2)
     held.release(1)
