@@ -1611,22 +1611,43 @@
           "level": "full",
           "members": [
             "AssertionError", "ok", "equal", "notEqual", "strictEqual", "notStrictEqual", "deepEqual",
-            "notDeepEqual", "notDeepStrictEqual", "doesNotThrow", "doesNotReject", "fail", "strict"
+            "notDeepEqual", "notDeepStrictEqual", "fail", "strict"
           ],
           "note": "Pass and fail decisions match Node. The message has no source expression and no diff.",
           "report": "",
           "absent": false
         },
         {
+          "level": "full",
+          "members": ["doesNotThrow", "doesNotReject"],
+          "note": "Pass and fail decisions match Node. The message has no source expression and no diff.",
+          "report": "",
+          "absent": false
+        },
+        {
           "level": "partial",
-          "members": ["throws", "rejects", "match", "deepStrictEqual"],
-          "note": "Each passes in a case where Node fails: `throws(fn, new Error('abc'))` when `fn` throws `Error('abd')`, `match(5, /5/)`, `rejects(() => { throw new Error('sync') })`, and `deepStrictEqual` of two different `URL`s, `WeakSet`s or functions.",
+          "members": ["match", "deepStrictEqual"],
+          "note": "`match(5, /5/)` passes where Node fails. A failed `deepStrictEqual` carries a message with no diff.",
+          "report": "match accepts a non-string, no diff in the message",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["throws", "rejects"],
+          "note": "Each passes in a case where Node fails: `throws(fn, new Error('abc'))` when `fn` throws `Error('abd')`, and `rejects(() => { throw new Error('sync') })`.",
           "report": "some checks pass that Node fails",
           "absent": false
         },
         {
           "level": "unsupported",
-          "members": ["Assert", "CallTracker", "doesNotMatch", "ifError", "partialDeepStrictEqual"],
+          "members": ["Assert", "doesNotMatch", "ifError"],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["CallTracker", "partialDeepStrictEqual"],
           "note": "Refuses by name when called.",
           "report": "not built: a call throws by name",
           "absent": false

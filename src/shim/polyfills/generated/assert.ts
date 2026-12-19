@@ -12,10 +12,8 @@ import { nodeModuleRefusal } from '../module-proxy.js'
 const classify = (prop: string) => nodeModuleRefusal('assert', prop)
 
 export const Assert = refusingExport('Assert', classify)
-export const CallTracker = refusingExport('CallTracker', classify)
 export const doesNotMatch = refusingExport('doesNotMatch', classify)
 export const ifError = refusingExport('ifError', classify)
-export const partialDeepStrictEqual = refusingExport('partialDeepStrictEqual', classify)
 
 /**
  * Node `assert` members this file has no stand-in for: real Node exposes each
