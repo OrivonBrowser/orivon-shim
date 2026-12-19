@@ -11,6 +11,7 @@ import { connect, createServer as createRealServer, type Server as RealServer } 
 import { format as nodeFormat, inspect as nodeInspect, types as nodeTypes } from 'node:util'
 import { pathToFileURL as nodePathToFileURL } from 'node:url'
 import nodeAssert from 'node:assert'
+import nodeOs from 'node:os'
 import nodePath from 'node:path'
 import { StringDecoder as NodeStringDecoder } from 'node:string_decoder'
 import { setTimeout as nodeSleep } from 'node:timers/promises'
@@ -266,6 +267,13 @@ describe('where a member works but not as Node does', () => {
   it('os answers placeholders and module lists what is mapped', async () => {
     const os = await import('../polyfills/os.js')
     expect([os.platform(), os.arch(), os.freemem(), os.loadavg(), os.networkInterfaces(), os.uptime()]).toEqual(['linux', 'x64', Number.MAX_VALUE, [], {}, 0])
+    expect([os.version(), os.machine(), os.userInfo().username, os.userInfo().uid]).toEqual(['#1 SMP PREEMPT_DYNAMIC', 'x86_64', 'user', 1000])
+    expect(os.version()).not.toBe(nodeOs.version())
+    // A pid no process has: Node asks the system and throws, the shim answers the normal priority, and setPriority keeps nothing.
+    expect(() => nodeOs.getPriority(2 ** 31 - 1)).toThrow()
+    expect(os.getPriority(2 ** 31 - 1)).toBe(0)
+    os.setPriority(10)
+    expect(os.getPriority()).toBe(0)
     const module = (await import('../polyfills/module.js')).default as unknown as { builtinModules: string[], isBuiltin: (name: string) => boolean }
     expect(module.builtinModules).toEqual(expect.arrayContaining(['electron', 'node:sqlite']))
     expect([module.isBuiltin('electron'), module.isBuiltin('v8'), module.isBuiltin('node:sqlite'), module.isBuiltin('sqlite')]).toEqual([true, false, true, false])
