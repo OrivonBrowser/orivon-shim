@@ -35,14 +35,21 @@ import {
 
 // lane c
 import {
-  SourceMap,
+  constants,
   enableCompileCache,
-  findSourceMap,
   flushCompileCache,
-  getCompileCacheDir,
+  getCompileCacheDir
+} from './module-compile-cache.js'
+import {
+  findSourceMap
+} from './module-find-source-map.js'
+import {
+  SourceMap
+} from './module-source-map.js'
+import {
   getSourceMapsSupport,
   setSourceMapsSupport
-} from './generated/module.js'
+} from './module-source-maps.js'
 
 // lane d
 import {
@@ -82,6 +89,18 @@ export {
   globalPaths
 }
 
+// lane c
+export {
+  SourceMap,
+  constants,
+  enableCompileCache,
+  findSourceMap,
+  flushCompileCache,
+  getCompileCacheDir,
+  getSourceMapsSupport,
+  setSourceMapsSupport
+}
+
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/module.js'
 
@@ -109,6 +128,7 @@ Object.assign(Module, {
 
   // lane c
   SourceMap,
+  constants,
   enableCompileCache,
   findSourceMap,
   flushCompileCache,

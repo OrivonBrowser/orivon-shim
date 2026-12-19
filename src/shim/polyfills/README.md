@@ -156,3 +156,25 @@ unchanged on POSIX. [`path.ts`](path.ts) wraps `posix` as the module's default e
 pointing back at it. The tests hold each flavour to the calls Node's own `test-path-*.js` make
 (`tests/path-posix-cases.ts`, `tests/path-win32-cases.ts`) and, on Node 24.11.1 on Linux, to Node beside it over generated
 paths and over every kind of value that is no path.
+
+**`module`'s source maps and compile cache.** `SourceMap` ([`module-source-map.ts`](module-source-map.ts)) is Node
+24.11.1's class (`lib/internal/source_map/source_map.js`) with its primordials written as the methods they call: the
+parser, `findEntry`, `findOrigin`, index maps with `sections` and the base64 VLQ decoder are Node's own, so each answer
+and each error of a bad payload is Node's; the V8 and Blink notices of that file stay at its top.
+`setSourceMapsSupport` and `getSourceMapsSupport` ([`module-source-maps.ts`](module-source-maps.ts)) keep Node's one
+flag as a frozen object with no prototype, checked as Node checks it, in a file of its own so that
+`process.sourceMapsEnabled` and `process.setSourceMapsEnabled` can read and write the same flag. `findSourceMap`
+([`module-find-source-map.ts`](module-find-source-map.ts)) sees only a file the shim's loader evaluated while the flag
+was on: the loader hands each file to `observeSourceMap`, which reads its last `//# sourceMappingURL=` (a data URL, or a
+file beside it in the app's own fs; a file under `node_modules` only with `nodeModules`) and its `//# sourceURL=`.
+Node takes both from the engine's own scan of the script, which never reads a string; here they are found by pattern
+with the engine's rules for a value, and a `//#` after code inside a string or a comment on its line is skipped, so
+only one inside a template literal or a block comment that spans lines is taken for a comment. `generatedCode` is kept
+and does nothing, since code a page passes to `eval` is never seen, the page's own bundle and ES modules never reach the
+loader, and `error.stack` is never rewritten. The compile cache ([`module-compile-cache.ts`](module-compile-cache.ts))
+answers as Node does with the cache switched off: a page has no code cache, so `enableCompileCache()` reports
+`DISABLED`, `getCompileCacheDir()` is `undefined` and `flushCompileCache()` has nothing to write, each with Node's
+argument checks. `module.constants` is Node's `{ compileCacheStatus }`.
+`tests/module-source-map.test.ts`, `module-source-maps.test.ts`, `module-find-source-map.test.ts` and
+`module-compile-cache.test.ts` run Node beside each (the flag and the cache in a child process, since turning source
+maps on changes how Node writes its own errors).
