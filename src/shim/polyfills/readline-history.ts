@@ -244,11 +244,11 @@ export class ReplHistory {
     return this[kHistory].length !== this[kIndex] && this[kHistory].length > 0
   }
 
-  navigateToPrevious (substringSearch = ''): string | null {
+  navigateToPrevious (substringSearch: string | null = ''): string | null {
     if (!this.canNavigateToPrevious()) {
       return null
     }
-    const search = substringSearch
+    const search = substringSearch || ''
     let index = this[kIndex] + 1
 
     while (
