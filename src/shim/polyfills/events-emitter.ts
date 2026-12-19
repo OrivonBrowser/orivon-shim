@@ -576,5 +576,5 @@ function spliceOne (list: unknown[], index: number): void {
   list.pop()
 }
 
-export { Emitter as EventEmitter }
+export { Emitter as EventEmitter, kCapture }
 export type { EmitterFunction, EmitterOptions }

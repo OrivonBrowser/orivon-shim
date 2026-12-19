@@ -464,10 +464,8 @@ describe('captureRejections', () => {
   it('takes its default from EventEmitter.captureRejections when that is set on the function', async () => {
     const fromDefault = async (EE: EmitterClass): Promise<unknown[]> => {
       const holder = EE as unknown as { captureRejections: boolean }
-      const original = Object.getOwnPropertyDescriptor(EE, 'captureRejections')
       const previous = holder.captureRejections
-      if (EE === shimClass) Object.defineProperty(EE, 'captureRejections', { value: true, writable: true, configurable: true })
-      else holder.captureRejections = true
+      holder.captureRejections = true
       try {
         return await trace(EE, (_, out) => {
           const emitter = new EE()
@@ -480,9 +478,7 @@ describe('captureRejections', () => {
           off.emit('x')
         })
       } finally {
-        if (EE === shimClass) {
-          if (original === undefined) delete (EE as unknown as Record<string, unknown>).captureRejections
-        } else holder.captureRejections = previous
+        holder.captureRejections = previous
       }
     }
     const fromShim = await fromDefault(shimClass)

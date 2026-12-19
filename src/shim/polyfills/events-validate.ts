@@ -113,6 +113,13 @@ export function validateNumber (value: unknown, name: string, min?: number): ass
   if (min !== undefined && (value < min || Number.isNaN(value))) throw outOfRange(name, `>= ${min}`, value)
 }
 
+/** An integer from `min` to `max`. */
+export function validateInteger (value: unknown, name: string, min: number = Number.MIN_SAFE_INTEGER, max: number = Number.MAX_SAFE_INTEGER): asserts value is number {
+  if (typeof value !== 'number') throw invalidArgType(name, 'number', value)
+  if (!Number.isInteger(value)) throw outOfRange(name, 'an integer', value)
+  if (value < min || value > max) throw outOfRange(name, `>= ${min} && <= ${max}`, value)
+}
+
 /** An object that is neither null nor an array. */
 export function validateObject (value: unknown, name: string): asserts value is Record<string, unknown> {
   if (value === null || Array.isArray(value) || typeof value !== 'object') throw invalidArgType(name, 'Object', value)
@@ -133,4 +140,9 @@ export class AbortError extends Error {
     this.code = 'ABORT_ERR'
     this.name = 'AbortError'
   }
+}
+
+/** Whether `value` is a platform EventTarget, the one kind of target the page has. */
+export function isEventTarget (value: unknown): value is EventTarget {
+  return typeof EventTarget === 'function' && value instanceof EventTarget
 }

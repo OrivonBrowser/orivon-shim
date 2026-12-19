@@ -1,24 +1,76 @@
 // `events` module target (module-map.ts): Node 24.11.1's `EventEmitter`, hand-written to what Node's does
-// (events-emitter.ts), and `events.once` (events-once.ts). The module is `EventEmitter` itself, as in Node:
+// (events-emitter.ts), `events.once` (events-once.ts), `events.on` (events-on.ts), `addAbortListener`
+// (events-abort.ts), the listener and max-listener helpers (events-listeners.ts) and `EventEmitterAsyncResource`
+// (events-async-resource.ts). The module is `EventEmitter` itself, as in Node:
 // `require('events') === require('events').EventEmitter`, so an app subclasses it and compares it by identity.
 //
-// A Node name no part of the shim has built yet is held by `EventEmitter` as `undefined` and exported as that, so an
-// `import { on } from 'events'` bundles, the shared runtime's object owns every name of the module, and the name reads
-// as a missing member does (support.json says which).
+// The statics the emitter's own code reads (`errorMonitor`, and the default of `captureRejections` through the
+// accessor on the function) are defined here; `emit` and `init` read them when they run.
 
-import { EventEmitter, type EmitterFunction } from './events-emitter.js'
+import { EventEmitter, kCapture, type EmitterFunction } from './events-emitter.js'
+import { addAbortListener } from './events-abort.js'
+import { lazyEventEmitterAsyncResource, type EventEmitterAsyncResourceClass } from './events-async-resource.js'
+import { getEventListeners, getMaxListeners, kMaxEventTargetListeners, kMaxEventTargetListenersWarned, setMaxListeners } from './events-listeners.js'
+import { on } from './events-on.js'
 import { once } from './events-once.js'
+import { validateBoolean } from './events-validate.js'
 
-const Events = EventEmitter as EmitterFunction & { once: typeof once }
+interface Statics {
+  once: typeof once
+  on: typeof on
+  getEventListeners: typeof getEventListeners
+  getMaxListeners: typeof getMaxListeners
+  setMaxListeners: typeof setMaxListeners
+  addAbortListener: typeof addAbortListener
+  usingDomains: boolean
+  captureRejectionSymbol: symbol
+  captureRejections: boolean
+  EventEmitterAsyncResource: EventEmitterAsyncResourceClass
+  errorMonitor: symbol
+}
+
+const Events = EventEmitter as EmitterFunction & Statics
+
+Events.addAbortListener = addAbortListener
 Events.once = once
+Events.on = on
+Events.getEventListeners = getEventListeners
+Events.getMaxListeners = getMaxListeners
 
-export { Events as EventEmitter, once }
-export const { init, listenerCount, defaultMaxListeners } = Events
+Events.usingDomains = false
 
-/** The names of Node's module that stand on `EventEmitter` beside the ones above, as that function holds them. */
-type Others = 'on' | 'getEventListeners' | 'getMaxListeners' | 'setMaxListeners' | 'addAbortListener' | 'EventEmitterAsyncResource' | 'errorMonitor' | 'captureRejections' | 'captureRejectionSymbol' | 'usingDomains'
-const OTHERS: readonly Others[] = ['on', 'getEventListeners', 'getMaxListeners', 'setMaxListeners', 'addAbortListener', 'EventEmitterAsyncResource', 'errorMonitor', 'captureRejections', 'captureRejectionSymbol', 'usingDomains']
-for (const name of OTHERS) (Events as unknown as Record<Others, undefined>)[name] = undefined
-export const { on, getEventListeners, getMaxListeners, setMaxListeners, addAbortListener, EventEmitterAsyncResource, errorMonitor, captureRejections, captureRejectionSymbol, usingDomains } = Events as unknown as Record<Others, undefined>
+Events.captureRejectionSymbol = Symbol.for('nodejs.rejection')
+
+// orivon:locked-global -- the target is the emitter's own constructor, never a page global
+Object.defineProperty(Events, 'captureRejections', {
+  get () {
+    return Events.prototype[kCapture]
+  },
+  set (value: unknown) {
+    validateBoolean(value, 'EventEmitter.captureRejections')
+    Events.prototype[kCapture] = value
+  },
+  enumerable: true
+})
+
+// orivon:locked-global -- the target is the emitter's own constructor, never a page global
+Object.defineProperty(Events, 'EventEmitterAsyncResource', {
+  enumerable: true,
+  get: lazyEventEmitterAsyncResource,
+  configurable: true
+})
+
+Events.errorMonitor = Symbol('events.errorMonitor')
+
+// orivon:locked-global -- the target is the emitter's own constructor, never a page global
+Object.defineProperties(Events, {
+  kMaxEventTargetListeners: { value: kMaxEventTargetListeners, enumerable: false, configurable: false, writable: false },
+  kMaxEventTargetListenersWarned: { value: kMaxEventTargetListenersWarned, enumerable: false, configurable: false, writable: false }
+})
+
+Events.setMaxListeners = setMaxListeners
+
+export { Events as EventEmitter, once, on, getEventListeners, getMaxListeners, setMaxListeners, addAbortListener }
+export const { init, listenerCount, defaultMaxListeners, usingDomains, captureRejectionSymbol, captureRejections, EventEmitterAsyncResource, errorMonitor } = Events
 
 export default Events

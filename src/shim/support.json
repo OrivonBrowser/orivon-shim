@@ -1366,15 +1366,32 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": [
-            "on", "getEventListeners", "getMaxListeners", "setMaxListeners", "addAbortListener",
-            "EventEmitterAsyncResource", "errorMonitor", "captureRejections", "captureRejectionSymbol",
-            "usingDomains"
-          ],
-          "note": "These read `undefined`.",
-          "report": "reads undefined, so a call is a TypeError",
-          "absent": true
+          "level": "full",
+          "members": ["errorMonitor", "captureRejections", "captureRejectionSymbol", "usingDomains"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["on", "addAbortListener"],
+          "note": "The listener that ends `on` (its `signal`) or runs for `addAbortListener` is an ordinary `abort` listener, so an earlier listener that calls `stopImmediatePropagation()` on the event keeps it from running; Node's cannot be stopped.",
+          "report": "an abort listener can be stopped by an earlier one",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["getEventListeners", "getMaxListeners", "setMaxListeners"],
+          "note": "A platform `EventTarget` keeps its listeners where a page cannot read them, so `getEventListeners` answers `[]` for one. It also never warns of a leak: `setMaxListeners` keeps the number on the target and `getMaxListeners` reads it back (0 for an `AbortSignal`, else the default of every emitter), but nothing counts against it. An emitter is answered exactly.",
+          "report": "an EventTarget's listeners cannot be listed or counted",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["EventEmitterAsyncResource"],
+          "note": "Built on the shim's `AsyncResource`: its ids are the shim's own, its `asyncResource` has no hidden properties, and an async hook is never told of it. `emit` runs each listener in the context the emitter was made in, as Node's does.",
+          "report": "async ids are the shim's own, no async hooks",
+          "absent": false
         }
       ]
     },
