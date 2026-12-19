@@ -99,12 +99,18 @@ export function moduleSides (): {
   const files = new Map<string, string>()
   const roots: string[] = []
 
+  /** A folder the tree's files sit in: reading it fails as a folder does, which is how a page with no `stat` tells a folder from a missing file. */
+  function isFolder (path: string): boolean {
+    const folder = path.replace(/\/+$/, '')
+    return folder !== '' && [...files.keys()].some((name) => name.startsWith(`${folder}/`))
+  }
+
   beforeEach(() => {
     files.clear()
     ;(globalThis as GlobalWithOrivon).orivon = {
       fs: {
         readFileSync: (path: string) => {
-          if (path.endsWith('.d') || path === 'lib') throw fail('EISDIR')
+          if (path.endsWith('.d') || path === 'lib' || isFolder(path)) throw fail('EISDIR')
           const text = files.get(path)
           if (text === undefined) throw fail('ENOENT')
           return new TextEncoder().encode(text)

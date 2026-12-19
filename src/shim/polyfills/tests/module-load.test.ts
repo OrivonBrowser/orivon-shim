@@ -195,12 +195,14 @@ describe('Module._extensions, the handler of each file type', () => {
   it('throws Node\'s TypeError when the handler of a file\'s extension is gone', () => {
     compare({ 'b.js': 'module.exports = 1' }, (side) => {
       const handlers = side.Module._extensions
-      const js = handlers['.js']
+      // Resolution tries the extensions in the order of the table's keys, so the table is put back key for key.
+      const entries = Object.entries(handlers)
       delete handlers['.js']
       try {
         return thrown(() => side.require('./b.js'))
       } finally {
-        handlers['.js'] = js
+        for (const key of Object.keys(handlers)) delete handlers[key]
+        for (const [key, handler] of entries) handlers[key] = handler
       }
     })
   })
