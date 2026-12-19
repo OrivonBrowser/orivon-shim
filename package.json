@@ -82,6 +82,7 @@
       "browserify-zlib",
       "buffer",
       "crypto-browserify",
+      "elliptic",
       "events",
       "minimatch",
       "os-browserify",
