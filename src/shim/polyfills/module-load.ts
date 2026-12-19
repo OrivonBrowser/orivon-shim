@@ -7,12 +7,13 @@
 import { dirname, isAbsolute, join, resolve } from 'path/posix'
 import { dlopen } from '../addon/index.js'
 import { refuseShim } from '../errors.js'
+import { readFileSync } from '../fs/fs.js'
 import { codedError } from '../node-errors.js'
 import { hasBuiltin, loadBuiltin } from './cjs-builtins.js'
 import { makeRequire, parseJson, processOf, type CjsRequire } from './cjs-loader.js'
 import { debug, loaderState, Module, updateChildren, type ExtensionHandler } from './module-class.js'
 import { loadWithHooks, resolveWithHooks, type LoadResult } from './module-hooks.js'
-import { readSource, tryRead } from './module-resolve.js'
+import { readSource } from './module-resolve.js'
 import { fileURLToPath } from './url.js'
 import { inspect } from './util.js'
 
@@ -218,6 +219,19 @@ export function _preloadModules (requests: unknown): void {
 /** `Module._debug`: Node's logger for the `module` section of `NODE_DEBUG`, which prints nothing unless that section is on. Named as Node's is. */
 export function deprecated (...args: unknown[]): void {
   (debug as (...parts: unknown[]) => void)(...args)
+}
+
+const MISSING = new Set(['ENOENT', 'EISDIR', 'ENOTDIR'])
+
+/** The file's text, or undefined when nothing readable is there. A denial or any other failure is not "missing". */
+function tryRead (path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf8') as string
+  } catch (error) {
+    const code = (error as { code?: string }).code
+    if (code !== undefined && MISSING.has(code)) return undefined
+    throw error
+  }
 }
 
 /** Whether a package that holds `file` says its `.js` files are ES modules: the nearest `package.json` above it, its `type`. */

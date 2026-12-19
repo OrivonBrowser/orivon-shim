@@ -13,7 +13,6 @@ const classify = (prop: string) => nodeModuleRefusal('module', prop)
 
 export const SourceMap = refusingExport('SourceMap', classify)
 export const enableCompileCache = refusingExport('enableCompileCache', classify)
-export const findPackageJSON = refusingExport('findPackageJSON', classify)
 export const findSourceMap = refusingExport('findSourceMap', classify)
 export const flushCompileCache = refusingExport('flushCompileCache', classify)
 export const getCompileCacheDir = refusingExport('getCompileCacheDir', classify)
@@ -29,4 +28,4 @@ export const syncBuiltinESMExports = refusingExport('syncBuiltinESMExports', cla
  * as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
  * Checked by the freshness test above, so a member that changes shape is still seen.
  */
-export const DATA_GAPS: readonly string[] = ["_pathCache","constants","globalPaths"]
+export const DATA_GAPS: readonly string[] = ["constants"]

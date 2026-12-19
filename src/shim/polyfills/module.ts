@@ -26,12 +26,12 @@ import {
   _findPath,
   _initPaths,
   _nodeModulePaths,
+  _pathCache,
   _resolveFilename,
-  _resolveLookupPaths
+  _resolveLookupPaths,
+  findPackageJSON,
+  globalPaths
 } from './module-resolve.js'
-import {
-  findPackageJSON
-} from './generated/module.js'
 
 // lane c
 import {
@@ -75,8 +75,11 @@ export {
   _findPath,
   _initPaths,
   _nodeModulePaths,
+  _pathCache,
   _resolveFilename,
-  _resolveLookupPaths
+  _resolveLookupPaths,
+  findPackageJSON,
+  globalPaths
 }
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
@@ -98,9 +101,11 @@ Object.assign(Module, {
   _findPath,
   _initPaths,
   _nodeModulePaths,
+  _pathCache,
   _resolveFilename,
   _resolveLookupPaths,
   findPackageJSON,
+  globalPaths,
 
   // lane c
   SourceMap,
