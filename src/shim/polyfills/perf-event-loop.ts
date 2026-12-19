@@ -28,6 +28,7 @@
 
 import { Histogram, HistogramHandle, kHandle, kMap, validateInteger, validateObject } from './perf-histogram.js'
 import { codedError } from '../node-errors.js'
+import { untracked } from './async-hooks-registry.js'
 
 // ---- monitorEventLoopDelay ----
 
@@ -54,7 +55,8 @@ class IntervalHandle extends HistogramHandle {
   }
 
   start (): void {
-    this.#timer = unreferenced(globalThis.setInterval(() => { this.recordDelta() }, this.#resolution))
+    // The interval is the shim's own: no hook hears it, and no store of the code that enabled the monitor is captured.
+    this.#timer = unreferenced(untracked(() => globalThis.setInterval(() => { this.recordDelta() }, this.#resolution)))
   }
 
   stop (): void {
@@ -143,7 +145,9 @@ export interface Utilization {
 /** The page's own clock, timers and visibility. */
 export const pageLoop: LoopEnvironment = {
   now: () => globalThis.performance.now(),
-  setTimeout: (callback, ms) => unreferenced(globalThis.setTimeout(callback, ms)),
+  // The timers of the meter and of `loopStart` are the shim's own, as libuv's are in Node: no hook hears one, and none captures the store of
+  // the code that first asked, which every re-arm of the meter would carry for the page's whole life.
+  setTimeout: (callback, ms) => unreferenced(untracked(() => globalThis.setTimeout(callback, ms))),
   onVisibility (onChange) {
     const page = (globalThis as { document?: { addEventListener?: (type: string, listener: () => void) => void } }).document
     if (typeof page?.addEventListener === 'function') page.addEventListener('visibilitychange', onChange)
