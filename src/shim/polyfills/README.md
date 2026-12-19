@@ -138,12 +138,14 @@ at start. Node's primordials are the intrinsics of [`util-primordials.ts`](util-
 pattern is hardened as Node's `hardenRegExp` does, and `SafeMap` and `SafeSet` keep the methods of load time), so an app that
 replaces `Array.prototype.push`, `RegExp.prototype.exec` or `Map.prototype.get` afterwards changes no answer
 (`tests/util-inspect-tamper.test.ts` breaks each in turn). `internalBinding('util')` is
-[`util-inspect-bindings.ts`](util-inspect-bindings.ts), whose header lists the four answers a script cannot read. They are
-the whole of the difference from Node, and `tests/util-inspect-limits.test.ts` pins each: a Promise always prints
+[`util-inspect-bindings.ts`](util-inspect-bindings.ts), whose header lists the four answers a script cannot read.
+`tests/util-inspect-limits.test.ts` pins each: a Promise always prints
 `<pending>`, a live Proxy is read through its traps (and `showProxy` prints its target), a Map or Set iterator and a
 WeakMap or WeakSet print `<items unknown>`, and an object a class made, whose prototype was removed, is named `Object`.
-The platform's own classes (`URL`, `URLSearchParams`) carry no Node `inspect.custom`, so they print as the engine prints any
-object. `tests/util-inspect.test.ts` and `tests/util-format.test.ts` hold the port to `node:util` over the corpus of
+The platform's own `URL` and `URLSearchParams` carry no Node `inspect.custom`, so `util-inspect.ts` holds Node's two
+inspectors for them, written over their public accessors and `forEach` (`tests/util-inspect-url.test.ts`). Every other
+platform class prints as the engine shows it (`Blob {}`, `Event { isTrusted: [Getter] }`): the `inspect` row of
+`src/shim/support.json` lists them. `tests/util-inspect.test.ts` and `tests/util-format.test.ts` hold the port to `node:util` over the corpus of
 `tests/util-inspect-cases.ts`, in 24 sets of options. No package stands under the engine: `node-inspect-extracted` prints what Node prints for 4,683 of that corpus's 4,872
 cases, the port for all 4,872.
 

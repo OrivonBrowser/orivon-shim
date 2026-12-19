@@ -75,6 +75,7 @@ import {
   ArrayPrototypeMap,
   ArrayPrototypePop,
   ArrayPrototypePush,
+  ArrayPrototypeReduce,
   ArrayPrototypePushApply,
   ArrayPrototypeSlice,
   ArrayPrototypeSort,
@@ -163,6 +164,7 @@ import {
   TypedArrayPrototypeGetLength,
   TypedArrayPrototypeGetSymbolToStringTag,
   TypeErrorPrototype,
+  uncurryThis,
   WeakMapPrototype,
   WeakSetPrototype
 } from './util-primordials.js'
@@ -226,6 +228,102 @@ function isStackOverflowError (err: any) {
 /** The URL class of the page: the one a script's `new URL()` makes, which has no `inspect.custom` of its own. */
 function isURL (value: any) {
   return typeof URL === 'function' && typeof value.href === 'string' && value instanceof URL
+}
+
+// A Proxy may answer every `getPrototypeOf` with another Proxy, so a walk along a chain stops after this many steps.
+const MAX_PROTOTYPE_WALK = 1000;
+
+/** Whether `prototype` is on the chain of `value`, as `instanceof` asks, with a walk that has an end. */
+function inheritsFrom (value: any, prototype: any) {
+  let current = ObjectGetPrototypeOf(value);
+  for (let steps = 0; current !== null && steps < MAX_PROTOTYPE_WALK; steps++) {
+    if (current === prototype) return true;
+    current = ObjectGetPrototypeOf(current);
+  }
+  return false;
+}
+
+const URLSearchParamsPrototypeForEach = typeof URLSearchParams === 'function' ? uncurryThis(URLSearchParams.prototype.forEach) : undefined;
+
+function getConstructorOf (obj: any) {
+  while (obj) {
+    const descriptor = ObjectGetOwnPropertyDescriptor(obj, 'constructor');
+    if (descriptor !== undefined &&
+        typeof descriptor.value === 'function' &&
+        descriptor.value.name !== '') {
+      return descriptor.value;
+    }
+
+    obj = ObjectGetPrototypeOf(obj);
+  }
+
+  return null;
+}
+
+// Node's `URL` and `URLSearchParams` print through an `inspect.custom` of their own, which reads their internal state. The
+// page's classes have none, so these two do the same through the public accessors and `forEach`, in Node's wording. What
+// differs: `showHidden` adds no `[Symbol(context)]`, since the page's `URL` keeps no such state a script can read.
+function inspectPageURL (this: any, depth: any, opts: any) {
+  if (typeof depth === 'number' && depth < 0) {
+    return this;
+  }
+
+  const constructor = getConstructorOf(this) || URL;
+  const obj: any = { __proto__: { constructor } };
+
+  obj.href = this.href;
+  obj.origin = this.origin;
+  obj.protocol = this.protocol;
+  obj.username = this.username;
+  obj.password = this.password;
+  obj.host = this.host;
+  obj.hostname = this.hostname;
+  obj.port = this.port;
+  obj.pathname = this.pathname;
+  obj.search = this.search;
+  obj.searchParams = this.searchParams;
+  obj.hash = this.hash;
+
+  return `${constructor.name} ${inspect(obj, opts)}`;
+}
+
+function inspectPageURLSearchParams (this: any, recurseTimes: any, ctx: any) {
+  if (typeof recurseTimes === 'number' && recurseTimes < 0) {
+    return ctx.stylize('[Object]', 'special');
+  }
+
+  const separator = ', ';
+  const innerOpts = { ...ctx };
+  if (recurseTimes !== null) {
+    innerOpts.depth = recurseTimes - 1;
+  }
+  const innerInspect = (v: any) => inspect(v, innerOpts);
+
+  const output: any[] = [];
+  URLSearchParamsPrototypeForEach!(this, (value: any, key: any) => {
+    ArrayPrototypePush(output, `${innerInspect(key)} => ${innerInspect(value)}`);
+  });
+
+  const length = ArrayPrototypeReduce(
+    output,
+    (prev: any, cur: any) => prev + removeColors(cur).length + separator.length,
+    -separator.length,
+  );
+  if (length > ctx.breakLength) {
+    return `${this.constructor.name} {\n` +
+    `  ${ArrayPrototypeJoin(output, ',\n  ')} }`;
+  } else if (output.length) {
+    return `${this.constructor.name} { ` +
+    `${ArrayPrototypeJoin(output, separator)} }`;
+  }
+  return `${this.constructor.name} {}`;
+}
+
+/** The inspector of the page's `URL` or `URLSearchParams` for a value with none of its own, or `undefined` for any other value. */
+function pageInspectorOf (value: any) {
+  if (typeof URL === 'function' && inheritsFrom(value, URL.prototype)) return inspectPageURL;
+  if (URLSearchParamsPrototypeForEach !== undefined && inheritsFrom(value, URLSearchParams.prototype)) return inspectPageURLSearchParams;
+  return undefined;
 }
 
 /** `pathToFileURL(path).href` for an absolute POSIX path: the characters Node escapes, then the path set by the URL parser. */
@@ -685,9 +783,6 @@ const wellKnownPrototypes = new SafeMap()
   .set(WeakMapPrototype, { name: 'WeakMap', constructor: WeakMap })
   .set(WeakSetPrototype, { name: 'WeakSet', constructor: WeakSet });
 
-// A Proxy may answer every `getPrototypeOf` with another Proxy, so a walk along a chain stops after this many steps.
-const MAX_PROTOTYPE_WALK = 1000;
-
 function getConstructorName (obj: any, ctx: any, recurseTimes: any, protoProps?: any): any {
   let firstProto;
   const tmp = obj;
@@ -919,7 +1014,8 @@ function formatValue (ctx: any, value: any, recurseTimes?: any, typedArray?: any
   // Provide a hook for user-specified inspect functions.
   // Check that value is an object with an inspect function on it.
   if (ctx.customInspect) {
-    const maybeCustom = value[customInspectSymbol];
+    let maybeCustom = value[customInspectSymbol];
+    if (typeof maybeCustom !== 'function') maybeCustom = pageInspectorOf(value);
     if (typeof maybeCustom === 'function' &&
         // Filter out the util module, its inspect function is special.
         maybeCustom !== inspect &&
