@@ -1385,9 +1385,23 @@
         },
         {
           "level": "partial",
-          "members": ["callbackify", "deprecate", "debuglog", "isDeepStrictEqual"],
-          "note": "`callbackify` passes a falsy rejection as `null`. `deprecate` warns once through `console.error`, never `process.emitWarning`. `debuglog` is active only if `NODE_DEBUG` matched when the module loaded. `isDeepStrictEqual` returns `true` for two different `URL`s and two `WeakSet`s.",
-          "report": "small differences in warnings and deep equality",
+          "members": ["debuglog"],
+          "note": "`debuglog` is active only if `NODE_DEBUG` matched when the module loaded.",
+          "report": "active only if NODE_DEBUG matched at load",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["isDeepStrictEqual"],
+          "note": "`isDeepStrictEqual` returns `true` for two different `URL`s and two `WeakSet`s.",
+          "report": "equal for two different URLs or two WeakSets",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["callbackify", "deprecate"],
+          "note": "`callbackify` passes a falsy rejection as `null`. `deprecate` warns once through `console.error`, never `process.emitWarning`.",
+          "report": "a falsy rejection is null, the warning is console.error",
           "absent": false
         },
         {
@@ -1413,11 +1427,45 @@
         },
         {
           "level": "unsupported",
+          "members": ["formatWithOptions", "stripVTControlCharacters", "styleText", "debug"],
+          "note": "Each reads as a function that refuses when called, so a test such as `if (util.styleText)` is true and the call then refuses.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["MIMEType", "MIMEParams", "diff", "parseEnv"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["getCallSites"],
+          "note": "`getCallSites` reads the stack text the page's engine writes, so a position is the line and column of the script the page loaded (a bundle), `scriptId` is a number this build gives each script, and no more frames come back than the page's `Error.stackTraceLimit` allows, which this build never changes. A function V8 named from an assignment to a capitalised object (`Foo.run = function () {}`) reads as `run`. `options.sourceMap` is checked and has no effect: the page has no source map to read.",
+          "report": "positions are the bundle's, no script ids",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["setTraceSigInt"],
+          "note": "`setTraceSigInt` checks where it is called (a thread refuses, as in Node) and keeps nothing: no SIGINT reaches a page.",
+          "report": "does nothing: no SIGINT reaches a page",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["parseArgs"],
+          "note": "Each reads as a function that refuses when called, so a test such as `if (util.styleText)` is true and the call then refuses.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
           "members": [
-            "formatWithOptions", "stripVTControlCharacters", "styleText", "toUSVString", "parseArgs",
-            "parseEnv", "getSystemErrorName", "getSystemErrorMap", "getSystemErrorMessage", "getCallSites",
-            "diff", "setTraceSigInt", "MIMEType", "MIMEParams", "aborted", "transferableAbortController",
-            "transferableAbortSignal", "debug", "_errnoException", "_exceptionWithHostPort"
+            "toUSVString", "getSystemErrorName", "getSystemErrorMap", "getSystemErrorMessage", "aborted",
+            "transferableAbortController", "transferableAbortSignal", "_errnoException",
+            "_exceptionWithHostPort"
           ],
           "note": "Each reads as a function that refuses when called, so a test such as `if (util.styleText)` is true and the call then refuses.",
           "report": "not built: a call throws by name",
@@ -1474,8 +1522,15 @@
         },
         {
           "level": "unsupported",
-          "members": ["isCryptoKey", "isFloat16Array", "isKeyObject"],
+          "members": ["isCryptoKey", "isFloat16Array"],
           "note": "Refuse by name.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["isKeyObject"],
+          "note": "Refuses by name.",
           "report": "not built: a call throws by name",
           "absent": false
         }
@@ -1873,13 +1928,13 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": [
             "cpuUsage", "threadCpuUsage", "resourceUsage", "availableMemory", "constrainedMemory"
           ],
-          "note": "Usage and memory. Each reads `undefined`.",
-          "report": "reads undefined, so a call is a TypeError",
-          "absent": true
+          "note": "A page cannot read its CPU time: `cpuUsage` and `threadCpuUsage` answer the microseconds since the realm started as `user`, with `system` 0, so they never decrease and say nothing of what ran. `resourceUsage` adds Node's other fourteen keys: `maxRSS` from the engine's heap reading where it has one, the rest 0. `availableMemory` is the heap the engine may still grow into, else the browser's rounded device memory, else a large finite number; `constrainedMemory` is what Node answers with no limit, 2 ** 64. The argument checks and their messages are Node's.",
+          "report": "the page cannot read its CPU time or free memory",
+          "absent": false
         },
         {
           "level": "different",
@@ -1908,11 +1963,18 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["binding", "getBuiltinModule", "loadEnvFile", "getActiveResourcesInfo"],
-          "note": "Each reads `undefined`.",
-          "report": "reads undefined, so a call is a TypeError",
-          "absent": true
+          "level": "partial",
+          "members": ["binding", "getBuiltinModule", "loadEnvFile"],
+          "note": "`binding` answers `config` and, where the polyfills holding them are in the bundle, `constants` (its `crypto` and `zlib` groups are the tables of those two modules), `util` and the `os` functions a page can give; every other name, `natives` and `fs` among them, throws Node's `Error: No such module`. `getBuiltinModule` returns the module for an id Node has, with or without `node:` (`sqlite`, `test`, `sea` and `test/reporters` only with it), from the registry a run-time `require` answers from: it holds nothing the bundle did not load, so `child_process`, `wasi`, `worker_threads` and the modules that are missing answer `undefined` until imported, and so does a page whose bundle never loads that registry. `loadEnvFile` reads the file with the synchronous `fs` and parses it as `util.parseEnv` does; a page without the synchronous twin, or whose bundle holds no `fs`, cannot read the file.",
+          "report": "only what the bundle's modules can answer",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["getActiveResourcesInfo"],
+          "note": "Lists `'Timeout'` and `'Immediate'` for each of the shim's own that is still ref'd, and the kind a module registered for what it started (a child process is `'ProcessWrap'`), requests first and then handles, as Node orders them. It knows only what the shim started: an unref'd timer of a forked child, which has its own timer functions, is still listed.",
+          "report": "lists only what the shim started",
+          "absent": false
         },
         {
           "level": "full",
@@ -1929,14 +1991,20 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": [
-            "_debugEnd", "_debugProcess", "_getActiveHandles", "_getActiveRequests", "_linkedBinding",
-            "_startProfilerIdleNotifier", "_stopProfilerIdleNotifier", "_tickCallback"
+            "_debugEnd", "_debugProcess", "_getActiveHandles", "_getActiveRequests", "_tickCallback"
           ],
-          "note": "Node internals. Each reads `undefined`.",
-          "report": "reads undefined, so a call is a TypeError",
-          "absent": true
+          "note": "`_debugProcess` checks that it was given a pid and signals nothing, and `_debugEnd` does nothing: there is no inspector. `_getActiveHandles` and `_getActiveRequests` return the owners of what a module registered, as `getActiveResourcesInfo` does, and no timer. `_tickCallback` does nothing: the tick queue is the microtask queue, which a script cannot drain by hand.",
+          "report": "no inspector, and only what the shim started",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["_linkedBinding", "_startProfilerIdleNotifier", "_stopProfilerIdleNotifier"],
+          "note": "",
+          "report": "",
+          "absent": false
         },
         {
           "level": "full",

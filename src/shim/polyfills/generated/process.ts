@@ -11,29 +11,12 @@ import { nodeModuleRefusal } from '../module-proxy.js'
 
 const classify = (prop: string) => nodeModuleRefusal('process', prop)
 
-export const _debugEnd = refusingExport('_debugEnd', classify)
-export const _debugProcess = refusingExport('_debugProcess', classify)
 export const _disconnect = refusingExport('_disconnect', classify)
-export const _getActiveHandles = refusingExport('_getActiveHandles', classify)
-export const _getActiveRequests = refusingExport('_getActiveRequests', classify)
-export const _linkedBinding = refusingExport('_linkedBinding', classify)
 export const _send = refusingExport('_send', classify)
-export const _startProfilerIdleNotifier = refusingExport('_startProfilerIdleNotifier', classify)
-export const _stopProfilerIdleNotifier = refusingExport('_stopProfilerIdleNotifier', classify)
-export const _tickCallback = refusingExport('_tickCallback', classify)
-export const availableMemory = refusingExport('availableMemory', classify)
-export const binding = refusingExport('binding', classify)
-export const constrainedMemory = refusingExport('constrainedMemory', classify)
-export const cpuUsage = refusingExport('cpuUsage', classify)
 export const disconnect = refusingExport('disconnect', classify)
 export const dlopen = refusingExport('dlopen', classify)
 export const execve = refusingExport('execve', classify)
-export const getActiveResourcesInfo = refusingExport('getActiveResourcesInfo', classify)
-export const getBuiltinModule = refusingExport('getBuiltinModule', classify)
-export const loadEnvFile = refusingExport('loadEnvFile', classify)
-export const resourceUsage = refusingExport('resourceUsage', classify)
 export const send = refusingExport('send', classify)
-export const threadCpuUsage = refusingExport('threadCpuUsage', classify)
 
 /**
  * Node `process` members this file has no stand-in for: real Node exposes each

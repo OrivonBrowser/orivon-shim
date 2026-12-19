@@ -1318,7 +1318,7 @@ export function installGlobals (
   }
 
   function invalidArgType (name: string, expected: string, value: unknown): TypeError & { code: string } {
-    return nodeError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "${name}" argument must be ${expected}. ${receivedText(value)}`)
+    return nodeError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "${name}" ${name.includes('.') ? 'property' : 'argument'} must be ${expected}. ${receivedText(value)}`)
   }
 
   // ---- warnings and uncaught errors
@@ -1702,6 +1702,205 @@ export function installGlobals (
   // process-c end
 
   // process-d begin
+  // What reports on the process from outside: CPU time and memory, what is still pending, and the lookups of the module
+  // system. Nothing here imports. What another module holds (the built-in registry, the constants, the synchronous fs,
+  // the .env parser) is read at call time from a slot that module sets when it loads, on this target or else on the
+  // realm's global, so a bundle without that module answers by the limits the row notes name.
+  function slotOf (name: string): unknown {
+    const key = Symbol.for(`orivon.process.${name}`)
+    return (target as unknown as Record<symbol, unknown>)[key] ?? (globalThis as unknown as Record<symbol, unknown>)[key]
+  }
+
+  // An error Node's C++ throws: its header is the plain `Error: message`, with `code` an own property and no bracket.
+  function nativeError<C extends new (message: string) => Error> (Constructor: C, code: string, message: string): InstanceType<C> & { code: string } {
+    return Object.assign(new Constructor(message) as InstanceType<C>, { code })
+  }
+
+  // CPU time is not measurable from a page: both readings are the microseconds since the realm started, all of it
+  // `user`, which is the most a process could have used, and a reading taken later is never smaller.
+  function checkedUsage (previous: unknown): { user: number, system: number } | undefined {
+    if (!previous) return undefined
+    const held = previous as { user?: unknown, system?: unknown }
+    for (const key of ['user', 'system'] as const) {
+      const part = held[key]
+      if (typeof part === 'number' && part <= Number.MAX_SAFE_INTEGER && part >= 0) continue
+      if (typeof previous !== 'object' || Array.isArray(previous)) throw invalidArgType('prevValue', 'of type object', previous)
+      if (typeof part !== 'number') throw invalidArgType(`prevValue.${key}`, 'of type number', part)
+      throw nodeError(RangeError, 'ERR_INVALID_ARG_VALUE', `The property 'prevValue.${key}' is invalid. Received ${Object.is(part, -0) ? '-0' : String(part)}`)
+    }
+    return { user: held.user as number, system: held.system as number }
+  }
+
+  function usageSince (previous: unknown): { user: number, system: number } {
+    const before = checkedUsage(previous)
+    const user = Math.floor(performance.now() * 1000)
+    return before === undefined ? { user, system: 0 } : { user: user - before.user, system: 0 - before.system }
+  }
+
+  function cpuUsage (previous?: unknown): { user: number, system: number } {
+    return usageSince(previous)
+  }
+
+  function threadCpuUsage (previous?: unknown): { user: number, system: number } {
+    return usageSince(previous)
+  }
+
+  type HeapReading = { usedJSHeapSize: number, totalJSHeapSize: number, jsHeapSizeLimit: number }
+  const heapReading = (): HeapReading | undefined => (performance as unknown as { memory?: HeapReading }).memory
+  let largestHeap = 0
+
+  function resourceUsage (): Record<string, number> {
+    const cpu = usageSince(undefined)
+    largestHeap = Math.max(largestHeap, heapReading()?.totalJSHeapSize ?? 0)
+    return {
+      userCPUTime: cpu.user,
+      systemCPUTime: cpu.system,
+      maxRSS: Math.ceil(largestHeap / 1024),
+      sharedMemorySize: 0,
+      unsharedDataSize: 0,
+      unsharedStackSize: 0,
+      minorPageFault: 0,
+      majorPageFault: 0,
+      swappedOut: 0,
+      fsRead: 0,
+      fsWrite: 0,
+      ipcSent: 0,
+      ipcReceived: 0,
+      signalsCount: 0,
+      voluntaryContextSwitches: 0,
+      involuntaryContextSwitches: 0
+    }
+  }
+
+  // The heap the engine may still grow into; else the device's memory as the browser rounds it; else no limit that can be read.
+  function availableMemory (): number {
+    const heap = heapReading()
+    if (heap !== undefined) return Math.max(0, heap.jsHeapSizeLimit - heap.usedJSHeapSize)
+    const device = (globalThis as unknown as { navigator?: { deviceMemory?: number } }).navigator?.deviceMemory
+    return typeof device === 'number' ? Math.floor(device * 2 ** 30) : Number.MAX_SAFE_INTEGER
+  }
+
+  // 2 ** 64, what Node answers when no cgroup limit applies.
+  function constrainedMemory (): number {
+    return 2 ** 64
+  }
+
+  // Everything pending that is not a timer of this file: a child process, a Worker, a socket, a request. A later
+  // module registers what it starts with add(kind, owner) and drops it with remove(owner), under Node's own type
+  // name for the kind ('ProcessWrap', 'FSReqCallback'): it never touches this code.
+  const resourceEntries: Array<{ kind: string, owner: object }> = []
+  const resourceRegistry = {
+    add (kind: string, owner: object): void { resourceEntries.push({ kind, owner }) },
+    remove (owner: object): void {
+      for (let at = resourceEntries.length - 1; at >= 0; at--) if (resourceEntries[at]?.owner === owner) resourceEntries.splice(at, 1)
+    }
+  }
+  ;(target as unknown as Record<symbol, unknown>)[Symbol.for('orivon.process.resources')] = resourceRegistry
+
+  // Node's request type names; every other registered kind is a handle.
+  const REQUEST_KIND = /^(?:FSReq\w*|\w*ReqWrap|\w*Req|\w*ConnectWrap|ShutdownWrap|WriteWrap|SendWrap)$/
+
+  // Node counts what keeps its loop alive: a handle or timer taken off with unref() is not there.
+  function liveEntries (requests: boolean): Array<{ kind: string, owner: object }> {
+    return resourceEntries.filter((entry) => {
+      const hasRef = (entry.owner as { hasRef?: unknown }).hasRef
+      return REQUEST_KIND.test(entry.kind) === requests && !(typeof hasRef === 'function' && hasRef.call(entry.owner) === false)
+    })
+  }
+
+  function getActiveResourcesInfo (): string[] {
+    const info = [...liveEntries(true), ...liveEntries(false)].map((entry) => entry.kind)
+    for (const state of pendingTimeouts.values()) if (state.refed) info.push('Timeout')
+    for (const state of immediates.values()) if (state.refed) info.push('Immediate')
+    return info
+  }
+
+  function _getActiveHandles (): object[] {
+    return liveEntries(false).map((entry) => entry.owner)
+  }
+
+  function _getActiveRequests (): object[] {
+    return liveEntries(true).map((entry) => entry.owner)
+  }
+
+  // `config` is answerable here. `constants`, `util` and `os` need the polyfills that hold their data, so a lookup
+  // they set answers them (polyfills/process-lookups.ts); the rest of Node's bindings, `natives` among them, are its
+  // C++ and are refused as Node refuses a name it has not exposed.
+  const bindings = new Map<string, unknown>()
+  function binding (name: unknown): unknown {
+    const id = String(name)
+    if (bindings.has(id)) return bindings.get(id)
+    let answer: unknown
+    if (id === 'config') {
+      answer = {
+        isDebugBuild: false,
+        openSSLIsBoringSSL: false,
+        hasOpenSSL: true,
+        fipsMode: false,
+        hasIntl: true,
+        hasTracing: true,
+        hasNodeOptions: true,
+        hasInspector: false,
+        noBrowserGlobals: false,
+        bits: 64,
+        getDefaultLocale: () => (globalThis as unknown as { navigator?: { language?: string } }).navigator?.language ?? 'en-US'
+      }
+    } else {
+      const lookup = slotOf('binding') as ((name: string) => unknown) | undefined
+      answer = lookup?.(id)
+    }
+    if (answer === undefined) throw new Error(`No such module: ${id}`)
+    bindings.set(id, answer)
+    return answer
+  }
+
+  // The id is checked here; which ids Node has, and which of them need the `node:` prefix, is the lookup's.
+  function getBuiltinModule (id: unknown): unknown {
+    if (typeof id !== 'string') throw invalidArgType('id', 'of type string', id)
+    return (slotOf('builtins') as ((id: string) => unknown) | undefined)?.(id)
+  }
+
+  // The read goes through the synchronous fs the fs polyfill sets (a page without it throws what that read throws)
+  // and the parser of util.parseEnv; with no fs loaded the file cannot be found, as an unreadable path.
+  function loadEnvFile (path: unknown = undefined): void {
+    const file = path ?? '.env'
+    if (typeof file !== 'string' && !(file instanceof Uint8Array) && !(typeof file === 'object' && typeof (file as { href?: unknown }).href === 'string')) {
+      throw invalidArgType('path', 'of type string or an instance of Buffer or URL', file)
+    }
+    const fs = slotOf('fs') as { readFileSync?: (path: unknown, encoding: string) => string } | undefined
+    const parse = slotOf('parseEnv') as ((content: string) => Record<string, string>) | undefined
+    const named = typeof file === 'string' ? file : file instanceof Uint8Array ? new TextDecoder().decode(file) : (file as { pathname: string }).pathname
+    if (fs?.readFileSync === undefined || parse === undefined) {
+      throw Object.assign(new Error(`ENOENT: no such file or directory, open '${named}'`), { errno: -2, code: 'ENOENT', syscall: 'open', path: named })
+    }
+    let content: string
+    try {
+      content = fs.readFileSync(file, 'utf8')
+    } catch (error) {
+      if ((error as { code?: unknown }).code === 'EISDIR') {
+        throw nativeError(TypeError, 'ERR_INVALID_ARG_TYPE', `Contents of '${named}' should be a valid string.`)
+      }
+      throw error
+    }
+    for (const [key, value] of Object.entries(parse(content))) {
+      if (!Object.prototype.hasOwnProperty.call(process.env, key)) process.env[key] = value
+    }
+  }
+
+  // Node links no addon of its own binding: every name is refused.
+  function _linkedBinding (name: unknown): never {
+    throw nativeError(Error, 'ERR_INVALID_MODULE', `No such binding was linked: ${String(name)}`)
+  }
+
+  // Nothing listens for a debugger here, so nothing is signalled; the call checks only that it was given a process.
+  function _debugProcess (...args: unknown[]): void {
+    if (args.length < 1) throw nativeError(TypeError, 'ERR_MISSING_ARGS', 'Invalid number of arguments.')
+  }
+
+  function _debugEnd (): void {}
+
+  // The tick queue is the microtask queue, which a script cannot drain by hand.
+  function _tickCallback (): void {}
   // process-d end
 
   // shared, no lane edits
@@ -1833,6 +2032,23 @@ export function installGlobals (
     // process-c end
 
     // process-d begin
+    cpuUsage,
+    threadCpuUsage,
+    resourceUsage,
+    availableMemory,
+    constrainedMemory,
+    getActiveResourcesInfo,
+    _getActiveHandles,
+    _getActiveRequests,
+    binding,
+    getBuiltinModule,
+    loadEnvFile,
+    _linkedBinding,
+    _debugProcess,
+    _debugEnd,
+    _startProfilerIdleNotifier: () => undefined,
+    _stopProfilerIdleNotifier: () => undefined,
+    _tickCallback
     // process-d end
 
   }
