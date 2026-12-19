@@ -1,153 +1,107 @@
-// The async core of `copyFile`, `cp` and `mkdtemp` (callback and promise forms alike), composed from core.ts's
-// stat, readdir, readFile, writeFile and mkdir. Each of those answers a stand-in path from its pick and every
-// other path from the app's own files, so a copy or a temp folder reaches exactly what a read and a write
-// would, and between the two places too. README.md's Design notes, "Copying and temp folders", has the limits.
+// The async core of `copyFile` and `mkdtemp` (callback and promise forms alike). `copyFile` streams the bytes
+// through two handles and makes the checks and the failures of libuv's copy, in its order. `cp` is in cp.ts.
+// README.md's Design notes, "Copying and temp folders", has the limits.
 
-import { join, dirname, isAbsolute, normalize } from 'path/posix'
 import { Buffer } from 'buffer'
-import { doMkdir, doReaddir, doReadFile, doStat, doWriteFile } from './core.js'
+import { doMkdir, doUnlink, findStat, type Found } from './core.js'
 import { randomSuffix } from './core-sync.js'
-import { fsError, pathText, type NodeFsError, type PathLike } from './paths.js'
+import { asCopyFileError, copyfileError, copyFileMode, COPYFILE_EXCL, COPYFILE_FICLONE_FORCE, validatedPath } from './copy-arguments.js'
+import { fsError, pathText, type PathLike } from './paths.js'
+import { ancestorOf } from './ancestors.js'
+import { openHandle, type NodeFileHandle } from './handle.js'
+import { READ_CHUNK } from './picked.js'
+import { dropTimesUnder } from './times.js'
 import { encodingOf } from '../encoding.js'
-import { invalidArgType, invalidOption, outOfRangeError } from '../arg-errors.js'
-import { VIRTUAL_ROOT } from '../virtual-root.js'
-import type { NodeStats } from './stats.js'
+import { invalidArgType } from '../arg-errors.js'
 
-/** `COPYFILE_EXCL`: fail with EEXIST when the destination exists. The other copy modes (clone) only ask for a speed-up and change nothing here. */
-const COPYFILE_EXCL = 1
 const MKDTEMP_ATTEMPTS = 10
 
-export interface CpOptions {
-  recursive?: boolean
-  force?: boolean
-  errorOnExist?: boolean
-  filter?: (source: string, destination: string) => boolean | Promise<boolean>
-  mode?: number
-  dereference?: boolean
-  preserveTimestamps?: boolean
-  verbatimSymlinks?: boolean
-}
-
-/** Node's SystemError for `cp`: `code` is the ERR_FS_* name, `errno` the positive system number it reports. */
-function cpError (code: string, title: string, errnoName: string, errno: number, detail: string, path: string): Error {
-  return Object.assign(new Error(`${title}: cp returned ${errnoName} (${detail})`), { code, errno, syscall: 'cp', path })
-}
-
-function copyfileError (code: string, description: string, from: string, to: string): NodeFsError {
-  return fsError(code, description, 'copyfile', from, to)
-}
-
-/** Where `path` sits in the app's virtual root, so a relative and an absolute spelling of one place compare equal. */
-function placeOf (path: string): string {
-  return normalize(isAbsolute(path) ? path : join(VIRTUAL_ROOT, path)).replace(/(.)\/+$/, '$1')
-}
-
-async function statIfExists (path: string): Promise<NodeStats | undefined> {
+/** What a stat finds at `path`, or `undefined` when nothing is there. */
+async function foundIfExists (path: string): Promise<Found | undefined> {
   try {
-    return await doStat(path)
+    return await findStat(path, 'copyfile', true)
   } catch (error) {
     if ((error as { code?: string }).code === 'ENOENT') return undefined
     throw error
   }
 }
 
-async function copyBytes (from: string, to: string): Promise<void> {
-  await doWriteFile(to, await doReadFile(from, null), undefined)
-}
-
-function copyFileMode (mode: unknown): number {
-  if (mode === undefined) return 0
-  if (typeof mode !== 'number') throw invalidArgType('mode', 'of type number', mode)
-  if (!Number.isInteger(mode) || mode < 0 || mode > 7) throw outOfRangeError('mode', '>= 0 && <= 7', mode)
-  return mode
-}
-
-/** The whole file is read, then written: not atomic, and a file larger than memory cannot be copied. A directory source is EISDIR. */
-export async function doCopyFile (src: PathLike, dest: PathLike, mode?: number): Promise<void> {
-  const from = pathText(src)
-  const to = pathText(dest)
-  const flags = copyFileMode(mode)
-  if ((await doStat(from)).isDirectory()) throw copyfileError('EISDIR', 'illegal operation on a directory', from, to)
-  const existing = await statIfExists(to)
-  if (existing?.isDirectory() === true) throw copyfileError('EISDIR', 'illegal operation on a directory', from, to)
-  if (existing !== undefined && (flags & COPYFILE_EXCL) !== 0) throw copyfileError('EEXIST', 'file already exists', from, to)
-  await copyBytes(from, to)
-}
-
-function flag (options: Record<string, unknown>, name: string, fallback: boolean): boolean {
-  const value = options[name]
-  if (value === undefined) return fallback
-  if (typeof value !== 'boolean') throw invalidOption(name, 'of type boolean', value)
-  return value
-}
-
-interface ResolvedCpOptions {
-  readonly recursive: boolean
-  readonly force: boolean
-  readonly errorOnExist: boolean
-  readonly filter: CpOptions['filter'] | undefined
-  readonly mode: number | undefined
-}
-
-function cpOptions (options: unknown): ResolvedCpOptions {
-  if (options === undefined || options === null) return { recursive: false, force: true, errorOnExist: false, filter: undefined, mode: undefined }
-  if (typeof options !== 'object') throw invalidArgType('options', 'of type object', options)
-  const record = options as Record<string, unknown>
-  const { filter } = record
-  if (filter !== undefined && typeof filter !== 'function') throw invalidOption('filter', 'of type function', filter)
-  return {
-    recursive: flag(record, 'recursive', false),
-    force: flag(record, 'force', true),
-    errorOnExist: flag(record, 'errorOnExist', false),
-    filter: filter as CpOptions['filter'],
-    mode: record.mode === undefined ? undefined : copyFileMode(record.mode)
+/** The bytes of `reader` from 0 to `size`, written to `writer` at the same positions, one chunk at a time. A file that is shorter than it was said to be ends the copy. */
+async function streamBytes (reader: NodeFileHandle, writer: NodeFileHandle, size: number): Promise<void> {
+  const chunk = new Uint8Array(Math.min(size, READ_CHUNK))
+  let position = 0
+  while (position < size) {
+    const { bytesRead } = await reader.read(chunk, 0, Math.min(chunk.length, size - position), position)
+    if (bytesRead === 0) return
+    for (let written = 0; written < bytesRead;) {
+      const { bytesWritten } = await writer.write(chunk, written, bytesRead - written, position + written)
+      if (bytesWritten === 0) throw fsError('EIO', 'i/o error', 'write')
+      written += bytesWritten
+    }
+    position += bytesRead
   }
+}
+
+/** A close that fails after the copy failed is not the failure to report. */
+async function closeQuietly (handle: NodeFileHandle | undefined): Promise<void> {
+  await handle?.close().catch(() => {})
 }
 
 /**
- * One file or folder, and what is under it. The checks are Node's, made before anything is written: a folder over a
- * file or a file over a folder, a path onto itself, a folder into its own subfolder. `filter` is asked for every
- * entry, the first included. Times (`preserveTimestamps`), links and `dereference` have nothing to act on here.
+ * libuv's copy, step for step: the source is stat-ed (a missing one is ENOENT), a destination that exists is EEXIST under
+ * the exclusive mode and EISDIR when it is a folder, and the same file is left as it is. Then the destination is opened
+ * (made, or emptied), and a source that is a folder (EISDIR) or the forced clone (ENOTSUP: nothing here can clone) fails
+ * after that, which removes the destination, the one that was there before as well: libuv removes whatever it opened
+ * once the copy has failed. The bytes go over two handles, so a file is never held whole.
  */
-async function copyEntry (from: string, to: string, source: NodeStats, opts: ResolvedCpOptions, parentExists = false): Promise<void> {
-  const existing = await statIfExists(to)
-  if (existing !== undefined) {
-    if (placeOf(from) === placeOf(to)) throw cpError('ERR_FS_CP_EINVAL', 'Invalid src or dest', 'EINVAL', 22, 'src and dest cannot be the same', to)
-    if (source.isDirectory() && !existing.isDirectory()) {
-      throw cpError('ERR_FS_CP_DIR_TO_NON_DIR', 'Cannot overwrite non-directory with directory', 'EISDIR', 21, `cannot overwrite non-directory ${to} with directory ${from}`, to)
-    }
-    if (!source.isDirectory() && existing.isDirectory()) {
-      throw cpError('ERR_FS_CP_NON_DIR_TO_DIR', 'Cannot overwrite directory with non-directory', 'ENOTDIR', 20, `cannot overwrite directory ${to} with non-directory ${from}`, to)
-    }
+async function copyThroughHandles (from: string, to: string, flags: number): Promise<void> {
+  const source = await findStat(from, 'copyfile', true)
+  // A folder above the app's files is answered here and never reaches orivon.fs, so it is refused before the destination is looked at.
+  if (ancestorOf(from) !== undefined) throw copyfileError('EISDIR', from, to)
+  const target = await foundIfExists(to)
+  if (target !== undefined) {
+    if ((flags & COPYFILE_EXCL) !== 0) throw copyfileError('EEXIST', from, to)
+    if (target.stat.isDirectory) throw copyfileError('EISDIR', from, to)
+    if (target.identity === source.identity) return
   }
-  if (source.isDirectory() && placeOf(to).startsWith(`${placeOf(from)}/`)) {
-    throw cpError('ERR_FS_CP_EINVAL', 'Invalid src or dest', 'EINVAL', 22, `cannot copy ${from} to a subdirectory of self ${to}`, to)
+  const reader = source.stat.isDirectory ? undefined : await openHandle(from, 'r')
+  let writer: NodeFileHandle
+  try {
+    writer = await openHandle(to, (flags & COPYFILE_EXCL) !== 0 ? 'wx' : 'w')
+  } catch (error) {
+    await closeQuietly(reader)
+    throw error
   }
-  if (opts.filter !== undefined && !(await opts.filter(from, to))) return
-  if (source.isDirectory()) {
-    if (!opts.recursive) throw cpError('ERR_FS_EISDIR', 'Path is a directory', 'EISDIR', 21, `${from} is a directory (not copied)`, from)
-    await doMkdir(to, { recursive: true })
-    for (const name of await doReaddir(from, undefined) as string[]) {
-      await copyEntry(join(from, name), join(to, name), await doStat(join(from, name)), opts, true)
-    }
-    return
+  try {
+    if (reader === undefined) throw copyfileError('EISDIR', from, to)
+    if ((flags & COPYFILE_FICLONE_FORCE) !== 0) throw copyfileError('ENOTSUP', from, to)
+    await streamBytes(reader, writer, source.stat.size)
+    await writer.close()
+  } catch (error) {
+    await closeQuietly(writer)
+    await closeQuietly(reader)
+    await doUnlink(to).catch(() => {})
+    throw error
   }
-  if (existing !== undefined) {
-    if (opts.mode !== undefined && (opts.mode & COPYFILE_EXCL) !== 0) throw copyfileError('EEXIST', 'file already exists', from, to)
-    if (!opts.force) {
-      if (opts.errorOnExist) throw cpError('ERR_FS_CP_EEXIST', 'Target already exists', 'EEXIST', 17, `${to} already exists`, to)
-      return
-    }
-  } else if (!parentExists) {
-    await doMkdir(dirname(to), { recursive: true })
-  }
-  await copyBytes(from, to)
+  await closeQuietly(reader)
+  if (target !== undefined) dropTimesUnder(target.identity)
 }
 
-export async function doCp (src: PathLike, dest: PathLike, options?: CpOptions | null): Promise<void> {
-  const opts = cpOptions(options)
-  const from = pathText(src)
-  await copyEntry(from, pathText(dest), await doStat(from), opts)
+/**
+ * `copyFile`: the destination is made or emptied and the bytes are streamed into it, a chunk at a time, through the
+ * source's and the destination's handles. Not atomic: a failure part way removes the destination, as Node's does. The
+ * modes: `COPYFILE_EXCL` fails EEXIST, `COPYFILE_FICLONE` copies as Node does where it cannot clone, and
+ * `COPYFILE_FICLONE_FORCE` fails ENOTSUP, as on a volume with no clones.
+ */
+export async function doCopyFile (src: PathLike, dest: PathLike, mode?: unknown): Promise<void> {
+  const from = validatedPath(src, 'src')
+  const to = validatedPath(dest, 'dest')
+  const flags = copyFileMode(mode)
+  try {
+    await copyThroughHandles(from, to, flags)
+  } catch (error) {
+    throw asCopyFileError(error, from, to)
+  }
 }
 
 /** `prefix` plus twelve random characters, made as a new folder; a name already taken is redrawn. The parent must exist (ENOENT otherwise), as in Node. */

@@ -38,7 +38,7 @@ import { Buffer } from 'buffer'
 import { dirname, join } from 'path/posix'
 
 /** core.ts's findStat, blocking: `api` names the call that asked in the refusal where there is no synchronous channel. */
-function findStatSync (path: PathLike, syscall: string, api: string, follows: boolean): Found {
+export function findStatSync (path: PathLike, syscall: string, api: string, follows: boolean): Found {
   const ancestor = ancestorOf(pathText(path))
   if (ancestor !== undefined) return { stat: ancestorStat(), identity: ancestor.path }
   let confined = confineSync(path, syscall, api, follows)
@@ -319,36 +319,6 @@ export function doSymlinkSync (target: PathLike, path: PathLike): void {
     throw error
   }
   announce(confined, 'rename')
-}
-
-const COPYFILE_EXCL = 1
-
-/** copyFileSync over the twin's readFile/writeFile -- orivon.fs has no copy primitive of its own, sync or async. `mode`'s only bit this can honour is COPYFILE_EXCL: a stat-then-write race (fs/fs.ts's own "fs.access's mode" note has the same shape of gap), not atomic, but this fs has no exclusive-create flag to ask the broker for instead. */
-export function doCopyFileSync (src: PathLike, dest: PathLike, mode: number | undefined): void {
-  const fs = syncFs('fs.copyFileSync')
-  toConfinedPath(src, 'copyfile')
-  toConfinedPath(dest, 'copyfile')
-  const from = confineSync(src, 'copyfile', 'fs.copyFileSync')
-  const to = confineSync(dest, 'copyfile', 'fs.copyFileSync')
-  if (isRootPath(from)) rootIsDirectoryError('open')
-  if (mode !== undefined && (mode & COPYFILE_EXCL) !== 0 && (isRootPath(to) || tryStatOk(fs, to))) {
-    throw fsError('EEXIST', 'file already exists', 'copyfile', pathText(src), pathText(dest))
-  }
-  if (isRootPath(to)) rootIsDirectoryError('open')
-  const call = { syscall: 'copyfile', path: src, dest }
-  const bytes = guardedSync(() => fs.readFile(from), call)
-  const existed = !watchersExist() || tryStatOk(fs, to)
-  guardedSync(() => { fs.writeFile(to, bytes) }, call)
-  announceWrite(to, existed)
-}
-
-function tryStatOk (fs: SyncOrivonFs, path: string): boolean {
-  try {
-    fs.stat(path)
-    return true
-  } catch {
-    return false
-  }
 }
 
 const MKDTEMP_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'

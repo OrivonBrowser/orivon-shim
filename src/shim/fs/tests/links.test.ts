@@ -271,8 +271,14 @@ describe('following a link', () => {
     await fs.promises.copyFile('file', 'copy.txt')
     expect(await made.readRealFile('copy.txt')).toBe('through!')
     expect((await fs.promises.lstat('copy.txt')).isSymbolicLink()).toBe(false)
+    // `cp` copies a link as a link, as Node's does, unless it is told to follow it.
     await fs.promises.cp('folder', 'copied', { recursive: true })
-    expect(await made.readRealFile('copied/made/f.txt')).toBe('through!')
+    expect((await fs.promises.lstat('copied')).isSymbolicLink()).toBe(true)
+    expect(await fs.promises.readlink('copied')).toBe(`${VIRTUAL_ROOT}/real`)
+    expect(await text(fs, 'copied/made/f.txt')).toBe('through!')
+    await fs.promises.cp('folder', 'followed', { recursive: true, dereference: true })
+    expect((await fs.promises.lstat('followed')).isSymbolicLink()).toBe(false)
+    expect(await made.readRealFile('followed/made/f.txt')).toBe('through!')
   })
 
   it('realpath, access and existsSync follow it', async () => {

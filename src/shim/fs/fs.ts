@@ -78,10 +78,12 @@ import {
 import { promises } from './promises.js'
 import {
   doCopyFile,
-  doCp,
-  doMkdtemp,
-  type CpOptions
+  doMkdtemp
 } from './copy.js'
+import { copyFileMode, validatedPath } from './copy-arguments.js'
+import { doCp, type CpOptions } from './cp.js'
+import { doCopyFileSync } from './copy-sync.js'
+import { doCpSync } from './cp-sync.js'
 import { FS_CONSTANTS } from './constants.js'
 import { getOrivon } from '../orivon-global.js'
 import {
@@ -110,7 +112,6 @@ import {
 import {
   doAccessSync,
   doAppendFileSync,
-  doCopyFileSync,
   doLstatSync,
   doMkdirSync,
   doMkdtempSync,
@@ -503,8 +504,14 @@ function callbackOf (callback: unknown): NodeCallback<unknown> {
 export function copyFile (src: PathLike, dest: PathLike, callback: NodeCallback<void>): void
 export function copyFile (src: PathLike, dest: PathLike, mode: number, callback: NodeCallback<void>): void
 export function copyFile (src: PathLike, dest: PathLike, ...args: readonly unknown[]): void {
-  const done = callbackOf(args.at(-1))
-  doCopyFile(src, dest, args.length > 1 ? args[0] as number : undefined).then(
+  // Node checks the paths, then the callback, and the mode last, in the call itself: a lone argument that is not a function is the mode.
+  validatedPath(src, 'src')
+  validatedPath(dest, 'dest')
+  const [first, second] = args
+  const done = callbackOf(typeof first === 'function' ? first : second)
+  const mode = typeof first === 'function' ? undefined : first
+  copyFileMode(mode)
+  doCopyFile(src, dest, mode).then(
     () => { fromEventLoop(() => { done(null) }) },
     (error) => { fromEventLoop(() => { done(error as Error) }) }
   )
@@ -513,11 +520,15 @@ export function copyFile (src: PathLike, dest: PathLike, ...args: readonly unkno
 export function cp (src: PathLike, dest: PathLike, callback: NodeCallback<void>): void
 export function cp (src: PathLike, dest: PathLike, options: CpOptions, callback: NodeCallback<void>): void
 export function cp (src: PathLike, dest: PathLike, ...args: readonly unknown[]): void {
-  const done = callbackOf(args.at(-1))
-  doCp(src, dest, args.length > 1 ? args[0] as CpOptions : undefined).then(
+  const done = callbackOf(typeof args[0] === 'function' ? args[0] : args[1])
+  doCp(src, dest, typeof args[0] === 'function' ? undefined : args[0] as CpOptions).then(
     () => { fromEventLoop(() => { done(null) }) },
     (error) => { fromEventLoop(() => { done(error as Error) }) }
   )
+}
+
+export function cpSync (src: PathLike, dest: PathLike, options?: CpOptions): void {
+  doCpSync(src, dest, options)
 }
 
 export function mkdtemp (prefix: PathLike, callback: NodeCallback<string | Buffer>): void
@@ -611,6 +622,7 @@ export default refusingProxy({
   copyFile,
   copyFileSync,
   cp,
+  cpSync,
   createReadStream,
   createWriteStream,
   existsSync,
