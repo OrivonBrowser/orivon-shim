@@ -37,10 +37,17 @@
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["copyFile", "cp"],
-          "note": "A file is read whole and then written, so a copy is not atomic and a file larger than memory fails. `cp` ignores `dereference`, `preserveTimestamps` and `verbatimSymlinks`.",
-          "report": "a copy is not atomic and reads the whole file",
+          "level": "different",
+          "members": ["cp"],
+          "note": "Answers as Node does, with its errors and its words, but a time that `preserveTimestamps` keeps lives in the page and only the shim's `stat` shows it, permission bits are not copied, and entries are copied in the order the folder lists them, so a copy that fails part way may stop with other files done. A link is copied as a link the shim keeps, its target resolved against the app's folder unless `verbatimSymlinks` is set.",
+          "report": "kept times live in the page, no permission bits are copied",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["copyFile"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -308,10 +315,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "partial",
           "members": ["cpSync"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "note": "`cp` over the synchronous calls. Works on the page, where a file over 2 MiB is refused, and in a Worker it needs `crossOriginIsolated`. A path in a picked folder fails `ENOSYS`: copy it with `cp`. With `dereference` it follows links as `cp` does, where Node 24.11.1's own `cpSync` refuses a link to a file, and a file kept under `force: false` keeps its own times. The limits of `cp` apply too.",
+          "report": "a file over 2 MiB is refused, a pick fails ENOSYS",
           "absent": false
         },
         {
@@ -364,10 +371,17 @@
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["copyFile", "cp"],
-          "note": "A file is read whole and then written, so a copy is not atomic and a file larger than memory fails. `cp` ignores `dereference`, `preserveTimestamps` and `verbatimSymlinks`.",
-          "report": "a copy is not atomic and reads the whole file",
+          "level": "different",
+          "members": ["cp"],
+          "note": "Answers as Node does, with its errors and its words, but a time that `preserveTimestamps` keeps lives in the page and only the shim's `stat` shows it, permission bits are not copied, and entries are copied in the order the folder lists them, so a copy that fails part way may stop with other files done. A link is copied as a link the shim keeps, its target resolved against the app's folder unless `verbatimSymlinks` is set.",
+          "report": "kept times live in the page, no permission bits are copied",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["copyFile"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {

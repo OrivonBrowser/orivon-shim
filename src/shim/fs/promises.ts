@@ -6,7 +6,8 @@
 
 import { NodeFileHandle, openHandle } from './handle.js'
 import { doOpendir, type Dir, type OpendirOptions } from './dir.js'
-import { doCopyFile, doCp, doMkdtemp, type CpOptions } from './copy.js'
+import { doCopyFile, doMkdtemp } from './copy.js'
+import { doCp, type CpOptions } from './cp.js'
 import { globIterate, type GlobOptions } from './glob.js'
 import { doChmod } from './permissions.js'
 import { getOptions, mkdirOptions } from './arguments.js'
@@ -123,7 +124,7 @@ async function symlink (target: PathLike, path: PathLike, _type?: string | null)
   await doSymlink(target, path)
 }
 
-async function copyFile (src: PathLike, dest: PathLike, mode?: number): Promise<void> {
+async function copyFile (src: PathLike, dest: PathLike, mode?: number | null): Promise<void> {
   await doCopyFile(src, dest, mode)
 }
 

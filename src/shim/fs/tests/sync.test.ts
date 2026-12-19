@@ -338,6 +338,7 @@ describe('the Worker-only *Sync calls, over the synchronous twin', () => {
   it('copyFileSync reads then writes through the twin', async () => {
     const written: Record<string, Uint8Array> = {}
     installSyncTwin({
+      stat: (path: string) => { if (path !== 'src.txt') throw orivonError('notFound', 'ENOENT'); return { size: 5, isFile: true, isDirectory: false, mtimeMs: 0 } },
       readFile: (path: string) => (path === 'src.txt' ? new TextEncoder().encode('bytes') : (() => { throw orivonError('notFound') })()),
       writeFile: (path: string, data: Uint8Array) => { written[path] = data }
     })
@@ -440,6 +441,7 @@ describe('every *Sync export creates os.tmpdir() on first use, like the async tw
     const dirs = new Set<string>(['.'])
     installSyncTwin({
       mkdir: (p: string) => { dirs.add(p) },
+      stat: () => ({ size: 5, isFile: true, isDirectory: false, mtimeMs: 0 }),
       readFile: () => new TextEncoder().encode('bytes'),
       writeFile: () => {}
     })
@@ -479,8 +481,8 @@ describe("on the page, whose synchronous twin has the path-based members and no 
     fs.renameSync('d/f', 'd/h')
     fs.rmSync('d', { recursive: true })
 
-    // `mkdir` with `recursive` first probes for the folders it will make, to answer the first one.
-    expect(calls.map((c) => c.member)).toEqual(['stat', 'mkdir', 'writeFile', 'readFile', 'writeFile', 'stat', 'readdir', 'rename', 'rm'])
+    // `mkdir` with `recursive` first probes for the folders it will make, to answer the first one; copyFileSync looks at both ends first: the source and the destination.
+    expect(calls.map((c) => c.member)).toEqual(['stat', 'mkdir', 'writeFile', 'stat', 'stat', 'readFile', 'writeFile', 'stat', 'readdir', 'rename', 'rm'])
   })
 
   it('refuses a handle-based call by name, as an unsupported error and not a bare TypeError', async () => {

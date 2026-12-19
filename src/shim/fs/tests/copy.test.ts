@@ -189,7 +189,7 @@ describe('fs.cp', () => {
     await seedTree(promises)
     const error = await rejection(promises.cp('src', 'dst'))
     expect(error).toMatchObject({ code: 'ERR_FS_EISDIR', syscall: 'cp', path: 'src' })
-    expect(error.message).toBe('Path is a directory: cp returned EISDIR (src is a directory (not copied))')
+    expect(error.message).toBe('Path is a directory: cp returned EISDIR (src is a directory (not copied)) src')
     expect(await real.existsOnDisk('dst')).toBe(false)
   })
 
@@ -220,7 +220,7 @@ describe('fs.cp', () => {
     expect(await promises.readFile('b.txt', 'utf8')).toBe('old')
     const error = await rejection(promises.cp('a.txt', 'b.txt', { force: false, errorOnExist: true }))
     expect(error).toMatchObject({ code: 'ERR_FS_CP_EEXIST', syscall: 'cp' })
-    expect(error.message).toBe('Target already exists: cp returned EEXIST (b.txt already exists)')
+    expect(error.message).toBe('Target already exists: cp returned EEXIST (b.txt already exists) b.txt')
     expect(await promises.readFile('b.txt', 'utf8')).toBe('old')
   })
 
@@ -248,7 +248,7 @@ describe('fs.cp', () => {
     expect(await rejection(promises.cp('file.txt', `${VIRTUAL_ROOT}/file.txt`))).toMatchObject({ code: 'ERR_FS_CP_EINVAL' })
     const inside = await rejection(promises.cp('src', 'src/sub/copy', { recursive: true }))
     expect(inside).toMatchObject({ code: 'ERR_FS_CP_EINVAL' })
-    expect(inside.message).toBe('Invalid src or dest: cp returned EINVAL (cannot copy src to a subdirectory of self src/sub/copy)')
+    expect(inside.message).toBe('Invalid src or dest: cp returned EINVAL (cannot copy src to a subdirectory of self src/sub/copy) src/sub/copy')
     expect(await rejection(promises.cp(VIRTUAL_ROOT, 'backup', { recursive: true }))).toMatchObject({ code: 'ERR_FS_CP_EINVAL' })
     expect(await listTree(promises, 'src')).toEqual(TREE)
     expect(await promises.readFile('file.txt', 'utf8')).toBe('f')

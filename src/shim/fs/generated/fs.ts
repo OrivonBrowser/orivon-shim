@@ -12,7 +12,6 @@ import { otherFsMember } from '../fs.js'
 const classify = otherFsMember
 
 export const Utf8Stream = refusingExport('Utf8Stream', classify)
-export const cpSync = refusingExport('cpSync', classify)
 export const openAsBlob = refusingExport('openAsBlob', classify)
 export const unwatchFile = refusingExport('unwatchFile', classify)
 export const watchFile = refusingExport('watchFile', classify)
