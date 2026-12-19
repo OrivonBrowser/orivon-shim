@@ -10,10 +10,10 @@ import { nodeModule } from './module-proxy.js'
 import { createTranscode } from './buffer-transcode.js'
 import { resolveObjectURL } from './buffer-object-url.js'
 
-/** The package declares only Buffer; the other three are real exports it leaves untyped. */
-interface BufferPackage { Buffer: typeof bufferPackage.Buffer, SlowBuffer: unknown, INSPECT_MAX_BYTES: number }
+/** The package declares only Buffer; its INSPECT_MAX_BYTES is a real export it leaves untyped. */
+interface BufferPackage { Buffer: typeof bufferPackage.Buffer, INSPECT_MAX_BYTES: number }
 
-const { Buffer: packageBuffer, SlowBuffer: packageSlowBuffer, INSPECT_MAX_BYTES } = bufferPackage as unknown as BufferPackage
+const { Buffer: packageBuffer, INSPECT_MAX_BYTES } = bufferPackage as unknown as BufferPackage
 
 /**
  * The page's `Buffer` global when it is this package's class, which an app
@@ -31,10 +31,11 @@ const adopted = pageGlobalBuffer()
 export const Buffer = adopted ?? packageBuffer
 
 installNodeBuffer(Buffer as unknown as Parameters<typeof installNodeBuffer>[0])
-/** The package's own SlowBuffer, over whichever class Buffer is. */
-export const SlowBuffer = adopted === undefined
-  ? packageSlowBuffer
-  : (size: unknown) => adopted.alloc(Number(size) == size ? Number(size) : 0) // eslint-disable-line eqeqeq
+/** Node 24's `SlowBuffer(size)`: a number between 0 and `kMaxLength`, as `Buffer.allocUnsafeSlow` checks it, else Node's error; the memory is the buffer's own, never the pool's. */
+export function SlowBuffer (size: unknown): InstanceType<typeof Buffer> {
+  validateNumber(size, 'size', 0, K_MAX_LENGTH)
+  return (Buffer as unknown as { allocUnsafeSlow: (size: number) => InstanceType<typeof Buffer> }).allocUnsafeSlow(size)
+}
 export { INSPECT_MAX_BYTES }
 /** The largest size of a Buffer and the longest string a Buffer makes, as Node 24 reports them. */
 export const kMaxLength = K_MAX_LENGTH

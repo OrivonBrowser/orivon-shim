@@ -22,8 +22,8 @@ describe('the shim\'s `buffer` module and the page\'s Buffer global', () => {
 
     expect(buffer.Buffer).toBe(GlobalBuffer)
     expect(buffer.default.Buffer).toBe(GlobalBuffer)
-    expect((buffer.SlowBuffer as (size: number) => unknown)(2)).toBeInstanceOf(GlobalBuffer)
-    expect((buffer.SlowBuffer as (size: string) => Uint8Array)('not a size')).toHaveLength(0)
+    expect(buffer.SlowBuffer(2)).toBeInstanceOf(GlobalBuffer)
+    expect(() => buffer.SlowBuffer('not a size')).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }) as Error)
   })
 
   it('keeps the package\'s own class when the global is some other Buffer', async () => {
