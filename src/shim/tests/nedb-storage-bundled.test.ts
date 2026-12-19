@@ -50,15 +50,15 @@ async function bundledNedb (): Promise<{ Datastore: DatastoreCtor, metafile: Met
 const inputs = (metafile: Metafile): string[] => Object.keys(metafile.inputs)
 
 describe.skipIf(!nedbAvailable())("@seald-io/nedb's Node storage layer, bundled with every module it requires from the shim", () => {
-  it('takes stream, fs and the rest from the shim and the stream packages\' browser files, and nothing from Node', async () => {
+  it('takes stream, fs and the rest from the shim and the stream package\'s files, and nothing from Node', async () => {
     const { metafile, cleanup } = await bundledNedb()
     try {
       const files = inputs(metafile)
       for (const shimModule of ['fs/fs.ts', 'polyfills/stream.ts', 'polyfills/path.ts', 'polyfills/util.ts', 'polyfills/crypto.ts', 'polyfills/timers.ts', 'polyfills/buffer.ts']) {
         expect(files.some((file) => file.endsWith(`src/shim/${shimModule}`)), shimModule).toBe(true)
       }
-      expect(files.some((file) => /stream-browserify[\\/]index\.js$/.test(file))).toBe(true)
-      expect(files.some((file) => /readable-stream[\\/]lib[\\/]internal[\\/]streams[\\/]from-browser\.js$/.test(file))).toBe(true)
+      expect(files.some((file) => /readable-stream[\\/]lib[\\/]stream\.js$/.test(file))).toBe(true)
+      expect(files.some((file) => /readable-stream[\\/]lib[\\/]internal[\\/]streams[\\/]from\.js$/.test(file))).toBe(true)
       const external = Object.values(metafile.outputs).flatMap((output) => output.imports.filter((entry) => entry.external).map((entry) => entry.path))
       expect(external).toEqual([])
     } finally {

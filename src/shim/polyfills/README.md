@@ -30,11 +30,13 @@ member the package lacks refuses by name. It imports its package by a name the a
 match (`'buffer/'`, `'crypto-browserify'`), never by the specifier it stands for, which would resolve
 back to itself. `stream` and `events` keep the package's own object as their default: apps subclass
 them and compare them by identity, and a `Proxy` default would make `EventEmitter` differ from
-`EventEmitter.EventEmitter`. So a member they lack reads `undefined`. `events` is the package itself;
-[`stream.ts`](stream.ts) is a wrapper only to give `Readable.from` a body
-([`stream-from.ts`](stream-from.ts), to Node 24's measured behaviour), since readable-stream's browser
-build has a stub there that throws. It sets it on the package's own class, so every caller of the
-package, the shim's own modules included, has it.
+`EventEmitter.EventEmitter`. So a member they lack reads `undefined`. `events` is the package itself.
+[`stream.ts`](stream.ts) is readable-stream 4 (Node 18's streams), corrected on the package's own objects to what Node
+24.11.1 has, so every caller of the package, the shim's own modules included, sees it: the page's `process.nextTick` for
+the package's callbacks (the `process` package it bundles waits for a timer), a 64 KiB default buffer, `Readable.from`
+([`stream-from.ts`](stream-from.ts)), `duplexPair` ([`stream-duplex-pair.ts`](stream-duplex-pair.ts)), `fromWeb` and
+`toWeb` over the platform's web streams ([`stream-web.ts`](stream-web.ts)), the `Symbol.asyncDispose` methods and
+`_isArrayBufferView`. `stream/promises` is the package's `promises` object, the same object as `stream.promises`.
 
 **`crypto` is polyfill-grade, not Orivon-grade**, and an app cannot tell which it is using:
 T26 in [`security-model.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/architecture/security-model.md) (A132). Closing that

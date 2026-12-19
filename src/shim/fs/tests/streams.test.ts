@@ -3,7 +3,7 @@
 // local-cursor FileHandle, never by the handle's own readable()/writable().
 // Same stubbed-globalThis.orivon pattern as
 // fs/tests/handle.test.ts. vitest.config.ts resolves that module's `stream` to
-// stream-browserify, the polyfill the page gets, not to node:stream.
+// polyfills/stream.ts, the one the page gets, not to node:stream.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
@@ -89,9 +89,8 @@ describe('fs.createReadStream', () => {
     expect(fake.closed()).toBe(true)
   })
 
-  // readable-stream 3 (the page's `stream`) defaults autoDestroy to false,
-  // so without opting in a finished stream never emits 'close' and never
-  // releases its handle.
+  // A finished stream emits 'close' and releases its handle: the classes
+  // destroy themselves at the end, as Node's do.
   it('emits close after end, with the handle already released', async () => {
     const { fake } = installFakeOrivon(new Uint8Array([1, 2, 3]))
     const { createReadStream } = await import('../streams.js')

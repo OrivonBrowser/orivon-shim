@@ -1193,52 +1193,45 @@
     {
       "runtime": "node",
       "name": "stream",
-      "about": "Streams, from an older stream package",
+      "about": "Streams: readable-stream 4 with Node 24's additions",
       "rows": [
         {
-          "level": "partial",
-          "members": ["finished", "pipeline"],
-          "note": "Callback forms take streams only: a generator or async-function stage, or an options object such as `{ signal }`, throws. `finished` never calls back for a stream that has already ended.",
-          "report": "generator stages and options are refused",
+          "level": "different",
+          "members": ["Readable", "Writable", "Duplex", "Transform", "PassThrough"],
+          "note": "Node 18's streams from readable-stream 4, with Node 24's `Readable.from`, `fromWeb`, `toWeb`, `Symbol.asyncDispose` and 64 KiB default buffer added, and one object for every caller. A few refusals are worded as Node 18 worded them: a callback that is no function (`map('x')`), a chunk of the wrong type, and an unknown `setEncoding` name, which is a plain `Error` with no code. `_writev` hears `'utf8'` as the encoding of an object-mode chunk where Node's hears `undefined`.",
+          "report": "a few refusals worded as Node 18 did",
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["Readable", "Writable", "Duplex", "Transform", "PassThrough", "Stream"],
-          "note": "From an older stream package: no `map`, `toArray` or `closed`, and the default buffer is 16 KiB where Node's is 64 KiB. `Readable.from` takes an iterable, an async iterable, a string or a `Buffer`, as Node's does.",
-          "report": "no map or toArray; a smaller default buffer",
+          "level": "different",
+          "members": ["compose", "pipeline", "finished", "promises"],
+          "note": "Take what Node's take, including generator and async function stages, `{ signal }`, `{ end }` and a stream already done. Two refusals are worded by the package: no stream at all (`compose()`, `promises.pipeline` with one stream) gives `ERR_MISSING_ARGS` with a garbled sentence, and a function with no name given as a stream is a `TypeError` with no code.",
+          "report": "two refusals are worded by the package",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": [
-            "compose", "addAbortSignal", "destroy", "duplexPair", "isReadable", "isWritable", "isErrored",
+            "Stream", "addAbortSignal", "destroy", "duplexPair", "isReadable", "isWritable", "isErrored",
             "isDestroyed", "isDisturbed", "getDefaultHighWaterMark", "setDefaultHighWaterMark",
             "_isArrayBufferView", "_isUint8Array", "_uint8ArrayToBuffer"
           ],
-          "note": "These read `undefined`.",
-          "report": "reads undefined, so a call is a TypeError",
-          "absent": true
-        },
-        {
-          "level": "unsupported",
-          "members": ["promises"],
-          "note": "Reads `undefined`: use `stream/promises`.",
-          "report": "reads undefined: import stream/promises",
-          "absent": true
+          "note": "",
+          "report": "",
+          "absent": false
         }
       ]
     },
     {
       "runtime": "node",
       "name": "stream/promises",
-      "about": "The promise forms of pipeline and finished",
+      "about": "The promise forms of pipeline and finished, the promises object of stream",
       "rows": [
         {
-          "level": "partial",
+          "level": "different",
           "members": ["pipeline", "finished"],
-          "note": "`pipeline` rejects a generator or async function stage and an options object (`{ signal }`, `{ end }`), and `finished` rejects `{ signal }`, each by name, before it takes a stream.",
-          "report": "generator stages and signal are rejected by name",
+          "note": "The same object as `stream.promises`: a generator or async function stage, `{ signal }`, `{ end }` and a stream already done work as in Node. A function with no name given as a stream is a `TypeError` with no code, and `pipeline` with one stream says `ERR_MISSING_ARGS` with a garbled sentence.",
+          "report": "two refusals are worded by the package",
           "absent": false
         }
       ]

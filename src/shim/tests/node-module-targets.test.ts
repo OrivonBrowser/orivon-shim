@@ -45,8 +45,9 @@ describe('subpath targets', () => {
     const sink = new pageStream.Writable({ write (chunk: unknown, _encoding, callback) { seen.push(String(chunk)); callback() } })
     await pipeline(source, sink)
     expect(seen).toEqual(['a', 'b'])
-    // Already finished: readable-stream 3 alone would wait forever for an event.
+    // Already finished: it resolves at once, as Node's does.
     await expect(finished(sink)).resolves.toBeUndefined()
+    expect((await import('../polyfills/stream-promises.js')).default).toBe(pageStream.promises)
   })
 })
 
