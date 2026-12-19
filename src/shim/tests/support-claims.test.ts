@@ -142,13 +142,16 @@ describe('http.Server#close() and the port', () => {
   })
 })
 
-describe('where a member works but not as Node does', () => {
-  it('path.format drops the dot when ext has none', async () => {
+describe('where a member that differed answers as Node does', () => {
+  it('path.format adds the dot when ext has none', async () => {
     const shim = await import('../polyfills/path.js')
-    expect(shim.default.format({ root: '/', name: 'n', ext: 'txt' })).toBe('/ntxt')
     expect(nodePath.format({ root: '/', name: 'n', ext: 'txt' })).toBe('/n.txt')
+    expect(shim.default.format({ root: '/', name: 'n', ext: 'txt' })).toBe('/n.txt')
+    expect(shim.posix.format({ root: '/', name: 'n', ext: 'txt' })).toBe('/n.txt')
   })
+})
 
+describe('where a member works but not as Node does', () => {
   // A page build resolves these packages through their `browser` field; Node's own resolution, which this test
   // runs under, takes the Node build. So each is read through the file the field names.
   it('crypto.randomFillSync fills only a Buffer or Uint8Array, in the build a page gets', () => {
