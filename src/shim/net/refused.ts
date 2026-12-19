@@ -1,4 +1,4 @@
-// What a listen, a bind or a connect the browser refuses reads as to the app.
+// What a listen, a bind, a connect or a datagram send the browser refuses reads as to the app.
 //
 // The broker answers a call that no permission of the app covers with 'denied' and a sentence that names no port and
 // no host, whatever was asked. The shim knows what the app asked for. So the error an app gets for such a call is
@@ -64,4 +64,14 @@ export function refusedConnect (error: unknown, host: string, port: number, secu
   return refusal('connect', 'connect EACCES', host, port,
     `Orivon refused ${secure ? 'a TLS connection' : 'a connection'} to ${target} (${words}). ` +
     `It needs ${target} in the hosts of ${secure ? 'net.https.connect' : 'net.tcp.connect'}.`)
+}
+
+/**
+ * The error for a datagram to `host` and `port` that the browser refused to send, or what a client that read the
+ * refusal from the socket reports: Node's `EACCES` for `send`, naming the permission that would cover it.
+ */
+export function refusedSend (host: string, port: number): NodeShapedError {
+  const target = `${host}:${String(port)}`
+  return refusal('send', 'send EACCES', host, port,
+    `Orivon refused to send a datagram to ${target} (denied). It needs ${target} in the hosts of net.udp.send.`)
 }

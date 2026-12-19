@@ -13,14 +13,17 @@
 // DENIAL DOES NOT REJECT A SEND, deliberately matching handle-contracts.md's
 // UdpSocket section: `writable.write()` never rejects for a destination
 // outside the grant, only `droppedOutbound`/`refusals` would report it, and
-// this file does not surface either -- no real Node dgram API has a shape
-// for "which past send was silently dropped", so exposing one here would be
-// new, Orivon-specific surface no ported caller can use. A send's callback
-// therefore fires as soon as the broker has ACCEPTED the write, exactly
-// matching UDP's own fire-and-forget delivery contract.
+// the Socket does not surface either -- no real Node dgram API has a shape
+// for "which past send was silently dropped", so exposing one on the Socket
+// would be new, Orivon-specific surface no ported caller can use. A send's
+// callback therefore fires as soon as the broker has ACCEPTED the write,
+// exactly matching UDP's own fire-and-forget delivery contract. The shim's
+// own clients that need to know a datagram was refused (the DNS client) read
+// `refusals` through `refusalsOf` below, a function of this module that an
+// app cannot reach.
 
 import { EventEmitter } from 'events'
-import type { UdpSocket } from '../../contracts/handles.js'
+import type { SendRefusal, UdpSocket } from '../../contracts/handles.js'
 import { LIMITS } from '../../contracts/limits.js'
 import { codedError, systemError, toNodeError } from '../node-errors.js'
 import { toBytes, toBytesJoined } from '../stream-bytes.js'
@@ -122,6 +125,18 @@ function bindError (error: unknown, host: string | undefined, port: number): Ret
   return toNodeError(error, { syscall: 'bind', address: host ?? '0.0.0.0', port })
 }
 
+/** The bound handle of each socket, read by `refusalsOf` and by nothing an app can call. */
+const handles = new WeakMap<object, UdpSocket>()
+
+/**
+ * The refusals of a bound socket's broker handle: one entry for each datagram the site's permissions kept from being
+ * sent, with the address and port it was for. `undefined` before the socket is bound. The stream has one reader, so a
+ * client reads it once.
+ */
+export function refusalsOf (socket: Socket): ReadableStream<SendRefusal> | undefined {
+  return handles.get(socket)?.refusals
+}
+
 const setReceiveSize = options.setBufferSize('uv_recv_buffer_size')
 const setSendSize = options.setBufferSize('uv_send_buffer_size')
 
@@ -200,6 +215,7 @@ export class Socket extends EventEmitter {
       // Closed meanwhile: close() releases what came back.
       if (handle === null || this.closing) return
       this.handle = handle
+      handles.set(this, handle)
       this.writer = handle.writable.getWriter()
       this._pumpMessages(handle)
       fromEventLoop(() => { this.emit('listening') })

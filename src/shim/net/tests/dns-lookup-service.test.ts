@@ -11,6 +11,7 @@ import { startDnsServer } from '../../tests/support/dns-test-server.js'
 import type { Handler, TestDnsServer } from '../../tests/support/dns-test-server.js'
 import { bindViaRealUdp } from '../../tests/support/real-udp-bridge.js'
 import dns, { promises } from '../dns.js'
+import { isDenial } from '../dns-client.js'
 import { serviceName } from '../dns-services.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
@@ -87,6 +88,37 @@ describe('lookupService', () => {
       try { await run(); return 'resolved' } catch (error) { const failed = error as Error & { code?: string }; return { name: failed.name, code: failed.code, message: failed.message } }
     }
     expect(await outcome(() => (promises.lookupService as (...rest: unknown[]) => unknown)(...args))).toEqual(await outcome(() => (nodeDnsPromises.lookupService as (...rest: unknown[]) => unknown)(...args)))
+  })
+})
+
+describe('lookupService when the site\'s permissions refuse the DNS client a socket', () => {
+  const refused = (): Error => Object.assign(new Error('no grant'), { name: 'OrivonError', code: 'denied' })
+
+  const denyBinds = (): void => {
+    ;(globalThis as GlobalWithOrivon).orivon = { net: { udpBind: async () => { throw refused() }, lookup: async () => [] }, app: { grants: async () => [] } } as unknown as Orivon
+    dns.setServers(['127.0.0.1:53'])
+  }
+
+  it('fails the callback form as the denial, not as getnameinfo EAI_FAIL', async () => {
+    denyBinds()
+    const { error } = await viaCallback('10.0.0.1', 80)
+    expect(error).toMatchObject({ code: 'EACCES', orivonCode: 'denied', syscall: 'bind' })
+    expect((error as Error).message).toMatch(/^bind EACCES/)
+  })
+
+  it('fails the promise form as the denial, not as getnameinfo EAI_FAIL', async () => {
+    denyBinds()
+    const error = await promises.lookupService('10.0.0.1', 80).catch((failure: unknown) => failure)
+    expect(error).toMatchObject({ code: 'EACCES', orivonCode: 'denied', syscall: 'bind' })
+    expect((error as Error).message).toMatch(/^bind EACCES/)
+  })
+
+  it('reads a denial by its orivonCode or by its code', () => {
+    expect(isDenial(Object.assign(new Error('x'), { orivonCode: 'denied', code: 'EACCES' }))).toBe(true)
+    expect(isDenial(Object.assign(new Error('x'), { code: 'denied' }))).toBe(true)
+    expect(isDenial(Object.assign(new Error('x'), { code: 'ETIMEOUT' }))).toBe(false)
+    expect(isDenial('denied')).toBe(false)
+    expect(isDenial(null)).toBe(false)
   })
 })
 

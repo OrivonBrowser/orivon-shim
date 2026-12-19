@@ -7,16 +7,19 @@
 // long as the one before (`timeout`, `maxTimeout`; c-ares never waits less than 250 ms, and takes 2000 ms when no
 // timeout is given). Any answer that carries the query's id is final, whatever its rcode: Node turns off c-ares's
 // retry on SERVFAIL, NOTIMP and REFUSED, so the first server that answers decides. A truncated answer is asked again of
-// the same server over TCP. A server whose datagram the site's permissions refuse is silent, so it times out like a
-// server that is down. A refused bind or connect is not a failure of the server but of the site, and is thrown as it
-// came (`denied`, naming the permission that would cover it), never retried.
+// the same server over TCP. A refused bind, send or connect is not a failure of the server but of the site, and is
+// thrown as it came (`denied`, naming the permission that would cover it), never retried: the browser reports a refused
+// datagram on the socket's `refusals`, which `refusalsOf` gives this client.
 
 import dnsPacket from 'dns-packet'
 import type { Packet } from 'dns-packet'
 import { Buffer } from 'buffer'
+import type { SendRefusal } from '../../contracts/handles.js'
 import { getOrivon } from '../orivon-global.js'
-import { Socket } from './dgram-socket.js'
+import { Socket, refusalsOf } from './dgram-socket.js'
+import type { UdpBindFn } from './dgram-socket.js'
 import { connect } from './net.js'
+import { refusedSend } from './refused.js'
 import type { Server } from './dns-servers.js'
 
 /** The options a channel is made with, as Node's `Resolver` validates them (`timeout` -1 and `maxTimeout` 0 are "not set"). */
@@ -49,8 +52,8 @@ interface Sender { readonly address: string, readonly port: number }
 interface Datagram { readonly from: Sender, readonly id: number, readonly packet: Packet | undefined }
 type Listener = (datagram: Datagram) => void
 
-/** What a refused bind or connect looks like: the shim's error for a permission the site does not hold. */
-function isDenial (error: unknown): error is Error {
+/** What a refused bind, send or connect looks like: the shim's error for a permission the site does not hold. */
+export function isDenial (error: unknown): error is Error {
   const named = error as { orivonCode?: unknown, code?: unknown } | null
   return typeof error === 'object' && error !== null && (named?.orivonCode === 'denied' || named?.code === 'denied')
 }
@@ -73,6 +76,8 @@ class UdpPort {
   private opening: Promise<Socket> | undefined
   private users = 0
   private readonly listeners = new Set<Listener>()
+  private readonly refusalListeners = new Set<(refusal: SendRefusal) => void>()
+  private refusals: ReadableStreamDefaultReader<SendRefusal> | undefined
 
   constructor (private readonly loopback: boolean) {}
 
@@ -89,18 +94,56 @@ class UdpPort {
     }
   }
 
+  /**
+   * What the socket binds with. A socket for a server beyond this device is bound on every interface or not at all: the
+   * `Socket` asks again for a loopback one when the wide bind is refused, and a socket on loopback can send nothing to
+   * another host, so the refusal of the wide bind is thrown instead of being narrowed away.
+   */
+  private bindFunction (): UdpBindFn {
+    let refusal: unknown
+    return async (options) => {
+      if (!this.loopback && options.scope === 'local') throw refusal
+      try {
+        return await getOrivon().net.udpBind(options)
+      } catch (error) {
+        refusal = error
+        throw error
+      }
+    }
+  }
+
   private async open (): Promise<Socket> {
-    const socket = new Socket((options) => getOrivon().net.udpBind(options))
+    const socket = new Socket(this.bindFunction())
     await new Promise<void>((resolve, reject) => {
       socket.once('listening', resolve)
       socket.once('error', reject)
       socket.bind(0, this.loopback ? '127.0.0.1' : undefined)
     })
     socket.on('message', (message: Buffer, from: { address: string, port: number }) => { this.received(message, from) })
+    this.watchRefusals(socket)
     // A socket the browser ends while queries wait for it leaves them to their timers.
     socket.on('error', () => {})
     this.socket = socket
     return socket
+  }
+
+  /** Reads the datagrams the browser did not send, for the queries waiting on a server's answer. */
+  private watchRefusals (socket: Socket): void {
+    const stream = refusalsOf(socket)
+    if (stream === undefined) return
+    const reader = stream.getReader()
+    this.refusals = reader
+    void (async () => {
+      try {
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) return
+          for (const listener of [...this.refusalListeners]) listener(value)
+        }
+      } catch {
+        // A socket the browser ends while queries wait for it leaves them to their timers.
+      }
+    })()
   }
 
   private received (message: Buffer, from: Sender): void {
@@ -127,12 +170,21 @@ class UdpPort {
     return () => { this.listeners.delete(listener) }
   }
 
+  /** `listener` is told of each datagram the browser refuses to send, until the function returned is called. */
+  listenForRefusals (listener: (refusal: SendRefusal) => void): () => void {
+    this.refusalListeners.add(listener)
+    return () => { this.refusalListeners.delete(listener) }
+  }
+
   release (): void {
     this.users--
     if (this.users > 0) return
     const socket = this.socket
+    const refusals = this.refusals
     this.socket = undefined
     this.opening = undefined
+    this.refusals = undefined
+    if (refusals !== undefined) refusals.cancel().catch(() => {})
     if (socket !== undefined) { try { socket.close() } catch { /* already closing */ } }
   }
 }
@@ -225,7 +277,12 @@ export class Channel {
         if (packet === undefined) { finish({ kind: 'failure', code: 'EBADRESP' }); return }
         if (answersQuestion(packet, asked)) finish({ kind: 'packet', packet })
       })
-      stop = () => { clearTimeout(timer); unlisten() }
+      // The browser drops a datagram the site may not send and says so on the socket, not as a failed write.
+      const unlistenRefusals = port.listenForRefusals((refusal) => {
+        if (refusal.port !== server.port || !sameAddress(refusal.address, server.address)) return
+        finish(refusal.code === 'denied' ? { kind: 'denied', error: refusedSend(server.address, server.port) } : { kind: 'failure', code: 'ECONNREFUSED' })
+      })
+      stop = () => { clearTimeout(timer); unlisten(); unlistenRefusals() }
       flight.abort = () => { finish({ kind: 'failure', code: 'ECANCELLED' }) }
       port.send(query, server).catch((error: unknown) => {
         // A send the browser fails is the server not answering; a refused one is the site's own limit.

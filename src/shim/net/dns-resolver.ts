@@ -14,7 +14,7 @@ import { codedError } from '../node-errors.js'
 import { fromEventLoop } from '../uncaught.js'
 import { validatePort } from './args.js'
 import { invalidArgValue } from './dns-args.js'
-import { Channel, QueryFailure } from './dns-client.js'
+import { Channel, QueryFailure, isDenial } from './dns-client.js'
 import type { ChannelOptions } from './dns-client.js'
 import { asNodeFunction, isBadName, queryError, validateCallback, validateName, wantsTtl } from './dns-errors.js'
 import { BadResponseError, NoDataError, shapeAnswers } from './dns-records.js'
@@ -410,6 +410,8 @@ async function nameInfo (resolver: ResolverBase, address: string, port: number):
   try {
     names = await reverseRecords(resolver._handle, address, arpa)
   } catch (error) {
+    // A call the site's permissions refuse is the site's own limit, not a name that is missing: it stays as it came.
+    if (isDenial(error)) throw error
     throw nameInfoError(error, address)
   }
   if (names.length === 0) throw nameInfoError(undefined, address)
