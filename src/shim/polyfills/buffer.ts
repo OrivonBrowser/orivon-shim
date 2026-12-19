@@ -5,7 +5,7 @@
 
 import bufferPackage from 'buffer/'
 import { validateNumber } from './buffer-errors.js'
-import { installNodeBuffer, K_MAX_LENGTH, K_STRING_MAX_LENGTH } from './buffer-node.js'
+import { getInspectMaxBytes, installNodeBuffer, K_MAX_LENGTH, K_STRING_MAX_LENGTH, setInspectMaxBytes } from './buffer-node.js'
 import { nodeModule } from './module-proxy.js'
 import { createTranscode } from './buffer-transcode.js'
 import { resolveObjectURL } from './buffer-object-url.js'
@@ -30,9 +30,7 @@ const adopted = pageGlobalBuffer()
 
 export const Buffer = adopted ?? packageBuffer
 
-/** The byte count after which `<Buffer ...>` stops listing bytes: `buffer.INSPECT_MAX_BYTES`, which an app may set. */
-let inspectMaxBytes = INSPECT_MAX_BYTES
-installNodeBuffer(Buffer as unknown as Parameters<typeof installNodeBuffer>[0], { inspectMaxBytes: () => inspectMaxBytes })
+installNodeBuffer(Buffer as unknown as Parameters<typeof installNodeBuffer>[0])
 /** The package's own SlowBuffer, over whichever class Buffer is. */
 export const SlowBuffer = adopted === undefined
   ? packageSlowBuffer
@@ -88,10 +86,10 @@ Object.defineProperty(known, 'constants', { value: constants, writable: false, e
 Object.defineProperty(known, 'INSPECT_MAX_BYTES', {
   enumerable: true,
   configurable: true,
-  get: () => inspectMaxBytes,
+  get: getInspectMaxBytes,
   set: (value: unknown) => {
     validateNumber(value, 'INSPECT_MAX_BYTES', 0)
-    inspectMaxBytes = value
+    setInspectMaxBytes(value)
   }
 })
 

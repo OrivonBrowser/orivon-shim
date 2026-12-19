@@ -37,9 +37,16 @@ export interface BufferClassLike {
   [name: string]: any
 }
 
-/** What the installed `inspect` reads from its module: the byte count after which `<Buffer ...>` stops listing. */
-export interface NodeBufferOptions {
-  inspectMaxBytes: () => number
+/** `buffer.INSPECT_MAX_BYTES`: the byte count after which `<Buffer ...>` stops listing bytes, one value for every class installed here. */
+let inspectMaxBytes = 50
+
+export function getInspectMaxBytes (): number {
+  return inspectMaxBytes
+}
+
+/** What `buffer.INSPECT_MAX_BYTES = value` does once the `buffer` module has checked `value`. Whichever install came first, the next `inspect` follows it. */
+export function setInspectMaxBytes (value: number): void {
+  inspectMaxBytes = value
 }
 
 // ---- brand checks that hold across realms ----
@@ -233,7 +240,7 @@ function writeMethod (encoding: Encoding): AnyFunction {
 }
 
 /** Puts Node's Buffer on `BufferClass` and its prototype. Once for each class: a second call does nothing. */
-export function installNodeBuffer (BufferClass: BufferClassLike, options: NodeBufferOptions = { inspectMaxBytes: () => 50 }): void {
+export function installNodeBuffer (BufferClass: BufferClassLike): void {
   if (installed.has(BufferClass)) return
   installed.add(BufferClass)
   const proto = BufferClass.prototype as Record<string | symbol, any>
@@ -589,7 +596,7 @@ export function installNodeBuffer (BufferClass: BufferClassLike, options: NodeBu
 
   const inspectSymbol = Symbol.for('nodejs.util.inspect.custom')
   const customInspect = function inspect (this: BufferValue, _depth?: unknown, ctx?: any, inspector?: AnyFunction): string {
-    const max = options.inspectMaxBytes()
+    const max = inspectMaxBytes
     const actualMax = Math.min(max, this.length)
     const remaining = this.length - max
     let text = this.hexSlice(0, actualMax).replace(/(.{2})/g, '$1 ').trim()
