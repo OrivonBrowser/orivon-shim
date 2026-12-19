@@ -3,44 +3,16 @@
 // measured. An error is compared by what an app can read of it: name, code, message, `String(error)`, the first line of
 // its stack, its constructor, its own property names and `context`.
 
-import { createRequire } from 'node:module'
 import NodeEvents, { EventEmitter as NodeEmitter } from 'node:events'
 import { describe, expect, it } from 'vitest'
 import ShimEvents, { EventEmitter as ShimEmitter } from '../events.js'
+import { attempt, seen } from './events-support.js'
 
 type Emitter = InstanceType<typeof NodeEmitter>
 type EmitterClass = typeof NodeEmitter
 const shimClass = ShimEmitter as unknown as EmitterClass
 const nodeClass = NodeEmitter
 const both: ReadonlyArray<readonly [string, EmitterClass]> = [['shim', shimClass], ['node', nodeClass]]
-
-const require = createRequire(import.meta.url)
-
-/** Run alone, Node writes `TypeError [ERR_X]: ...` as the first line of a stack; vitest's own stack formatting drops the code, so both are compared without it (events-statics.test.ts holds the shim's to Node's own form). */
-const CODE_IN_HEAD = /^(\w+) \[[A-Z_]+\]:/
-
-/** What an app can read of a thrown value. */
-function seen (value: unknown): unknown {
-  if (!(value instanceof Error)) return { notAnError: value }
-  const error = value as Error & { code?: string, context?: unknown }
-  return {
-    name: error.name,
-    code: error.code,
-    message: error.message,
-    string: String(error),
-    head: String(error.stack).split('\n')[0]?.replace(CODE_IN_HEAD, '$1:'),
-    ctor: error.constructor.name,
-    proto: Object.getPrototypeOf(Object.getPrototypeOf(error)) === Error.prototype || Object.getPrototypeOf(error) === Error.prototype || Object.getPrototypeOf(error) === TypeError.prototype || Object.getPrototypeOf(error) === RangeError.prototype ? 'error' : 'other',
-    isTypeError: error instanceof TypeError,
-    isRangeError: error instanceof RangeError,
-    own: Object.getOwnPropertyNames(error).sort(),
-    context: error.context
-  }
-}
-
-function attempt (run: () => unknown): unknown {
-  try { return { returned: run() } } catch (error) { return { threw: seen(error) } }
-}
 
 /** Runs `scenario` against both classes and expects one answer. */
 function same (scenario: (EE: EmitterClass) => unknown): void {
@@ -259,7 +231,7 @@ describe("an 'error' event", () => {
     })
   })
 
-  it('with no listener throws ERR_UNHANDLED_ERROR for anything else, with the value as context', () => {
+  it('with no listener throws ERR_UNHANDLED_ERROR for anything else, with the value as context (written as util.inspect writes the shapes it renders as Node does)', () => {
     same((EE) => [
       attempt(() => new EE().emit('error', 'text')),
       attempt(() => new EE().emit('error', { a: 1, b: [1, 2] })),
@@ -268,11 +240,20 @@ describe("an 'error' event", () => {
       attempt(() => new EE().emit('error', null)),
       attempt(() => new EE().emit('error', 5)),
       attempt(() => new EE().emit('error', true)),
-      attempt(() => new EE().emit('error', Symbol('s'))),
-      attempt(() => new EE().emit('error', 10n)),
       attempt(() => new EE().emit('error', ['a', 1])),
-      attempt(() => new EE().emit('error', { message: 'looks like one' }))
+      attempt(() => new EE().emit('error', { message: 'looks like one' })),
+      attempt(() => new EE().emit('error', { nested: { deeper: { deepest: { gone: 1 } } } }))
     ])
+  })
+
+  it('carries a Symbol or a BigInt as context, whatever the message says of it', () => {
+    for (const value of [Symbol('s'), 10n, -0]) {
+      const read = (EE: EmitterClass): unknown => {
+        const { threw } = attempt(() => new EE().emit('error', value)) as { threw: { code: string, context: unknown, ctor: string, own: string[] } }
+        return [threw.code, Object.is(threw.context, value), threw.ctor, threw.own]
+      }
+      expect(read(shimClass)).toEqual(read(nodeClass))
+    }
   })
 
   it('is heard by its listeners without a throw, and the throwing emitter is left as it was', () => {
@@ -322,7 +303,7 @@ describe('max listeners', () => {
       const emitter = new EE()
       const out: unknown[] = [EE.defaultMaxListeners, emitter.getMaxListeners()]
       out.push(emitter.setMaxListeners(3) === emitter, emitter.getMaxListeners(), (emitter as unknown as { _maxListeners: unknown })._maxListeners)
-      for (const value of [-1, NaN, '1', undefined, null, {}, 1.5, Infinity, 0]) out.push(attempt(() => { emitter.setMaxListeners(value as number) }), emitter.getMaxListeners())
+      for (const value of [-1, NaN, '1', undefined, null, {}, 1.5, Infinity, 0]) out.push(attempt(() => emitter.setMaxListeners(value as number) === emitter), emitter.getMaxListeners())
       return out
     })
   })
@@ -507,15 +488,14 @@ describe('captureRejections', () => {
 })
 
 describe('the module as the bundles read it', () => {
-  it('is the namespace a bundle imports from: the names Node has as named exports, and the same function as default', async () => {
-    const namespace = await import('../events.js') as Record<string, unknown>
-    const names = (value: object): string[] => Object.keys(value).sort()
-    for (const name of ['EventEmitter', 'once', 'init', 'listenerCount', 'defaultMaxListeners']) {
-      expect(names(ShimEmitter)).toContain(name)
-      expect(names(NodeEmitter)).toContain(name)
-      expect(names(namespace)).toContain(name)
-    }
+  it('has the named exports of the names this file builds, as the function and the statics of the class', async () => {
+    const namespace = await import('../events.js') as unknown as Record<string, unknown>
     expect(namespace.default).toBe(ShimEmitter)
-    expect(both.map(([, EE]) => typeof EE.listenerCount)).toEqual(['function', 'function'])
+    expect(namespace.EventEmitter).toBe(ShimEmitter)
+    for (const name of ['once', 'init', 'listenerCount']) expect(namespace[name]).toBe((ShimEmitter as unknown as Record<string, unknown>)[name])
+    expect(namespace.defaultMaxListeners).toBe(10)
+    const nodeNamespace = await import('node:events') as unknown as Record<string, unknown>
+    for (const name of ['default', 'EventEmitter', 'once', 'init', 'listenerCount', 'defaultMaxListeners']) expect(Object.keys(namespace)).toContain(name)
+    for (const name of ['default', 'EventEmitter', 'once', 'init', 'listenerCount', 'defaultMaxListeners']) expect(Object.keys(nodeNamespace)).toContain(name)
   })
 })

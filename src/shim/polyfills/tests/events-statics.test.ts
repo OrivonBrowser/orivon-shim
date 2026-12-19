@@ -9,37 +9,13 @@ import { AsyncLocalStorage as NodeLocalStorage, executionAsyncId as nodeExecutio
 import { describe, expect, it } from 'vitest'
 import { AsyncLocalStorage as ShimLocalStorage, executionAsyncId as shimExecutionAsyncId } from '../async-hooks.js'
 import ShimEvents from '../events.js'
+import { attempt, seen } from './events-support.js'
 
 /** `typeof NodeEvents`, and the three statics Node has that its typings leave out. */
 type Module = typeof NodeEvents & { kMaxEventTargetListeners: symbol, kMaxEventTargetListenersWarned: symbol, usingDomains: boolean }
 const shimModule = ShimEvents as unknown as Module
 const nodeModule = NodeEvents as Module
 const both: ReadonlyArray<readonly [string, Module]> = [['shim', shimModule], ['node', nodeModule]]
-
-/** Run alone, Node writes `TypeError [ERR_X]: ...` as the first line of a stack; vitest's own stack formatting drops the code, so both are compared without it (events-statics.test.ts holds the shim's to Node's own form). */
-const CODE_IN_HEAD = /^(\w+) \[[A-Z_]+\]:/
-
-/** What an app can read of a thrown value. */
-function seen (value: unknown): unknown {
-  if (!(value instanceof Error)) return { notAnError: value }
-  const error = value as Error & { code?: string, cause?: unknown }
-  return {
-    name: error.name,
-    code: error.code,
-    message: error.message,
-    string: String(error),
-    head: String(error.stack).split('\n')[0]?.replace(CODE_IN_HEAD, '$1:'),
-    ctor: error.constructor.name,
-    isTypeError: error instanceof TypeError,
-    isRangeError: error instanceof RangeError,
-    own: Object.getOwnPropertyNames(error).sort(),
-    cause: error.cause
-  }
-}
-
-function attempt (run: () => unknown): unknown {
-  try { return { returned: run() } } catch (error) { return { threw: seen(error) } }
-}
 
 async function attemptAsync (run: () => unknown): Promise<unknown> {
   try { return { returned: await run() } } catch (error) { return { threw: seen(error) } }
