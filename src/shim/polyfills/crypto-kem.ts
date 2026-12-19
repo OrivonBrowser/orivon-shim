@@ -19,7 +19,7 @@ import { type KeyObject, createPrivateKey, createPublicKey, isBinary, isCryptoKe
 import { cryptoKeyRefusal, materialOf } from './crypto-sign-oneshot.js'
 import { type Digest, digestNamed } from './crypto-sign-digest.js'
 import { operationFailed, runJob } from './crypto-sign-failure.js'
-import { privateOperation } from './crypto-rsa-signature.js'
+import { privateOperation, publicKeyFault } from './crypto-rsa-signature.js'
 
 const KEY_TYPES = 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, DataView, KeyObject, or CryptoKey'
 const DATA_TYPES = 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView'
@@ -74,7 +74,7 @@ function recipientPoint (key: EcKey): { x: bigint, y: bigint, encoded: Uint8Arra
 const bitLength = (value: bigint): number => value.toString(2).length
 
 function encapsulateRsa (key: RsaKey): Encapsulated {
-  if (key.kind !== 'rsa') throw failed('encapsulation')
+  if (key.kind !== 'rsa' || publicKeyFault(key) !== undefined) throw failed('encapsulation')
   const bits = bitLength(key.n)
   const size = Math.ceil(bits / 8)
   for (;;) {

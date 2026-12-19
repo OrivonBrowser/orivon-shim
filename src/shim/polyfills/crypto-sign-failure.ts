@@ -18,10 +18,12 @@ export const OPENSSL = {
   mismatchingDomain: ['1C8000CB', 'Provider routines', 'mismatching domain parameters'],
   failedDerivation: ['1C8000A4', 'Provider routines', 'failed during derivation'],
   dataTooLarge: ['0200006E', 'rsa routines', 'data too large for key size'],
-  digestTooBig: ['02000070', 'rsa routines', 'digest too big for rsa key']
+  digestTooBig: ['02000070', 'rsa routines', 'digest too big for rsa key'],
+  badEValue: ['02000065', 'rsa routines', 'bad e value'],
+  modulusTooLarge: ['02000069', 'rsa routines', 'modulus too large']
 } as const
 
-type Description = readonly [hex: string, library: string, reason: string]
+export type Description = readonly [hex: string, library: string, reason: string]
 
 /** The error code Node gives an OpenSSL error: `ERR_OSSL_` and the reason, after the library's prefix where Node has one. */
 const CODE_PREFIX: Record<string, string> = { 'rsa routines': 'RSA_', 'digital envelope routines': 'EVP_' }
@@ -62,11 +64,11 @@ export class JobFailure extends Error {
   }
 }
 
-/** The failure `what` names. An `rsa routines` error carries the provider's `RSA lib` line under it, as OpenSSL leaves it. */
-export function openssl (what: Description): JobFailure {
+/** The failure `what` names. An `rsa routines` error carries the provider's `RSA lib` line under it, as OpenSSL leaves it, unless the caller says what stack its own call leaves. */
+export function openssl (what: Description, stack: string[] = what[1] === 'rsa routines' ? RSA_LIBRARY_STACK : []): JobFailure {
   const [hex, library, reason] = what
   const code = `ERR_OSSL_${CODE_PREFIX[library] ?? ''}${reason.toUpperCase().replace(/ /g, '_')}`
-  return new JobFailure(`error:${hex}:${library}::${reason}`, code, library, reason, library === 'rsa routines' ? RSA_LIBRARY_STACK : [])
+  return new JobFailure(`error:${hex}:${library}::${reason}`, code, library, reason, stack)
 }
 
 /** Node's own refusal of an operation, with no OpenSSL error behind it. */
