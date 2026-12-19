@@ -105,6 +105,17 @@ thirty small pure-JS packages in any bundle importing `util`, which is every bun
 `stream`. The package reads `process.env.NODE_DEBUG` at load, so it needs the `process` global
 installed first. What `util.ts` replaces, and why: its header.
 
+**`hkdf`, `scrypt` and `argon2` are Node's checks over `@noble/hashes`.** [`crypto-kdf.ts`](crypto-kdf.ts) takes
+Node's arguments and throws Node's errors before it derives anything, as Node does even for a callback form
+([`crypto-kdf-args.ts`](crypto-kdf-args.ts): the validators and the words of their messages, including the
+`Received ...` tail), and gives the derivation to the package's JavaScript, which returns the keys OpenSSL does.
+The digests `hkdf` takes, under each name OpenSSL answers to, are in [`crypto-kdf-digests.ts`](crypto-kdf-digests.ts);
+`hkdf` with a callback hands `sha1`, `sha256`, `sha384` and `sha512` to SubtleCrypto and computes the rest itself.
+Where Node's own check aborts its process (an `hkdf` length of 2^32 bytes or more) or fails an internal assertion
+(`argon2`'s `secret` that is not bytes), the call fails with the error a caller can act on. The cost limits of `scrypt`
+are OpenSSL's, in its order, since Node words a refusal after what OpenSSL says. The tests in `tests/crypto-hkdf.test.ts`,
+`crypto-scrypt.test.ts` and `crypto-argon2.test.ts` run Node's `node:crypto` beside each call.
+
 **`tty`, `readline` and `http2` load and refuse by name.** An app has no terminal, so
 `tty.isatty()` is false for every descriptor and the stream classes refuse as *not-applicable*;
 `readline` has no member yet and each refuses as *unimplemented*. `http2` carries Node's real

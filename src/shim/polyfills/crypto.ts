@@ -5,13 +5,15 @@
 // Verify that refuse `dsaEncoding: 'ieee-p1363'` by name (crypto-signature.ts), and KeyObject with the three
 // create*Key functions, which the package's sign, verify, RSA, cipher and HMAC functions accept (crypto-key-args.ts), and the
 // four generateKey* functions (crypto-keygen.ts), and the one-shot sign, verify and diffieHellman (crypto-sign-oneshot.ts,
-// crypto-key-agreement.ts), and the four prime functions (crypto-prime.ts).
+// crypto-key-agreement.ts), the four prime functions (crypto-prime.ts), and the key derivation functions hkdf, scrypt and
+// argon2 (crypto-kdf.ts).
 // README.md's Design notes on T26 say what grade of primitive this is and is not.
 
 import cryptoBrowserify from 'crypto-browserify'
 import { getCipherInfo } from './crypto-cipher-info.js'
 import { createECDH, ECDH, getCurves } from './crypto-ecdh.js'
 import { hash } from './crypto-hash.js'
+import { argon2, argon2Sync, hkdf, hkdfSync, scrypt, scryptSync } from './crypto-kdf.js'
 import { diffieHellman } from './crypto-key-agreement.js'
 import { createCipheriv, createDecipheriv, createHmac, privateDecrypt, privateEncrypt, publicDecrypt, publicEncrypt } from './crypto-key-args.js'
 import { createPrivateKey, createPublicKey, createSecretKey, KeyObject } from './crypto-key-object.js'
@@ -49,6 +51,8 @@ export { getCipherInfo }
 export { getFips, setFips, setEngine, secureHeapUsed }
 // Primes (crypto-prime.ts).
 export { checkPrime, checkPrimeSync, generatePrime, generatePrimeSync }
+// Key derivation (crypto-kdf.ts).
+export { argon2, argon2Sync, hkdf, hkdfSync, scrypt, scryptSync }
 
 export const webcrypto = globalThis.crypto
 export const subtle = globalThis.crypto.subtle
@@ -69,5 +73,6 @@ export default nodeModule('crypto', {
   ECDH, createECDH, getCurves,
   getCipherInfo,
   getFips, setFips, setEngine, secureHeapUsed,
-  checkPrime, checkPrimeSync, generatePrime, generatePrimeSync
+  checkPrime, checkPrimeSync, generatePrime, generatePrimeSync,
+  argon2, argon2Sync, hkdf, hkdfSync, scrypt, scryptSync
 })

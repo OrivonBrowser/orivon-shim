@@ -13,14 +13,8 @@ const classify = (prop: string) => nodeModuleRefusal('crypto', prop)
 
 export const Certificate = refusingExport('Certificate', classify)
 export const X509Certificate = refusingExport('X509Certificate', classify)
-export const argon2 = refusingExport('argon2', classify)
-export const argon2Sync = refusingExport('argon2Sync', classify)
 export const decapsulate = refusingExport('decapsulate', classify)
 export const encapsulate = refusingExport('encapsulate', classify)
-export const hkdf = refusingExport('hkdf', classify)
-export const hkdfSync = refusingExport('hkdfSync', classify)
-export const scrypt = refusingExport('scrypt', classify)
-export const scryptSync = refusingExport('scryptSync', classify)
 
 /**
  * Node `crypto` members this file has no stand-in for: real Node exposes each
