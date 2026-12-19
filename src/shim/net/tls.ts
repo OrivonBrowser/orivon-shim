@@ -292,21 +292,25 @@ export function otherTlsMember (prop: string): OrivonShimError {
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/tls.js'
 
-// Marked pure: a bundle that imports only `connect` from here (https does) drops this object, and with it the list of
-// root certificates its getter reads. The wrapped object is the one createSecureContext reads the DEFAULT_* values
-// from, so an app's assignment to one reaches it; the descriptors are copied so `rootCertificates` stays a getter, as
-// Node's is: assigning to it throws, and the list is not built until it is read.
-export default /* @__PURE__ */ refusingProxy(/* @__PURE__ */ Object.defineProperties(tlsExports, Object.getOwnPropertyDescriptors({
-  connect,
-  TLSSocket,
-  Server,
-  createServer,
-  checkServerIdentity,
-  SecureContext,
-  convertALPNProtocols,
-  createSecureContext,
-  getCiphers,
-  getCACertificates,
-  setDefaultCACertificates,
-  get rootCertificates () { return ROOT_CERTIFICATES }
-})), otherTlsMember)
+// The default export is built by a function and marked pure, so a bundle that imports only `connect` from here (https
+// does) drops the object, and with it the list of root certificates its getter reads. The wrapped object is the one
+// createSecureContext reads the DEFAULT_* values from, so an app's assignment to one reaches it; the descriptors are
+// copied so `rootCertificates` stays a getter, as Node's is: assigning to it throws, and it reads the list only when read.
+function tlsDefaultExport (): typeof tlsExports {
+  return Object.defineProperties(tlsExports, Object.getOwnPropertyDescriptors({
+    connect,
+    TLSSocket,
+    Server,
+    createServer,
+    checkServerIdentity,
+    SecureContext,
+    convertALPNProtocols,
+    createSecureContext,
+    getCiphers,
+    getCACertificates,
+    setDefaultCACertificates,
+    get rootCertificates () { return ROOT_CERTIFICATES }
+  }))
+}
+
+export default /* @__PURE__ */ refusingProxy(/* @__PURE__ */ tlsDefaultExport(), otherTlsMember)
