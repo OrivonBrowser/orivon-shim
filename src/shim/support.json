@@ -900,11 +900,30 @@
         },
         {
           "level": "unsupported",
-          "members": [
-            "WebSocket", "CloseEvent", "MessageEvent", "setMaxIdleHTTPParsers", "_connectionListener"
-          ],
+          "members": ["_connectionListener"],
           "note": "Refuses by name when called.",
           "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["WebSocket"],
+          "note": "Connects through `orivon.net`, as `request` does, so it needs the site's net grant, and the browser checks the certificate of a `wss:` address (see `tls.connect`). What differs from Node: no extension is offered, so `extensions` stays empty and nothing is compressed, where Node offers permessage-deflate; the `dispatcher` option is ignored; a frame, or a message in parts, past 128 MiB fails the connection with 1009, to bound the page's memory, where Node delivers a message of 129 MiB; the handshake is given up after 300 s from the socket's connect, as Node's is, but making the connection has no timeout here where Node's gives up after 10 s, and neither has a closing handshake one; the app's header names go out in lower case, not as written; a `Sec-WebSocket-Protocol` set through `headers` with no `protocols` fails the connection, where Node opens it; a function is the only handler an `on*` attribute keeps, where Node reads an object back; the `error` event's `TypeError` has a message and a `cause`, where Node's message is empty; the accept key is hashed with `crypto.subtle`, which only a secure context has.",
+          "report": "needs the net grant; no permessage-deflate; 128 MiB cap",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["CloseEvent", "MessageEvent"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["setMaxIdleHTTPParsers"],
+          "note": "Checks its argument as Node does and changes nothing: there is no pool of parsers to size.",
+          "report": "checks its argument and does nothing",
           "absent": false
         }
       ]
