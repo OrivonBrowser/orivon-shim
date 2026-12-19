@@ -2,7 +2,7 @@
 
 **What lives here.** Everything built on `orivon.net`: `net.Socket`/`net.Server`, `tls`
 (`TLSSocket` over `connectSecure`, `tls.Server` over `listenSecure`), `dgram` over `udpBind`, and
-`dns.lookup` over `lookup`.
+`dns`'s address calls over `lookup` and its DNS client over `dgram` and `net`.
 
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
 [`../node-errors.ts`](../node-errors.ts), [`../unimplemented.ts`](../unimplemented.ts),
@@ -175,3 +175,132 @@ caller passes, so Node's `util.inspect` prints them as Node prints its own.
 `normalizeArgs` in [`args.ts`](args.ts) is Node's `net._normalizeArgs`: the `[options, callback]` pair of `connect`,
 `Socket#connect` and `listen`, marked with a symbol so that `Socket#connect` takes a pair it made as it is, as Node's does.
 A string that reads as a negative number names a pipe there, as in Node.
+
+### `dns`: the result order, the address resolvers and the constants
+
+**[`dns-lookup.ts`](dns-lookup.ts) holds `lookup` and `dns.promises.lookup`** over `orivon.net.lookup`, in a file of its own: `dgram` resolves the
+name of a datagram's destination with it, a `net` connect that names a `family` or a `blockList` the name of its host, and the DNS client sends
+over `dgram` and `net`, so a `lookup` that lived in [`dns.ts`](dns.ts) beside the resolver would make them import each other, which a bundle
+evaluates in the wrong order.
+
+**[`dns-order.ts`](dns-order.ts) holds the result order, one setting per realm.** `lookup` arranges the addresses
+`orivon.net.lookup` gave by the call's `order`, else its `verbatim` flag (`false` is `ipv4first`), else the default
+(`verbatim`, Node 24's): `verbatim` is the resolver's own order, the other two put one family first and keep the resolver's
+order inside each. `dns`, `dns.promises` and `dns/promises` share the functions that read and set it. A bad `order`
+or `verbatim` throws Node's error at the call, before anything is asked. The order reaches `lookup` only: a connection the
+browser opens by name picks its own address.
+
+**[`dns-resolve.ts`](dns-resolve.ts) answers `resolve4`, `resolve6` and `resolve` for A and AAAA with the same
+`orivon.net.lookup`**, through [`dns-broker.ts`](dns-broker.ts), which also words a denial, so a refused name reads as it
+does for `lookup`. The browser has no DNS client an app can address, so a query is the lookup of the name with the addresses
+of the other family dropped. The failures are Node's resolver's, not `getaddrinfo`'s: `queryA ENOTFOUND host` and
+`queryAaaa ENOTFOUND host` for a name that does not exist, `ENODATA` for one with no address of the family, `EBADNAME` for
+what c-ares refuses before it asks (an empty label, a label past 63 characters, a space, an IPv6 literal), `ETIMEOUT` and
+`ESERVFAIL` for the browser's own failures, `errno` present and `undefined`, the callback given the error alone. A refusal
+stays `denied`. The answer has no time to live, so `{ ttl: true }` gives `ttl: 0`, the value Node itself gives an answer from
+a hosts file, which tells a cache to ask again. `localhost` and names under it answer loopback without asking the browser,
+as Node does. This path serves a resolver no server was set on; once one was, the query goes to the client below.
+The lookup is the browser's own name resolution, so every name it resolves answers here (the next section).
+
+**[`dns-constants.ts`](dns-constants.ts) holds the 27 values `dns` exports as data**, Node 24's own; `dns/promises` and
+`dns.promises` hold the 24 error codes and not the three hint flags, as Node's do.
+
+### `dns`: names the browser resolves
+
+**While no server is set, an address lookup is the browser's own name resolution.** `lookup`, `dns.promises.lookup`,
+`resolve4`, `resolve6` and `resolve(name[, 'A'])` or `resolve(name, 'AAAA')`, on the module, on `dns.promises` and on a
+`Resolver` that no server was set on, ask `orivon.net.lookup` for the hostname as the app wrote it (a trailing dot is
+dropped, as the browser's name has none) and answer what it answers, in its order. So every name the browser resolves
+answers through Node's ordinary functions, whatever its top-level label: a name under `.eth` does, though no server of the
+root zone holds it. The shim looks at no label's meaning. What it refuses before it asks is what c-ares refuses
+(`EBADNAME`: an empty label, a label past 63 characters, a name past 255, a space, an IPv6 literal), and `localhost` and
+names under it answer loopback without asking. A name the browser cannot resolve fails as one that does not exist
+(`ENOTFOUND`, worded `queryA ENOTFOUND name.eth`).
+
+**A server the app sets takes the call over.** Once `setServers` (the module's, `dns.promises`' for the promise form, or a
+`Resolver`'s own) names a server, `resolve4`, `resolve6` and `resolve` of every type send the question to it, the name as
+the app wrote it, and the browser is not asked; an empty list is no server, so the browser answers again. `lookup` does not
+read the servers, as Node's does not: it asks the browser whether a server is set or not. Every record type other than
+`A` and `AAAA` has no answer from the browser, so it needs servers the app sets.
+[`dns-browser-names.test.ts`](tests/dns-browser-names.test.ts) holds each of these: a stand-in for `orivon.net.lookup` that
+knows `.eth` names and says what it was asked, and a DNS server in the test process for the calls with a server set.
+
+### `dns`: the DNS client, `Resolver` and `lookupService`
+
+**[`dns-client.ts`](dns-client.ts) sends a query the way c-ares sends it for Node 24.11.1.** The message is built by
+`dns-packet` (MIT, a runtime dependency) and sent over this folder's own `dgram` to the servers of the channel, one at a
+time, so the site's UDP permissions decide what is reached, as for any datagram; an answer with the truncation bit set is
+asked again of the same server over this folder's own `net`, with the two-byte length prefix, which may arrive in pieces. A
+query makes `tries` times as many attempts as the channel has servers, each full turn's worth waiting twice as long as the
+one before (`timeout`, capped by `maxTimeout`; never under 250 ms, and 2000 ms when none is given). Each attempt goes to the
+server that has failed the fewest times in a row, the first of the list on a tie: a timeout, a refused connection and an
+answer that is no message count against a server, an answer clears its count, and a new list starts every count at zero, so a
+server that failed stays behind the others for every later query of the channel until another fails (c-ares also asks it now
+and then once about five seconds have passed; this client does not). The waits are not c-ares's: with one silent server,
+Node 24.11.1 sends at 0, 3, 7 and 12 s at the defaults and gives up after about 22 s, and this client after 30 s. Any answer carrying
+the query's id is final whatever its rcode: Node turns off c-ares's retry on `SERVFAIL`, `NOTIMP` and `REFUSED`, so the first
+server that answers decides. A datagram another port sent, one with another id and one that repeats another question are
+ignored; one that is no message fails `EBADRESP`. The UDP socket is bound on the first query and closed when the last one in
+flight is done.
+
+**A refused bind, send or connect is the site's own limit, not the server's**: it fails the call at once as `denied` (`EACCES`
+with `orivonCode: 'denied'`, naming the permission that would cover it), is never retried, and no other server is asked. The
+browser reports a datagram the site may not send on the socket's `refusals`, never as a failed write, so
+[`dgram-socket.ts`](dgram-socket.ts) hands this client a module-internal `refusalsOf(socket)` (a `WeakMap`, not a member an app
+can reach), and a refusal that names the server ends the attempt as a denial naming `net.udp.send` and `host:port`. A socket for
+a server beyond this device is bound on every interface or not at all: when that bind is refused the `Socket`'s narrowing to a
+loopback bind is refused in turn, because a loopback socket reaches no other host, and the denial of the wide bind is the
+call's error.
+
+**The sockets are IPv4**, so a server named by an IPv6 address is never reached: `setServers` accepts it, as Node does, and every
+query to it ends `ETIMEOUT` (`ECONNREFUSED` where the browser reports the failed send), where Node's resolver reaches it.
+
+**[`dns-resolver.ts`](dns-resolver.ts) builds `Resolver` as Node builds it**: a base class holding the channel and the four
+calls every resolver has (`cancel`, `getServers`, `setServers`, `setLocalAddress`), and a subclass whose prototype carries one
+method per record type, named and measured as Node's (`queryMx`, two parameters), for the callback form and the promise
+form. The module's own functions are those methods bound to a default resolver; `dns.setServers` replaces the default of both
+forms and `dns.promises.setServers` the promise form's alone. A name goes on the wire in lower case, without its trailing dot,
+as punycode when it has non-ASCII characters (the engine's host parsing), and a name Node refuses with `EBADNAME` is refused
+before anything is sent. A resolver starts with no server, so nothing is asked of a third party until the app names one;
+`resolve4` and `resolve6` then answer through the lookup (above), `reverse` fails `ENOTFOUND` and every other type fails
+`UNKNOWN_ARES_ERROR`, which is what Node's resolver answers for an empty list. [`dns-servers.ts`](dns-servers.ts) reads a
+server list as Node does (a bare address, `host:port` for IPv4, `[v6]` and `[v6]:port`; duplicates kept once, port 0 as 53)
+and writes it back as the system does. [`dns-errors.ts`](dns-errors.ts) words the errors of a call and checks its arguments.
+
+**[`dns-records.ts`](dns-records.ts) turns a response into the array a call gives**, per record type (its section follows); **[`dns-services.ts`](dns-services.ts)
+holds the port names `lookupService` gives**, a fixed table of the common TCP services, since a page has no services file. The
+host name of `lookupService` is the first `PTR` answer of the servers the app set.
+
+**The tests ask a DNS server in the test process** ([`../tests/support/dns-test-server.ts`](../tests/support/dns-test-server.ts):
+a UDP socket and, when asked, a TCP listener on the same port), point Node's own `dns.Resolver` and the shim's at it, and
+compare what each gives back and what the server saw each of them ask. The shim's sockets are real loopback sockets handed
+over by a fake broker (`real-udp-bridge.ts`, `real-tcp-connect.ts`).
+
+### `dns`: the shape of a record's answer
+
+**[`dns-records.ts`](dns-records.ts) turns a decoded DNS message into what Node's resolver answers**, for every type
+`resolve` takes (`A`, `AAAA`, `ANY`, `CAA`, `CNAME`, `MX`, `NAPTR`, `NS`, `PTR`, `SOA`, `SRV`, `TLSA`, `TXT`), and nothing
+else: it asks no server and holds no state. [`dns-records-node.test.ts`](tests/dns-records-node.test.ts) is its proof: a
+DNS server in the test process, Node's own `dns.Resolver` asking it every call on every message, the same message given to
+`shapeAnswers`, and the two answers (or error codes) deep-equal down to array holes and `undefined` members. Node's shapes
+are not the ones the documentation shows, and the file follows what Node 24.11.1 does:
+
+- `resolveMx`, `resolveSrv` and `resolveCaa` put a `type` on every entry; `resolveSoa` and `resolveNaptr` have a `type`
+  member that is `undefined`; the entries of `ANY` have their own `type`, except the TLSA ones, which never do.
+- `resolveSoa` answers one object, the first SOA; its three intervals are 32-bit signed numbers, as Node's are, so a
+  refresh of 4294967295 reads `-1`.
+- `resolveCaa`'s `critical` is the whole flags byte, and the tag names the member that holds the value.
+- `resolveTlsa` leaves a hole in its array for each record of the answer section that stands before a TLSA record, and
+  `ANY` counts those holes from the entries before them.
+- `resolveCname` is the target of the first CNAME of the answer, or the name that was asked when the answer has addresses
+  and no CNAME.
+- Text is bytes: a TXT string and a CAA value read one character to a byte, so UTF-8 text arrives as its Latin-1 reading,
+  and a name writes the bytes it cannot show as `\DDD`. `dns-packet` has decoded a name and a CAA value as UTF-8 first (it
+  keeps no raw bytes of either), so what is not UTF-8 arrives as U+FFFD (three characters for each such byte of a CAA value),
+  and a dot inside a name's label reads as a separator: a name or a CAA value that holds either is where this differs.
+- The time to live is in the answers of `A` and `AAAA` alone; every other type ignores `{ ttl: true }`.
+- One record the resolver cannot read (an empty TXT, an empty CAA value or tag, an empty TLSA certificate, a NAPTR or HINFO
+  field or a CAA tag outside printable ASCII, a class other than `IN`, `CH` or `HS`, the flush bit) is `EBADRESP` for every
+  call, in whichever section of the message it stands; an answer section with nothing in it is `ENODATA`; an answer with
+  records but none of the type is `ENODATA` for `A`, `AAAA`, `CNAME`, `NS` and `PTR` (an answer of CNAMEs alone is an empty
+  array for `A` and `AAAA`), `EBADRESP` for `SOA`, and an empty array for the rest.

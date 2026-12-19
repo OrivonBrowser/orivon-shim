@@ -4,8 +4,12 @@
 //
 // The byte streams are built by hand, as real-tcp-listen.ts's are: Duplex.toWeb waits for 'close' before it ends the
 // readable side, and a peer's FIN must end it at once.
+//
+// `connectViaRealTcp` is the simpler bridge the DNS client tests use for a truncated answer's TCP retry: `Duplex.toWeb`
+// over the socket, which a test that reads one reply and closes needs no more than.
 
 import { connect as connectReal, type Socket as RealSocket } from 'node:net'
+import { Duplex } from 'node:stream'
 import type { TcpSocket } from '../../../contracts/handles.js'
 import type { NetDialFn } from '../../net/socket.js'
 
@@ -56,5 +60,31 @@ export function connectViaRealSocket (dialed: Array<{ host: string, port: number
       setKeepAlive: async (enable, delay) => { raw.setKeepAlive(enable, delay) }
     }
     return tcp
+  }
+}
+
+export interface RealConnectOptions { readonly host: string, readonly port: number }
+
+export function connectViaRealTcp (): (options: RealConnectOptions) => Promise<TcpSocket> {
+  return async ({ host, port }) => {
+    const socket = connectReal({ host, port })
+    await new Promise<void>((resolve, reject) => {
+      socket.once('connect', resolve)
+      socket.once('error', reject)
+    })
+    const web = Duplex.toWeb(socket)
+    return {
+      id: 'real-tcp-connect',
+      closed: new Promise(() => {}),
+      close: async () => { socket.destroy() },
+      readable: web.readable as ReadableStream<Uint8Array>,
+      writable: web.writable as WritableStream<Uint8Array>,
+      remoteAddress: host,
+      remotePort: port,
+      localAddress: '127.0.0.1',
+      localPort: socket.localPort ?? 0,
+      setNoDelay: async () => {},
+      setKeepAlive: async () => {}
+    }
   }
 }
