@@ -1853,7 +1853,7 @@
         {
           "level": "different",
           "members": ["versions", "config", "features", "moduleLoadList"],
-          "note": "Node 24.11.1's own values, recorded from Node: they describe Node's build (`v8`, `uv`, `openssl`, `modules` and `napi` among its 27 `versions`), not the engine that runs the page. `versions` has no `electron` or `chrome`, `features.inspector` is `false` because the page has no inspector, `config` is frozen at every depth as Node freezes it, and `moduleLoadList` is the list a fresh CommonJS program has.",
+          "note": "Node 24.11.1's own values, recorded from Node: they describe Node's build (`v8`, `uv`, `openssl`, `modules` and `napi` among its 27 `versions`), not the engine that runs the page. `versions` has no `electron` or `chrome`, `features.inspector` is `false` because the page has no inspector, `config` is frozen at every depth as Node freezes it, and `moduleLoadList` is the list a fresh CommonJS program has. Node's four are read-only properties; here they are plain properties an app may replace, as every other global the page gets is.",
           "report": "describes Node's build, not the page's engine",
           "absent": false
         },
@@ -2036,11 +2036,16 @@
         },
         {
           "level": "full",
-          "members": [
-            "_preload_modules", "allowedNodeEnvironmentFlags", "argv0", "domain", "release"
-          ],
-          "note": "`argv0` is `'node'`, `domain` is `null`, `_preload_modules` is `[]`, and `release` is Node 24.11.1's own four keys. `allowedNodeEnvironmentFlags` is Node's set of 268 flags, which `has` finds with or without their dashes, with `_` for `-` and with a `=value` dropped, and which `add`, `delete` and `clear` leave as it is, as Node's do.",
+          "members": ["allowedNodeEnvironmentFlags", "domain"],
+          "note": "`domain` is `null` and `allowedNodeEnvironmentFlags` is Node's set of 268 flags, which `has` finds with or without their dashes, with `_` for `-` and with a `=value` dropped, and which `add`, `delete` and `clear` leave as it is, as Node's do.",
           "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["_preload_modules", "argv0", "release"],
+          "note": "`argv0` is `'node'`, `_preload_modules` is `[]` and `release` is Node 24.11.1's own four keys. Node's three are read-only properties; here they are plain properties an app may replace, as every other global the page gets is.",
+          "report": "a plain property where Node's is read-only",
           "absent": false
         },
         {
