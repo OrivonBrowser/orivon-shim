@@ -201,11 +201,11 @@ function buildConstants (): ZlibConstants {
 
 export const constants: ZlibConstants = buildConstants()
 
-/** Defines each of `constants`' names but the Brotli ones on `target` the way Node's `zlib` does: read-only, permanent and not enumerable. */
-export function defineFlatConstants (target: object): void {
+/** Defines each of `constants`' names but the Brotli ones on the module object the way Node's `zlib` does: read-only, permanent and not enumerable. */
+export function defineFlatConstants (moduleObject: object): void {
   for (const [name, value] of Object.entries(ZLIB_CONSTANTS)) {
     if (name.startsWith('BROTLI')) continue
-    // orivon:locked-global -- `target` is the `zlib` module object an app imports, never a page global; Node defines each flat alias read-only, permanent and hidden from enumeration
-    Object.defineProperty(target, name, { value, writable: false, enumerable: false, configurable: false })
+    // orivon:locked-global -- `moduleObject` is the `zlib` module object an app imports, never a page global; Node defines each flat alias read-only, permanent and hidden from enumeration
+    Object.defineProperty(moduleObject, name, { value, writable: false, enumerable: false, configurable: false })
   }
 }

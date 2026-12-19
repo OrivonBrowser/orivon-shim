@@ -26,6 +26,11 @@ function outcome (call: () => unknown): unknown {
   }
 }
 
+/** A resizable `ArrayBuffer`: the TypeScript library the build targets predates the constructor option and `resize`. */
+type ResizableBuffer = ArrayBuffer & { resize: (length: number) => void }
+const resizableBuffer = (length: number, maxByteLength: number): ResizableBuffer =>
+  new (ArrayBuffer as unknown as new (length: number, options: { maxByteLength: number }) => ResizableBuffer)(length, { maxByteLength })
+
 const same = (...args: unknown[]): void => {
   expect(outcome(() => (crc32 as (...a: unknown[]) => unknown)(...args))).toEqual(outcome(() => (nodeZlib.crc32 as (...a: unknown[]) => unknown)(...args)))
 }
@@ -72,7 +77,7 @@ describe('zlib.crc32 answers as Node does', () => {
     const shared = new Uint8Array(new SharedArrayBuffer(10))
     shared.set(sample(10))
     same(shared)
-    const resizable = new ArrayBuffer(4, { maxByteLength: 16 })
+    const resizable = resizableBuffer(4, 16)
     const tracking = new Uint8Array(resizable)
     tracking.set(sample(4))
     same(tracking)
@@ -84,7 +89,7 @@ describe('zlib.crc32 answers as Node does', () => {
   })
 
   it('answers the value it was given for a view that no longer covers a byte, and 0 for a detached one', () => {
-    const resizable = new ArrayBuffer(8, { maxByteLength: 16 })
+    const resizable = resizableBuffer(8, 16)
     const fixed = new Uint8Array(resizable, 4, 4)
     const dataView = new DataView(resizable, 4, 4)
     resizable.resize(6)
