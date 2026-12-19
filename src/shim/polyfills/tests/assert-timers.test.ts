@@ -52,6 +52,19 @@ describe('assert', () => {
     await expect(rejects(async () => {})).rejects.toBeInstanceOf(AssertionError)
   })
 
+  it('throws compares an expected Error by its message and name, and refuses an expected of no kind', () => {
+    const boom = (): never => { throw new Error('abd') }
+    expect(() => throws(boom, new Error('abc'))).toThrow(expect.objectContaining({ code: 'ERR_ASSERTION', operator: 'throws' }))
+    expect(() => throws(boom, new Error('abd'))).not.toThrow()
+    expect(() => throws(boom, 5 as never)).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }))
+    expect(() => throws(boom, 'abd')).toThrow(expect.objectContaining({ code: 'ERR_AMBIGUOUS_ARGUMENT' }))
+  })
+
+  it('rejects hands on the error of a function that throws before it returns a promise, and refuses one that returns no promise', async () => {
+    await expect(rejects(() => { throw new Error('sync') }, new Error('abc'))).rejects.toThrow('sync')
+    await expect(rejects(() => 5)).rejects.toMatchObject({ code: 'ERR_INVALID_RETURN_VALUE' })
+  })
+
   it('carries strict, whose equal and deepEqual are the strict forms', () => {
     expect(() => assert.strict.equal(1, '1' as unknown as number)).toThrow(AssertionError)
     expect(() => assert.strict.deepEqual({ a: 1 }, { a: '1' })).toThrow(AssertionError)

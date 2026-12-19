@@ -1639,8 +1639,8 @@
         },
         {
           "level": "full",
-          "members": ["doesNotThrow", "doesNotReject"],
-          "note": "Pass and fail decisions match Node. The message has no source expression and no diff.",
+          "members": ["doesNotThrow"],
+          "note": "",
           "report": "",
           "absent": false
         },
@@ -1652,10 +1652,10 @@
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["throws", "rejects"],
-          "note": "Each passes in a case where Node fails: `throws(fn, new Error('abc'))` when `fn` throws `Error('abd')`, and `rejects(() => { throw new Error('sync') })`.",
-          "report": "some checks pass that Node fails",
+          "level": "full",
+          "members": ["throws"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -1673,10 +1673,17 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["CallTracker", "partialDeepStrictEqual"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["rejects", "doesNotReject"],
+          "note": "A promise whose prototype was set to `null`, or whose `constructor` is not a function, is refused with `ERR_INVALID_ARG_TYPE`, where Node accepts it: no script can read the internal slot that makes an object a promise without attaching a handler to it (see `util.types.isPromise`).",
+          "report": "refuses a promise whose prototype was removed",
           "absent": false
         }
       ]
