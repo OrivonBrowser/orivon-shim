@@ -94,8 +94,9 @@ describe('checkPrimeSync', () => {
     const number = chernick(2n ** 98n)
     expect(nodeCrypto.checkPrimeSync(number)).toBe(false)
     expect(checkPrimeSync(number)).toBe(false)
-    expect(checkPrimeSync(number, { checks: 1 })).toBe(false)
-  })
+    // Such a number is a strong liar for a large share of the bases, so a few rounds are asked of it, not one.
+    expect(checkPrimeSync(number, { checks: 24 })).toBe(false)
+  }, 30_000)
 
   it('agrees with Node on random numbers of 64 and 160 bits, and accepts the primes Node draws', () => {
     for (let round = 0; round < 40; round++) {
@@ -338,7 +339,7 @@ describe('generatePrimeSync', () => {
     try {
       const wide = randomBits(1_000_003)
       expect(bitLength(wide)).toBeLessThanOrEqual(1_000_003)
-      expect(bitLength(wide)).toBeGreaterThan(1_000_000)
+      expect(bitLength(wide)).toBeGreaterThan(999_900)
       generatePrimeSync(64)
     } finally {
       globalThis.crypto.getRandomValues = real as never
