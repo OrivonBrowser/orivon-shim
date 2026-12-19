@@ -12,7 +12,6 @@ import { nodeModuleRefusal } from '../module-proxy.js'
 const classify = (prop: string) => nodeModuleRefusal('crypto', prop)
 
 export const Certificate = refusingExport('Certificate', classify)
-export const X509Certificate = refusingExport('X509Certificate', classify)
 export const decapsulate = refusingExport('decapsulate', classify)
 export const encapsulate = refusingExport('encapsulate', classify)
 

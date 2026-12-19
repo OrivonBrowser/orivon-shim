@@ -3,7 +3,7 @@
     "assert": ["Assert","CallTracker","doesNotMatch","ifError","partialDeepStrictEqual"],
     "buffer": ["resolveObjectURL","transcode"],
     "child_process": ["_forkChild"],
-    "crypto": ["Certificate","X509Certificate","decapsulate","encapsulate"],
+    "crypto": ["Certificate","decapsulate","encapsulate"],
     "dgram": ["_createSocketHandle"],
     "dns": ["Resolver","getDefaultResultOrder","getServers","lookupService","resolve","resolve4","resolve6","resolveAny","resolveCaa","resolveCname","resolveMx","resolveNaptr","resolveNs","resolvePtr","resolveSoa","resolveSrv","resolveTlsa","resolveTxt","reverse","setDefaultResultOrder","setServers"],
     "http": ["CloseEvent","MessageEvent","WebSocket","_connectionListener","setMaxIdleHTTPParsers"],

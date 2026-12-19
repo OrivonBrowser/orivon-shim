@@ -83,6 +83,8 @@ export function time (value: string | Date, kind?: 'utc' | 'generalized'): Uint8
   return kind === 'generalized' || (kind === undefined && (year < 1950 || year > 2049)) ? der(0x18, Buffer.from(text, 'latin1')) : der(0x17, Buffer.from(text.slice(2), 'latin1'))
 }
 
+const timeElement = (value: string | Date | Uint8Array): Uint8Array => value instanceof Uint8Array ? value : time(value)
+
 // ---------------------------------------------------------------------------------------------------- general names
 
 export type GeneralName =
@@ -165,8 +167,9 @@ export interface CertificateSpec {
   serial?: bigint | Uint8Array
   issuer?: NameSpec
   subject?: NameSpec
-  notBefore?: string | Date
-  notAfter?: string | Date
+  /** A string or a `Date` is written as a time element; a `Uint8Array` is the element as it is (so any time type and text can be made). */
+  notBefore?: string | Date | Uint8Array
+  notAfter?: string | Date | Uint8Array
   /** Written as given when a `Uint8Array`; else the SubjectPublicKeyInfo of this key. */
   publicKey?: KeyObject | Uint8Array
   extensions?: Extension[]
@@ -190,14 +193,14 @@ export function makeCertificate (spec: CertificateSpec): MadeCertificate {
   const kind = spec.signature ?? 'rsa-sha256'
   const version = spec.version ?? 3
   const subject: NameSpec = spec.subject ?? [{ oid: '2.5.4.3', value: 'subject' }]
-  const spki = spec.publicKey instanceof Uint8Array ? spec.publicKey : Uint8Array.from(createPublicKey(spec.publicKey ?? signer).export({ type: 'spki', format: 'der' }))
+  const spki = spec.publicKey instanceof Uint8Array ? spec.publicKey : Uint8Array.from((spec.publicKey?.type === 'public' ? spec.publicKey : createPublicKey(spec.publicKey ?? signer)).export({ type: 'spki', format: 'der' }))
   const extensions = spec.extensions ?? []
   const tbs = seq(
     ...(version === 1 ? [] : [ctx(0, int(BigInt(version - 1)))]),
     int(spec.serial ?? 1n),
     signatureAlgorithm(kind),
     name(spec.issuer ?? subject),
-    seq(time(spec.notBefore ?? '260101000000Z'), time(spec.notAfter ?? '360101000000Z')),
+    seq(timeElement(spec.notBefore ?? '260101000000Z'), timeElement(spec.notAfter ?? '360101000000Z')),
     name(subject),
     spki,
     ...(extensions.length === 0 || version !== 3 ? [] : [ctx(3, seq(...extensions.map((ext) => seq(oid(ext.oid), ...(ext.critical === true ? [bool(true)] : []), octets(ext.value)))))])

@@ -85,6 +85,19 @@ when there is a callback, as Node's jobs do; the callback runs after the call ha
 signatures are Node's bytes; an ECDSA nonce and a PSS salt are drawn from the platform's random source, so those signatures differ from one call to the next.
 `createSign` and `createVerify` stay `crypto-browserify`'s, with the limits [`../support.json`](../support.json) states.
 
+**`X509Certificate` is Node's class over a DER reader of its own** ([`crypto-x509.ts`](crypto-x509.ts): the argument checks, the cached
+getters and the `inspect` form of Node's `lib/internal/crypto/x509.js`). A certificate is read from PEM or DER by
+[`crypto-x509-parse.ts`](crypto-x509-parse.ts), which fails as `d2i_X509` fails, and [`crypto-x509-pem.ts`](crypto-x509-pem.ts) reads the PEM text
+as `PEM_read_bio` does, errors of its header lines included. The text forms are OpenSSL's: names in
+[`crypto-x509-name.ts`](crypto-x509-name.ts) (`X509_NAME_print_ex`, the string types and the escapes, the attribute names of
+[`crypto-x509-oids.ts`](crypto-x509-oids.ts)), alternative names and access descriptions in
+[`crypto-x509-names.ts`](crypto-x509-names.ts), times and the serial number in [`crypto-x509-time.ts`](crypto-x509-time.ts) and in the parser.
+[`crypto-x509-match.ts`](crypto-x509-match.ts) is `checkHost`, `checkEmail` and `checkIP`; [`crypto-x509-extensions.ts`](crypto-x509-extensions.ts)
+decodes the extensions that decide `ca` and `checkIssued`, and a certificate any of them does not decode is invalid, as OpenSSL holds it;
+[`crypto-x509-verify.ts`](crypto-x509-verify.ts) checks a signature over the key arithmetic of `verify` above. `publicKey` is a
+`KeyObject` of [`crypto-key-object.ts`](crypto-key-object.ts). The test reads the certificates of `tls.rootCertificates` and ones made byte by byte
+(`tests/support/x509-maker.ts`) with Node's class and this one, and holds every answer and failure equal.
+
 **`crypto` members that stand on a file of their own.** [`crypto-timing-safe-equal.ts`](crypto-timing-safe-equal.ts)
 compares every byte with no early exit (a page gives no constant-time guarantee, which the table says).
 [`crypto-hash.ts`](crypto-hash.ts) is Node 24's one-shot `hash` over the page's `createHash`, so its algorithms are
