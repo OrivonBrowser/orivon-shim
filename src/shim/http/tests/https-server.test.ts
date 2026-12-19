@@ -174,21 +174,11 @@ describe('https.createServer', () => {
 })
 
 describe('https.createServer refuses by name what the broker cannot serve', () => {
-  it('ignores secureContext, which a Node 24 server never reads', async () => {
-    const fake = installFakeSecureOrivon()
-    const https = await import('../https.js')
-    const tls = await import('../../net/tls.js')
-    const server = https.createServer({ cert: 'C', key: 'K', secureContext: tls.createSecureContext({ cert: 'CONTEXT-CERT', key: 'CONTEXT-KEY' }) })
-    await new Promise<void>((resolve) => { server.once('listening', resolve); server.listen(8443, '127.0.0.1') })
-    expect(fake.listenCalls).toEqual([{ cert: 'C', key: 'K', port: 8443, scope: 'local' }])
-    server.close()
-  })
-
   it('an option that picks a certificate or a context by another route', async () => {
     installFakeSecureOrivon()
     const https = await import('../https.js')
     const { OrivonShimError } = await import('../../errors.js')
-    for (const name of ['SNICallback', 'ALPNCallback', 'sessionTimeout', 'ticketKeys', 'pskCallback']) {
+    for (const name of ['SNICallback', 'ALPNCallback', 'secureContext', 'sessionTimeout', 'ticketKeys', 'pskCallback']) {
       const build = (): unknown => https.createServer({ cert: 'C', key: 'K', [name]: () => undefined })
       expect(build).toThrow(OrivonShimError)
       expect(build).toThrow(new RegExp(`https\\.createServer: the '${name}' option is not available -- .*Orivon`))

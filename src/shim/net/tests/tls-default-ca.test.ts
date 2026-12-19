@@ -183,7 +183,8 @@ describe.skipIf(!NODE_HAS_THE_API)('setDefaultCACertificates, beside Node', () =
   it('refuses no certificate Node reads, and agrees with it on all but a few damaged ones, over a seeded set of damaged certificates', () => {
     let seed = 20240607
     const random = (below: number): number => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % below }
-    const pool = [...ROOT_CERTIFICATES.slice(0, 30), ...nodeTls.getCACertificates('system').slice(0, 30)]
+    // Node's bundled roots alone, the same on every host: the system's store differs from one machine to the next.
+    const pool = ROOT_CERTIFICATES.slice(0, 60)
     let refusedByNode = 0
     let refusedByBoth = 0
     for (let round = 0; round < 500; round++) {

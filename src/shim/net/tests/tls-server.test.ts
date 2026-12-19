@@ -173,6 +173,7 @@ describe('what the broker cannot serve refuses by name, when the server is built
   const NOT_OFFERED: Array<[string, unknown]> = [
     ['SNICallback', () => undefined],
     ['ALPNCallback', () => 'h2'],
+    ['secureContext', {}],
     ['sessionTimeout', 300],
     ['ticketKeys', Buffer.alloc(48)],
     ['pskCallback', () => undefined]
@@ -186,17 +187,6 @@ describe('what the broker cannot serve refuses by name, when the server is built
     expect(build).toThrow(OrivonShimError)
     expect(build).toThrow(new RegExp(`tls\\.createServer: the '${name}' option is not available -- .*Orivon`))
     expect(() => new tls.Server({ [name]: value })).toThrow(OrivonShimError)
-  })
-
-  it('ignores secureContext, as Node 24 does: a server builds its context from its own cert and key', async () => {
-    const fake = installFakeSecureOrivon()
-    const tls = await tlsModule()
-    const secureContext = tls.createSecureContext({ cert: 'CONTEXT-CERT', key: 'CONTEXT-KEY' })
-    const server = tls.createServer({ cert: 'C', key: 'K', secureContext })
-    await listening(server, 8443, '127.0.0.1')
-    expect(fake.listenCalls).toEqual([{ cert: 'C', key: 'K', port: 8443, scope: 'local' }])
-    server.close()
-    expect(() => tls.createServer({ secureContext: {} })).not.toThrow()
   })
 
   it('treats an option that is undefined or null as absent', async () => {
