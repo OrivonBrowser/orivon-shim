@@ -167,3 +167,21 @@ points' widths (a regional-indicator pair is 4, a joined family of emoji the sum
 needed on top of the table. `tests/readline-leaves.test.ts` and `tests/string-width.test.ts` run Node's own functions beside
 them: on every code point, on seeded random sequences, and on every escape sequence of the key table whole, byte by byte
 and cut at seeded places.
+
+**`readline.Interface` is Node's, in three layers.** [`readline-interface.ts`](readline-interface.ts) holds the port of Node
+24.11.1's `lib/internal/readline/interface.js` and the legacy wrapper of `lib/readline.js`, with its primordials written as
+the methods they call, its argument errors from [`events-validate.ts`](events-validate.ts) and Node's notice at its top.
+`InterfaceConstructor` is a plain function, so `repl` can call it as `Interface.call(this, ...)`; the class `Interface`
+that `readline/promises` extends sits on it and holds the symbol-keyed methods (`kTtyWrite`, `kRefreshLine`,
+`kTabCompleter`, ...) with Node's async completer; the exported `Interface` is the function a program calls with or without
+`new`, which carries the 22 underscore methods (`_ttyWrite`, `_refreshLine`, `_insertString`, ...), the 8 underscore accessors
+over the symbol-keyed fields (`_prompt`, `_line_buffer`, `_sawKeyPress`, ...) and a completer that takes a callback. `Interface.name` is set outright, because a bundler renames a class
+expression that shadows its binding. The line iterator is `events.on` with the `kFirstEventParam` option of Node's
+`events`, which yields the line, not an array of arguments. The history manager, key table, width function and keypress
+decoder are the leaf files beside it ([`readline-history.ts`](readline-history.ts), [`readline-utils.ts`](readline-utils.ts),
+[`string-width.ts`](string-width.ts), [`readline-keypress.ts`](readline-keypress.ts)). Nothing is built and no listener is
+installed when the module loads. [`tests/readline-interface.test.ts`](tests/readline-interface.test.ts) and
+[`tests/readline-terminal.test.ts`](tests/readline-terminal.test.ts) run each scenario on `node:readline` and on this module
+over a pair of `PassThrough` streams ([`tests/readline-support.ts`](tests/readline-support.ts)) and require the same output
+writes, events, cursor positions and errors; the terminal test includes a corpus of wide, combining and emoji strings and a
+seeded random sample of 2,000.

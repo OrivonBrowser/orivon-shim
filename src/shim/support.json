@@ -2277,25 +2277,25 @@
       "about": "Reading lines",
       "rows": [
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["Interface", "createInterface"],
-          "note": "The module itself loads.",
-          "report": "an app has no terminal to read lines from",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["clearLine", "clearScreenDown", "cursorTo", "moveCursor", "emitKeypressEvents"],
-          "note": "The module itself loads.",
-          "report": "an app has no terminal to read lines from",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
           "level": "unsupported",
           "members": ["promises"],
-          "note": "Data in Node, but it reads as a function that refuses when called.",
-          "report": "reads a function, not the value",
-          "absent": false
+          "note": "Reads `undefined`.",
+          "report": "reads undefined",
+          "absent": true
         }
       ]
     },
