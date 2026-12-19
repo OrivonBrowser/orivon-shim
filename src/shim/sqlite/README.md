@@ -136,8 +136,11 @@ and a throw or a bad answer fails the call that prepared the statement with that
 **Refused by name, `'not-built'`:** the `allowExtension` option as `true`: a native extension cannot be loaded into
 WebAssembly.
 
-**Different from Node:** no locking and no WAL (`pragma journal_mode = wal` stays `delete`), so one
-connection uses a file at a time; `location()` returns the path as given, not resolved against a
+**Different from Node:** no locking, so one connection uses a file at a time; the write-ahead log works
+(`pragma journal_mode = wal`, checkpoints, [`tests/wal.test.ts`](tests/wal.test.ts)), but its index is memory in
+the engine's heap and no `-shm` file is made, and SQLite pads each commit in the log to a sector with a copy of its
+last frame, as it does where a file system does not promise powersafe overwrite, so a log is a little larger than
+Node's; `location()` returns the path as given, not resolved against a
 directory; a name is never a `file:` URI; the engine's defaults are its own (8 KiB pages, a 16 MiB page cache, and
 temporary tables and sorts in memory unless `pragma temp_store = file`); the classes are `class` declarations, so
 calling one without `new` is the engine's `TypeError` and not `ERR_CONSTRUCT_CALL_REQUIRED`, and a constructor has no
@@ -155,10 +158,17 @@ post-initialisation all sit behind `await`, so even an `instantiateWasm` hook th
 changes it, at which point `ready.ts` can go). A top-level `await` in a module the bundle imports first
 finishes the start-up before app code runs. An explicit preload step in the fork runtime was not needed.
 
-**The VFS is `unix-none`'s locking with a rollback journal.** `xLock` and `xUnlock` succeed and
+**The VFS is `unix-none`'s locking with a rollback journal or a write-ahead log.** `xLock` and `xUnlock` succeed and
 `xCheckReservedLock` answers "no": nothing else writes a file this connection uses. The journal is a real file
 beside the database, so a crash leaves a hot journal that the next open plays back; the tests replay a crash at
-every file call of a large commit and check the result is the old state or the new one. A file SQLite may create is opened `wx+` and
+every file call of a large commit and check the result is the old state or the new one. The write-ahead log is a real
+file too (`-wal`), and the shared-memory calls (`xShmMap`, `xShmLock`, `xShmBarrier`, `xShmUnmap`) hand out zeroed
+32 KiB regions of the engine's heap for its index, one set for each open file, and grant every lock: with one
+connection nothing contends, and a log opened again is rebuilt from the file by SQLite's own recovery. A commit frame
+(a frame header that gives the database's size) ends the commit, so the write that follows it flushes every open
+file, and a lock released on the index flushes them again, at the end of a checkpoint: a commit is in the files
+when it returns whatever `synchronous` says, and a crash at any file call leaves the commits before it. The tests
+cut the log at every point of many commits and of a checkpoint, and inside its last commit. A file SQLite may create is opened `wx+` and
 falls back to `r+`; a temporary file (a `VACUUM` copy or a sort that spills, under `pragma temp_store = file`) is a file in `os.tmpdir()`, removed on
 close.
 

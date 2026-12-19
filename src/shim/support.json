@@ -2099,7 +2099,7 @@
         {
           "level": "partial",
           "members": ["DatabaseSync"],
-          "note": "Open a database file only in a forked child or an isolated Worker, without WAL. `allowExtension: true` throws, since a native extension cannot be loaded into WebAssembly.",
+          "note": "Open a database file only in a forked child or an isolated Worker, and only one connection at a time. `allowExtension: true` throws, since a native extension cannot be loaded into WebAssembly.",
           "report": "a file database needs a forked child or Worker",
           "absent": false
         },

@@ -88,10 +88,13 @@ describe('opening', () => {
     expect(fs.calls.filter((call) => call === 'close').length).toBe(opens)
   })
 
-  it('WAL needs shared memory and stays off', () => {
+  it('the write-ahead log can be turned on (wal.test.ts holds what it does)', () => {
     const db = new DatabaseSync(DB)
-    expect(db.prepare('pragma journal_mode = wal').get()).toEqual({ journal_mode: 'delete' })
-    db.close()
+    try {
+      expect(db.prepare('pragma journal_mode = wal').get()).toEqual({ journal_mode: 'wal' })
+    } finally {
+      db.close()
+    }
   })
 })
 
