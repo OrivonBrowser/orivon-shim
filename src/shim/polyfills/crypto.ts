@@ -5,7 +5,7 @@
 // Verify that refuse `dsaEncoding: 'ieee-p1363'` by name (crypto-signature.ts), and KeyObject with the three
 // create*Key functions, which the package's sign, verify, RSA, cipher and HMAC functions accept (crypto-key-args.ts), and the
 // four generateKey* functions (crypto-keygen.ts), and the one-shot sign, verify and diffieHellman (crypto-sign-oneshot.ts,
-// crypto-key-agreement.ts).
+// crypto-key-agreement.ts), and the four prime functions (crypto-prime.ts).
 // README.md's Design notes on T26 say what grade of primitive this is and is not.
 
 import cryptoBrowserify from 'crypto-browserify'
@@ -17,6 +17,7 @@ import { createCipheriv, createDecipheriv, createHmac, privateDecrypt, privateEn
 import { createPrivateKey, createPublicKey, createSecretKey, KeyObject } from './crypto-key-object.js'
 import { generateKey, generateKeyPair, generateKeyPairSync, generateKeySync } from './crypto-keygen.js'
 import { getFips, secureHeapUsed, setEngine, setFips } from './crypto-openssl.js'
+import { checkPrime, checkPrimeSync, generatePrime, generatePrimeSync } from './crypto-prime.js'
 import { timingSafeEqual } from './crypto-timing-safe-equal.js'
 import { createSign, createVerify, Sign, Verify } from './crypto-signature.js'
 import { sign, verify } from './crypto-sign-oneshot.js'
@@ -46,6 +47,8 @@ export { hash }
 export { ECDH, createECDH, getCurves }
 export { getCipherInfo }
 export { getFips, setFips, setEngine, secureHeapUsed }
+// Primes (crypto-prime.ts).
+export { checkPrime, checkPrimeSync, generatePrime, generatePrimeSync }
 
 export const webcrypto = globalThis.crypto
 export const subtle = globalThis.crypto.subtle
@@ -65,5 +68,6 @@ export default nodeModule('crypto', {
   hash,
   ECDH, createECDH, getCurves,
   getCipherInfo,
-  getFips, setFips, setEngine, secureHeapUsed
+  getFips, setFips, setEngine, secureHeapUsed,
+  checkPrime, checkPrimeSync, generatePrime, generatePrimeSync
 })

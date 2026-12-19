@@ -1037,10 +1037,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "security",
           "members": ["generatePrime", "generatePrimeSync", "checkPrime", "checkPrimeSync"],
-          "note": "Primes.",
-          "report": "prime generation is not built",
+          "note": "Runs as JavaScript over BigInt in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret. A search or a test takes a time that grows quickly with the size: about 3 to 10 times Node's for sizes up to 2048 bits (a 2048-bit prime takes about a second). The callback forms compute in slices of the event loop, not on another thread. `bits` is exact: a request no prime of that size fits (`add` 4 with `rem` 2, or a class whose only members are composite), where Node searches forever or answers a prime of another size, throws `ERR_OUT_OF_RANGE`.",
+          "report": "not constant-time: prime search runs as JavaScript",
           "absent": false
         },
         {
