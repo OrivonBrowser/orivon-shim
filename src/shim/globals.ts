@@ -13,7 +13,7 @@
 
 import type {
   EmitWarningOptions, GlobalsErrorOrigin, GlobalsTarget, ImmediateHandle, ImmediateState, InstallGlobalsOptions,
-  NativeTimers, ProcessListener, ShimProcess, ShimStdio, TimeoutHandle, TimeoutState
+  NativeTimers, ProcessFinalization, ProcessListener, ProcessReport, ShimProcess, ShimStdio, TimeoutHandle, TimeoutState
 } from './globals-types.js'
 
 export type {
@@ -378,6 +378,515 @@ export function installGlobals (
   // process-a end
 
   // process-b begin
+  // Node's own wording for the arguments it checks, as arg-errors.ts words them: this function may not import it.
+  function receivedOf (value: unknown): string {
+    if (value === undefined || value === null) return `Received ${String(value)}`
+    if (typeof value === 'function') return `Received function ${value.name}`
+    if (typeof value === 'object') return `Received an instance of ${value.constructor?.name ?? 'Object'}`
+    const text = typeof value === 'string' ? (value.length > 28 ? `${value.slice(0, 25)}...` : value) : undefined
+    const shown = text !== undefined
+      ? (text.includes("'") ? JSON.stringify(text) : `'${text}'`)
+      : typeof value === 'bigint' ? `${value}n` : Object.is(value, -0) ? '-0' : String(value)
+    return `Received type ${typeof value} (${shown})`
+  }
+
+  function invalidArgument (name: string, expected: string, value: unknown): TypeError & { code: string } {
+    return nodeError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "${name}" argument must be ${expected}. ${receivedOf(value)}`)
+  }
+
+  // An integer beyond 2^32 is written in groups of three digits split by `_`, as Node writes it.
+  function outOfRange (name: string, requirement: string, value: number): RangeError & { code: string } {
+    let text = String(value)
+    if (Number.isInteger(value) && Math.abs(value) > 2 ** 32) {
+      const first = text.startsWith('-') ? 1 : 0
+      let grouped = ''
+      let end = text.length
+      for (; end >= first + 4; end -= 3) grouped = `_${text.slice(end - 3, end)}${grouped}`
+      text = `${text.slice(0, end)}${grouped}`
+    }
+    return nodeError(RangeError, 'ERR_OUT_OF_RANGE', `The value of "${name}" is out of range. It must be ${requirement}. Received ${text}`)
+  }
+
+  function validateString (value: unknown, name: string): string {
+    if (typeof value !== 'string') throw invalidArgument(name, 'of type string', value)
+    return value
+  }
+
+  function validateBoolean (value: unknown, name: string): boolean {
+    if (typeof value !== 'boolean') throw invalidArgument(name, 'of type boolean', value)
+    return value
+  }
+
+  // An object, or a function where `allowFunction`: never null and never an array.
+  function validateObject (value: unknown, name: string, allowFunction = false): object {
+    if (value === null || Array.isArray(value) || (typeof value !== 'object' && !(allowFunction && typeof value === 'function'))) {
+      throw invalidArgument(name, 'of type object', value)
+    }
+    return value as object
+  }
+
+  function frozenCopy<T> (value: T): T {
+    if (typeof value !== 'object' || value === null) return value
+    const copy = Array.isArray(value)
+      ? value.map(frozenCopy)
+      : Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, frozenCopy(entry)]))
+    return Object.freeze(copy) as T
+  }
+
+  // Users and groups. The page is a user who is not root, as os.userInfo() says (polyfills/os.ts's USER, which this function
+  // may not import: a test holds the two together), so a change to the own id does nothing and any other is refused. The only
+  // names it knows are `root` and the own user, whose group has the same name.
+  const OWN_ID = 1000
+  const NO_ID = 4294967295
+  const KNOWN_NAMES = new Map<string, number>([['root', 0], ['user', OWN_ID]])
+
+  function identifier (value: unknown, name: string): number | string {
+    if (typeof value === 'number') {
+      if (!Number.isInteger(value)) throw outOfRange(name, 'an integer', value)
+      if (value < 0 || value > NO_ID) throw outOfRange(name, '>= 0 && <= 4294967295', value)
+      return value
+    }
+    if (typeof value !== 'string') throw invalidArgument(name, 'one of type number or string', value)
+    return value
+  }
+
+  function unknownCredential (kind: 'User' | 'Group', value: number | string): Error & { code: string } {
+    return nodeError(Error, 'ERR_UNKNOWN_CREDENTIAL', `${kind} identifier does not exist: ${String(value)}`)
+  }
+
+  // A number names an id of the system, but the last one, which stands for none; a name must be one the shim knows.
+  function credential (kind: 'User' | 'Group', value: number | string): number {
+    const id = typeof value === 'number' ? (value === NO_ID ? undefined : value) : KNOWN_NAMES.get(value)
+    if (id === undefined) throw unknownCredential(kind, value)
+    return id
+  }
+
+  function notPermitted (syscall: string): Error {
+    const error = new Error('EPERM, Operation not permitted') as Error & { errno: number, code: string, syscall: string }
+    error.errno = 1
+    error.code = 'EPERM'
+    error.syscall = syscall
+    return error
+  }
+
+  function changeId (syscall: string, kind: 'User' | 'Group', value: unknown): void {
+    if (credential(kind, identifier(value, 'id')) !== OWN_ID) throw notPermitted(syscall)
+  }
+
+  function changeGroups (groups: unknown): never {
+    if (!Array.isArray(groups)) throw invalidArgument('groups', 'an instance of Array', groups)
+    // An index, not `map`: a hole in the list is an undefined group, which Node refuses.
+    const wanted: Array<number | string> = []
+    for (let at = 0; at < groups.length; at++) wanted.push(identifier(groups[at], `groups[${String(at)}]`))
+    for (const group of wanted) credential('Group', group)
+    throw notPermitted('setgroups')
+  }
+
+  function initializeGroups (user: unknown, extraGroup: unknown): never {
+    const who = identifier(user, 'user')
+    const extra = identifier(extraGroup, 'extraGroup')
+    if (typeof who === 'number' && ![...KNOWN_NAMES.values()].includes(who)) throw unknownCredential('User', who)
+    credential('Group', extra)
+    throw notPermitted('initgroups')
+  }
+
+  // process.debugPort: Node converts what it is given to an int32 (`+` throws for a symbol or a bigint, as Node's conversion
+  // does) and accepts 0 or a port from 1024 to 65535. Nothing listens.
+  let debugPort = node.debugPort
+  function setDebugPort (value: unknown): void {
+    const port = (+(value as number)) | 0
+    if (port !== 0 && (port < 1024 || port > 65535)) {
+      throw Object.assign(new RangeError('process.debugPort must be 0 or in range 1024 to 65535'), { code: 'ERR_OUT_OF_RANGE' })
+    }
+    debugPort = port
+  }
+
+  // process.sourceMapsEnabled and process.setSourceMapsEnabled. Nothing here maps a stack: the flag is kept where the
+  // module's setSourceMapsSupport keeps it, the registered slot, as the object Node's getSourceMapsSupport answers.
+  const SOURCE_MAPS = Symbol.for('orivon.process.sourceMaps')
+  function sourceMapsEnabled (): boolean {
+    const state = (globalThis as unknown as Record<symbol, { enabled?: unknown } | undefined>)[SOURCE_MAPS]
+    return state?.enabled === true
+  }
+
+  function setSourceMapsEnabled (enabled: unknown): void {
+    validateBoolean(enabled, 'enabled')
+    ;(globalThis as unknown as Record<symbol, unknown>)[SOURCE_MAPS] = { enabled, nodeModules: enabled, generatedCode: enabled }
+  }
+
+  // The pieces below are ported from Node.js, lib/internal/process/per_thread.js (process.allowedNodeEnvironmentFlags) and
+  // lib/internal/process/finalization.js (process.finalization), with Node's primordials written as the methods they call.
+  //
+  // Copyright Node.js contributors. All rights reserved.
+  //
+  // Permission is hereby granted, free of charge, to any person obtaining a copy
+  // of this software and associated documentation files (the "Software"), to
+  // deal in the Software without restriction, including without limitation the
+  // rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+  // sell copies of the Software, and to permit persons to whom the Software is
+  // furnished to do so, subject to the following conditions:
+  //
+  // The above copyright notice and this permission notice shall be included in
+  // all copies or substantial portions of the Software.
+  //
+  // THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  // IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  // FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  // AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+  // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+  // IN THE SOFTWARE.
+  function buildAllowedFlags (array: readonly string[]): ReadonlySet<string> {
+    const kInternal = Symbol('internal properties')
+    // The flags without their leading dashes, for a `has` that is given none.
+    const nodeFlags = array.map((flag) => flag.replace(/^--?/, ''))
+
+    class NodeEnvironmentFlagsSet extends Set<string> {
+      readonly [kInternal]: { readonly array: readonly string[], set?: Set<string> }
+
+      constructor (flags: readonly string[]) {
+        super()
+        this[kInternal] = { array: flags }
+      }
+
+      override add (): this {
+        return this
+      }
+
+      override delete (): boolean {
+        return false
+      }
+
+      override clear (): void {}
+
+      // True for the permutations of a flag: leading dashes present or not, underscores for dashes, a `=value` dropped.
+      override has (key: unknown): boolean {
+        if (typeof key !== 'string') return false
+        const dashed = key.replace(/_/g, '-')
+        if (/^--?/.test(dashed)) return this[kInternal].array.includes(dashed.replace(/=.*$/, ''))
+        return nodeFlags.includes(dashed)
+      }
+
+      override entries () {
+        this[kInternal].set ??= new Set(this[kInternal].array)
+        return Set.prototype.entries.call(this[kInternal].set) as ReturnType<Set<string>['entries']>
+      }
+
+      override forEach (callback: (value: string, key: string, set: Set<string>) => void, thisArg: unknown = undefined): void {
+        this[kInternal].array.forEach((value) => { Reflect.apply(callback, thisArg, [value, value, this]) })
+      }
+
+      override get size (): number {
+        return this[kInternal].array.length
+      }
+
+      override values () {
+        this[kInternal].set ??= new Set(this[kInternal].array)
+        return Set.prototype.values.call(this[kInternal].set) as ReturnType<Set<string>['values']>
+      }
+    }
+    const flagSetValues = NodeEnvironmentFlagsSet.prototype.values
+    NodeEnvironmentFlagsSet.prototype.keys = flagSetValues
+    NodeEnvironmentFlagsSet.prototype[Symbol.iterator] = flagSetValues
+    Object.freeze(NodeEnvironmentFlagsSet.prototype.constructor)
+    Object.freeze(NodeEnvironmentFlagsSet.prototype)
+    return Object.freeze(new NodeEnvironmentFlagsSet(array))
+  }
+
+  // process.finalization: runs a callback with an object when the process ends, over a FinalizationRegistry and the
+  // process's own 'exit' and 'beforeExit' events. A closing tab fires neither event, so nothing runs there.
+  const experimentalWarnings = new Set<string>()
+  function emitExperimentalWarning (feature: string): void {
+    if (experimentalWarnings.has(feature)) return
+    experimentalWarnings.add(feature)
+    process.emitWarning(`${feature} is an experimental feature and might change at any time`, 'ExperimentalWarning')
+  }
+
+  function createFinalization (): ProcessFinalization {
+    type FinalizationEvent = 'exit' | 'beforeExit'
+    type FinalizationRef = WeakRef<object> & { fn: (object: object, event: FinalizationEvent) => void }
+    let registry: FinalizationRegistry<FinalizationRef> | null = null
+    const refs: Record<FinalizationEvent, FinalizationRef[]> = { exit: [], beforeExit: [] }
+    const functions: Record<FinalizationEvent, () => void> = {
+      exit: () => { callRefsToFree('exit') },
+      beforeExit: () => { callRefsToFree('beforeExit') }
+    }
+
+    function install (event: FinalizationEvent): void {
+      if (refs[event].length > 0) return
+      process.on(event, functions[event])
+    }
+
+    function uninstall (event: FinalizationEvent): void {
+      if (refs[event].length > 0) return
+      process.removeListener(event, functions[event])
+      if (refs.exit.length === 0 && refs.beforeExit.length === 0) registry = null
+    }
+
+    function callRefsToFree (event: FinalizationEvent): void {
+      for (const ref of refs[event]) {
+        const object = ref.deref()
+        // Garbage collection is not deterministic: the object may be gone.
+        if (object !== undefined) ref.fn(object, event)
+      }
+      refs[event] = []
+    }
+
+    function clear (ref: FinalizationRef): void {
+      for (const event of ['exit', 'beforeExit'] as const) {
+        const index = refs[event].indexOf(ref)
+        if (index !== -1) refs[event].splice(index, 1)
+        uninstall(event)
+      }
+    }
+
+    function registerFor (event: FinalizationEvent, object: object, fn: (object: object, event: FinalizationEvent) => void): void {
+      install(event)
+      const ref = new WeakRef(object) as FinalizationRef
+      ref.fn = fn
+      registry ??= new FinalizationRegistry(clear)
+      registry.register(object, ref)
+      refs[event].push(ref)
+    }
+
+    return {
+      register (object, fn) {
+        emitExperimentalWarning('process.finalization.register')
+        validateObject(object, 'obj', true)
+        registerFor('exit', object, fn as (object: object, event: FinalizationEvent) => void)
+      },
+      registerBeforeExit (object, fn) {
+        emitExperimentalWarning('process.finalization.registerBeforeExit')
+        validateObject(object, 'obj', true)
+        registerFor('beforeExit', object, fn as (object: object, event: FinalizationEvent) => void)
+      },
+      unregister (object) {
+        emitExperimentalWarning('process.finalization.unregister')
+        if (registry === null) return
+        registry.unregister(object)
+        for (const event of ['exit', 'beforeExit'] as const) {
+          refs[event] = refs[event].filter((ref) => {
+            const held = ref.deref()
+            return held !== undefined && held !== object
+          })
+          uninstall(event)
+        }
+      }
+    }
+  }
+
+  // process.report. The settings validate as Node's do. getReport() builds Node's document from what the page knows (the
+  // header from `process` and what `os` answers, the heap from performance.memory where Chromium has it, the rest empty or
+  // zero: a page has no native stack, libuv handles or limits). writeReport() writes it as JSON through the registered slot
+  // Symbol.for('orivon.process.fs') that fs/fs.ts fills, so a page without `fs` throws as a folder that is not there does.
+  const SIGNALS = [
+    'SIGHUP', 'SIGINT', 'SIGQUIT', 'SIGILL', 'SIGTRAP', 'SIGABRT', 'SIGIOT', 'SIGBUS', 'SIGFPE', 'SIGKILL', 'SIGUSR1', 'SIGSEGV',
+    'SIGUSR2', 'SIGPIPE', 'SIGALRM', 'SIGTERM', 'SIGCHLD', 'SIGSTKFLT', 'SIGCONT', 'SIGSTOP', 'SIGTSTP', 'SIGTTIN', 'SIGTTOU',
+    'SIGURG', 'SIGXCPU', 'SIGXFSZ', 'SIGVTALRM', 'SIGPROF', 'SIGWINCH', 'SIGIO', 'SIGPOLL', 'SIGPWR', 'SIGSYS'
+  ]
+  const FILES = Symbol.for('orivon.process.fs')
+  // Node's official Linux x64 builds are compiled against glibc 2.28, which a report names as both versions.
+  const GLIBC_VERSION = '2.28'
+  const reportSettings = {
+    directory: '', filename: '', compact: false, excludeNetwork: false, signal: 'SIGUSR2', reportOnFatalError: false,
+    reportOnSignal: false, reportOnUncaughtException: false, excludeEnv: false
+  }
+  let reportCount = 0
+
+  function validateSignalName (value: unknown, name: string): void {
+    const signal = validateString(value, name)
+    if (SIGNALS.includes(signal)) return
+    const capitals = SIGNALS.includes(signal.toUpperCase()) ? ' (signals must use all capital letters)' : ''
+    throw nodeError(TypeError, 'ERR_UNKNOWN_SIGNAL', `Unknown signal: ${signal}${capitals}`)
+  }
+
+  function reportStack (err: unknown): Record<string, unknown> {
+    const source = (typeof err === 'object' && err !== null ? err : {}) as Record<string, unknown>
+    if (typeof source['stack'] !== 'string') return { message: 'No stack.', stack: ['Unavailable.'], errorProperties: {} }
+    const lines = source['stack'].split('\n')
+    const frames = lines.slice(1).map((line) => line.trim()).filter((line) => line !== '')
+    const errorProperties: Record<string, string> = {}
+    for (const key of Object.keys(source)) {
+      if (key === 'stack' || key === 'message') continue
+      try { errorProperties[key] = String(source[key]) } catch {}
+    }
+    const message = err instanceof Error ? String(err) : lines[0] ?? ''
+    return frames.length > 0 ? { message, stack: frames, errorProperties } : { message, errorProperties }
+  }
+
+  function buildReport (event: string, trigger: string, filename: string | null, err: unknown): Record<string, unknown> {
+    const heap = (performance as { memory?: { usedJSHeapSize: number, totalJSHeapSize: number, jsHeapSizeLimit: number } }).memory
+    const now = Date.now()
+    const deviceMemory = (globalThis.navigator as { deviceMemory?: number } | undefined)?.deviceMemory
+    const { name, lts, sourceUrl, headersUrl } = process.release as Record<string, string>
+    const space = { memorySize: 0, committedMemory: 0, capacity: 0, used: 0, available: 0 }
+    const limit = { soft: 'unlimited', hard: 'unlimited' }
+    const cpu = { userCpuSeconds: performance.now() / 1000, kernelCpuSeconds: 0, cpuConsumptionPercent: 0, userCpuConsumptionPercent: 0, kernelCpuConsumptionPercent: 0 }
+    const header: Record<string, unknown> = {
+      reportVersion: 5,
+      event,
+      trigger,
+      filename,
+      dumpEventTime: new Date(now).toISOString().replace(/\.\d+Z$/, 'Z'),
+      dumpEventTimeStamp: String(now),
+      processId: process.pid,
+      threadId: 0,
+      cwd: process.cwd(),
+      commandLine: [process.argv0, ...process.argv.slice(1)],
+      nodejsVersion: process.version,
+      glibcVersionRuntime: GLIBC_VERSION,
+      glibcVersionCompiler: GLIBC_VERSION,
+      wordSize: 64,
+      arch: process.arch,
+      platform: process.platform,
+      componentVersions: Object.fromEntries(Object.entries(process.versions).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)),
+      release: { name, lts, headersUrl, sourceUrl },
+      osName: node.osType,
+      osRelease: globalThis.navigator?.appVersion ?? '',
+      osVersion: '#1 SMP PREEMPT_DYNAMIC',
+      osMachine: 'x86_64',
+      cpus: Array.from({ length: Math.max(1, globalThis.navigator?.hardwareConcurrency ?? 1) }, () => ({ model: '', speed: 0, user: 0, nice: 0, sys: 0, idle: 0, irq: 0 })),
+      networkInterfaces: [],
+      host: globalThis.location?.hostname ?? ''
+    }
+    if (reportSettings.excludeNetwork) delete header['networkInterfaces']
+    const document: Record<string, unknown> = {
+      header,
+      javascriptStack: reportStack(err),
+      javascriptHeap: {
+        totalMemory: heap?.totalJSHeapSize ?? 0,
+        executableMemory: 0,
+        totalCommittedMemory: heap?.totalJSHeapSize ?? 0,
+        availableMemory: (heap?.jsHeapSizeLimit ?? 0) - (heap?.usedJSHeapSize ?? 0),
+        totalGlobalHandlesMemory: 0,
+        usedGlobalHandlesMemory: 0,
+        usedMemory: heap?.usedJSHeapSize ?? 0,
+        memoryLimit: heap?.jsHeapSizeLimit ?? 0,
+        mallocedMemory: 0,
+        externalMemory: 0,
+        peakMallocedMemory: 0,
+        nativeContextCount: 1,
+        detachedContextCount: 0,
+        doesZapGarbage: 0,
+        heapSpaces: Object.fromEntries([
+          'read_only_space', 'new_space', 'old_space', 'code_space', 'shared_space', 'trusted_space', 'shared_trusted_space',
+          'new_large_object_space', 'large_object_space', 'code_large_object_space', 'shared_large_object_space',
+          'shared_trusted_large_object_space', 'trusted_large_object_space'
+        ].map((each) => [each, { ...space }]))
+      },
+      nativeStack: [],
+      resourceUsage: {
+        free_memory: 0,
+        total_memory: (deviceMemory ?? 0) * 2 ** 30,
+        rss: heap?.totalJSHeapSize ?? 0,
+        constrained_memory: 0,
+        available_memory: 0,
+        ...cpu,
+        maxRss: heap?.totalJSHeapSize ?? 0,
+        pageFaults: { IORequired: 0, IONotRequired: 0 },
+        fsActivity: { reads: 0, writes: 0 }
+      },
+      uvthreadResourceUsage: { ...cpu, fsActivity: { reads: 0, writes: 0 } },
+      libuv: [],
+      workers: [],
+      environmentVariables: { ...process.env },
+      userLimits: Object.fromEntries([
+        'core_file_size_blocks', 'data_seg_size_bytes', 'file_size_blocks', 'max_locked_memory_bytes', 'max_memory_size_bytes',
+        'open_files', 'stack_size_bytes', 'cpu_time_seconds', 'max_user_processes', 'virtual_memory_bytes'
+      ].map((each) => [each, { ...limit }])),
+      sharedObjects: []
+    }
+    if (reportSettings.excludeEnv) delete document['environmentVariables']
+    return document
+  }
+
+  // Node writes `report.<date>.<time>.<pid>.<thread>.<sequence>.json` by default, in the local time.
+  function defaultReportName (): string {
+    const date = new Date()
+    const two = (value: number): string => String(value).padStart(2, '0')
+    const day = `${String(date.getFullYear())}${two(date.getMonth() + 1)}${two(date.getDate())}`
+    const time = `${two(date.getHours())}${two(date.getMinutes())}${two(date.getSeconds())}`
+    return `report.${day}.${time}.${String(process.pid)}.0.${String(++reportCount).padStart(3, '0')}.json`
+  }
+
+  function writeReportFile (event: string, trigger: string, file: string | undefined, err: unknown): string {
+    const name = file ?? (reportSettings.filename !== '' ? reportSettings.filename : defaultReportName())
+    const path = file === undefined && reportSettings.directory !== '' ? `${reportSettings.directory.replace(/\/$/, '')}/${name}` : name
+    const content = `${JSON.stringify(buildReport(event, trigger, path, err), null, reportSettings.compact ? undefined : 2)}\n`
+    const files = (globalThis as unknown as Record<symbol, { writeFileSync?: (path: string, data: string) => void } | undefined>)[FILES]
+    if (files?.writeFileSync === undefined) {
+      throw Object.assign(new Error(`ENOENT: no such file or directory, open '${path}'`), { errno: -2, code: 'ENOENT', syscall: 'open', path })
+    }
+    try {
+      files.writeFileSync(path, content)
+    } catch (error) {
+      const errno = (error as { errno?: unknown }).errno
+      process.stderr.write(`\nFailed to open Node.js report file: ${path} (errno: ${String(typeof errno === 'number' ? Math.abs(errno) : 2)})\n`)
+      return ''
+    }
+    process.stderr.write(`\nWriting Node.js report to file: ${name}\nNode.js report completed\n`)
+    return name
+  }
+
+  // The signal a report is asked for by, once `reportOnSignal` is set: the process's own listeners are what run on a signal.
+  function writeReportOnSignal (signal: string): void {
+    writeReportFile(signal, 'Signal', undefined, undefined)
+  }
+
+  function addReportSignalHandler (signal?: string): void {
+    if (reportSettings.reportOnSignal) process.on(signal ?? reportSettings.signal, writeReportOnSignal)
+  }
+
+  function removeReportSignalHandler (): void {
+    if (reportSettings.signal !== '') process.removeListener(reportSettings.signal, writeReportOnSignal)
+  }
+
+  const diagnosticReport: ProcessReport = {
+    writeReport (file, err) {
+      let path: string | undefined
+      let given: unknown = err
+      if (typeof file === 'object' && file !== null) {
+        given = file
+      } else if (file !== undefined) {
+        path = validateString(file, 'file')
+        if (path.includes('\0')) throw nodeError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received ${JSON.stringify(path)}`)
+      }
+      if (given === undefined) given = nodeError(Error, 'ERR_SYNTHETIC', 'JavaScript Callstack')
+      else validateObject(given, 'err')
+      return writeReportFile('JavaScript API', 'API', path, given)
+    },
+    getReport (err) {
+      const given: unknown = err === undefined ? nodeError(Error, 'ERR_SYNTHETIC', 'JavaScript Callstack') : validateObject(err, 'err')
+      return buildReport('JavaScript API', 'GetReport', null, given)
+    },
+    get directory () { return reportSettings.directory },
+    set directory (value: string) { reportSettings.directory = validateString(value, 'directory') },
+    get filename () { return reportSettings.filename },
+    set filename (value: string) { reportSettings.filename = validateString(value, 'filename') },
+    get compact () { return reportSettings.compact },
+    set compact (value: boolean) { reportSettings.compact = validateBoolean(value, 'compact') },
+    get excludeNetwork () { return reportSettings.excludeNetwork },
+    set excludeNetwork (value: boolean) { reportSettings.excludeNetwork = validateBoolean(value, 'excludeNetwork') },
+    get signal () { return reportSettings.signal },
+    set signal (value: string) {
+      validateSignalName(value, 'signal')
+      removeReportSignalHandler()
+      addReportSignalHandler(value)
+      reportSettings.signal = value
+    },
+    get reportOnFatalError () { return reportSettings.reportOnFatalError },
+    set reportOnFatalError (value: boolean) { reportSettings.reportOnFatalError = validateBoolean(value, 'trigger') },
+    get reportOnSignal () { return reportSettings.reportOnSignal },
+    set reportOnSignal (value: boolean) {
+      reportSettings.reportOnSignal = validateBoolean(value, 'trigger')
+      removeReportSignalHandler()
+      addReportSignalHandler()
+    },
+    get reportOnUncaughtException () { return reportSettings.reportOnUncaughtException },
+    set reportOnUncaughtException (value: boolean) { reportSettings.reportOnUncaughtException = validateBoolean(value, 'trigger') },
+    get excludeEnv () { return reportSettings.excludeEnv },
+    set excludeEnv (value: boolean) { reportSettings.excludeEnv = validateBoolean(value, 'excludeEnv') }
+  }
   // process-b end
 
   // process-c begin
@@ -411,7 +920,6 @@ export function installGlobals (
     platform: node.platform,
     env: { HOME: root, USERPROFILE: root, APPDATA: root, TMPDIR: tmpdir, TMP: tmpdir, TEMP: tmpdir },
     version: `v${node.node}`,
-    versions: { node: node.node },
     argv: [],
     execArgv: [],
     execPath: '',
@@ -419,7 +927,6 @@ export function installGlobals (
     ppid: 0,
     title: 'node',
     arch: node.arch,
-    release: { name: 'node' },
     exitCode: undefined,
     stdout: stdio(1, (text) => { console.log(text) }),
     stderr: stdio(2, (text) => { console.error(text) }),
@@ -445,6 +952,32 @@ export function installGlobals (
     // process-a end
 
     // process-b begin
+    release: { ...node.release },
+    versions: { ...node.versions },
+    config: frozenCopy(node.config),
+    features: { ...node.features },
+    moduleLoadList: [...node.moduleLoadList],
+    argv0: node.argv0,
+    domain: null,
+    _preload_modules: [],
+    allowedNodeEnvironmentFlags: buildAllowedFlags(node.allowedNodeEnvironmentFlags),
+    get debugPort () { return debugPort },
+    set debugPort (value: number) { setDebugPort(value) },
+    get sourceMapsEnabled () { return sourceMapsEnabled() },
+    setSourceMapsEnabled,
+    finalization: createFinalization(),
+    report: diagnosticReport,
+    getuid: () => OWN_ID,
+    geteuid: () => OWN_ID,
+    getgid: () => OWN_ID,
+    getegid: () => OWN_ID,
+    getgroups: () => [OWN_ID],
+    setuid: (id) => { changeId('setuid', 'User', id) },
+    seteuid: (id) => { changeId('seteuid', 'User', id) },
+    setgid: (id) => { changeId('setgid', 'Group', id) },
+    setegid: (id) => { changeId('setegid', 'Group', id) },
+    setgroups: changeGroups,
+    initgroups: initializeGroups,
     // process-b end
 
     // process-c begin

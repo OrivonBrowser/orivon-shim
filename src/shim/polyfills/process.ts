@@ -14,7 +14,21 @@ const proc = globalThis.process
 export const {} = proc
 
 // process-b
-export const { release, versions } = proc
+// `domain`, `_preload_modules` and `moduleLoadList` are Node's own members, which its type for the process leaves out.
+const described = proc as typeof proc & { domain: null, _preload_modules: string[], moduleLoadList: string[] }
+export const { release, versions, argv0, domain, _preload_modules, config, features, moduleLoadList, allowedNodeEnvironmentFlags, finalization, report } = described
+export const setSourceMapsEnabled = forward('setSourceMapsEnabled')
+export const getuid = forward('getuid')
+export const geteuid = forward('geteuid')
+export const getgid = forward('getgid')
+export const getegid = forward('getegid')
+export const getgroups = forward('getgroups')
+export const setuid = forward('setuid')
+export const seteuid = forward('seteuid')
+export const setgid = forward('setgid')
+export const setegid = forward('setegid')
+export const setgroups = forward('setgroups')
+export const initgroups = forward('initgroups')
 
 // process-c
 export const { stdout, stderr } = proc
