@@ -9,6 +9,7 @@ import { basename, dirname } from 'path/posix'
 import { invalidArgType } from '../arg-errors.js'
 import { refuseShim } from '../errors.js'
 import { invalidValue } from '../fs/arguments.js'
+import { codedError } from '../node-errors.js'
 import { compileWrapper, makeRequire, type CjsRequire } from './cjs-loader.js'
 import { observeLoad } from './module-hooks.js'
 import { debuglog } from './util.js'
@@ -82,6 +83,8 @@ export const Module = function Module (this: Module, id = '', parent?: Module | 
   this.children = []
 } as unknown as ModuleConstructor
 
+// A bundler may rename the function above; Node's is named Module.
+Object.defineProperty(Module, 'name', { value: 'Module' })
 Module.Module = Module
 Module._cache = Object.create(null) as ModuleConstructor['_cache']
 Module._extensions = Object.create(null) as ModuleConstructor['_extensions']
@@ -109,13 +112,15 @@ export function findLongestRegisteredExtension (filename: string): string {
   return '.js'
 }
 
-function assertionFailed (expression: string): Error {
-  return Object.assign(new Error(`The expression evaluated to a falsy value:\n\n  assert(${expression})\n`), { name: 'AssertionError', code: 'ERR_ASSERTION' })
+/** What Node's loader throws when it is used in a way it never expects: loading a module twice. */
+function internalAssertion (): Error {
+  return codedError(Error, 'ERR_INTERNAL_ASSERTION',
+    'This is caused by either a bug in Node.js or incorrect usage of Node.js internals.\nPlease open an issue with this stack trace at https://github.com/nodejs/node/issues\n')
 }
 
 prototype.load = function (this: Module, filename: string): void {
   debug('load %j for module %j', filename, this.id)
-  if (this.loaded) throw assertionFailed('!this.loaded')
+  if (this.loaded) throw internalAssertion()
   this.filename ??= filename
   this.paths ??= Module._nodeModulePaths(dirname(filename))
   const handler = Module._extensions[findLongestRegisteredExtension(filename)]

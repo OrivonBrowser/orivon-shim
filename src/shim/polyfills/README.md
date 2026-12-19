@@ -3,7 +3,7 @@
 **What lives here.** The modules a dependency graph needs just to *evaluate*, independent of any
 capability: wrappers over the `buffer`, `crypto`, `os`, `path`, `stream`, `util` and `zlib` packages, and
 hand-written `assert`, `querystring`, `string_decoder`, `timers`, `url` and `stream/promises`,
-`module` (`createRequire`: a native addon's `.node` path over [`../addon/`](../addon/), and any other file through [`cjs-loader.ts`](cjs-loader.ts)),
+`module` (`Module` and `createRequire`: a native addon's `.node` path over [`../addon/`](../addon/), and any other file through [`module.ts`](module.ts)'s loader),
 `worker_threads` (`Worker` over [`../child-process/`](../child-process/)'s Web Worker runtime,
 `isMainThread`/`parentPort`/`workerData` read at evaluation time) and `vm`
 (code run in the page's own context), and the modules a server's dependency graph asks for as it
@@ -107,7 +107,7 @@ fields and `Module.call(this, id, parent)` works for a library that inherits fro
 in `module.ts`, in four groups of one name per line, so a function an app replaces there (`Module._load`,
 `Module._resolveFilename`, `Module._extensions['.ts']`) is what every later `require` calls. The class is
 [`module-class.ts`](module-class.ts) (`load`, `require`, `_compile`, `parent`, `wrap`, `wrapper`), the order a request is
-answered in [`module-load.ts`](module-load.ts) (`_load`, the `.js`, `.json` and `.node` handlers, `createRequire`), where a
+answered in [`module-load.ts`](module-load.ts) (`_load`, the `.js`, `.json` and `.node` handlers, `createRequire`, `_preloadModules`, `runMain`), where a
 request is looked for [`module-resolve.ts`](module-resolve.ts), the evaluation of a file's text
 [`cjs-loader.ts`](cjs-loader.ts), and the two points other code hooks into [`module-hooks.ts`](module-hooks.ts):
 `resolveWithHooks` and `loadWithHooks` are the identity while nothing is registered, and `observeLoad` calls each function

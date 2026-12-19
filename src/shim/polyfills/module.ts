@@ -14,14 +14,12 @@ import { Module } from './module-class.js'
 // lane a
 import {
   _load,
-  createRequire,
-  extensionHandlers
-} from './module-load.js'
-import {
-  _debug,
   _preloadModules,
+  createRequire,
+  deprecated as _debug,
+  extensionHandlers,
   runMain
-} from './generated/module.js'
+} from './module-load.js'
 
 // lane b
 import {
@@ -65,8 +63,11 @@ export const _cache = Module._cache
 export const _extensions = Module._extensions
 export {
   Module,
+  _debug,
   _load,
-  createRequire
+  _preloadModules,
+  createRequire,
+  runMain
 }
 
 // lane b

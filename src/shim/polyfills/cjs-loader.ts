@@ -22,6 +22,8 @@ export interface CjsRequire {
 export interface LoaderProcess {
   mainModule?: Module
   emitWarning?: (warning: string) => void
+  argv?: string[]
+  cwd?: () => string
 }
 
 /** The page's `process`, which is absent where the shim's globals are not installed. */
