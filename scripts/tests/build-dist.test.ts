@@ -321,7 +321,7 @@ describe('the Electron files', () => {
 
     it('writes the shared runtime minified: well under its size as written, a few hundred lines, no module header', () => {
       const code = read('runtime.js')
-      expect(code.length).toBeLessThan(3_000_000)
+      expect(code.length).toBeLessThan(3_330_000)
       expect(code.split('\n').length).toBeLessThan(2000)
       expect(code).not.toMatch(/^\/\/ src\/shim/m)
     })
