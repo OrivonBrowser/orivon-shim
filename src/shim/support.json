@@ -465,17 +465,24 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["userInfo", "version", "machine", "getPriority", "setPriority"],
-          "note": "Refuse by name.",
-          "report": "not built: a call throws by name",
+          "level": "different",
+          "members": ["userInfo", "version", "machine"],
+          "note": "Answer fixed placeholders that agree with `platform` and `arch`: `userInfo` is a user that is not root (`uid` and `gid` 1000, `username` `'user'`, `homedir()`, `shell` `'/bin/sh'`) and honours `encoding`, `version` is `'#1 SMP PREEMPT_DYNAMIC'`, `machine` is `'x86_64'`.",
+          "report": "answers a fixed placeholder",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
+          "members": ["getPriority", "setPriority"],
+          "note": "Check their arguments as Node does. `getPriority` answers 0 for every process and `setPriority` keeps no priority.",
+          "report": "answers 0 and keeps no priority",
+          "absent": false
+        },
+        {
+          "level": "full",
           "members": ["constants", "devNull"],
-          "note": "The default export holds a function that refuses by name, so `os.constants.signals` is `undefined`; a named import is `undefined`.",
-          "report": "reads a function, not the value",
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]
