@@ -1,9 +1,12 @@
 // `fs.cp`, `fs.cpSync` and `fs.copyFile`, each scenario of support/copy-scenarios.ts run by Node's own `fs` in a folder of
 // its own and by the shim over a real folder, and the two held to the same answer: how the call ended (the error's code,
 // errno, syscall, paths and words) and what the folder held afterwards (every file, folder and link, with its text and
-// target). A scenario the shim answers differently is named in DIFFERENT with what it answers instead.
+// target). A scenario the shim answers differently is named in DIFFERENT with what it answers instead. The shim answers as
+// Node on Linux, and Node on another host answers as its system does (its paths, errno numbers, clone modes and links), so
+// the comparison runs on a Linux host.
 
 import { describe, expect, it, vi } from 'vitest'
+import { HOST_IS_LINUX } from '../../tests/support/linux-errno.js'
 import { COPY_FILE_CASES, outcomeOf, SCENARIOS, type Outcome } from './support/copy-scenarios.js'
 import { createNodeRealm } from './support/copy-node-realm.js'
 import { createShimRealm } from './support/copy-shim-realm.js'
@@ -68,7 +71,7 @@ async function both (scenario: Parameters<typeof outcomeOf>[1], run: (realm: Awa
   }
 }
 
-describe('fs.cp and fs.cpSync answer as Node does', () => {
+describe.skipIf(!HOST_IS_LINUX)('fs.cp and fs.cpSync answer as Node does', () => {
   for (const scenario of SCENARIOS) {
     for (const how of ['promise', 'sync'] as const) {
       const key = `${scenario.name} [${how}]`
@@ -80,7 +83,7 @@ describe('fs.cp and fs.cpSync answer as Node does', () => {
   }
 })
 
-describe('fs.copyFile and fs.copyFileSync answer as Node does', () => {
+describe.skipIf(!HOST_IS_LINUX)('fs.copyFile and fs.copyFileSync answer as Node does', () => {
   for (const scenario of COPY_FILE_CASES) {
     for (const how of ['promise', 'sync'] as const) {
       const key = `${scenario.name} [${how}]`

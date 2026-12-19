@@ -73,6 +73,7 @@ const VALUES = {
 /** Node's table: no prototype, and every name a read-only number that shows when the table is listed. */
 function readOnlyTable (): Readonly<typeof VALUES> {
   const descriptors = Object.fromEntries(Object.entries(VALUES).map(([name, value]) => [name, { value, enumerable: true, writable: false, configurable: false }]))
+  // orivon:locked-global -- the object is fs.constants, a table of numbers Node locks read-only, never a page global
   return Object.defineProperties(Object.create(null) as object, descriptors) as Readonly<typeof VALUES>
 }
 

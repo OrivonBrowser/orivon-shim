@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
+import { HOST_IS_LINUX } from '../../tests/support/linux-errno.js'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
@@ -148,7 +149,8 @@ describe('where openAsBlob differs from Node', () => {
     expect(answers.shim.text).toBe('none')
   })
 
-  it('rejects for a folder with the read\'s own error, where Node answers a Blob that fails when it is read', async () => {
+  // Node on Windows reads a folder's Blob as empty; Node on Linux, whose answer this sets the shim's beside, fails the read.
+  it.skipIf(!HOST_IS_LINUX)('rejects for a folder with the read\'s own error, where Node answers a Blob that fails when it is read', async () => {
     const answers = await both(async (side) => {
       nodeFs.mkdirSync(join(side.folder, 'dir'))
       return await failure(async () => await (await side.openAsBlob(side.at('dir'))).text())

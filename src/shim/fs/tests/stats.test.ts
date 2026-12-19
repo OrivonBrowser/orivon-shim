@@ -1,5 +1,6 @@
 import nodeFs from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { HOST_IS_LINUX } from '../../tests/support/linux-errno.js'
 import { toNodeStats, type StatsConstructor } from '../stats.js'
 
 describe('toNodeStats', () => {
@@ -152,7 +153,8 @@ describe('fs.Stats beside Node\'s', () => {
     expect(shapeOf(plain)).toEqual(shapeOf(plainNode))
   })
 
-  it('tells each kind of file by the type bits of mode, as Node does, and a mode that is no number is nothing', async () => {
+  // Node on Windows has no block device type to tell; the shim tells the types Node on Linux does.
+  it.skipIf(!HOST_IS_LINUX)('tells each kind of file by the type bits of mode, as Node does, and a mode that is no number is nothing', async () => {
     const { FsStats } = await import('../stats.js')
     const kinds = ['isFile', 'isDirectory', 'isSymbolicLink', 'isBlockDevice', 'isCharacterDevice', 'isFIFO', 'isSocket'] as const
     for (const mode of [0o100000, 0o040000, 0o120000, 0o060000, 0o020000, 0o010000, 0o140000, 0o100644, 0, 0o170000, 'x', undefined]) {

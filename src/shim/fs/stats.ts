@@ -128,6 +128,7 @@ function Stats (this: Instance, dev: unknown, mode: unknown, nlink: unknown, uid
 }
 Object.setPrototypeOf(Stats.prototype, StatsBase.prototype)
 Object.setPrototypeOf(Stats, StatsBase)
+// orivon:locked-global -- the object is the prototype of the shim's own Stats class, never a page global
 Object.defineProperties(Stats.prototype, lazyDates())
 Stats.prototype._checkModeProperty = function (this: Instance, property: number): boolean {
   return ((this.mode as number) & S_IFMT) === property
@@ -146,6 +147,7 @@ function BigIntStats (this: Instance, dev: unknown, mode: unknown, nlink: unknow
 }
 Object.setPrototypeOf(BigIntStats.prototype, StatsBase.prototype)
 Object.setPrototypeOf(BigIntStats, StatsBase)
+// orivon:locked-global -- the object is the prototype of the shim's own BigIntStats class, never a page global
 Object.defineProperties(BigIntStats.prototype, lazyDates())
 BigIntStats.prototype._checkModeProperty = function (this: Instance, property: number): boolean {
   return ((this.mode as bigint) & BigInt(S_IFMT)) === BigInt(property)

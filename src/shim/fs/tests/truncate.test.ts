@@ -6,11 +6,15 @@
 import nodeFs from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { HOST_IS_LINUX } from '../../tests/support/linux-errno.js'
 import { answerOf, loadShim, rejectionOf, shapeOf, thrownBy, unloadShim } from './support/shim-on-disk.js'
 
 afterEach(unloadShim)
 
 type Call = (...args: unknown[]) => unknown
+
+/** The paths whose open fails, run beside Node: a missing file on every host, a folder on Linux (Node on Windows opens a folder to write and fails the truncate instead). */
+const ON_HOST = HOST_IS_LINUX ? ['nope', 'folder'] : ['nope']
 
 type GlobalWithOrivon = typeof globalThis & { orivon: { fs: { open: (...args: unknown[]) => Promise<{ close: () => Promise<void> }> } } }
 
@@ -96,7 +100,7 @@ describe('truncate and fs.promises.truncate', () => {
   it('fail as the open of Node fails: a missing file is ENOENT and a folder EISDIR, both naming open and the path', async () => {
     const { fs, disk } = await seeded('worker')
     await fs.promises.mkdir('folder')
-    for (const name of ['nope', 'folder']) {
+    for (const name of ON_HOST) {
       const expected = shapeOf(thrownBy(() => { nodeFs.truncateSync(join(disk.root, name), 1) }), disk.root)
       expect(expected).toMatchObject({ syscall: 'open', path: name })
       expect(shapeOf(thrownBy(() => { fs.truncateSync(name, 1) }))).toEqual(expected)
@@ -215,7 +219,7 @@ describe('truncateSync on the page, where the twin has no handle', () => {
   it('fails as the open of Node fails, and checks its arguments as Node does', async () => {
     const { fs, disk } = await seeded('page')
     await fs.promises.mkdir('folder')
-    for (const name of ['nope', 'folder']) {
+    for (const name of ON_HOST) {
       expect(shapeOf(thrownBy(() => { fs.truncateSync(name, 1) }))).toEqual(shapeOf(thrownBy(() => { nodeFs.truncateSync(join(disk.root, name), 1) }), disk.root))
     }
     for (const length of ['3', 1.5, null]) {
@@ -242,7 +246,8 @@ describe('ftruncateSync on a descriptor from openSync', () => {
     }
   })
 
-  it('is EINVAL on a descriptor opened to read, as Node says it', async () => {
+  // Node on Windows answers EPERM here; the shim answers as Node on Linux.
+  it.skipIf(!HOST_IS_LINUX)('is EINVAL on a descriptor opened to read, as Node says it', async () => {
     const { fs, disk } = await seeded('worker')
     const real = nodeFs.openSync(join(disk.root, 'a.txt'), 'r')
     const expected = shapeOf(thrownBy(() => { nodeFs.ftruncateSync(real, 1) }))

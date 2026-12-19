@@ -2,12 +2,14 @@
 // checks, a descriptor or a FileHandle in place of a path, an `AbortSignal`, what `mkdir` answers, the six characters of a
 // `mkdtemp` name and where its errors point. Each case runs on the running Node's own `fs` and on the shim's over a real
 // directory, and the outcomes (a value, or an error's name, code and message) must be equal; where a message holds the
-// directory (which differs by side) the code and the syscall are what is held equal.
+// directory (which differs by side) the code and the syscall are what is held equal. The shim answers as Node on Linux; a
+// case Node on macOS or Windows answers as its own system does (its paths, its names, its errors) runs on a Linux host.
 
 import nodeFs from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
+import { HOST_IS_LINUX } from '../../tests/support/linux-errno.js'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
 import { nodeScratch, outcomeOf, outcomeOfAsync, outcomeOfCallback, type Outcome } from './support/beside-node.js'
@@ -98,6 +100,43 @@ describe('readFile', () => {
     })
   })
 
+  it('reads the whole file with an append flag, which opens it for appending but reads from its start', async () => {
+    for (const flag of ['a+', 'as+']) {
+      await same(async (side) => await outcomeOfAsync(async () => await side.fs.promises.readFile!(side.at('data.txt'), { flag, encoding: 'utf8' })))
+      await same(async (side) => await outcomeOfCallback((done) => { side.fs.readFile!(side.at('data.txt'), { flag, encoding: 'utf8' }, done) }))
+    }
+    // The flag creates a file that is not there, and reads it empty.
+    await same(async (side) => await outcomeOfAsync(async () => await side.fs.promises.readFile!(side.at('made.txt'), { flag: 'a+', encoding: 'utf8' })))
+    // A file longer than one read piece is read to its last byte.
+    await same(async (side) => {
+      side.fs.writeFileSync!(side.at('big.txt'), 'x'.repeat(2_500_000))
+      const outcome = await outcomeOfAsync(async () => String(await side.fs.promises.readFile!(side.at('big.txt'), { flag: 'a+', encoding: 'utf8' })).length)
+      return outcome
+    })
+  })
+
+  it('fails with an AbortError when the signal aborts after the call has started, in the promise and the callback form', async () => {
+    for (const options of [{}, { encoding: 'utf8' }, { flag: 'rs' }]) {
+      await same(async (side) => {
+        const controller = new AbortController()
+        const pending = outcomeOfAsync(async () => await side.fs.promises.readFile!(side.at('data.txt'), { ...options, signal: controller.signal }))
+        controller.abort()
+        return await pending
+      })
+      await same(async (side) => {
+        const controller = new AbortController()
+        return await outcomeOfCallback((done) => { side.fs.readFile!(side.at('data.txt'), { ...options, signal: controller.signal }, done); controller.abort() })
+      })
+    }
+    await same(async (side) => {
+      const controller = new AbortController()
+      const pending = outcomeOfAsync(async () => await side.fs.promises.readFile!(side.at('data.txt'), { signal: controller.signal }))
+      await Promise.resolve()
+      controller.abort()
+      return await pending
+    })
+  })
+
   it('an aborted signal fails the call with an AbortError before anything is read, in the promise and the callback form', async () => {
     const aborted = (): AbortSignal => AbortSignal.abort()
     await same(async (side) => await outcomeOfAsync(async () => await side.fs.promises.readFile!(side.at('data.txt'), { signal: aborted() })))
@@ -159,7 +198,7 @@ describe('appendFile', () => {
 })
 
 describe('mkdir', () => {
-  it('answers the first folder a recursive call made, kept as the app wrote it, and nothing otherwise', async () => {
+  it.skipIf(!HOST_IS_LINUX)('answers the first folder a recursive call made, kept as the app wrote it, and nothing otherwise', async () => {
     await same((side) => {
       const made = (path: string, options?: unknown): unknown => side.fs.mkdirSync!(path, options)
       return { value: [
@@ -175,7 +214,7 @@ describe('mkdir', () => {
     })
   })
 
-  it('answers the same through the promise and the callback forms', async () => {
+  it.skipIf(!HOST_IS_LINUX)('answers the same through the promise and the callback forms', async () => {
     await same(async (side) => {
       const first = await side.fs.promises.mkdir!(side.at('a/b'), { recursive: true }) as string
       const second = await side.fs.promises.mkdir!(side.at('a/b'), { recursive: true })
@@ -229,7 +268,7 @@ describe('mkdtemp', () => {
     expect(seen.size).toBe(62)
   })
 
-  it('fails as Node does for a missing parent, a file for a parent and an empty prefix, in the synchronous form', async () => {
+  it.skipIf(!HOST_IS_LINUX)('fails as Node does for a missing parent, a file for a parent and an empty prefix, in the synchronous form', async () => {
     await same((side) => outcomeOf(() => side.fs.mkdtempSync!(side.at('no/such/dir/x-'))), inexact)
     await same((side) => outcomeOf(() => side.fs.mkdtempSync!(side.at('data.txt/x-'))), inexact)
     await same((side) => outcomeOf(() => side.fs.mkdtempSync!('')))
@@ -241,7 +280,7 @@ describe('mkdtemp', () => {
     expect(onShim.error.message).toBe(`ENOENT: no such file or directory, mkdtemp 'no/such/dir/x-XXXXXX'`)
   })
 
-  it('names the folder it tried in the errors of the callback and promise forms, as Node does, and the template in the empty one', async () => {
+  it.skipIf(!HOST_IS_LINUX)('names the folder it tried in the errors of the callback and promise forms, as Node does, and the template in the empty one', async () => {
     const { node, shim } = await sides()
     for (const side of [node, shim]) side.fs.writeFileSync!(side.at('data.txt'), 'x')
     for (const side of [node, shim]) {
@@ -289,7 +328,7 @@ describe('rm and rmdir', () => {
     await same((side) => { side.fs.mkdirSync!(side.at('dir/sub'), { recursive: true }); return outcomeOf(() => { side.fs.rmSync!(side.at('dir'), { recursive: true }); return side.fs.existsSync!(side.at('dir')) }) })
   })
 
-  it('rmdir needs a folder, an empty one without recursive, and looks first with it', async () => {
+  it.skipIf(!HOST_IS_LINUX)('rmdir needs a folder, an empty one without recursive, and looks first with it', async () => {
     await same((side) => outcomeOf(() => side.fs.rmdirSync!(side.at('data.txt'))), inexact)
     await same((side) => outcomeOf(() => side.fs.rmdirSync!(side.at('gone'))), inexact)
     await same((side) => { side.fs.mkdirSync!(side.at('full')); side.fs.writeFileSync!(side.at('full/x'), 'x'); return outcomeOf(() => side.fs.rmdirSync!(side.at('full'))) }, inexact)
@@ -320,7 +359,7 @@ describe('open', () => {
     }
   })
 
-  it('opens with the O_* bits it can honour: O_SYNC writes through, O_DIRECTORY wants a folder', async () => {
+  it.skipIf(!HOST_IS_LINUX)('opens with the O_* bits it can honour: O_SYNC writes through, O_DIRECTORY wants a folder', async () => {
     await same((side) => outcomeOf(() => {
       const { O_RDWR, O_SYNC, O_DSYNC } = side.fs.constants
       const fd = side.fs.openSync!(side.at('data.txt'), O_RDWR! | O_SYNC!) as number
