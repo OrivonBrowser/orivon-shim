@@ -6,7 +6,7 @@ import type { Orivon } from '../../../contracts/capability-api.js'
 import { OrivonShimError } from '../../errors.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
 import { registerBuiltin } from '../cjs-builtins.js'
-import { createCjsRequire } from '../cjs-loader.js'
+import { Module } from '../module-class.js'
 import { createRequire } from '../module.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
@@ -32,14 +32,14 @@ beforeEach(() => {
       }
     }
   } as unknown as Orivon
-  for (const key of Object.keys(createCjsRequire(`${VIRTUAL_ROOT}/x.js`).cache)) delete createCjsRequire(`${VIRTUAL_ROOT}/x.js`).cache[key]
+  for (const key of Object.keys(Module._cache)) delete Module._cache[key]
 })
 
 afterEach(() => {
   delete (globalThis as GlobalWithOrivon).orivon
 })
 
-const require = (): ReturnType<typeof createCjsRequire> => createCjsRequire(`${VIRTUAL_ROOT}/main.js`)
+const require = (): ReturnType<typeof createRequire> => createRequire(`${VIRTUAL_ROOT}/main.js`)
 
 describe('cjs-loader', () => {
   it('loads a relative file with exports, require, module, __filename and __dirname', () => {

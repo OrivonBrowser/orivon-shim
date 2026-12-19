@@ -2063,23 +2063,44 @@
         },
         {
           "level": "unsupported",
-          "members": ["Module", "runMain"],
+          "members": ["runMain"],
           "note": "Refuses by name when called.",
           "report": "not built: a call throws by name",
           "absent": false
         },
         {
           "level": "unsupported",
-          "members": ["_debug", "_load", "_preloadModules"],
-          "note": "Node internals: assigning over one succeeds and nothing ever calls it.",
-          "report": "a patched hook is never called",
+          "members": ["_debug", "_preloadModules"],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["_cache", "_extensions"],
-          "note": "Objects and arrays in Node, but each reads as a function that refuses when called.",
-          "report": "reads a function, not the value",
+          "level": "different",
+          "members": ["_extensions"],
+          "note": "Handlers for `.js`, `.json` and `.node`, called with the module and the file's name, and a handler added for another extension is called for a file of that name. `.js` reads the file as CommonJS and refuses an `.mjs` file; it does not read a `package.json` to find an ES module or a TypeScript file. `.node` loads the addon's WebAssembly build.",
+          "report": "no ES module or TypeScript handling",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["Module"],
+          "note": "Node's class: `new Module(id, parent)`, `load`, `require`, `_compile`, `parent`, `wrap` and `wrapper`, and `require('module') === Module`. It loads the site's own files only, evaluates them with `vm.compileFunction`, which needs the page's `'unsafe-eval'`, and cannot `require` an ES module.",
+          "report": "loads the site's own files, not ES modules",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["_load"],
+          "note": "Node's order: the cache, a `node:` name or a builtin, then a new `Module` that is cached and loaded, and dropped again when it throws. A function assigned over it is called by every later `require`. A builtin is one of the modules this package maps.",
+          "report": "loads the site's own files and mapped builtins",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["_cache"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -2090,20 +2111,20 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "partial",
           "members": [
             "_findPath", "_initPaths", "_nodeModulePaths", "_resolveFilename", "_resolveLookupPaths"
           ],
-          "note": "Node internals: assigning over one succeeds and nothing ever calls it.",
-          "report": "a patched hook is never called",
+          "note": "Relative and absolute paths and builtins only: a bare package name throws `MODULE_NOT_FOUND`, and no `node_modules` folder is searched.",
+          "report": "bare package names are not found",
           "absent": false
         },
         {
           "level": "unsupported",
           "members": ["_pathCache", "globalPaths"],
-          "note": "Objects and arrays in Node, but each reads as a function that refuses when called.",
-          "report": "reads a function, not the value",
-          "absent": false
+          "note": "Objects and arrays in Node. Each reads `undefined`.",
+          "report": "reads undefined",
+          "absent": true
         },
         {
           "level": "unsupported",
@@ -2118,9 +2139,9 @@
         {
           "level": "unsupported",
           "members": ["constants"],
-          "note": "Objects and arrays in Node, but each reads as a function that refuses when called.",
-          "report": "reads a function, not the value",
-          "absent": false
+          "note": "Objects in Node. It reads `undefined`.",
+          "report": "reads undefined",
+          "absent": true
         },
         {
           "level": "unsupported",
