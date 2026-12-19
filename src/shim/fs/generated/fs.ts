@@ -11,17 +11,9 @@ import { otherFsMember } from '../fs.js'
 
 const classify = otherFsMember
 
-export const FileReadStream = refusingExport('FileReadStream', classify)
-export const FileWriteStream = refusingExport('FileWriteStream', classify)
-export const ReadStream = refusingExport('ReadStream', classify)
 export const Utf8Stream = refusingExport('Utf8Stream', classify)
-export const WriteStream = refusingExport('WriteStream', classify)
 export const cpSync = refusingExport('cpSync', classify)
-export const glob = refusingExport('glob', classify)
-export const globSync = refusingExport('globSync', classify)
 export const openAsBlob = refusingExport('openAsBlob', classify)
-export const readv = refusingExport('readv', classify)
-export const readvSync = refusingExport('readvSync', classify)
 export const unwatchFile = refusingExport('unwatchFile', classify)
 export const watchFile = refusingExport('watchFile', classify)
 

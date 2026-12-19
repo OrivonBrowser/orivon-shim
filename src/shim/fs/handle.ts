@@ -476,6 +476,66 @@ export function writev (fd: number, buffers: readonly ArrayBufferView[], ...args
   )
 }
 
+/** The bytes a view covers, whatever its element type. */
+function bytesOf (view: ArrayBufferView): Uint8Array {
+  return new Uint8Array(view.buffer, view.byteOffset, view.byteLength)
+}
+
+/** What `readv` reads in one go: the lengths of the views, added. */
+function viewsLength (buffers: readonly ArrayBufferView[]): number {
+  return buffers.reduce((total, view) => total + view.byteLength, 0)
+}
+
+/** The first `bytesRead` bytes of `joined` cut at the views' lengths and copied in, in order: a short read fills the first views, and leaves the rest as they were. */
+function spreadInto (buffers: readonly ArrayBufferView[], joined: Uint8Array, bytesRead: number): void {
+  let at = 0
+  for (const view of buffers) {
+    if (at >= bytesRead) return
+    bytesOf(view).set(joined.subarray(at, Math.min(at + view.byteLength, bytesRead)))
+    at += view.byteLength
+  }
+}
+
+/** A list with no view is `EINVAL` for Node, whatever the descriptor, before anything is read. */
+function noViewsError (): Error & { code: string } {
+  return fsError('EINVAL', 'invalid argument', 'read')
+}
+
+/** Node reads at a position that is a safe integer and at the descriptor's cursor for anything else, a bigint and a string included. */
+function readvPosition (position: unknown): number | null {
+  return typeof position === 'number' && Number.isSafeInteger(position) ? position : null
+}
+
+type ReadvCallback = (error: Error | null, bytesRead: number, buffers: readonly ArrayBufferView[]) => void
+
+/**
+ * `fs.readv(fd, buffers[, position], callback)`: one positional read as long as the views together, through the same
+ * `NodeFileHandle#read` that `fs.read` takes (so a missing or non-integer `position` reads at the descriptor's cursor and moves
+ * it), then split across the views in order. Node checks the descriptor, the array and the callback before it does anything (and
+ * calls it `cb`); the callback hears `(error, bytesRead, buffers)`, `bytesRead` 0 on a failure.
+ */
+export function readv (fd: number, buffers: readonly ArrayBufferView[], callback: ReadvCallback): void
+export function readv (fd: number, buffers: readonly ArrayBufferView[], position: number | null, callback: ReadvCallback): void
+export function readv (fd: number, buffers: readonly ArrayBufferView[], position?: unknown, callbackArgument?: unknown): void {
+  assertFd(fd)
+  assertBufferArray(buffers)
+  // Node's `callback || position`: a falsy callback is what the position stood in for.
+  const callback = callbackArgument || position
+  if (typeof callback !== 'function') throw invalidArgType('cb', 'of type function', callback)
+  const done = callback as ReadvCallback
+  if (buffers.length === 0) { queueFromEventLoop(() => { done(noViewsError(), 0, buffers) }); return }
+  const handle = asyncHandleOf(fd, 'read')
+  if (handle instanceof Error) { queueFromEventLoop(() => { done(handle, 0, buffers) }); return }
+  const joined = new Uint8Array(viewsLength(buffers))
+  handle.read(joined, 0, joined.length, readvPosition(position)).then(
+    (result) => {
+      spreadInto(buffers, joined, result.bytesRead)
+      fromEventLoop(() => { done(null, result.bytesRead, buffers) })
+    },
+    (error) => { fromEventLoop(() => { done(error as Error, 0, buffers) }) }
+  )
+}
+
 export function fstat (fd: number, callback: NodeCallback<NodeStats>): void
 export function fstat (fd: number, options: StatOptions & { bigint: true }, callback: NodeCallback<NodeBigIntStats>): void
 export function fstat (fd: number, options: StatOptions | undefined, callback: NodeCallback<NodeStats>): void
@@ -697,6 +757,17 @@ export function futimesSync (fd: number, atime: unknown, mtime: unknown): void {
   const [accessed, modified] = [toUnixTimestamp(atime, 'atime'), toUnixTimestamp(mtime, 'mtime')]
   assertFd(fd)
   SyncNodeFileHandle.setTimes(syncHandleOf(fd, 'futime'), accessed, modified)
+}
+
+/** `fs.readvSync(fd, buffers[, position])`: the views as one `readSync`, so it works where `readSync` works and refuses where that refuses. */
+export function readvSync (fd: number, buffers: readonly ArrayBufferView[], position?: number | null): number {
+  assertFd(fd)
+  assertBufferArray(buffers)
+  if (buffers.length === 0) throw noViewsError()
+  const joined = new Uint8Array(viewsLength(buffers))
+  const bytesRead = readSync(fd, joined, 0, joined.length, readvPosition(position))
+  spreadInto(buffers, joined, bytesRead)
+  return bytesRead
 }
 
 export function fstatSync (fd: number, options: StatOptions & { bigint: true }): NodeBigIntStats

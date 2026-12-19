@@ -51,6 +51,8 @@ import {
   openSync,
   read,
   readSync,
+  readv,
+  readvSync,
   write,
   writeSync,
   writev,
@@ -63,6 +65,12 @@ import {
   opendirSync
 } from './dir.js'
 import {
+  glob,
+  globSync
+} from './glob.js'
+import {
+  ReadStream,
+  WriteStream,
   createReadStream,
   createWriteStream
 } from './streams.js'
@@ -187,6 +195,8 @@ export {
   openSync,
   read,
   readSync,
+  readv,
+  readvSync,
   write,
   writeSync,
   writev,
@@ -231,6 +241,14 @@ export {
   watch
 } from './watch.js'
 export {
+  glob,
+  globSync
+} from './glob.js'
+export {
+  ReadStream,
+  WriteStream,
+  ReadStream as FileReadStream,
+  WriteStream as FileWriteStream,
   createReadStream,
   createWriteStream
 } from './streams.js'
@@ -693,7 +711,11 @@ export default refusingProxy({
   Dir,
   Dirent,
   FSWatcher,
+  FileReadStream: ReadStream,
+  FileWriteStream: WriteStream,
+  ReadStream,
   Stats: FsStats,
+  WriteStream,
   _toUnixTimestamp: toUnixTimestamp,
   access,
   accessSync,
@@ -730,6 +752,8 @@ export default refusingProxy({
   ftruncateSync,
   futimes,
   futimesSync,
+  glob,
+  globSync,
   lchmod,
   lchmodSync,
   lchown,
@@ -758,6 +782,8 @@ export default refusingProxy({
   readdirSync,
   readlink,
   readlinkSync,
+  readv,
+  readvSync,
   realpath,
   realpathSync,
   rename,

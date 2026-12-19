@@ -7,6 +7,7 @@
 import { NodeFileHandle, openHandle } from './handle.js'
 import { doOpendir, type Dir, type OpendirOptions } from './dir.js'
 import { doCopyFile, doCp, doMkdtemp, type CpOptions } from './copy.js'
+import { globIterate, type GlobOptions } from './glob.js'
 import { doChmod } from './permissions.js'
 import { getOptions, mkdirOptions } from './arguments.js'
 import { doChown } from './ownership.js'
@@ -134,6 +135,11 @@ async function mkdtemp (prefix: PathLike, options?: { encoding?: string | null }
   return await doMkdtemp(prefix, options)
 }
 
+/** The matches as an async iterator (glob.ts): a bad argument is the first `next()`'s rejection, as Node's. */
+async function * glob (pattern: string | readonly string[], options?: GlobOptions): AsyncGenerator<string | NodeDirent> {
+  yield * globIterate(pattern, options)
+}
+
 /** `mode` is accepted for Node signature parity; doAccess's own header says why it cannot be distinguished. */
 async function access (path: PathLike, _mode?: number): Promise<void> {
   await doAccess(path)
@@ -184,6 +190,7 @@ export const promises = refusingProxy({
   constants: FS_CONSTANTS,
   copyFile,
   cp,
+  glob,
   lchmod: chmod,
   lchown,
   link,
@@ -220,6 +227,7 @@ export {
   chown,
   copyFile,
   cp,
+  glob,
   chmod as lchmod,
   lchown,
   link,
