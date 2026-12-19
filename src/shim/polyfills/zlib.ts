@@ -8,6 +8,16 @@
 
 import browserifyZlib from 'browserify-zlib'
 import { nodeModule } from './module-proxy.js'
+import {
+  ZstdCompress,
+  ZstdDecompress,
+  createZstdCompress,
+  createZstdDecompress,
+  zstdCompress,
+  zstdCompressSync,
+  zstdDecompress,
+  zstdDecompressSync
+} from '../zstd/zstd.js'
 
 /** The Buffer class the package itself checks for, found from what it returns: the page and the package may not share one. */
 let packageBuffer: { from: (...args: unknown[]) => unknown, isBuffer: (value: unknown) => boolean } | undefined
@@ -46,11 +56,30 @@ export const gunzipSync = acceptingViews(browserifyZlib.gunzipSync)
 export const inflateRaw = acceptingViews(browserifyZlib.inflateRaw)
 export const inflateRawSync = acceptingViews(browserifyZlib.inflateRawSync)
 
+export {
+  ZstdCompress,
+  ZstdDecompress,
+  createZstdCompress,
+  createZstdDecompress,
+  zstdCompress,
+  zstdCompressSync,
+  zstdDecompress,
+  zstdDecompressSync
+}
+
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/zlib.js'
 
 export default nodeModule('zlib', {
   ...browserifyZlib,
+  ZstdCompress,
+  ZstdDecompress,
+  createZstdCompress,
+  createZstdDecompress,
+  zstdCompress,
+  zstdCompressSync,
+  zstdDecompress,
+  zstdDecompressSync,
   deflate, deflateSync, gzip, gzipSync, deflateRaw, deflateRawSync, unzip, unzipSync, inflate, inflateSync,
   gunzip, gunzipSync, inflateRaw, inflateRawSync
 })

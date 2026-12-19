@@ -1,0 +1,168 @@
+// The engine under the stream classes: its bounds against Node's, a host that cannot compile WebAssembly
+// synchronously, the memory a stream gives back, and an input large enough to need many output blocks.
+
+import { createRequire } from 'node:module'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as shim from '../../polyfills/zlib.js'
+import { loadZstdEngine } from '../engine.js'
+import { sample } from './support/scenarios.js'
+
+type Zlib = typeof import('node:zlib')
+const node = createRequire(import.meta.url)('node:zlib') as Zlib
+const mine = shim as unknown as Zlib
+const tiny = Buffer.from('hello hello hello hello world world world')
+
+interface Failure { name: string, code: unknown, message: string }
+function outcome (run: () => unknown): { ok: string } | { error: Failure } {
+  try {
+    return { ok: Buffer.from(run() as Uint8Array).toString('hex') }
+  } catch (error) {
+    const e = error as Error & { code?: unknown }
+    return { error: { name: e.name, code: e.code, message: e.message } }
+  }
+}
+
+afterEach(() => { vi.resetModules() })
+
+describe('the bounds of every parameter', () => {
+  const compress = Object.entries(node.constants).filter(([name]) => name.startsWith('ZSTD_c_'))
+  const decompress = Object.entries(node.constants).filter(([name]) => name.startsWith('ZSTD_d_'))
+
+  /** The bounds the library of the engine reports for a parameter. */
+  async function boundsOf (key: number, side: 'c' | 'd'): Promise<{ lower: number, upper: number }> {
+    const engine = await loadZstdEngine()
+    const result = engine.alloc(12)
+    if (side === 'c') engine.exports.ZSTD_cParam_getBounds(result, key)
+    else engine.exports.ZSTD_dParam_getBounds(result, key)
+    const view = engine.view()
+    const bounds = { error: view.getUint32(result, true), lower: view.getInt32(result + 4, true), upper: view.getInt32(result + 8, true) }
+    engine.free(result)
+    expect(bounds.error).toBe(0)
+    return bounds
+  }
+
+  /** The values around a parameter's bounds, within an int32 and never -1 (which the stream class leaves unset). */
+  function around (lower: number, upper: number): number[] {
+    const values = new Set<number>()
+    for (const base of [lower, upper, 0]) for (const delta of [-2, -1, 0, 1, 2]) values.add(Math.max(-(2 ** 31), Math.min(2 ** 31 - 1, base + delta)))
+    values.delete(-1)
+    return [...values]
+  }
+
+  it('compression: every value at, and either side of, each bound is taken or refused as Node does', async () => {
+    const different: string[] = []
+    for (const [name, key] of compress) {
+      const { lower, upper } = await boundsOf(key, 'c')
+      for (const value of [...around(lower, upper), ...around(0, 31), 2 ** 31 - 1]) {
+        const call = (z: Zlib): unknown => z.zstdCompressSync(tiny, { params: { [key]: value } })
+        if (JSON.stringify(outcome(() => call(mine))) !== JSON.stringify(outcome(() => call(node)))) different.push(`${name}=${String(value)}`)
+      }
+    }
+    expect(different).toEqual([])
+  })
+
+  it('decompression: every value at, and either side of, each bound is taken or refused as Node does', async () => {
+    const framed = node.zstdCompressSync(tiny)
+    const different: string[] = []
+    for (const [name, key] of decompress) {
+      const { lower, upper } = await boundsOf(key, 'd')
+      for (const value of [...around(lower, upper), ...around(0, 31)]) {
+        const call = (z: Zlib): unknown => z.zstdDecompressSync(framed, { params: { [key]: value } })
+        if (JSON.stringify(outcome(() => call(mine))) !== JSON.stringify(outcome(() => call(node)))) different.push(`${name}=${String(value)}`)
+      }
+    }
+    expect(different).toEqual([])
+  })
+
+  it('has a bound for every parameter Node names', async () => {
+    expect(compress.length).toBe(19)
+    expect(decompress.length).toBe(1)
+    for (const [, key] of compress) await boundsOf(key, 'c')
+    for (const [, key] of decompress) await boundsOf(key, 'd')
+  })
+})
+
+describe('a host that refuses to compile WebAssembly synchronously', () => {
+  const RealModule = WebAssembly.Module
+  const refuse = function (): never { throw new RangeError('WebAssembly.Compile is disallowed on the main thread, if the buffer size is larger than 4KB. Use WebAssembly.compile, or compile on a worker thread.') }
+
+  it('refuses a synchronous call by name, runs the asynchronous ones, and then runs the synchronous ones too', async () => {
+    vi.resetModules()
+    ;(WebAssembly as unknown as { Module: unknown }).Module = refuse
+    try {
+      const fresh = await import('../../polyfills/zlib.js') as unknown as Zlib
+      expect(() => fresh.zstdCompressSync(tiny)).toThrow(/zstd engine is WebAssembly and this host refuses to compile it synchronously/)
+      expect(() => fresh.zstdDecompressSync(node.zstdCompressSync(tiny))).toThrow(/Await one asynchronous zstd call first/)
+      expect(() => fresh.zstdCompressSync(tiny)).toThrow(/synchronously/)
+
+      // A stream made while the engine is not loaded is built without it and loads it at its first write.
+      const stream = fresh.createZstdCompress()
+      const parts: Buffer[] = []
+      stream.on('data', (chunk: Buffer) => parts.push(Buffer.from(chunk)))
+      await new Promise<void>((resolve, reject) => {
+        stream.on('end', () => resolve())
+        stream.on('error', reject)
+        stream.end(tiny)
+      })
+      expect(node.zstdDecompressSync(Buffer.concat(parts)).equals(tiny)).toBe(true)
+
+      ;(WebAssembly as unknown as { Module: unknown }).Module = RealModule
+      expect(Buffer.from(fresh.zstdCompressSync(tiny)).equals(node.zstdCompressSync(tiny))).toBe(true)
+    } finally {
+      ;(WebAssembly as unknown as { Module: unknown }).Module = RealModule
+    }
+  })
+
+  it('reports an option the engine cannot take through the stream, once it has loaded', async () => {
+    vi.resetModules()
+    ;(WebAssembly as unknown as { Module: unknown }).Module = refuse
+    try {
+      const fresh = await import('../../polyfills/zlib.js') as unknown as Zlib
+      const stream = fresh.createZstdCompress({ params: { 101: 99 } })
+      const error = await new Promise<Error & { code?: string }>((resolve) => {
+        stream.on('error', resolve)
+        stream.write(tiny)
+      })
+      expect(error.code).toBe('ERR_ZLIB_INITIALIZATION_FAILED')
+      expect(error.message).toBe('Setting parameter failed')
+    } finally {
+      ;(WebAssembly as unknown as { Module: unknown }).Module = RealModule
+    }
+  })
+})
+
+describe('memory and size', () => {
+  it('gives back what a stream held: a hundred streams leave the engine no larger than a few', async () => {
+    const engine = await loadZstdEngine()
+    const input = sample(200_000, 8)
+    for (let i = 0; i < 5; i++) mine.zstdDecompressSync(mine.zstdCompressSync(input, { params: { 100: 9 } }))
+    const settled = engine.exports.memory.buffer.byteLength
+    for (let i = 0; i < 100; i++) mine.zstdDecompressSync(mine.zstdCompressSync(input, { params: { 100: 9 } }))
+    expect(engine.exports.memory.buffer.byteLength).toBe(settled)
+  })
+
+  it('compresses and decompresses a 24 MB input in many output blocks, and equals Node byte for byte', () => {
+    const input = Buffer.from(sample(24_000_000, 13))
+    const made = Buffer.from(mine.zstdCompressSync(input))
+    expect(made.equals(node.zstdCompressSync(input))).toBe(true)
+    expect(Buffer.from(mine.zstdDecompressSync(made)).equals(input)).toBe(true)
+  }, 120_000)
+
+  it('takes a chunkSize of 64 on a large input, which needs thousands of output blocks', () => {
+    const input = Buffer.from(sample(3_000_000, 17))
+    const made = Buffer.from(mine.zstdCompressSync(input, { chunkSize: 64 }))
+    expect(made.equals(node.zstdCompressSync(input))).toBe(true)
+  }, 120_000)
+
+  it('stops at maxOutputLength with Node\'s error, and leaves no context behind', async () => {
+    const engine = await loadZstdEngine()
+    const input = Buffer.from(sample(500_000, 19))
+    const framed = node.zstdCompressSync(input)
+    for (let i = 0; i < 50; i++) {
+      expect(outcome(() => mine.zstdDecompressSync(framed, { maxOutputLength: 1000 }))).toEqual(outcome(() => node.zstdDecompressSync(framed, { maxOutputLength: 1000 })))
+    }
+    const settled = engine.exports.memory.buffer.byteLength
+    for (let i = 0; i < 50; i++) outcome(() => mine.zstdDecompressSync(framed, { maxOutputLength: 1000 }))
+    expect(engine.exports.memory.buffer.byteLength).toBe(settled)
+  })
+})

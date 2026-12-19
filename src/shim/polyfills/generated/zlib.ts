@@ -13,8 +13,6 @@ const classify = (prop: string) => nodeModuleRefusal('zlib', prop)
 
 export const BrotliCompress = refusingExport('BrotliCompress', classify)
 export const BrotliDecompress = refusingExport('BrotliDecompress', classify)
-export const ZstdCompress = refusingExport('ZstdCompress', classify)
-export const ZstdDecompress = refusingExport('ZstdDecompress', classify)
 export const brotliCompress = refusingExport('brotliCompress', classify)
 export const brotliCompressSync = refusingExport('brotliCompressSync', classify)
 export const brotliDecompress = refusingExport('brotliDecompress', classify)
@@ -22,12 +20,6 @@ export const brotliDecompressSync = refusingExport('brotliDecompressSync', class
 export const crc32 = refusingExport('crc32', classify)
 export const createBrotliCompress = refusingExport('createBrotliCompress', classify)
 export const createBrotliDecompress = refusingExport('createBrotliDecompress', classify)
-export const createZstdCompress = refusingExport('createZstdCompress', classify)
-export const createZstdDecompress = refusingExport('createZstdDecompress', classify)
-export const zstdCompress = refusingExport('zstdCompress', classify)
-export const zstdCompressSync = refusingExport('zstdCompressSync', classify)
-export const zstdDecompress = refusingExport('zstdDecompress', classify)
-export const zstdDecompressSync = refusingExport('zstdDecompressSync', classify)
 
 /**
  * Node `zlib` members this file has no stand-in for: real Node exposes each
