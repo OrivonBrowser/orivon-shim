@@ -1,6 +1,7 @@
 // `zlib` module target (module-map.ts): browserify-zlib, which is gzip and
-// deflate only, with Node's Brotli members added from brotli.ts: the package
-// predates Node's brotli support (docs/planning/shim-dependency-review.md).
+// deflate only, with Node's Brotli members added from brotli.ts and its Zstd
+// members from ../zstd/zstd.ts: the package predates both
+// (docs/planning/shim-dependency-review.md).
 //
 // The one-shot functions are wrapped so their input may be any ArrayBufferView or an ArrayBuffer,
 // as in Node. The package takes a string or a Buffer only, and a library that hands over the plain
@@ -21,6 +22,17 @@ import {
   createBrotliDecompress,
   defineBrotliFactories
 } from './brotli.js'
+import {
+  ZstdCompress,
+  ZstdDecompress,
+  createZstdCompress,
+  createZstdDecompress,
+  defineZstdFactories,
+  zstdCompress,
+  zstdCompressSync,
+  zstdDecompress,
+  zstdDecompressSync
+} from '../zstd/zstd.js'
 
 /** The Buffer class the package itself checks for, found from what it returns: the page and the package may not share one. */
 let packageBuffer: { from: (...args: unknown[]) => unknown, isBuffer: (value: unknown) => boolean } | undefined
@@ -69,7 +81,15 @@ export {
   brotliDecompress,
   brotliDecompressSync,
   createBrotliCompress,
-  createBrotliDecompress
+  createBrotliDecompress,
+  ZstdCompress,
+  ZstdDecompress,
+  createZstdCompress,
+  createZstdDecompress,
+  zstdCompress,
+  zstdCompressSync,
+  zstdDecompress,
+  zstdDecompressSync
 }
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
@@ -84,13 +104,21 @@ const known = {
   brotliCompress,
   brotliCompressSync,
   brotliDecompress,
-  brotliDecompressSync
+  brotliDecompressSync,
+  ZstdCompress,
+  ZstdDecompress,
+  zstdCompress,
+  zstdCompressSync,
+  zstdDecompress,
+  zstdDecompressSync
 }
 // The package's flat `Z_*` constants (and its own `Zlib` binding) give way to the aliases Node has: the same names
-// `constants` holds but the Brotli ones, hidden from enumeration (zlib-constants.ts).
-for (const name of Object.keys(known)) if (name.startsWith('Z')) delete (known as Record<string, unknown>)[name]
+// `constants` holds but the Brotli ones, hidden from enumeration (zlib-constants.ts). The two Zstd classes begin with
+// a Z as well, so the names removed are the package's own.
+for (const name of Object.keys(known)) if (name === 'Zlib' || name.startsWith('Z_')) delete (known as Record<string, unknown>)[name]
 defineFlatConstants(known)
 defineBrotliFactories(known)
+defineZstdFactories(known)
 // orivon:locked-global -- `known` is the `zlib` module object an app imports, never a page global; Node defines `zlib.constants` read-only, enumerable and permanent
 Object.defineProperty(known, 'constants', { value: constants, writable: false, enumerable: true, configurable: false })
 

@@ -6,19 +6,6 @@
 // builds drops its stand-in on the next regeneration. Do not hand-edit -- regenerate with
 // ORIVON_WRITE_SHIM_REFUSALS=1 npx vitest run src/shim/tests/generated-refusals.test.ts
 
-import { refusingExport } from '../../generated-refusal.js'
-import { nodeModuleRefusal } from '../module-proxy.js'
-
-const classify = (prop: string) => nodeModuleRefusal('zlib', prop)
-
-export const ZstdCompress = refusingExport('ZstdCompress', classify)
-export const ZstdDecompress = refusingExport('ZstdDecompress', classify)
-export const createZstdCompress = refusingExport('createZstdCompress', classify)
-export const createZstdDecompress = refusingExport('createZstdDecompress', classify)
-export const zstdCompress = refusingExport('zstdCompress', classify)
-export const zstdCompressSync = refusingExport('zstdCompressSync', classify)
-export const zstdDecompress = refusingExport('zstdDecompress', classify)
-export const zstdDecompressSync = refusingExport('zstdDecompressSync', classify)
 
 /**
  * Node `zlib` members this file has no stand-in for: real Node exposes each
