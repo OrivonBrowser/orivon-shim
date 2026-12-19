@@ -5,10 +5,10 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
-import { OrivonShimError } from '../../errors.js'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
 import type { NodeMessagePort } from '../../worker/node-port.js'
 import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from '../../worker/symbols.js'
+import { THREAD_HUB_SYMBOL } from '../../worker/thread-hub.js'
 import { fork } from '../fork.js'
 import { hasChildHost } from '../host-client.js'
 import { Worker } from '../thread.js'
@@ -47,11 +47,12 @@ afterEach(async () => {
   failNext.postMessage = false
   delete (globalThis as Record<symbol, unknown>)[WORKER_THREADS_SYMBOL]
   delete (globalThis as Record<symbol, unknown>)[FORK_LIVENESS_SYMBOL]
+  delete (globalThis as Record<symbol, unknown>)[THREAD_HUB_SYMBOL]
   await disk.cleanup()
 })
 
 describe('Worker', () => {
-  it('gives the thread its workerData, threadId and resourceLimits, and round-trips a message as a value, not an event', async () => {
+  it('gives the thread its workerData and threadId, reports the limits Node does, and round-trips a message as a value, not an event', async () => {
     threadModules.set(`${ORIGIN}/echo.js`, (scope) => {
       const globals = threadGlobals(scope)
       globals.parentPort.on('message', (value: unknown) => {
@@ -61,7 +62,10 @@ describe('Worker', () => {
     const worker = new Worker('/echo.js', { workerData: { size: 4 } })
     const reply = new Promise((resolve) => worker.once('message', resolve))
     worker.postMessage('ping')
+    // The thread's own `resourceLimits` is the registered symbol's, which `worker_threads.resourceLimits` reads.
     expect(await reply).toEqual({ echoed: 'ping', workerData: { size: 4 }, threadId: worker.threadId, resourceLimits: {} })
+    expect(worker.threadId).toBe(1)
+    expect(worker.resourceLimits).toEqual({ maxYoungGenerationSizeMb: 192, maxOldGenerationSizeMb: 4096, codeRangeSizeMb: 0, stackSizeMb: 4 })
     await worker.terminate()
   })
 
@@ -165,10 +169,42 @@ describe('Worker', () => {
     expect(seen).toEqual(['error', 'exit'])
   })
 
-  it('refuses eval and a nested thread by name', () => {
-    expect(() => new Worker('/x.js', { eval: true })).toThrow(OrivonShimError)
-    ;(globalThis as Record<symbol, unknown>)[WORKER_THREADS_SYMBOL] = { threadId: 1, workerData: null, parentPort: null, resourceLimits: {} }
-    expect(() => new Worker('/x.js')).toThrow(OrivonShimError)
+  it('takes the filename and options as Node does: a bare relative path, a non-string with eval, a bad flag all throw at the call', () => {
+    const message = (path: string): string => `The worker script or module filename must be an absolute path or a relative path starting with './' or '../'. Received "${path}"`
+    expect(() => new Worker('foo.js')).toThrow(expect.objectContaining({ name: 'TypeError', code: 'ERR_WORKER_PATH', message: message('foo.js') }))
+    expect(() => new Worker('')).toThrow(expect.objectContaining({ code: 'ERR_WORKER_PATH', message: message('') }))
+    expect(() => new Worker(1 as never)).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE', message: 'The "filename" argument must be of type string or an instance of URL. Received type number (1)' }))
+    expect(() => new Worker(undefined as never)).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE', message: 'The "filename" argument must be of type string or an instance of URL. Received undefined' }))
+    expect(() => new Worker(new URL('file:///x.js'), { eval: true })).toThrow(expect.objectContaining({ name: 'TypeError', code: 'ERR_INVALID_ARG_VALUE', message: "The property 'options.eval' must be false when 'filename' is not a string. Received true" }))
+    expect(() => new Worker('/x.js', { execArgv: ['--nope-flag'] })).toThrow(expect.objectContaining({ name: 'Error', code: 'ERR_WORKER_INVALID_EXEC_ARGV', message: 'Initiated Worker with invalid execArgv flags: --nope-flag' }))
+    expect(() => new Worker('/x.js', { execArgv: 'x' as never })).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE', message: 'The "options.execArgv" property must be an instance of Array. Received type string (\'x\')' }))
+    expect(() => new Worker('/x.js', { argv: 'x' as never })).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE', message: 'The "options.argv" property must be an instance of Array. Received type string (\'x\')' }))
+    expect(() => new Worker('/x.js', { name: 1 as never })).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE', message: 'The "options.name" property must be of type string. Received type number (1)' }))
+    expect(() => new Worker('/x.js', { env: 1 as never })).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE', message: 'The "options.env" property must be of type object or one of undefined, null, or worker_threads.SHARE_ENV. Received type number (1)' }))
+    expect(() => new Worker('/x.js', null as never)).toThrow(TypeError)
+    expect(() => new Worker('/x.js', { transferList: 'x' as never })).toThrow(expect.objectContaining({ name: 'DataCloneError' }))
+  })
+
+  it('accepts a flag Node accepts and a relative path with a dot, and does nothing with either', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    threadModules.set(`${ORIGIN}/quiet.js`, () => {})
+    for (const options of [{ execArgv: ['--no-warnings'] }, { execArgv: [] }, { trackUnmanagedFds: 'yes' as never }, { stdin: 'x' as never }, { resourceLimits: 'x' as never }]) {
+      const worker = new Worker('./quiet.js', options)
+      worker.on('error', () => {})
+      await worker.terminate()
+    }
+    vi.restoreAllMocks()
+  })
+
+  it('ends with the thread: exit code, then threadId -1, threadName null and resourceLimits {} as Node\'s do, and a message posted after is dropped', async () => {
+    threadModules.set(`${ORIGIN}/done.js`, () => {})
+    const worker = new Worker('/done.js', { name: '  pool  ' })
+    expect(worker.threadName).toBe('pool')
+    const seen: unknown[] = []
+    worker.on('exit', () => { seen.push([worker.threadId, worker.threadName, worker.resourceLimits]) })
+    await new Promise((resolve) => worker.once('exit', resolve))
+    expect(seen).toEqual([[-1, null, {}]])
+    expect(() => { worker.postMessage('late') }).not.toThrow()
   })
 
   it('keeps a forked child alive while a ref\'d thread inside it runs, and lets it end once the thread does', async () => {
