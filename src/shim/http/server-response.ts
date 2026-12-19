@@ -20,8 +20,8 @@ export class ServerResponse extends OutgoingMessage {
   statusMessage: string | undefined = undefined
   readonly req: IncomingMessage
 
-  constructor (req: IncomingMessage) {
-    super()
+  constructor (req: IncomingMessage, options?: { highWaterMark?: number }) {
+    super(options)
     this.req = req
     this.sendDate = true
     if (req.method === 'HEAD') this._hasBody = false

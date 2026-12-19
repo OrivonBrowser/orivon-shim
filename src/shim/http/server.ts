@@ -15,6 +15,8 @@ import { HttpConnection, type HttpServerHost } from './server-connection.js'
 import { IncomingMessage } from './message.js'
 import { ServerResponse } from './server-response.js'
 import { MAX_HEADER_SIZE } from './request-parser.js'
+import { kUniqueHeaders, parseUniqueHeadersOption } from './outgoing-options.js'
+import { kIncomingMessage, kServerResponse } from './server-symbols.js'
 import type { Socket } from '../net/socket.js'
 
 /** How a server listens. Absent, it is orivon.net.listen, looked up when listen() runs, never at construction. */
@@ -56,6 +58,8 @@ export class Server extends NetServer implements HttpServerHost {
   maxHeadersCount: number | null = null
   maxRequestsPerSocket = 0
   readonly requestClasses: { readonly IncomingMessage: typeof IncomingMessage, readonly ServerResponse: typeof ServerResponse }
+  /** Node's `uniqueHeaders` option as a set of names, given to every response. */
+  readonly [kUniqueHeaders]: ReadonlySet<string> | null
 
   private readonly active = new Set<HttpConnection>()
   private closeRequested = false
@@ -81,11 +85,18 @@ export class Server extends NetServer implements HttpServerHost {
     this.requireHostHeader = options.requireHostHeader ?? true
     this.maxHeaderSize = options.maxHeaderSize ?? MAX_HEADER_SIZE
     this.requestClasses = { IncomingMessage: options.IncomingMessage ?? IncomingMessage, ServerResponse: options.ServerResponse ?? ServerResponse }
+    this[kUniqueHeaders] = parseUniqueHeadersOption(options.uniqueHeaders)
     this.on('connection', (socket: Socket) => this.attach(socket))
     if (listener !== undefined) this.on('request', listener)
   }
 
   get [kConnections] (): ReadonlySet<HttpConnection> { return this.active }
+
+  /** Where Node's server keeps these two classes; here they are `requestClasses`, so a reader or a writer of the key reaches what the server builds from. */
+  get [kServerResponse] (): typeof ServerResponse { return this.requestClasses.ServerResponse }
+  set [kServerResponse] (value: typeof ServerResponse) { (this.requestClasses as { ServerResponse: typeof ServerResponse }).ServerResponse = value }
+  get [kIncomingMessage] (): typeof IncomingMessage { return this.requestClasses.IncomingMessage }
+  set [kIncomingMessage] (value: typeof IncomingMessage) { (this.requestClasses as { IncomingMessage: typeof IncomingMessage }).IncomingMessage = value }
 
   get stopping (): boolean { return this.closeRequested }
 

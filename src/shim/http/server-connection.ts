@@ -16,6 +16,7 @@ import { Buffer } from 'buffer'
 import { concatBytes } from './parser.js'
 import { CONNECTION_CLOSE, CONNECTION_KEEP_ALIVE, CONNECTION_UPGRADE } from './header-tokens.js'
 import { HttpRequestParser, type ParsedRequestHead } from './request-parser.js'
+import { kUniqueHeaders } from './outgoing-options.js'
 import type { IncomingMessage } from './message.js'
 import type { ServerResponse } from './server-response.js'
 import { codedError, connResetError } from '../node-errors.js'
@@ -31,6 +32,7 @@ export interface HttpServerHost extends EventEmitter {
   requireHostHeader: boolean
   maxHeaderSize: number
   readonly requestClasses: { readonly IncomingMessage: typeof IncomingMessage, readonly ServerResponse: typeof ServerResponse }
+  readonly [kUniqueHeaders]: ReadonlySet<string> | null
   readonly stopping: boolean
   connectionClosed (connection: HttpConnection): void
 }
@@ -153,6 +155,7 @@ export class HttpConnection {
     req._setRequestHead(head)
     req._onRead = this.resumeUnlessFull
     const res = new ResponseClass(req)
+    res[kUniqueHeaders] = this.host[kUniqueHeaders]
     res.shouldKeepAlive = keepsConnectionAlive(head)
     res._keepAliveTimeout = this.host.keepAliveTimeout
     res.assignSocket(this.socket)
