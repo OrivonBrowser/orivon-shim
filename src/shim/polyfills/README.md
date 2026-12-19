@@ -133,6 +133,16 @@ a later named import names, where Node updates it (`tests/module-hooks.test.ts` 
 `tests/module-hooks-chain.test.ts` runs the same hooks and files through Node's `require` and this loader and compares what
 each hook was called with and what each mistake throws.
 
+**`module.stripTypeScriptTypes` is Node's wrapper over Node's engine** ([`module-typescript.ts`](module-typescript.ts)):
+`amaro` 1.1.4, the version `process.versions.amaro` names, MIT, with the Apache-2.0 `@swc/wasm-typescript` compiled into it.
+Its options, argument checks, experimental warning, `ERR_INVALID_TYPESCRIPT_SYNTAX` and `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX`
+(with the snippet in the stack) are those of `lib/internal/modules/typescript.js`, and the output is byte for byte Node's
+(`tests/module-typescript.test.ts`). Amaro builds a 2.6 MB WebAssembly module when it is first required, so the first call
+requires it and an import of `module` does not: a bundle holds its 3.5 MB as source (and each Worker's runtime parses it: about
+12 ms in Node 24's V8) but builds the engine only in a program that calls the function. Provisional: that first call compiles the module
+synchronously, which a page limits by size on its main thread and a Worker does not; a main-thread run in a browser would
+settle it.
+
 **`process` is the global, with forwarding named exports** ([`process.ts`](process.ts)): the default
 export is the global itself, so a bundled `require('process') === process`. The named function members
 forward to the global at call time, and the data members are what the global holds when the module

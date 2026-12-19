@@ -52,9 +52,7 @@ import {
   registerHooks,
   syncBuiltinESMExports
 } from './module-customization.js'
-import {
-  stripTypeScriptTypes
-} from './generated/module.js'
+import { stripTypeScriptTypes } from './module-typescript.js'
 
 export const builtinModules: readonly string[] = [...new Set(SHIM_MODULE_MAP.map((entry) => entry.prefixOnly === true ? `node:${entry.specifier}` : entry.specifier))]
 
@@ -84,6 +82,7 @@ export {
 export {
   register,
   registerHooks,
+  stripTypeScriptTypes,
   syncBuiltinESMExports
 }
 

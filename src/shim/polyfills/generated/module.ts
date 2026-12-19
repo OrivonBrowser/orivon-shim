@@ -22,7 +22,6 @@ export const getCompileCacheDir = refusingExport('getCompileCacheDir', classify)
 export const getSourceMapsSupport = refusingExport('getSourceMapsSupport', classify)
 export const runMain = refusingExport('runMain', classify)
 export const setSourceMapsSupport = refusingExport('setSourceMapsSupport', classify)
-export const stripTypeScriptTypes = refusingExport('stripTypeScriptTypes', classify)
 
 /**
  * Node `module` members this file has no stand-in for: real Node exposes each
