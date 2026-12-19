@@ -263,9 +263,12 @@ export class DatabaseSync {
     })
   }
 
-  aggregate (): never { throw unbuilt('DatabaseSync.aggregate', 'user-defined aggregate functions are not built') }
+  // Sessions and changesets
   createSession (): never { throw unbuilt('DatabaseSync.createSession', 'the package exposes no session API') }
   applyChangeset (): never { throw unbuilt('DatabaseSync.applyChangeset', 'the package exposes no session API') }
+
+  // Aggregates, tag stores and extensions
+  aggregate (): never { throw unbuilt('DatabaseSync.aggregate', 'user-defined aggregate functions are not built') }
   createTagStore (): never { throw unbuilt('DatabaseSync.createTagStore', 'SQL tag stores are not built') }
   loadExtension (): never { throw unbuilt('DatabaseSync.loadExtension', 'a native extension cannot be loaded into WebAssembly') }
   enableLoadExtension (): never { throw unbuilt('DatabaseSync.enableLoadExtension', 'a native extension cannot be loaded into WebAssembly') }

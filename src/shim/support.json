@@ -2098,7 +2098,14 @@
       "rows": [
         {
           "level": "partial",
-          "members": ["DatabaseSync", "StatementSync"],
+          "members": ["DatabaseSync"],
+          "note": "Open a database file only in a forked child or an isolated Worker, without WAL. `aggregate` throws.",
+          "report": "a file database needs a forked child or Worker",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["StatementSync"],
           "note": "Open a database file only in a forked child or an isolated Worker, without WAL. `aggregate` throws.",
           "report": "a file database needs a forked child or Worker",
           "absent": false
