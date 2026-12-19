@@ -1,26 +1,27 @@
-// Node's fs.Stats has isFile()/isDirectory() as METHODS and a real `mtime`
-// Date; the contract's FileStat (handles.ts) has them as plain booleans and
-// a `mtimeMs` number, because the wire format has no reason to carry a
-// method. webtorrent's own torrent.js calls `stat.mtime.getTime()` -- a
-// plain `mtimeMs` field would not satisfy that caller.
+// Node's fs.Stats, fs.BigIntStats and fs.Dirent, built the way Node builds them (lib/internal/fs/utils.js): the Stats
+// pair are functions with a prototype chain, so `Stats.call(this, ...)` of an older library works, a subclass extends
+// them, and the date fields are the lazy accessors Node has. The contract's FileStat (handles.ts) has isFile and
+// isDirectory as plain booleans and a `mtimeMs` number, because the wire format has no reason to carry a method;
+// webtorrent's own torrent.js calls `stat.mtime.getTime()`, which a plain `mtimeMs` field would not satisfy.
 
 import type { FileStat } from '../../contracts/handles.js'
+import { keptTimes } from './times.js'
 
-export interface NodeStats {
-  readonly dev: number
-  readonly ino: number
-  readonly mode: number
-  readonly nlink: number
-  readonly uid: number
-  readonly gid: number
-  readonly rdev: number
-  readonly size: number
-  readonly blksize: number
-  readonly blocks: number
-  readonly atimeMs: number
-  readonly mtimeMs: number
-  readonly ctimeMs: number
-  readonly birthtimeMs: number
+interface StatsFields<Value extends number | bigint> {
+  readonly dev: Value
+  readonly ino: Value
+  readonly mode: Value
+  readonly nlink: Value
+  readonly uid: Value
+  readonly gid: Value
+  readonly rdev: Value
+  readonly size: Value
+  readonly blksize: Value
+  readonly blocks: Value
+  readonly atimeMs: Value
+  readonly mtimeMs: Value
+  readonly ctimeMs: Value
+  readonly birthtimeMs: Value
   readonly atime: Date
   readonly mtime: Date
   readonly ctime: Date
@@ -34,10 +35,147 @@ export interface NodeStats {
   isSocket (): boolean
 }
 
+/** What `stat` answers: the fields of `fs.Stats`. */
+export interface NodeStats extends StatsFields<number> {}
+
+/** What `stat` answers with `{ bigint: true }`: the fields of Node's `BigIntStats`, with the times in nanoseconds as well. */
+export interface NodeBigIntStats extends StatsFields<bigint> {
+  readonly atimeNs: bigint
+  readonly mtimeNs: bigint
+  readonly ctimeNs: bigint
+  readonly birthtimeNs: bigint
+}
+
+/** `fs.Stats` as `new fs.Stats(dev, mode, ...)` reads: every argument is stored as given. */
+export interface StatsConstructor {
+  new (dev?: number, mode?: number, nlink?: number, uid?: number, gid?: number, rdev?: number, blksize?: number, ino?: number, size?: number, blocks?: number, atimeMs?: number, mtimeMs?: number, ctimeMs?: number, birthtimeMs?: number): NodeStats
+  readonly prototype: NodeStats
+}
+
+const S_IFMT = 0o170000
 const S_IFREG = 0o100000
 const S_IFDIR = 0o040000
+const S_IFCHR = 0o020000
+const S_IFBLK = 0o060000
+const S_IFIFO = 0o010000
 const S_IFLNK = 0o120000
+const S_IFSOCK = 0o140000
 const BLOCK_SIZE = 4096
+const NANOSECONDS_PER_MS = 1_000_000
+
+type Instance = Record<string, unknown>
+type ModeCheck = (this: Instance, property: number) => boolean
+
+/** Node's own date from milliseconds: rounded, and `Invalid Date` for what is not a time. */
+function dateFromMs (ms: unknown): Date {
+  return new Date(Math.round(Number(ms)))
+}
+
+function StatsBase (this: Instance, dev: unknown, mode: unknown, nlink: unknown, uid: unknown, gid: unknown, rdev: unknown, blksize: unknown, ino: unknown, size: unknown, blocks: unknown): void {
+  this.dev = dev
+  this.mode = mode
+  this.nlink = nlink
+  this.uid = uid
+  this.gid = gid
+  this.rdev = rdev
+  this.blksize = blksize
+  this.ino = ino
+  this.size = size
+  this.blocks = blocks
+}
+
+// Assigned to the prototype, as Node assigns them: enumerable and unnamed.
+type Checked = Instance & { _checkModeProperty: ModeCheck }
+StatsBase.prototype.isDirectory = function (this: Checked) { return this._checkModeProperty(S_IFDIR) }
+StatsBase.prototype.isFile = function (this: Checked) { return this._checkModeProperty(S_IFREG) }
+StatsBase.prototype.isBlockDevice = function (this: Checked) { return this._checkModeProperty(S_IFBLK) }
+StatsBase.prototype.isCharacterDevice = function (this: Checked) { return this._checkModeProperty(S_IFCHR) }
+StatsBase.prototype.isSymbolicLink = function (this: Checked) { return this._checkModeProperty(S_IFLNK) }
+StatsBase.prototype.isFIFO = function (this: Checked) { return this._checkModeProperty(S_IFIFO) }
+StatsBase.prototype.isSocket = function (this: Checked) { return this._checkModeProperty(S_IFSOCK) }
+
+/** One of the `atime`, `mtime`, `ctime` and `birthtime` accessors: the Date of the `...Ms` field, made on first read and then an own property. `define` sets the own value, with the name spelled out where it is written. */
+function lazyDate (field: string, define: (stats: Instance, value: unknown) => void): PropertyDescriptor {
+  return {
+    enumerable: true,
+    configurable: true,
+    get (this: Instance) {
+      const value = dateFromMs(this[`${field}Ms`])
+      this[field] = value
+      return value
+    },
+    set (this: Instance, value: unknown) {
+      define(this, value)
+    }
+  }
+}
+
+function lazyDates (): PropertyDescriptorMap {
+  return {
+    atime: lazyDate('atime', (stats, value) => { Object.defineProperty(stats, 'atime', { value, writable: true }) }),
+    mtime: lazyDate('mtime', (stats, value) => { Object.defineProperty(stats, 'mtime', { value, writable: true }) }),
+    ctime: lazyDate('ctime', (stats, value) => { Object.defineProperty(stats, 'ctime', { value, writable: true }) }),
+    birthtime: lazyDate('birthtime', (stats, value) => { Object.defineProperty(stats, 'birthtime', { value, writable: true }) })
+  }
+}
+
+function Stats (this: Instance, dev: unknown, mode: unknown, nlink: unknown, uid: unknown, gid: unknown, rdev: unknown, blksize: unknown, ino: unknown, size: unknown, blocks: unknown, atimeMs: unknown, mtimeMs: unknown, ctimeMs: unknown, birthtimeMs: unknown): void {
+  StatsBase.call(this, dev, mode, nlink, uid, gid, rdev, blksize, ino, size, blocks)
+  this.atimeMs = atimeMs
+  this.mtimeMs = mtimeMs
+  this.ctimeMs = ctimeMs
+  this.birthtimeMs = birthtimeMs
+}
+Object.setPrototypeOf(Stats.prototype, StatsBase.prototype)
+Object.setPrototypeOf(Stats, StatsBase)
+Object.defineProperties(Stats.prototype, lazyDates())
+Stats.prototype._checkModeProperty = function (this: Instance, property: number): boolean {
+  return ((this.mode as number) & S_IFMT) === property
+}
+
+function BigIntStats (this: Instance, dev: unknown, mode: unknown, nlink: unknown, uid: unknown, gid: unknown, rdev: unknown, blksize: unknown, ino: unknown, size: unknown, blocks: unknown, atimeNs: bigint, mtimeNs: bigint, ctimeNs: bigint, birthtimeNs: bigint): void {
+  StatsBase.call(this, dev, mode, nlink, uid, gid, rdev, blksize, ino, size, blocks)
+  this.atimeMs = atimeNs / BigInt(NANOSECONDS_PER_MS)
+  this.mtimeMs = mtimeNs / BigInt(NANOSECONDS_PER_MS)
+  this.ctimeMs = ctimeNs / BigInt(NANOSECONDS_PER_MS)
+  this.birthtimeMs = birthtimeNs / BigInt(NANOSECONDS_PER_MS)
+  this.atimeNs = atimeNs
+  this.mtimeNs = mtimeNs
+  this.ctimeNs = ctimeNs
+  this.birthtimeNs = birthtimeNs
+}
+Object.setPrototypeOf(BigIntStats.prototype, StatsBase.prototype)
+Object.setPrototypeOf(BigIntStats, StatsBase)
+Object.defineProperties(BigIntStats.prototype, lazyDates())
+BigIntStats.prototype._checkModeProperty = function (this: Instance, property: number): boolean {
+  return ((this.mode as bigint) & BigInt(S_IFMT)) === BigInt(property)
+}
+
+const NewStats = Stats as unknown as StatsConstructor
+const NewBigIntStats = BigIntStats as unknown as new (...args: readonly unknown[]) => NodeBigIntStats
+
+let warned = false
+
+/**
+ * `fs.Stats`, which Node deprecates (DEP0180): a `new` of it, or a call that borrows its constructor, warns once and
+ * then does what the class does. The wrapper takes the class's prototype, so an instance a `stat` answered is an
+ * `instanceof` it, and answers without the warning, as Node's own `stat` does.
+ */
+const deprecated = function (this: unknown, ...args: unknown[]): unknown {
+  if (!warned) {
+    warned = true
+    const host = (globalThis as { process?: { noDeprecation?: boolean, emitWarning?: (warning: string, type: string, code: string) => void } }).process
+    if (host?.noDeprecation !== true) host?.emitWarning?.('fs.Stats constructor is deprecated.', 'DeprecationWarning', 'DEP0180')
+  }
+  if (new.target !== undefined) return Reflect.construct(Stats, args, new.target)
+  return Reflect.apply(Stats, this, args)
+}
+Object.setPrototypeOf(deprecated, Stats)
+deprecated.prototype = Stats.prototype
+Object.defineProperty(deprecated, 'length', { value: Stats.length, configurable: true })
+
+/** `fs.Stats`. */
+export const FsStats = deprecated as unknown as StatsConstructor
 
 /** FNV-1a over the confined path, kept below 2^53 so it stays a safe integer. */
 function inodeOf (identity: string): number {
@@ -54,73 +192,113 @@ function inodeOf (identity: string): number {
  * `identity` is the confined path the stat was taken of: two stats of one path
  * agree on `ino`, and two paths differ. orivon.fs reports only size, kind and
  * mtime, so every other field is a fixed, plausible answer (README.md's Design
- * notes has the list) and atime, ctime and birthtime all follow mtime. `linkTarget` is given for the stat of a symbolic link
+ * notes has the list) and atime, ctime and birthtime all follow mtime, unless the times of the file were set (times.ts). `linkTarget` is given for the stat of a symbolic link
  * (links.ts): the entry reads as a link whose size is its target's byte length, with the mode `lstat` gives a link.
+ * orivon.fs never reports a symlink as its own kind (handle-contracts.md's FileHandle section: symlinks that would
+ * escape confinement are denied before any access, and one that does not escape resolves transparently to whatever it
+ * points at); only a link the shim keeps itself (links.ts) is one.
  */
 export function toNodeStats (stat: FileStat, identity = '', linkTarget?: string): NodeStats {
-  const mtime = () => new Date(stat.mtimeMs)
   const link = linkTarget !== undefined
   const size = link ? new TextEncoder().encode(linkTarget).length : stat.size
-  return {
-    dev: 1,
-    ino: inodeOf(identity),
-    mode: link ? S_IFLNK | 0o777 : stat.isDirectory ? S_IFDIR | 0o700 : S_IFREG | 0o600,
-    nlink: 1,
-    uid: 0,
-    gid: 0,
-    rdev: 0,
+  const times = keptTimes(identity, stat)
+  return new NewStats(
+    1,
+    link ? S_IFLNK | 0o777 : stat.isDirectory ? S_IFDIR | 0o700 : S_IFREG | 0o600,
+    1,
+    0,
+    0,
+    0,
+    BLOCK_SIZE,
+    inodeOf(identity),
     size,
-    blksize: BLOCK_SIZE,
-    blocks: link ? 0 : Math.ceil(size / BLOCK_SIZE) * (BLOCK_SIZE / 512),
-    atimeMs: stat.mtimeMs,
-    mtimeMs: stat.mtimeMs,
-    ctimeMs: stat.mtimeMs,
-    birthtimeMs: stat.mtimeMs,
-    atime: mtime(),
-    mtime: mtime(),
-    ctime: mtime(),
-    birthtime: mtime(),
-    isFile: () => !link && stat.isFile,
-    isDirectory: () => !link && stat.isDirectory,
-    // orivon.fs never reports a symlink as its own kind (handle-contracts.md's
-    // FileHandle section: symlinks that would escape confinement are denied
-    // before any access, and one that does not escape resolves transparently
-    // to whatever it points at); only a link the shim keeps itself (links.ts) is one.
-    isSymbolicLink: () => link,
-    isBlockDevice: () => false,
-    isCharacterDevice: () => false,
-    isFIFO: () => false,
-    isSocket: () => false
-  }
+    link ? 0 : Math.ceil(size / BLOCK_SIZE) * (BLOCK_SIZE / 512),
+    times?.atimeMs ?? stat.mtimeMs,
+    times?.mtimeMs ?? stat.mtimeMs,
+    times?.ctimeMs ?? stat.mtimeMs,
+    times?.birthtimeMs ?? stat.mtimeMs
+  )
 }
 
-/**
- * `readdir(path, { withFileTypes: true })`'s entries. orivon.fs.readdir
- * returns names only, so the kind comes from a stat per entry; an entry that
- * vanished between the two calls reads as neither file nor directory.
- */
-export class NodeDirent {
-  readonly name: string
-  readonly parentPath: string
-  /** Node's older name for parentPath, still read by ported code. */
-  readonly path: string
-  private readonly stat: FileStat | undefined
-  /** The entry is a symbolic link the shim keeps (links.ts): it is neither a file nor a folder, whatever its own file is. */
-  private readonly link: boolean
+/** Milliseconds, fractions kept, as nanoseconds: a millisecond count past 2^53 / 10^6 has no exact float, so the whole part goes through BigInt. */
+function nanosecondsOf (ms: number): bigint {
+  const whole = Math.trunc(ms)
+  return BigInt(whole) * BigInt(NANOSECONDS_PER_MS) + BigInt(Math.round((ms - whole) * NANOSECONDS_PER_MS))
+}
 
-  constructor (name: string, parentPath: string, stat: FileStat | undefined, link = false) {
+/** The same answer as `{ bigint: true }` gives it: every number a bigint, and the times in nanoseconds beside the milliseconds. */
+export function toBigIntStats (stats: NodeStats): NodeBigIntStats {
+  const whole = (value: number): bigint => BigInt(Math.trunc(value))
+  return new NewBigIntStats(
+    whole(stats.dev), whole(stats.mode), whole(stats.nlink), whole(stats.uid), whole(stats.gid), whole(stats.rdev),
+    whole(stats.blksize), whole(stats.ino), whole(stats.size), whole(stats.blocks),
+    nanosecondsOf(stats.atimeMs), nanosecondsOf(stats.mtimeMs), nanosecondsOf(stats.ctimeMs), nanosecondsOf(stats.birthtimeMs)
+  )
+}
+
+/** What `stat`, `lstat` and `fstat` take as options. */
+export interface StatOptions { bigint?: boolean }
+
+/**
+ * `options.bigint`, as Node reads it: only `true` asks for bigints, a string or a number as options asks for nothing,
+ * and `null` is the TypeError reading its property raises.
+ */
+export function wantsBigInt (options: unknown): boolean {
+  return options === undefined ? false : (options as StatOptions).bigint === true
+}
+
+/** The answer of a stat in the form its options ask for. */
+export function statsFor (stats: NodeStats, bigint: boolean): NodeStats | NodeBigIntStats {
+  return bigint ? toBigIntStats(stats) : stats
+}
+
+// The type of an entry, as libuv numbers them (UV_DIRENT_*).
+const UV_DIRENT_UNKNOWN = 0
+const UV_DIRENT_FILE = 1
+const UV_DIRENT_DIR = 2
+const UV_DIRENT_LINK = 3
+const UV_DIRENT_FIFO = 4
+const UV_DIRENT_SOCKET = 5
+const UV_DIRENT_CHAR = 6
+const UV_DIRENT_BLOCK = 7
+
+const kType = Symbol('type')
+
+/**
+ * `fs.Dirent`, as Node 24 has it: `name`, `parentPath` and the type under a symbol, with no `path` (Node removed it).
+ * `readdir(path, { withFileTypes: true })`'s entries are these, made by `direntOf`.
+ */
+export class Dirent {
+  name: string
+  parentPath: string;
+  [kType]: number
+
+  constructor (name: string, type: number, path: string) {
     this.name = name
-    this.parentPath = parentPath
-    this.path = parentPath
-    this.stat = stat
-    this.link = link
+    this.parentPath = path
+    this[kType] = type
   }
 
-  isFile (): boolean { return !this.link && this.stat?.isFile === true }
-  isDirectory (): boolean { return !this.link && this.stat?.isDirectory === true }
-  isSymbolicLink (): boolean { return this.link }
-  isBlockDevice (): boolean { return false }
-  isCharacterDevice (): boolean { return false }
-  isFIFO (): boolean { return false }
-  isSocket (): boolean { return false }
+  isDirectory (): boolean { return this[kType] === UV_DIRENT_DIR }
+  isFile (): boolean { return this[kType] === UV_DIRENT_FILE }
+  isBlockDevice (): boolean { return this[kType] === UV_DIRENT_BLOCK }
+  isCharacterDevice (): boolean { return this[kType] === UV_DIRENT_CHAR }
+  isSymbolicLink (): boolean { return this[kType] === UV_DIRENT_LINK }
+  isFIFO (): boolean { return this[kType] === UV_DIRENT_FIFO }
+  isSocket (): boolean { return this[kType] === UV_DIRENT_SOCKET }
+}
+
+/** What `readdir` answers for one entry, and `opendir` reads. */
+export type NodeDirent = Dirent
+
+/**
+ * An entry of `readdir(path, { withFileTypes: true })`. orivon.fs.readdir returns names only, so the kind comes from a
+ * stat per entry; an entry that vanished between the two calls reads as neither file nor directory. `link` says the entry
+ * is a symbolic link the shim keeps (links.ts): it is neither a file nor a folder, whatever its own file is.
+ */
+export function direntOf (name: string, parentPath: string, stat: FileStat | undefined, link = false): Dirent {
+  const type = link
+    ? UV_DIRENT_LINK
+    : stat?.isDirectory === true ? UV_DIRENT_DIR : stat?.isFile === true ? UV_DIRENT_FILE : UV_DIRENT_UNKNOWN
+  return new Dirent(name, type, parentPath)
 }

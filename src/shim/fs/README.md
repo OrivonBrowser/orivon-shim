@@ -209,7 +209,29 @@ and mtime, so every other field is a fixed answer: `ino` is a 53-bit FNV-style h
 confined path (stable for one path, different across paths); `dev` 1, `nlink` 1, `uid` and `gid`
 0, `rdev` 0; `mode` is a regular file `0o600` or a directory `0o700` (the app's files are private to the app, and a server that warns about a world-readable file finds none); `blksize` 4096 and
 `blocks` counts 512-byte units of whole 4096-byte blocks; `atime`, `ctime` and `birthtime`
-follow `mtime`. The `is*` device predicates are false.
+follow `mtime` unless `utimes` set them (below). The `is*` device predicates are false.
+
+**`Stats`, `BigIntStats` and `Dirent` are built as Node 24 builds them** ([`stats.ts`](stats.ts)). `fs.Stats` is a function over
+Node's own prototype chain, so `new fs.Stats(...)`, `fs.Stats.call(this, ...)` and `class extends fs.Stats` work, every `stat`, `lstat`
+and `fstat` answers an `instanceof fs.Stats`, and the four dates are the lazy accessors Node has: made from the millisecond field
+on first read, rounded, and then an own value that does not enumerate. A `new fs.Stats` warns once (DEP0180), as Node's does; the
+shim's own answers never do. `{ bigint: true }` gives Node's `BigIntStats` (not an `instanceof fs.Stats`, as in Node), from every
+form of `stat`, `lstat` and `fstat` and from `FileHandle#stat`; its nanoseconds come from the float `mtimeMs`, so they carry the
+millisecond figure and not more. `fs.Dirent` has `name`, `parentPath` and the type under a symbol, and no `path`, which Node 24
+removed. `fs._toUnixTimestamp` ([`timestamp.ts`](timestamp.ts)) is Node's conversion of a time given to `utimes`.
+
+**`utimes`, `lutimes` and `futimes` keep their times in a table of this page or Worker** ([`times.ts`](times.ts)). `orivon.fs`
+has no call that sets a time, so the times live beside the file, keyed by the confined path (a picked file, `/` and `/orivon`
+included), and `toNodeStats` reads them: a `stat`, `lstat`, `fstat` or `FileHandle#stat` of such a path answers the `atime` and
+`mtime` that were set, a `ctime` of the call (a rename moves it again) and a `birthtime` of the host's `mtime`. An entry stands
+for the file as it was: it holds the size and `mtimeMs` the host reported then, and the first stat that meets another size or
+`mtimeMs` drops it, so a write gives back the host's times, as it does in Node. `rename` moves the entries at and inside the
+path, and `rm`, `unlink` and `rmdir` drop them (`core.ts` and `core-sync.ts` call `dropTimesUnder` and `moveTimes`). A time is
+cut to whole microseconds as libuv cuts it; `NaN` and an invalid `Date` leave that time as it is; a negative number is now (Node's
+conversion, `timestamp.ts`); a magnitude from 2^63 seconds is `EINVAL`, after the file is found. `lutimes` of a shim link keeps
+the link's own times, and `utimes` follows it. What it cannot do: another realm of the app, a WASI program and the disk never see
+these times, a reload loses them, and the table holds 100000 files (the oldest is forgotten). `futimes` takes a descriptor of
+`open`; `futimesSync` one of `openSync`, in a Worker with `crossOriginIsolated`. `FileHandle#utimes` is not here.
 
 **The `chmod` family succeeds after an existence check** ([`permissions.ts`](permissions.ts)):
 `chmod`, `chmodSync`, `lchmod`, `lchmodSync`, `fchmod`, `fchmodSync`, `fs.promises.chmod`,

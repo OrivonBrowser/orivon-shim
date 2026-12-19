@@ -20,7 +20,7 @@
 import { EventEmitter } from 'events'
 import type { FileHandle } from '../../contracts/handles.js'
 import { getOrivon } from '../orivon-global.js'
-import { toNodeStats, type NodeStats } from './stats.js'
+import { statsFor, toNodeStats, wantsBigInt, type NodeBigIntStats, type NodeStats, type StatOptions } from './stats.js'
 import { decode, encode, encodingOf } from '../encoding.js'
 import { toBytesJoined } from '../stream-bytes.js'
 import { announce, canCreate, watchersExist } from './notices.js'
@@ -29,6 +29,8 @@ import { assertMode, confine, confineSync, fsError, guarded, type PathLike } fro
 import { refuseShim } from '../errors.js'
 import { invalidArgType, outOfRangeError } from '../arg-errors.js'
 import { isAppendFlag, LocalCursor, SyncLocalCursor } from './cursor.js'
+import { toUnixTimestamp } from './timestamp.js'
+import { keepTimes } from './times.js'
 import {
   assertRootOpenAllowed, isRootPath, rootDirectoryHandle, rootDirectoryHandleSync, rootReadError, rootTruncateError, rootWriteError
 } from './root.js'
@@ -158,6 +160,12 @@ export class NodeFileHandle extends EventEmitter {
     }, { syscall: 'open', path })
   }
 
+  /** `futimes`: the times are kept for the path the handle was opened on (times.ts). A static, so no member of Node's FileHandle is added. */
+  static async setTimes (handle: NodeFileHandle, atime: number, mtime: number): Promise<void> {
+    const stat = await handle.track(guarded(async () => await handle.handle.stat(), { syscall: 'futime' }))
+    keepTimes(handle.identity, stat, atime, mtime, 'futime')
+  }
+
   /** Records `operation` as in flight until it settles, and hands it back untouched. */
   private track<T> (operation: Promise<T>): Promise<T> {
     this.pending.add(operation)
@@ -218,7 +226,12 @@ export class NodeFileHandle extends EventEmitter {
     return decode(toBytesJoined(parts), encoding)
   }
 
-  async stat (): Promise<NodeStats> { return await this.track(guarded(async () => toNodeStats(await this.handle.stat(), this.identity), { syscall: 'fstat' })) }
+  async stat (options: StatOptions & { bigint: true }): Promise<NodeBigIntStats>
+  async stat (options?: StatOptions): Promise<NodeStats>
+  async stat (options?: StatOptions): Promise<NodeStats | NodeBigIntStats> {
+    const bigint = wantsBigInt(options)
+    return statsFor(await this.track(guarded(async () => toNodeStats(await this.handle.stat(), this.identity), { syscall: 'fstat' })), bigint)
+  }
 
   async truncate (length = 0): Promise<void> {
     if (this.isRoot) rootTruncateError()
@@ -419,10 +432,31 @@ export function writev (fd: number, buffers: readonly ArrayBufferView[], ...args
   )
 }
 
-export function fstat (fd: number, callback: NodeCallback<NodeStats>): void {
+export function fstat (fd: number, callback: NodeCallback<NodeStats>): void
+export function fstat (fd: number, options: StatOptions & { bigint: true }, callback: NodeCallback<NodeBigIntStats>): void
+export function fstat (fd: number, options: StatOptions | undefined, callback: NodeCallback<NodeStats>): void
+export function fstat (fd: number, ...args: readonly unknown[]): void {
+  const callback = args[args.length - 1] as NodeCallback<NodeStats | NodeBigIntStats>
+  const bigint = wantsBigInt(args.length > 1 ? args[0] : undefined)
   const handle = asyncHandleOf(fd, 'fstat')
   if (handle instanceof Error) { callback(handle); return }
-  handle.stat().then((stat) => { fromEventLoop(() => { callback(null, stat) }) }, (error) => { fromEventLoop(() => { callback(error as Error) }) })
+  handle.stat().then((stat) => { fromEventLoop(() => { callback(null, statsFor(stat, bigint)) }) }, (error) => { fromEventLoop(() => { callback(error as Error) }) })
+}
+
+/**
+ * `futimes(fd, atime, mtime, callback)`: Node reads the times first (named `atime` and `mtime`), then the callback, then the
+ * descriptor. The times are kept for the path the descriptor was opened on (times.ts).
+ */
+export function futimes (fd: number, atime: unknown, mtime: unknown, callback: NodeCallback<void>): void {
+  const [accessed, modified] = [toUnixTimestamp(atime, 'atime'), toUnixTimestamp(mtime, 'mtime')]
+  if (typeof callback !== 'function') throw invalidArgType('cb', 'of type function', callback)
+  assertFd(fd)
+  const handle = asyncHandleOf(fd, 'futime')
+  if (handle instanceof Error) { queueFromEventLoop(() => { callback(handle) }); return }
+  NodeFileHandle.setTimes(handle, accessed, modified).then(
+    () => { fromEventLoop(() => { callback(null) }) },
+    (error) => { fromEventLoop(() => { callback(error as Error) }) }
+  )
 }
 
 export function ftruncate (fd: number, callback: NodeCallback<void>): void
@@ -522,6 +556,11 @@ class SyncNodeFileHandle {
 
   stat (): NodeStats { return guardedSync(() => toNodeStats(this.handle.stat(), this.identity), { syscall: 'fstat' }) }
 
+  /** `futimesSync`: as NodeFileHandle.setTimes. */
+  static setTimes (handle: SyncNodeFileHandle, atime: number, mtime: number): void {
+    keepTimes(handle.identity, guardedSync(() => handle.handle.stat(), { syscall: 'futime' }), atime, mtime, 'futime')
+  }
+
   close (): void {
     openByFdSync.delete(this.fd)
     guardedSync(() => { this.handle.close() }, { syscall: 'close' })
@@ -585,7 +624,17 @@ export function writevSync (fd: number, buffers: readonly ArrayBufferView[], pos
   return writeSync(fd, joined, 0, joined.length, typeof position === 'number' ? position : null)
 }
 
-export function fstatSync (fd: number): NodeStats {
+/** `futimesSync(fd, atime, mtime)`: as `futimes`, over a descriptor of `openSync`, so in a Worker only. */
+export function futimesSync (fd: number, atime: unknown, mtime: unknown): void {
+  const [accessed, modified] = [toUnixTimestamp(atime, 'atime'), toUnixTimestamp(mtime, 'mtime')]
+  assertFd(fd)
+  SyncNodeFileHandle.setTimes(syncHandleOf(fd, 'futime'), accessed, modified)
+}
+
+export function fstatSync (fd: number, options: StatOptions & { bigint: true }): NodeBigIntStats
+export function fstatSync (fd: number, options?: StatOptions): NodeStats
+export function fstatSync (fd: number, options?: StatOptions): NodeStats | NodeBigIntStats {
+  const bigint = wantsBigInt(options)
   const handle = syncHandleOf(fd, 'fstat')
-  return handle.stat()
+  return statsFor(handle.stat(), bigint)
 }
