@@ -239,7 +239,8 @@ function createResolverClass (make: MethodMaker): { Resolver: new (options?: unk
   const { Resolver } = { Resolver: class extends ResolverBase {} }
   for (const [method, kind, rrtype] of METHODS) {
     const query = make(kind)
-    Object.defineProperty(Resolver.prototype, method, { value: query, writable: true, configurable: true, enumerable: true })
+    // A plain assignment makes the property Node's own kind (writable, configurable, enumerable), so a computed name needs no descriptor.
+    ;(Resolver.prototype as unknown as Record<string, Query>)[method] = query
     if (rrtype !== undefined) resolveMap[rrtype] = query
   }
   return { Resolver: Resolver as unknown as new (options?: unknown) => ResolverInstance, resolveMap }
@@ -318,8 +319,10 @@ function promiseResolve (this: ResolverBase, hostname: unknown, rrtype: unknown)
   return Reflect.apply(query as Query, this, [hostname])
 }
 
-Object.defineProperty(callbackClass.Resolver.prototype, 'resolve', { value: asNodeFunction(callbackResolve, 'resolve', 3), writable: true, configurable: true, enumerable: true })
-Object.defineProperty(promiseClass.Resolver.prototype, 'resolve', { value: asNodeFunction(promiseResolve, 'resolve', 2), writable: true, configurable: true, enumerable: true })
+const callbackPrototype = callbackClass.Resolver.prototype
+const promisePrototype = promiseClass.Resolver.prototype
+Object.defineProperty(callbackPrototype, 'resolve', { value: asNodeFunction(callbackResolve, 'resolve', 3), writable: true, configurable: true, enumerable: true })
+Object.defineProperty(promisePrototype, 'resolve', { value: asNodeFunction(promiseResolve, 'resolve', 2), writable: true, configurable: true, enumerable: true })
 
 /** `dns.Resolver`, whose methods take a callback. */
 export const Resolver = callbackClass.Resolver
