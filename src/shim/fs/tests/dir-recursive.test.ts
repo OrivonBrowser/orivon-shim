@@ -216,17 +216,64 @@ describe('the path of a Dir', () => {
   })
 })
 
-describe('a Dir read while another call is in progress', () => {
-  it('serialises the reads, and refuses a synchronous call made meanwhile as Node does', async () => {
+describe('a Dir read while a folder is being listed', () => {
+  /** A folder holding one folder, which holds one file: its first entry is a folder, so a recursive read of it lists one at once. */
+  async function solo (fs: Fs): Promise<void> {
+    await fs.promises.mkdir('solo/sub', { recursive: true })
+    await fs.promises.writeFile('solo/sub/x', '')
+  }
+
+  it('serialises the reads, and refuses a synchronous call made while the folder met by the first is listed', async () => {
     const { fs } = await load()
-    const dir = await fs.promises.opendir('top', { recursive: true, bufferSize: 2 })
+    await solo(fs)
+    const dir = await fs.promises.opendir('solo', { recursive: true, bufferSize: 2 })
     const reads = [dir.read(), dir.read(), dir.read()]
     expect(() => dir.readSync()).toThrow(expect.objectContaining({ code: 'ERR_DIR_CONCURRENT_OPERATION', message: 'Cannot do synchronous work on directory handle with concurrent asynchronous operations' }))
     expect(() => { dir.closeSync() }).toThrow(expect.objectContaining({ code: 'ERR_DIR_CONCURRENT_OPERATION' }))
-    const names = (await Promise.all(reads)).map((entry) => entry?.name)
-    expect(new Set(names).size).toBe(3)
+    const names = (await Promise.all(reads)).map((entry) => entry === null ? null : entry.name)
+    expect(names).toEqual(['sub', 'x', null])
     const closing = dir.close()
     await expect(dir.read()).rejects.toMatchObject({ code: 'ERR_DIR_CLOSED' })
     await closing
+  })
+
+  it('answers a synchronous call again once the listing is over, with nothing left waiting', async () => {
+    const { fs } = await load()
+    await solo(fs)
+    const dir = await fs.promises.opendir('solo', { recursive: true })
+    const first = dir.read()
+    const second = dir.read()
+    expect(() => dir.readSync()).toThrow(expect.objectContaining({ code: 'ERR_DIR_CONCURRENT_OPERATION' }))
+    expect([(await first)?.name, (await second)?.name]).toEqual(['sub', 'x'])
+    expect(dir.readSync()).toBeNull()
+    dir.closeSync()
+  })
+
+  it('hands out nothing once close() has been asked: a read made after it is rejected ERR_DIR_CLOSED, one made before it is answered', async () => {
+    const { fs } = await load()
+    await solo(fs)
+    const dir = await fs.promises.opendir('solo', { recursive: true })
+    const before = dir.read()
+    const closing = dir.close()
+    const after = dir.read()
+    const secondClose = dir.close()
+    await expect(after).rejects.toMatchObject({ code: 'ERR_DIR_CLOSED', message: 'Directory handle was closed' })
+    expect((await before)?.name).toBe('sub')
+    await closing
+    await expect(secondClose).rejects.toMatchObject({ code: 'ERR_DIR_CLOSED' })
+    await expect(dir.read()).rejects.toMatchObject({ code: 'ERR_DIR_CLOSED' })
+  })
+
+  it('calls the callback form of a read made after close() was asked back with ERR_DIR_CLOSED, where a closed Dir throws', async () => {
+    const { fs } = await load()
+    await solo(fs)
+    const dir = await fs.promises.opendir('solo', { recursive: true })
+    const answers: Record<string, unknown[]> = {}
+    dir.read((error, entry) => { answers.before = [error?.message ?? null, entry?.name] })
+    dir.close((error) => { answers.close = [error?.message ?? null] })
+    dir.read((error, entry) => { answers.after = [(error as { code?: string } | null)?.code ?? null, entry?.name] })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(answers).toEqual({ before: [null, 'sub'], after: ['ERR_DIR_CLOSED', undefined], close: [null] })
+    expect(() => { dir.read(() => {}) }).toThrow(expect.objectContaining({ code: 'ERR_DIR_CLOSED' }))
   })
 })

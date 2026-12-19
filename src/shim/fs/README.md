@@ -153,7 +153,11 @@ read and its entry is lost, as in Node. `encoding` is the one the names are read
 integer from 1 up to 2^32 - 1 is refused with Node's error, thrown by `opendirSync`; Node's `fs.promises.opendir` raises it as an uncaught
 exception and its promise never settles, and here the promise rejects. A read or close after a close is `ERR_DIR_CLOSED`: the promise forms reject, the synchronous forms throw, and the
 callback form of `read` throws where the callback form of `close` calls back, as Node's do. The async iterator closes the `Dir` when the loop
-ends or breaks, so closing it inside the loop makes that close fail, as in Node.
+ends or breaks, so closing it inside the loop makes that close fail, as in Node. The listing is in memory, so a read takes its entry when it
+is called, as Node's does from the entries it holds, and `readSync` and `closeSync` answer at once; the one asynchronous step is the listing
+of a folder a recursive read met, and until it ends they throw `ERR_DIR_CONCURRENT_OPERATION` while reads and closes asked meanwhile wait
+their turn. Once `close()` has been asked, a read made after it is rejected `ERR_DIR_CLOSED` (Node's queued read throws it from its queue
+and the promise never settles). Node also refuses the synchronous calls while its handle fetches a batch from the folder, which this does not.
 
 **A `FileHandle` is kept open by the calls and streams that use it** (`handle.ts`, `web-stream.ts`, `lines.ts`). As in Node, each call on a
 handle holds a claim on it, and so does a stream made over it; `close()` gives up the handle's own claim and the file closes when the last one
@@ -234,8 +238,17 @@ folder is `ENOENT`) and is `ENOSYS` for anything deeper in a picked folder, as e
 **`FileHandle#readFile` reads over `read`, and `appendFile` is `writeFile`** (`handle.ts`). `readFile` is the handle's own positional
 `read` in megabyte pieces from the local cursor until a read returns nothing, so it starts where the handle is, moves the position,
 and works for an app file and a picked one alike, with no second read path. A short answer from the broker is not the end of the
-file. The encoding is checked before the first read, as Node's is, so a bad option moves nothing. `signal` is ignored, as the other
-members ignore it. `appendFile` is Node's alias of `writeFile`: the handle's flags already say where a write lands.
+file. The options are checked before the first read, as Node's are, so a bad encoding moves nothing, and an aborted `signal` fails the
+call `AbortError` before the first read and after each one. `appendFile` is Node's alias of `writeFile`: the handle's flags already say
+where a write lands. Both take a string, a view or an iterable of either (an async one too), checked as Node checks them, the strings in
+`encoding`, and look at a `signal` after each piece of 512 KiB, or in one write when there is none.
+
+**`FileHandle#read` and `#write` read their arguments by what each is** (`handle-arguments.ts`, over the checks of `io-arguments.ts`).
+`read()`, `read(options)`, `read(buffer[, offset[, length[, position]]])` and `read(buffer, options)`, and `write(buffer[, offset[,
+length[, position]]])`, `write(buffer, options)` and `write(string[, position[, encoding]])` take the forms Node 24's handle takes, which
+differ from `fs.read` and `fs.write` in places: a handle goes by what an argument is where those go by how many were given, a string
+written with an encoding it does not know is written as UTF-8, and a view of no bytes is answered 0 before anything else is looked at.
+A view is its bytes, so a `Uint16Array` or a `DataView` counts in bytes. The answer has no prototype, as Node's has.
 
 **`fs.access`'s mode.** Provisional, AI recommendation: every mode checks existence only, since
 `orivon.fs` has no permission model (`core.ts`'s `doAccess`). **Open:** what a dependency asking

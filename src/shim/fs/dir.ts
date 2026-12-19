@@ -10,7 +10,14 @@
 // its entries are read one batch at a time, in turn with the batches of the folders opened before it, behind the entries
 // already read. The order therefore depends on `bufferSize`, and the shim reproduces it. `encoding` is the one Node reads
 // the names in: a `Buffer` for `buffer`, a string in that encoding for the others. A folder that is met is listed when its
-// entry is read; one that cannot be listed fails that read, and the entry is lost, as in Node.
+// entry is read; one that cannot be listed fails that read, and the entry is lost, as in Node. Each folder met is listed through
+// the same `readdir` calls as the first, so confinement, the root and the folders above it behave as they do there, and a link is
+// a symlink `Dirent`: it is listed and never opened.
+//
+// A read takes its entry when it is called, as Node's takes one from the entries it holds, and `readSync` and `closeSync` answer
+// at once. The one asynchronous step is the listing of a folder a recursive read met: while it runs the synchronous calls are
+// refused (`ERR_DIR_CONCURRENT_OPERATION`) and reads and closes asked meanwhile wait their turn, in order. A `close()` that waits
+// refuses every read asked after it, so a closed Dir hands out nothing.
 
 import { Buffer } from 'buffer'
 import { join } from 'path/posix'
@@ -78,9 +85,12 @@ export class Dir {
   /** Entries read and not yet handed out. */
   readonly #buffered: NodeDirent[] = []
   #closed = false
-  /** Asynchronous reads and closes begun and not finished: they go one at a time, and a synchronous call meeting one is refused. */
-  #active = 0
-  #tail: Promise<unknown> = Promise.resolve()
+  /** `close()` was asked and has not yet run, because a folder was being listed: nothing is handed out from here on. */
+  #closeAsked = false
+  /** A folder met by a recursive read is being listed: the one asynchronous step of a read here, since every other listing is in memory. */
+  #listing = false
+  /** What was asked while that listing was in flight, in order, and starts when it ends. */
+  readonly #waiting: Array<() => void> = []
 
   /** Node builds a Dir over a directory handle and refuses to without one (`new fs.Dir()` is ERR_MISSING_ARGS); the source of the listing stands for the handle here. */
   constructor (handle: DirSource | undefined, path: DirPath = '', options?: OpendirOptions | string | null) {
@@ -128,10 +138,18 @@ export class Dir {
     return join(entry.parentPath, entry.name)
   }
 
+  /** The next entry, taken now; a folder met by a recursive read is listed before the answer, and calls made meanwhile wait for it. */
   async #next (): Promise<NodeDirent | null> {
     const entry = this.#advance()
     if (entry !== null && this.#recursive && entry.isDirectory()) {
-      this.#queue.push({ entries: await this.#source.list(this.#insideOf(entry)), at: 0 })
+      const inside = this.#insideOf(entry)
+      this.#listing = true
+      try {
+        this.#queue.push({ entries: await this.#source.list(inside), at: 0 })
+      } finally {
+        this.#listing = false
+        queueMicrotask(() => { this.#drain() })
+      }
     }
     return entry
   }
@@ -144,34 +162,55 @@ export class Dir {
     return entry
   }
 
-  /** Runs `run` after every asynchronous call begun before it, and counts it while it is not finished. */
-  #enqueue<T> (run: () => Promise<T>): Promise<T> {
-    this.#active += 1
-    const result = this.#tail.then(run)
-    this.#tail = result.then(() => undefined, () => undefined)
-    return result.finally(() => { this.#active -= 1 })
+  /** Whether a listing is in flight or a call waits for one: what Node's Dir calls its operation queue, and what a synchronous call is refused during. */
+  #busy (): boolean { return this.#listing || this.#waiting.length > 0 }
+
+  /** Starts what waited for the listing, in order, until one of them meets a folder to list. */
+  #drain (): void {
+    while (!this.#listing) {
+      const next = this.#waiting.shift()
+      if (next === undefined) return
+      next()
+    }
   }
 
-  /** A promise of the next entry, rejected `ERR_DIR_CLOSED` once closed; with a callback, `(error, entry)` later, and a closed Dir throws at once, as Node's does. */
+  /** Runs `operation` now, or, while a listing is in flight, after it and everything that asked before. */
+  async #serially<T> (operation: () => Promise<T>): Promise<T> {
+    if (!this.#busy()) return await operation()
+    return await new Promise<T>((resolve, reject) => {
+      this.#waiting.push(() => { operation().then(resolve, reject) })
+    })
+  }
+
+  /**
+   * A promise of the next entry, rejected `ERR_DIR_CLOSED` once closed or once a close was asked; with a callback, `(error, entry)`
+   * later. The entry is taken when `read` is called unless a folder is being listed, as Node's buffered entries are. A closed Dir
+   * throws at once from the callback form, as Node's does.
+   */
   read (): Promise<NodeDirent | null>
   read (callback: NodeCallback<NodeDirent | null>): void
   read (callback?: NodeCallback<NodeDirent | null>): Promise<NodeDirent | null> | undefined {
     if (callback === undefined) {
-      if (this.#closed) return Promise.reject(dirClosed())
-      return this.#enqueue(async () => await this.#next())
+      if (this.#closed || this.#closeAsked) return Promise.reject(dirClosed())
+      return this.#serially(async () => await this.#next())
     }
     if (this.#closed) throw dirClosed()
     assertCallback(callback)
-    this.#enqueue(async () => await this.#next()).then(
+    if (this.#closeAsked) {
+      fromEventLoop(() => { callback(dirClosed()) })
+      return undefined
+    }
+    this.#serially(async () => await this.#next()).then(
       (entry) => { fromEventLoop(() => { callback(null, entry) }) },
       (error) => { fromEventLoop(() => { callback(error as Error) }) }
     )
     return undefined
   }
 
+  /** The next entry, taken now; refused while a folder is being listed. */
   readSync (): NodeDirent | null {
     if (this.#closed) throw dirClosed()
-    if (this.#active > 0) throw concurrentOperation()
+    if (this.#busy()) throw concurrentOperation()
     return this.#nextSync()
   }
 
@@ -180,7 +219,7 @@ export class Dir {
     this.#queue.length = 0
   }
 
-  /** Closes the Dir: a promise, or a callback told later. A second close is `ERR_DIR_CLOSED`; one made while a read is in progress waits for it. */
+  /** Closes the Dir: a promise, or a callback told later. A second close is `ERR_DIR_CLOSED`; one made while a folder is being listed waits for it. */
   close (): Promise<void>
   close (callback: NodeCallback<void>): void
   close (callback?: NodeCallback<void>): Promise<void> | undefined {
@@ -190,16 +229,18 @@ export class Dir {
     }
     if (callback === undefined) {
       if (this.#closed) return Promise.reject(dirClosed())
-      if (this.#active === 0) {
+      if (!this.#busy()) {
         this.#shut()
         return Promise.resolve()
       }
-      return this.#enqueue(closing)
+      this.#closeAsked = true
+      return this.#serially(closing)
     }
     assertCallback(callback)
     const settled = (error: Error | null): void => { fromEventLoop(() => { callback(error) }) }
-    if (this.#active > 0) {
-      this.#enqueue(closing).then(() => { settled(null) }, (error) => { settled(error as Error) })
+    if (this.#busy()) {
+      this.#closeAsked = true
+      this.#serially(closing).then(() => { settled(null) }, (error) => { settled(error as Error) })
       return undefined
     }
     const failure = this.#closed ? dirClosed() : null
@@ -208,9 +249,10 @@ export class Dir {
     return undefined
   }
 
+  /** Closes at once; refused while a folder is being listed. */
   closeSync (): void {
     if (this.#closed) throw dirClosed()
-    if (this.#active > 0) throw concurrentOperation()
+    if (this.#busy()) throw concurrentOperation()
     this.#shut()
   }
 

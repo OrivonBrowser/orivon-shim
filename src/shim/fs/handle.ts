@@ -17,18 +17,20 @@
 // FileHandle#createReadStream/createWriteStream make the stream classes of streams.ts over the handle itself, which they
 // keep open until they end (hold/release below), as Node's do.
 
+import { Buffer } from 'buffer'
 import { EventEmitter } from 'events'
 import type { FileHandle } from '../../contracts/handles.js'
 import { getOrivon } from '../orivon-global.js'
 import { statsFor, toNodeStats, wantsBigInt, type NodeBigIntStats, type NodeStats, type StatOptions } from './stats.js'
-import { decode, encode, encodingOf } from '../encoding.js'
+import { decode, encode } from '../encoding.js'
 import { toBytesJoined } from '../stream-bytes.js'
 import { announce, canCreate, watchersExist } from './notices.js'
 import { openFlagged, openFlaggedSync, openRequest, type OpenRequest } from './flags.js'
-import { parseFileMode, validateBoolean, validateFunction, validateObject } from './arguments.js'
+import { abortError, bytesOfView, getOptions, invalidType, parseFileMode, unknownEncoding, validateBoolean, validateFunction, validateObject } from './arguments.js'
+import { handleReadArguments, handleWriteArguments } from './handle-arguments.js'
 import { PAST_EVERY_FILE, readArguments, writeArguments } from './io-arguments.js'
 import { assertMode, confine, confineSync, fsError, guarded, pathText, type PathLike } from './paths.js'
-import { invalidArgType, outOfRangeError } from '../arg-errors.js'
+import { invalidArgType, outOfRangeError, receivedText } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
 import { validatedOwner } from './argument-checks.js'
 import { ReadStream, WriteStream, type ReadStreamOptions, type WriteStreamOptions } from './streams.js'
@@ -46,8 +48,8 @@ import { fromEventLoop, queueFromEventLoop, throwUncaught } from '../uncaught.js
 
 export type NodeCallback<T> = (error: Error | null, result?: T) => void
 
-export interface NodeFsReadResult { bytesRead: number, buffer: Uint8Array }
-export interface NodeFsWriteResult { bytesWritten: number, buffer: Uint8Array }
+export interface NodeFsReadResult { bytesRead: number, buffer: ArrayBufferView }
+export interface NodeFsWriteResult { bytesWritten: number, buffer: ArrayBufferView | string }
 export interface NodeFsWritevResult { bytesWritten: number, buffers: readonly ArrayBufferView[] }
 
 
@@ -250,16 +252,22 @@ export class NodeFileHandle extends EventEmitter {
     return guarded(async () => { await this.handle.close() }, { syscall: 'close' })
   }
 
-  async read (buffer: Uint8Array, offset = 0, wanted?: number, position: number | null = null): Promise<NodeFsReadResult> {
+  /**
+   * Node's FileHandle#read, in every form it takes: `read()`, `read(options)`, `read(buffer[, offset[, length[, position]]])` and
+   * `read(buffer, options)` (handle-arguments.ts reads them). The answer has no prototype, as Node's has.
+   */
+  async read (buffer?: unknown, offset?: unknown, length?: unknown, position?: unknown): Promise<NodeFsReadResult> {
     return await this.call('read', async () => {
-      const length = wanted ?? buffer.length - offset
+      const request = handleReadArguments([buffer, offset, length, position])
+      const where = request.position
+      if (request.length === 0 || where === PAST_EVERY_FILE) return { __proto__: null, bytesRead: 0, buffer: request.buffer }
       if (this.isRoot) rootReadError()
-      const bytesRead = await guarded(async () => await this.cursor.run(position, async (at) => {
-        const bytes = await this.handle.read({ position: at, length })
-        buffer.set(bytes, offset)
+      const bytesRead = await guarded(async () => await this.cursor.run(where, async (at) => {
+        const bytes = await this.handle.read({ position: at, length: request.length })
+        request.bytes.set(bytes, request.offset)
         return bytes.length
       }), { syscall: 'read' })
-      return { bytesRead, buffer }
+      return { __proto__: null, bytesRead, buffer: request.buffer }
     })
   }
 
@@ -275,15 +283,22 @@ export class NodeFileHandle extends EventEmitter {
     })
   }
 
-  async write (buffer: Uint8Array, offset = 0, wanted?: number, position: number | null = null): Promise<NodeFsWriteResult> {
+  /**
+   * Node's FileHandle#write, in every form it takes: `write(buffer[, offset[, length[, position]]])`, `write(buffer, options)` and
+   * `write(string[, position[, encoding]])` (handle-arguments.ts reads them). A view of no bytes is answered 0 before anything is
+   * asked, and the answer has no prototype, as Node's has.
+   */
+  async write (buffer?: unknown, offset?: unknown, length?: unknown, position?: unknown): Promise<NodeFsWriteResult> {
     return await this.call('write', async () => {
-      const length = wanted ?? buffer.length - offset
+      const request = handleWriteArguments([buffer, offset, length, position])
+      if (ArrayBuffer.isView(request.given) && request.given.byteLength === 0) return { __proto__: null, bytesWritten: 0, buffer: request.given }
       if (this.isRoot) rootWriteError()
-      const data = offset === 0 && length === buffer.length ? buffer : buffer.subarray(offset, offset + length)
-      const bytesWritten = await guarded(async () => await this.cursor.run(position, async (at) => await this.handle.write({ position: at, data })), { syscall: 'write' })
+      const { bytes } = request
+      const data = request.offset === 0 && request.length === bytes.length ? bytes : bytes.subarray(request.offset, request.offset + request.length)
+      const bytesWritten = await guarded(async () => await this.cursor.run(request.position, async (at) => await this.handle.write({ position: at, data })), { syscall: 'write' })
       if (this.synchronous) await this.sync()
       announce(this.identity, 'change')
-      return { bytesWritten, buffer }
+      return { __proto__: null, bytesWritten, buffer: request.given }
     })
   }
 
@@ -297,33 +312,66 @@ export class NodeFileHandle extends EventEmitter {
     })
   }
 
-  /** Real Node's FileHandle#writeFile: the bytes go in at the current position, never truncating first, so a second call continues after the first. */
-  async writeFile (data: unknown, options?: { encoding?: string | null } | string | null): Promise<void> {
-    await this.call('writeFile', async () => { await this.writeAll(data, options) })
+  /**
+   * Real Node's FileHandle#writeFile: the bytes go in at the current position, never truncating first, so a second call continues
+   * after the first. The data is a string, a view, or any iterable of either (an async one too), checked and written as Node's is.
+   */
+  async writeFile (data: unknown, options?: unknown): Promise<void> {
+    await this.call('writeFile', async () => { await this.writeData(data, options) })
   }
 
   /** Real Node's FileHandle#appendFile: an alias of writeFile, since the handle's own flags already say where a write lands. Node's closed-handle error names `writeFile` for both. */
-  async appendFile (data: unknown, options?: { encoding?: string | null } | string | null): Promise<void> {
-    await this.call('writeFile', async () => { await this.writeAll(data, options) })
+  async appendFile (data: unknown, options?: unknown): Promise<void> {
+    await this.call('writeFile', async () => { await this.writeData(data, options) })
   }
 
-  private async writeAll (data: unknown, options: { encoding?: string | null } | string | null | undefined): Promise<void> {
-    const bytes = encode(data, encodingOf(options))
+  private async writeData (data: unknown, options: unknown): Promise<void> {
+    const given = getOptions(options, { encoding: 'utf8', flush: false } as { encoding?: string | null, flush?: unknown })
+    validateBoolean(given.flush ?? false, 'options.flush')
+    const encoding = given.encoding || 'utf8'
+    const { signal } = given
+    let bytes: Uint8Array | undefined
+    if (!ArrayBuffer.isView(data) && !isCustomIterable(data)) {
+      if (typeof data !== 'string') throw invalidType('data', 'of type string or an instance of Buffer, TypedArray, or DataView', data)
+      if (encoding === 'buffer') throw unknownEncoding(encoding)
+      bytes = encode(data, encoding)
+    }
+    checkAborted(signal)
+    if (bytes === undefined && !ArrayBuffer.isView(data)) {
+      for await (const chunk of data as AsyncIterable<unknown>) {
+        checkAborted(signal)
+        await this.writeAll(chunkBytes(chunk, encoding), signal)
+      }
+      return
+    }
+    await this.writeAll(bytes ?? bytesOfView(data as ArrayBufferView), signal)
+  }
+
+  /** `bytes` in at the handle's position, in pieces with a look at the signal after each when there is one, and in as few writes as the file takes when there is none. */
+  private async writeAll (bytes: Uint8Array, signal: AbortSignal | undefined): Promise<void> {
     let written = 0
     while (written < bytes.length) {
-      written += (await this.write(bytes, written, bytes.length - written)).bytesWritten
+      const piece = signal === undefined ? bytes.length - written : Math.min(WRITE_PIECE, bytes.length - written)
+      written += (await this.write(bytes, written, piece)).bytesWritten
+      checkAborted(signal)
     }
   }
 
-  /** Real Node's FileHandle#readFile: from the current position to the end of the file, moving the position, so a second call finds nothing left. An unknown encoding fails before a byte is read. */
-  async readFile (options?: { encoding?: string | null } | string | null): Promise<Uint8Array | string> {
+  /**
+   * Real Node's FileHandle#readFile: from the current position to the end of the file, moving the position, so a second call finds
+   * nothing left. An unknown encoding fails before a byte is read, and an aborted `signal` fails the call before and between the reads.
+   */
+  async readFile (options?: unknown): Promise<Uint8Array | string> {
     return await this.call('readFile', async () => {
-      const encoding = encodingOf(options)
+      const { encoding, signal } = getOptions(options, { flag: 'r' } as { flag?: unknown })
+      if (encoding === 'buffer') throw unknownEncoding(encoding)
       decode(new Uint8Array(0), encoding)
+      checkAborted(signal)
       const chunk = new Uint8Array(READ_CHUNK)
       const parts: Uint8Array[] = []
       for (;;) {
         const { bytesRead } = await this.read(chunk, 0, READ_CHUNK)
+        checkAborted(signal)
         if (bytesRead === 0) break
         parts.push(chunk.slice(0, bytesRead))
       }
@@ -455,6 +503,29 @@ export class NodeFileHandle extends EventEmitter {
 }
 
 // ---- fs.promises.open --------------------------------------------------
+
+/** What `writeFile` writes at a time when it looks at a signal between the pieces. */
+const WRITE_PIECE = 512 * 1024
+
+/** What `Buffer.from(chunk, encoding)` makes of a piece an iterable gave: a view is its own bytes, a string, an `ArrayBuffer` and an array or array-like are taken as `Buffer.from` takes them, and anything else is refused in Node's words. */
+function chunkBytes (chunk: unknown, encoding: string): Uint8Array {
+  if (ArrayBuffer.isView(chunk)) return bytesOfView(chunk)
+  const arrayLike = typeof chunk === 'object' && chunk !== null && typeof (chunk as { length?: unknown }).length === 'number'
+  if (typeof chunk === 'string' || chunk instanceof ArrayBuffer || arrayLike) return Buffer.from(chunk as string, encoding as BufferEncoding)
+  throw codedError(TypeError, 'ERR_INVALID_ARG_TYPE', `The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object. ${receivedText(chunk)}`)
+}
+
+/** Node's `checkAborted`: an aborted signal fails the call. */
+function checkAborted (signal: AbortSignal | undefined): void {
+  if (signal?.aborted === true) throw abortError(signal)
+}
+
+/** Node's `isCustomIterable`: something `for await` takes, that is not a string or a view (those are written whole). */
+function isCustomIterable (value: unknown): boolean {
+  if (value === null || value === undefined || typeof value === 'string' || ArrayBuffer.isView(value)) return false
+  const source = value as { [Symbol.iterator]?: unknown, [Symbol.asyncIterator]?: unknown }
+  return typeof source[Symbol.iterator] === 'function' || typeof source[Symbol.asyncIterator] === 'function'
+}
 
 /** Node's default open flag, when the caller gives none. */
 const DEFAULT_FLAGS = 'r'
@@ -644,9 +715,9 @@ function noViewsError (): Error & { code: string } {
   return fsError('EINVAL', 'invalid argument', 'read')
 }
 
-/** Node reads at a position that is a safe integer and at the descriptor's cursor for anything else, a bigint and a string included. */
+/** Node reads at a position that is a safe integer, and at the descriptor's cursor for anything else: a negative one, a bigint and a string included. */
 function readvPosition (position: unknown): number | null {
-  return typeof position === 'number' && Number.isSafeInteger(position) ? position : null
+  return typeof position === 'number' && Number.isSafeInteger(position) && position >= 0 ? position : null
 }
 
 type ReadvCallback = (error: Error | null, bytesRead: number, buffers: readonly ArrayBufferView[]) => void
