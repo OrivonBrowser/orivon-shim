@@ -11,11 +11,7 @@ import { otherHttpMember } from '../unsupported.js'
 
 const classify = otherHttpMember('http')
 
-export const CloseEvent = refusingExport('CloseEvent', classify)
-export const MessageEvent = refusingExport('MessageEvent', classify)
-export const WebSocket = refusingExport('WebSocket', classify)
 export const _connectionListener = refusingExport('_connectionListener', classify)
-export const setMaxIdleHTTPParsers = refusingExport('setMaxIdleHTTPParsers', classify)
 
 /**
  * Node `http` members this file has no stand-in for: real Node exposes each
