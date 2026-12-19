@@ -389,3 +389,11 @@ export function pemOf (key: KeyObject, need: 'public' | 'private'): string {
   }
   return writePem('PUBLIC KEY', encodeSpki(publicPart(material.key)))
 }
+
+// ---------------------------------------------------------------------------------------------------- for key generation
+
+/** A secret `KeyObject` over `bytes`, which the caller made and hands over. */
+export const secretKeyObject = (bytes: Uint8Array): KeyObject => makeKeyObject({ type: 'secret', bytes })
+
+/** A public or private `KeyObject` over a key the caller made. */
+export const asymmetricKeyObject = (type: 'public' | 'private', key: AsymmetricKey): KeyObject => makeKeyObject({ type, key })
