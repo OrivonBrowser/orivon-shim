@@ -250,5 +250,18 @@ convenience. `copyFile` reads a file whole and writes it (not atomic, and bounde
 time, after the conflict checks Node makes (folder over file, file over folder, onto itself, into its own subfolder), and
 asks `filter` for every entry. Each call goes through `core.ts`, so a stand-in path is answered by its pick and any other path is
 confined to the app's files, and a copy may cross between the two. `mkdtemp` is a `mkdir` without `recursive`, the one
-exclusive-create the broker has: a name already taken fails `EEXIST` and a fresh one is drawn. Its suffix is 12 characters,
-the same as `mkdtempSync`'s (`core-sync.ts`).
+exclusive-create the broker has: a name already taken fails `EEXIST` and a fresh one is drawn. Its suffix is six letters and digits drawn
+evenly, as Node's is and as `mkdtempSync`'s (`core-sync.ts`), and an error of the callback and promise forms names the folder it
+tried where the synchronous form names the template, as Node's do.
+
+**Arguments: `arguments.ts` and `io-arguments.ts` hold Node's checks, so no call reads them its own way.** A call that takes options, a
+mode, a descriptor or a buffer checks them before it asks for anything, in Node's order and words (`ERR_INVALID_ARG_TYPE`,
+`ERR_INVALID_ARG_VALUE`, `ERR_OUT_OF_RANGE`, an `AbortError` for an aborted signal). `io-arguments.ts` reads the forms of `read`, `readSync`,
+`write` and `writeSync` as Node does, by how many arguments were given (an options object in place of `offset`, `length` and
+`position`, the buffer left out, a string to write, a bigint position), so the callback and the synchronous calls cannot read them
+differently. `mode` is checked and kept nowhere, since no file here has one. `encoding: 'buffer'` is accepted as an option and then
+refused as an unknown encoding, which is what Node 24 does. `mkdir` with `recursive` answers the first folder it made, found by
+asking which of the path's own spellings, cut at each separator, is missing: one `stat` per level before the folder is made, which
+`orivon.fs.mkdir` has no way to report itself. `rm` and `rmdir` look at the path first, as Node does, so a missing path and a folder
+without `recursive` fail with Node's errors. `flags.ts` takes the `O_*` bits it can honour (`O_SYNC` and `O_DSYNC` sync after every write,
+`O_DIRECTORY` wants a folder, four more change nothing here) and refuses the others by name.

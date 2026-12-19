@@ -23,38 +23,98 @@
 import { getOrivon } from '../orivon-global.js'
 import { NodeDirent, toNodeStats, type NodeStats } from './stats.js'
 import type { FileStat } from '../../contracts/handles.js'
-import { openHandle } from './handle.js'
+import { asyncHandleOf, NodeFileHandle, openHandle } from './handle.js'
 import { announce, announceWrite, watchersExist } from './notices.js'
 import {
   assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootReaddirError, rootStat
 } from './root.js'
-import { asReadlinkError, confine, fsError, guarded, notALinkError, pathText, toConfinedPath, type PathLike } from './paths.js'
+import { asReadlinkError, confine, fsError, guarded, notALinkError, pathText, toConfinedPath, type FsCall, type PathLike } from './paths.js'
 import { ancestorOf, ancestorStat, assertAncestorMkdirAllowed } from './ancestors.js'
 import {
   dropLink, dropLinksUnder, flushTable, forgetMissing, keyOf, linkAt, linkTargetOf, makeLink, meetsNewLink, moveLinks, touchesLinks
 } from './links.js'
 import { decode, encode, encodingOf } from '../encoding.js'
+import { toBytesJoined } from '../stream-bytes.js'
+import { outOfRangeError } from '../arg-errors.js'
+import {
+  abortError, flagReads, getOptions, invalidType, parseFileMode, removalOptions, unknownEncoding, validateBoolean,
+  warnedOnce, type RemovalOptions
+} from './arguments.js'
+import { openRequest } from './flags.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
 import { Buffer } from 'buffer'
 import { dirname, join } from 'path/posix'
 import {
-  pickedMkdir, pickedReaddir, pickedReadFile, pickedRename, pickedRm, pickedRmdir, pickedStat, pickedTarget, pickedWriteFile
+  pickedMkdir, pickedReaddir, pickedReadFile, pickedRename, pickedRm, pickedRmdir, pickedStat, pickedTarget, pickedWriteFile, READ_CHUNK
 } from './picked.js'
 
-export interface ReadFileOptions { encoding?: string | null }
-export interface WriteFileOptions { encoding?: string | null, flag?: string }
-export interface MkdirOptions { recursive?: boolean }
-export interface RmOptions { recursive?: boolean, force?: boolean }
-export interface RmdirOptions { recursive?: boolean }
+export interface ReadFileOptions { encoding?: string | null, flag?: string | number, signal?: AbortSignal }
+export interface WriteFileOptions { encoding?: string | null, flag?: string | number, mode?: string | number, signal?: AbortSignal, flush?: boolean }
+export interface MkdirOptions { recursive?: boolean, mode?: string | number }
+export interface RmOptions { recursive?: boolean, force?: boolean, maxRetries?: number, retryDelay?: number }
+export interface RmdirOptions { recursive?: boolean, maxRetries?: number, retryDelay?: number }
 export interface ReaddirOptions { encoding?: string | null, withFileTypes?: boolean }
 
-export async function doReadFile (path: PathLike, encoding: string | null | undefined): Promise<Uint8Array | string> {
+/** What a file read honours beside the encoding: the open flag (and the name Node calls it by in its errors) and the signal. */
+export interface ReadFileExtras { readonly flag?: unknown, readonly signal?: AbortSignal | undefined }
+
+/** The bytes as the text or `Buffer` the encoding asks for; `buffer` is no encoding Node's read knows, and it is refused as it refuses it. */
+export function decodeFile (bytes: Uint8Array, encoding: string | null | undefined): Uint8Array | string {
+  if (encoding === 'buffer') throw unknownEncoding(encoding)
+  return decode(bytes, encoding)
+}
+
+/** Reads `handle` from where it is to the end, a megabyte at a time, looking at the signal before each piece. */
+async function readToEnd (handle: NodeFileHandle, signal: AbortSignal | undefined): Promise<Uint8Array> {
+  const chunk = new Uint8Array(READ_CHUNK)
+  const parts: Uint8Array[] = []
+  for (;;) {
+    if (signal?.aborted === true) throw abortError(signal)
+    const { bytesRead } = await handle.read(chunk, 0, READ_CHUNK)
+    if (bytesRead === 0) break
+    parts.push(chunk.slice(0, bytesRead))
+  }
+  return toBytesJoined(parts)
+}
+
+/** The open handle a descriptor or a `FileHandle` stands for. A closed `FileHandle` has the descriptor -1, which Node's check of one reports. */
+function openedHandle (target: number | NodeFileHandle, syscall: string): NodeFileHandle {
+  const handle = asyncHandleOf(typeof target === 'number' ? target : target.fd, syscall)
+  if (!(handle instanceof Error)) return handle
+  if (typeof target !== 'number') throw outOfRangeError('fd', '>= 0 && <= 2147483647', -1)
+  throw handle
+}
+
+/**
+ * `readFile`: one `readFile` call of the broker for the plain flag `r`. Any other flag opens the file with it, as
+ * Node does (a write-only flag has made or emptied the file by the time the read fails `EBADF`), and a descriptor or a
+ * `FileHandle` is read from where it stands to the end, the descriptor left open. The signal is looked at before
+ * anything is asked and before each piece, and fails the call `AbortError`.
+ */
+export async function doReadFile (path: PathLike | number | NodeFileHandle, encoding: string | null | undefined, extras: ReadFileExtras = {}): Promise<Uint8Array | string> {
+  const { signal } = extras
+  if (typeof path === 'number' || path instanceof NodeFileHandle) {
+    if (signal?.aborted === true) throw abortError(signal)
+    return decodeFile(await readToEnd(openedHandle(path, 'read'), signal), encoding)
+  }
+  if (signal?.aborted === true) throw abortError(signal)
+  const request = openRequest(extras.flag as string | number | null | undefined)
+  const plain = request.flags === 'r' && !request.synchronous && !request.directory
+  if (!plain) {
+    const handle = await openHandle(path, extras.flag as string | number | null | undefined)
+    try {
+      if (!flagReads(typeof extras.flag === 'number' ? extras.flag : request.flags)) throw fsError('EBADF', 'bad file descriptor', 'read')
+      return decodeFile(await readToEnd(handle, signal), encoding)
+    } finally {
+      await handle.close().catch(() => {})
+    }
+  }
   const picked = pickedTarget(path, 'open')
-  if (picked !== undefined) return decode(await pickedReadFile(picked), encoding)
+  if (picked !== undefined) return decodeFile(await pickedReadFile(picked), encoding)
   const confined = await confine(path, 'open')
   if (isRootPath(confined)) rootIsDirectoryError('read')
-  return decode(await guarded(async () => await getOrivon().fs.readFile(confined), { syscall: 'open', path }), encoding)
+  return decodeFile(await guarded(async () => await getOrivon().fs.readFile(confined), { syscall: 'open', path }), encoding)
 }
 
 /** Node's writeFile flag: 'w' (the default) is one whole-file write; any other flag opens the file with it, so 'a' appends and 'wx' is an exclusive create. */
@@ -77,10 +137,76 @@ export async function existedBefore (confined: string): Promise<boolean> {
   return await getOrivon().fs.stat(confined).then(() => true, () => false)
 }
 
-/** appendFile is writeFile with the flag defaulting to 'a'. */
-export async function doAppendFile (path: PathLike, data: unknown, options: WriteFileOptions | string | null | undefined): Promise<void> {
-  const flag = typeof options === 'object' && options !== null ? options.flag : undefined
-  await writeThroughHandle(path, encode(data, encodingOf(options)), flag ?? 'a')
+/** An `appendFile` call after Node's checks of what it was given: the bytes, the flag, the mode, the signal, and whether to sync. */
+export interface AppendRequest {
+  readonly bytes: Uint8Array
+  readonly flag: string | number
+  readonly mode: number
+  readonly signal: AbortSignal | undefined
+  readonly flush: boolean
+}
+
+/** What Node's `writeAll` writes at a time when it looks at a signal between the pieces. */
+const WRITE_PIECE = 512 * 1024
+
+/**
+ * Node's checks of `appendFile(path, data, options)`, which it makes before it touches a file and throws from the call
+ * itself in the callback form: the options, `flush`, the type of the data and its encoding, then (for a path, once the
+ * signal has not already aborted) the path's type and the mode. A descriptor or a `FileHandle` takes no mode and no flag.
+ */
+export function prepareAppend (path: PathLike | number | NodeFileHandle, data: unknown, options: unknown): AppendRequest {
+  const given = getOptions(options, { encoding: 'utf8', mode: 0o666, flag: 'a' } as WriteFileOptions) as WriteFileOptions
+  const flush = given.flush ?? false
+  validateBoolean(flush, 'options.flush')
+  if (typeof data !== 'string' && !ArrayBuffer.isView(data)) throw invalidType('data', 'of type string or an instance of Buffer, TypedArray, or DataView', data)
+  if (typeof data === 'string' && given.encoding === 'buffer') throw unknownEncoding(given.encoding)
+  const bytes = encode(data, given.encoding ?? 'utf8')
+  const flag = typeof path === 'number' || path instanceof NodeFileHandle || !given.flag ? 'a' : given.flag
+  const signal = given.signal
+  const aborted = signal?.aborted === true
+  if (!aborted && typeof path !== 'number' && !(path instanceof NodeFileHandle)) pathText(path)
+  const mode = aborted || typeof path === 'number' || path instanceof NodeFileHandle ? 0o666 : parseFileMode(given.mode, 'mode', 0o666)
+  return { bytes, flag, mode, signal, flush }
+}
+
+/** Writes `bytes` at the handle's position, in pieces with a look at the signal before each when there is one, and in one write when there is none. */
+async function writeAllTo (handle: NodeFileHandle, bytes: Uint8Array, signal: AbortSignal | undefined): Promise<void> {
+  if (signal === undefined) { await handle.write(bytes, 0, bytes.length); return }
+  let offset = 0
+  do {
+    if (signal.aborted) throw abortError(signal)
+    const { bytesWritten } = await handle.write(bytes, offset, Math.min(WRITE_PIECE, bytes.length - offset))
+    offset += bytesWritten
+  } while (offset < bytes.length)
+}
+
+/**
+ * `appendFile` after `prepareAppend`: the bytes go in at the position of a descriptor or a `FileHandle`, and at the
+ * end of a file the flag `a` opens (any other flag as Node's `appendFile` takes it); an aborted signal fails the call
+ * before a file is opened and between pieces, and a file opened for it is closed.
+ */
+export async function appendPrepared (path: PathLike | number | NodeFileHandle, request: AppendRequest): Promise<void> {
+  if (request.signal?.aborted === true) throw abortError(request.signal)
+  if (typeof path === 'number' || path instanceof NodeFileHandle) {
+    const handle = openedHandle(path, 'write')
+    await writeAllTo(handle, request.bytes, request.signal)
+    if (request.flush) await handle.sync()
+    return
+  }
+  const handle = await openHandle(path, request.flag, request.mode)
+  try {
+    await writeAllTo(handle, request.bytes, request.signal)
+    if (request.flush) await handle.sync()
+  } catch (error) {
+    await handle.close().catch(() => {})
+    throw error
+  }
+  await handle.close()
+}
+
+/** `appendFile` for a caller with nothing to throw before it is a promise: the checks and the write. */
+export async function doAppendFile (path: PathLike | number | NodeFileHandle, data: unknown, options: unknown): Promise<void> {
+  await appendPrepared(path, prepareAppend(path, data, options))
 }
 
 /**
@@ -91,7 +217,7 @@ export async function doAppendFile (path: PathLike, data: unknown, options: Writ
  * write failure the handle is still closed (best effort, swallowing a close
  * error so it cannot hide the real one) before the original error propagates.
  */
-async function writeThroughHandle (path: PathLike, bytes: Uint8Array, flags: string): Promise<void> {
+async function writeThroughHandle (path: PathLike, bytes: Uint8Array, flags: string | number): Promise<void> {
   const handle = await openHandle(path, flags)
   try {
     await handle.write(bytes, 0, bytes.length)
@@ -102,17 +228,66 @@ async function writeThroughHandle (path: PathLike, bytes: Uint8Array, flags: str
   await handle.close()
 }
 
-/** `mkdir -p` of the root succeeds locally (@seald-io/nedb's own `path.dirname('settings.db')` is '.'); fs/root.ts says why. */
-export async function doMkdir (path: PathLike, opts: MkdirOptions | undefined): Promise<void> {
+/** The spelling of the path one level up as Node's `mkdir -p` cuts it: at the last separator, or `undefined` when there is none. */
+export function cutAtSeparator (text: string): string | undefined {
+  const index = text.lastIndexOf('/')
+  return index < 0 ? undefined : text.slice(0, index)
+}
+
+/**
+ * The folder `mkdir` with `recursive` makes first, as Node answers it: the shortest of the path's own spellings, each cut at its
+ * last separator, that does not exist yet, kept as the app wrote it (relative or absolute, a `..` where it wrote one). `undefined`
+ * when the whole path exists. `exists` answers for one spelling and is asked from the full path upward, until it says yes.
+ */
+export async function firstFolderMade (text: string, exists: (spelling: string) => Promise<boolean>): Promise<string | undefined> {
+  let missing: string | undefined
+  for (let spelling: string | undefined = text; spelling !== undefined; spelling = cutAtSeparator(spelling)) {
+    if (spelling === '' || await exists(spelling)) break
+    missing = spelling
+  }
+  return missing
+}
+
+/**
+ * `mkdir`: the folder it made first when `recursive` made any (`undefined` for a path that existed, and without `recursive`),
+ * as Node answers. The mode is checked by the caller (arguments.ts) and kept nowhere: the confined fs has no mode to keep. `call`
+ * names the syscall and path of Node's errors when another call (`mkdtemp`) makes the folder. `mkdir -p` of the root succeeds
+ * locally (@seald-io/nedb's own `path.dirname('settings.db')` is '.'); fs/root.ts says why.
+ */
+export async function doMkdir (path: PathLike, opts: MkdirOptions | undefined, call: FsCall = { syscall: 'mkdir', path }): Promise<string | undefined> {
+  const recursive = opts?.recursive === true
   const picked = pickedTarget(path, 'mkdir')
-  if (picked !== undefined) { await pickedMkdir(picked, opts); return }
+  if (picked !== undefined) {
+    const first = recursive
+      ? await firstFolderMade(picked.text, async (spelling) => {
+        const at = pickedTarget(spelling, 'mkdir')
+        return at === undefined || await at.ops.stat(at.rel).then(() => true, () => false)
+      })
+      : undefined
+    await pickedMkdir(picked, opts)
+    return first
+  }
   const ancestor = ancestorOf(pathText(path))
-  if (ancestor !== undefined) { assertAncestorMkdirAllowed(ancestor, opts); return }
+  if (ancestor !== undefined) { assertAncestorMkdirAllowed(ancestor, opts); return undefined }
   const confined = await confine(path, 'mkdir')
-  if (isRootPath(confined)) { assertRootMkdirAllowed(opts); return }
-  const existed = opts?.recursive === true ? await existedBefore(confined) : false
-  await guarded(async () => { await getOrivon().fs.mkdir(confined, opts) }, { syscall: 'mkdir', path })
-  if (!existed) announce(confined, 'rename')
+  if (isRootPath(confined)) { assertRootMkdirAllowed(opts); return undefined }
+  const first = recursive ? await firstFolderMade(pathText(path), async (spelling) => await folderOrFileExists(spelling)) : undefined
+  await guarded(async () => { await getOrivon().fs.mkdir(confined, recursive ? { recursive: true } : undefined) }, call)
+  if (!recursive || first !== undefined) announce(confined, 'rename')
+  return first
+}
+
+/** Whether `spelling`, one cut of a path being made, is there: the directories above the app's files and the root always are. Any answer but a plain "not found" counts as there, so a probe never decides a failure of its own. */
+async function folderOrFileExists (spelling: string): Promise<boolean> {
+  if (ancestorOf(spelling) !== undefined) return true
+  try {
+    const confined = await confine(spelling, 'mkdir')
+    if (isRootPath(confined)) return true
+    await guarded(async () => { await getOrivon().fs.stat(confined) }, { syscall: 'mkdir', path: spelling })
+    return true
+  } catch (error) {
+    return (error as { code?: string }).code !== 'ENOENT'
+  }
 }
 
 /**
@@ -179,18 +354,40 @@ export async function doStat (path: PathLike, syscall: 'stat' | 'lstat' = 'stat'
   return toNodeStats(stat, confined)
 }
 
-/** `force` is Node's, not the broker's: it is applied here, by ignoring ENOENT, and never forwarded. */
-export async function doRm (path: PathLike, opts: RmOptions | undefined): Promise<void> {
+/** Node's error for `rm` of a folder with no `recursive`: a `SystemError` naming the path. */
+export function pathIsDirectoryError (path: PathLike): Error {
+  const text = pathText(path)
+  const info = { code: 'EISDIR', message: 'is a directory', path: text, syscall: 'rm', errno: 21 }
+  const error = new Error(`Path is a directory: rm returned EISDIR (is a directory) ${text}`)
+  error.name = 'SystemError'
+  return Object.assign(error, { code: 'ERR_FS_EISDIR', info, errno: 21, syscall: 'rm', path: text })
+}
+
+/**
+ * `rm`. `force` and `recursive` are Node's, not the broker's: `force` is applied here, by ignoring ENOENT, and never
+ * forwarded. Without `recursive` Node looks first (`lstat`): a missing path fails `ENOENT` and a folder `ERR_FS_EISDIR`, and
+ * so does this. `maxRetries` and `retryDelay` are checked and used by nothing: the broker's own limiter is asked again by `guarded`.
+ */
+export async function doRm (path: PathLike, opts: unknown): Promise<void> {
+  const options: RemovalOptions = removalOptions(opts, true)
   const picked = pickedTarget(path, 'rm')
   const confined = picked === undefined ? await confine(path, 'rm', false) : ''
   if (picked === undefined && isRootPath(confined)) rootNotRemovableError('rm')
-  const brokerOpts = opts?.recursive === undefined ? undefined : { recursive: opts.recursive }
+  // The broker hears `recursive` as the caller spelled it, and nothing when the caller gave none.
+  const given = (opts as { recursive?: boolean } | undefined)?.recursive
+  const brokerOpts = given === undefined ? undefined : { recursive: given }
   try {
+    if (!options.recursive) {
+      const stat = picked !== undefined
+        ? await pickedStat(picked)
+        : await guarded(async () => await getOrivon().fs.stat(confined), { syscall: 'lstat', path })
+      if (stat.isDirectory) throw pathIsDirectoryError(path)
+    }
     if (picked !== undefined) await pickedRm(picked, brokerOpts)
     // Node's rm reports a missing path from the lstat it makes first.
     else await guarded(async () => { await getOrivon().fs.rm(confined, brokerOpts) }, { syscall: 'lstat', path })
   } catch (error) {
-    if (opts?.force === true && (error as { code?: string }).code === 'ENOENT') return
+    if (options.force && (error as { code?: string }).code === 'ENOENT') return
     throw error
   }
   if (picked === undefined) {
@@ -220,13 +417,18 @@ async function forgetLinksUnder (confined: string): Promise<void> {
  * `{ recursive: true }` skips every check and removes the whole tree, same
  * as `rm`'s own option.
  */
-export async function doRmdir (path: PathLike, opts: RmdirOptions | undefined): Promise<void> {
+export async function doRmdir (path: PathLike, opts: unknown, viaPromise = false): Promise<void> {
+  const options = removalOptions(opts, false)
+  if (options.recursive) warnRecursiveRmdir()
   const picked = pickedTarget(path, 'rmdir')
-  if (picked !== undefined) { await pickedRmdir(picked, opts); return }
+  if (picked !== undefined) { await pickedRmdir(picked, options); return }
   const confined = await confine(path, 'rmdir', false)
   if (isRootPath(confined)) rootNotRemovableError('rmdir')
   const call = { syscall: 'rmdir', path }
-  if (opts?.recursive === true) {
+  if (options.recursive) {
+    // Node looks before it removes a tree: a missing path is ENOENT (an `lstat`, or a `stat` for the promise form), a file ENOTDIR.
+    const found = await guarded(async () => await getOrivon().fs.stat(confined), { syscall: viaPromise ? 'stat' : 'lstat', path })
+    if (!found.isDirectory) throw fsError('ENOTDIR', 'not a directory', 'rmdir', pathText(path))
     await guarded(async () => { await getOrivon().fs.rm(confined, { recursive: true }) }, call)
     await forgetLinksUnder(confined)
     announce(confined, 'rename')
@@ -239,6 +441,13 @@ export async function doRmdir (path: PathLike, opts: RmdirOptions | undefined): 
   await guarded(async () => { await getOrivon().fs.rm(confined, { recursive: true }) }, call)
   await forgetLinksUnder(confined)
   announce(confined, 'rename')
+}
+
+const warnOnce = warnedOnce()
+
+/** Node's deprecation warning (DEP0147) for `rmdir` with `recursive`, printed the first time. */
+export function warnRecursiveRmdir (): void {
+  warnOnce('In future versions of Node.js, fs.rmdir(path, { recursive: true }) will be removed. Use fs.rm(path, { recursive: true }) instead', 'DeprecationWarning', 'DEP0147')
 }
 
 /**

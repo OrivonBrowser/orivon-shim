@@ -4,10 +4,11 @@
 // exposes the identical object at both `fs.constants` and
 // `fs.promises.constants`.
 
-import { openHandle } from './handle.js'
+import { NodeFileHandle, openHandle } from './handle.js'
 import { doOpendir, type Dir, type OpendirOptions } from './dir.js'
 import { doCopyFile, doCp, doMkdtemp, type CpOptions } from './copy.js'
 import { doChmod } from './permissions.js'
+import { getOptions, mkdirOptions } from './arguments.js'
 import { watchPromise } from './watch.js'
 import {
   doAccess, doAppendFile, doMkdir, doReaddir, doReadFile, doReadlink, doRealpath, doRename, doRm, doRmdir, doStat,
@@ -17,26 +18,33 @@ import {
 import type { NodeDirent, NodeStats } from './stats.js'
 import { FS_CONSTANTS } from './constants.js'
 import { encodingOf } from '../encoding.js'
-import type { PathLike } from './paths.js'
+import { pathText, type PathLike } from './paths.js'
 import { refusingProxy } from '../unimplemented.js'
 import { refuseShim } from '../errors.js'
 import { Buffer } from 'buffer'
 
 
-async function readFile (path: PathLike, options?: ReadFileOptions | string): Promise<Uint8Array | string> {
-  return await doReadFile(path, encodingOf(options))
+async function readFile (path: PathLike | NodeFileHandle, options?: ReadFileOptions | string | null): Promise<Uint8Array | string> {
+  const given = getOptions(options, { flag: 'r' } as ReadFileOptions) as ReadFileOptions
+  if (!(path instanceof NodeFileHandle)) pathText(path)
+  // A `FileHandle` is read from where it stands, and an empty flag is `r`, as Node's promise form reads them.
+  return await doReadFile(path, given.encoding, { flag: given.flag === '' ? 'r' : given.flag, signal: given.signal })
 }
 
 async function writeFile (path: PathLike, data: unknown, options?: WriteFileOptions | string): Promise<void> {
   await doWriteFile(path, data, options)
 }
 
-async function appendFile (path: PathLike, data: unknown, options?: WriteFileOptions | string): Promise<void> {
+async function appendFile (path: PathLike | NodeFileHandle, data: unknown, options?: WriteFileOptions | string | null): Promise<void> {
+  if (!(path instanceof NodeFileHandle)) pathText(path)
   await doAppendFile(path, data, options)
 }
 
-async function mkdir (path: PathLike, opts?: MkdirOptions): Promise<void> {
-  await doMkdir(path, opts)
+async function mkdir (path: PathLike, options?: MkdirOptions | number | string | null): Promise<string | undefined> {
+  const { recursive, mode } = mkdirOptions(options, true)
+  pathText(path)
+  const first = await doMkdir(path, { recursive, mode })
+  return recursive ? first : undefined
 }
 
 async function readdir (path: PathLike, options: ReaddirOptions & { withFileTypes: true }): Promise<readonly NodeDirent[]>
@@ -59,6 +67,7 @@ async function lstat (path: PathLike): Promise<NodeStats> {
 }
 
 async function rm (path: PathLike, opts?: RmOptions): Promise<void> {
+  pathText(path)
   await doRm(path, opts)
 }
 
@@ -71,7 +80,8 @@ async function unlink (path: PathLike): Promise<void> {
 }
 
 async function rmdir (path: PathLike, opts?: RmdirOptions): Promise<void> {
-  await doRmdir(path, opts)
+  pathText(path)
+  await doRmdir(path, opts, true)
 }
 
 /** `encoding: 'buffer'` returns the path as a Buffer, same shorthand fs/fs.ts's callback/sync realpath share. */
@@ -98,7 +108,7 @@ async function cp (src: PathLike, dest: PathLike, options?: CpOptions): Promise<
   await doCp(src, dest, options)
 }
 
-async function mkdtemp (prefix: PathLike, options?: { encoding?: string | null } | string): Promise<string | Buffer> {
+async function mkdtemp (prefix: PathLike, options?: { encoding?: string | null } | string | null): Promise<string | Buffer> {
   return await doMkdtemp(prefix, options)
 }
 

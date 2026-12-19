@@ -24,8 +24,10 @@ import { toNodeStats, type NodeStats } from './stats.js'
 import { decode, encode, encodingOf } from '../encoding.js'
 import { toBytesJoined } from '../stream-bytes.js'
 import { announce, canCreate, watchersExist } from './notices.js'
-import { normalizeOpenFlags, openFlagged, openFlaggedSync } from './flags.js'
-import { assertMode, confine, confineSync, fsError, guarded, type PathLike } from './paths.js'
+import { openFlagged, openFlaggedSync, openRequest, type OpenRequest } from './flags.js'
+import { parseFileMode, validateFunction } from './arguments.js'
+import { PAST_EVERY_FILE, readArguments, writeArguments } from './io-arguments.js'
+import { assertMode, confine, confineSync, fsError, guarded, pathText, type PathLike } from './paths.js'
 import { refuseShim } from '../errors.js'
 import { invalidArgType, outOfRangeError } from '../arg-errors.js'
 import { isAppendFlag, LocalCursor, SyncLocalCursor } from './cursor.js'
@@ -115,6 +117,8 @@ export class NodeFileHandle extends EventEmitter {
   /** The confined path, which `stat()` derives `ino` from so it agrees with a stat of the same path. */
   private readonly identity: string
   private closeEmitted = false
+  /** O_SYNC or O_DSYNC: every write is followed by a sync. */
+  private synchronous = false
   /** The calls started on this handle that have not settled: what `closeSync` closes behind. */
   private readonly pending = new Set<Promise<unknown>>()
 
@@ -127,9 +131,20 @@ export class NodeFileHandle extends EventEmitter {
     this.isRoot = isRoot
   }
 
+  /** `openFile`, then what the flags ask beside the string orivon.fs takes (flags.ts): a sync after every write (O_SYNC), a folder and nothing else (O_DIRECTORY). */
+  static async open (path: PathLike, flags: string, request: Pick<OpenRequest, 'synchronous' | 'directory'> = { synchronous: false, directory: false }): Promise<NodeFileHandle> {
+    const opened = await NodeFileHandle.openFile(path, flags)
+    if (request.directory && !(await opened.stat()).isDirectory()) {
+      await opened.close().catch(() => {})
+      throw fsError('ENOTDIR', 'not a directory', 'open', pathText(path))
+    }
+    opened.synchronous = request.synchronous
+    return opened
+  }
+
   // `path` is mapped by fs/paths.ts's `confine`, the same as every other
   // fs call; the root ITSELF never reaches orivon.fs (fs/root.ts).
-  static async open (path: PathLike, flags: string): Promise<NodeFileHandle> {
+  private static async openFile (path: PathLike, flags: string): Promise<NodeFileHandle> {
     const picked = pickedTarget(path, 'open')
     if (picked !== undefined) {
       const handle = await pickedOpen(picked, flags)
@@ -180,6 +195,7 @@ export class NodeFileHandle extends EventEmitter {
     if (this.isRoot) rootWriteError()
     const data = offset === 0 && length === buffer.length ? buffer : buffer.subarray(offset, offset + length)
     const bytesWritten = await this.track(guarded(async () => await this.cursor.run(position, async (at) => await this.handle.write({ position: at, data })), { syscall: 'write' }))
+    if (this.synchronous) await this.sync()
     announce(this.identity, 'change')
     return { bytesWritten, buffer }
   }
@@ -287,22 +303,43 @@ export class NodeFileHandle extends EventEmitter {
 /** Node's default open flag, when the caller gives none. */
 const DEFAULT_FLAGS = 'r'
 
-export async function openHandle (path: PathLike, flags: string | number | null = DEFAULT_FLAGS, _mode?: number): Promise<NodeFileHandle> {
-  return await NodeFileHandle.open(path, normalizeOpenFlags(flags))
+/** `fs.promises.open(path[, flags[, mode]])`. `mode` is checked as Node checks it and kept nowhere: this confined fs has no permission bits to set it on. */
+export async function openHandle (path: PathLike, flags: string | number | null = DEFAULT_FLAGS, mode?: unknown): Promise<NodeFileHandle> {
+  pathText(path)
+  const request = openRequest(flags)
+  parseFileMode(mode, 'mode', 0o666)
+  return await NodeFileHandle.open(path, request.flags, request)
 }
 
 // ---- callback fs.open/fs.read/fs.write/fs.close/fs.fstat/... ----------
 
-/** `fs.open(path[, flags[, mode]], callback)`. The callback is always the last argument; `mode` is a POSIX permission bit this confined fs has nothing to set it on (fs/fs.ts's own `not-applicable` reasoning for chmod/chown), so it is accepted and ignored. */
+/** `fs.open(path[, flags[, mode]], callback)`. The callback is always the last argument; `mode` is checked as Node checks it and kept nowhere, since this confined fs has no permission bit to set it on (fs/fs.ts's own `not-applicable` reasoning for chmod/chown). */
 export function open (path: PathLike, callback: NodeCallback<number>): void
 export function open (path: PathLike, flags: string | number | null, callback: NodeCallback<number>): void
-export function open (path: PathLike, flags: string | number | null, mode: number, callback: NodeCallback<number>): void
+export function open (path: PathLike, flags: string | number | null, mode: string | number | null, callback: NodeCallback<number>): void
 export function open (path: PathLike, ...args: readonly unknown[]): void {
-  const callback = args[args.length - 1] as NodeCallback<number>
-  const flags = args.length > 1 ? args[0] as string | number | null : null
-  openHandle(path, flags).then(
-    (handle) => { fromEventLoop(() => { callback(null, handle.fd) }) },
-    (error) => { fromEventLoop(() => { callback(error as Error) }) }
+  // Node's own order: the path, the mode, the flags, then the callback.
+  pathText(path)
+  let callback: unknown
+  let flags: unknown = 'r'
+  let mode: unknown
+  if (args.length < 2) {
+    callback = args[0]
+  } else if (typeof args[1] === 'function') {
+    flags = args[0]
+    callback = args[1]
+  } else {
+    flags = args[0]
+    mode = args[1]
+    callback = args[2]
+    parseFileMode(mode, 'mode', 0o666)
+  }
+  openRequest(flags as string | number | null | undefined)
+  validateFunction(callback, 'cb')
+  const done = callback as NodeCallback<number>
+  openHandle(path, flags as string | number | null | undefined, mode).then(
+    (handle) => { fromEventLoop(() => { done(null, handle.fd) }) },
+    (error) => { fromEventLoop(() => { done(error as Error) }) }
   )
 }
 
@@ -322,58 +359,65 @@ export function close (fd: number, callback: NodeCallback<void> = throwFailure):
   reportClose(handle.close(), callback)
 }
 
-export function read (
-  fd: number, buffer: Uint8Array, offset: number, length: number, position: number | null,
-  callback: (error: Error | null, bytesRead: number, buffer: Uint8Array) => void
-): void {
-  const handle = asyncHandleOf(fd, 'read')
-  if (handle instanceof Error) { callback(handle, 0, buffer); return }
-  handle.read(buffer, offset, length, position).then(
-    (result) => { fromEventLoop(() => { callback(null, result.bytesRead, result.buffer) }) },
-    (error) => { fromEventLoop(() => { callback(error as Error, 0, buffer) }) }
+type ReadCallback = (error: Error | null, bytesRead: number, buffer: ArrayBufferView) => void
+
+/** The fields of the options object `fs.read` and `fs.readSync` take in place of `offset`, `length` and `position`. */
+export interface ReadOptions { offset?: number, length?: number, position?: number | bigint | null }
+
+/**
+ * `fs.read` in every form Node 24 takes: `(fd, buffer, offset, length, position, callback)`, `(fd, buffer, options, callback)`,
+ * `(fd, options, callback)` and `(fd, callback)`, the buffer any typed array or `DataView`, the position a number or a bigint.
+ * io-arguments.ts reads the arguments; a read of no bytes answers 0 without asking for the descriptor, as Node's does.
+ */
+export function read (fd: number, buffer: ArrayBufferView, offset: number, length: number, position: number | bigint | null, callback: ReadCallback): void
+export function read (fd: number, buffer: ArrayBufferView, options: ReadOptions | null, callback: ReadCallback): void
+export function read (fd: number, options: ReadOptions & { buffer?: ArrayBufferView } | null, callback: ReadCallback): void
+export function read (fd: number, callback: ReadCallback): void
+export function read (...args: readonly unknown[]): void {
+  const request = readArguments(args, true)
+  const callback = request.callback as ReadCallback
+  if (request.length === 0 || request.position === PAST_EVERY_FILE) {
+    const handle = request.length === 0 ? undefined : asyncHandleOf(request.fd, 'read')
+    if (handle instanceof Error) { callback(handle, 0, request.buffer); return }
+    queueFromEventLoop(() => { callback(null, 0, request.buffer) })
+    return
+  }
+  const handle = asyncHandleOf(request.fd, 'read')
+  if (handle instanceof Error) { callback(handle, 0, request.buffer); return }
+  handle.read(request.bytes, request.offset, request.length, request.position).then(
+    (result) => { fromEventLoop(() => { callback(null, result.bytesRead, request.buffer) }) },
+    (error) => { fromEventLoop(() => { callback(error as Error, 0, request.buffer) }) }
   )
 }
 
-type WriteCallback = (error: Error | null, bytesWritten: number, buffer: Uint8Array) => void
+type WriteCallback = (error: Error | null, bytesWritten: number, buffer: ArrayBufferView | string) => void
+
+/** The fields of the options object `fs.write` and `fs.writeSync` take in place of `offset`, `length` and `position`. */
+export interface WriteOptions { offset?: number, length?: number, position?: number | null }
 
 /**
- * `fs.write(fd, buffer[, offset[, length[, position]]], callback)` -- every
- * trailing arg after `buffer` is optional, matching real Node's own defaults
- * (offset 0, the rest of the buffer, the fd's current cursor). Node's other
- * form, `fs.write(fd, string[, position[, encoding]], callback)`, shares
- * `../encoding.js`'s `encode()` with `fs.writeFile` -- the same utf8 default
- * and the same invalid-encoding error, never a second copy of that table.
+ * `fs.write(fd, buffer[, offset[, length[, position]]], callback)`, the same with an options object in place of the three
+ * (`{ offset, length, position }`), and `fs.write(fd, string[, position[, encoding]], callback)`, every trailing argument optional,
+ * matching Node's defaults (offset 0, the rest of the buffer, the descriptor's current position). The string form shares
+ * `../encoding.js`'s `encode()` with `fs.writeFile`, the same utf8 default and the same invalid-encoding error, never a second
+ * copy of that table. The callback hears the buffer or the string it was given.
  */
-export function write (fd: number, buffer: Uint8Array, callback: WriteCallback): void
-export function write (fd: number, buffer: Uint8Array, offset: number, callback: WriteCallback): void
-export function write (fd: number, buffer: Uint8Array, offset: number, length: number, callback: WriteCallback): void
-export function write (fd: number, buffer: Uint8Array, offset: number, length: number, position: number | null, callback: WriteCallback): void
+export function write (fd: number, buffer: ArrayBufferView, callback: WriteCallback): void
+export function write (fd: number, buffer: ArrayBufferView, offset: number, callback: WriteCallback): void
+export function write (fd: number, buffer: ArrayBufferView, offset: number, length: number, callback: WriteCallback): void
+export function write (fd: number, buffer: ArrayBufferView, offset: number, length: number, position: number | null, callback: WriteCallback): void
+export function write (fd: number, buffer: ArrayBufferView, options: WriteOptions | null, callback: WriteCallback): void
 export function write (fd: number, data: string, callback: WriteCallback): void
 export function write (fd: number, data: string, position: number | null, callback: WriteCallback): void
 export function write (fd: number, data: string, position: number | null, encoding: string, callback: WriteCallback): void
-export function write (fd: number, data: Uint8Array | string, ...args: readonly unknown[]): void {
-  const callback = args[args.length - 1] as WriteCallback
-  const rest = args.slice(0, -1)
-  let buffer: Uint8Array
-  let offset: number
-  let length: number
-  let position: number | null
-  if (typeof data === 'string') {
-    position = typeof rest[0] === 'number' ? rest[0] : null
-    buffer = encode(data, typeof rest[1] === 'string' ? rest[1] : undefined)
-    offset = 0
-    length = buffer.length
-  } else {
-    buffer = data
-    offset = typeof rest[0] === 'number' ? rest[0] : 0
-    length = typeof rest[1] === 'number' ? rest[1] : buffer.length - offset
-    position = rest.length > 2 ? rest[2] as number | null : null
-  }
-  const handle = asyncHandleOf(fd, 'write')
-  if (handle instanceof Error) { callback(handle, 0, buffer); return }
-  handle.write(buffer, offset, length, position).then(
-    (result) => { fromEventLoop(() => { callback(null, result.bytesWritten, result.buffer) }) },
-    (error) => { fromEventLoop(() => { callback(error as Error, 0, buffer) }) }
+export function write (...args: readonly unknown[]): void {
+  const request = writeArguments(args, true)
+  const callback = request.callback as WriteCallback
+  const handle = asyncHandleOf(request.fd, 'write')
+  if (handle instanceof Error) { callback(handle, 0, request.given); return }
+  handle.write(request.bytes, request.offset, request.length, request.position).then(
+    (result) => { fromEventLoop(() => { callback(null, result.bytesWritten, request.given) }) },
+    (error) => { fromEventLoop(() => { callback(error as Error, 0, request.given) }) }
   )
 }
 
@@ -472,6 +516,8 @@ class SyncNodeFileHandle {
   private readonly cursor: SyncLocalCursor
   private readonly isRoot: boolean
   private readonly identity: string
+  /** O_SYNC or O_DSYNC: every write is followed by a sync. */
+  private synchronous = false
 
   private constructor (fd: number, handle: SyncFileHandleWire, cursor: SyncLocalCursor, identity: string, isRoot = false) {
     this.fd = fd
@@ -481,7 +527,18 @@ class SyncNodeFileHandle {
     this.isRoot = isRoot
   }
 
-  static open (path: PathLike, flags: string): SyncNodeFileHandle {
+  /** `openFile`, then what the flags ask beside the string orivon.fs takes (flags.ts): a sync after every write (O_SYNC), a folder and nothing else (O_DIRECTORY). */
+  static open (path: PathLike, flags: string, request: Pick<OpenRequest, 'synchronous' | 'directory'> = { synchronous: false, directory: false }): SyncNodeFileHandle {
+    const opened = SyncNodeFileHandle.openFile(path, flags)
+    if (request.directory && !opened.stat().isDirectory()) {
+      try { opened.close() } catch { /* the original error is the one that matters */ }
+      throw fsError('ENOTDIR', 'not a directory', 'open', pathText(path))
+    }
+    opened.synchronous = request.synchronous
+    return opened
+  }
+
+  private static openFile (path: PathLike, flags: string): SyncNodeFileHandle {
     const confined = confineSync(path, 'open', 'fs.openSync')
     if (isRootPath(confined)) {
       assertRootOpenAllowed(flags)
@@ -516,6 +573,7 @@ class SyncNodeFileHandle {
     if (this.isRoot) rootWriteError()
     const data = offset === 0 && length === buffer.length ? buffer : buffer.subarray(offset, offset + length)
     const bytesWritten = guardedSync(() => this.cursor.run(position, (at) => this.handle.write({ position: at, data })), { syscall: 'write' })
+    if (this.synchronous) guardedSync(() => { this.handle.sync() }, { syscall: 'fsync' })
     announce(this.identity, 'change')
     return { bytesWritten, buffer }
   }
@@ -528,13 +586,16 @@ class SyncNodeFileHandle {
   }
 }
 
-/** `fs.openSync(path[, flags[, mode]])`. Also fs/core-sync.ts's own writeThroughHandleSync (appendFileSync, a non-'w' writeFileSync flag). */
-export function openHandleSync (path: PathLike, flags: string | number | null = DEFAULT_FLAGS): SyncNodeFileHandle {
-  return SyncNodeFileHandle.open(path, normalizeOpenFlags(flags))
+/** `fs.openSync(path[, flags[, mode]])`. Also fs/core-sync.ts's own writeThroughHandleSync (appendFileSync, a non-'w' writeFileSync flag). `mode` is checked as Node checks it and kept nowhere. */
+export function openHandleSync (path: PathLike, flags: string | number | null = DEFAULT_FLAGS, mode?: unknown): SyncNodeFileHandle {
+  pathText(path)
+  const request = openRequest(flags)
+  parseFileMode(mode, 'mode', 0o666)
+  return SyncNodeFileHandle.open(path, request.flags, request)
 }
 
-export function openSync (path: PathLike, flags: string | number | null = DEFAULT_FLAGS, _mode?: number): number {
-  return openHandleSync(path, flags).fd
+export function openSync (path: PathLike, flags: string | number | null = DEFAULT_FLAGS, mode?: unknown): number {
+  return openHandleSync(path, flags, mode).fd
 }
 
 /**
@@ -554,27 +615,25 @@ export function closeSync (fd: number): void {
   handle.close()
 }
 
-export function readSync (
-  fd: number, buffer: Uint8Array, offset: number, length: number, position: number | null = null
-): number {
-  const handle = syncHandleOf(fd, 'read')
-  return handle.read(buffer, offset, length, position).bytesRead
+/** `fs.readSync(fd, buffer[, offset[, length[, position]]])` and `fs.readSync(fd, buffer[, options])`, every form Node 24 takes (io-arguments.ts reads them). */
+export function readSync (fd: number, buffer: ArrayBufferView, offset?: number, length?: number, position?: number | bigint | null): number
+export function readSync (fd: number, buffer: ArrayBufferView, options?: ReadOptions | null): number
+export function readSync (...args: readonly unknown[]): number {
+  const request = readArguments(args, false)
+  if (request.length === 0) return 0
+  const handle = syncHandleOf(request.fd, 'read')
+  if (request.position === PAST_EVERY_FILE) return 0
+  return handle.read(request.bytes, request.offset, request.length, request.position).bytesRead
 }
 
-/** `fs.writeSync(fd, buffer[, offset[, length[, position]]])`, and Node's other form, `fs.writeSync(fd, string[, position[, encoding]])` -- the exported `write`'s own doc comment says why the string form shares `encode()` rather than a second copy of it. */
-export function writeSync (fd: number, buffer: Uint8Array, offset?: number, length?: number, position?: number | null): number
+/** `fs.writeSync(fd, buffer[, offset[, length[, position]]])`, the same with an options object, and Node's other form, `fs.writeSync(fd, string[, position[, encoding]])` -- the exported `write`'s own doc comment says why the string form shares `encode()` rather than a second copy of it. */
+export function writeSync (fd: number, buffer: ArrayBufferView, offset?: number | null, length?: number, position?: number | null): number
+export function writeSync (fd: number, buffer: ArrayBufferView, options?: WriteOptions | null): number
 export function writeSync (fd: number, data: string, position?: number | null, encoding?: string): number
-export function writeSync (fd: number, data: Uint8Array | string, a?: number | null, b?: number | string, c?: number | null): number {
-  const handle = syncHandleOf(fd, 'write')
-  if (typeof data === 'string') {
-    const position = typeof a === 'number' ? a : null
-    const buffer = encode(data, typeof b === 'string' ? b : undefined)
-    return handle.write(buffer, 0, buffer.length, position).bytesWritten
-  }
-  const offset = typeof a === 'number' ? a : 0
-  const length = typeof b === 'number' ? b : data.length - offset
-  const position = c === undefined ? null : c
-  return handle.write(data, offset, length, position).bytesWritten
+export function writeSync (...args: readonly unknown[]): number {
+  const request = writeArguments(args, false)
+  const handle = syncHandleOf(request.fd, 'write')
+  return handle.write(request.bytes, request.offset, request.length, request.position).bytesWritten
 }
 
 /** `fs.writevSync(fd, buffers[, position])`: the views as one `writeSync`, so it works where `writeSync` works and refuses where that refuses. */

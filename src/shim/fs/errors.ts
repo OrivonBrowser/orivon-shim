@@ -5,6 +5,7 @@
 // 'x'`) and carries `errno`, `syscall`, `path` and `dest`, the paths being the app's own arguments as it wrote them.
 // A leaf: paths.ts and sync-orivon.ts both map through it.
 
+import { receivedText } from '../arg-errors.js'
 import { codedError, isOrivonError, toNodeError, type NodeShapedError } from '../node-errors.js'
 
 export type PathLike = string | Uint8Array | URL
@@ -64,7 +65,7 @@ export function fsError (code: string, description: string, syscall: string, pat
 }
 
 function invalidPath (path: unknown): TypeError & { code: string } {
-  return codedError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "path" argument must be of type string or an instance of Buffer or URL. Received ${typeof path}`)
+  return codedError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "path" argument must be of type string or an instance of Buffer or URL. ${receivedText(path)}`)
 }
 
 /** A path as Node quotes it: a string as written, a Buffer's text, a `file:` URL's path. */

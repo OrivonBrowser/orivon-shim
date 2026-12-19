@@ -381,13 +381,34 @@ describe('fs.rmdir', () => {
     expect(error.code).toBe('notFound')
   })
 
-  it('{ recursive: true } removes the tree, skipping every check', async () => {
-    const { rmCalls } = installFakeOrivon()
+  it('{ recursive: true } looks at the path first, as Node does, then removes the tree', async () => {
+    const { rmCalls, stats } = installFakeOrivon()
+    stats.set('a-tree', { size: 0, isFile: false, isDirectory: true, mtimeMs: 0 })
     const fs = await import('../fs.js')
     await new Promise<void>((resolve, reject) => {
       fs.rmdir('a-tree', { recursive: true }, (err) => (err !== null ? reject(err) : resolve()))
     })
     expect(rmCalls).toEqual([{ path: 'a-tree', opts: { recursive: true } }])
+  })
+
+  it('{ recursive: true } on a file is ENOTDIR, and nothing is removed', async () => {
+    const { rmCalls, stats } = installFakeOrivon()
+    stats.set('a-file', { size: 1, isFile: true, isDirectory: false, mtimeMs: 0 })
+    const fs = await import('../fs.js')
+    const error = await new Promise<Error & { code?: string, syscall?: string }>((resolve) => {
+      fs.rmdir('a-file', { recursive: true }, (err) => resolve(err as Error & { code?: string, syscall?: string }))
+    })
+    expect(error).toMatchObject({ code: 'ENOTDIR', syscall: 'rmdir' })
+    expect(rmCalls).toEqual([])
+  })
+
+  it('checks its options and its callback before it asks for anything', async () => {
+    const { rmCalls } = installFakeOrivon()
+    const fs = await import('../fs.js')
+    expect(() => { (fs.rmdir as (...args: unknown[]) => void)('x', { recursive: 'yes' }, () => {}) }).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }))
+    expect(() => { (fs.rmdir as (...args: unknown[]) => void)('x', { retryDelay: -1 }, () => {}) }).toThrow(expect.objectContaining({ code: 'ERR_OUT_OF_RANGE' }))
+    expect(() => { (fs.rmdir as (...args: unknown[]) => void)('x') }).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }))
+    expect(rmCalls).toEqual([])
   })
 })
 
@@ -426,7 +447,16 @@ describe('fs.constants', () => {
   it('is a real object carrying the four access() modes nedb\'s existsAsync reads (fs.constants.F_OK)', async () => {
     installFakeOrivon()
     const fs = (await import('../fs.js')).default
-    expect(fs.constants).toEqual({ F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1, O_RDONLY: 0, O_WRONLY: 1, O_RDWR: 2, O_CREAT: 64, O_EXCL: 128, O_TRUNC: 512, O_APPEND: 1024, O_NONBLOCK: 2048, O_NOFOLLOW: 131072 })
+    expect(fs.constants).toMatchObject({ F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1, O_RDONLY: 0, O_WRONLY: 1, O_RDWR: 2, O_CREAT: 64, O_EXCL: 128, O_TRUNC: 512, O_APPEND: 1024, O_NONBLOCK: 2048, O_NOFOLLOW: 131072 })
+  })
+
+  it('carries every one of the 56 names Node 24 has on Linux, in Node\'s order, with no prototype and no property that can be written', async () => {
+    installFakeOrivon()
+    const fs = (await import('../fs.js')).default
+    expect(Object.keys(fs.constants)).toHaveLength(56)
+    expect(Object.keys(fs.constants).slice(0, 6)).toEqual(['UV_FS_SYMLINK_DIR', 'UV_FS_SYMLINK_JUNCTION', 'O_RDONLY', 'O_WRONLY', 'O_RDWR', 'UV_DIRENT_UNKNOWN'])
+    expect(Object.getPrototypeOf(fs.constants)).toBeNull()
+    expect(Object.getOwnPropertyDescriptor(fs.constants, 'O_CREAT')).toEqual({ value: 64, writable: false, enumerable: true, configurable: false })
   })
 
   it('is the SAME object on fs.promises.constants, matching real Node', async () => {

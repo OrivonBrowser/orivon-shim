@@ -5,17 +5,15 @@
 
 import { join, dirname, isAbsolute, normalize } from 'path/posix'
 import { Buffer } from 'buffer'
-import { doMkdir, doReaddir, doReadFile, doStat, doWriteFile } from './core.js'
-import { randomSuffix } from './core-sync.js'
+import { doMkdir, doReaddir, doReadFile, doStat, doWriteFile, linkTargetResult } from './core.js'
+import { assertMkdtempPrefix, MKDTEMP_ATTEMPTS, mkdtempArguments, randomSuffix } from './core-sync.js'
 import { fsError, pathText, type NodeFsError, type PathLike } from './paths.js'
-import { encodingOf } from '../encoding.js'
 import { invalidArgType, invalidOption, outOfRangeError } from '../arg-errors.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import type { NodeStats } from './stats.js'
 
 /** `COPYFILE_EXCL`: fail with EEXIST when the destination exists. The other copy modes (clone) only ask for a speed-up and change nothing here. */
 const COPYFILE_EXCL = 1
-const MKDTEMP_ATTEMPTS = 10
 
 export interface CpOptions {
   recursive?: boolean
@@ -150,20 +148,20 @@ export async function doCp (src: PathLike, dest: PathLike, options?: CpOptions |
   await copyEntry(from, pathText(dest), await doStat(from), opts)
 }
 
-/** `prefix` plus twelve random characters, made as a new folder; a name already taken is redrawn. The parent must exist (ENOENT otherwise), as in Node. */
-export async function doMkdtemp (prefix: PathLike, options?: { encoding?: string | null } | string | null): Promise<string | Buffer> {
-  if (typeof prefix !== 'string' && !(prefix instanceof Uint8Array) && !(prefix instanceof URL)) {
-    throw invalidArgType('prefix', 'of type string or an instance of Buffer or URL', prefix)
-  }
-  const text = pathText(prefix)
+/** `prefix` plus six random characters, made as a new folder; a name already taken is redrawn. The parent must exist (ENOENT otherwise), as in Node. Its errors name `mkdtemp` and the name that was tried, as Node's callback and promise forms do (the synchronous form names the template, core-sync.ts). */
+export async function doMkdtemp (prefix: PathLike, options?: unknown): Promise<string | Buffer> {
+  const { text, encoding } = mkdtempArguments(prefix, options)
+  assertMkdtempPrefix(text)
+  let last = `${text}XXXXXX`
   for (let attempt = 0; attempt < MKDTEMP_ATTEMPTS; attempt++) {
     const path = `${text}${randomSuffix()}`
+    last = path
     try {
-      await doMkdir(path, undefined)
-      return encodingOf(options) === 'buffer' ? Buffer.from(path) : path
+      await doMkdir(path, undefined, { syscall: 'mkdtemp', path })
+      return linkTargetResult(path, encoding)
     } catch (error) {
       if ((error as { code?: string }).code !== 'EEXIST') throw error
     }
   }
-  throw fsError('EEXIST', 'file already exists', 'mkdtemp', `${text}XXXXXX`)
+  throw fsError('EEXIST', 'file already exists', 'mkdtemp', last)
 }
