@@ -2,12 +2,14 @@
 // from a handler, Node's own `dns.Resolver` is pointed at it, and so is the shim's, through a fake broker that hands the
 // shim real loopback sockets. Each case runs both and compares what each gives back and what the server saw each of
 // them ask, so the answers, the errors (`code`, `syscall`, `hostname`, message, own properties) and the order of the
-// servers tried are Node 24.11.1's. Only A, AAAA and PTR are asked for an answer: the other record types' shapes are
-// dns-records.ts's.
+// servers tried are Node 24.11.1's. The cases of the first describe blocks ask A, AAAA and PTR; the last block of calls
+// asks every other record type, with the answers a server gives it (`RECORDS`), through both forms of the client. What
+// dns-records.ts makes of any one message, message by message, is dns-records-node.test.ts's.
 
 import nodeDns from 'node:dns'
 import nodeDnsPromises from 'node:dns/promises'
 import dnsPacket from 'dns-packet'
+import type { EncodableAnswer } from 'dns-packet'
 import { createSocket } from 'node:dgram'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
@@ -147,6 +149,45 @@ const NAMES: Handler = (question) => {
   }
 }
 
+const rec = (type: string, name: string, data: unknown, extra: Partial<EncodableAnswer> = {}): EncodableAnswer => ({ type, name, ttl: 60, data, ...extra })
+
+/** The records of one name `RECORDS` answers, whatever the type asked: every type, so `resolveAny` has all of them to join. */
+function richRecords (name: string): EncodableAnswer[] {
+  return [
+    rec('A', name, '10.0.0.1', { ttl: 10 }), rec('A', name, '10.0.0.2', { ttl: 20 }), rec('AAAA', name, '2001:db8::1', { ttl: 11 }),
+    rec('MX', name, { preference: 10, exchange: 'mail.test' }), rec('MX', name, { preference: 5, exchange: 'MAIL2.Test' }),
+    rec('TXT', name, ['v=spf1', ' -all']), rec('TXT', name, ['single']), rec('TXT', name, ['caf\u00e9']),
+    rec('NS', name, 'ns1.test'), rec('NS', name, 'NS2.Test'), rec('CNAME', name, 'alias.test', { ttl: 7 }),
+    rec('SOA', name, { mname: 'ns1.test', rname: 'hostmaster.test', serial: 2024010101, refresh: 3600, retry: 600, expire: 86400, minimum: 300 }),
+    rec('SRV', name, { priority: 1, weight: 2, port: 8080, target: 'tgt.test' }), rec('PTR', name, 'ptr.test'),
+    rec('NAPTR', name, { order: 100, preference: 10, flags: 'S', services: 'SIP+D2U', regexp: '', replacement: '_sip._udp.test' }),
+    rec('CAA', name, { flags: 128, tag: 'issue', value: 'ca.test; account=1' }), rec('CAA', name, { flags: 0, tag: 'iodef', value: 'mailto:a@b.test' }),
+    rec('TLSA', name, { usage: 3, selector: 1, matchingType: 1, certificate: Buffer.from('0123456789abcdef', 'hex') })
+  ]
+}
+
+/** What the cases that ask every record type are answered with, by the name asked: a name per case, none of them type-aware. */
+const RECORDS: Handler = (question) => {
+  const { name } = question
+  switch (name) {
+    case 'rich.test': return { answers: richRecords(name) }
+    case 'mx.test': return { answers: [rec('MX', name, { preference: 20, exchange: 'b.test' }), rec('MX', name, { preference: 0, exchange: '.' }), rec('MX', name, { preference: 65535, exchange: 'c.test' })] }
+    case 'soa.test': return { answers: [rec('SOA', name, { mname: 'ns1.test', rname: 'hostmaster.test', serial: 4294967295, refresh: 3600, retry: 2147483648, expire: 86400, minimum: 300 }), rec('SOA', name, { mname: 'second.test', rname: 'x.test', serial: 1, refresh: 1, retry: 1, expire: 1, minimum: 1 })] }
+    case 'txt.test': return { answers: [rec('TXT', name, ['a', 'b']), rec('TXT', name, ['']), rec('TXT', name, ['', 'x', '']), rec('TXT', name, [Buffer.from([0xff, 0xfe, 0x41])]), rec('TXT', name, ['x'.repeat(255), 'y'])] }
+    case 'a-only.test': return { answers: [rec('A', name, '10.0.0.1')] }
+    case 'unreadable.test': return { answers: [rec('A', name, '10.0.0.1'), rec('TXT', name, [])] }
+    case 'unreadable-class.test': return { answers: [rec('MX', name, { preference: 1, exchange: 'm.test' }, { class: 'CS' })] }
+    case 'nothing.test': return {}
+    default: return { rcode: 3 }
+  }
+}
+
+/** The `resolve<Type>` call that asks for each record type, and the name `RECORDS` answers it with. */
+const TYPED_CALLS: ReadonlyArray<readonly [method: string, rrtype: string]> = [
+  ['resolveAny', 'ANY'], ['resolve4', 'A'], ['resolve6', 'AAAA'], ['resolveCaa', 'CAA'], ['resolveCname', 'CNAME'], ['resolveMx', 'MX'], ['resolveNaptr', 'NAPTR'],
+  ['resolveNs', 'NS'], ['resolvePtr', 'PTR'], ['resolveSoa', 'SOA'], ['resolveSrv', 'SRV'], ['resolveTlsa', 'TLSA'], ['resolveTxt', 'TXT']
+]
+
 describe.each(['callback', 'promise'] as const)('a resolver (%s form) asking a server', (kind) => {
   const call = async (resolver: unknown, method: string, ...args: unknown[]): Promise<Outcome> => kind === 'callback' ? await viaCallback(resolver, method, ...args) : await viaPromise(resolver, method, ...args)
 
@@ -265,6 +306,61 @@ describe.each(['callback', 'promise'] as const)('a resolver (%s form) asking a s
       expect(await run(shim), `${method as string}(${JSON.stringify(args)})`).toEqual(expected)
       expect('thrown' in expected || 'error' in expected, `${method as string}(${JSON.stringify(args)}) is a failure`).toBe(true)
     }
+  })
+
+  it('answers every record type in the shape Node gives it, the typed calls and resolve(name, rrtype) alike', async () => {
+    const { node, shim } = await sameAsNode(RECORDS, async (resolver) => {
+      const out: Outcome[] = []
+      for (const [method, rrtype] of TYPED_CALLS) out.push(await call(resolver, method, 'rich.test'), await call(resolver, 'resolve', 'rich.test', rrtype))
+      out.push(await call(resolver, 'resolveMx', 'mx.test'), await call(resolver, 'resolveSoa', 'soa.test'), await call(resolver, 'resolveTxt', 'txt.test'), await call(resolver, 'resolveAny', 'txt.test'))
+      return out
+    }, { kind })
+    // The comparison inside sameAsNode is the lenient one; this one also tells a hole from `undefined` and a member that is missing from one that is `undefined`.
+    expect(shim).toStrictEqual(node)
+    const outcomes = shim as Array<{ value: unknown }>
+    const atEnd = outcomes.length - 4
+    expect(outcomes[atEnd]?.value).toStrictEqual([{ priority: 20, exchange: 'b.test', type: 'MX' }, { priority: 0, exchange: '', type: 'MX' }, { priority: 65535, exchange: 'c.test', type: 'MX' }])
+    expect(outcomes[atEnd + 1]?.value).toMatchObject({ serial: 4294967295, retry: -2147483648, type: undefined })
+    const texts = outcomes[atEnd + 2]?.value as string[][]
+    expect(texts.slice(0, 3)).toStrictEqual([['a', 'b'], [''], ['', 'x', '']])
+    expect(texts[4]).toStrictEqual(['x'.repeat(255), 'y'])
+  })
+
+  it('gives the time to live of A and AAAA alone: { ttl: true } changes no other type\'s answer', async () => {
+    const { shim } = await sameAsNode(RECORDS, async (resolver) => {
+      const out: Outcome[] = []
+      for (const [method] of TYPED_CALLS) out.push(await call(resolver, method, 'rich.test', { ttl: true }))
+      return out
+    }, { kind })
+    const plain = await sameAsNode(RECORDS, async (resolver) => {
+      const out: Outcome[] = []
+      for (const [method] of TYPED_CALLS) out.push(await call(resolver, method, 'rich.test'))
+      return out
+    }, { kind })
+    const withTtl = shim as Array<{ value: unknown }>
+    const without = plain.shim as Array<{ value: unknown }>
+    TYPED_CALLS.forEach(([method], index) => {
+      if (method === 'resolve4' || method === 'resolve6') expect(withTtl[index]?.value, method).not.toEqual(without[index]?.value)
+      else expect(withTtl[index], method).toStrictEqual(without[index])
+    })
+  })
+
+  it('fails a response it cannot read EBADRESP, and one with no record of the type as Node does: ENODATA, or an empty answer, or EBADRESP for resolveSoa', async () => {
+    const { shim } = await sameAsNode(RECORDS, async (resolver) => {
+      const out: Outcome[] = []
+      for (const name of ['unreadable.test', 'unreadable-class.test', 'nothing.test', 'a-only.test', 'nx.test']) for (const [method] of TYPED_CALLS) out.push(await call(resolver, method, name))
+      return out
+    }, { kind })
+    const outcomes = shim as Array<{ error?: { code: string }, value?: unknown }>
+    const at = (name: number, method: string): { error?: { code: string }, value?: unknown } => outcomes[name * TYPED_CALLS.length + TYPED_CALLS.findIndex(([called]) => called === method)] as { error?: { code: string }, value?: unknown }
+    // One record the resolver cannot read fails every call, whatever the type asked.
+    for (const [method] of TYPED_CALLS) expect(at(0, method).error?.code, `unreadable.test ${method}`).toBe('EBADRESP')
+    expect(at(1, 'resolveMx').error?.code).toBe('EBADRESP')
+    expect(at(2, 'resolveMx').error?.code).toBe('ENODATA')
+    // A response of another type: an empty array for the types that allow one, ENODATA for A and NS, EBADRESP for SOA.
+    expect(at(3, 'resolveMx').value).toStrictEqual([])
+    expect(at(3, 'resolveNs').error?.code).toBe('ENODATA')
+    expect(at(3, 'resolveSoa').error?.code).toBe('EBADRESP')
   })
 
   it('lets cancel() fail every query in flight with ECANCELLED, and answers the next as usual', async () => {

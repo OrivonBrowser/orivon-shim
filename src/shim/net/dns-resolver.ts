@@ -17,7 +17,7 @@ import { invalidArgValue } from './dns-args.js'
 import { Channel, QueryFailure } from './dns-client.js'
 import type { ChannelOptions } from './dns-client.js'
 import { asNodeFunction, isBadName, queryError, validateCallback, validateName, wantsTtl } from './dns-errors.js'
-import { shapeAnswers, NoDataError } from './dns-records.js'
+import { BadResponseError, NoDataError, shapeAnswers } from './dns-records.js'
 import { lookupAddresses } from './dns-resolve.js'
 import { formatServer, parseServers } from './dns-servers.js'
 import { serviceName } from './dns-services.js'
@@ -83,8 +83,12 @@ function exchangeFailure (error: unknown, binding: string, hostname: string): un
   return error instanceof QueryFailure ? queryError(error.code, binding, hostname) : error
 }
 
-/** Asks `channel` for `rrtype` records of `wire`, and turns the response into Node's answer for the call `binding` made of `hostname`. */
-async function exchangeAndShape (channel: Channel, rrtype: string, wire: string, binding: string, hostname: string, ttl: boolean): Promise<unknown[]> {
+/**
+ * Asks `channel` for `rrtype` records of `wire`, and turns the response into Node's answer for the call `binding` made of
+ * `hostname`: an array, or for `SOA` the one object. A response with no record of the type is `ENODATA`, one with a record
+ * Node's resolver does not accept is `EBADRESP`.
+ */
+async function exchangeAndShape (channel: Channel, rrtype: string, wire: string, binding: string, hostname: string, ttl: boolean): Promise<unknown> {
   let packet
   try {
     packet = await channel.exchange(rrtype, wire)
@@ -98,12 +102,13 @@ async function exchangeAndShape (channel: Channel, rrtype: string, wire: string,
     return shapeAnswers(rrtype, packet, { ttl })
   } catch (error) {
     if (error instanceof NoDataError) throw queryError('ENODATA', binding, hostname)
+    if (error instanceof BadResponseError) throw queryError('EBADRESP', binding, hostname)
     throw error
   }
 }
 
 /** `resolve<Type>` of `name`: through the browser's lookup for an address record a resolver with no server is asked for, else through the servers. */
-async function resolveRecords (channel: Channel, rrtype: string, binding: string, name: string, ttl: boolean): Promise<unknown[]> {
+async function resolveRecords (channel: Channel, rrtype: string, binding: string, name: string, ttl: boolean): Promise<unknown> {
   if ((rrtype === 'A' || rrtype === 'AAAA') && channel.servers.length === 0) return await lookupAddresses(name, rrtype === 'A' ? 4 : 6, ttl)
   if (channel.servers.length === 0) throw queryError('UNKNOWN_ARES_ERROR', binding, name)
   const wire = wireName(name)
@@ -143,7 +148,8 @@ function arpaName (ip: string): string | undefined {
 /** `reverse(ip)`: the names the address's PTR record points to. */
 async function reverseRecords (channel: Channel, ip: string, arpa: string): Promise<unknown[]> {
   if (channel.servers.length === 0) throw queryError('ENOTFOUND', 'getHostByAddr', ip)
-  return await exchangeAndShape(channel, 'PTR', arpa, 'getHostByAddr', ip, false)
+  // A PTR answer is always an array of names.
+  return await exchangeAndShape(channel, 'PTR', arpa, 'getHostByAddr', ip, false) as unknown[]
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -248,7 +254,7 @@ function callbackMaker (kind: Kind): Query {
     validateName(name)
     validateCallback(callback)
     const channel = this._handle
-    let pending: Promise<unknown[]>
+    let pending: Promise<unknown>
     if (kind.rrtype === undefined) {
       const arpa = arpaName(name)
       if (arpa === undefined) throw invalidAddress(name)
@@ -361,7 +367,7 @@ type QueryMember = Exclude<DefaultMember, 'getServers'>
 export const callbackMembers = boundMembers(callbackClass.Resolver.prototype, callbackDefault) as Record<QueryMember, (...args: unknown[]) => unknown> & { getServers: () => string[] }
 
 /** The same members on the default resolver of the promise form. */
-export const promiseMembers = boundMembers(promiseClass.Resolver.prototype, promisesDefault) as Record<QueryMember, (...args: unknown[]) => Promise<unknown[]>> & { getServers: () => string[] }
+export const promiseMembers = boundMembers(promiseClass.Resolver.prototype, promisesDefault) as Record<QueryMember, (...args: unknown[]) => Promise<unknown>> & { getServers: () => string[] }
 
 /** `dns.setServers(servers)`: a new default resolver for both forms. */
 export const setServers = asNodeFunction((servers: unknown): void => {
