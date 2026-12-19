@@ -342,6 +342,13 @@ describe('what tls.connect sends of the list', () => {
     expect((await dialled({ ca: [SECOND, THIRD] })).ca).toEqual([SECOND, THIRD])
   })
 
+  it('counts the ca of a secureContext as the call\'s own, and sends the list for a context that holds none', async () => {
+    shim.setDefaultCACertificates([FIRST])
+    const own = (await dialled({ secureContext: shim.createSecureContext({ ca: SECOND }) })).ca
+    expect(([] as unknown[]).concat(own).map(String)).toEqual([SECOND])
+    expect((await dialled({ secureContext: shim.createSecureContext({}) })).ca).toBe(shim.getCACertificates('default').join(''))
+  })
+
   it('sends an empty ca for an empty list, which trusts nothing as Node\'s does, and none again after a list replaces it', async () => {
     shim.setDefaultCACertificates([])
     expect((await dialled({})).ca).toEqual([])
