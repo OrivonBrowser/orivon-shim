@@ -18,7 +18,7 @@ export type BrokerListenTlsOptions = Omit<SecureListenOptions, 'port' | 'scope'>
 const NOT_OFFERED: ReadonlyArray<readonly [name: string, why: string]> = [
   ['SNICallback', 'Orivon serves the one certificate it is given and does not offer choosing a certificate by the name a client sent. Pass cert and key, or run one server per name.'],
   ['ALPNCallback', 'Orivon does not offer choosing the protocol with a callback. Pass ALPNProtocols, in order of preference.'],
-  ['secureContext', 'Orivon does not offer a prebuilt context: a native context cannot cross to the broker. Pass its ca, cert, key, pfx and passphrase options instead.'],
+  ['secureContext', 'Orivon does not take a context on a TLS listener. Pass its cert, key, pfx and passphrase options instead.'],
   ['sessionTimeout', 'Orivon does not offer session-resumption options on a TLS listener.'],
   ['ticketKeys', 'Orivon does not offer session-ticket options on a TLS listener.'],
   ['pskCallback', 'Orivon does not offer pre-shared-key TLS.']

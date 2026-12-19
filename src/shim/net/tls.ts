@@ -5,7 +5,8 @@
 // TLSSocket is therefore a net.Socket with a different dial, plus the
 // TLS-shaped members libraries read. ./tls-options.ts translates the
 // options and finishes verification when the app brings its own
-// checkServerIdentity; what cannot cross to the broker refuses by name.
+// checkServerIdentity; what cannot cross to the broker refuses by name. A
+// `secureContext` (./tls-context.ts) stands for the trust, certificate and key it holds.
 //
 // tls.Server is the other direction, over orivon.net.listenSecure: the broker
 // terminates TLS with the app's own certificate and key, and each connection
@@ -23,12 +24,22 @@ import { refuseShim, type OrivonShimError } from '../errors.js'
 import { throwUncaught } from '../uncaught.js'
 import { refusingProxy } from '../unimplemented.js'
 import { checkServerIdentity } from './tls-identity.js'
+import { SecureContext, convertALPNProtocols, createSecureContext, getCiphers, tlsExports } from './tls-context.js'
 import { nodePeerCertificate, planTls, verdictFor, type TlsPlan, type TlsVerdict } from './tls-options.js'
 import { isVerificationCode, verificationError } from './tls-verify-errors.js'
 import { planSecureListen, refuseServerMethod } from './tls-server-options.js'
+import { getCACertificates } from './tls-ca-certificates.js'
+import { setDefaultCACertificates } from './tls-default-ca.js'
+import { ROOT_CERTIFICATES, bundledRootCertificates } from './root-certificates.js'
 import type { SecureConnectOptions } from '../../contracts/capability-api.js'
 import type { SecureHandshake, TcpSocket } from '../../contracts/handles.js'
 import type { AcceptedSecureSocket } from '../../contracts/secure-listen.js'
+
+// The contexts, the ALPN and cipher helpers and the module's default values (./tls-context.ts).
+export {
+  CLIENT_RENEG_LIMIT, CLIENT_RENEG_WINDOW, DEFAULT_CIPHERS, DEFAULT_ECDH_CURVE, DEFAULT_MAX_VERSION, DEFAULT_MIN_VERSION,
+  SecureContext, convertALPNProtocols, createSecureContext, getCiphers
+} from './tls-context.js'
 
 export type TlsConnectOptions = ConnectTarget & { [kDial]?: NetDialFn }
 
@@ -275,6 +286,8 @@ export function createServer (optionsOrListener?: Record<string, unknown> | Secu
 }
 
 export { checkServerIdentity }
+export { getCACertificates, setDefaultCACertificates }
+export { ROOT_CERTIFICATES as rootCertificates }
 
 export function otherTlsMember (prop: string): OrivonShimError {
   return refuseShim(`tls.${prop}`, 'unimplemented',
@@ -286,4 +299,28 @@ export function otherTlsMember (prop: string): OrivonShimError {
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/tls.js'
 
-export default refusingProxy({ connect, TLSSocket, Server, createServer, checkServerIdentity }, otherTlsMember)
+// The default export is built by a function and marked pure, so a bundle that imports only `connect` from here (https
+// does) drops the object, and with it the list of root certificates its getter reads. The object is the one
+// createSecureContext reads the DEFAULT_* values from, so an app's assignment to one reaches it. `rootCertificates` is an
+// accessor that cannot be redefined, as Node's is: assigning to it throws, and the list is built when it is first read.
+// A bundle that names the `rootCertificates` export builds it when this module is evaluated instead (./root-certificates.ts).
+function tlsDefaultExport (): typeof tlsExports {
+  const exported = Object.assign(tlsExports, {
+    connect,
+    TLSSocket,
+    Server,
+    createServer,
+    checkServerIdentity,
+    SecureContext,
+    convertALPNProtocols,
+    createSecureContext,
+    getCiphers,
+    getCACertificates,
+    setDefaultCACertificates
+  })
+  // orivon:locked-global -- the property of the tls object that Node defines as an accessor that cannot be redefined or deleted; the object is no page global
+  Object.defineProperty(exported, 'rootCertificates', { get: bundledRootCertificates, enumerable: true, configurable: false })
+  return exported
+}
+
+export default /* @__PURE__ */ refusingProxy(/* @__PURE__ */ tlsDefaultExport(), otherTlsMember)
