@@ -8,11 +8,12 @@
 
 import { refuseShim } from '../errors.js'
 import { Worker } from '../child-process/thread.js'
+import { isMarkedAsUntransferable, markAsUntransferable } from '../untransferable.js'
 import { NodeMessagePort, createMessageChannel } from '../worker/node-port.js'
 import { WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from '../worker/symbols.js'
 import { nodeModule } from './module-proxy.js'
 
-export { Worker }
+export { Worker, isMarkedAsUntransferable, markAsUntransferable }
 
 const registered = (globalThis as unknown as Record<symbol, WorkerThreadsGlobals | undefined>)[WORKER_THREADS_SYMBOL]
 
@@ -32,16 +33,6 @@ export function getEnvironmentData (key: unknown): unknown {
 export function setEnvironmentData (key: unknown, value: unknown): void {
   if (value === undefined) environmentData.delete(key)
   else environmentData.set(key, value)
-}
-
-const untransferable = new WeakSet<object>()
-
-export function markAsUntransferable (object: unknown): void {
-  if (typeof object === 'object' && object !== null) untransferable.add(object)
-}
-
-export function isMarkedAsUntransferable (object: unknown): boolean {
-  return typeof object === 'object' && object !== null && untransferable.has(object)
 }
 
 export class MessageChannel {

@@ -1259,7 +1259,7 @@
         {
           "level": "partial",
           "members": ["Buffer"],
-          "note": "Every static and prototype method of Node 24, with its argument checks, error codes and messages, the 8 KiB pool and the `base64url` encoding, on the `buffer` package's class. That class keeps its own `_isBuffer` and `TYPED_ARRAY_SUPPORT`, an `isBuffer` that reads `_isBuffer`, and the call form `Buffer(...)` of the package, which does not warn. A string longer than `kStringMaxLength` is the engine's `RangeError`, where Node throws `ERR_STRING_TOO_LONG`. `util.inspect` shows a buffer's extra properties in full only through Node's own inspector.",
+          "note": "Every static and prototype method of Node 24, with its argument checks, error codes and messages, the 8 KiB pool and the `base64url` encoding, on the `buffer` package's class. That class keeps its own `_isBuffer` and `TYPED_ARRAY_SUPPORT`, an `isBuffer` that reads `_isBuffer`, and the call form `Buffer(...)` of the package, which does not warn. A string longer than `kStringMaxLength` is the engine's `RangeError`, where Node throws `ERR_STRING_TOO_LONG`. `util.inspect` shows a buffer's extra properties in full only through Node's own inspector. A transfer through a call the shim does not wrap (the page's own `postMessage`, `structuredClone`, a byte stream) empties every Buffer cut from the pool where Node refuses it with `DataCloneError`; the next small allocation cuts a new pool. The shim's own `MessagePort` and `Worker` refuse it as Node does.",
           "report": "the class is the buffer package's, with Node's methods",
           "absent": false
         },
@@ -1962,8 +1962,8 @@
         {
           "level": "different",
           "members": ["markAsUntransferable", "isMarkedAsUntransferable"],
-          "note": "The mark is recorded and `postMessage` never consults it, so a marked `ArrayBuffer` in a `transferList` is transferred anyway.",
-          "report": "a marked buffer is still transferred",
+          "note": "The `postMessage` of this module's ports and a `Worker`'s `transferList` refuse a marked object with `DataCloneError`, as Node's do. `structuredClone` and the page's own `postMessage` never read the mark, so a marked `ArrayBuffer` transferred there is transferred anyway.",
+          "report": "only this module's ports and Worker read the mark",
           "absent": false
         },
         {

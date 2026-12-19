@@ -13,6 +13,7 @@ import {
   unknownEncoding, validateArray, validateBuffer, validateInteger, validateNumber, validateString
 } from './buffer-errors.js'
 import { installNumberMethods, named } from './buffer-numbers.js'
+import { markAsUntransferable } from '../untransferable.js'
 
 /** What `buffer.constants.MAX_LENGTH` and `kMaxLength` read: 2^53 - 1, as Node 24's. */
 export const K_MAX_LENGTH = 9007199254740991
@@ -258,9 +259,16 @@ export function installNodeBuffer (BufferClass: BufferClassLike, options: NodeBu
     poolSize = BufferClass.poolSize
     allocBuffer = createUnsafeBuffer(poolSize)
     allocPool = allocBuffer.buffer as ArrayBuffer
+    // Every Buffer cut from the pool shares its memory, so a transfer of one would empty them all.
+    markAsUntransferable(allocPool)
     poolOffset = 0
   }
   createPool()
+
+  /** True when `length` more bytes do not fit the pool, or something the shim cannot see (the page's own `postMessage`, a byte stream) has detached it. */
+  function poolNeeded (length: number): boolean {
+    return length > (poolSize - poolOffset) || allocPool.byteLength === 0
+  }
 
   function alignPool (): void {
     // Ensure aligned slices.
@@ -279,7 +287,7 @@ export function installNodeBuffer (BufferClass: BufferClassLike, options: NodeBu
   function allocate (size: number): BufferValue {
     if (size <= 0) return new FastBuffer()
     if (size < (BufferClass.poolSize >>> 1)) {
-      if (size > (poolSize - poolOffset)) createPool()
+      if (poolNeeded(size)) createPool()
       const buffer = new FastBuffer(allocPool, poolOffset, size)
       poolOffset += size
       alignPool()
@@ -301,7 +309,7 @@ export function installNodeBuffer (BufferClass: BufferClassLike, options: NodeBu
     length *= 4 // Max length (4 bytes per character)
     if (length >= maxLength) length = encodedLength(string, encoding) // Actual length
     if (length >= maxLength) return createFromString(string, encoding, length)
-    if (length > (poolSize - poolOffset)) createPool()
+    if (poolNeeded(length)) createPool()
     const actual = writeEncoded(allocBuffer, encoding, string, poolOffset, length)
     const buffer = new FastBuffer(allocPool, poolOffset, actual)
     poolOffset += actual
@@ -347,7 +355,7 @@ export function installNodeBuffer (BufferClass: BufferClassLike, options: NodeBu
   function fromArrayLike (source: ArrayLike<number>): BufferValue {
     if (source.length <= 0) return new FastBuffer()
     if (source.length < (BufferClass.poolSize >>> 1)) {
-      if (source.length > (poolSize - poolOffset)) createPool()
+      if (poolNeeded(source.length)) createPool()
       const buffer = new FastBuffer(allocPool, poolOffset, source.length)
       buffer.set(source, 0)
       poolOffset += source.length

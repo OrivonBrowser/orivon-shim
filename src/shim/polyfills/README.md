@@ -12,7 +12,7 @@ loads: `tty`, `readline`, `http2`, `diagnostics_channel`, `async_hooks`, `perf_h
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
 [`../unimplemented.ts`](../unimplemented.ts), [`../uncaught.ts`](../uncaught.ts) (the callbacks of `pbkdf2` and
 `randomInt`) and [`../virtual-root.ts`](../virtual-root.ts)
-(`os.ts`'s `homedir()`/`tmpdir()`); `module.ts` also on [`../addon/`](../addon/), which installs
+(`os.ts`'s `homedir()`/`tmpdir()`) and [`../untransferable.ts`](../untransferable.ts) (the pool of `buffer-node.ts`, and the marks of `worker-threads.ts`); `module.ts` also on [`../addon/`](../addon/), which installs
 `process.dlopen` when it loads, and on [`../module-map.ts`](../module-map.ts) for
 `builtinModules`; `worker-threads.ts` also on [`../child-process/`](../child-process/)'s
 `thread.ts` for `Worker` and [`../worker/`](../worker/)'s `node-port.ts` (the Node-shaped

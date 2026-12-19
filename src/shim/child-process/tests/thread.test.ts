@@ -9,6 +9,8 @@ import { OrivonShimError } from '../../errors.js'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
 import type { NodeMessagePort } from '../../worker/node-port.js'
 import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from '../../worker/symbols.js'
+import { Buffer } from '../../polyfills/buffer.js'
+import { markAsUntransferable } from '../../untransferable.js'
 import { fork } from '../fork.js'
 import { hasChildHost } from '../host-client.js'
 import { Worker } from '../thread.js'
@@ -99,6 +101,31 @@ describe('Worker', () => {
       caught = error
     }
     expect((caught as { name?: string } | undefined)?.name).toBe('DataCloneError')
+  })
+
+  it("refuses a transferList that names the Buffer pool or any object marked untransferable, as Node's does, before it starts a thread", async () => {
+    const pooled = Buffer.from('abc')
+    const own = new ArrayBuffer(8)
+    markAsUntransferable(own)
+    threadModules.set(`${ORIGIN}/never-started.js`, () => {})
+    const started = workers.length
+    for (const transferList of [[pooled.buffer], [own]]) {
+      let caught: unknown
+      try { new Worker('/never-started.js', { transferList }) } catch (error) { caught = error }
+      expect(caught).toBeInstanceOf(DOMException)
+      expect(caught).toMatchObject({ name: 'DataCloneError', code: 25, message: 'Cannot transfer object of unsupported type.' })
+    }
+    expect(workers).toHaveLength(started)
+    expect(pooled.buffer.byteLength).toBe(8192)
+    expect(own.byteLength).toBe(8)
+
+    // Its own channel to the thread refuses the same transfer, and the Buffer pool survives it.
+    threadModules.set(`${ORIGIN}/quiet.js`, (scope) => { threadGlobals(scope).parentPort.on('message', () => {}) })
+    const worker = new Worker('/quiet.js')
+    expect(() => { worker.postMessage(pooled, [pooled.buffer]) }).toThrow(expect.objectContaining({ name: 'DataCloneError', code: 25 }) as Error)
+    expect(() => { worker.postMessage(own, [own]) }).toThrow(expect.objectContaining({ name: 'DataCloneError', code: 25 }) as Error)
+    expect(Buffer.from('still works').toString()).toBe('still works')
+    await worker.terminate()
   })
 
   it('does not reject workerData over a port that is also named in transferList: the port is real and transferable, not something to clone', async () => {
