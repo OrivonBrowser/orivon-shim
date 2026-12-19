@@ -26,8 +26,9 @@ function toggleOf (toggle: unknown): boolean {
 }
 
 /** A property that is always the row's own, even for a column named `__proto__`. */
-function setOwn (target: object, key: string, value: unknown): void {
-  Object.defineProperties(target, { [key]: { value, enumerable: true, writable: true, configurable: true } })
+function setOwn (row: object, key: string, value: unknown): void {
+  // orivon:locked-global -- `row` is a result row an app is handed, never a page global; the column's name is the key, so it cannot be spelled as a literal, and the property is writable and configurable
+  Object.defineProperties(row, { [key]: { value, enumerable: true, writable: true, configurable: true } })
 }
 
 export class Statement {

@@ -12,11 +12,18 @@
  * deliberate lock, and the same paste is available to the next global.
  *
  * SCOPE: the directories whose code can reach a page's global object. It
- * reads descriptors on `Object.defineProperty` and nothing else --
- * `Object.freeze` is left alone, being a legitimate way to seal a capability
- * object that hangs beneath the allowlisted `orivon`. Regex, not an AST: a guard
- * here imports `node:*` builtins only, and `typescript@7` is the Go port, whose
- * `createSourceFile` does not exist.
+ * reads the descriptors of `Object.defineProperty`, `Reflect.defineProperty`
+ * and `Object.defineProperties` and nothing else -- `Object.freeze` is left
+ * alone, being a legitimate way to seal a capability object that hangs beneath
+ * the allowlisted `orivon`. Regex, not an AST: a guard here imports `node:*`
+ * builtins only, and `typescript@7` is the Go port, whose `createSourceFile`
+ * does not exist.
+ *
+ * A call it cannot read -- a computed name, a descriptor map held in a variable,
+ * a target that is not a plain identifier -- fails, with one way out: when its
+ * target is not a page global (`target`, `window`, `globalThis`, `self`), a
+ * `// orivon:locked-global -- <why>` directly above it records the exemption
+ * and its reason. A call on a page global that it cannot read always fails.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -51,7 +58,16 @@ const PRAGMA_WITH_REASON = /orivon:locked-global\s*--\s*(\S.*?)\s*$/
 
 const SOURCE_EXTENSION = /\.(ts|tsx|mts|cts|js|mjs|cjs)$/
 const DECLARATION_FILE = /\.d\.ts$/
-const CALL = 'Object.defineProperty('
+
+/**
+ * The calls it reads. `one` takes `(target, name, descriptor)`, `many` takes
+ * `(target, { name: descriptor, ... })`.
+ */
+const CALLS = [
+  { text: 'Object.defineProperty(', many: false },
+  { text: 'Reflect.defineProperty(', many: false },
+  { text: 'Object.defineProperties(', many: true }
+]
 
 /** True once the descriptor says so in as many words. */
 const EXPLICIT_FALSE = /\b(writable|configurable)\s*:\s*false\b/
@@ -85,7 +101,7 @@ export function blankComments (text) {
   return out
 }
 
-/** The argument text between `Object.defineProperty(` and its matching `)`, or undefined if unbalanced. */
+/** The argument text between a call's `(` and its matching `)`, or undefined if unbalanced. */
 function argumentsAt (text, open) {
   let depth = 0
   for (let i = open; i < text.length; i++) {
@@ -96,6 +112,37 @@ function argumentsAt (text, open) {
     }
   }
   return undefined
+}
+
+/**
+ * `text` cut at the commas outside every bracket and string, or undefined when
+ * a bracket or a string never closes: a call it cannot cut is one it cannot read.
+ */
+function splitTopLevel (text) {
+  const parts = []
+  let depth = 0
+  let quote = null
+  let start = 0
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]
+    if (quote !== null) {
+      if (char === '\\') i++
+      else if (char === quote) quote = null
+    } else if (char === '"' || char === "'" || char === '`') {
+      quote = char
+    } else if (char === '(' || char === '[' || char === '{') {
+      depth++
+    } else if (char === ')' || char === ']' || char === '}') {
+      depth--
+      if (depth < 0) return undefined
+    } else if (char === ',' && depth === 0) {
+      parts.push(text.slice(start, i))
+      start = i + 1
+    }
+  }
+  if (quote !== null || depth !== 0) return undefined
+  parts.push(text.slice(start))
+  return parts
 }
 
 const ARGUMENTS = /^\s*([A-Za-z_$][\w$]*)\s*,\s*(['"`])([^'"`]*)\2\s*,\s*([\s\S]*)$/
@@ -114,6 +161,60 @@ const ARGUMENTS = /^\s*([A-Za-z_$][\w$]*)\s*,\s*(['"`])([^'"`]*)\2\s*,\s*([\s\S]
  * anything it cannot read).
  */
 const SYMBOL_ARGUMENTS = /^\s*([A-Za-z_$][\w$]*)\s*,\s*Symbol\.for\(\s*(['"`])([^'"`]*)\2\s*\)\s*,\s*([\s\S]*)$/
+
+const IDENTIFIER = /^[A-Za-z_$][\w$]*$/
+
+/** One `name: descriptor` of a descriptor map: the name a plain identifier or a quoted literal. */
+const MAP_ENTRY = /^\s*(?:([A-Za-z_$][\w$]*)|(['"`])([^'"`]*)\2)\s*:\s*([\s\S]*?)\s*$/
+
+/** An identifier that names a page global and is not a member (`event.target` is a property, not the global). */
+const GLOBAL_TARGET_WORD = new RegExp(`(?<![\\w$.])(?:${[...GLOBAL_TARGETS].join('|')})(?![\\w$])`)
+
+/** A short, one-line form of source text, to name what a call could not be read for. */
+function shorten (text) {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  return flat.length > 40 ? `${flat.slice(0, 37)}...` : flat
+}
+
+/**
+ * What one call holds, read from its argument text: `entries` (each
+ * `{ target, property, descriptor }` it defines), `skip` (a shape this rule does
+ * not reach), or `unread` with what it could not read and `exemptable`, whether
+ * a pragma may clear it. Only a call whose target it could cut out and found not
+ * to name a page global is exemptable: whatever it cannot read on a page global
+ * stays a failure.
+ */
+function readCall (args, many) {
+  if (args === undefined) return { unread: true, what: '(unbalanced)', exemptable: false }
+  const parts = splitTopLevel(args)
+  const target = parts?.[0]?.trim() ?? ''
+  const unread = {
+    unread: true,
+    what: shorten(parts?.[1] ?? args),
+    exemptable: parts !== undefined && target !== '' && !GLOBAL_TARGET_WORD.test(target)
+  }
+
+  if (!many) {
+    if (SYMBOL_ARGUMENTS.test(args)) return { skip: true } // see SYMBOL_ARGUMENTS's own doc
+    const parsed = ARGUMENTS.exec(args)
+    if (parsed === null) return unread
+    return { entries: [{ target: parsed[1], property: parsed[3], descriptor: parsed[4] }] }
+  }
+
+  const map = (parts?.[1] ?? '').trim()
+  if (parts === undefined || !IDENTIFIER.test(target) || !map.startsWith('{') || !map.endsWith('}')) return unread
+  if (parts.slice(2).some((rest) => rest.trim() !== '')) return unread
+  const items = splitTopLevel(map.slice(1, -1))
+  if (items === undefined) return unread
+  const entries = []
+  for (const item of items) {
+    if (item.trim() === '') continue // a trailing comma
+    const entry = MAP_ENTRY.exec(item)
+    if (entry === null) return unread // a computed name, a shorthand, a spread, a method
+    entries.push({ target, property: entry[1] ?? entry[3], descriptor: entry[4] })
+  }
+  return { entries }
+}
 
 /**
  * Whether this call locks a global, given its target, property name and
@@ -149,8 +250,12 @@ function pragmaAbove (lines, line) {
  *   unparsed: Array<{file: string, line: number}>,
  *   unreadable: Array<{file: string, error: string}>, error?: string }}
  *   Every array sorted by path then line. `unparsed` is a call this guard
- *   could not read -- a computed property name, an unbalanced paren -- and
- *   it FAILS, because a call it cannot read is one it cannot clear.
+ *   could not read -- a computed property name, a descriptor map in a variable,
+ *   an unbalanced paren -- and it FAILS, because a call it cannot read is one
+ *   it cannot clear. The one exception is such a call on something that is not
+ *   a page global with a reasoned pragma above it: that is `exempted` (its
+ *   `property` is the text it could not read), and a bare pragma is
+ *   `unjustified`.
  */
 export function checkPageGlobals (root) {
   const offenders = []
@@ -194,25 +299,31 @@ export function checkPageGlobals (root) {
     const blanked = blankComments(text)
     const lines = text.split('\n')
 
-    for (let at = blanked.indexOf(CALL); at !== -1; at = blanked.indexOf(CALL, at + 1)) {
-      const open = at + CALL.length - 1
-      const line = blanked.slice(0, at).split('\n').length
-      const args = argumentsAt(blanked, open)
-      if (args !== undefined && SYMBOL_ARGUMENTS.test(args)) continue // see SYMBOL_ARGUMENTS's own doc
-      const parsed = args === undefined ? null : ARGUMENTS.exec(args)
-      if (parsed === null) {
-        unparsed.push({ file, line })
-        continue
+    for (const { text: call, many } of CALLS) {
+      for (let at = blanked.indexOf(call); at !== -1; at = blanked.indexOf(call, at + 1)) {
+        const line = blanked.slice(0, at).split('\n').length
+        const read = readCall(argumentsAt(blanked, at + call.length - 1), many)
+        if (read.skip === true) continue
+
+        if (read.unread === true) {
+          // A call it cannot read is cleared only by a pragma with a reason, and only off a page global.
+          const pragma = read.exemptable ? pragmaAbove(lines, line) : undefined
+          if (pragma === undefined) unparsed.push({ file, line })
+          else if (pragma === null) unjustified.push({ file, line, property: read.what })
+          else exempted.push({ file, line, property: read.what, reason: pragma })
+          continue
+        }
+
+        for (const { target, property, descriptor } of read.entries) {
+          const reason = violation(target, property, descriptor)
+          if (reason === undefined) continue
+
+          const pragma = pragmaAbove(lines, line)
+          if (pragma === undefined) offenders.push({ file, line, property, reason })
+          else if (pragma === null) unjustified.push({ file, line, property })
+          else exempted.push({ file, line, property, reason: pragma })
+        }
       }
-
-      const [, targetName, , property, descriptor] = parsed
-      const reason = violation(targetName, property, descriptor)
-      if (reason === undefined) continue
-
-      const pragma = pragmaAbove(lines, line)
-      if (pragma === undefined) offenders.push({ file, line, property, reason })
-      else if (pragma === null) unjustified.push({ file, line, property })
-      else exempted.push({ file, line, property, reason: pragma })
     }
   }
 
@@ -255,21 +366,27 @@ if (isInvokedDirectly(import.meta.url)) {
     }
 
     if (result.unjustified.length > 0) {
-      console.error('\nA locked global exempted with no reason given:\n')
+      console.error('\nA locked global, or a call this guard cannot read, exempted with no reason given:\n')
       for (const { file, line, property } of result.unjustified) {
         console.error(`  ${file}:${line}  ${property}`)
       }
       console.error('\nWrite `// orivon:locked-global -- <why this one cannot carry the platform\'s' +
-        "\ndescriptor>`. A bare pragma would make the exemption free, and an exemption that costs" +
-        '\nnothing stops meaning anything.\n')
+        "\ndescriptor, or why this object is not a page global>`. A bare pragma would make the" +
+        '\nexemption free, and an exemption that costs nothing stops meaning anything.\n')
     }
 
     if (result.unparsed.length > 0) {
-      console.error('\nObject.defineProperty calls this guard could not read -- a computed property' +
-        '\nname, or an unbalanced paren. A call it cannot read is one it cannot clear:\n')
+      console.error('\nObject.defineProperty, Reflect.defineProperty and Object.defineProperties calls' +
+        '\nthis guard could not read -- a computed property name, a descriptor map held in a variable,' +
+        '\na target that is not a plain identifier, an unbalanced paren. A call it cannot read is one' +
+        '\nit cannot clear:\n')
       for (const { file, line } of result.unparsed) console.error(`  ${file}:${line}`)
-      console.error('\nSpell the property name as a literal, or move the call out of these' +
-        ` directories\n(${SCANNED_DIRECTORIES.join(', ')}).\n`)
+      console.error('\nSpell the property name as a literal. Or, when the target is not a page global, write' +
+        "\n`// orivon:locked-global -- <why this object is not a page global>` directly above the call:" +
+        '\nthe reason is recorded as an exemption, and a bare pragma fails. A call whose target is a' +
+        '\npage global (`target`, `window`, `globalThis`, `self`) is never exempted, with any pragma:' +
+        '\nspell its names as literals, or move the call out of these directories' +
+        `\n(${SCANNED_DIRECTORIES.join(', ')}).\n`)
     }
 
     if (result.unreadable.length > 0) {

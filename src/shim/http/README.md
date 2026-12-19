@@ -93,6 +93,13 @@ http server attaches to a connection on `'connection'`, which the secure listene
 `'secureConnection'` with the same socket, so a connection is served once, and `instanceof tls.Server`
 is false.
 
+**The `blockList` option goes where Node sends it.** `http.request` and `http.get` hand it to the plain socket they open,
+the agent's own options overriding the request's, so a listed address ends the request with `ERR_IP_BLOCKED` and a value
+that is no `net.BlockList` throws out of the call; every request opens its own socket, so none is exempt as a reused
+socket of Node's is. `https.createServer` takes it as `net.createServer` does and keeps it as `server.blockList`
+(`ERR_INVALID_ARG_TYPE` for a value that is no list), since Node's `https.Server` is a `tls.Server`. The https client and
+`http.createServer` ignore it, as Node's do: [`../net/README.md`](../net/README.md) says what the list checks.
+
 **`http.WebSocket` is the WHATWG client over this package's own `request`**, never the page's `WebSocket`: the opening
 handshake is an ordinary request with `Upgrade: websocket` (to `http.request` for `ws:`, to `https.request` for
 `wss:`), so it needs the same `orivon.net` grant and the browser checks a `wss:` certificate as it does for any request.

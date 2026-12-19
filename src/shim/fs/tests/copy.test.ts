@@ -189,7 +189,7 @@ describe('fs.cp', () => {
     await seedTree(promises)
     const error = await rejection(promises.cp('src', 'dst'))
     expect(error).toMatchObject({ code: 'ERR_FS_EISDIR', syscall: 'cp', path: 'src' })
-    expect(error.message).toBe('Path is a directory: cp returned EISDIR (src is a directory (not copied))')
+    expect(error.message).toBe('Path is a directory: cp returned EISDIR (src is a directory (not copied)) src')
     expect(await real.existsOnDisk('dst')).toBe(false)
   })
 
@@ -220,7 +220,7 @@ describe('fs.cp', () => {
     expect(await promises.readFile('b.txt', 'utf8')).toBe('old')
     const error = await rejection(promises.cp('a.txt', 'b.txt', { force: false, errorOnExist: true }))
     expect(error).toMatchObject({ code: 'ERR_FS_CP_EEXIST', syscall: 'cp' })
-    expect(error.message).toBe('Target already exists: cp returned EEXIST (b.txt already exists)')
+    expect(error.message).toBe('Target already exists: cp returned EEXIST (b.txt already exists) b.txt')
     expect(await promises.readFile('b.txt', 'utf8')).toBe('old')
   })
 
@@ -248,7 +248,7 @@ describe('fs.cp', () => {
     expect(await rejection(promises.cp('file.txt', `${VIRTUAL_ROOT}/file.txt`))).toMatchObject({ code: 'ERR_FS_CP_EINVAL' })
     const inside = await rejection(promises.cp('src', 'src/sub/copy', { recursive: true }))
     expect(inside).toMatchObject({ code: 'ERR_FS_CP_EINVAL' })
-    expect(inside.message).toBe('Invalid src or dest: cp returned EINVAL (cannot copy src to a subdirectory of self src/sub/copy)')
+    expect(inside.message).toBe('Invalid src or dest: cp returned EINVAL (cannot copy src to a subdirectory of self src/sub/copy) src/sub/copy')
     expect(await rejection(promises.cp(VIRTUAL_ROOT, 'backup', { recursive: true }))).toMatchObject({ code: 'ERR_FS_CP_EINVAL' })
     expect(await listTree(promises, 'src')).toEqual(TREE)
     expect(await promises.readFile('file.txt', 'utf8')).toBe('f')
@@ -308,11 +308,11 @@ describe('fs.cp', () => {
 })
 
 describe('fs.mkdtemp', () => {
-  it('makes a new folder named the prefix and twelve random characters, and returns its path', async () => {
+  it('makes a new folder named the prefix and six random characters, and returns its path', async () => {
     const { promises, disk: real } = await load()
     await promises.mkdir('work')
     const path = await promises.mkdtemp('work/job-') as string
-    expect(path).toMatch(/^work\/job-[A-Za-z0-9]{12}$/)
+    expect(path).toMatch(/^work\/job-[A-Za-z0-9]{6}$/)
     expect((await promises.stat(path)).isDirectory()).toBe(true)
     expect(await real.existsOnDisk(path)).toBe(true)
     expect(await promises.readdir(path)).toEqual([])
@@ -338,9 +338,9 @@ describe('fs.mkdtemp', () => {
     const { fs } = await load()
     const { error, value } = await called((done) => { fs.mkdtemp('cb-', done) })
     expect(error).toBeNull()
-    expect(value).toMatch(/^cb-[A-Za-z0-9]{12}$/)
+    expect(value).toMatch(/^cb-[A-Za-z0-9]{6}$/)
     const buffered = await called((done) => { fs.mkdtemp('buf-', { encoding: 'buffer' }, done) })
-    expect(Buffer.from(buffered.value as Uint8Array).toString()).toMatch(/^buf-[A-Za-z0-9]{12}$/)
+    expect(Buffer.from(buffered.value as Uint8Array).toString()).toMatch(/^buf-[A-Za-z0-9]{6}$/)
     const asString = await called((done) => { fs.mkdtemp('str-', 'utf8', done) })
     expect(asString.value).toMatch(/^str-/)
   })
@@ -348,11 +348,11 @@ describe('fs.mkdtemp', () => {
   it('draws again when a name is taken, and gives up with EEXIST when every draw is taken', async () => {
     const { promises, disk: real } = await load()
     const zeros = (array: Uint8Array): Uint8Array => array.fill(0)
-    await promises.mkdir('x-AAAAAAAAAAAA')
+    await promises.mkdir('x-AAAAAA')
     const spy = vi.spyOn(globalThis.crypto, 'getRandomValues')
     spy.mockImplementationOnce(zeros as never)
     const path = await promises.mkdtemp('x-') as string
-    expect(path).not.toBe('x-AAAAAAAAAAAA')
+    expect(path).not.toBe('x-AAAAAA')
     expect(await real.existsOnDisk(path)).toBe(true)
     spy.mockImplementation(zeros as never)
     expect(await rejection(promises.mkdtemp('x-'))).toMatchObject({ code: 'EEXIST', syscall: 'mkdtemp' })

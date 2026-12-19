@@ -45,19 +45,36 @@ function consumer (specifier: string, call: string): string {
 }
 
 describe('a bundled CommonJS require() names the gap (A287)', () => {
-  it('os (nodeModule-generic bucket): require(\'os\').userInfo() refuses by name', async () => {
-    const result = await runBundledConsumer(consumer('os', 'mod.userInfo()'))
-    expect(result).toMatchObject({ name: 'OrivonShimError', api: 'os.userInfo' })
+  it('vm (nodeModule-generic bucket): require(\'vm\').measureMemory() refuses by name', async () => {
+    const result = await runBundledConsumer(consumer('vm', 'mod.measureMemory()'))
+    expect(result).toMatchObject({ name: 'OrivonShimError', api: 'vm.measureMemory' })
   })
 
-  it('net (custom-classify bucket): require(\'net\').getDefaultAutoSelectFamily() refuses by name', async () => {
-    const result = await runBundledConsumer(consumer('net', 'mod.getDefaultAutoSelectFamily()'))
-    expect(result).toMatchObject({ name: 'OrivonShimError', api: 'net.getDefaultAutoSelectFamily' })
+  it('net (custom-classify bucket): require(\'net\')._createServerHandle() refuses by name', async () => {
+    const result = await runBundledConsumer(consumer('net', 'mod._createServerHandle()'))
+    expect(result).toMatchObject({ name: 'OrivonShimError', api: 'net._createServerHandle' })
+  })
+
+  it('net: require(\'net\').getDefaultAutoSelectFamily() runs and answers as Node does', async () => {
+    const result = await runBundledConsumer(`
+      const mod = require('net');
+      globalThis.__A287_RESULT = { name: typeof mod.getDefaultAutoSelectFamily, api: mod.getDefaultAutoSelectFamily(), message: undefined }
+    `)
+    expect(result).toMatchObject({ name: 'function', api: true })
   })
 
   it('a built member is unaffected: require(\'os\').hostname() still runs', async () => {
     const result = await runBundledConsumer(consumer('os', 'mod.hostname()'))
     expect(result.name).toBe('no-throw')
+  })
+
+  it('the members os gained are on the namespace a bundled require() hands out: userInfo() answers and constants is the table', async () => {
+    const result = await runBundledConsumer(`
+      const mod = require('os');
+      try { globalThis.__A287_RESULT = { name: typeof mod.userInfo().uid, api: [typeof mod.constants.signals, mod.devNull, mod.machine()].join(), message: undefined } }
+      catch (error) { globalThis.__A287_RESULT = { name: error.name, api: error.api, message: error.message } }
+    `)
+    expect(result).toMatchObject({ name: 'number', api: 'object,/dev/null,x86_64' })
   })
 
   it('a member real only on the shim\'s default export still resolves through the namespace: require(\'util\').isArray works', async () => {
