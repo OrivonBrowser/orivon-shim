@@ -278,7 +278,7 @@ export interface SecureContextConstructor {
 }
 
 /** `tls.SecureContext`: callable with or without `new`, as Node's. */
-export const SecureContext: SecureContextConstructor = Object.defineProperty(function secureContext (this: unknown, secureProtocol?: unknown, secureOptions?: unknown, minVersion?: unknown, maxVersion?: unknown): SecureContextInstance {
+function secureContext (this: unknown, secureProtocol?: unknown, secureOptions?: unknown, minVersion?: unknown, maxVersion?: unknown): SecureContextInstance {
   if (!(this instanceof SecureContext)) return Reflect.construct(SecureContext, [secureProtocol, secureOptions, minVersion, maxVersion]) as SecureContextInstance
   const self = this as SecureContextInstance
   if (secureProtocol) {
@@ -300,7 +300,9 @@ export const SecureContext: SecureContextConstructor = Object.defineProperty(fun
     self.context.setOptions(secureOptions)
   }
   return self
-}, 'name', { value: 'SecureContext', configurable: true }) as unknown as SecureContextConstructor
+}
+
+export const SecureContext: SecureContextConstructor = Object.defineProperty(secureContext, 'name', { value: 'SecureContext', configurable: true }) as unknown as SecureContextConstructor
 
 /** Node's `processCiphers`: the cipher list and the TLS 1.3 suites a `ciphers` string names, refused when it names none. */
 function processCiphers (ciphers: unknown): { cipherList: string, cipherSuites: string } {
