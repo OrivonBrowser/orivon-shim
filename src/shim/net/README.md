@@ -2,7 +2,7 @@
 
 **What lives here.** Everything built on `orivon.net`: `net.Socket`/`net.Server`, `tls`
 (`TLSSocket` over `connectSecure`, `tls.Server` over `listenSecure`), `dgram` over `udpBind`, and
-`dns.lookup` over `lookup`.
+`dns`'s address calls over `lookup`.
 
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
 [`../node-errors.ts`](../node-errors.ts), [`../unimplemented.ts`](../unimplemented.ts),
@@ -116,3 +116,27 @@ port still get Node's `EADDRINUSE`.
 
 **[`dgram-socket.ts`](dgram-socket.ts) validates a send before the broker sees it**, as Node does:
 the broker's write path drops a malformed datagram silently.
+
+### `dns`: the result order, the address resolvers and the constants
+
+**[`dns-order.ts`](dns-order.ts) holds the result order, one setting per realm.** `lookup` arranges the addresses
+`orivon.net.lookup` gave by the call's `order`, else its `verbatim` flag (`false` is `ipv4first`), else the default
+(`verbatim`, Node 24's): `verbatim` is the resolver's own order, the other two put one family first and keep the resolver's
+order inside each. `dns`, `dns.promises` and `dns/promises` share the functions that read and set it. A bad `order`
+or `verbatim` throws Node's error at the call, before anything is asked. The order reaches `lookup` only: a connection the
+browser opens by name picks its own address.
+
+**[`dns-resolve.ts`](dns-resolve.ts) answers `resolve4`, `resolve6` and `resolve` for A and AAAA with the same
+`orivon.net.lookup`**, through [`dns-broker.ts`](dns-broker.ts), which also words a denial, so a refused name reads as it
+does for `lookup`. The browser has no DNS client an app can address, so a query is the lookup of the name with the addresses
+of the other family dropped. The failures are Node's resolver's, not `getaddrinfo`'s: `queryA ENOTFOUND host` and
+`queryAaaa ENOTFOUND host` for a name that does not exist, `ENODATA` for one with no address of the family, `EBADNAME` for
+what c-ares refuses before it asks (an empty label, a label past 63 characters, a space, an IPv6 literal), `ETIMEOUT` and
+`ESERVFAIL` for the browser's own failures, `errno` present and `undefined`, the callback given the error alone. A refusal
+stays `denied`. The answer has no time to live, so `{ ttl: true }` gives `ttl: 0`, the value Node itself gives an answer from
+a hosts file, which tells a cache to ask again. `localhost` and names under it answer loopback without asking the browser,
+as Node does. Every record type that needs a DNS client (`resolveMx`, `resolveTxt`, `reverse`, `Resolver`, ...) still refuses
+by name, and so does `resolve` of such a type.
+
+**[`dns-constants.ts`](dns-constants.ts) holds the 27 values `dns` exports as data**, Node 24's own; `dns/promises` and
+`dns.promises` hold the 24 error codes and not the three hint flags, as Node's do.

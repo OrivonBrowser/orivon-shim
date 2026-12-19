@@ -14,22 +14,30 @@
 //
 // d-0031/A193: a lookup denied because only https.connect is held now
 // NAMES that reason too, without the broker's own 'denied' reply saying
-// anything new -- see describeLookupDenial below for how and why.
+// anything new -- see describeLookupDenial in dns-broker.ts for how and why.
 //
 // NO SECOND ROUND TRIP: orivon.net.lookup returns every resolved address
 // in resolver order (capability-api.ts's own doc on this). `{ all: true }`
 // is that array, filtered by `family` when asked; the default single-result
 // shape is its first entry.
 
-import { getOrivon } from '../orivon-global.js'
 import { systemError, toNodeError } from '../node-errors.js'
 import { isIP } from './isip.js'
 import { refusingProxy } from '../unimplemented.js'
 import { refuseShim } from '../errors.js'
 import type { LookupAddress } from '../../contracts/handles.js'
 import { fromEventLoop } from '../uncaught.js'
+import { brokerAddresses } from './dns-broker.js'
+import { DNS_CONSTANTS, ERROR_CODES } from './dns-constants.js'
+import { getDefaultResultOrder, inOrder, lookupOrder, setDefaultResultOrder } from './dns-order.js'
+import type { ResultOrder } from './dns-order.js'
+import { resolve, resolve4, resolve4Promise, resolve6, resolve6Promise, resolvePromise } from './dns-resolve.js'
 
-/** `hints`, `verbatim` and `order` are accepted and ignored: the broker's resolver order is what comes back. */
+export { ADDRCONFIG, ALL, V4MAPPED, NODATA, FORMERR, SERVFAIL, NOTFOUND, NOTIMP, REFUSED, BADQUERY, BADNAME, BADFAMILY, BADRESP, CONNREFUSED, TIMEOUT, EOF, FILE, NOMEM, DESTRUCTION, BADSTR, BADFLAGS, NONAME, BADHINTS, NOTINITIALIZED, LOADIPHLPAPI, ADDRGETNETWORKPARAMS, CANCELLED } from './dns-constants.js'
+export { getDefaultResultOrder, setDefaultResultOrder } from './dns-order.js'
+export { resolve, resolve4, resolve6 } from './dns-resolve.js'
+
+/** `hints` is accepted and ignored: the broker's resolver is what answers. `order` and `verbatim` arrange the answers (dns-order.ts). */
 export interface LookupOptions {
   family?: number | 'IPv4' | 'IPv6'
   all?: boolean
@@ -63,64 +71,9 @@ function normaliseOptions (options: unknown): LookupOptions {
   return {}
 }
 
-/** True for a value shaped enough like a 'denied' rejection to be worth enriching below -- the real, closed-enum validation still happens downstream in toNodeError's own isOrivonError, which this does not attempt to duplicate. */
-function looksDenied (error: unknown): error is { name?: unknown, code: 'denied' } {
-  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'denied'
-}
-
-/**
- * Names a `net.lookup` 'denied' for a ported app's benefit, WITHOUT the
- * broker's own reply saying anything new. `checkLookup` (../broker/policy/
- * lookup.ts) answers the same uniform, detail-free 'denied' regardless of
- * WHY -- no held network grant at all, a held grant whose pattern does not
- * name this host, or (d-0031, docs/open-questions.md A190/A193) a held
- * `https.connect` that was never eligible in the first place, because
- * `checkConnectSecure` verifies by certificate and never resolves a name.
- * Telling the last of those apart from the other two needs information the
- * broker's reply is not allowed to carry -- so this reads
- * `orivon.app.grants()` instead, which the app already has a standing,
- * legitimate right to query about ITSELF (capability-api.ts's own
- * `OrivonApp.grants`), rather than inventing a new channel from the broker.
- *
- * BEST-EFFORT ONLY. A `grants()` failure, or a held-grant set that does not
- * match the https-connect-only shape, falls back to the ordinary generic
- * message -- this must never replace or hide the real denial with a guess
- * that turns out wrong, only add to it when the answer is certain.
- */
-async function describeLookupDenial (hostname: string): Promise<string> {
-  try {
-    const held = await getOrivon().app.grants()
-    const hasRawConnect = held.some((grant) => grant.capability === 'tcp.connect' || grant.capability === 'udp.send')
-    const hasHttpsOnly = !hasRawConnect && held.some((grant) => grant.capability === 'https.connect')
-    if (hasHttpsOnly) {
-      return `orivon-node-shim: getaddrinfo denied ${hostname} -- https.connect does not authorise DNS ` +
-        'lookup (it verifies by certificate, never by resolved address); hold tcp.connect or udp.send ' +
-        'to resolve a hostname (docs/open-questions.md A193)'
-    }
-  } catch {
-    // Best-effort context only, per this function's own header -- a
-    // grants() failure must not replace or hide the real lookup denial.
-  }
-  return `orivon-node-shim: getaddrinfo denied ${hostname}`
-}
-
 /** orivon.net.lookup's own resolved order, narrowed to `options.family` when given -- no second round trip either way (this file's own header). */
 async function resolveAddresses (hostname: string, options: LookupOptions): Promise<readonly LookupAddress[]> {
-  let addresses: readonly LookupAddress[]
-  try {
-    addresses = await getOrivon().net.lookup({ hostname })
-  } catch (error) {
-    if (looksDenied(error)) {
-      // Read, never spread: a real `Error` instance keeps `message` (and,
-      // absent an explicit override, `name`) as OWN but NON-ENUMERABLE
-      // properties, so `{ ...error }` silently drops them -- a plain
-      // property read does not, regardless of enumerability or where in
-      // the prototype chain the value sits.
-      const name = typeof error.name === 'string' ? error.name : 'OrivonError'
-      throw { name, code: 'denied', message: await describeLookupDenial(hostname) }
-    }
-    throw error
-  }
+  const addresses = await brokerAddresses(hostname, 'getaddrinfo')
   const family = familyNumber(options.family)
   if (family === 0) return addresses
   const wanted: LookupAddress['family'] = family === 6 ? 'IPv6' : 'IPv4'
@@ -132,7 +85,7 @@ async function resolveAddresses (hostname: string, options: LookupOptions): Prom
  * own answer and 'localhost' is loopback, both without a capability call,
  * as Node's lookup never asks a resolver about a literal either.
  */
-async function lookupAll (hostname: string, options: LookupOptions): Promise<LookupResult[]> {
+async function lookupAll (hostname: string, options: LookupOptions, order: ResultOrder): Promise<LookupResult[]> {
   const literal = isIP(hostname)
   if (literal !== 0) return [{ address: hostname, family: literal }]
   if (hostname.toLowerCase() === 'localhost') {
@@ -145,7 +98,7 @@ async function lookupAll (hostname: string, options: LookupOptions): Promise<Loo
     throw toNodeError(error, { syscall: 'getaddrinfo', hostname })
   }
   if (addresses.length === 0) throw notFoundError(hostname)
-  return addresses.map((address) => ({ address: address.address, family: toNodeFamily(address.family) }))
+  return inOrder(addresses, order).map((address) => ({ address: address.address, family: toNodeFamily(address.family) }))
 }
 
 /** dns.lookup(hostname[, options], callback) -- `options` an object or a bare family number, as in Node. */
@@ -160,7 +113,8 @@ export function lookup (
   const options = normaliseOptions(optionsOrCallback)
   const cb = typeof optionsOrCallback === 'function' ? optionsOrCallback : callback
   if (cb === undefined) return
-  lookupAll(hostname, options).then((results) => {
+  const order = lookupOrder(options)
+  lookupAll(hostname, options, order).then((results) => {
     fromEventLoop(() => {
       if (options.all === true) { (cb as LookupAllCallback)(null, results); return }
       const picked = results[0] as LookupResult
@@ -173,25 +127,34 @@ export function lookup (
   })
 }
 
-/** dns.promises.lookup(hostname[, options]) -- `options` may also be a bare family number, matching real Node's own overload. */
-export async function lookupPromise (hostname: string, options: LookupOptions | number = {}): Promise<LookupResult | LookupResult[]> {
+/** dns.promises.lookup(hostname[, options]) -- `options` may also be a bare family number, matching real Node's own overload. A bad `order` or `verbatim` throws at the call, as Node's does, and every other failure rejects. */
+export function lookupPromise (hostname: string, options: LookupOptions | number = {}): Promise<LookupResult | LookupResult[]> {
   const opts = normaliseOptions(options)
-  const results = await lookupAll(hostname, opts)
-  return opts.all === true ? results : results[0] as LookupResult
+  const order = lookupOrder(opts)
+  return lookupAll(hostname, opts, order).then((results) => opts.all === true ? results : results[0] as LookupResult)
 }
 
 function otherDnsPromisesMember (prop: string) {
   return refuseShim(
     `dns.promises.${prop}`, 'unimplemented',
     `dns.promises.${prop} is real Node dns surface this shim has not implemented and has not ` +
-    'decided whether it will -- distinct from dns.promises.lookup, which is built. See ' +
+    'decided whether it will -- distinct from the members dns.promises holds, which are built. See ' +
     'docs/planning/compatibility-matrix.md Table 3.'
   )
 }
 
-export const promises = refusingProxy({ lookup: lookupPromise }, otherDnsPromisesMember)
+/** What `dns.promises` and `dns/promises` hold: `lookup`, the address resolvers, the result order and the error codes (the hint flags are `dns`'s alone, as in Node). */
+export const promises = refusingProxy({
+  lookup: lookupPromise,
+  resolve: resolvePromise,
+  resolve4: resolve4Promise,
+  resolve6: resolve6Promise,
+  getDefaultResultOrder,
+  setDefaultResultOrder,
+  ...ERROR_CODES
+}, otherDnsPromisesMember)
 
-/** Every other dns.* member -- `resolve4`, `resolve6`, `reverse`, `setServers`, ... -- is real Node dns surface this shim has not implemented and has not decided whether it will (compatibility-matrix.md Table 3), distinct from `lookup`/`promises.lookup` above, which are built. */
+/** Every other dns.* member -- `reverse`, `setServers`, ... -- is real Node dns surface this shim has not implemented and has not decided whether it will (compatibility-matrix.md Table 3), distinct from the members built above. */
 export function otherDnsMember (prop: string) {
   return refuseShim(
     `dns.${prop}`, 'unimplemented',
@@ -203,4 +166,4 @@ export function otherDnsMember (prop: string) {
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/dns.js'
 
-export default refusingProxy({ lookup, promises }, otherDnsMember)
+export default refusingProxy({ lookup, promises, resolve, resolve4, resolve6, getDefaultResultOrder, setDefaultResultOrder, ...DNS_CONSTANTS }, otherDnsMember)

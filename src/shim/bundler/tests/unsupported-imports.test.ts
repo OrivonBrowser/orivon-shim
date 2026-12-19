@@ -74,7 +74,7 @@ function namedImportRefusals (module: string): string[] {
   return [...(row?.members ?? [])]
 }
 
-describe.each([['fs/promises', 9], ['dns/promises', 21]] as const)('a named import of an unsupported member of %s', (module, count) => {
+describe.each([['fs/promises', 9], ['dns/promises', 16]] as const)('a named import of an unsupported member of %s', (module, count) => {
   const members = namedImportRefusals(module)
 
   it(`is one of the ${String(count)} the table lists`, () => {
@@ -98,5 +98,16 @@ describe('a named import of a supported member', () => {
   it('builds, for fs/promises and for dns/promises', async () => {
     expect(await errorsOf("import { readFile, writeFile, open } from 'fs/promises'\nglobalThis.x = [readFile, writeFile, open]\n", 'ok-fsp')).toEqual([])
     expect(await errorsOf("import { lookup } from 'dns/promises'\nglobalThis.x = lookup\n", 'ok-dnsp')).toEqual([])
+  })
+
+  it('builds for the address resolvers, the result order and the error codes of dns/promises and dns', async () => {
+    const names = 'lookup, resolve, resolve4, resolve6, getDefaultResultOrder, setDefaultResultOrder, NODATA, NOTFOUND, TIMEOUT'
+    expect(await errorsOf(`import { ${names} } from 'dns/promises'\nglobalThis.x = [${names}]\n`, 'ok-dnsp-members')).toEqual([])
+    expect(await errorsOf(`import { ${names}, ADDRCONFIG, ALL, V4MAPPED } from 'dns'\nglobalThis.x = [${names}, ADDRCONFIG, ALL, V4MAPPED]\n`, 'ok-dns-members')).toEqual([])
+  })
+
+  it.each(['ADDRCONFIG', 'ALL', 'V4MAPPED'])('fails for %s of dns/promises, which Node exports from dns alone', async (flag) => {
+    const errors = await errorsOf(`import { ${flag} } from 'dns/promises'\nglobalThis.x = ${flag}\n`, `no-dnsp-${flag}`)
+    expect(errors.join('\n')).toMatch(new RegExp(`No matching export in .* for import "${flag}"`))
   })
 })

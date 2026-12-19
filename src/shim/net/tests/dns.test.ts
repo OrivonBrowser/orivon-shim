@@ -189,8 +189,8 @@ describe('dns.promises.lookup', () => {
     installFakeOrivon(async () => ROUTER)
     const dns = (await import('../dns.js')).default as unknown as { promises: Record<string, () => unknown> }
     const { OrivonShimError } = await import('../../errors.js')
-    expect(() => dns.promises.resolve4).not.toThrow()
-    expect(() => dns.promises.resolve4!()).toThrow(OrivonShimError)
+    expect(() => dns.promises.reverse).not.toThrow()
+    expect(() => dns.promises.reverse!()).toThrow(OrivonShimError)
   })
 })
 
@@ -198,21 +198,21 @@ describe('dns.promises.lookup', () => {
 // read off the default export (the shape a bundled CJS `require('dns')`
 // resolves to) threw a bare "resolve4 is not a function".
 describe('dns\'s other members -- named refusal instead of absence (A135), reading one is safe (A169)', () => {
-  it('throws a named OrivonShimError, reason unimplemented, for resolve4 when called -- reading it off the default export first does not throw', async () => {
+  it('throws a named OrivonShimError, reason unimplemented, for reverse when called -- reading it off the default export first does not throw', async () => {
     installFakeOrivon(async () => ROUTER)
     const dns = (await import('../dns.js')).default as unknown as Record<string, () => unknown>
     const { OrivonShimError } = await import('../../errors.js')
-    expect(() => dns.resolve4).not.toThrow()
-    expect(() => dns.resolve4!()).toThrow(OrivonShimError)
+    expect(() => dns.reverse).not.toThrow()
+    expect(() => dns.reverse!()).toThrow(OrivonShimError)
     try {
-      dns.resolve4!()
+      dns.reverse!()
     } catch (error) {
-      expect((error as InstanceType<typeof OrivonShimError>).api).toBe('dns.resolve4')
+      expect((error as InstanceType<typeof OrivonShimError>).api).toBe('dns.reverse')
       expect((error as InstanceType<typeof OrivonShimError>).reason).toBe('unimplemented')
     }
   })
 
-  it.each(['resolve', 'resolve6', 'reverse', 'setServers'])(
+  it.each(['resolveMx', 'resolveTxt', 'getServers', 'setServers', 'lookupService', 'Resolver'])(
     'names %s the same way when called, not a generic TypeError -- reading it first is safe',
     async (member) => {
       installFakeOrivon(async () => ROUTER)
@@ -229,9 +229,9 @@ describe('dns\'s other members -- named refusal instead of absence (A135), readi
   it('typeof, optional chaining and destructuring over an unbuilt member never throw', async () => {
     installFakeOrivon(async () => ROUTER)
     const dns = (await import('../dns.js')).default as unknown as Record<string, unknown>
-    expect(typeof dns.resolve4).toBe('function')
-    expect(() => dns.resolve4 ?? undefined).not.toThrow()
-    expect(() => { const { resolve4 } = dns as { resolve4?: unknown }; return resolve4 }).not.toThrow()
+    expect(typeof dns.reverse).toBe('function')
+    expect(() => dns.reverse ?? undefined).not.toThrow()
+    expect(() => { const { reverse } = dns as { reverse?: unknown }; return reverse }).not.toThrow()
   })
 
   it('still serves the real lookup/promises exports unchanged through the same default export', async () => {
@@ -244,7 +244,8 @@ describe('dns\'s other members -- named refusal instead of absence (A135), readi
   it('lets `in` report every other member as truthfully absent, so real feature-detection is not fooled', async () => {
     installFakeOrivon(async () => ROUTER)
     const dns = (await import('../dns.js')).default as unknown as Record<string, unknown>
-    expect('resolve4' in dns).toBe(false)
+    expect('reverse' in dns).toBe(false)
+    expect('resolve4' in dns).toBe(true)
   })
 })
 

@@ -562,32 +562,52 @@
         {
           "level": "partial",
           "members": ["promises"],
-          "note": "Holds `lookup` only: every other member of it refuses by name.",
-          "report": "dns.promises holds only lookup",
+          "note": "Holds `lookup`, `resolve`, `resolve4`, `resolve6`, the two result-order functions and the error codes: every other member refuses by name.",
+          "report": "dns.promises holds only part of dns",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": [
-            "Resolver", "resolve", "reverse", "lookupService", "resolve4", "resolve6", "resolveAny",
-            "resolveCaa", "resolveCname", "resolveMx", "resolveNaptr", "resolveNs", "resolvePtr",
-            "resolveSoa", "resolveSrv", "resolveTlsa", "resolveTxt", "getServers", "setServers",
-            "getDefaultResultOrder", "setDefaultResultOrder"
-          ],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "level": "different",
+          "members": ["getDefaultResultOrder", "setDefaultResultOrder"],
+          "note": "`lookup` arranges its answers by the order, as Node's does, and a value other than `verbatim`, `ipv4first` or `ipv6first` throws Node's error. A connection the browser opens by name picks its own address, so the order does not reach `net.connect`.",
+          "report": "the order does not reach a connection by name",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
+          "members": ["resolve4", "resolve6"],
+          "note": "Answered through the same lookup as `lookup`: the host must be in a permission you hold, private and loopback answers are filtered out, and the answer keeps the addresses of the family asked for. A name that does not exist fails `ENOTFOUND` and one with no address of the family `ENODATA`, worded `queryA ENOTFOUND host`. `{ ttl: true }` gives `ttl: 0`, since the lookup carries no time to live.",
+          "report": "{0} needs a permission you hold; ttl is always 0",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["resolve"],
+          "note": "Answers `A` (the default) and `AAAA` as `resolve4` and `resolve6` do; every other record type throws by name.",
+          "report": "only A and AAAA records are answered",
+          "absent": false
+        },
+        {
+          "level": "full",
           "members": [
             "ADDRCONFIG", "ADDRGETNETWORKPARAMS", "ALL", "BADFAMILY", "BADFLAGS", "BADHINTS", "BADNAME",
             "BADQUERY", "BADRESP", "BADSTR", "CANCELLED", "CONNREFUSED", "DESTRUCTION", "EOF", "FILE",
             "FORMERR", "LOADIPHLPAPI", "NODATA", "NOMEM", "NONAME", "NOTFOUND", "NOTIMP", "NOTINITIALIZED",
             "REFUSED", "SERVFAIL", "TIMEOUT", "V4MAPPED"
           ],
-          "note": "Each reads as a function that refuses when called, so a comparison with the value never matches.",
-          "report": "reads a function, not the code",
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "Resolver", "reverse", "lookupService", "resolveAny", "resolveCaa", "resolveCname", "resolveMx",
+            "resolveNaptr", "resolveNs", "resolvePtr", "resolveSoa", "resolveSrv", "resolveTlsa",
+            "resolveTxt", "getServers", "setServers"
+          ],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
           "absent": false
         }
       ]
@@ -605,27 +625,47 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": [
-            "Resolver", "resolve", "reverse", "lookupService", "resolve4", "resolve6", "resolveAny",
-            "resolveCaa", "resolveCname", "resolveMx", "resolveNaptr", "resolveNs", "resolvePtr",
-            "resolveSoa", "resolveSrv", "resolveTlsa", "resolveTxt", "getServers", "setServers",
-            "getDefaultResultOrder", "setDefaultResultOrder"
-          ],
-          "note": "Through `dns.promises` each refuses by name. A named import of one of these fails the build.",
-          "report": "not built: a named import fails the build",
+          "level": "different",
+          "members": ["getDefaultResultOrder", "setDefaultResultOrder"],
+          "note": "`lookup` arranges its answers by the order, as Node's does, and a value other than `verbatim`, `ipv4first` or `ipv6first` throws Node's error. A connection the browser opens by name picks its own address, so the order does not reach `net.connect`.",
+          "report": "the order does not reach a connection by name",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
+          "members": ["resolve4", "resolve6"],
+          "note": "Answered through the same lookup as `lookup`: the host must be in a permission you hold, private and loopback answers are filtered out, and the answer keeps the addresses of the family asked for. A name that does not exist fails `ENOTFOUND` and one with no address of the family `ENODATA`, worded `queryA ENOTFOUND host`. `{ ttl: true }` gives `ttl: 0`, since the lookup carries no time to live.",
+          "report": "{0} needs a permission you hold; ttl is always 0",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["resolve"],
+          "note": "Answers `A` (the default) and `AAAA` as `resolve4` and `resolve6` do; every other record type throws by name.",
+          "report": "only A and AAAA records are answered",
+          "absent": false
+        },
+        {
+          "level": "full",
           "members": [
             "ADDRGETNETWORKPARAMS", "BADFAMILY", "BADFLAGS", "BADHINTS", "BADNAME", "BADQUERY", "BADRESP",
             "BADSTR", "CANCELLED", "CONNREFUSED", "DESTRUCTION", "EOF", "FILE", "FORMERR", "LOADIPHLPAPI",
             "NODATA", "NOMEM", "NONAME", "NOTFOUND", "NOTIMP", "NOTINITIALIZED", "REFUSED", "SERVFAIL",
             "TIMEOUT"
           ],
-          "note": "Each reads as a function that refuses when called, so a comparison with the value never matches.",
-          "report": "reads a function, not the code",
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "Resolver", "reverse", "lookupService", "resolveAny", "resolveCaa", "resolveCname", "resolveMx",
+            "resolveNaptr", "resolveNs", "resolvePtr", "resolveSoa", "resolveSrv", "resolveTlsa",
+            "resolveTxt", "getServers", "setServers"
+          ],
+          "note": "Through `dns.promises` each refuses by name. A named import of one of these fails the build.",
+          "report": "not built: a named import fails the build",
           "absent": false
         }
       ]
