@@ -604,6 +604,24 @@
     },
     {
       "runtime": "node",
+      "name": "path/win32",
+      "about": "The Windows flavour of path",
+      "rows": [
+        {
+          "level": "full",
+          "members": [
+            "resolve", "normalize", "isAbsolute", "join", "relative", "toNamespacedPath", "dirname",
+            "basename", "extname", "format", "parse", "matchesGlob", "sep", "delimiter", "win32", "posix",
+            "_makeLong"
+          ],
+          "note": "",
+          "report": "",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
       "name": "os",
       "about": "Answers a page can give",
       "rows": [
@@ -951,6 +969,141 @@
     },
     {
       "runtime": "node",
+      "name": "_http_agent",
+      "about": "The module of http's Agent",
+      "rows": [
+        {
+          "level": "security",
+          "members": ["Agent", "globalAgent"],
+          "note": "Proxy agents have no effect: a request you meant to send through a proxy goes straight out. Also one connection per request, no pooling, and trailers come back empty. `blockList` is passed to the socket as in Node, an agent's overriding the request's: a listed address ends the request with `ERR_IP_BLOCKED`, and the address the browser picks for a name is checked once connected.",
+          "report": "a proxy agent is ignored: the request goes straight out",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "_http_client",
+      "about": "The module of http's ClientRequest",
+      "rows": [
+        {
+          "level": "security",
+          "members": ["ClientRequest"],
+          "note": "Proxy agents have no effect: a request you meant to send through a proxy goes straight out. Also one connection per request, no pooling, and trailers come back empty. `blockList` is passed to the socket as in Node, an agent's overriding the request's: a listed address ends the request with `ERR_IP_BLOCKED`, and the address the browser picks for a name is checked once connected.",
+          "report": "a proxy agent is ignored: the request goes straight out",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "_http_incoming",
+      "about": "The module of http's IncomingMessage",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["IncomingMessage", "readStart", "readStop"],
+          "note": "",
+          "report": "",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "_http_outgoing",
+      "about": "The module of http's OutgoingMessage",
+      "rows": [
+        {
+          "level": "full",
+          "members": [
+            "kHighWaterMark", "kUniqueHeaders", "parseUniqueHeadersOption", "validateHeaderName",
+            "validateHeaderValue", "OutgoingMessage"
+          ],
+          "note": "",
+          "report": "",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "_http_server",
+      "about": "The module of http's Server",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["STATUS_CODES", "ServerResponse", "kServerResponse"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["Server"],
+          "note": "Pipelined requests wait. `close()` waits for requests in flight and closes idle connections at once; the port is freed when the last one ends, and until then it keeps accepting connections and then drops them.",
+          "report": "close() frees the port only after requests end",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": [
+            "storeHTTPOptions", "setupConnectionsTracking", "httpServerPreClose",
+            "kConnectionsCheckingInterval"
+          ],
+          "note": "Built over the fields of the shim's server. `storeHTTPOptions` checks each option as Node does and applies the classes, `maxHeaderSize` and the four timeouts; `insecureHTTPParser`, `joinDuplicateHeaders`, `rejectNonStandardBodyWrites`, `keepAliveTimeoutBuffer` and `shouldUpgradeCallback` are kept on the server and read by nothing. `setupConnectionsTracking` does nothing, as the server has no list of connections to sweep and keeps each timeout on a timer of its own, so `kConnectionsCheckingInterval` is never set.",
+          "report": "the server keeps its own timers; no connection sweep",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["_connectionListener"],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "_http_common",
+      "about": "Node's HTTP parser helpers",
+      "rows": [
+        {
+          "level": "full",
+          "members": [
+            "_checkInvalidHeaderChar", "_checkIsHttpToken", "chunkExpression", "continueExpression", "CRLF",
+            "methods", "kIncomingMessage", "isLenient", "prepareError"
+          ],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["kSkipPendingData"],
+          "note": "The symbol Node's parser marks a message with to drop its pending data. It exists and nothing reads it: there is no llhttp parser here.",
+          "report": "a symbol nothing reads",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["HTTPParser", "freeParser"],
+          "note": "Refuse by name when called: they stand on llhttp, Node's native parser, and `http` here reads messages with a parser of its own.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["parsers"],
+          "note": "Reads `undefined`: Node's pool of llhttp parsers has no counterpart here.",
+          "report": "not built: reads undefined",
+          "absent": true
+        }
+      ]
+    },
+    {
+      "runtime": "node",
       "name": "tls",
       "about": "TLS connections",
       "rows": [
@@ -1011,6 +1164,48 @@
           "members": ["rootCertificates", "getCACertificates", "setDefaultCACertificates"],
           "note": "`rootCertificates` and `getCACertificates('bundled')` are Node 24.11.1's 146 roots, frozen: a bundle that uses `tls` as an object carries about 210 KB more. The browser verifies against its own store, which a page cannot read, so `getCACertificates('system')` and `('extra')` answer an empty list and `('default')` is the bundled list until `setDefaultCACertificates` sets one. That call reads the certificates and rejects what Node rejects, keeps them in the order given (Node answers in its store's order), and from then on `tls.connect` and `https.request` send the list as `ca` when a call names none; the browser then also checks each address the name resolves to against the site's permission, as it does for any connection that names its own `ca`. A `secureContext` holds the list that stood when it was made, as in Node: one made before the call is verified by the browser's own store, one made after keeps the list when it is replaced. `createServer` is not affected. The browser accepts a `ca` of 64 entries and 512 KiB at most, so `[...rootCertificates, mine]` is refused: join the PEMs into one string.",
           "report": "the browser's own store decides; the system list is empty",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "_tls_common",
+      "about": "The module of tls's SecureContext",
+      "rows": [
+        {
+          "level": "security",
+          "members": ["SecureContext", "createSecureContext"],
+          "note": "Holds the options of a context, checked as Node checks them, and hands `ca`, `cert`, `key`, `pfx` and `passphrase` to `tls.connect` and `https` requests as `secureContext`. `minVersion`, `maxVersion`, `ciphers`, `ecdhCurve`, `sigalgs`, `crl` and the other options are kept and not applied, so a version pin or a revocation list is not enforced. A certificate, key or bundle is not parsed until a connection uses it, and an OpenSSL engine refuses. `cert: [a, b], key: [k1, k2]`, Node's RSA plus ECDSA pair, is accepted when the context is built and refused when a connection uses it, because the browser takes one certificate and one key. `context` has the methods that configure it, not `getCertificate` or `getIssuer`.",
+          "report": "version, cipher and crl options are kept, not enforced",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["translatePeerCertificate"],
+          "note": "",
+          "report": "",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "_tls_wrap",
+      "about": "The module of tls's TLSSocket",
+      "rows": [
+        {
+          "level": "security",
+          "members": ["TLSSocket", "connect"],
+          "note": "The browser runs the handshake and checks the certificate, not your code. `minVersion` and `ciphers` are dropped silently, so a pin such as `minVersion: 'TLSv1.3'` is not enforced. A `secureContext` from `createSecureContext` supplies `ca`, `cert`, `key` and `pfx`, but one that trusts its own `ca` and the built-in roots at once refuses. STARTTLS does not work, and `getCipher`, `exportKeyingMaterial` and other members read `undefined`.",
+          "report": "minVersion is dropped: the browser negotiates TLS",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["Server", "createServer"],
+          "note": "Serves the site's own certificate and key over a listener it holds a grant for. One certificate only: `SNICallback`, `secureContext` and session-ticket options refuse. `minVersion` and `ciphers` are dropped. `blockList` works as `net.createServer`'s does, but a listed client completes its handshake before it is closed, where Node closes it before any byte.",
+          "report": "one certificate only; version pins are dropped",
           "absent": false
         }
       ]
@@ -1341,6 +1536,115 @@
     },
     {
       "runtime": "node",
+      "name": "stream/consumers",
+      "about": "Reading a stream to its end",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["arrayBuffer", "blob", "buffer", "json", "text"],
+          "note": "",
+          "report": "",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "stream/web",
+      "about": "The engine's own WHATWG streams",
+      "rows": [
+        {
+          "level": "different",
+          "members": [
+            "ReadableStream", "ReadableStreamDefaultReader", "ReadableStreamBYOBReader",
+            "ReadableStreamBYOBRequest", "ReadableByteStreamController", "ReadableStreamDefaultController",
+            "TransformStream", "TransformStreamDefaultController", "WritableStream",
+            "WritableStreamDefaultWriter", "WritableStreamDefaultController", "ByteLengthQueuingStrategy",
+            "CountQueuingStrategy", "TextEncoderStream", "TextDecoderStream", "CompressionStream",
+            "DecompressionStream"
+          ],
+          "note": "The page's own classes, read from `globalThis` as the module loads, so a stream the page built is an instance of them. Node's differ in what an error carries and says: theirs have a `code` (`ERR_INVALID_STATE`, `ERR_INVALID_ARG_VALUE`, ...) and the engine's have none, and a few are another class (`new ReadableStream({ type: 'x' })` throws a RangeError in Chromium, a TypeError in Node). `CompressionStream` and `DecompressionStream` take the formats the engine has, where Node's also take `'brotli'`. Chromium has no `ReadableStream.from`. A class the engine lacks refuses by name.",
+          "report": "the engine's own classes; errors carry no code",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "_stream_duplex",
+      "about": "The module of stream's Duplex",
+      "rows": [
+        {
+          "level": "unsupported",
+          "members": ["fromWeb", "toWeb", "from"],
+          "note": "Read `undefined` on the class, as they do on `stream`.",
+          "report": "not built: reads undefined",
+          "absent": true
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "_stream_readable",
+      "about": "The module of stream's Readable",
+      "rows": [
+        {
+          "level": "partial",
+          "members": ["ReadableState", "_fromList", "from"],
+          "note": "A static of the page's `stream` class, which is an older package's: see `stream`.",
+          "report": "the page's stream package, not Node's",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["fromWeb", "toWeb", "wrap"],
+          "note": "Read `undefined` on the class, as they do on `stream`.",
+          "report": "not built: reads undefined",
+          "absent": true
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "_stream_writable",
+      "about": "The module of stream's Writable",
+      "rows": [
+        {
+          "level": "partial",
+          "members": ["WritableState"],
+          "note": "A static of the page's `stream` class, which is an older package's: see `stream`.",
+          "report": "the page's stream package, not Node's",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["fromWeb", "toWeb"],
+          "note": "Read `undefined` on the class, as they do on `stream`.",
+          "report": "not built: reads undefined",
+          "absent": true
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "_stream_passthrough",
+      "about": "The module of stream's PassThrough: the class itself",
+      "rows": []
+    },
+    {
+      "runtime": "node",
+      "name": "_stream_transform",
+      "about": "The module of stream's Transform: the class itself",
+      "rows": []
+    },
+    {
+      "runtime": "node",
+      "name": "_stream_wrap",
+      "about": "A refusal by name: Node's module wraps the handle of a libuv socket",
+      "rows": []
+    },
+    {
+      "runtime": "node",
       "name": "events",
       "about": "Event emitters",
       "rows": [
@@ -1483,6 +1787,60 @@
     },
     {
       "runtime": "node",
+      "name": "sys",
+      "about": "util, under its deprecated name",
+      "rows": [
+        {
+          "level": "different",
+          "members": ["TextDecoder", "TextEncoder", "inherits", "isArray", "promisify", "_extend"],
+          "note": "`TextEncoder` and `TextDecoder` are the platform's classes. Node prints DEP0025 as the module loads and `process.on('warning')` hears it; this module prints nothing, because it is evaluated as an app loads and cannot tell who required it.",
+          "report": "no deprecation warning is printed",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["callbackify", "deprecate", "debuglog", "isDeepStrictEqual"],
+          "note": "`callbackify` passes a falsy rejection as `null`. `deprecate` warns once through `console.error`, never `process.emitWarning`. `debuglog` is active only if `NODE_DEBUG` matched when the module loaded. `isDeepStrictEqual` returns `true` for two different `URL`s and two `WeakSet`s.",
+          "report": "small differences in warnings and deep equality",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["format"],
+          "note": "Predates Node 12: `%s` of a plain object prints `[object Object]` and of an array `1,2`, and `%i`, `%f`, `%o`, `%O` and `%c` print literally.",
+          "report": "format specifiers differ from Node",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["inspect"],
+          "note": "Misprints `Map`, `Set` and class names. `inspect.custom` and `inspect.defaultOptions` read `undefined`.",
+          "report": "objects print differently from Node",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["types"],
+          "note": "The same object as `util/types`.",
+          "report": "see util/types",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "formatWithOptions", "stripVTControlCharacters", "styleText", "toUSVString", "parseArgs",
+            "parseEnv", "getSystemErrorName", "getSystemErrorMap", "getSystemErrorMessage", "getCallSites",
+            "diff", "setTraceSigInt", "MIMEType", "MIMEParams", "aborted", "transferableAbortController",
+            "transferableAbortSignal", "debug", "_errnoException", "_exceptionWithHostPort"
+          ],
+          "note": "Each reads as a function that refuses when called, so a test such as `if (util.styleText)` is true and the call then refuses.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
       "name": "url",
       "about": "URLs, legacy and WHATWG",
       "rows": [
@@ -1542,6 +1900,20 @@
     },
     {
       "runtime": "node",
+      "name": "punycode",
+      "about": "Punycode encoding of domain names",
+      "rows": [
+        {
+          "level": "different",
+          "members": ["version", "ucs2", "decode", "encode", "toASCII", "toUnicode"],
+          "note": "Node's own punycode.js 2.1.0, answer for answer. Node prints DEP0040 when a file outside `node_modules` requires it, and `process.on('warning')` hears it; this module prints nothing, because it is evaluated as an app loads and cannot tell who required it.",
+          "report": "no deprecation warning is printed",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
       "name": "string_decoder",
       "about": "Decoding bytes into strings",
       "rows": [
@@ -1580,6 +1952,37 @@
           "level": "unsupported",
           "members": ["Assert", "CallTracker", "doesNotMatch", "ifError", "partialDeepStrictEqual"],
           "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "assert/strict",
+      "about": "assert.strict, the strict mode of assert",
+      "rows": [
+        {
+          "level": "full",
+          "members": [
+            "AssertionError", "ok", "equal", "notEqual", "strictEqual", "notStrictEqual", "deepEqual",
+            "notDeepEqual", "notDeepStrictEqual", "doesNotThrow", "doesNotReject", "fail", "strict"
+          ],
+          "note": "Pass and fail decisions match Node. The message has no source expression and no diff.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["throws", "rejects", "match", "deepStrictEqual"],
+          "note": "Each passes in a case where Node fails: `throws(fn, new Error('abc'))` when `fn` throws `Error('abd')`, `match(5, /5/)`, `rejects(() => { throw new Error('sync') })`, and `deepStrictEqual` of two different `URL`s, `WeakSet`s or functions.",
+          "report": "some checks pass that Node fails",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["Assert", "CallTracker", "doesNotMatch", "ifError", "partialDeepStrictEqual"],
+          "note": "Each reads as a function that refuses when called, so a test such as `if (strict.Assert)` is true and the call then refuses; the module sets them on the function it exports, which is `assert.strict` itself.",
           "report": "not built: a call throws by name",
           "absent": false
         }
@@ -2115,6 +2518,20 @@
           "members": ["backup", "Session"],
           "note": "Refuses by name when called.",
           "report": "not built: a call throws by name",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "node:sea",
+      "about": "Single executable application assets",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["isSea", "getAsset", "getRawAsset", "getAssetAsBlob", "getAssetKeys"],
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]
@@ -8535,27 +8952,6 @@
   "missing": {
     "node": [
       "readline/promises",
-      "_http_agent",
-      "_http_client",
-      "_http_common",
-      "_http_incoming",
-      "_http_outgoing",
-      "_http_server",
-      "_stream_duplex",
-      "_stream_passthrough",
-      "_stream_readable",
-      "_stream_transform",
-      "_stream_wrap",
-      "_stream_writable",
-      "_tls_common",
-      "_tls_wrap",
-      "assert/strict",
-      "node:sea",
-      "path/win32",
-      "punycode",
-      "stream/consumers",
-      "stream/web",
-      "sys",
       "trace_events",
       "v8",
       "cluster",

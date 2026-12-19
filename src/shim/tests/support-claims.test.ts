@@ -3,6 +3,7 @@
 // answers differently, Node's own `node:` module beside it, so the row is held to a measured difference.
 // support-table.test.ts holds every row to the module's shape; the module's own tests hold the rest.
 
+import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
@@ -296,6 +297,61 @@ describe('where a member works but not as Node does', () => {
 })
 
 // missing-a
+
+describe('sys and punycode, the two modules whose deprecation warning the shim does not print', () => {
+  interface Row { level: string, members: string[], note?: string, report?: string }
+  const rowsOf = (name: string): Row[] => {
+    const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ name: string, rows: Row[] }> }
+    return table.modules.find((module) => module.name === name)?.rows ?? []
+  }
+
+  it('sys is util, and each row of it is util\'s: a `full` one is filed `different` for the warning it lacks, the others keep their note and report', async () => {
+    const sys = (await import('../polyfills/sys.js')).default
+    const util = (await import('../polyfills/util.js')).default
+    expect(sys).toBe(util)
+    const utilRows = rowsOf('util')
+    const sysRows = rowsOf('sys')
+    expect(sysRows).toHaveLength(utilRows.length)
+    utilRows.forEach((row, index) => {
+      const own = sysRows[index] as Row
+      expect(own.members).toEqual(row.members)
+      if (row.level === 'full') {
+        expect(own.level).toBe('different')
+        expect(own.note).toContain('DEP0025')
+      } else {
+        expect({ level: own.level, note: own.note, report: own.report }).toEqual({ level: row.level, note: row.note, report: row.report })
+      }
+    })
+    expect(utilRows.some((row) => row.level === 'full')).toBe(true)
+  })
+
+  it('Node prints DEP0025 for sys and DEP0040 for punycode when a file outside node_modules requires them, and the shim prints neither as either loads', async () => {
+    const codes = (script: string): string[] => {
+      const { stdout } = spawnSync(process.execPath, ['-e', `process.on('warning', (w) => console.log(w.code)); ${script}`], { encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '' } })
+      return stdout.split('\n').filter((line) => line !== '').sort()
+    }
+    expect(codes("require('node:sys'); require('node:punycode')")).toEqual(['DEP0025', 'DEP0040'])
+
+    const warned: Array<{ code?: string }> = []
+    const handler = (warning: { code?: string }): void => { warned.push(warning) }
+    process.on('warning', handler)
+    try {
+      const { default: punycode } = await import('../polyfills/punycode.js')
+      const { default: sys } = await import('../polyfills/sys.js')
+      expect([typeof punycode.encode, typeof sys.format]).toEqual(['function', 'function'])
+      await sleep(30)
+    } finally {
+      process.off('warning', handler)
+    }
+    expect(warned.map((warning) => warning.code)).toEqual([])
+  })
+
+  it('the punycode row says what differs: the warning', () => {
+    const rows = rowsOf('punycode')
+    expect(rows.map((row) => row.level)).toEqual(['different'])
+    expect(rows[0]?.note).toContain('DEP0040')
+  })
+})
 
 // missing-b
 

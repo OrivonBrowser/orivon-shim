@@ -218,6 +218,112 @@
       "implementation": "./polyfills/readline.js"
     },
     {
+      "specifier": "assert/strict",
+      "kind": "local",
+      "implementation": "./polyfills/assert-strict.js"
+    },
+    {
+      "specifier": "path/win32",
+      "kind": "local",
+      "implementation": "./polyfills/path-win32.js"
+    },
+    {
+      "specifier": "stream/consumers",
+      "kind": "local",
+      "implementation": "./polyfills/stream-consumers.js"
+    },
+    {
+      "specifier": "sea",
+      "kind": "local",
+      "implementation": "./polyfills/sea.js",
+      "prefixOnly": true
+    },
+    {
+      "specifier": "sys",
+      "kind": "local",
+      "implementation": "./polyfills/sys.js"
+    },
+    {
+      "specifier": "punycode",
+      "kind": "local",
+      "implementation": "./polyfills/punycode.js"
+    },
+    {
+      "specifier": "stream/web",
+      "kind": "local",
+      "implementation": "./polyfills/stream-web.js"
+    },
+    {
+      "specifier": "_http_agent",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/http-agent.js"
+    },
+    {
+      "specifier": "_http_client",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/http-client.js"
+    },
+    {
+      "specifier": "_http_incoming",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/http-incoming.js"
+    },
+    {
+      "specifier": "_http_outgoing",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/http-outgoing.js"
+    },
+    {
+      "specifier": "_http_server",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/http-server.js"
+    },
+    {
+      "specifier": "_http_common",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/http-common.js"
+    },
+    {
+      "specifier": "_stream_duplex",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/stream-duplex.js"
+    },
+    {
+      "specifier": "_stream_readable",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/stream-readable.js"
+    },
+    {
+      "specifier": "_stream_writable",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/stream-writable.js"
+    },
+    {
+      "specifier": "_stream_passthrough",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/stream-passthrough.js"
+    },
+    {
+      "specifier": "_stream_transform",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/stream-transform.js"
+    },
+    {
+      "specifier": "_stream_wrap",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/stream-wrap.js"
+    },
+    {
+      "specifier": "_tls_common",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/tls-common.js"
+    },
+    {
+      "specifier": "_tls_wrap",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/tls-wrap.js"
+    },
+    {
       "specifier": "http2",
       "kind": "local",
       "implementation": "./polyfills/http2.js"

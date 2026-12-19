@@ -27,7 +27,7 @@
 //   every build of an Electron app, are minified (CLASSIC_ENTRIES says how far), with their names kept.
 // - aliases.json: every specifier a site's bundler maps, and the builtins it must refuse: those src/shim/support.json
 //   lists as missing, so the file is the same whichever Node builds it.
-// - types/<name>.d.ts: the module's types, those of `@types/node`.
+// - types/<name>.d.ts: the module's types, those of `@types/node`; for a module it does not declare, the ones written below.
 // - sqlite3.wasm beside the file that holds the SQLite engine, which fetches it relative to itself.
 //
 // The MIT notices stay: the plugin adds the package's to each of its files, and esbuild keeps every legal comment at
@@ -220,7 +220,83 @@ function ssrStub (names: readonly string[]): string {
  * The `@types/node` modules declared with `export =`, which `export *` cannot re-export: their types re-export the
  * declaration whole. The types test fails when a module changes form.
  */
-const EXPORT_ASSIGNED = new Set(['assert', 'console', 'constants', 'events', 'module', 'path', 'path/posix', 'process', 'stream'])
+const EXPORT_ASSIGNED = new Set(['assert', 'assert/strict', 'console', 'constants', 'events', 'module', 'path', 'path/posix', 'path/win32', 'process', 'stream'])
+
+/**
+ * The types of the Node modules `@types/node` does not declare: `sys`, which is `util`, and the legacy names Node keeps
+ * for classes and helpers other modules export (`_http_*`, `_stream_*`, `_tls_*`). A symbol is a `unique symbol`, as the
+ * module's own is; a function that refuses by name is typed as the `never` it returns.
+ */
+const UNDECLARED_TYPES: Readonly<Record<string, string>> = {
+  sys: "export * from 'node:util'\nimport type * as node from 'node:util'\ndeclare const shaped: typeof node\nexport default shaped\n",
+  _http_agent: [
+    "import { Agent, globalAgent } from 'node:http'", 'export { Agent, globalAgent }',
+    'declare const shaped: { Agent: typeof Agent, globalAgent: typeof globalAgent }', 'export default shaped', ''
+  ].join('\n'),
+  _http_client: [
+    "import { ClientRequest } from 'node:http'", 'export { ClientRequest }',
+    'declare const shaped: { ClientRequest: typeof ClientRequest }', 'export default shaped', ''
+  ].join('\n'),
+  _http_incoming: [
+    "import { IncomingMessage } from 'node:http'", 'export { IncomingMessage }',
+    'type PausableSocket = { _paused?: boolean, readable?: boolean, resume: () => unknown, pause: () => unknown }',
+    'export declare function readStart (socket: PausableSocket | null | undefined): void',
+    'export declare function readStop (socket: PausableSocket | null | undefined): void',
+    'declare const shaped: { IncomingMessage: typeof IncomingMessage, readStart: typeof readStart, readStop: typeof readStop }', 'export default shaped', ''
+  ].join('\n'),
+  _http_outgoing: [
+    "import { OutgoingMessage, validateHeaderName, validateHeaderValue } from 'node:http'", 'export { OutgoingMessage, validateHeaderName, validateHeaderValue }',
+    'export declare const kHighWaterMark: unique symbol', 'export declare const kUniqueHeaders: unique symbol',
+    'export declare function parseUniqueHeadersOption (headers: unknown): Set<string> | null',
+    'declare const shaped: { OutgoingMessage: typeof OutgoingMessage, validateHeaderName: typeof validateHeaderName, validateHeaderValue: typeof validateHeaderValue, kHighWaterMark: typeof kHighWaterMark, kUniqueHeaders: typeof kUniqueHeaders, parseUniqueHeadersOption: typeof parseUniqueHeadersOption }',
+    'export default shaped', ''
+  ].join('\n'),
+  _http_server: [
+    "import { STATUS_CODES, Server, ServerResponse } from 'node:http'", 'export { STATUS_CODES, Server, ServerResponse }',
+    'export declare const kServerResponse: unique symbol', 'export declare const kConnectionsCheckingInterval: unique symbol',
+    'export declare function setupConnectionsTracking (this: unknown): void',
+    'export declare function storeHTTPOptions (this: object, options: object): void',
+    'export declare function httpServerPreClose (server: object): void',
+    'export declare function _connectionListener (...args: unknown[]): never',
+    'declare const shaped: { STATUS_CODES: typeof STATUS_CODES, Server: typeof Server, ServerResponse: typeof ServerResponse, kServerResponse: typeof kServerResponse, kConnectionsCheckingInterval: typeof kConnectionsCheckingInterval, setupConnectionsTracking: typeof setupConnectionsTracking, storeHTTPOptions: typeof storeHTTPOptions, httpServerPreClose: typeof httpServerPreClose, _connectionListener: typeof _connectionListener }',
+    'export default shaped', ''
+  ].join('\n'),
+  _http_common: [
+    'export declare function _checkIsHttpToken (value: string): boolean', 'export declare function _checkInvalidHeaderChar (value: string): boolean',
+    'export declare const chunkExpression: RegExp', 'export declare const continueExpression: RegExp', "export declare const CRLF: '\\r\\n'",
+    'export declare const methods: string[]', 'export declare const kIncomingMessage: unique symbol', 'export declare const kSkipPendingData: unique symbol',
+    'export declare const parsers: undefined', 'export declare function isLenient (): boolean',
+    'export declare function prepareError (err: Error, parser: { getCurrentBuffer: () => unknown }, rawPacket?: unknown): void',
+    'export declare function HTTPParser (...args: unknown[]): never', 'export declare function freeParser (...args: unknown[]): never',
+    'declare const shaped: { _checkIsHttpToken: typeof _checkIsHttpToken, _checkInvalidHeaderChar: typeof _checkInvalidHeaderChar, chunkExpression: RegExp, continueExpression: RegExp, CRLF: string, methods: string[], kIncomingMessage: typeof kIncomingMessage, kSkipPendingData: typeof kSkipPendingData, parsers: undefined, isLenient: typeof isLenient, prepareError: typeof prepareError, HTTPParser: typeof HTTPParser, freeParser: typeof freeParser }',
+    'export default shaped', ''
+  ].join('\n'),
+  _stream_duplex: [
+    "import { Duplex } from 'node:stream'", 'export declare const from: typeof Duplex.from', 'export declare const fromWeb: typeof Duplex.fromWeb', 'export declare const toWeb: typeof Duplex.toWeb',
+    'export default Duplex', ''
+  ].join('\n'),
+  _stream_readable: [
+    "import { Readable } from 'node:stream'", 'export declare const ReadableState: unknown', 'export declare const _fromList: (...args: unknown[]) => unknown',
+    'export declare const from: typeof Readable.from', 'export declare const fromWeb: typeof Readable.fromWeb', 'export declare const toWeb: typeof Readable.toWeb',
+    'export declare const wrap: (...args: unknown[]) => unknown', 'export default Readable', ''
+  ].join('\n'),
+  _stream_writable: [
+    "import { Writable } from 'node:stream'", 'export declare const WritableState: unknown', 'export declare const fromWeb: typeof Writable.fromWeb', 'export declare const toWeb: typeof Writable.toWeb',
+    'export default Writable', ''
+  ].join('\n'),
+  _stream_passthrough: "import { PassThrough } from 'node:stream'\nexport default PassThrough\n",
+  _stream_transform: "import { Transform } from 'node:stream'\nexport default Transform\n",
+  _stream_wrap: 'declare const JSStreamSocket: { new (stream: unknown): never, (stream: unknown): never }\nexport default JSStreamSocket\n',
+  _tls_common: [
+    "import type { SecureContext } from 'node:tls'", "import { createSecureContext } from 'node:tls'", 'export type { SecureContext }', 'export { createSecureContext }',
+    'export declare function translatePeerCertificate (certificate: object | null | undefined): object | null',
+    'declare const shaped: { createSecureContext: typeof createSecureContext, translatePeerCertificate: typeof translatePeerCertificate }', 'export default shaped', ''
+  ].join('\n'),
+  _tls_wrap: [
+    "import { Server, TLSSocket, connect, createServer } from 'node:tls'", 'export { Server, TLSSocket, connect, createServer }',
+    'declare const shaped: { Server: typeof Server, TLSSocket: typeof TLSSocket, connect: typeof connect, createServer: typeof createServer }', 'export default shaped', ''
+  ].join('\n')
+}
 
 /**
  * The types of a Node module entry: `@types/node`'s, which a site's own TypeScript already has. They sit in types/, a
@@ -228,6 +304,8 @@ const EXPORT_ASSIGNED = new Set(['assert', 'console', 'constants', 'events', 'mo
  */
 function nodeTypes (row: AliasRow): string {
   const specifier = JSON.stringify(`node:${row.specifier}`)
+  const undeclared = UNDECLARED_TYPES[row.specifier]
+  if (undeclared !== undefined) return undeclared
   if (EXPORT_ASSIGNED.has(row.specifier)) return `import node = require(${specifier})\nexport = node\n`
   return `export * from ${specifier}\nimport type * as node from ${specifier}\ndeclare const shaped: typeof node\nexport default shaped\n`
 }

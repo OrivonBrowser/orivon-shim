@@ -80,6 +80,23 @@ export const REFUSAL_TARGETS: readonly RefusalTarget[] = [
     classifyExpr: 'otherHttp2Member'
   },
   // missing-a
+  generic('assert/strict', 'polyfills/assert-strict.js', 'polyfills/generated/assert-strict.ts'),
+  {
+    specifier: '_http_common',
+    sourceModule: 'polyfills/legacy/http-common.js',
+    generatedFile: 'polyfills/legacy/generated/http-common.ts',
+    classifyModule: 'polyfills/legacy/http-common.js',
+    classifyImportName: 'otherHttpCommonMember',
+    classifyExpr: 'otherHttpCommonMember'
+  },
+  {
+    specifier: '_http_server',
+    sourceModule: 'polyfills/legacy/http-server.js',
+    generatedFile: 'polyfills/legacy/generated/http-server.ts',
+    classifyModule: 'polyfills/legacy/http-server.js',
+    classifyImportName: 'otherHttpServerMember',
+    classifyExpr: 'otherHttpServerMember'
+  },
   // missing-b
   // missing-c
   // missing-d

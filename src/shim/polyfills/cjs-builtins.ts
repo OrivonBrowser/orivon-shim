@@ -41,6 +41,27 @@ import utilTypes from './util-types.js'
 import vm from './vm.js'
 import zlib from './zlib.js'
 // missing-a
+import assertStrict from './assert-strict.js'
+import pathWin32 from './path-win32.js'
+import streamConsumers from './stream-consumers.js'
+import sea from './sea.js'
+import sys from './sys.js'
+import punycode from './punycode.js'
+import streamWeb from './stream-web.js'
+import httpAgent from './legacy/http-agent.js'
+import httpClient from './legacy/http-client.js'
+import httpIncoming from './legacy/http-incoming.js'
+import httpOutgoing from './legacy/http-outgoing.js'
+import httpServer from './legacy/http-server.js'
+import httpCommon from './legacy/http-common.js'
+import streamDuplex from './legacy/stream-duplex.js'
+import streamReadable from './legacy/stream-readable.js'
+import streamWritable from './legacy/stream-writable.js'
+import streamPassthrough from './legacy/stream-passthrough.js'
+import streamTransform from './legacy/stream-transform.js'
+import streamWrap from './legacy/stream-wrap.js'
+import tlsCommon from './legacy/tls-common.js'
+import tlsWrap from './legacy/tls-wrap.js'
 // missing-b
 // missing-c
 // missing-d
@@ -48,6 +69,27 @@ import zlib from './zlib.js'
 
 const registry = new Map<string, unknown>(Object.entries({
   // missing-a
+  'assert/strict': assertStrict,
+  'path/win32': pathWin32,
+  'stream/consumers': streamConsumers,
+  sea,
+  sys,
+  punycode,
+  'stream/web': streamWeb,
+  _http_agent: httpAgent,
+  _http_client: httpClient,
+  _http_incoming: httpIncoming,
+  _http_outgoing: httpOutgoing,
+  _http_server: httpServer,
+  _http_common: httpCommon,
+  _stream_duplex: streamDuplex,
+  _stream_readable: streamReadable,
+  _stream_writable: streamWritable,
+  _stream_passthrough: streamPassthrough,
+  _stream_transform: streamTransform,
+  _stream_wrap: streamWrap,
+  _tls_common: tlsCommon,
+  _tls_wrap: tlsWrap,
   // missing-b
   // missing-c
   // missing-d
