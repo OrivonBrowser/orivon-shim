@@ -2145,7 +2145,28 @@
         },
         {
           "level": "unsupported",
-          "members": ["register", "registerHooks", "stripTypeScriptTypes", "syncBuiltinESMExports"],
+          "members": ["register"],
+          "note": "Refuses by name when called: asynchronous hooks customise the engine's ES module loader, which a page cannot hook. The error names `registerHooks`.",
+          "report": "a call throws, and names registerHooks",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["registerHooks"],
+          "note": "Node's own chain, with its context objects, checks and error codes: hooks run last registered first, and a request keeps the chain it began with. Only a `require` that this package's loader serves meets a hook; a native `import()` and an ES module graph never do. A load hook is not called for a builtin, and a hook's own `conditions` do not change which file is found.",
+          "report": "hooks see only requires this package's loader serves",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["syncBuiltinESMExports"],
+          "note": "Does nothing and returns `undefined`: the named exports of a module here are fixed bindings of its own source, so a function patched onto the default object is not what a later named import names, where Node updates it.",
+          "report": "does nothing: a named import does not follow a patch",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["stripTypeScriptTypes"],
           "note": "Refuses by name when called.",
           "report": "not built: a call throws by name",
           "absent": false

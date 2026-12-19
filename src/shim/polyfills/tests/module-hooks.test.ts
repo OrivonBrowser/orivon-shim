@@ -6,7 +6,8 @@ import { execFileSync } from 'node:child_process'
 import { registerHooks as nodeRegisterHooks } from 'node:module'
 import { afterEach, describe, expect, it } from 'vitest'
 import fsDefault, * as fsNamespace from '../../fs/fs.js'
-import { registerHooks, syncBuiltinESMExports, type ModuleHooks } from '../module-customization.js'
+import shimModule from '../module.js'
+import { register, registerHooks, syncBuiltinESMExports, type ModuleHooks } from '../module-customization.js'
 
 type Register = (hooks?: unknown) => ModuleHooks
 
@@ -151,5 +152,18 @@ describe('syncBuiltinESMExports', () => {
     } finally {
       members.readFileSync = original
     }
+  })
+})
+
+describe('register', () => {
+  it('refuses by name, says why, and points to registerHooks, however it is called', () => {
+    for (const args of [[], ['./hooks.mjs'], ['./hooks.mjs', import.meta.url], ['./hooks.mjs', { parentURL: import.meta.url, data: 1 }]]) {
+      expect(() => register(...(args as [unknown, unknown?, unknown?]))).toThrow(/module\.register.*ES module loader.*cannot hook.*module\.registerHooks/s)
+    }
+  })
+
+  it('is the member `require(\'module\')` holds, with registerHooks and syncBuiltinESMExports beside it', () => {
+    const members = shimModule as unknown as Record<string, unknown>
+    expect([members.register, members.registerHooks, members.syncBuiltinESMExports]).toEqual([register, registerHooks, syncBuiltinESMExports])
   })
 })

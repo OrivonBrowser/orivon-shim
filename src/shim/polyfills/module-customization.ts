@@ -26,23 +26,22 @@
 
 import { dirname, isAbsolute } from 'path/posix'
 import { receivedText } from '../arg-errors.js'
+import { refuseShim } from '../errors.js'
 import { readFileSync } from '../fs/fs.js'
 import { validateFunction } from '../fs/validators.js'
 import { SHIM_MODULE_MAP } from '../module-map.js'
 import { codedError } from '../node-errors.js'
 import { inspect } from './util.js'
+import type { LoadResult } from './module-hooks.js'
 import { fileURLToPath, pathToFileURL } from './url.js'
 import { isAnyArrayBuffer, isArrayBufferView } from './util-types.js'
 
-/** What a load answers: the module's format and its text, or its bytes for a format that is not text. */
-export interface HookedLoad { format: string, source: string | Uint8Array }
-
 interface ResolveResult { url: string, format?: string | undefined, importAttributes?: object | undefined, shortCircuit?: boolean }
-interface LoadResult { format?: string | undefined, source: unknown, shortCircuit?: boolean }
+interface LoadAnswer { format?: string | undefined, source: unknown, shortCircuit?: boolean }
 type NextResolve = (specifier: string, context?: Partial<ModuleResolveContext>) => ResolveResult
-type NextLoad = (url: string, context?: Partial<ModuleLoadContext>) => LoadResult
+type NextLoad = (url: string, context?: Partial<ModuleLoadContext>) => LoadAnswer
 type ResolveHook = (specifier: string, context: ModuleResolveContext, nextResolve: NextResolve) => ResolveResult
-type LoadHook = (url: string, context: ModuleLoadContext, nextLoad: NextLoad) => LoadResult
+type LoadHook = (url: string, context: ModuleLoadContext, nextLoad: NextLoad) => LoadAnswer
 
 /** The conditions a `require` carries, the one frozen array Node hands every hook of every request. */
 const CJS_CONDITIONS: readonly string[] = Object.freeze(['require', 'node', 'node-addons', 'module-sync'])
@@ -94,6 +93,12 @@ export function convertURLToCJSFilename (url: string): string {
 function specificType (value: unknown): string {
   if (value === null) return 'null'
   if (value === undefined) return 'undefined'
+  // `receivedText` names a constructor-less object "an instance of Object"; Node shows what such an object is. The shim's
+  // `util.inspect` does not mark a null prototype, so that case is worded here.
+  if (typeof value === 'object' && !(value as { constructor?: { name?: string } }).constructor?.name) {
+    if (Object.getPrototypeOf(value) === null) return Object.keys(value).length === 0 ? '[Object: null prototype] {}' : '[Object: null prototype]'
+    return inspect(value, { depth: -1 })
+  }
   return receivedText(value).slice('Received '.length)
 }
 
@@ -210,7 +215,7 @@ function validateResolve (_specifier: string, _context: ModuleResolveContext, re
   return { __proto__: null, url, format, importAttributes } as unknown as ResolveResult
 }
 
-function validateLoad (url: string, _context: ModuleLoadContext, result: LoadResult): LoadResult {
+function validateLoad (url: string, _context: ModuleLoadContext, result: LoadAnswer): LoadAnswer {
   const { source, format } = result
   if (!url.startsWith('node:') && typeof source !== 'string' && !isAnyArrayBuffer(source) && !isArrayBufferView(source) && format !== 'addon') {
     throw invalidReturnProperty('a string, an ArrayBuffer, or a TypedArray', 'load', 'source', source)
@@ -235,20 +240,13 @@ export function resolveThroughHooks (specifier: string, parentFilename: string |
   let defaultResolvedURL: string | undefined
   let defaultResolvedFilename: string | undefined
 
-  // The last nextResolve. A request of `node:` form never reaches the loader's own resolution: it names a builtin or it fails.
+  // The last nextResolve: the loader's own answer, in the form it gives it (a builtin's id, or a file's path).
   const defaultResolveStep = (request: string, context: ModuleResolveContext): ResolveResult => {
     const conditions = context.conditions
     if (conditions !== undefined && conditions !== CJS_CONDITIONS && !Array.isArray(conditions)) {
       throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The property 'context.conditions' expected an array. Received ${inspect(conditions)}`)
     }
-    let filename: string
-    if (String(request).startsWith('node:')) {
-      const normalized = normalizeRequirableId(request)
-      if (normalized === undefined) throw codedError(Error, 'ERR_UNKNOWN_BUILTIN_MODULE', `No such built-in module: ${request}`)
-      filename = normalized
-    } else {
-      filename = defaultResolve(request)
-    }
+    const filename = defaultResolve(request)
     defaultResolvedFilename = filename
     defaultResolvedURL = convertCJSFilenameToURL(filename)
     return { __proto__: null, url: defaultResolvedURL } as unknown as ResolveResult
@@ -298,25 +296,24 @@ const TEXT_FORMATS: ReadonlySet<string | undefined> = new Set([undefined, 'modul
 let decoder: TextDecoder | undefined
 
 /** The text of a module, or what a load hook gave for a builtin: no source. */
-type LoadStep = (filename: string) => HookedLoad
+type LoadStep = (filename: string) => LoadResult
 
 /**
  * A module's source and format, through the load hooks: no hook, the loader's own read. A hook sees the module by URL, the
  * format it was resolved or named with, and the conditions of a `require`; `defaultLoad` reads the file behind its last
  * `nextLoad`. A source given as bytes is decoded for a text format.
  */
-export function loadThroughHooks (filename: string, defaultLoad: LoadStep): HookedLoad {
+export function loadThroughHooks (filename: string, defaultLoad: LoadStep): LoadResult {
   const resolved = resolutions.get(filename)
   resolutions.delete(filename)
   if (loadHooks.length === 0) return defaultLoad(filename)
 
   const url = resolved?.url ?? convertCJSFilenameToURL(filename)
-  const builtinId = normalizeRequirableId(filename)
-  const originalFormat = builtinId !== undefined ? (resolved?.format ?? 'builtin') : (resolved?.format ?? formatOfFile(filename))
+  const originalFormat = resolved?.format ?? formatOfFile(filename)
   let defaultFormat: string | undefined
 
   // The last nextLoad. The format the context carries comes back unchanged: it is settled only after the whole chain.
-  const defaultLoadStep = (urlFromHook: string, context: ModuleLoadContext): LoadResult => {
+  const defaultLoadStep = (urlFromHook: string, context: ModuleLoadContext): LoadAnswer => {
     const filenameFromHook = urlFromHook === url ? filename : convertURLToCJSFilename(urlFromHook)
     const format = context.format
     if (format === 'builtin') return { source: null, format }
@@ -352,4 +349,14 @@ export function loadThroughHooks (filename: string, defaultLoad: LoadStep): Hook
  */
 export function syncBuiltinESMExports (): void {
   // Nothing: see above.
+}
+
+/**
+ * `module.register` hands an asynchronous `resolve` and `load` to the ES module loader, which Node runs on a thread of
+ * its own. The engine's loader is not reachable from a page, so no hook given here could ever run: the call refuses by
+ * name, and says which function customises what `require` loads.
+ */
+export function register (_specifier: unknown, _parentURL: unknown = undefined, _options?: unknown): never {
+  throw refuseShim('module.register', 'not-applicable',
+    "module.register adds asynchronous hooks to the engine's ES module loader, which a page cannot hook: use module.registerHooks for what require loads through this package's loader")
 }

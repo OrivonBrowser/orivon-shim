@@ -20,12 +20,9 @@ export const findSourceMap = refusingExport('findSourceMap', classify)
 export const flushCompileCache = refusingExport('flushCompileCache', classify)
 export const getCompileCacheDir = refusingExport('getCompileCacheDir', classify)
 export const getSourceMapsSupport = refusingExport('getSourceMapsSupport', classify)
-export const register = refusingExport('register', classify)
-export const registerHooks = refusingExport('registerHooks', classify)
 export const runMain = refusingExport('runMain', classify)
 export const setSourceMapsSupport = refusingExport('setSourceMapsSupport', classify)
 export const stripTypeScriptTypes = refusingExport('stripTypeScriptTypes', classify)
-export const syncBuiltinESMExports = refusingExport('syncBuiltinESMExports', classify)
 
 /**
  * Node `module` members this file has no stand-in for: real Node exposes each

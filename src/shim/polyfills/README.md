@@ -115,6 +115,24 @@ pushed onto `loadObservers` with a file's name and text just before `_compile` e
 package has not built is the generated stand-in of [`generated/module.ts`](generated/module.ts), which refuses by name
 when called.
 
+**`module.registerHooks` runs Node's own chain over the loader's two seams** ([`module-customization.ts`](module-customization.ts),
+which `resolveWithHooks` and `loadWithHooks` of [`module-hooks.ts`](module-hooks.ts) call). The chain, its context objects, its
+validation and its error codes are those of Node 24.11.1's `lib/internal/modules/customization_hooks.js`: hooks run
+last-registered first, each holds the one before it as `nextResolve` or `nextLoad`, an answer that does not call it must say
+`shortCircuit: true`, and a request keeps the chain it began with when a hook registers or deregisters another while it runs.
+A resolve hook sees the request as written, the importer as a `file:` URL (`parentURL`) and the conditions of a `require`
+(`require`, `node`, `node-addons`, `module-sync`); a load hook sees the module by URL, its format (from its extension and the
+`type` of its package, or what a resolve hook named) and the same conditions, and may answer text or bytes. A builtin is
+`node:<id>` to a resolve hook, as in Node. Different: only a `require` that this package's loader serves meets a hook, so a
+native `import()` and an ES module graph never do; a load hook is not called for a builtin, where Node calls it with the
+format `builtin`; and the loader's resolution takes the request alone, so a hook that passes its own `conditions` on does not
+change which file is found. `module.register`, whose asynchronous hooks customise the engine's ES module loader on a thread of
+its own, refuses by name and says to use `registerHooks`. `syncBuiltinESMExports()` does nothing and returns `undefined`: the
+named exports of a module here are fixed bindings of its own source, so a function patched onto the default object is not what
+a later named import names, where Node updates it (`tests/module-hooks.test.ts` shows both).
+`tests/module-hooks-chain.test.ts` runs the same hooks and files through Node's `require` and this loader and compares what
+each hook was called with and what each mistake throws.
+
 **`process` is the global, with forwarding named exports** ([`process.ts`](process.ts)): the default
 export is the global itself, so a bundled `require('process') === process`. The named function members
 forward to the global at call time, and the data members are what the global holds when the module
