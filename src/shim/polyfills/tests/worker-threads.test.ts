@@ -49,10 +49,11 @@ describe('worker_threads', () => {
     expect(isMarkedAsUntransferable(1)).toBe(false)
   })
 
-  it('refuses eval and a nested thread by name, and a member it lacks when called', () => {
-    expect(() => new Worker('/x.js', { eval: true })).toThrow(refusal('worker_threads.Worker', 'not-applicable'))
+  it('checks a Worker\'s arguments as Node does, in the main thread and in a thread alike (eval and nested threads are no longer refused), and refuses a member it lacks when called', () => {
+    expect(() => new Worker(5 as never, { eval: true })).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_VALUE' }))
+    expect(() => new Worker('foo.js')).toThrow(expect.objectContaining({ code: 'ERR_WORKER_PATH' }))
     ;(globalThis as Record<symbol, unknown>)[WORKER_THREADS_SYMBOL] = { threadId: 1, workerData: null, parentPort: null, resourceLimits: {} }
-    expect(() => new Worker('/x.js')).toThrow(refusal('worker_threads.Worker', 'not-applicable'))
+    expect(() => new Worker('foo.js')).toThrow(expect.objectContaining({ code: 'ERR_WORKER_PATH' }))
     delete (globalThis as Record<symbol, unknown>)[WORKER_THREADS_SYMBOL]
     const { moveMessagePortToContext } = workerThreads as unknown as { moveMessagePortToContext: () => unknown }
     expect(() => moveMessagePortToContext()).toThrow(refusal('worker_threads.moveMessagePortToContext', 'unimplemented'))

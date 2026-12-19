@@ -4,12 +4,12 @@
 // the "thread" the other, set up as the thread runtime sets it.
 
 import { EventEmitter } from 'node:events'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { markAsUncloneable } from '../../uncloneable.js'
 import { markAsUntransferable } from '../../untransferable.js'
 import { createMessageChannel } from '../node-port.js'
 import { type Realm, createPostMessageToThread, installRootRouter, installThreadMessages } from '../thread-messages.js'
-import { threadHub } from '../thread-hub.js'
+import { THREAD_HUB_SYMBOL, threadHub } from '../thread-hub.js'
 
 interface FakeThread {
   readonly id: number
@@ -20,7 +20,7 @@ interface FakeThread {
 
 const started: number[] = []
 
-installRootRouter()
+beforeEach(() => { installRootRouter() })
 
 /** A thread the root knows by `id`; `answers: false` is one that never runs a listener or replies, as a thread that exited. */
 function thread (id: number, { answers = true }: { answers?: boolean } = {}): FakeThread {
@@ -49,6 +49,7 @@ async function failure (promise: Promise<unknown>): Promise<{ name: string, code
 
 afterEach(() => {
   for (const id of started.splice(0)) threadHub().unregister(id)
+  delete (globalThis as Record<symbol, unknown>)[THREAD_HUB_SYMBOL]
   process.removeAllListeners('workerMessage')
 })
 

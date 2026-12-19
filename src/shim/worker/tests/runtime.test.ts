@@ -15,6 +15,8 @@ import { NODE_IDENTITY } from '../../node-identity.js'
 import { type ForkScope, runFork } from '../runtime-fork.js'
 import { runSpawn } from '../runtime-spawn.js'
 import { runThread } from '../runtime-thread.js'
+import { FORK_LIVENESS_SYMBOL } from '../symbols.js'
+import { THREAD_HUB_SYMBOL, type ThreadHub } from '../thread-hub.js'
 
 let disk: RealDiskFs | undefined
 let server: OrivonServer | undefined
@@ -479,5 +481,57 @@ describe('runThread', () => {
     const crash = parent.posts.find((post): post is Extract<FromWorker, { type: 'crash' }> => post.type === 'crash')
     expect((crash?.error as { message?: unknown } | undefined)?.message).toBe('uncloneable')
     expect(parent.posts.at(-1)).toEqual({ type: 'exit', code: 1, signal: null })
+  })
+
+  it('runs the string of an eval thread as a script of the scope\'s own global, with module, exports, __filename and __dirname beside require, and loads no module', async () => {
+    const scope = fakeScope()
+    const evaluated: string[] = []
+    Object.assign(scope, { eval: (code: string) => { evaluated.push(code) } })
+    const parent = fakeParent()
+    await runThread({ ...threadStart(await orivonPort()), url: '', evalSource: 'work()' }, parent, scope, async () => { throw new Error('a module is not loaded for a string') })
+    expect(evaluated).toEqual(['work()'])
+    expect(scope).toMatchObject({ __filename: '[worker eval]', __dirname: '.', module: { id: '[worker eval]', filename: '/orivon/app/[worker eval]', loaded: false } })
+    expect((scope as unknown as { exports: unknown }).exports).toBe((scope as unknown as { module: { exports: unknown } }).module.exports)
+    expect(typeof (scope as unknown as { require: unknown }).require).toBe('function')
+    await vi.waitFor(() => { expect(parent.posts.at(-1)).toEqual({ type: 'exit', code: 0, signal: null }) })
+  })
+
+  it('lets the engine\'s EvalError out as the thread\'s error where the policy refuses eval, and never falls back to anything else', async () => {
+    const scope = fakeScope()
+    const refused = new EvalError("Refused to evaluate a string as JavaScript because 'unsafe-eval' is not an allowed source of script")
+    Object.assign(scope, { eval: () => { throw refused } })
+    const parent = fakeParent()
+    await runThread({ ...threadStart(await orivonPort()), url: '', evalSource: '1 + 1' }, parent, scope, async () => {})
+    expect(parent.posts).toContainEqual({ type: 'crash', error: refused })
+    expect(parent.posts.at(-1)).toEqual({ type: 'exit', code: 1, signal: null })
+  })
+
+  it('stops the threads it started, and closes its control port, when it ends', async () => {
+    const scope = fakeScope()
+    const parent = fakeParent()
+    const control = new MessageChannel()
+    const closed = new Promise((resolve) => { control.port1.addEventListener('close', resolve) })
+    control.port1.start()
+    const stopped: string[] = []
+    await runThread({ ...threadStart(await orivonPort()), control: control.port2, idBlock: { next: 10, end: 20 } }, parent, scope, async () => {
+      const hub = (scope as unknown as Record<symbol, ThreadHub>)[THREAD_HUB_SYMBOL] as ThreadHub
+      expect(hub.nextId()).toBe(10)
+      hub.adopt(() => stopped.push('nested thread'))
+    })
+    expect(stopped).toEqual([])
+    await vi.waitFor(() => { expect(parent.posts.at(-1)).toEqual({ type: 'exit', code: 0, signal: null }) })
+    expect(stopped).toEqual(['nested thread'])
+    await closed
+  })
+
+  it('publishes its liveness where a thread it starts takes a reference, so a ref\'d nested thread keeps it running', async () => {
+    const scope = fakeScope()
+    const parent = fakeParent()
+    await runThread(threadStart(await orivonPort()), parent, scope, async () => {
+      const liveness = (scope as unknown as Record<symbol, { ref: () => void, unref: () => void }>)[FORK_LIVENESS_SYMBOL]
+      expect(typeof liveness?.ref).toBe('function')
+      liveness?.ref()
+    })
+    expect(parent.posts.some((post) => post.type === 'exit')).toBe(false)
   })
 })

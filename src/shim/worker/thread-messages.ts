@@ -18,7 +18,7 @@ import { WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from './symbols.js'
 
 /** Where a thread keeps the control port its messages leave by, set by `installThreadMessages`. */
 const THREAD_MESSAGES_SYMBOL = Symbol.for('orivon.worker.thread-messages')
-/** Set once the root realm answers the messages threads post up. */
+/** Set on a hub once the root realm answers the messages threads post up through it. */
 const ROOT_ROUTER_SYMBOL = Symbol.for('orivon.worker.thread-messages-root')
 
 type Verdict = 'delivered' | 'no-listener' | 'listener-error'
@@ -43,13 +43,16 @@ export interface Realm {
 
 type Emit = (event: string, ...args: unknown[]) => boolean
 
-const realmSlots = (): Record<symbol, unknown> => globalThis as unknown as Record<symbol, unknown>
+const slotsOf = (scope: object): Record<symbol, unknown> => scope as unknown as Record<symbol, unknown>
 
-function currentRealm (): Realm {
-  const thread = realmSlots()[WORKER_THREADS_SYMBOL] as WorkerThreadsGlobals | undefined
-  const slot = realmSlots()[THREAD_MESSAGES_SYMBOL] as { control: MessagePort | undefined } | undefined
+/** What the realm of `scope` (a thread's global scope, or the page's) knows about itself. */
+export function realmOfScope (scope: object): Realm {
+  const thread = slotsOf(scope)[WORKER_THREADS_SYMBOL] as WorkerThreadsGlobals | undefined
+  const slot = slotsOf(scope)[THREAD_MESSAGES_SYMBOL] as { control: MessagePort | undefined } | undefined
   return { threadId: thread?.threadId ?? 0, control: slot?.control }
 }
+
+const currentRealm = (): Realm => realmOfScope(globalThis)
 
 /** This realm's own `process`, whose listeners a delivered message reaches. */
 function ownEmit (event: string, ...args: unknown[]): boolean {
@@ -104,17 +107,18 @@ function routeFromThread (message: WorkerMessage): void {
   else forward(message)
 }
 
-/** The root answers the messages threads post up. Idempotent for a realm, whichever bundle's copy asks. */
+/** The root answers the messages threads post up. Idempotent for a hub, whichever bundle's copy asks. */
 export function installRootRouter (): void {
-  const slots = realmSlots()
-  if (slots[ROOT_ROUTER_SYMBOL] === true) return
-  slots[ROOT_ROUTER_SYMBOL] = true
-  threadHub().onControl((_id, message) => { if (isWorkerMessage(message)) routeFromThread(message) })
+  const hub = threadHub()
+  const marks = hub as unknown as Record<symbol, unknown>
+  if (marks[ROOT_ROUTER_SYMBOL] === true) return
+  marks[ROOT_ROUTER_SYMBOL] = true
+  hub.onControl((_id, message) => { if (isWorkerMessage(message)) routeFromThread(message) })
 }
 
 /** Called by the thread runtime before the thread's module loads: its listeners get what the root sends down `control`, and its own calls leave by it. */
 export function installThreadMessages (scope: object, control: MessagePort | undefined, emit: Emit): void {
-  ;(scope as Record<symbol, unknown>)[THREAD_MESSAGES_SYMBOL] = { control }
+  slotsOf(scope)[THREAD_MESSAGES_SYMBOL] = { control }
   if (control === undefined) return
   control.addEventListener('message', (event) => {
     const message = (event as MessageEvent).data as unknown
