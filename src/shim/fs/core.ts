@@ -21,7 +21,7 @@
 // never reaches orivon.fs either.
 
 import { getOrivon } from '../orivon-global.js'
-import { NodeDirent, toNodeStats, type NodeStats } from './stats.js'
+import { direntOf, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
 import type { FileStat } from '../../contracts/handles.js'
 import { openHandle } from './handle.js'
 import { announce, announceWrite, watchersExist } from './notices.js'
@@ -148,7 +148,7 @@ export async function doReaddir (path: PathLike, options: ReaddirOptions | strin
     const parentPath = typeof path === 'string' ? path : confined
     return await Promise.all(names.map(async (name) => {
       const stat = await statOf(name)
-      return new NodeDirent(name, parentPath, stat, await isLink(name, stat))
+      return direntOf(name, parentPath, stat, await isLink(name, stat))
     }))
   }
   return encodingOf(options) === 'buffer' ? names.map((name) => Buffer.from(name)) : [...names]

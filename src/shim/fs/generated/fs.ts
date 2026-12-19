@@ -11,14 +11,11 @@ import { otherFsMember } from '../fs.js'
 
 const classify = otherFsMember
 
-export const Dirent = refusingExport('Dirent', classify)
 export const FileReadStream = refusingExport('FileReadStream', classify)
 export const FileWriteStream = refusingExport('FileWriteStream', classify)
 export const ReadStream = refusingExport('ReadStream', classify)
-export const Stats = refusingExport('Stats', classify)
 export const Utf8Stream = refusingExport('Utf8Stream', classify)
 export const WriteStream = refusingExport('WriteStream', classify)
-export const _toUnixTimestamp = refusingExport('_toUnixTimestamp', classify)
 export const chown = refusingExport('chown', classify)
 export const chownSync = refusingExport('chownSync', classify)
 export const cpSync = refusingExport('cpSync', classify)

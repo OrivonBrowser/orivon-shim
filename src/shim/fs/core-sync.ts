@@ -12,7 +12,7 @@
 // so each function below is core.ts's matching do*() with `await` and
 // `confine`'s tmpdir Promise both replaced by their synchronous equivalents.
 
-import { NodeDirent, toNodeStats, type NodeStats } from './stats.js'
+import { direntOf, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
 import {
   assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootReaddirError, rootStat
 } from './root.js'
@@ -114,7 +114,7 @@ export function doReaddirSync (path: PathLike, options: ReaddirOptions | string 
   if (ancestor !== undefined) {
     const entry = ancestor.child
     if (typeof options === 'object' && options?.withFileTypes === true) {
-      return [new NodeDirent(entry, typeof path === 'string' ? path : ancestor.path, ancestorStat())]
+      return [direntOf(entry, typeof path === 'string' ? path : ancestor.path, ancestorStat())]
     }
     return encodingOf(options) === 'buffer' ? [Buffer.from(entry)] : [entry]
   }
@@ -127,7 +127,7 @@ export function doReaddirSync (path: PathLike, options: ReaddirOptions | string 
     return names.map((name) => {
       let stat: FileStat | undefined
       try { stat = fs.stat(join(confined, name)) } catch { stat = undefined }
-      return new NodeDirent(name, parentPath, stat, stat !== undefined && linkTargetOfSync(keyOf(join(confined, name)), stat) !== undefined)
+      return direntOf(name, parentPath, stat, stat !== undefined && linkTargetOfSync(keyOf(join(confined, name)), stat) !== undefined)
     })
   }
   return encodingOf(options) === 'buffer' ? names.map((name) => Buffer.from(name)) : names

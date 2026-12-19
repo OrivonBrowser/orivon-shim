@@ -25,7 +25,16 @@
 // (no POSIX uid/gid model), everything else is 'unimplemented'. The chmod
 // family succeeds after an existence check (fs/permissions.ts).
 
-import { type NodeStats } from './stats.js'
+import {
+  Dirent,
+  FsStats,
+  statsFor,
+  wantsBigInt,
+  type NodeBigIntStats,
+  type NodeStats,
+  type StatOptions
+} from './stats.js'
+import { toUnixTimestamp } from './timestamp.js'
 import {
   close,
   closeSync,
@@ -150,6 +159,11 @@ export {
   opendirSync
 } from './dir.js'
 export {
+  Dirent,
+  FsStats as Stats
+} from './stats.js'
+export { toUnixTimestamp as _toUnixTimestamp } from './timestamp.js'
+export {
   chmod,
   lchmod
 } from './permissions.js'
@@ -222,26 +236,31 @@ export function existsSync (path: PathLike): boolean {
   return existsSyncCore(path, (confined) => retriedSync(() => getOrivon().fs.readFileSync(confined)))
 }
 
-export interface StatSyncOptions { throwIfNoEntry?: boolean }
+export interface StatSyncOptions extends StatOptions { throwIfNoEntry?: boolean }
 
 /** statSync/lstatSync's shared `{ throwIfNoEntry: false }`: Node returns `undefined` for a missing path instead of throwing ENOENT (measured) -- any OTHER failure (a denial, EACCES) still throws, exactly as it always did. */
-function statOrUndefined (run: () => NodeStats, throwIfNoEntry: boolean | undefined): NodeStats | undefined {
-  if (throwIfNoEntry === false) {
-    try { return run() } catch (error) {
+function statOrUndefined (run: () => NodeStats, options: StatSyncOptions | undefined): NodeStats | NodeBigIntStats | undefined {
+  const bigint = wantsBigInt(options)
+  if (options?.throwIfNoEntry === false) {
+    try { return statsFor(run(), bigint) } catch (error) {
       if ((error as { code?: string }).code === 'ENOENT') return undefined
       throw error
     }
   }
-  return run()
+  return statsFor(run(), bigint)
 }
 
 /** ADR-0016's Worker amendment: works only in a Worker of a cross-origin isolated app (core-sync.ts's doStatSync); elsewhere it throws the same named refusal it always has. */
-export function statSync (path: PathLike, options?: StatSyncOptions): NodeStats | undefined {
-  return statOrUndefined(() => doStatSync(path), options?.throwIfNoEntry)
+export function statSync (path: PathLike, options: StatSyncOptions & { bigint: true }): NodeBigIntStats | undefined
+export function statSync (path: PathLike, options?: StatSyncOptions): NodeStats | undefined
+export function statSync (path: PathLike, options?: StatSyncOptions): NodeStats | NodeBigIntStats | undefined {
+  return statOrUndefined(() => doStatSync(path), options)
 }
 
-export function lstatSync (path: PathLike, options?: StatSyncOptions): NodeStats | undefined {
-  return statOrUndefined(() => doLstatSync(path), options?.throwIfNoEntry)
+export function lstatSync (path: PathLike, options: StatSyncOptions & { bigint: true }): NodeBigIntStats | undefined
+export function lstatSync (path: PathLike, options?: StatSyncOptions): NodeStats | undefined
+export function lstatSync (path: PathLike, options?: StatSyncOptions): NodeStats | NodeBigIntStats | undefined {
+  return statOrUndefined(() => doLstatSync(path), options)
 }
 
 export function writeFileSync (path: PathLike, data: unknown, options?: WriteFileOptions | string | null): void {
@@ -348,19 +367,25 @@ export function readdir (path: PathLike, ...args: readonly unknown[]): void {
 }
 
 export function stat (path: PathLike, callback: NodeCallback<NodeStats>): void
+export function stat (path: PathLike, options: StatOptions & { bigint: true }, callback: NodeCallback<NodeBigIntStats>): void
+export function stat (path: PathLike, options: StatOptions | undefined, callback: NodeCallback<NodeStats>): void
 export function stat (path: PathLike, ...args: readonly unknown[]): void {
-  const { callback } = splitTail<unknown>(args)
+  const { options, callback } = splitTail<StatOptions>(args)
+  const bigint = wantsBigInt(options)
   doStat(path).then(
-    (result) => { fromEventLoop(() => { callback(null, result) }) },
+    (result) => { fromEventLoop(() => { callback(null, statsFor(result, bigint)) }) },
     (error) => { fromEventLoop(() => { callback(error as Error) }) }
   )
 }
 
 export function lstat (path: PathLike, callback: NodeCallback<NodeStats>): void
+export function lstat (path: PathLike, options: StatOptions & { bigint: true }, callback: NodeCallback<NodeBigIntStats>): void
+export function lstat (path: PathLike, options: StatOptions | undefined, callback: NodeCallback<NodeStats>): void
 export function lstat (path: PathLike, ...args: readonly unknown[]): void {
-  const { callback } = splitTail<unknown>(args)
+  const { options, callback } = splitTail<StatOptions>(args)
+  const bigint = wantsBigInt(options)
   doStat(path, 'lstat').then(
-    (result) => { fromEventLoop(() => { callback(null, result) }) },
+    (result) => { fromEventLoop(() => { callback(null, statsFor(result, bigint)) }) },
     (error) => { fromEventLoop(() => { callback(error as Error) }) }
   )
 }
@@ -498,7 +523,7 @@ export function symlinkSync (target: PathLike, path: PathLike, _type?: string | 
   doSymlinkSync(target, path)
 }
 
-export type { NodeStats }
+export type { NodeBigIntStats, NodeStats }
 
 export function chmodSync (path: PathLike, mode: unknown): void {
   chmodSyncWith(existsSync, path, mode)
@@ -528,7 +553,10 @@ export * from './generated/fs.js'
 
 export default refusingProxy({
   Dir,
+  Dirent,
   FSWatcher,
+  Stats: FsStats,
+  _toUnixTimestamp: toUnixTimestamp,
   access,
   accessSync,
   appendFile,

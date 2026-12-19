@@ -20,7 +20,7 @@
 import { EventEmitter } from 'events'
 import type { FileHandle } from '../../contracts/handles.js'
 import { getOrivon } from '../orivon-global.js'
-import { toNodeStats, type NodeStats } from './stats.js'
+import { statsFor, toNodeStats, wantsBigInt, type NodeBigIntStats, type NodeStats, type StatOptions } from './stats.js'
 import { decode, encode, encodingOf } from '../encoding.js'
 import { toBytesJoined } from '../stream-bytes.js'
 import { announce, canCreate, watchersExist } from './notices.js'
@@ -218,7 +218,12 @@ export class NodeFileHandle extends EventEmitter {
     return decode(toBytesJoined(parts), encoding)
   }
 
-  async stat (): Promise<NodeStats> { return await this.track(guarded(async () => toNodeStats(await this.handle.stat(), this.identity), { syscall: 'fstat' })) }
+  async stat (options: StatOptions & { bigint: true }): Promise<NodeBigIntStats>
+  async stat (options?: StatOptions): Promise<NodeStats>
+  async stat (options?: StatOptions): Promise<NodeStats | NodeBigIntStats> {
+    const bigint = wantsBigInt(options)
+    return statsFor(await this.track(guarded(async () => toNodeStats(await this.handle.stat(), this.identity), { syscall: 'fstat' })), bigint)
+  }
 
   async truncate (length = 0): Promise<void> {
     if (this.isRoot) rootTruncateError()
@@ -419,10 +424,15 @@ export function writev (fd: number, buffers: readonly ArrayBufferView[], ...args
   )
 }
 
-export function fstat (fd: number, callback: NodeCallback<NodeStats>): void {
+export function fstat (fd: number, callback: NodeCallback<NodeStats>): void
+export function fstat (fd: number, options: StatOptions & { bigint: true }, callback: NodeCallback<NodeBigIntStats>): void
+export function fstat (fd: number, options: StatOptions | undefined, callback: NodeCallback<NodeStats>): void
+export function fstat (fd: number, ...args: readonly unknown[]): void {
+  const callback = args[args.length - 1] as NodeCallback<NodeStats | NodeBigIntStats>
+  const bigint = wantsBigInt(args.length > 1 ? args[0] : undefined)
   const handle = asyncHandleOf(fd, 'fstat')
   if (handle instanceof Error) { callback(handle); return }
-  handle.stat().then((stat) => { fromEventLoop(() => { callback(null, stat) }) }, (error) => { fromEventLoop(() => { callback(error as Error) }) })
+  handle.stat().then((stat) => { fromEventLoop(() => { callback(null, statsFor(stat, bigint)) }) }, (error) => { fromEventLoop(() => { callback(error as Error) }) })
 }
 
 export function ftruncate (fd: number, callback: NodeCallback<void>): void
@@ -585,7 +595,10 @@ export function writevSync (fd: number, buffers: readonly ArrayBufferView[], pos
   return writeSync(fd, joined, 0, joined.length, typeof position === 'number' ? position : null)
 }
 
-export function fstatSync (fd: number): NodeStats {
+export function fstatSync (fd: number, options: StatOptions & { bigint: true }): NodeBigIntStats
+export function fstatSync (fd: number, options?: StatOptions): NodeStats
+export function fstatSync (fd: number, options?: StatOptions): NodeStats | NodeBigIntStats {
+  const bigint = wantsBigInt(options)
   const handle = syncHandleOf(fd, 'fstat')
-  return handle.stat()
+  return statsFor(handle.stat(), bigint)
 }

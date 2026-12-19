@@ -211,6 +211,15 @@ confined path (stable for one path, different across paths); `dev` 1, `nlink` 1,
 `blocks` counts 512-byte units of whole 4096-byte blocks; `atime`, `ctime` and `birthtime`
 follow `mtime`. The `is*` device predicates are false.
 
+**`Stats`, `BigIntStats` and `Dirent` are built as Node 24 builds them** ([`stats.ts`](stats.ts)). `fs.Stats` is a function over
+Node's own prototype chain, so `new fs.Stats(...)`, `fs.Stats.call(this, ...)` and `class extends fs.Stats` work, every `stat`, `lstat`
+and `fstat` answers an `instanceof fs.Stats`, and the four dates are the lazy accessors Node has: made from the millisecond field
+on first read, rounded, and then an own value that does not enumerate. A `new fs.Stats` warns once (DEP0180), as Node's does; the
+shim's own answers never do. `{ bigint: true }` gives Node's `BigIntStats` (not an `instanceof fs.Stats`, as in Node), from every
+form of `stat`, `lstat` and `fstat` and from `FileHandle#stat`; its nanoseconds come from the float `mtimeMs`, so they carry the
+millisecond figure and not more. `fs.Dirent` has `name`, `parentPath` and the type under a symbol, and no `path`, which Node 24
+removed. `fs._toUnixTimestamp` ([`timestamp.ts`](timestamp.ts)) is Node's conversion of a time given to `utimes`.
+
 **The `chmod` family succeeds after an existence check** ([`permissions.ts`](permissions.ts)):
 `chmod`, `chmodSync`, `lchmod`, `lchmodSync`, `fchmod`, `fchmodSync`, `fs.promises.chmod`,
 `fs.promises.lchmod` and `FileHandle#chmod`. The mode is validated as Node does and then not

@@ -14,7 +14,7 @@ import {
   doSymlink, doUnlink, doWriteFile,
   type MkdirOptions, type ReaddirOptions, type ReadFileOptions, type RmdirOptions, type RmOptions, type WriteFileOptions
 } from './core.js'
-import type { NodeDirent, NodeStats } from './stats.js'
+import { statsFor, wantsBigInt, type NodeBigIntStats, type NodeDirent, type NodeStats, type StatOptions } from './stats.js'
 import { FS_CONSTANTS } from './constants.js'
 import { encodingOf } from '../encoding.js'
 import type { PathLike } from './paths.js'
@@ -50,12 +50,18 @@ async function opendir (path: PathLike, options?: OpendirOptions | string | null
   return await doOpendir(path, options)
 }
 
-async function stat (path: PathLike): Promise<NodeStats> {
-  return await doStat(path)
+async function stat (path: PathLike, options: StatOptions & { bigint: true }): Promise<NodeBigIntStats>
+async function stat (path: PathLike, options?: StatOptions): Promise<NodeStats>
+async function stat (path: PathLike, options?: StatOptions): Promise<NodeStats | NodeBigIntStats> {
+  const bigint = wantsBigInt(options)
+  return statsFor(await doStat(path), bigint)
 }
 
-async function lstat (path: PathLike): Promise<NodeStats> {
-  return await doStat(path, 'lstat')
+async function lstat (path: PathLike, options: StatOptions & { bigint: true }): Promise<NodeBigIntStats>
+async function lstat (path: PathLike, options?: StatOptions): Promise<NodeStats>
+async function lstat (path: PathLike, options?: StatOptions): Promise<NodeStats | NodeBigIntStats> {
+  const bigint = wantsBigInt(options)
+  return statsFor(await doStat(path, 'lstat'), bigint)
 }
 
 async function rm (path: PathLike, opts?: RmOptions): Promise<void> {

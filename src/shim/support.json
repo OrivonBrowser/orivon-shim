@@ -107,7 +107,7 @@
         {
           "level": "partial",
           "members": ["opendir", "opendirSync", "Dir"],
-          "note": "The folder is listed whole when it opens, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive` is ignored, as in `readdir`, `bufferSize` changes nothing, and `encoding` does not change the names, which stay strings. A `Dir` yields plain objects, so `instanceof fs.Dirent` fails. `opendirSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does.",
+          "note": "The folder is listed whole when it opens, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive` is ignored, as in `readdir`, `bufferSize` changes nothing, and `encoding` does not change the names, which stay strings. `opendirSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does.",
           "report": "the folder is listed whole when it opens",
           "absent": false
         },
@@ -217,17 +217,17 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["_toUnixTimestamp"],
-          "note": "A Node internal.",
-          "report": "not built: a call throws by name",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["Dirent", "Stats"],
-          "note": "Classes. A `Stats` or `Dirent` a function returns is a plain object, so `instanceof` fails. Its `isSymbolicLink()` is true for a link the shim keeps (see `symlink`) and false for everything else.",
-          "report": "the class is not built",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -327,7 +327,7 @@
         {
           "level": "partial",
           "members": ["opendir"],
-          "note": "As `fs.opendir`: the folder is listed whole when it opens, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive` is ignored, as in `readdir`, `bufferSize` changes nothing, and `encoding` does not change the names, which stay strings. The `Dir` yields plain objects, so `instanceof fs.Dirent` fails.",
+          "note": "As `fs.opendir`: the folder is listed whole when it opens, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive` is ignored, as in `readdir`, `bufferSize` changes nothing, and `encoding` does not change the names, which stay strings.",
           "report": "the folder is listed whole when it opens",
           "absent": false
         },
