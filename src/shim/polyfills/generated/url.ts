@@ -11,12 +11,9 @@ import { nodeModuleRefusal } from '../module-proxy.js'
 
 const classify = (prop: string) => nodeModuleRefusal('url', prop)
 
-export const URLPattern = refusingExport('URLPattern', classify)
 export const domainToASCII = refusingExport('domainToASCII', classify)
 export const domainToUnicode = refusingExport('domainToUnicode', classify)
-export const fileURLToPathBuffer = refusingExport('fileURLToPathBuffer', classify)
 export const resolveObject = refusingExport('resolveObject', classify)
-export const urlToHttpOptions = refusingExport('urlToHttpOptions', classify)
 
 /**
  * Node `url` members this file has no stand-in for: real Node exposes each
