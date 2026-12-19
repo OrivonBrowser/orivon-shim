@@ -138,13 +138,24 @@ export function readCertificate (bytes: Uint8Array): Certificate {
 
 // ---------------------------------------------------------------------------------------------------- numbers
 
-/** `BN_bn2hex` of an INTEGER's content: signed, upper case, a whole byte a pair of digits; zero is `0`. */
+/**
+ * `BN_bn2hex` of an INTEGER's content: signed, upper case, a whole byte a pair of digits; zero is `0`. Built from the hex
+ * text of the bytes, with the two's complement of a negative one taken byte by byte: the work is linear in the length,
+ * where shifting a `bigint` in a byte at a time costs its square, and a serial's length is the sender's.
+ */
 export function serialText (content: Uint8Array): string {
-  let value = 0n
-  for (const byte of content) value = (value << 8n) | BigInt(byte)
   const negative = (content[0]! & 0x80) !== 0
-  if (negative) value -= 1n << BigInt(8 * content.length)
-  if (value === 0n) return '0'
-  const digits = (negative ? -value : value).toString(16).toUpperCase()
-  return `${negative ? '-' : ''}${digits.length % 2 === 1 ? '0' : ''}${digits}`
+  let magnitude = content
+  if (negative) {
+    magnitude = new Uint8Array(content.length)
+    for (let at = content.length - 1, carry = 1; at >= 0; at--) {
+      const sum = (~content[at]! & 0xff) + carry
+      magnitude[at] = sum & 0xff
+      carry = sum >> 8
+    }
+  }
+  let from = 0
+  while (from < magnitude.length && magnitude[from] === 0) from++
+  if (from === magnitude.length) return '0'
+  return `${negative ? '-' : ''}${Buffer.from(magnitude.buffer, magnitude.byteOffset + from, magnitude.length - from).toString('hex').toUpperCase()}`
 }
