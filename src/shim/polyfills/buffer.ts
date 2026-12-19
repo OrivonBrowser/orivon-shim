@@ -7,6 +7,8 @@ import bufferPackage from 'buffer/'
 import { validateNumber } from './buffer-errors.js'
 import { installNodeBuffer, K_MAX_LENGTH, K_STRING_MAX_LENGTH } from './buffer-node.js'
 import { nodeModule } from './module-proxy.js'
+import { createTranscode } from './buffer-transcode.js'
+import { resolveObjectURL } from './buffer-object-url.js'
 
 /** The package declares only Buffer; the other three are real exports it leaves untyped. */
 interface BufferPackage { Buffer: typeof bufferPackage.Buffer, SlowBuffer: unknown, INSPECT_MAX_BYTES: number }
@@ -49,6 +51,8 @@ export const Blob = globalThis.Blob
 export const atob = globalThis.atob
 export const btoa = globalThis.btoa
 export const File = globalThis.File
+export const transcode = createTranscode(Buffer)
+export { resolveObjectURL }
 
 function bytesOf (input: unknown, api: string): Uint8Array {
   if (input instanceof ArrayBuffer || (typeof SharedArrayBuffer !== 'undefined' && input instanceof SharedArrayBuffer)) return new Uint8Array(input)
@@ -77,7 +81,7 @@ export function isAscii (input: unknown): boolean {
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/buffer.js'
 
-const known = { Buffer, SlowBuffer, kMaxLength, kStringMaxLength, Blob, atob, btoa, File, isUtf8, isAscii }
+const known = { Buffer, SlowBuffer, kMaxLength, kStringMaxLength, Blob, atob, btoa, File, isUtf8, isAscii, transcode, resolveObjectURL }
 // Node defines `constants` as a permanent, read-only member and `INSPECT_MAX_BYTES` as an accessor that checks what it is set to.
 // orivon:locked-global -- `known` is the `buffer` module object an app imports, never a page global; Node defines `buffer.constants` read-only and permanent
 Object.defineProperty(known, 'constants', { value: constants, writable: false, enumerable: true, configurable: false })

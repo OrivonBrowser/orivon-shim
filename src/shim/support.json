@@ -1271,10 +1271,17 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["transcode", "resolveObjectURL"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "level": "full",
+          "members": ["transcode"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["resolveObjectURL"],
+          "note": "Answers a new `Blob` of the bytes and the type behind a `blob:` URL the page's own `URL.createObjectURL` made, as Node does for its own `blob:nodedata:` URLs, but reads it through a synchronous `XMLHttpRequest`, since a page has no table of its URLs to look in: the thread waits while the bytes are copied. It answers `undefined`, as Node does for a URL it does not know, for a revoked URL, a `blob:nodedata:` URL (the page never makes one), a URL another origin made, a page whose Content-Security-Policy does not let `connect-src` reach `blob:`, and a context with no `XMLHttpRequest`, such as a service worker.",
+          "report": "reads the page's own blob: URLs by a synchronous request",
           "absent": false
         },
         {
