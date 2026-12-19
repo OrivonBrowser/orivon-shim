@@ -43,7 +43,8 @@ test the page's own classes.
 `path/posix`, never a bare `path`: a page gets the polyfill for both, but the local nodes run the WASI host in a Node process where a bare
 `path` is the platform's own (backslashes on Windows). `tests/guest-paths-posix.test.ts` fails a shim source that imports the bare form.
 
-**`zlib` is gzip/deflate only**: `browserify-zlib` predates brotli. Why each polyfill package was
+**`zlib`'s gzip, deflate and raw families are `browserify-zlib`**, which predates brotli and zstd; Node's Brotli and Zstd members
+are the reference libraries compiled to WebAssembly ([`brotli/`](brotli/), [`zstd/`](zstd/)). Why each polyfill package was
 chosen: [`shim-dependency-review.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/planning/shim-dependency-review.md) section Status.
 
 **Breaking an app.** What a working app relies on is a row of Orivon's
