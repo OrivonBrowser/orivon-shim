@@ -125,3 +125,19 @@ unchanged on POSIX. [`path.ts`](path.ts) wraps `posix` as the module's default e
 pointing back at it. The tests hold each flavour to the calls Node's own `test-path-*.js` make
 (`tests/path-posix-cases.ts`, `tests/path-win32-cases.ts`) and, on Node 24.11.1 on Linux, to Node beside it over generated
 paths and over every kind of value that is no path.
+
+**`readline`'s key reader, cursor functions and history manager are Node's own code**, each file a port of one of Node
+24.11.1's `internal/readline/*` and `internal/repl/history` with its notice at the top and its primordials written as the
+methods they call. [`readline-utils.ts`](readline-utils.ts) has `CSI`, the `emitKeys` generator that turns characters into
+`keypress` events, and the character-length and string helpers; [`readline-callbacks.ts`](readline-callbacks.ts) has
+`cursorTo`, `moveCursor`, `clearLine` and `clearScreenDown`; [`readline-keypress.ts`](readline-keypress.ts) has
+`emitKeypressEvents`; [`readline-history.ts`](readline-history.ts) has `ReplHistory`, whose history file is kept over the shim's
+own `fs` and only when the caller asks for one. [`readline-symbols.ts`](readline-symbols.ts) holds the property the key reader
+writes on the interface it feeds. `getStringWidth` and `stripVTControlCharacters` come from [`string-width.ts`](string-width.ts),
+which is [`util-inspect-width.ts`](util-inspect-width.ts): Node's ICU build answers by Unicode property, which a page cannot
+call, so the width of each code point is read from [`util-inspect-width-table.ts`](util-inspect-width-table.ts), a list of
+ranges that `tests/support/width-table.ts` reads out of the Node that runs it. Node counts a string as the sum of its code
+points' widths (a regional-indicator pair is 4, a joined family of emoji the sum of its members), so no sequence rule is
+needed on top of the table. `tests/readline-leaves.test.ts` and `tests/string-width.test.ts` run Node's own functions beside
+them: on every code point, on seeded random sequences, and on every escape sequence of the key table whole, byte by byte
+and cut at seeded places.
