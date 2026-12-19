@@ -1,0 +1,398 @@
+// http.WebSocket: the WHATWG WebSocket client, which Node 24 exposes as `http.WebSocket`, built over this package's own
+// http and https clients (client.ts). The opening handshake is a request with `Upgrade: websocket`, so the
+// connection is made as any other request of the app's is, through `orivon.net` under the site's grants (and, for
+// `wss:`, through `orivon.net.connectSecure`, where the browser checks the certificate); the page's own WebSocket is
+// never used. After the 101 the socket carries RFC 6455 frames: websocket-frames.ts reads them, and this file keeps the
+// connection's state, the closing handshake and the events.
+//
+// No extension is offered, so `extensions` stays empty and no frame is compressed. A connection that ends without a
+// closing handshake, a server that breaks the protocol, a refused handshake and a refused connection all end the
+// same way: an `error` event, then `close` with code 1006 and `wasClean` false.
+
+import type { ClientRequest, RequestSocket } from './client.js'
+import type { IncomingMessage } from './message.js'
+import { CONNECTION_UPGRADE } from './header-tokens.js'
+import { ErrorEvent, CloseEvent, MessageEvent } from './websocket-events.js'
+import { FrameParser, MAX_FRAME_PAYLOAD, OPCODE, ProtocolError, encodeFrame, type Frame } from './websocket-frames.js'
+import {
+  ABNORMAL_CLOSURE, NO_STATUS_RECEIVED, acceptFor, checkCloseArguments, closePayload, decodeUtf8, newHandshakeKey,
+  parseClosePayload, parseWebSocketUrl, readConnectOptions
+} from './websocket-protocol.js'
+import { codedError } from '../node-errors.js'
+
+export type WebSocketRequest = (...args: readonly unknown[]) => ClientRequest
+
+/** The two clients a WebSocket opens its connection with: `http.request` for `ws:` and `https.request` for `wss:`. */
+export interface WebSocketRequests {
+  readonly http: WebSocketRequest
+  readonly https: WebSocketRequest
+}
+
+const CONNECTING = 0
+const OPEN = 1
+const CLOSING = 2
+const CLOSED = 3
+
+type EventName = 'open' | 'error' | 'close' | 'message'
+type EventHandler = ((event: Event) => unknown) | null
+
+/** A close frame's reason is 123 bytes at most; a failure's own wording is cut to fit. */
+const MAX_REASON_BYTES = 123
+
+interface State {
+  readyState: 0 | 1 | 2 | 3
+  readonly url: URL
+  protocol: string
+  binaryType: 'blob' | 'arraybuffer'
+  bufferedAmount: number
+  socket: RequestSocket | null
+  request: ClientRequest | null
+  /** Set once the connection's end has been decided, so a second cause (an error after a close) is not heard. */
+  finished: boolean
+  closeSent: boolean
+  closeReceived: { code: number | undefined, reason: string } | undefined
+  /** The fragments of a message whose last frame has not come. */
+  fragments: { opcode: number, chunks: Array<Uint8Array<ArrayBuffer>>, size: number } | undefined
+  /** Sends that wait on a Blob being read, so that data goes out in the order it was sent. */
+  queued: number
+  tail: Promise<void>
+  readonly handlers: Record<EventName, EventHandler>
+  readonly wired: Set<EventName>
+}
+
+function illegalInvocation (): Error {
+  return codedError(TypeError, 'ERR_INVALID_THIS', 'Illegal invocation')
+}
+
+const encoder = new TextEncoder()
+
+/** `text` as bytes, cut before the character a close frame's 123-byte reason would split. */
+function reasonBytes (text: string): Uint8Array {
+  const bytes = encoder.encode(text)
+  if (bytes.length <= MAX_REASON_BYTES) return bytes
+  let end = MAX_REASON_BYTES
+  // A continuation byte (10xxxxxx) is never the first of a character: back up to where the cut character starts.
+  while (end > 0 && ((bytes[end] as number) & 0xc0) === 0x80) end--
+  return bytes.subarray(0, end)
+}
+
+function isBlob (value: unknown): value is Blob {
+  return typeof Blob === 'function' && value instanceof Blob
+}
+
+/** What `send(data)` puts on the wire: text, or the bytes of a buffer (copied now) or Blob (read later). */
+function sendPayload (data: unknown): { opcode: number, bytes: Uint8Array | Blob, size: number } {
+  if (isBlob(data)) return { opcode: OPCODE.binary, bytes: data, size: data.size }
+  if (data instanceof ArrayBuffer) {
+    const bytes = new Uint8Array(data.slice(0))
+    return { opcode: OPCODE.binary, bytes, size: bytes.length }
+  }
+  if (ArrayBuffer.isView(data)) {
+    const bytes = new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength))
+    return { opcode: OPCODE.binary, bytes, size: bytes.length }
+  }
+  const bytes = encoder.encode(`${data as string}`)
+  return { opcode: OPCODE.text, bytes, size: bytes.length }
+}
+
+/** Why a 101 does not open a WebSocket, or undefined, with the subprotocol the server chose. */
+function handshakeProblem (res: IncomingMessage, expectedAccept: string, requested: readonly string[]): { problem: string } | { protocol: string } {
+  const headers = res.headers
+  if (String(headers.upgrade ?? '').toLowerCase() !== 'websocket') return { problem: 'Server did not answer Upgrade: websocket' }
+  if (!CONNECTION_UPGRADE.test(String(headers.connection ?? ''))) return { problem: 'Server did not answer Connection: Upgrade' }
+  if (headers['sec-websocket-accept'] !== expectedAccept) return { problem: 'Incorrect hash received in Sec-WebSocket-Accept header.' }
+  if (headers['sec-websocket-extensions'] !== undefined) return { problem: 'Received Sec-WebSocket-Extensions header, which was not requested.' }
+  const chosen = headers['sec-websocket-protocol']
+  if (chosen === undefined) return { protocol: '' }
+  if (typeof chosen !== 'string' || !requested.includes(chosen)) return { problem: 'Server responded with a Sec-WebSocket-Protocol that was not requested.' }
+  return { protocol: chosen }
+}
+
+/** The WebSocket class of an `http` module whose clients are `requests`. */
+export function createWebSocket (requests: WebSocketRequests): typeof globalThis.WebSocket {
+  class WebSocket extends EventTarget {
+    readonly #s: State
+
+    static #stateOf (value: unknown): State {
+      if (typeof value !== 'object' || value === null || !(#s in value)) throw illegalInvocation()
+      return value.#s
+    }
+
+    constructor (url?: unknown, ...rest: unknown[]) {
+      super()
+      if (arguments.length === 0) throw new TypeError('WebSocket constructor: 1 argument required, but 0 found.')
+      const target = parseWebSocketUrl(url)
+      const options = readConnectOptions(rest[0])
+      this.#s = {
+        readyState: CONNECTING, url: target, protocol: '', binaryType: 'blob', bufferedAmount: 0, socket: null, request: null,
+        finished: false, closeSent: false, closeReceived: undefined, fragments: undefined, queued: 0, tail: Promise.resolve(),
+        handlers: { open: null, error: null, close: null, message: null }, wired: new Set()
+      }
+      this.#connect(options.protocols, options.headers)
+    }
+
+    get readyState (): number { return WebSocket.#stateOf(this).readyState }
+    get url (): string { return WebSocket.#stateOf(this).url.href }
+    get protocol (): string { return WebSocket.#stateOf(this).protocol }
+    get extensions (): string { WebSocket.#stateOf(this); return '' }
+    get bufferedAmount (): number { return WebSocket.#stateOf(this).bufferedAmount }
+    get binaryType (): BinaryType { return WebSocket.#stateOf(this).binaryType }
+    set binaryType (value: BinaryType) {
+      const state = WebSocket.#stateOf(this)
+      const wanted = `${value as string}`
+      if (wanted === 'blob' || wanted === 'arraybuffer') state.binaryType = wanted
+    }
+
+    get onopen (): EventHandler { return WebSocket.#stateOf(this).handlers.open }
+    set onopen (handler: EventHandler) { this.#setHandler('open', handler) }
+    get onerror (): EventHandler { return WebSocket.#stateOf(this).handlers.error }
+    set onerror (handler: EventHandler) { this.#setHandler('error', handler) }
+    get onclose (): EventHandler { return WebSocket.#stateOf(this).handlers.close }
+    set onclose (handler: EventHandler) { this.#setHandler('close', handler) }
+    get onmessage (): EventHandler { return WebSocket.#stateOf(this).handlers.message }
+    set onmessage (handler: EventHandler) { this.#setHandler('message', handler) }
+
+    get [Symbol.toStringTag] (): string { return 'WebSocket' }
+
+    send (data?: unknown): void {
+      const state = WebSocket.#stateOf(this)
+      if (arguments.length === 0) throw new TypeError('WebSocket.send: 1 argument required, but 0 found.')
+      const payload = sendPayload(data)
+      if (state.readyState === CONNECTING) throw new DOMException('Sent before connected.', 'InvalidStateError')
+      if (state.readyState !== OPEN) return
+      state.bufferedAmount += payload.size
+      const release = (): void => { state.bufferedAmount -= payload.size }
+      if (isBlob(payload.bytes)) {
+        const blob = payload.bytes
+        this.#afterQueued(async () => { this.#write(payload.opcode, new Uint8Array(await blob.arrayBuffer()), release) })
+      } else if (state.queued > 0) {
+        const bytes = payload.bytes
+        this.#afterQueued(async () => { this.#write(payload.opcode, bytes, release) })
+      } else {
+        this.#write(payload.opcode, payload.bytes, release)
+      }
+    }
+
+    close (code?: number, reason?: string): void {
+      const state = WebSocket.#stateOf(this)
+      const checked = checkCloseArguments(code, reason)
+      if (state.readyState === CLOSING || state.readyState === CLOSED) return
+      if (state.readyState === CONNECTING) {
+        this.#end('WebSocket was closed before the connection was established', undefined)
+        return
+      }
+      state.readyState = CLOSING
+      state.closeSent = true
+      this.#sendClose(closePayload(checked.code, checked.reason))
+    }
+
+    /** A close frame goes out after the data already sent, even a Blob that is still being read. */
+    #sendClose (payload: Uint8Array): void {
+      if (this.#s.queued > 0) this.#afterQueued(async () => { this.#write(OPCODE.close, payload) })
+      else this.#write(OPCODE.close, payload)
+    }
+
+    #setHandler (name: EventName, handler: unknown): void {
+      const state = WebSocket.#stateOf(this)
+      state.handlers[name] = typeof handler === 'function' ? handler as EventHandler : null
+      // The listener takes its place among the others when a handler is first set, and stays there.
+      if (typeof handler !== 'function' || state.wired.has(name)) return
+      state.wired.add(name)
+      this.addEventListener(name, (event) => { state.handlers[name]?.call(this, event) })
+    }
+
+    #connect (protocols: readonly string[], extra: ReadonlyArray<readonly [string, string]>): void {
+      const state = this.#s
+      const secure = state.url.protocol === 'wss:'
+      const key = newHandshakeKey()
+      const expected = acceptFor(key)
+      // Read only when the answer arrives; a connection that never gets that far must not leave a rejection unhandled.
+      expected.catch(() => {})
+      const headers: Record<string, string> = {}
+      for (const [name, value] of extra) headers[name] = value
+      Object.assign(headers, {
+        Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Key': key, 'Sec-WebSocket-Version': '13',
+        ...(protocols.length > 0 ? { 'Sec-WebSocket-Protocol': protocols.join(', ') } : {}),
+        Accept: '*/*', 'Accept-Language': '*', 'Sec-Fetch-Mode': 'websocket', 'User-Agent': 'node', Pragma: 'no-cache',
+        'Cache-Control': 'no-cache', 'Accept-Encoding': 'gzip, deflate'
+      })
+      let request: ClientRequest
+      try {
+        request = (secure ? requests.https : requests.http)({
+          protocol: secure ? 'https:' : 'http:', hostname: state.url.hostname, port: state.url.port === '' ? undefined : Number(state.url.port),
+          path: `${state.url.pathname}${state.url.search}`, method: 'GET', headers, agent: false
+        })
+      } catch (error) {
+        queueMicrotask(() => { this.#end(`WebSocket connection failed: ${(error as Error).message}`, error) })
+        return
+      }
+      state.request = request
+      request.on('upgrade', (res: IncomingMessage, socket: RequestSocket, head: Uint8Array) => { this.#upgraded(res, socket, head, expected, protocols) })
+      request.on('response', (res: IncomingMessage) => {
+        res.resume()
+        this.#end(`Unexpected server response: ${String(res.statusCode)}`, undefined)
+      })
+      request.on('error', (error: Error) => { this.#end(`WebSocket connection failed: ${error.message}`, error) })
+      request.end()
+    }
+
+    /** The 101 arrived: the socket is the app's no longer, and frames start once the answer has been checked. */
+    #upgraded (res: IncomingMessage, socket: RequestSocket, head: Uint8Array, expected: Promise<string>, requested: readonly string[]): void {
+      const state = this.#s
+      state.socket = socket
+      const early: Uint8Array[] = [head]
+      const parser = new FrameParser((frame) => { this.#onFrame(frame) })
+      const receive = (chunk: Uint8Array): void => {
+        if (state.finished) return
+        try {
+          parser.push(chunk)
+        } catch (error) {
+          if (error instanceof ProtocolError) this.#fail(error.message, error.closeCode)
+          else throw error
+        }
+      }
+      let opened = false
+      socket.on('data', (chunk: Uint8Array) => { if (opened) receive(chunk); else early.push(chunk) })
+      socket.on('error', (error: Error) => { this.#end(`WebSocket connection failed: ${error.message}`, error) })
+      socket.on('end', () => { this.#ended() })
+      socket.on('close', () => { this.#ended() })
+      void expected.then((accept) => {
+        if (state.finished) return
+        const verdict = handshakeProblem(res, accept, requested)
+        if ('problem' in verdict) { this.#end(verdict.problem, undefined); return }
+        state.protocol = verdict.protocol
+        state.readyState = OPEN
+        this.dispatchEvent(new Event('open'))
+        opened = true
+        for (const chunk of early.splice(0)) receive(chunk)
+      }, (error: unknown) => { this.#end(`WebSocket connection failed: ${(error as Error).message}`, error) })
+    }
+
+    #write (opcode: number, bytes: Uint8Array, done?: () => void): void {
+      const state = this.#s
+      const socket = state.socket
+      if (socket === null || socket.destroyed || state.finished) { done?.(); return }
+      socket.write(encodeFrame(opcode, bytes), () => { done?.() })
+    }
+
+    /** Runs `step` after every send queued before it, one at a time. */
+    #afterQueued (step: () => Promise<void>): void {
+      const state = this.#s
+      state.queued++
+      state.tail = state.tail.then(step).catch((error: unknown) => { this.#end(`WebSocket send failed: ${(error as Error).message}`, error) }).finally(() => { state.queued-- })
+    }
+
+    #onFrame (frame: Frame): void {
+      const state = this.#s
+      switch (frame.opcode) {
+        case OPCODE.text:
+        case OPCODE.binary:
+          if (state.fragments !== undefined) throw new ProtocolError(1002, 'Expected continuation frame')
+          if (frame.fin) this.#deliver(frame.opcode, [frame.payload])
+          else state.fragments = { opcode: frame.opcode, chunks: [frame.payload], size: frame.payload.length }
+          return
+        case OPCODE.continuation: {
+          const pending = state.fragments
+          if (pending === undefined) throw new ProtocolError(1002, 'Unexpected continuation frame')
+          pending.chunks.push(frame.payload)
+          pending.size += frame.payload.length
+          if (pending.size > MAX_FRAME_PAYLOAD) throw new ProtocolError(1009, 'Received payload is too large.')
+          if (!frame.fin) return
+          state.fragments = undefined
+          this.#deliver(pending.opcode, pending.chunks)
+          return
+        }
+        case OPCODE.ping:
+          if (state.readyState === OPEN) this.#write(OPCODE.pong, frame.payload)
+          return
+        case OPCODE.pong:
+          return
+        default:
+          this.#closeFrame(frame)
+      }
+    }
+
+    #deliver (opcode: number, chunks: Array<Uint8Array<ArrayBuffer>>): void {
+      const state = this.#s
+      let bytes = chunks[0] as Uint8Array<ArrayBuffer>
+      if (chunks.length > 1) {
+        bytes = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.length, 0))
+        let at = 0
+        for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.length }
+      }
+      const data = opcode === OPCODE.text
+        ? decodeUtf8(bytes, 'Received invalid UTF-8 in text frame.')
+        : state.binaryType === 'blob' ? new Blob([bytes]) : bytes.buffer
+      if (state.readyState !== OPEN) return
+      this.dispatchEvent(new MessageEvent('message', { data, origin: state.url.origin, lastEventId: '', source: null, ports: [] }))
+    }
+
+    /** The server's close frame: answered with its own code, and the connection is over when the server closes it. */
+    #closeFrame (frame: Frame): void {
+      const state = this.#s
+      state.closeReceived = parseClosePayload(frame.payload)
+      if (state.readyState === OPEN) {
+        state.readyState = CLOSING
+        state.closeSent = true
+        this.#sendClose(closePayload(state.closeReceived.code))
+      }
+    }
+
+    /** The socket ended: cleanly when both close frames went by, and as a failure otherwise. */
+    #ended (): void {
+      const state = this.#s
+      if (state.finished) return
+      const received = state.closeReceived
+      if (received === undefined || !state.closeSent) { this.#end('WebSocket connection closed without a closing handshake', undefined); return }
+      state.finished = true
+      state.socket?.destroy()
+      state.readyState = CLOSED
+      this.dispatchEvent(new CloseEvent('close', { wasClean: true, code: received.code ?? NO_STATUS_RECEIVED, reason: received.reason }))
+    }
+
+    /** The server broke the protocol: it is told so with a close frame, and the connection fails. */
+    #fail (reason: string, code: number): void {
+      const state = this.#s
+      if (state.finished) return
+      if (state.socket !== null && !state.closeSent) {
+        state.closeSent = true
+        this.#write(OPCODE.close, closePayload(code, reasonBytes(reason)))
+      }
+      this.#end(reason, undefined)
+    }
+
+    /** Ends the connection without a closing handshake: `error`, then `close` with 1006, in a task of their own. */
+    #end (reason: string, cause: unknown): void {
+      const state = this.#s
+      if (state.finished) return
+      state.finished = true
+      state.readyState = CLOSING
+      state.request?.destroy()
+      const socket = state.socket
+      if (socket !== null) {
+        // A socket's late error has no listener once the connection is over; it is heard and dropped.
+        socket.on('error', () => {})
+        if (socket.destroyed) return
+        socket.end(() => { socket.destroy() })
+      }
+      queueMicrotask(() => {
+        state.readyState = CLOSED
+        const error = new TypeError(reason, cause === undefined ? undefined : { cause })
+        this.dispatchEvent(new ErrorEvent('error', { error, message: '' }))
+        this.dispatchEvent(new CloseEvent('close', { wasClean: false, code: ABNORMAL_CLOSURE, reason: '' }))
+      })
+    }
+  }
+
+  // The state names are constants of the class and of every instance, and read-only, as Node's are.
+  Object.defineProperty(WebSocket, 'CONNECTING', { value: CONNECTING, enumerable: true })
+  Object.defineProperty(WebSocket, 'OPEN', { value: OPEN, enumerable: true })
+  Object.defineProperty(WebSocket, 'CLOSING', { value: CLOSING, enumerable: true })
+  Object.defineProperty(WebSocket, 'CLOSED', { value: CLOSED, enumerable: true })
+  Object.defineProperty(WebSocket.prototype, 'CONNECTING', { value: CONNECTING, enumerable: true })
+  Object.defineProperty(WebSocket.prototype, 'OPEN', { value: OPEN, enumerable: true })
+  Object.defineProperty(WebSocket.prototype, 'CLOSING', { value: CLOSING, enumerable: true })
+  Object.defineProperty(WebSocket.prototype, 'CLOSED', { value: CLOSED, enumerable: true })
+
+  return WebSocket as unknown as typeof globalThis.WebSocket
+}

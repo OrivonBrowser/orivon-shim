@@ -93,17 +93,43 @@ describe('http/http.ts', () => {
   // `require('http')`'s own shape) used to be silently absent. A169:
   // reading one is now safe, the same as real absence; only calling it
   // still names the gap.
-  it('reading an unbuilt member (setMaxIdleHTTPParsers) on the default export is safe; calling it names the gap instead of leaving it absent', async () => {
+  it('reading an unbuilt member (_connectionListener) on the default export is safe; calling it names the gap instead of leaving it absent', async () => {
     installFakeOrivon()
     const http = (await import('../http.js')).default as unknown as Record<string, () => unknown>
     const { OrivonShimError } = await import('../../errors.js')
-    expect(() => http.setMaxIdleHTTPParsers).not.toThrow()
-    expect(() => http.setMaxIdleHTTPParsers!()).toThrow(OrivonShimError)
+    expect(() => http._connectionListener).not.toThrow()
+    expect(() => http._connectionListener!()).toThrow(OrivonShimError)
     try {
-      http.setMaxIdleHTTPParsers!()
+      http._connectionListener!()
     } catch (error) {
-      expect((error as InstanceType<typeof OrivonShimError>).api).toBe('http.setMaxIdleHTTPParsers')
+      expect((error as InstanceType<typeof OrivonShimError>).api).toBe('http._connectionListener')
     }
+  })
+
+  it('builds WebSocket, CloseEvent, MessageEvent and setMaxIdleHTTPParsers, as named exports and on the default export', async () => {
+    installFakeOrivon()
+    const http = await import('../http.js')
+    const names = ['WebSocket', 'CloseEvent', 'MessageEvent', 'setMaxIdleHTTPParsers'] as const
+    for (const name of names) {
+      expect(typeof http[name], name).toBe('function')
+      expect(http.default[name], name).toBe(http[name])
+    }
+    // Node's are its globals: the page's own events, so an event this module dispatches is an instance of the global the app tests against.
+    expect(http.CloseEvent).toBe(globalThis.CloseEvent)
+    expect(http.MessageEvent).toBe(globalThis.MessageEvent)
+  })
+
+  it('WebSocket dials through orivon.net.connect for ws: and orivon.net.connectSecure for wss:, at the scheme\'s port', async () => {
+    const { connectCalls, connectSecureCalls } = installFakeOrivon()
+    const http = await import('../http.js')
+    const plain = new http.WebSocket('ws://plain.example/a')
+    const secure = new http.WebSocket('wss://secure.example/b')
+    plain.onerror = secure.onerror = () => {}
+    await vi.waitFor(() => expect([connectCalls.length, connectSecureCalls.length]).toEqual([1, 1]))
+    expect(connectCalls[0]).toMatchObject({ host: 'plain.example', port: 80 })
+    expect(connectSecureCalls[0]).toMatchObject({ host: 'secure.example', port: 443 })
+    plain.close()
+    secure.close()
   })
 
   // `ws` takes a native masking path when `http.websocketMask` is there: a member the Node this shim reports

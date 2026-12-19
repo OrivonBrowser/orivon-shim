@@ -661,11 +661,30 @@
         },
         {
           "level": "unsupported",
-          "members": [
-            "WebSocket", "CloseEvent", "MessageEvent", "setMaxIdleHTTPParsers", "_connectionListener"
-          ],
+          "members": ["_connectionListener"],
           "note": "Refuses by name when called.",
           "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["WebSocket"],
+          "note": "Connects through `orivon.net`, as `request` does, so it needs the site's net grant, and the browser checks the certificate of a `wss:` address (see `tls.connect`). No extension is offered: `extensions` stays empty and nothing is compressed, where Node offers permessage-deflate. The `dispatcher` option is ignored.",
+          "report": "needs the net grant; no permessage-deflate",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["CloseEvent", "MessageEvent"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["setMaxIdleHTTPParsers"],
+          "note": "Checks its argument as Node does and changes nothing: there is no pool of parsers to size.",
+          "report": "checks its argument and does nothing",
           "absent": false
         }
       ]

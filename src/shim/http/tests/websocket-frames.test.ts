@@ -1,0 +1,123 @@
+// The RFC 6455 framing http.WebSocket reads and writes: a frame as a client encodes it (masked, in each of the three
+// length forms), and a parser that must produce the same frames whatever size the chunks it is fed, and refuse
+// what a server may not send.
+
+import { describe, expect, it } from 'vitest'
+import { FrameParser, MAX_FRAME_PAYLOAD, OPCODE, ProtocolError, encodeFrame, type Frame } from '../websocket-frames.js'
+import { frameBytes } from '../../tests/support/websocket-server.js'
+
+/** The frame `encodeFrame` wrote, read back with the rules of a server: unmasked by its own key. */
+function decodeClientFrame (bytes: Uint8Array): { fin: boolean, opcode: number, length: number, lengthBytes: number, masked: boolean, payload: Uint8Array, total: number } {
+  const length7 = (bytes[1] as number) & 0x7f
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const [length, lengthBytes] = length7 < 126 ? [length7, 0] : length7 === 126 ? [view.getUint16(2), 2] : [Number(view.getBigUint64(2)), 8]
+  const keyAt = 2 + lengthBytes
+  const masked = ((bytes[1] as number) & 0x80) !== 0
+  const payload = new Uint8Array(length)
+  for (let i = 0; i < length; i++) payload[i] = (bytes[keyAt + 4 + i] as number) ^ (bytes[keyAt + (i % 4)] as number)
+  return { fin: ((bytes[0] as number) & 0x80) !== 0, opcode: (bytes[0] as number) & 0x0f, length, lengthBytes, masked, payload, total: keyAt + 4 + length }
+}
+
+function parse (...chunks: Uint8Array[]): Frame[] {
+  const frames: Frame[] = []
+  const parser = new FrameParser((frame) => frames.push(frame))
+  for (const chunk of chunks) parser.push(chunk)
+  return frames
+}
+
+const patterned = (length: number): Uint8Array => Uint8Array.from({ length }, (_, i) => (i * 7 + 3) & 0xff)
+
+describe('encodeFrame', () => {
+  it.each([
+    [0, 0], [1, 0], [125, 0], [126, 2], [300, 2], [65535, 2], [65536, 8], [100000, 8]
+  ])('a %i byte payload is masked, with the length in the %i extra bytes the protocol gives it', (length, lengthBytes) => {
+    const payload = patterned(length)
+    const frame = decodeClientFrame(encodeFrame(OPCODE.binary, payload))
+    expect(frame).toMatchObject({ fin: true, opcode: OPCODE.binary, length, lengthBytes, masked: true })
+    expect(Array.from(frame.payload)).toEqual(Array.from(payload))
+    expect(frame.total).toBe(encodeFrame(OPCODE.binary, payload).length)
+  })
+
+  it('names the opcode, and leaves the payload it was given untouched', () => {
+    const payload = Uint8Array.of(1, 2, 3)
+    for (const opcode of [OPCODE.text, OPCODE.close, OPCODE.ping, OPCODE.pong]) expect(decodeClientFrame(encodeFrame(opcode, payload)).opcode).toBe(opcode)
+    expect(Array.from(payload)).toEqual([1, 2, 3])
+  })
+
+  it('masks each frame with a fresh random key, so the payload is not sent as it is', () => {
+    const payload = new Uint8Array(64).fill(0x55)
+    const keys = new Set(Array.from({ length: 8 }, () => Array.from(encodeFrame(OPCODE.text, payload).subarray(2, 6)).join(',')))
+    expect(keys.size).toBeGreaterThan(1)
+    expect(Array.from(encodeFrame(OPCODE.text, payload).subarray(6, 14))).not.toEqual(Array.from(payload.subarray(0, 8)))
+  })
+})
+
+describe('FrameParser', () => {
+  it.each([0, 1, 125, 126, 65535, 65536, 200000])('reads a %i byte frame, whole', (length) => {
+    const payload = patterned(length)
+    const [frame, ...rest] = parse(frameBytes(OPCODE.binary, payload))
+    expect(rest).toEqual([])
+    expect(frame).toMatchObject({ fin: true, opcode: OPCODE.binary })
+    expect(Array.from(frame?.payload ?? [])).toEqual(Array.from(payload))
+  })
+
+  it.each([1, 3, 7])('reads the same frames fed %i byte(s) at a time', (size) => {
+    const bytes = Buffer.concat([frameBytes(OPCODE.text, 'hello'), frameBytes(OPCODE.ping, ''), frameBytes(OPCODE.binary, patterned(300)), frameBytes(OPCODE.close, Buffer.from([3, 232]))])
+    const chunks = Array.from({ length: Math.ceil(bytes.length / size) }, (_, i) => new Uint8Array(bytes.subarray(i * size, (i + 1) * size)))
+    expect(parse(...chunks).map((frame) => [frame.opcode, frame.payload.length])).toEqual([[OPCODE.text, 5], [OPCODE.ping, 0], [OPCODE.binary, 300], [OPCODE.close, 2]])
+  })
+
+  it('reads many frames in one chunk, and a frame whose header and payload arrive apart', () => {
+    const one = frameBytes(OPCODE.text, 'a')
+    const two = frameBytes(OPCODE.text, 'bc')
+    expect(parse(Buffer.concat([one, two, one])).map((frame) => frame.payload.length)).toEqual([1, 2, 1])
+    expect(parse(two.subarray(0, 2), two.subarray(2)).map((frame) => frame.payload.length)).toEqual([2])
+  })
+
+  it('keeps the FIN bit, so a message in parts can be put together', () => {
+    const frames = parse(Buffer.concat([frameBytes(OPCODE.text, 'a', { fin: false }), frameBytes(OPCODE.continuation, 'b')]))
+    expect(frames.map((frame) => [frame.fin, frame.opcode])).toEqual([[false, OPCODE.text], [true, OPCODE.continuation]])
+  })
+
+  it('gives each payload a buffer of exactly its size, which a message may hand on', () => {
+    const [frame] = parse(frameBytes(OPCODE.binary, patterned(10)))
+    expect(frame?.payload.buffer.byteLength).toBe(10)
+  })
+
+  const refused: Array<[string, Buffer, 1002 | 1009, RegExp]> = [
+    ['a masked frame', frameBytes(OPCODE.text, 'x', { mask: true }), 1002, /cannot be masked/],
+    ['reserved bit 1', frameBytes(OPCODE.text, 'x', { rsv: 4 }), 1002, /RSV1/],
+    ['reserved bit 2', frameBytes(OPCODE.text, 'x', { rsv: 2 }), 1002, /RSV2/],
+    ['reserved bit 3', frameBytes(OPCODE.text, 'x', { rsv: 1 }), 1002, /RSV3/],
+    ['a reserved data opcode', frameBytes(3, 'x'), 1002, /opcode/],
+    ['a reserved control opcode', frameBytes(11, 'x'), 1002, /opcode/],
+    ['a fragmented control frame', frameBytes(OPCODE.ping, 'x', { fin: false }), 1002, /Control frame/],
+    ['a control frame of 126 bytes', frameBytes(OPCODE.ping, 'a'.repeat(126)), 1002, /Control frame/],
+    ['a payload beyond the limit', Buffer.from([0x82, 127, 0, 0, 0, 0, 0x20, 0, 0, 0]), 1009, /too large/],
+    ['a length of 2^63', Buffer.from([0x82, 127, 0x80, 0, 0, 0, 0, 0, 0, 0]), 1009, /too large/]
+  ]
+  it.each(refused)('refuses %s with %#d', (_name, bytes, code, message) => {
+    const parser = new FrameParser(() => {})
+    let thrown: unknown
+    try { parser.push(bytes) } catch (error) { thrown = error }
+    expect(thrown).toBeInstanceOf(ProtocolError)
+    expect((thrown as ProtocolError).closeCode).toBe(code)
+    expect((thrown as ProtocolError).message).toMatch(message)
+  })
+
+  it('refuses a length beyond the limit before it holds a byte of the payload', () => {
+    const head = Buffer.alloc(10)
+    head[0] = 0x82
+    head[1] = 127
+    head.writeBigUInt64BE(BigInt(MAX_FRAME_PAYLOAD) + 1n, 2)
+    expect(() => new FrameParser(() => {}).push(head)).toThrow(ProtocolError)
+  })
+
+  it('reads nothing once it has refused a frame', () => {
+    const frames: Frame[] = []
+    const parser = new FrameParser((frame) => frames.push(frame))
+    expect(() => parser.push(frameBytes(3, 'x'))).toThrow(ProtocolError)
+    parser.push(frameBytes(OPCODE.text, 'fine'))
+    expect(frames).toEqual([])
+  })
+})

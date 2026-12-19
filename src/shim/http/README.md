@@ -8,6 +8,10 @@
   [`server-response.ts`](server-response.ts), [`outgoing-message.ts`](outgoing-message.ts)):
   `http.createServer` over `net.Server`, hence over `orivon.net.listen`. [`https-server.ts`](https-server.ts)
   is the same server over `../net/tls.ts`'s secure listener, hence over `orivon.net.listenSecure`.
+- **WebSocket** ([`websocket.ts`](websocket.ts), with [`websocket-frames.ts`](websocket-frames.ts) the RFC 6455
+  framing, [`websocket-protocol.ts`](websocket-protocol.ts) the handshake and the arguments, and
+  [`websocket-events.ts`](websocket-events.ts) the event classes): `http.WebSocket`, `http.CloseEvent` and
+  `http.MessageEvent`, over the client above.
 - **Shared** ([`parser.ts`](parser.ts) the message framing, [`request-parser.ts`](request-parser.ts)
   the request head, [`message.ts`](message.ts) `IncomingMessage`, [`headers.ts`](headers.ts),
   [`header-validation.ts`](header-validation.ts), [`status-codes.ts`](status-codes.ts)).
@@ -34,7 +38,8 @@ README's "What it must never import".
 | `http.STATUS_CODES`, `METHODS`, `maxHeaderSize`, `validateHeaderName`, `validateHeaderValue` | |
 | **Stored only:** `maxHeadersCount`, `maxRequestsPerSocket`, `connectionsCheckingInterval`, `insecureHTTPParser`, `joinDuplicateHeaders`, `highWaterMark` and the other options Node lists | No behaviour hangs on them: no header count or per-connection request cap is applied, and the timeouts below run on their own timers instead of a periodic sweep. |
 | `https.createServer([options][, listener])`, `new https.Server()` | The same server over `orivon.net.listenSecure`: its sockets are `TLSSocket`s, so `req.socket.encrypted` is `true`. The TLS options, and those it refuses by name, are in [`../net/README.md`](../net/README.md). |
-| **Not built:** `http.setMaxIdleHTTPParsers`, `Server[Symbol.asyncDispose]` | They refuse by name or are absent. |
+| `http.setMaxIdleHTTPParsers(max)` | Checks `max` as Node does and changes nothing: there is no pool of parsers. |
+| **Not built:** `http._connectionListener`, `Server[Symbol.asyncDispose]` | They refuse by name or are absent. |
 
 ## Design notes
 
@@ -87,6 +92,25 @@ other way, as a `tls.Server` that runs the http connection handling on `'secureC
 http server attaches to a connection on `'connection'`, which the secure listener emits just before
 `'secureConnection'` with the same socket, so a connection is served once, and `instanceof tls.Server`
 is false.
+
+**`http.WebSocket` is the WHATWG client over this package's own `request`**, never the page's `WebSocket`: the opening
+handshake is an ordinary request with `Upgrade: websocket` (to `http.request` for `ws:`, to `https.request` for
+`wss:`), so it needs the same `orivon.net` grant and the browser checks a `wss:` certificate as it does for any request.
+Its URL, arguments, errors and events are Node's: `http:` and `https:` are read as `ws:` and `wss:`, a fragment or a
+repeated protocol is a `SyntaxError`, `close()` takes 1000 or 3000 to 4999 and a reason of 123 bytes at most, a send
+before `open` throws `InvalidStateError`, and an `error` event is always followed by `close` with code 1006. The
+second argument may also be `{ protocols, headers }`; `dispatcher` is accepted and ignored. What it does not do:
+
+- **No extension is offered**, so `extensions` is `''` and no frame is compressed, where Node offers `permessage-deflate`.
+- **A message is capped at 128 MiB**: one past it fails the connection with 1009.
+- **No timeout of its own**: a server that takes the connection and never answers the handshake leaves the socket
+  `CONNECTING`, and one that answers a close frame but never ends the connection leaves it `CLOSING`, until the
+  connection ends. Node's closing handshake waits the same way; its opening one gives up after its HTTP client's own
+  headers timeout.
+- **Listeners run on the realm's own `EventTarget`**, so a listener that throws is reported as that realm reports it.
+- **`CloseEvent` and `MessageEvent` are the realm's own classes** (a page has both, as Node has both as globals), and
+  the stand-ins of `websocket-events.ts` only stand in where the realm has none. The `error` event carries a
+  `TypeError` that names the cause, and the error behind it as `cause`.
 
 **`listen` takes the hosts `net.Server` takes.** A loopback host binds loopback only, under the
 local grant; no host asks for every interface and falls back to loopback when only the local
