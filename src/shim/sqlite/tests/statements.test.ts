@@ -192,9 +192,6 @@ describe('members not built refuse by name', () => {
     expect(() => db[member]?.()).toThrow(expect.objectContaining({ name: 'OrivonShimError', reason: 'not-built', api: expect.stringContaining('sqlite.DatabaseSync') as string }))
   }
 
-  // Sessions and changesets
-  it.each(['createSession', 'applyChangeset'] as const)('%s', refusesByName)
-
   // Aggregates, tag stores and extensions
   it.each(['aggregate', 'createTagStore', 'loadExtension', 'enableLoadExtension'] as const)('%s', refusesByName)
 

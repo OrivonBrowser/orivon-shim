@@ -7,6 +7,7 @@ import { sqliteEngine, type Sqlite3 } from './engine.js'
 import { invalidArgType, invalidState, sqliteError, unbuilt } from './errors.js'
 import { orivonSqliteFiles } from './files.js'
 import { defineScalarFunction, type ScalarFunction } from './functions.js'
+import { applyChangesetTo, createSessionOn, deleteSessionsOf, type Session } from './session.js'
 import { failureOf, finalizeStatement, prepareStatement, type DatabaseState, type StatementSync } from './statement.js'
 
 export interface DatabaseSyncOptions {
@@ -60,6 +61,7 @@ function booleanOption (options: Record<string, unknown>, name: string, fallback
 function closeState (state: DatabaseState): void {
   if (state.pointer === 0) return
   for (const statement of [...state.statements]) finalizeStatement(statement)
+  deleteSessionsOf(state)
   state.sqlite3.capi.sqlite3_close_v2(state.pointer)
   state.pointer = 0
 }
@@ -264,8 +266,8 @@ export class DatabaseSync {
   }
 
   // Sessions and changesets
-  createSession (): never { throw unbuilt('DatabaseSync.createSession', 'the package exposes no session API') }
-  applyChangeset (): never { throw unbuilt('DatabaseSync.applyChangeset', 'the package exposes no session API') }
+  createSession (...args: unknown[]): Session { return createSessionOn(this.#state(), args) }
+  applyChangeset (...args: unknown[]): boolean { return applyChangesetTo(this.#state(), args) }
 
   // Aggregates, tag stores and extensions
   aggregate (): never { throw unbuilt('DatabaseSync.aggregate', 'user-defined aggregate functions are not built') }

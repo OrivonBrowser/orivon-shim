@@ -15,6 +15,8 @@ additions says why this package). Durable: WebAssembly and the synchronous file 
 | `database.ts`, `statement.ts` | `DatabaseSync`, `StatementSync` |
 | `errors.ts`, `constants.ts`, `index.ts` | Node's error shapes, `sqlite.constants`, the module |
 | `functions.ts` | Scalar SQL functions written in JavaScript: how values cross, and how an exception fails the call |
+| `session.ts` | `Session`, `createSession` and `applyChangeset`: the session extension of the engine, called through its WebAssembly exports |
+| `backup.ts`, `backup-copy.ts` | The module's `backup`, and the copy it shares with `better-sqlite3`'s `backup` |
 | `better-sqlite3.ts`, `better-sqlite3-statement.ts`, `better-sqlite3-binding.ts`, `better-sqlite3-errors.ts`, `better-sqlite3-backup.ts` | The `better-sqlite3` API over `DatabaseSync`: `Database`, `Statement`, how arguments bind, `SqliteError`, `backup` |
 
 **What it depends on.** [`../errors.ts`](../errors.ts), [`../node-errors.ts`](../node-errors.ts),
@@ -100,7 +102,7 @@ one of the app's files, relative or under `/orivon/app`. As in Node, the directo
 `enableDefensive`, `Symbol.dispose`; options `open`, `readOnly`, `enableForeignKeyConstraints`,
 `enableDoubleQuotedStringLiterals`, `timeout`, `readBigInts`, `returnArrays`, `allowBareNamedParameters`,
 `allowUnknownNamedParameters`, `defensive`), `StatementSync` (`run`, `get`, `all`, `iterate`, `columns`,
-`sourceSQL`, `expandedSQL`, and the four setters), `constants`. Values, errors, named and anonymous
+`sourceSQL`, `expandedSQL`, and the four setters), `Session`, `backup`, `constants`. Values, errors, named and anonymous
 parameters, and integer range checks are Node's, compared against Node's own `node:sqlite` in
 [`tests/statements.test.ts`](tests/statements.test.ts).
 
@@ -108,14 +110,38 @@ parameters, and integer range checks are Node's, compared against Node's own `no
 `directOnly`, and Node's values and errors, compared against Node's own `node:sqlite` in
 [`tests/functions.test.ts`](tests/functions.test.ts).
 
-**Refused by name, `'not-built'`:** `aggregate`, `createSession`, `applyChangeset`,
-`createTagStore`, `loadExtension`, `enableLoadExtension`, the `allowExtension` option, the module's `backup`,
-`Session`.
+**Refused by name, `'not-built'`:** `aggregate`,
+`createTagStore`, `loadExtension`, `enableLoadExtension`, the `allowExtension` option.
 
 **Different from Node:** no locking and no WAL (`pragma journal_mode = wal` stays `delete`), so one
 connection uses a file at a time; `location()` returns the path as given, not resolved against a
 directory; a name is never a `file:` URI; the engine's defaults are its own (8 KiB pages, a 16 MiB page cache, and
 temporary tables and sorts in memory unless `pragma temp_store = file`).
+
+## Sessions and changesets
+
+`db.createSession([options])` returns a `Session` that records the changes made to the connection's tables from then on,
+as SQLite does: the option `table` names one table (every table when it is left out or empty) and `db` names an attached
+database (`'main'`). `session.changeset()` and `session.patchset()` answer a `Uint8Array` in SQLite's changeset and
+patchset formats, byte for byte what Node answers for the same statements; a table with no primary key records nothing,
+and a change that is undone leaves no trace. `session.close()` and `Symbol.dispose` end the session; closing the database
+ends its sessions, and a session nobody references is deleted when it is collected. A session is not constructible: `new
+Session()` throws `ERR_ILLEGAL_CONSTRUCTOR`.
+
+`db.applyChangeset(changeset, [options])` applies a changeset or a patchset, given as a `Uint8Array` (a `Buffer` or a
+view into a larger buffer is one), and answers `true` when it applied and `false` when a conflict aborted it, with nothing
+applied. `options.filter(table)` is called once for each table the changeset holds and says whether to apply it
+(any truthy answer does). `options.onConflict(kind)` is called with one of `constants.SQLITE_CHANGESET_DATA`, `NOTFOUND`,
+`CONFLICT`, `CONSTRAINT` and `FOREIGN_KEY`, and answers `SQLITE_CHANGESET_OMIT`, `REPLACE` or `ABORT`; with no handler a
+conflict aborts, and an answer that is not one of the three is SQLite's misuse error, as in Node. Both callbacks are
+called with no receiver and one argument. An exception thrown in either ends the apply, nothing runs again, and the call
+throws that exception. Bytes that are not a changeset throw `ERR_SQLITE_ERROR` with the result code and no `errstr`, as Node's.
+
+The checks and their order are Node's, including its odd ones: `createSession(undefined)` throws where
+`createSession()` does not, and `table`, `db` and `filter` are checked when the object has one of its own, even when it is
+`undefined`, and ignored when it only inherits one. The engine is SQLite 3.53.4 and Node's is 3.50.4, so a changeset cut
+short, which makes Node's apply never return, is `SQLITE_CORRUPT` here. The connection cannot be closed from inside a
+callback (`ERR_INVALID_STATE`, "database is busy"), where Node's closes it under the apply and fails with misuse.
 
 ## Design notes
 
@@ -196,7 +222,17 @@ store (a SQL error, a `TypeError`) and in how an INTEGER argument arrives, so th
 their own rule for each. An empty buffer is an empty BLOB in both: Node stores NULL or an empty BLOB for it, depending on
 where the engine put the buffer.
 
-**`backup` writes a copy beside the destination and renames it over, because the engine has no online backup API.**
+**`backup` writes a copy beside the destination and renames it over, because the engine has no online backup API.** The
+same copy serves `better-sqlite3`'s `Database#backup` and the module's `backup(sourceDb, path, options)`
+([`backup-copy.ts`](backup-copy.ts) holds it; each entry point keeps its own checks and errors). The module's `backup`
+checks its arguments at the call, in Node's order, and answers a Promise of the pages written: the page count of the copy,
+which is compacted, so it can be smaller than the source's and than Node's (the engine's pages are 8 KiB where Node's are
+4 KiB, so counts past a few pages differ anyway). `progress` is called once, after the copy is complete and before it
+replaces the destination, with `{ totalPages, remainingPages: 0 }`; a callback that throws leaves the destination as
+it was. A destination of `:memory:`, the empty name or the `temp` schema is a database that vanishes, so nothing is
+written and the source's page count is answered. The destination is replaced whole, a file that is not a database
+included. `rate` is checked and not used (Node never finishes with a `rate` of 0). The copy of a file database needs the
+synchronous file calls: on the page, `backup` to a file rejects with the refusal `new DatabaseSync('<path>')` gives.
 The package's build exports none of `sqlite3_backup_init`, `_step` and `_finish`. For a database in a file the copy is
 `VACUUM INTO`, which gives the guarantee a database the app holds open needs: a consistent snapshot of what was
 committed when it ran, written through the VFS of the open database, so a destination outside the app's files is

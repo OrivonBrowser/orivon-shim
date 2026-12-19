@@ -78,6 +78,15 @@ describe('the names engine-types.ts declares', () => {
     for (const name of declared('SqliteExports')) expect(typeof exports[name], `exports.${name}`).toBe('function')
   })
 
+  it('the session extension is exported by the engine', async () => {
+    await loadTestEngine()
+    const { wasm } = sqliteEngine()
+    const exports = wasm.exports as unknown as Record<string, unknown>
+    for (const name of ['sqlite3session_create', 'sqlite3session_attach', 'sqlite3session_changeset', 'sqlite3session_patchset', 'sqlite3session_delete', 'sqlite3changeset_apply_v2', 'sqlite3_free']) {
+      expect(typeof exports[name], `exports.${name}`).toBe('function')
+    }
+  })
+
   it('the VFS installer is present', async () => {
     await loadTestEngine()
     expect(typeof (sqliteEngine() as Sqlite3).vfs.installVfs).toBe('function')

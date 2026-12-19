@@ -77,6 +77,16 @@ export interface SqliteStruct {
 
 /** The engine's own exports: the C functions, called with raw pointers and 64-bit integers as `bigint`. */
 export interface SqliteExports {
+  /** Frees a buffer SQLite allocated and handed over (a changeset). */
+  sqlite3_free (pointer: Pointer): void
+  /** The session extension: `schema` and `table` are C strings, and `table` is 0 for every table. */
+  sqlite3session_create (db: Pointer, schema: Pointer, out: Pointer): number
+  sqlite3session_attach (session: Pointer, table: Pointer): number
+  sqlite3session_changeset (session: Pointer, sizeOut: Pointer, bytesOut: Pointer): number
+  sqlite3session_patchset (session: Pointer, sizeOut: Pointer, bytesOut: Pointer): number
+  sqlite3session_delete (session: Pointer): void
+  /** `filter` takes `(context, table: Pointer)` and answers 0 to skip the table; `conflict` takes `(context, kind, iterator)` and answers the resolution. */
+  sqlite3changeset_apply_v2 (db: Pointer, size: number, changeset: Pointer, filter: Pointer, conflict: Pointer, context: Pointer, rebaseOut: Pointer, rebaseSizeOut: Pointer, flags: number): number
   sqlite3_step (statement: Pointer): number
   sqlite3_reset (statement: Pointer): number
   sqlite3_clear_bindings (statement: Pointer): number
@@ -120,6 +130,7 @@ export interface SqliteWasm {
   uninstallFunction (pointer: Pointer): void
   peekPtr (pointer: Pointer): Pointer
   peek8 (pointer: Pointer): number
+  peek32 (pointer: Pointer): number
   poke32 (pointer: Pointer, value: number): void
   poke64 (pointer: Pointer, value: bigint): void
   poke (pointer: Pointer, value: number | bigint, type: 'double' | 'i64'): void

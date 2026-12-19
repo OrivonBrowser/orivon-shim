@@ -2118,10 +2118,17 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["backup", "Session"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "level": "full",
+          "members": ["Session"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["backup"],
+          "note": "The copy is made in one compacted step and renamed over the destination, so `progress` runs once, with no pages remaining, and the pages written can be fewer than Node's. A file destination needs a forked child or an isolated Worker.",
+          "report": "the copy is one compacted step; progress runs once",
           "absent": false
         }
       ]
