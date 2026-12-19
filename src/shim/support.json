@@ -1494,10 +1494,10 @@
           "absent": false
         },
         {
-          "level": "full",
+          "level": "different",
           "members": ["parse", "format", "resolve", "resolveObject"],
-          "note": "Node's own `lib/url.js` rules, including its refusal of a host IDNA turns into something unsafe. A host is made ASCII by the platform's own host parser, as `domainToASCII` does.",
-          "report": "",
+          "note": "Node's own `lib/url.js` rules, including its refusal of a host IDNA turns into something unsafe. A host is made ASCII by the platform's own host parser, as `domainToASCII` does. The DEP0169 warning is printed once for any caller, where Node stays silent for a caller under `node_modules` and keeps the warning for the next caller: a bundle holds no file paths to tell them apart. An app sees it through `process.on('warning')`.",
+          "report": "prints DEP0169 once, even for a caller in node_modules",
           "absent": false
         },
         {
