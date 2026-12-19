@@ -33,6 +33,8 @@ interface Side {
   readonly open: (path: string) => Promise<number>
   /** The code of the error `fstat` raises for `fd`, or `none`. */
   readonly fstatCode: (fd: number) => Promise<string>
+  /** Watches this side's own `fsyncSync` (it still runs): the returned function lists the types of the descriptors it was called with. */
+  readonly watchFsyncSync: () => () => string[]
 }
 
 let disk: RealDiskFs | undefined
@@ -57,7 +59,11 @@ function nodeSide (): Side {
     folder,
     at: (path) => join(folder, path),
     open: async (path) => await new Promise((resolve, reject) => { nodeFs.open(path, 'a', (error, fd) => { if (error !== null) reject(error); else resolve(fd) }) }),
-    fstatCode: async (fd) => await new Promise((resolve) => { nodeFs.fstat(fd, (error) => { resolve((error as { code?: string } | null)?.code ?? 'none') }) })
+    fstatCode: async (fd) => await new Promise((resolve) => { nodeFs.fstat(fd, (error) => { resolve((error as { code?: string } | null)?.code ?? 'none') }) }),
+    watchFsyncSync: () => {
+      const spy = vi.spyOn(nodeFs, 'fsyncSync')
+      return () => spy.mock.calls.map(([fd]) => typeof fd)
+    }
   }
 }
 
@@ -75,7 +81,11 @@ async function shimSide (withTwin = false): Promise<Side & { readonly fs: Fs, re
     folder: made.root,
     at: (path) => path,
     open: async (path) => await new Promise((resolve, reject) => { fs.open(path, 'a', (error, fd) => { if (error !== null) reject(error); else resolve(fd as number) }) }),
-    fstatCode: async (fd) => await new Promise((resolve) => { fs.fstat(fd, (error) => { resolve((error as { code?: string } | null)?.code ?? 'none') }) })
+    fstatCode: async (fd) => await new Promise((resolve) => { fs.fstat(fd, (error) => { resolve((error as { code?: string } | null)?.code ?? 'none') }) }),
+    watchFsyncSync: () => {
+      const spy = vi.spyOn(fs.default as unknown as { fsyncSync: (fd: number) => void }, 'fsyncSync')
+      return () => spy.mock.calls.map(([fd]) => typeof fd)
+    }
   }
 }
 
@@ -286,17 +296,18 @@ describe('a synchronous stream', () => {
     expect(answers.shim).toEqual(answers.node)
   })
 
-  it('makes the folder with `mkdir`, and calls fsyncSync after every write with `fsync`', async () => {
+  it('makes the folder with `mkdir`, and calls the `fsyncSync` of `fs` after every write with `fsync`', async () => {
     const answers = await both(async (side) => {
-      const synced: string[] = []
-      const stream = new side.Utf8Stream({ dest: side.at('made/s.txt'), sync: true, mkdir: true, fsync: true, fs: { fsyncSync: (fd: number) => { synced.push(typeof fd) } } })
+      const synced = side.watchFsyncSync()
+      const stream = new side.Utf8Stream({ dest: side.at('made/s.txt'), sync: true, mkdir: true, fsync: true })
+      const seen = events(stream)
       stream.write('x')
       const text = read(side, 'made/s.txt')
       stream.end()
       await untilEvent(stream, 'close')
-      return [text, stream.fsync, synced]
+      return [text, stream.fsync, synced(), seen.filter((name) => name.startsWith('error'))]
     }, true)
-    expect(answers.node).toEqual(['x', true, ['number']])
+    expect(answers.node).toEqual(['x', true, ['number'], []])
     expect(answers.shim).toEqual(answers.node)
   })
 
