@@ -17,10 +17,15 @@ export const {} = proc
 export const { release, versions } = proc
 
 // process-c
-export const { stdout, stderr } = proc
+export const { stdout, stderr, stdin } = proc
 export const emitWarning = forward('emitWarning')
 export const uptime = forward('uptime')
 export const hrtime = Object.assign(forward('hrtime'), { bigint: () => (current().hrtime as unknown as { bigint: () => bigint }).bigint() })
+export const openStdin = forward('openStdin')
+export const setUncaughtExceptionCaptureCallback = forward('setUncaughtExceptionCaptureCallback')
+export const hasUncaughtExceptionCaptureCallback = forward('hasUncaughtExceptionCaptureCallback')
+export const _fatalException = forward('_fatalException')
+export const _rawDebug = forward('_rawDebug')
 
 // process-d
 export const {} = proc

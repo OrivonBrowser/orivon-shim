@@ -81,7 +81,9 @@ describe('process fields', () => {
       log.mockRestore()
     }
     expect(process.stderr.fd).toBe(2)
-    expect(process.stdout.isTTY).toBe(false)
+    // Node leaves isTTY unset on a stream that is not a terminal, so `if (process.stdout.isTTY)` reads undefined.
+    expect(process.stdout.isTTY).toBeUndefined()
+    expect(process.stderr.isTTY).toBeUndefined()
   })
 
   it('exit emits \'exit\' and then throws a named error', () => {
@@ -137,20 +139,19 @@ describe('with no reporter passed', () => {
     expect(pageReportError).toHaveBeenNthCalledWith(2, immediateError)
   })
 
-  it('a warning goes to a \'warning\' listener, else to the page console', () => {
+  it('a warning prints on stderr as Node prints it, and every \'warning\' listener hears it too', async () => {
     const { process } = install()
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    try {
-      process.emitWarning('first')
-      expect(warn).toHaveBeenCalledOnce()
-      const listener = vi.fn()
-      process.on('warning', listener)
-      process.emitWarning('second')
-      expect(listener).toHaveBeenCalledOnce()
-      expect(warn).toHaveBeenCalledOnce()
-    } finally {
-      warn.mockRestore()
-    }
+    const written: string[] = []
+    process.stderr.write = (chunk: unknown): boolean => { written.push(String(chunk)); return true }
+    process.emitWarning('first')
+    await vi.waitFor(() => { expect(written).toHaveLength(1) })
+    expect(written[0]).toMatch(/^\(node:\d+\) Warning: first\n/)
+    const listener = vi.fn()
+    process.on('warning', listener)
+    process.emitWarning('second')
+    await vi.waitFor(() => { expect(listener).toHaveBeenCalledOnce() })
+    expect(written).toHaveLength(2)
+    expect(written[1]).toMatch(/^\(node:\d+\) Warning: second\n/)
   })
 })
 

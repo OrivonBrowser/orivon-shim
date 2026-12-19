@@ -47,12 +47,22 @@ thirty small pure-JS packages in any bundle importing `util`, which is every bun
 installed first. What `util.ts` replaces, and why: its header.
 
 **`tty`, `readline` and `http2` load and refuse by name.** An app has no terminal, so
-`tty.isatty()` is false for every descriptor and the stream classes refuse as *not-applicable*;
-`readline` has no member yet and each refuses as *unimplemented*. `http2` carries Node's real
+`tty.isatty()` is false for every descriptor and the stream classes throw what Node throws for a descriptor that is
+no terminal (the next paragraph); `readline` has no member yet and each refuses as *unimplemented*. `http2` carries Node's real
 `constants` ([`http2-constants.generated.json`](http2-constants.generated.json), a snapshot of
 one Node version), which `http2-wrapper` and `undici` destructure as they evaluate; every
 function that needs a session refuses as *not-built*, since `orivon.net` carries no HTTP/2
 session, and a client falls back to HTTP/1.1 on the error.
+
+**`tty` has Node's classes, and `process.stdout`, `stderr` and `stdin` become the page's own streams when `stream` loads.**
+[`tty.ts`](tty.ts)'s `ReadStream` and `WriteStream` are function constructors over `stream.Duplex`, with the prototype
+members Node's have, working on any stream-like object (`getColorDepth` and `hasColors` are Node's own, read against the page's
+`process.env`); every constructor throws `ERR_TTY_INIT_FAILED` or `ERR_INVALID_FD`, since a page has no descriptor that is a
+terminal. They extend `Duplex`, not Node's `net.Socket`: importing `tty` alone then adds the `stream` module to a bundle, where
+`net.Socket` would add the `net` module as well. `globals.ts` may import nothing, so the streams of `process` reach it through
+[`process-slots.ts`](process-slots.ts): `stream.ts` registers its `Writable` and `Readable` under `Symbol.for('orivon.process.stream')`
+and `util.ts` its `format` under `Symbol.for('orivon.process.util')`. A page that never loads `stream` keeps small stand-in objects, and
+one that loads it later gets the same objects turned into streams in place.
 
 **`http2`'s SETTINGS functions are Node's own** ([`http2-settings.ts`](http2-settings.ts)):
 `getDefaultSettings`, `getPackedSettings` and `getUnpackedSettings` only read and write the payload of a
