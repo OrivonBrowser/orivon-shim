@@ -79,6 +79,11 @@ export const REFUSAL_TARGETS: readonly RefusalTarget[] = [
     classifyImportName: 'otherHttp2Member',
     classifyExpr: 'otherHttp2Member'
   },
+  // missing-a
+  // missing-b
+  // missing-c
+  // missing-d
+  // missing-e
   generic('child_process', 'child-process/index.js', 'child-process/generated/child-process.ts'),
   generic('wasi', 'wasi/node-wasi.js', 'wasi/generated/wasi.ts'),
   generic('dgram', 'net/dgram.js', 'net/generated/dgram.ts'),

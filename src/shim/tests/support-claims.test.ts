@@ -294,3 +294,13 @@ describe('where a member works but not as Node does', () => {
     expect(seen).toEqual([3])
   })
 })
+
+// missing-a
+
+// missing-b
+
+// missing-c
+
+// missing-d
+
+// missing-e

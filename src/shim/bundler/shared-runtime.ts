@@ -70,6 +70,11 @@ function carry (runtime: RuntimeApi): void {
   runtime.define('wasi', require('wasi'))
   runtime.define('worker_threads', require('worker_threads'))
   runtime.define('zlib', require('zlib'))
+  // missing-a
+  // missing-b
+  // missing-c
+  // missing-d
+  // missing-e
 }
 
 // `utilityProcess.fork` starts its Worker through the Node layer, which the Electron runtime cannot import: this script holds both.

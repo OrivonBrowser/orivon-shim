@@ -8534,6 +8534,7 @@
   ],
   "missing": {
     "node": [
+      "readline/promises",
       "_http_agent",
       "_http_client",
       "_http_common",
@@ -8549,22 +8550,21 @@
       "_tls_common",
       "_tls_wrap",
       "assert/strict",
-      "cluster",
-      "domain",
-      "inspector",
-      "inspector/promises",
       "node:sea",
-      "node:test",
-      "node:test/reporters",
       "path/win32",
       "punycode",
-      "readline/promises",
-      "repl",
       "stream/consumers",
       "stream/web",
       "sys",
       "trace_events",
-      "v8"
+      "v8",
+      "cluster",
+      "inspector",
+      "inspector/promises",
+      "domain",
+      "repl",
+      "node:test",
+      "node:test/reporters"
     ],
     "electron": [
       "BrowserView", "ClipboardItem", "contentTracing", "ImageView", "inAppPurchase", "IpcMainServiceWorker",
