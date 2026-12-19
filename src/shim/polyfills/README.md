@@ -79,7 +79,9 @@ enabled hooks, the id counter, the context a callback runs in and the functions 
 [`async-hooks-timers.ts`](async-hooks-timers.ts) the wrappers of the page's timer functions. A page has no
 per-continuation context, so there is one table of current stores. `AsyncLocalStorage#run` and `enterWith` follow
 Node 24's rules over it (`disable` empties the table of the scope it is called in, for every callback scheduled
-there); `AsyncResource` captures the table when it is made and restores it in `runInAsyncScope` and `bind`.
+there); `AsyncResource` captures the table when it is made and restores it in `runInAsyncScope` and `bind`, which answers
+Node's function: with a `thisArg` a bound `runInAsyncScope`, and an `asyncResource` accessor that warns DEP0172 once. Neither
+class names itself in its body, because a bundler renames such a class (`_AsyncResource`) and the name is Node's.
 `createHook` tells `init`, `before`, `after` and `destroy` for an `AsyncResource` and, while a hook holds a callback,
 for what `setTimeout`, `setInterval`, `setImmediate`, `process.nextTick` and `queueMicrotask` schedule (a `Timeout`, an
 `Immediate`, a `TickObject`, a `Microtask`). The same wrappers carry a store into those callbacks and answer

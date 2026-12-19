@@ -18,6 +18,16 @@ function registerCollection (resource: object, state: DestroyState): void {
   collected.register(resource, state)
 }
 
+let warnedAsyncResource = false
+
+/** Node's DEP0172, once for the whole page: the `asyncResource` property of a bound function is deprecated, to be read or written. */
+function warnAsyncResourceProperty (): void {
+  if (warnedAsyncResource) return
+  warnedAsyncResource = true
+  const host = (globalThis as { process?: { noDeprecation?: boolean, emitWarning?: (warning: string, type: string, code: string) => void } }).process
+  if (host?.noDeprecation !== true) host?.emitWarning?.('The asyncResource property on bound functions is deprecated', 'DeprecationWarning', 'DEP0172')
+}
+
 export class AsyncResource {
   readonly #stores: Stores
   readonly #asyncId: number
@@ -67,19 +77,37 @@ export class AsyncResource {
 
   bind<F extends (...args: never[]) => unknown> (fn: F, thisArg?: unknown): F & { asyncResource: AsyncResource } {
     if (typeof fn !== 'function') throw invalidArgType('fn', 'of type function', fn)
-    const resource = this
-    const bound = function (this: unknown, ...args: unknown[]): unknown {
-      return resource.runInAsyncScope(fn as unknown as (...rest: unknown[]) => unknown, thisArg === undefined ? this : thisArg, ...args)
+    let bound: (...args: unknown[]) => unknown
+    if (thisArg === undefined) {
+      const resource = this
+      bound = function (this: unknown, ...args: unknown[]): unknown {
+        return resource.runInAsyncScope(fn as unknown as (...rest: unknown[]) => unknown, this, ...args)
+      }
+    } else {
+      // As Node builds it: a bound `runInAsyncScope`, so it is named for it and has no prototype.
+      bound = Function.prototype.bind.call(this.runInAsyncScope, this, fn, thisArg) as (...args: unknown[]) => unknown
     }
+    let self: AsyncResource = this
     // orivon:locked-global -- `bound` is the function an app is handed, never a page global; Node gives a bound function its `length` read-only
     Object.defineProperties(bound, {
       length: { configurable: true, enumerable: false, value: fn.length, writable: false },
-      asyncResource: { configurable: true, enumerable: true, value: this, writable: true }
+      // The two accessors of Node's `deprecate`: both named `deprecated`, taking no declared parameter, and warning DEP0172 once.
+      asyncResource: {
+        configurable: true,
+        enumerable: true,
+        get: function deprecated (): AsyncResource { warnAsyncResourceProperty(); return self },
+        set: function deprecated (...value: [AsyncResource]): void { warnAsyncResourceProperty(); self = value[0] }
+      }
     })
     return bound as unknown as F & { asyncResource: AsyncResource }
   }
 
   static bind<F extends (...args: never[]) => unknown> (fn: F, type?: string, thisArg?: unknown): F & { asyncResource: AsyncResource } {
-    return new AsyncResource(type || fn.name || 'bound-anonymous-fn').bind(fn, thisArg)
+    return resourceOf(type || fn.name || 'bound-anonymous-fn').bind(fn, thisArg)
   }
+}
+
+/** The resource `AsyncResource.bind` makes, built here so the class body never names its own class: a bundler that renames such a class changes its `name`. */
+function resourceOf (type: string): AsyncResource {
+  return new AsyncResource(type)
 }

@@ -45,7 +45,8 @@ export class AsyncLocalStorage<T> {
   }
 
   static snapshot (): <R, Args extends unknown[]> (fn: (...args: Args) => R, ...args: Args) => R {
-    return AsyncLocalStorage.bind(<R, Args extends unknown[]>(fn: (...args: Args) => R, ...args: Args): R => fn(...args))
+    // `AsyncResource.bind` itself, as Node's does: the class body never names its own class, so a bundler keeps the class's `name`.
+    return AsyncResource.bind(<R, Args extends unknown[]>(fn: (...args: Args) => R, ...args: Args): R => fn(...args))
   }
 
   readonly #defaultValue: T | undefined
