@@ -94,6 +94,26 @@ describe('the members of the console module', () => {
     expect(refusal(() => consoleNamespace.createTask(''))).toBe(refusal(() => nodeCreateTask('')))
   })
 
+  it('answers a page console\'s own task as it is: an object of the engine\'s own class where Node\'s task is a plain object, with a run that calls its function as Node\'s does', () => {
+    // Chromium's task: an object whose class has no name, so `constructor !== Object`; Node's is `{ run }` over `Object.prototype`.
+    const engineTask = new (class { run (fn: () => unknown): unknown { return fn() } })()
+    vi.stubGlobal('console', { createTask: () => engineTask })
+    const task = consoleNamespace.createTask('n') as { run: (fn: () => unknown) => unknown }
+    expect(task).toBe(engineTask)
+    expect(Object.getPrototypeOf(task)).not.toBe(Object.prototype)
+    expect(Object.getPrototypeOf(nodeCreateTask('n'))).toBe(Object.prototype)
+    expect(task.run(() => 42)).toBe((nodeCreateTask('n') as { run: (fn: () => unknown) => unknown }).run(() => 42))
+  })
+
+  it('is filed as different: the page console\'s task is not a plain object, where Node\'s is, and the row says so', () => {
+    expect(levelsOf('createTask')).toEqual(['different'])
+    const module = supportTable.modules.find((entry) => entry.runtime === 'node' && entry.name === 'console')
+    const row = module?.rows.find((candidate) => candidate.members.includes('createTask'))
+    expect(row?.members).toEqual(['createTask'])
+    expect(row?.note).toMatch(/plain object/)
+    expect(row?.note).toMatch(/class/)
+  })
+
   it('makes a console context over the global console when the page has none: V8\'s 22 members, each answering through the page\'s console', () => {
     const seen: unknown[][] = []
     const page: Record<string, (...args: unknown[]) => void> = {}

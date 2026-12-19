@@ -1636,9 +1636,9 @@
           "members": [
             "log", "info", "debug", "warn", "error", "trace", "dir", "dirxml", "table", "assert", "clear",
             "count", "countReset", "group", "groupCollapsed", "groupEnd", "time", "timeEnd", "timeLog",
-            "profile", "profileEnd", "timeStamp", "createTask", "context"
+            "profile", "profileEnd", "timeStamp", "context"
           ],
-          "note": "Output goes to the page's DevTools console, never a terminal. `profile`, `profileEnd` and `timeStamp` do nothing and `createTask` returns a task whose `run` calls its function when the page's console has none, as Node's does without an inspector. `context` answers with the page console's own context object, which in Chromium has Node's 22 members in Node's order; a page console with none gets a plain object of those 22 members that call the global console.",
+          "note": "Output goes to the page's DevTools console, never a terminal. `profile`, `profileEnd` and `timeStamp` do nothing when the page's console has none, as Node's do without an inspector. `context` answers with the page console's own context object, which in Chromium has Node's 22 members in Node's order; a page console with none gets a plain object of those 22 members that call the global console.",
           "report": "",
           "absent": false
         },
@@ -1647,6 +1647,13 @@
           "members": ["Console"],
           "note": "Node's own class, a port of its constructor, and `console.Console` is set on the page's console when the `console` module loads, so a bundle that never loads the module reads it as `undefined`. A stream with no `once`, `listenerCount` or `removeListener` (the page's `process.stdout`) is written to without Node's error handler, where Node throws, and `table` of a Map or Set iterator prints a table with no rows, since a script cannot read what an iterator has left. The trace event Node writes for each `count` and `time` call is not written, as a page has no sink for it.",
           "report": "console.Console is there only once the console module loads",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["createTask"],
+          "note": "Forwards to the page console's `createTask`. In Chromium the task is an object of the engine's own class (its prototype holds only a `constructor` whose name is empty), where Node's is a plain object with `Object.prototype` as its prototype; its `run` and the two refusals answer as Node's do. A page console with none gets a plain object whose `run` calls its function.",
+          "report": "the task is the engine's own class, not a plain object",
           "absent": false
         }
       ]
