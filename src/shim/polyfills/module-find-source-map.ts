@@ -13,6 +13,7 @@
 import { Buffer } from 'buffer'
 import { isAbsolute } from 'path/posix'
 import { readFileSync } from '../fs/fs.js'
+import { loadObservers } from './module-hooks.js'
 import { SourceMap, type SourceMapPayload } from './module-source-map.js'
 import { getSourceMapsSupport } from './module-source-maps.js'
 import { fileURLToPath, pathToFileURL } from './url.js'
@@ -230,3 +231,6 @@ export function findSourceMap (sourceURL: string): SourceMap | undefined {
     return undefined
   }
 }
+
+// The one observer this file adds to the loader's seam: it reads the flag itself, so it stays registered whether or not source maps are on.
+if (!loadObservers.includes(observeSourceMap)) loadObservers.push(observeSourceMap)
