@@ -56,11 +56,16 @@ function decodeBasicConstraints (value: Uint8Array): BasicConstraints | undefine
   return { ca, hasPathLength: length !== undefined, pathLengthNegative: length !== undefined && length.content.length > 0 && (length.content[0]! & 0x80) !== 0 }
 }
 
-/** The bits of a `KeyUsage` as OpenSSL's `ex_kusage` holds them: the first byte, and the second above it. */
+/**
+ * The bits of a `KeyUsage` as OpenSSL's `ex_kusage` holds them: the first byte, and the second above it, each as the
+ * BIT STRING reader leaves it, which clears the unused bits of the last byte.
+ */
 function decodeKeyUsage (value: Uint8Array): number | undefined {
   const element = one(value)
   if (element.tag !== 0x03 || element.content.length === 0 || element.content[0]! > 7) return undefined
-  return (element.content[1] ?? 0) | ((element.content[2] ?? 0) << 8)
+  const data = Uint8Array.from(element.content.subarray(1))
+  if (data.length > 0) data[data.length - 1]! &= (0xff << element.content[0]!) & 0xff
+  return (data[0] ?? 0) | ((data[1] ?? 0) << 8)
 }
 
 function decodeOids (value: Uint8Array): string[] | undefined {
@@ -129,9 +134,13 @@ export interface Profile {
   subjectKeyIdentifier: Lookup<Uint8Array>
   authorityKeyIdentifier: Lookup<AuthorityKeyIdentifier>
   alternativeNames: Lookup<GeneralName[]>
+  /** Whether the certificate carries a proxy certificate information extension that decodes (`EXFLAG_PROXY`). */
+  proxy: boolean
 }
 
+const DIGITAL_SIGNATURE = 0x0080
 const KEY_CERT_SIGN = 0x0004
+const ISSUER_ALTERNATIVE_NAME = '2.5.29.18'
 
 export function profileOf (certificate: Certificate): Profile {
   const { extensions } = certificate
@@ -143,13 +152,26 @@ export function profileOf (certificate: Certificate): Profile {
   const alternativeNames = lookup(extensions, EXTENSIONS.subjectAltName, parseGeneralNames)
   const checked = [EXTENSIONS.proxyCertInfo, EXTENSIONS.nsCertType, EXTENSIONS.nameConstraints, EXTENSIONS.crlDistributionPoints, EXTENSIONS.ipAddressBlocks, EXTENSIONS.autonomousSystemIds].map((oid) => lookup(extensions, oid, DECODERS[oid]!))
   const looked = [basicConstraints, keyUsage, extendedKeyUsage, subjectKeyIdentifier, authorityKeyIdentifier, alternativeNames, ...checked]
-  const invalid = looked.some((found) => found.state === 'invalid') || (basicConstraints.state === 'ok' && basicConstraints.value.pathLengthNegative)
+  const proxy = checked[0]!.state === 'ok'
+  const present = (oid: string): boolean => firstExtension(extensions, oid) !== undefined
+  // A proxy certificate is not a CA and names nothing else (`x509v3_cache_extensions`); a key usage with no bit set is invalid (RFC 5280, 4.2.1.3).
+  const proxyBroken = proxy && ((basicConstraints.state === 'ok' && basicConstraints.value.ca) || present(EXTENSIONS.subjectAltName) || present(ISSUER_ALTERNATIVE_NAME))
+  const invalid = looked.some((found) => found.state === 'invalid') || (basicConstraints.state === 'ok' && basicConstraints.value.pathLengthNegative) || proxyBroken || (keyUsage.state === 'ok' && keyUsage.value === 0)
   const undecided = looked.find((found): found is { state: 'undecided', reason: string } => found.state === 'undecided')?.reason
-  return { invalid, undecided, basicConstraints, keyUsage, extendedKeyUsage, subjectKeyIdentifier, authorityKeyIdentifier, alternativeNames }
+  return { invalid, undecided, basicConstraints, keyUsage, extendedKeyUsage, subjectKeyIdentifier, authorityKeyIdentifier, alternativeNames, proxy }
 }
 
+/** `ku_reject`: whether the key usage, where the certificate has one, leaves out `usage`. */
+const rejects = (profile: Profile, usage: number): boolean => profile.keyUsage.state === 'ok' && (profile.keyUsage.value & usage) === 0
+
 /** Whether the key usage, where the certificate has one, leaves out signing certificates. */
-export const rejectsCertificateSigning = (profile: Profile): boolean => profile.keyUsage.state === 'ok' && (profile.keyUsage.value & KEY_CERT_SIGN) === 0
+export const rejectsCertificateSigning = (profile: Profile): boolean => rejects(profile, KEY_CERT_SIGN)
+
+/**
+ * `ossl_x509_signing_allowed`: whether `issuer`'s key usage lets it sign `subject`. A proxy certificate is signed with
+ * the digitalSignature bit, any other certificate with keyCertSign.
+ */
+export const mayIssue = (issuer: Profile, subject: Profile): boolean => !rejects(issuer, subject.proxy ? DIGITAL_SIGNATURE : KEY_CERT_SIGN)
 
 /** `X509_check_ca(certificate) === 1`. */
 export const isCertificateAuthority = (profile: Profile): boolean =>

@@ -14,7 +14,7 @@ import { type RsaKey, UnrecognisedKeyError, UnsupportedKeyError, decodeAsymmetri
 import { type KeyObject, asymmetricKeyOf, createPublicKey, isKeyObject, wrongType } from './crypto-key-object.js'
 import { decodePoint, encodePoint } from './crypto-curves.js'
 import { digestNamed } from './crypto-sign-digest.js'
-import { EXTENSIONS, type Profile, firstExtension, isCertificateAuthority, profileOf, rejectsCertificateSigning } from './crypto-x509-extensions.js'
+import { EXTENSIONS, type Profile, firstExtension, isCertificateAuthority, mayIssue, profileOf } from './crypto-x509-extensions.js'
 import { Undecided } from './crypto-x509-genname.js'
 import { CHECK_FLAGS, type Check, type Identity, checkEmail, checkHost, checkIp } from './crypto-x509-match.js'
 import { nameObject, printName, sameName } from './crypto-x509-name.js'
@@ -23,7 +23,8 @@ import { longName } from './crypto-x509-oids.js'
 import { elementsIn, encodeElement, opensslFailure, readElement } from './crypto-x509-der.js'
 import { type Certificate, readCertificate, serialText } from './crypto-x509-parse.js'
 import { formatTime, timeDate } from './crypto-x509-time.js'
-import { signatureSuitsKey, verifyCertificate } from './crypto-x509-verify.js'
+import { signatureSuitsKey } from './crypto-x509-sigid.js'
+import { verifyCertificate } from './crypto-x509-verify.js'
 
 const kInternalState = Symbol('kInternalState')
 const kHandle = Symbol('kHandle')
@@ -125,14 +126,22 @@ class Handle {
   checkEmail (email: string, flags: number): Check { return checkEmail(this.identity('checkEmail'), Buffer.from(email, 'utf8'), flags) }
   checkIP (ip: string, flags: number): Check { return checkIp(this.identity('checkIP'), ip, flags) }
 
-  /** `X509_check_issued(other, this) == X509_V_OK`: the names, the signing permission and the authority key identifier agree. */
+  /**
+   * `X509_check_issued(other, this) == X509_V_OK`: the names, the authority key identifier, the signing permission and
+   * the type of the issuer's key agree. The key is judged last: it is where a key this build cannot read is refused.
+   */
   checkIssued (issuer: Handle): boolean {
     const undecided = this.profile.undecided ?? issuer.profile.undecided
     if (undecided !== undefined) throw this.undecided('checkIssued', undecided)
     if (this.profile.invalid || issuer.profile.invalid) return false
     if (!sameName(issuer.certificate.subject, this.certificate.issuer)) return false
-    if (rejectsCertificateSigning(issuer.profile)) return false
-    if (!signatureSuitsKey(this.certificate, issuer.certificate)) return false
+    if (!this.nameIdentifiersAgree(issuer)) return false
+    if (!mayIssue(issuer.profile, this.profile)) return false
+    return signatureSuitsKey(this.certificate, issuer.certificate)
+  }
+
+  /** `X509_check_akid`: what the authority key identifier names agrees with the issuer. */
+  private nameIdentifiersAgree (issuer: Handle): boolean {
     const { authorityKeyIdentifier: akid } = this.profile
     if (akid.state !== 'ok') return true
     const { keyId, serial, issuer: names } = akid.value

@@ -10,7 +10,7 @@ import { verifyEd25519 } from './crypto-eddsa.js'
 import { type AsymmetricKey } from './crypto-key-encoding.js'
 import { verifyRsa } from './crypto-rsa-signature.js'
 import { type DigestName, digestNamed } from './crypto-sign-digest.js'
-import { CertificateFault, type Element, elementsIn } from './crypto-x509-der.js'
+import { CertificateFault, elementsIn } from './crypto-x509-der.js'
 import { type Certificate } from './crypto-x509-parse.js'
 
 type Algorithm = { family: 'rsa' | 'ecdsa', digest: DigestName } | { family: 'ed25519' } | { family: 'rsa-pss' }
@@ -41,11 +41,6 @@ const UNBUILT: Record<string, 'rsa' | 'ecdsa' | 'ed448' | 'dsa' | 'sm2'> = {
   '2.16.840.1.101.3.4.3.13': 'rsa', '2.16.840.1.101.3.4.3.14': 'rsa', '2.16.840.1.101.3.4.3.15': 'rsa', '2.16.840.1.101.3.4.3.16': 'rsa', '1.2.156.10197.1.501': 'sm2'
 }
 
-/** The type of the keys that carry each public key algorithm identifier. */
-const KEY_TYPES: Record<string, string> = {
-  '1.2.840.113549.1.1.1': 'rsa', '1.2.840.113549.1.1.10': 'rsa-pss', '1.2.840.10045.2.1': 'ecdsa', '1.3.101.112': 'ed25519', '1.3.101.113': 'ed448', '1.2.840.10040.4.1': 'dsa'
-}
-
 const refuse = (what: string): Error => refuseShim('crypto.X509Certificate#verify', 'unimplemented', `crypto.X509Certificate#verify: ${what}, which this build does not compute.`)
 
 const sameBytes = (left: Uint8Array, right: Uint8Array): boolean => left.length === right.length && left.every((byte, at) => byte === right[at])
@@ -70,22 +65,4 @@ export function verifyCertificate (certificate: Certificate, key: AsymmetricKey)
     if (error instanceof CertificateFault || error instanceof DerError || (typeof code === 'string' && code.startsWith('ERR_OSSL'))) return false
     throw error
   }
-}
-
-const oidOf = (algorithm: Element): string => {
-  const id = elementsIn(algorithm.content)[0]
-  return id === undefined ? '' : objectIdOf({ tag: id.tag, content: id.content })
-}
-
-/**
- * Whether the key of `issuer` is of the type the signature algorithm of `certificate` names (`check_sig_alg_match`): an
- * algorithm no table here lists names no type, and so suits any key.
- */
-export function signatureSuitsKey (certificate: Certificate, issuer: Certificate): boolean {
-  const oid = oidOf(certificate.tbsAlgorithm)
-  const needed = ALGORITHMS[oid]?.family ?? UNBUILT[oid]
-  if (needed === undefined) return true
-  const [keyAlgorithm] = elementsIn(issuer.spki.content)
-  const have = keyAlgorithm === undefined ? undefined : KEY_TYPES[oidOf(keyAlgorithm)]
-  return needed === 'rsa-pss' ? have === 'rsa' || have === 'rsa-pss' : have === needed
 }
