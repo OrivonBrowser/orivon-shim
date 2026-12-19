@@ -125,3 +125,22 @@ unchanged on POSIX. [`path.ts`](path.ts) wraps `posix` as the module's default e
 pointing back at it. The tests hold each flavour to the calls Node's own `test-path-*.js` make
 (`tests/path-posix-cases.ts`, `tests/path-win32-cases.ts`) and, on Node 24.11.1 on Linux, to Node beside it over generated
 paths and over every kind of value that is no path.
+
+**`Buffer` is the `buffer` package's class with Node's members put on it.** [`buffer-node.ts`](buffer-node.ts)'s
+`installNodeBuffer` replaces, on the class and its prototype, every static and prototype method of Node 24's
+`lib/buffer.js` (the pool of 8 KiB that `from(string)`, `from(array)` and `allocUnsafe` cut slices from, `fill`, `indexOf`,
+`compare`, `copy`, `toString` with its clamping of `start` and `end`, the `<encoding>Slice` and `<encoding>Write`
+methods, `Symbol.species` answering a `Buffer`). The native binding Node calls is plain JavaScript here: the search, the
+compare, the fill and the copy are written to Node's own rules, down to a UTF-16 search for a buffer that answers the
+unit boundary below an odd length where it should answer -1. The seven encodings, `base64url` among them, are
+[`buffer-encodings.ts`](buffer-encodings.ts); the integer and float accessors are [`buffer-numbers.ts`](buffer-numbers.ts), built
+from the steps of Node's `lib/internal/buffer.js` so an out-of-range value, a non-integer offset and a missing `byteLength`
+fail with the same error; the argument errors and validators are [`buffer-errors.ts`](buffer-errors.ts). It runs once per
+class, so the page's own `Buffer` global (a separate evaluation of the package) and the frame's get it as the shim's
+`require('buffer').Buffer` does, and a buffer made before keeps working. What the class keeps of the package is what an
+app already reaches: `_isBuffer`, `TYPED_ARRAY_SUPPORT`, an `isBuffer` that reads `_isBuffer` (so it holds across the page's
+realms), `parent` and `offset`, and the call form `Buffer(...)`. `util.inspect` of a buffer with extra properties shows them in
+full only when the inspector passes itself as the third argument, as Node's does. `buffer.constants`, `kMaxLength` and
+`kStringMaxLength` are Node's numbers (2^53 - 1, and V8's 536870888); an allocation larger than the engine can
+make fails with the engine's own error. A lone surrogate inside a string searched for makes Node 24.11.1 abort, so the tests never
+search for one.

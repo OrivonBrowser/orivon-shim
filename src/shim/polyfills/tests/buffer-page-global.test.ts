@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PageBuffer } from '../../tests/support/page-buffer.js'
 
@@ -30,6 +31,30 @@ describe('the shim\'s `buffer` module and the page\'s Buffer global', () => {
 
     expect(globalThis.Buffer).not.toBe(PageBuffer)
     expect(buffer.Buffer).toBe(PageBuffer)
+  })
+
+  it('puts Node\'s members on the page\'s own class, so a buffer made before the shim loaded has them too', async () => {
+    // A second evaluation of the package, as the page's own preload makes one: a class the shim has not touched yet.
+    const require = createRequire(import.meta.url)
+    const path = require.resolve('buffer/')
+    const evaluated = require.cache[path]
+    delete require.cache[path]
+    const { Buffer: PageClass } = require('buffer/') as { Buffer: typeof Buffer }
+    require.cache[path] = evaluated
+    expect(PageClass).not.toBe(PageBuffer)
+    const before = PageClass.from([1, 2, 3])
+    expect(() => before.toString('base64url' as never)).toThrow()
+    vi.stubGlobal('Buffer', PageClass)
+    const buffer = await freshBufferModule()
+
+    expect(buffer.Buffer).toBe(PageClass)
+    expect(before.toString('base64url')).toBe('AQID')
+    const made = PageClass.from('page')
+    expect(made).toBeInstanceOf(PageClass)
+    expect(Object.getPrototypeOf(made)).toBe(PageClass.prototype)
+    expect(made.constructor).toBe(PageClass)
+    expect(PageClass.alloc(3).filter(() => true).constructor).toBe(PageClass)
+    expect(PageClass.poolSize).toBe(8192)
   })
 })
 
