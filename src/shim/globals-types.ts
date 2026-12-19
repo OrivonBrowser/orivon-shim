@@ -4,15 +4,16 @@
 
 import type { NodeIdentity } from './node-identity.js'
 
-/** Which installed primitive produced a report. 'warning' is process.emitWarning, held to the same "louder, not quieter" standard as the two timing primitives. */
+/** Which installed primitive produced a report. 'warning' is a warning on its way to the default printer, held to the same "louder, not quieter" standard as the two timing primitives. */
 export type GlobalsErrorOrigin = 'nextTick' | 'setImmediate' | 'warning'
 
 /**
  * Where an exception that would crash a real Node process goes instead.
  * Omitted, an exception goes to the page's own `reportError` (the HTML one:
  * window 'error' handlers and the page console, as an uncaught exception
- * would) and a warning to the page console. Never silence: a reporter the
- * caller could omit into nothing would reintroduce the bug this exists for.
+ * would) and a warning to `process.stderr`, as Node prints it. Never silence: a
+ * reporter the caller could omit into nothing would reintroduce the bug this
+ * exists for.
  */
 export type GlobalsErrorReporter = (error: unknown, origin: GlobalsErrorOrigin) => void
 
@@ -35,14 +36,51 @@ export interface EmitWarningOptions {
   readonly type?: string | undefined
   readonly code?: string | undefined
   readonly detail?: string | undefined
+  /** The function whose caller the warning's stack starts below. */
+  readonly ctor?: ((...args: never[]) => unknown) | undefined
+}
+
+/** Node's four forms of `process.emitWarning`. */
+export interface EmitWarning {
+  (warning: string | Error, type?: string, code?: string, ctor?: (...args: never[]) => unknown): void
+  (warning: string | Error, type?: string, ctor?: (...args: never[]) => unknown): void
+  (warning: string | Error, ctor?: (...args: never[]) => unknown): void
+  (warning: string | Error, options?: EmitWarningOptions): void
+}
+
+/** The flags a program sets on `process` that `emitWarning` and its printer read: Node's own names. */
+export interface WarningFlags {
+  noDeprecation?: unknown
+  throwDeprecation?: unknown
+  traceDeprecation?: unknown
+  traceProcessWarnings?: unknown
+  argv0?: unknown
 }
 
 export type ProcessListener = (...args: any[]) => void
 
+/**
+ * `process.stdout` and `process.stderr`: write streams that end each chunk as one console line. Until the page's
+ * `stream` module loads each is a small stand-in holding `write`, `end` and the emitter's methods; after that it is a
+ * `Writable` of Node's shape (a `SyncWriteStream`, as Node's are for a file). `isTTY` is `undefined`, as for any
+ * descriptor that is no terminal.
+ */
 export interface ShimStdio {
   readonly fd: number
-  readonly isTTY: false
+  readonly isTTY?: undefined
   write: (chunk: unknown, encodingOrCallback?: unknown, callback?: () => void) => boolean
+  readonly end: (chunk?: unknown, encodingOrCallback?: unknown, callback?: () => void) => unknown
+  readonly on: (event: string, listener: ProcessListener) => unknown
+  readonly once: (event: string, listener: ProcessListener) => unknown
+  readonly listenerCount: (event: string) => number
+}
+
+/** `process.stdin` on a page: a readable stream already at its end. A forked child replaces it with the parent's pipe. */
+export interface ShimStdin {
+  readonly fd?: number
+  readonly resume: () => unknown
+  readonly on: (event: string, listener: ProcessListener) => unknown
+  readonly listenerCount: (event: string) => number
 }
 
 /** One name of an event on `process`: Node's emitter takes a string or a symbol. */
@@ -171,7 +209,17 @@ export interface ProcessMembersB {
 }
 
 /** The `process` members of lane process-c: stdio, warnings, time and terminals. */
-export interface ProcessMembersC {}
+export interface ProcessMembersC {
+  readonly stdin: ShimStdin
+  /** `process.stdin.resume()`, and the stream. */
+  readonly openStdin: () => ShimStdin
+  /** `null` clears. One callback at a time: a second function throws `ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET`. */
+  readonly setUncaughtExceptionCaptureCallback: (callback: ((error: unknown) => void) | null) => void
+  readonly hasUncaughtExceptionCaptureCallback: () => boolean
+  /** Whether the capture callback or an `'uncaughtException'` listener took `error`. */
+  readonly _fatalException: (error: unknown, fromPromise?: boolean) => boolean
+  readonly _rawDebug: (...args: unknown[]) => void
+}
 
 /** The `process` members of lane process-d: usage, built-in modules, handles and internals. */
 export interface ProcessMembersD {}
@@ -196,7 +244,7 @@ export interface ShimProcess extends ProcessMembersA, ProcessMembersB, ProcessMe
   readonly stdout: ShimStdio
   readonly stderr: ShimStdio
   readonly nextTick: <Args extends readonly unknown[]>(callback: (...args: Args) => void, ...args: Args) => void
-  readonly emitWarning: (warning: string | Error, typeOrOptions?: string | EmitWarningOptions, code?: string) => void
+  readonly emitWarning: EmitWarning
   /** The working directory: the virtual root (virtual-root.ts), which the fs shim maps onto the app's own files, until `chdir` moves it. */
   readonly cwd: () => string
   readonly hrtime: ((previous?: readonly [number, number]) => [number, number]) & { bigint: () => bigint }

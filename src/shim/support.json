@@ -1747,17 +1747,17 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["emitWarning"],
-          "note": "Emits `'warning'`, else `console.warn`: not Node's `(node:PID) Warning:` line, and with no once-per-code deduplication.",
-          "report": "warnings print through console.warn",
+          "note": "There is no once-per-code deduplication here, and none in Node's own `emitWarning` either: a warning with a code prints each time it is emitted.",
+          "report": "",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["hrtime", "uptime"],
-          "note": "Read `performance.now()`: the origin is the page's navigation start, and `uptime()` counts from document start.",
-          "report": "timing counts from page load",
+          "note": "Counted from `performance.timeOrigin` plus `performance.now()` in whole microseconds, so a reading is epoch-based and equal across a page and its workers, where Node's starts at an arbitrary point; nanoseconds are a multiple of 1000 and the resolution is the platform's, which a browser may coarsen. `uptime()` counts seconds from the page's time origin.",
+          "report": "readings are epoch-based, at the platform's resolution",
           "absent": false
         },
         {
@@ -1810,10 +1810,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["stdout", "stderr"],
-          "note": "An object with `fd`, `isTTY: false` and `write` only. Each `write` is one console call.",
-          "report": "writes go to the page console",
+          "note": "Writable streams of the page's `stream` module (`write` with a callback, `end`, `cork`, a `pipe` target, `writableLength`, `destroy`, `_isStdio`, `fd`), or small stand-ins with the same members until that module loads, which then become the streams in place. Each chunk is one console line, stdout through `console.log` and stderr through `console.error`, with its trailing newline dropped. They are no file descriptors and no terminal: `isTTY` is `undefined`, as for a file.",
+          "report": "writes become console lines, not descriptors",
           "absent": false
         },
         {
@@ -1831,10 +1831,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["stdin"],
-          "note": "Only in a forked child. On a page they read `undefined`.",
-          "report": "only in a forked child",
+          "note": "A `Readable` of the page's `stream` module (a small stand-in until that module loads) that is already at its end, as Node's is on `/dev/null`: the first read ends it and no data comes. A forked child has an input of its own.",
+          "report": "an input that is already at its end",
           "absent": false
         },
         {
@@ -1899,13 +1899,13 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": [
             "openStdin", "setUncaughtExceptionCaptureCallback", "hasUncaughtExceptionCaptureCallback"
           ],
-          "note": "Each reads `undefined`.",
-          "report": "reads undefined, so a call is a TypeError",
-          "absent": true
+          "note": "`openStdin` resumes `process.stdin`, which ends at once on a page. The capture callback takes every error the page's process reports (a tick, an immediate, an unhandled rejection) after the `'uncaughtExceptionMonitor'` event and in place of the `'uncaughtException'` listeners, as in Node; an error the callback throws is reported to the page, where Node exits with code 7.",
+          "report": "an unhandled error is reported to the page, not fatal",
+          "absent": false
         },
         {
           "level": "unsupported",
@@ -1922,11 +1922,11 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["_fatalException", "_rawDebug"],
-          "note": "Node internals. Each reads `undefined`.",
-          "report": "reads undefined, so a call is a TypeError",
-          "absent": true
+          "note": "`_fatalException(error, fromPromise)` runs the monitor event, then the capture callback or the `'uncaughtException'` listeners, and answers whether one took the error; when none did it does not end the page, where Node exits. `_rawDebug` writes its arguments to `console.error` at once, never through `process.stderr`, formatted by the page's `util.format` when the `util` module is loaded and joined with spaces when it is not.",
+          "report": "does not end the page; writes to the console",
+          "absent": false
         },
         {
           "level": "unsupported",
@@ -2346,10 +2346,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["ReadStream", "WriteStream"],
-          "note": "An app has no terminal.",
-          "report": "an app has no terminal",
+          "note": "Node's shape (function constructors that answer a call without `new`, `WriteStream`'s `isTTY`, `getColorDepth`, `hasColors`, `getWindowSize`, `cursorTo`, `moveCursor`, `clearLine`, `clearScreenDown`, `_refreshSize`, and `ReadStream`'s `setRawMode`), over the page's `stream.Duplex` where Node's extend `net.Socket`. Every constructor throws what Node throws for a descriptor that is no terminal, which a page has none of: `SystemError` `ERR_TTY_INIT_FAILED` for an integer, `RangeError` `ERR_INVALID_FD` for anything else.",
+          "report": "no instance can be made: an app has no terminal",
           "absent": false
         }
       ]

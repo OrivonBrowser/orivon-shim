@@ -14,11 +14,9 @@ const classify = (prop: string) => nodeModuleRefusal('process', prop)
 export const _debugEnd = refusingExport('_debugEnd', classify)
 export const _debugProcess = refusingExport('_debugProcess', classify)
 export const _disconnect = refusingExport('_disconnect', classify)
-export const _fatalException = refusingExport('_fatalException', classify)
 export const _getActiveHandles = refusingExport('_getActiveHandles', classify)
 export const _getActiveRequests = refusingExport('_getActiveRequests', classify)
 export const _linkedBinding = refusingExport('_linkedBinding', classify)
-export const _rawDebug = refusingExport('_rawDebug', classify)
 export const _send = refusingExport('_send', classify)
 export const _startProfilerIdleNotifier = refusingExport('_startProfilerIdleNotifier', classify)
 export const _stopProfilerIdleNotifier = refusingExport('_stopProfilerIdleNotifier', classify)
@@ -32,12 +30,9 @@ export const dlopen = refusingExport('dlopen', classify)
 export const execve = refusingExport('execve', classify)
 export const getActiveResourcesInfo = refusingExport('getActiveResourcesInfo', classify)
 export const getBuiltinModule = refusingExport('getBuiltinModule', classify)
-export const hasUncaughtExceptionCaptureCallback = refusingExport('hasUncaughtExceptionCaptureCallback', classify)
 export const loadEnvFile = refusingExport('loadEnvFile', classify)
-export const openStdin = refusingExport('openStdin', classify)
 export const resourceUsage = refusingExport('resourceUsage', classify)
 export const send = refusingExport('send', classify)
-export const setUncaughtExceptionCaptureCallback = refusingExport('setUncaughtExceptionCaptureCallback', classify)
 export const threadCpuUsage = refusingExport('threadCpuUsage', classify)
 
 /**
@@ -45,4 +40,4 @@ export const threadCpuUsage = refusingExport('threadCpuUsage', classify)
  * as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
  * Checked by the freshness test above, so a member that changes shape is still seen.
  */
-export const DATA_GAPS: readonly string[] = ["_handleQueue","_pendingMessage","channel","connected","debugPort","execPath","sourceMapsEnabled","stdin"]
+export const DATA_GAPS: readonly string[] = ["_handleQueue","_pendingMessage","channel","connected","debugPort","execPath","sourceMapsEnabled"]

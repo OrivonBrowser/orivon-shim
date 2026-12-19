@@ -10,11 +10,35 @@
 // in the page: it may not name anything outside its own body, which is why
 // every helper below is nested inside it. Read src/shim/README.md's five
 // binding requirements before changing this file; it exists for requirement 2.
+//
+// process.emitWarning and the printer of the 'warning' event follow Node 24.11.1's lib/internal/process/warning.js,
+// and process.hrtime Node's lib/internal/process/per_thread.js, whose licence is:
+//
+// Copyright Joyent, Inc. and other Node contributors.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a
+// copy of this software and associated documentation files (the
+// "Software"), to deal in the Software without restriction, including
+// without limitation the rights to use, copy, modify, merge, publish,
+// distribute, sublicense, and/or sell copies of the Software, and to permit
+// persons to whom the Software is furnished to do so, subject to the
+// following conditions:
+//
+// The above copyright notice and this permission notice shall be included
+// in all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+// OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+// MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+// NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+// OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+// USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 import type {
   EmitWarningOptions, GlobalsErrorOrigin, GlobalsTarget, ImmediateHandle, ImmediateState, InstallGlobalsOptions,
   NativeTimers, ProcessEventName, ProcessFinalization, ProcessHost, ProcessListener, ProcessListeners, ProcessReport, ShimProcess,
-  ShimStdio, TimeoutHandle, TimeoutState
+  TimeoutHandle, TimeoutState, WarningFlags
 } from './globals-types.js'
 
 export type {
@@ -45,11 +69,15 @@ export function installGlobals (
   // exactly as an uncaught exception would. Never to the preload's isolated
   // console, which the page's own error handling cannot see.
   function report (error: unknown, origin: GlobalsErrorOrigin): void {
-    if (origin !== 'warning' && emit('uncaughtException', error, 'uncaughtException')) return
-    // Node's own 'warning' listener is always registered; only one the app added counts as handling it here.
-    if (origin === 'warning' && listenerCountOf('warning') > 1 && emit('warning', error)) return
+    // A warning is an event, and the default listener of it prints it (onWarning, below): what Node does.
+    if (origin === 'warning') { emit('warning', error); return }
+    if (fatalException(error, false)) return
+    reportToPage(error, origin)
+  }
+
+  // Where an error goes that nothing of the program took: the host's reporter, else the page's own reportError.
+  function reportToPage (error: unknown, origin: GlobalsErrorOrigin): void {
     if (options.reportError !== undefined) { options.reportError(error, origin); return }
-    if (origin === 'warning') { console.warn(error); return }
     if (typeof target.reportError === 'function') target.reportError(error)
     else setTimeout(() => { throw error })
   }
@@ -290,32 +318,86 @@ export function installGlobals (
     if (state !== undefined) immediates.delete(state.id)
   }
 
-  // Both of Node's forms: emitWarning(warning[, type[, code]]) and
-  // emitWarning(warning[, { type, code, detail }]). An Error is emitted as
-  // is; a string is wrapped and named, 'Warning' by default.
-  function emitWarning (warning: string | Error, typeOrOptions?: string | EmitWarningOptions, code?: string): void {
-    if (warning instanceof Error) { report(warning, 'warning'); return }
-    const opts: EmitWarningOptions = typeof typeOrOptions === 'string' ? { type: typeOrOptions, code } : typeOrOptions ?? {}
-    const error: Error & { code?: string, detail?: string } = new Error(warning)
-    error.name = opts.type ?? 'Warning'
-    if (opts.code !== undefined) error.code = opts.code
-    if (opts.detail !== undefined) error.detail = opts.detail
-    report(error, 'warning')
+  // Node's process.emitWarning, whole: emitWarning(warning[, type[, code]][, ctor]) and emitWarning(warning[, options]),
+  // with Node's argument checks. The warning is emitted on a later tick; the 'warning' event's default listener prints it.
+  function emitWarning (warning: unknown, type?: unknown, code?: unknown, ctor?: unknown): void {
+    const state = process as unknown as WarningFlags
+    // Fast path of Node's: a deprecation nobody wants costs nothing.
+    if (state.noDeprecation && type === 'DeprecationWarning') return
+    let detail: string | undefined
+    if (type !== null && typeof type === 'object' && !Array.isArray(type)) {
+      const given = type as EmitWarningOptions
+      ctor = given.ctor
+      code = given.code
+      if (typeof given.detail === 'string') detail = given.detail
+      type = given.type || 'Warning'
+    } else if (typeof type === 'function') {
+      ctor = type
+      code = undefined
+      type = 'Warning'
+    }
+    if (type !== undefined && typeof type !== 'string') throw invalidArgType('type', 'of type string', type)
+    if (typeof code === 'function') {
+      ctor = code
+      code = undefined
+    } else if (code !== undefined && typeof code !== 'string') {
+      throw invalidArgType('code', 'of type string', code)
+    }
+    let error: Error
+    if (typeof warning === 'string') {
+      error = new Error(warning)
+      error.name = String(type || 'Warning')
+      if (code !== undefined) (error as Error & { code?: unknown }).code = code
+      if (detail !== undefined) (error as Error & { detail?: unknown }).detail = detail
+      // The stack starts below the caller of emitWarning (or of `ctor`), as V8's captureStackTrace cuts it.
+      if (typeof Error.captureStackTrace === 'function') Error.captureStackTrace(error, typeof ctor === 'function' ? ctor : process.emitWarning)
+    } else if (warning instanceof Error) {
+      error = warning
+    } else {
+      throw invalidArgType('warning', 'of type string or an instance of Error', warning)
+    }
+    if (error.name === 'DeprecationWarning') {
+      if (state.noDeprecation) return
+      if (state.throwDeprecation) {
+        // Later, so that every warning before it has been printed.
+        nextTick(() => { throw error })
+        return
+      }
+    }
+    nextTick(() => { process.emit('warning', error) })
   }
 
-  // Monotonic, from the page's own clock origin.
-  function hrtime (previous?: readonly [number, number]): [number, number] {
-    const now = performance.now()
-    let seconds = Math.floor(now / 1000)
-    let nanos = Math.floor((now % 1000) * 1e6)
-    if (previous !== undefined) {
-      seconds -= previous[0]
-      nanos -= previous[1]
-      if (nanos < 0) { seconds -= 1; nanos += 1e9 }
+  // The page's clock as one number of microseconds since the Unix epoch: the realm's time origin and its monotonic
+  // reading, each rounded to whole microseconds (the platform's clock is coarser: 100 microseconds on a page that is
+  // not cross-origin isolated) and added as integers, which a float of nanoseconds could not hold (about 1.7e18).
+  // Epoch-based so that two realms of one page (the page, a forked child) read the same clock, as two processes of one
+  // machine do. The origin is read once, and the sum stays an integer well below 2^53 until the year 2255.
+  const originMicros = Math.round((typeof performance.timeOrigin === 'number' ? performance.timeOrigin : Date.now() - performance.now()) * 1000)
+  const clockMicros = (): number => originMicros + Math.round(performance.now() * 1000)
+
+  // hrtime([time]) and hrtime.bigint(), by Node's arithmetic: the difference borrows a second when the nanoseconds go
+  // negative, and a non-number inside the pair is arithmetic's own NaN or TypeError, not a check.
+  function hrtime (time?: readonly [number, number]): [number, number] {
+    const micros = clockMicros()
+    const seconds = Math.floor(micros / 1e6)
+    const nanos = (micros - seconds * 1e6) * 1000
+    if (time !== undefined) {
+      if (!Array.isArray(time)) throw invalidArgType('time', 'an instance of Array', time)
+      if (time.length !== 2) throw nodeError(RangeError, 'ERR_OUT_OF_RANGE', `The value of "time" is out of range. It must be 2. Received ${time.length}`)
+      const sec = seconds - time[0]
+      const nsec = nanos - time[1]
+      const borrow = nsec < 0
+      return [borrow ? sec - 1 : sec, borrow ? nsec + 1e9 : nsec]
     }
     return [seconds, nanos]
   }
-  hrtime.bigint = (): bigint => BigInt(Math.floor(performance.now() * 1e6))
+  const hrtimeBigInt = (): bigint => BigInt(clockMicros()) * 1000n
+  hrtime.bigint = hrtimeBigInt
+
+  // Seconds since this realm started: performance.now() counts from its time origin.
+  function uptime (): number {
+    return performance.now() / 1000
+  }
 
   function memoryUsage (): Record<'rss' | 'heapTotal' | 'heapUsed' | 'external' | 'arrayBuffers', number> {
     const heap = (performance as { memory?: { usedJSHeapSize: number, totalJSHeapSize: number } }).memory
@@ -330,19 +412,6 @@ export function installGlobals (
     return previous
   }
 
-  // Minimal stdout/stderr: each write is one line on the page console.
-  function stdio (fd: number, print: (text: string) => void): ShimStdio {
-    return {
-      fd,
-      isTTY: false,
-      write (chunk, encodingOrCallback, callback) {
-        print(String(chunk).replace(/\n$/, ''))
-        const done = typeof encodingOrCallback === 'function' ? encodingOrCallback as () => void : callback
-        if (done !== undefined) nextTick(done)
-        return true
-      }
-    }
-  }
 
   // process-a begin
 
@@ -557,27 +626,6 @@ export function installGlobals (
 
   // Nothing is held for a signal listener, so nothing is let go when one is removed.
   function stopListeningIfSignal (): void {}
-
-  // The 'warning' listener Node registers: the line Node prints for a warning, on `process.stderr`. A warning is
-  // emitted as 'warning', so this runs for every one; emitWarning needs nothing more than to emit it.
-  let warningHintShown = false
-  function onWarning (warning: unknown): void {
-    if (!(warning instanceof Error)) return
-    const flags = process as unknown as { noDeprecation?: boolean, traceDeprecation?: boolean, traceProcessWarnings?: boolean }
-    const deprecation = warning.name === 'DeprecationWarning'
-    if (deprecation && flags.noDeprecation === true) return
-    const trace = flags.traceProcessWarnings === true || (deprecation && flags.traceDeprecation === true)
-    const coded = warning as Error & { code?: unknown, detail?: unknown }
-    let message = `(${process.release.name}:${process.pid}) `
-    if (typeof coded.code === 'string' && coded.code !== '') message += `[${coded.code}] `
-    message += trace && warning.stack !== undefined ? warning.stack : typeof warning.toString === 'function' ? warning.toString() : Error.prototype.toString.call(warning)
-    if (typeof coded.detail === 'string') message += `\n${coded.detail}`
-    if (!trace && !warningHintShown) {
-      message += `\n(Use \`node ${deprecation ? '--trace-deprecation' : '--trace-warnings'} ...\` to show where the warning was created)`
-      warningHintShown = true
-    }
-    process.stderr.write(`${message}\n`)
-  }
 
   function initialEvents (): ProcessListeners {
     const events = Object.create(null) as ProcessListeners
@@ -1257,6 +1305,400 @@ export function installGlobals (
   // process-b end
 
   // process-c begin
+
+  // Node's "Received ..." tail of an ERR_INVALID_ARG_TYPE message, worded as arg-errors.ts's receivedText words it
+  // (this function may not import it).
+  function receivedText (value: unknown): string {
+    if (value === undefined || value === null) return `Received ${String(value)}`
+    if (typeof value === 'function') return `Received function ${value.name}`
+    if (typeof value === 'object') return `Received an instance of ${value.constructor?.name ?? 'Object'}`
+    const text = typeof value === 'string' ? (value.length > 28 ? `${value.slice(0, 25)}...` : value) : typeof value === 'bigint' ? `${value}n` : Object.is(value, -0) ? '-0' : String(value)
+    const shown = typeof value === 'string' ? (text.includes("'") ? JSON.stringify(text) : `'${text}'`) : text
+    return `Received type ${typeof value} (${shown})`
+  }
+
+  function invalidArgType (name: string, expected: string, value: unknown): TypeError & { code: string } {
+    return nodeError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "${name}" argument must be ${expected}. ${receivedText(value)}`)
+  }
+
+  // ---- warnings and uncaught errors
+
+  // The 'warning' event's default listener, which Node registers at start, so process.listenerCount('warning') is 1 and
+  // process.removeAllListeners('warning') silences the printing. A host's reportError option takes the warning in place
+  // of stderr. After the first warning printed with no stack, one line says how to see where it came from.
+  let traceWarningHelperShown = false
+  function onWarning (warning: unknown): void {
+    if (!(warning instanceof Error)) return
+    const state = process as unknown as WarningFlags
+    const deprecation = warning.name === 'DeprecationWarning'
+    if (deprecation && state.noDeprecation) return
+    const trace = Boolean(state.traceProcessWarnings) || (deprecation && Boolean(state.traceDeprecation))
+    const { code, detail } = warning as Error & { code?: unknown, detail?: unknown }
+    let message = `(${process.release.name}:${process.pid}) `
+    if (code) message += `[${String(code)}] `
+    message += trace && warning.stack ? warning.stack : typeof warning.toString === 'function' ? warning.toString() : Error.prototype.toString.call(warning)
+    if (typeof detail === 'string') message += `\n${detail}`
+    if (!trace && !traceWarningHelperShown) {
+      const argv0 = String(state.argv0 ?? 'node').replace(/^.*[\\/]/, '').replace(/\.exe$/, '')
+      message += `\n(Use \`${argv0} ${deprecation ? '--trace-deprecation' : '--trace-warnings'} ...\` to show where the warning was created)`
+      traceWarningHelperShown = true
+    }
+    if (options.reportError !== undefined) { options.reportError(warning, 'warning'); return }
+    process.stderr.write(`${message}\n`)
+  }
+
+  // One callback may take every uncaught error of the program (process.setUncaughtExceptionCaptureCallback); while it is
+  // set, 'uncaughtException' listeners hear nothing, as in Node.
+  let captureCallback: ((error: unknown) => void) | null = null
+
+  function setUncaughtExceptionCaptureCallback (callback: unknown): void {
+    if (callback === null) { captureCallback = null; return }
+    if (typeof callback !== 'function') throw invalidArgType('fn', 'of type function or null', callback)
+    if (captureCallback !== null) throw nodeError(Error, 'ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET', '`process.setupUncaughtExceptionCapture()` was called while a capture callback was already active')
+    captureCallback = callback as (error: unknown) => void
+  }
+
+  function hasUncaughtExceptionCaptureCallback (): boolean {
+    return captureCallback !== null
+  }
+
+  // Node's _fatalException, as far as a page can follow it: the monitor event first, then the capture callback, else the
+  // 'uncaughtException' listeners. Whether one of them took the error is the answer; what Node does next (end the process)
+  // is report()'s: the page's own error handling.
+  function fatalException (error: unknown, fromPromise?: unknown): boolean {
+    const origin = fromPromise ? 'unhandledRejection' : 'uncaughtException'
+    emit('uncaughtExceptionMonitor', error, origin)
+    if (captureCallback !== null) {
+      try {
+        captureCallback(error)
+      } catch (inner) {
+        reportToPage(inner, 'nextTick')
+      }
+      return true
+    }
+    return emit('uncaughtException', error, origin)
+  }
+
+  // Node writes its arguments, formatted as util.format formats them, to descriptor 2 at once, never through
+  // process.stderr. With the page's util loaded (it registers its format) so does this; without it the arguments are
+  // joined with spaces.
+  const UTIL_SLOT = Symbol.for('orivon.process.util')
+  function _rawDebug (...args: unknown[]): void {
+    const util = (ambient as unknown as Record<symbol, { format?: (...args: unknown[]) => string } | undefined>)[UTIL_SLOT]
+    console.error(typeof util?.format === 'function' ? util.format(...args) : args.map((arg) => typeof arg === 'string' ? arg : typeof arg === 'object' && arg !== null ? Object.prototype.toString.call(arg) : String(arg)).join(' '))
+  }
+
+  // ---- stdio
+  //
+  // A page has no file descriptors. process.stdout and process.stderr are write streams whose every chunk is one console
+  // line, and process.stdin is a stream already at its end, as Node's is on /dev/null. They are Node's own streams once
+  // the page's `stream` module is loaded (it registers its Writable and Readable under STREAM_SLOT) and small stand-ins
+  // until then, because this function may import nothing and a page may never load `stream`. The stand-in is turned
+  // into the stream in place, when the module registers and on any later read of the member, so the object's
+  // identity, what a program set on it and the listeners it added all stay.
+  const STREAM_SLOT = Symbol.for('orivon.process.stream')
+  interface StreamClass { call: (thisArg: unknown, ...args: unknown[]) => unknown, prototype: object }
+  type StreamSlot = { Writable?: StreamClass, Readable?: StreamClass } | undefined
+  interface Entry { listener: ProcessListener, once: boolean }
+  /** What the stand-in and its stream keep apart from the object, which carries only Node's own properties. */
+  interface StandInState {
+    listeners: Map<string, Entry[]>
+    print: (text: string) => void
+    decoder: TextDecoder
+    ended: boolean
+    endScheduled: boolean
+  }
+  const standIns = new WeakMap<object, StandInState>()
+
+  // The listeners a stand-in holds until it becomes a stream: the methods of an EventEmitter that a program uses on stdio.
+  class StandInEmitter {
+    on (event: string, listener: ProcessListener): this { return this.add(event, listener, false, false) }
+    addListener (event: string, listener: ProcessListener): this { return this.add(event, listener, false, false) }
+    once (event: string, listener: ProcessListener): this { return this.add(event, listener, true, false) }
+    prependListener (event: string, listener: ProcessListener): this { return this.add(event, listener, false, true) }
+    prependOnceListener (event: string, listener: ProcessListener): this { return this.add(event, listener, true, true) }
+
+    off (event: string, listener: ProcessListener): this {
+      const list = standIns.get(this)?.listeners.get(event)
+      const at = list?.findIndex((entry) => entry.listener === listener) ?? -1
+      if (at !== -1) list?.splice(at, 1)
+      return this
+    }
+
+    removeListener (event: string, listener: ProcessListener): this { return this.off(event, listener) }
+
+    removeAllListeners (event?: string): this {
+      if (event === undefined) standIns.get(this)?.listeners.clear()
+      else standIns.get(this)?.listeners.delete(event)
+      return this
+    }
+
+    emit (event: string, ...args: unknown[]): boolean {
+      const list = standIns.get(this)?.listeners.get(event)
+      if (list === undefined || list.length === 0) {
+        if (event === 'error') throw args[0]
+        return false
+      }
+      for (const entry of [...list]) {
+        if (entry.once) this.off(event, entry.listener)
+        entry.listener.apply(this, args)
+      }
+      return true
+    }
+
+    listeners (event: string): ProcessListener[] { return (standIns.get(this)?.listeners.get(event) ?? []).map((entry) => entry.listener) }
+    listenerCount (event: string): number { return standIns.get(this)?.listeners.get(event)?.length ?? 0 }
+    eventNames (): string[] { return [...(standIns.get(this)?.listeners ?? [])].filter(([, list]) => list.length > 0).map(([name]) => name) }
+    setMaxListeners (): this { return this }
+    getMaxListeners (): number { return 10 }
+
+    protected add (event: string, listener: ProcessListener, once: boolean, prepend: boolean): this {
+      const state = standIns.get(this)
+      if (state === undefined) return this
+      const list = state.listeners.get(event) ?? []
+      if (prepend) list.unshift({ listener, once })
+      else list.push({ listener, once })
+      state.listeners.set(event, list)
+      return this
+    }
+  }
+
+  // The text of one chunk: a string as it is, bytes decoded as UTF-8 across chunks (a character cut in two by two writes
+  // is whole in the line), anything else as String() makes it.
+  function chunkText (state: StandInState, chunk: unknown): string {
+    if (typeof chunk === 'string') return chunk
+    if (ArrayBuffer.isView(chunk)) return state.decoder.decode(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength), { stream: true })
+    return String(chunk)
+  }
+
+  function printChunk (state: StandInState, chunk: unknown): void {
+    const text = chunkText(state, chunk)
+    if (text !== '') state.print(text.replace(/\n$/, ''))
+  }
+
+  // Before `stream` loads: what Node's SyncWriteStream answers to write, end and the rest, with the same names and
+  // own properties (`fd`, `readable`, `autoClose`, `_type`, `_isStdio`).
+  class SyncWriteStream extends StandInEmitter {
+    fd: number
+    readable = false
+    autoClose = false
+    _type = 'fs'
+    _isStdio = true
+
+    constructor (fd: number, print: (text: string) => void) {
+      super()
+      this.fd = fd
+      standIns.set(this, { listeners: new Map(), print, decoder: new TextDecoder(), ended: false, endScheduled: false })
+    }
+
+    write (chunk: unknown, encodingOrCallback?: unknown, callback?: unknown): boolean {
+      printChunk(standIns.get(this) as StandInState, chunk)
+      const done = typeof encodingOrCallback === 'function' ? encodingOrCallback : callback
+      if (typeof done === 'function') nextTick(done as (error: null) => void, null)
+      return true
+    }
+
+    end (chunk?: unknown, encodingOrCallback?: unknown, callback?: unknown): this {
+      const done = [chunk, encodingOrCallback, callback].find((arg) => typeof arg === 'function')
+      if (chunk !== undefined && chunk !== null && typeof chunk !== 'function') this.write(chunk, typeof encodingOrCallback === 'function' ? undefined : encodingOrCallback)
+      nextTick(() => {
+        if (typeof done === 'function') (done as () => void)()
+        this.emit('finish')
+        this.emit('close')
+      })
+      return this
+    }
+
+    cork (): void {}
+    uncork (): void {}
+    setDefaultEncoding (): this { return this }
+
+    destroy (error?: unknown): this {
+      nextTick(() => {
+        if (error !== undefined && error !== null) this.emit('error', error)
+        this.emit('close')
+      })
+      return this
+    }
+  }
+
+  // Before `stream` loads: a readable that ends as soon as a reader asks for data, as reading /dev/null does.
+  class ReadStream extends StandInEmitter {
+    fd = 0
+    readable = true
+
+    constructor () {
+      super()
+      standIns.set(this, { listeners: new Map(), print: () => {}, decoder: new TextDecoder(), ended: false, endScheduled: false })
+    }
+
+    override on (event: string, listener: ProcessListener): this { return this.readerAdded(event, super.on(event, listener)) }
+    override addListener (event: string, listener: ProcessListener): this { return this.readerAdded(event, super.addListener(event, listener)) }
+    override once (event: string, listener: ProcessListener): this { return this.readerAdded(event, super.once(event, listener)) }
+    override prependListener (event: string, listener: ProcessListener): this { return this.readerAdded(event, super.prependListener(event, listener)) }
+
+    read (): null { this.finish(); return null }
+    resume (): this { this.finish(); return this }
+    pause (): this { return this }
+    isPaused (): boolean { return false }
+    setEncoding (): this { return this }
+
+    pipe<Destination> (destination: Destination, options?: { end?: boolean }): Destination {
+      this.finish()
+      const target = destination as unknown as { end?: () => void }
+      if (options?.end !== false && typeof target.end === 'function' && destination !== stdioStreams.stdout && destination !== stdioStreams.stderr) this.once('end', () => { target.end?.() })
+      return destination
+    }
+
+    unpipe (): this { return this }
+    destroy (): this { return this }
+
+    [Symbol.asyncIterator] (): AsyncIterableIterator<never> {
+      const done = { done: true, value: undefined } as const
+      const iterator = { next: async () => done, return: async () => done, [Symbol.asyncIterator]: () => iterator }
+      return iterator as unknown as AsyncIterableIterator<never>
+    }
+
+    private readerAdded (event: string, result: this): this {
+      if (event === 'data' || event === 'readable') this.finish()
+      return result
+    }
+
+    // The end of input, on a later tick, once.
+    private finish (): void {
+      const state = standIns.get(this)
+      if (state === undefined || state.endScheduled) return
+      state.endScheduled = true
+      nextTick(() => {
+        if (standIns.get(this) !== state) return
+        state.ended = true
+        if (state.listeners.has('readable')) this.emit('readable')
+        this.emit('end')
+      })
+    }
+  }
+
+  // Node's stdio streams never close: destroy() emits 'close' and leaves the stream usable (lib/internal/bootstrap/switches/is_main_thread.js).
+  function dummyDestroy (this: { _undestroy?: () => void, _writableState?: { emitClose?: boolean }, emit: (event: string) => void }, error: unknown, callback: (error: unknown) => void): void {
+    callback(error)
+    this._undestroy?.()
+    if (this._writableState?.emitClose === false) nextTick(() => { this.emit('close') })
+  }
+
+  // A function's `name` is what a program prints and compares (`process.stdout.constructor.name`), so it is set, not left to
+  // the name a bundler may have given the declaration.
+  function named<F extends object> (fn: F, name: string): F {
+    Object.defineProperty(fn, 'name', { value: name, configurable: true })
+    return fn
+  }
+  named(SyncWriteStream, 'SyncWriteStream')
+  named(ReadStream, 'ReadStream')
+
+  // One prototype per stream module: Node's SyncWriteStream over its Writable, and a ReadStream over its Readable.
+  const writeProtos = new WeakMap<StreamClass, object>()
+  const readProtos = new WeakMap<StreamClass, object>()
+
+  function writeProto (Writable: StreamClass): object {
+    let proto = writeProtos.get(Writable)
+    if (proto === undefined) {
+      proto = Object.create(Writable.prototype) as object
+      const Constructor = named(function (): void {}, 'SyncWriteStream')
+      Constructor.prototype = proto
+      Object.defineProperty(proto, 'constructor', { value: Constructor, writable: true, configurable: true })
+      Object.defineProperty(proto, '_write', {
+        value (this: object, chunk: unknown, _encoding: unknown, callback: (error?: unknown) => void) {
+          try {
+            printChunk(standIns.get(this) as StandInState, chunk)
+          } catch (error) {
+            callback(error)
+            return
+          }
+          callback()
+        },
+        writable: true,
+        configurable: true
+      })
+      writeProtos.set(Writable, proto)
+    }
+    return proto
+  }
+
+  function readProto (Readable: StreamClass): object {
+    let proto = readProtos.get(Readable)
+    if (proto === undefined) {
+      proto = Object.create(Readable.prototype) as object
+      const Constructor = named(function (): void {}, 'ReadStream')
+      Constructor.prototype = proto
+      Object.defineProperty(proto, 'constructor', { value: Constructor, writable: true, configurable: true })
+      // An input that is already at its end.
+      Object.defineProperty(proto, '_read', { value (this: { push: (chunk: null) => void }) { this.push(null) }, writable: true, configurable: true })
+      readProtos.set(Readable, proto)
+    }
+    return proto
+  }
+
+  // Makes the stand-in `stream` the stream of the page's `stream` module, in place: its prototype, the module's own
+  // constructor run over it (as Node's SyncWriteStream does over a Writable) and its listeners handed on.
+  const upgraded = new WeakSet<object>()
+  function upgradeStdio (stream: object): void {
+    if (upgraded.has(stream)) return
+    const slot = (target as unknown as Record<symbol, StreamSlot>)[STREAM_SLOT] ?? (ambient as unknown as Record<symbol, StreamSlot>)[STREAM_SLOT]
+    const state = standIns.get(stream)
+    if (slot === undefined || state === undefined) return
+    const writable = stream instanceof SyncWriteStream
+    const Class = writable ? slot.Writable : slot.Readable
+    if (Class === undefined) return
+    upgraded.add(stream)
+    try {
+      Object.setPrototypeOf(stream, writable ? writeProto(Class) : readProto(Class))
+      Class.call(stream, writable ? { autoDestroy: true, highWaterMark: 65536 } : { autoDestroy: false, highWaterMark: 65536 })
+    } catch {
+      // A stream module whose constructor cannot be applied to an existing object leaves the stand-in as it is.
+      upgraded.delete(stream)
+      return
+    }
+    const real = stream as unknown as Record<string, (...args: unknown[]) => unknown> & { resume: () => void, push: (chunk: null) => void }
+    if (writable) {
+      real._destroy = dummyDestroy as never
+      real.destroySoon = real.destroy as never
+    }
+    for (const [event, list] of state.listeners) {
+      for (const entry of list) {
+        if (state.ended && (event === 'end' || event === 'data' || event === 'readable')) continue
+        real[entry.once ? 'once' : 'on']?.(event, entry.listener)
+      }
+    }
+    state.listeners.clear()
+    // Input that ended before the module loaded stays ended.
+    if (!writable && state.ended) { real.push(null); real.resume() }
+  }
+
+  const stdioStreams: { stdout?: unknown, stderr?: unknown, stdin?: unknown } = {}
+  const ownStdio = new WeakSet<object>()
+  function stdio (name: 'stdout' | 'stderr' | 'stdin'): unknown {
+    let stream = stdioStreams[name]
+    if (stream === undefined) {
+      const created: object = name === 'stdin' ? new ReadStream() : new SyncWriteStream(name === 'stdout' ? 1 : 2, name === 'stdout' ? (text) => { console.log(text) } : (text) => { console.error(text) })
+      ownStdio.add(created)
+      stdioStreams[name] = stream = created
+    }
+    if (typeof stream === 'object' && stream !== null && ownStdio.has(stream)) upgradeStdio(stream)
+    return stream
+  }
+
+  // The `stream` module calls this as it registers, so a stand-in a program holds is a stream from then on, not from its
+  // next read of the member.
+  ;(target as unknown as Record<symbol, unknown>)[Symbol.for('orivon.process.stream.upgrade')] = (): void => {
+    for (const name of ['stdout', 'stderr', 'stdin'] as const) if (stdioStreams[name] !== undefined) stdio(name)
+  }
+
+  // process.stdin.resume(), and the stream. Node 24.11.1 prints no deprecation for it.
+  function openStdin (): unknown {
+    const stdin = process.stdin as unknown as { resume: () => void }
+    stdin.resume()
+    return stdin
+  }
+
   // process-c end
 
   // process-d begin
@@ -1294,12 +1736,7 @@ export function installGlobals (
     ppid: 0,
     title: 'node',
     arch: node.arch,
-    stdout: stdio(1, (text) => { console.log(text) }),
-    stderr: stdio(2, (text) => { console.error(text) }),
     nextTick,
-    emitWarning,
-    hrtime,
-    uptime: () => performance.now() / 1000,
     memoryUsage,
     umask,
 
@@ -1378,6 +1815,21 @@ export function installGlobals (
     // process-b end
 
     // process-c begin
+    // Assigning replaces the stream, as a plain property would (README.md's Design notes); Node has no setter.
+    get stdout () { return stdio('stdout') as ShimProcess['stdout'] },
+    set stdout (value) { stdioStreams.stdout = value },
+    get stderr () { return stdio('stderr') as ShimProcess['stderr'] },
+    set stderr (value) { stdioStreams.stderr = value },
+    get stdin () { return stdio('stdin') as ShimProcess['stdin'] },
+    set stdin (value) { stdioStreams.stdin = value },
+    emitWarning: emitWarning as ShimProcess['emitWarning'],
+    hrtime,
+    uptime,
+    openStdin: openStdin as ShimProcess['openStdin'],
+    setUncaughtExceptionCaptureCallback,
+    hasUncaughtExceptionCaptureCallback,
+    _fatalException: fatalException,
+    _rawDebug,
     // process-c end
 
     // process-d begin

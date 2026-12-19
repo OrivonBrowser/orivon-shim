@@ -13,6 +13,7 @@ import utilPackage from 'util/util.js'
 import * as brandChecks from './brand-checks.js'
 import { isDeepEqual } from './deep-equal.js'
 import { nodeModule } from './module-proxy.js'
+import { registerFormat } from './process-slots.js'
 
 // Typed as `Function`, matching @types/node's own signature for
 // util.inherits -- callers pass an ordinary pre-ES6-class constructor
@@ -73,6 +74,7 @@ export const callbackify = utilPackage.callbackify
 export const debuglog = utilPackage.debuglog
 export const deprecate = utilPackage.deprecate
 export const format = utilPackage.format
+registerFormat(format)
 export const inspect = utilPackage.inspect
 /**
  * The `util` package throws for these three, which need engine internals. A library that asks (a
