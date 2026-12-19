@@ -295,4 +295,64 @@ describe('the page stream in a page bundle', () => {
       expect(Object.keys(built.metafile.inputs).filter((input) => /node_modules\/(?:readable-stream\/node_modules\/)?string_decoder\//.test(input))).toEqual([])
     })
   })
+
+  describe('byte arrays, as the stream package tells them apart', () => {
+    // One program, run on the page's stream in a page bundle and on Node's: which values are a Uint8Array (by the typed
+    // array's tag, so another realm's is one and an object that only inherits from Uint8Array.prototype is not), what a
+    // non-view becomes in `_uint8ArrayToBuffer`, and what a Writable and a Readable do with another realm's array.
+    const PROGRAM = `async (stream, Buffer, foreign) => {
+      const cases = {
+        uint8: new Uint8Array(2), buffer: Buffer.from('a'), foreign, subclass: new (class extends Uint8Array {})(2),
+        inherits: Object.setPrototypeOf({}, Uint8Array.prototype), tagged: { [Symbol.toStringTag]: 'Uint8Array' },
+        clamped: new Uint8ClampedArray(1), u16: new Uint16Array(1), view: new DataView(new ArrayBuffer(2)), array: [1], string: 'x', nothing: null, missing: undefined
+      }
+      const result = { isUint8Array: {}, toBuffer: {} }
+      for (const [name, value] of Object.entries(cases)) result.isUint8Array[name] = stream._isUint8Array(value)
+      const conversions = {
+        string: 'x', number: 5, object: {}, null: null, undefined: undefined, uint8: new Uint8Array([1, 2, 3]), foreign, array: [1, 2], uint16: new Uint16Array([1, 2]),
+        window: { buffer: new ArrayBuffer(8), byteOffset: 2, byteLength: 3 }, size: { buffer: 3 }
+      }
+      for (const [name, value] of Object.entries(conversions)) {
+        try {
+          const converted = stream._uint8ArrayToBuffer(value)
+          result.toBuffer[name] = { isBuffer: Buffer.isBuffer(converted), hex: Buffer.from(converted).toString('hex') }
+        } catch (error) { result.toBuffer[name] = { threw: error.name } }
+      }
+      const shared = new Uint8Array([1, 2, 3])
+      stream._uint8ArrayToBuffer(shared)[0] = 9
+      result.sharesMemory = shared[0]
+      const written = []
+      const writable = new stream.Writable({ write (chunk, encoding, callback) { written.push({ isBuffer: Buffer.isBuffer(chunk), hex: Buffer.from(chunk).toString('hex'), encoding }); callback() } })
+      writable.write(foreign)
+      result.written = written
+      const refusal = (make) => { try { make(); return 'no throw' } catch (error) { return error.code } }
+      result.refused = refusal(() => writable.write(cases.inherits))
+      const read = []
+      const readable = new stream.Readable({ read () {} })
+      readable.on('data', (chunk) => { read.push({ isBuffer: Buffer.isBuffer(chunk), hex: Buffer.from(chunk).toString('hex') }) })
+      readable.push(foreign)
+      readable.push(null)
+      await new Promise((resolve) => { readable.on('end', resolve) })
+      result.read = read
+      return result
+    }`
+
+    it('are told by the typed array\'s tag and converted as Node does, another realm\'s array included', async () => {
+      const foreign = runInNewContext('new Uint8Array([104, 105])')
+      const code = await bundled(`
+        import { Buffer } from 'buffer'
+        import stream from 'stream'
+        globalThis.Buffer = Buffer
+        globalThis.out = (${PROGRAM})(stream, Buffer, globalThis.foreignU8)
+      `)
+      const { sandbox } = pageGlobal()
+      sandbox.foreignU8 = foreign
+      runInNewContext(code, sandbox)
+      const onPage = JSON.parse(JSON.stringify(await (sandbox.out as Promise<unknown>)))
+      const onNode = JSON.parse(JSON.stringify(await (0, eval)(PROGRAM)(nodeStream, Buffer, foreign)))
+      expect(onNode.isUint8Array).toMatchObject({ foreign: true, inherits: false, tagged: false })
+      expect(onNode.written).toEqual([{ isBuffer: true, hex: '6869', encoding: 'buffer' }])
+      expect(onPage).toEqual(onNode)
+    })
+  })
 })

@@ -37,8 +37,9 @@ package's callbacks and its `pipe`, and the shim's `string_decoder` for `setEnco
 `process/` and `string_decoder/` the package asks for to the shim's own modules; the npm `process` package waits for a
 timer and the npm `string_decoder` refuses `base64url`), a 64 KiB default buffer, `Readable.from`
 ([`stream-from.ts`](stream-from.ts)), `duplexPair` ([`stream-duplex-pair.ts`](stream-duplex-pair.ts)), `fromWeb` and
-`toWeb` over the platform's web streams ([`stream-web.ts`](stream-web.ts)), the `Symbol.asyncDispose` methods and
-`_isArrayBufferView`. `stream/promises` is the package's `promises` object, the same object as `stream.promises`.
+`toWeb` over the platform's web streams ([`stream-web.ts`](stream-web.ts)), the `Symbol.asyncDispose` methods,
+`_isArrayBufferView`, and `_isUint8Array` and `_uint8ArrayToBuffer` as Node's (the typed array's tag decides, so another
+realm's array is one). `stream/promises` is the package's `promises` object, the same object as `stream.promises`.
 
 **`crypto` is polyfill-grade, not Orivon-grade**, and an app cannot tell which it is using:
 T26 in [`security-model.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/architecture/security-model.md) (A132). Closing that

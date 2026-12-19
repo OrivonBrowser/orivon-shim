@@ -11,9 +11,13 @@
 // - `Readable.from` has Node 24's body (stream-from.ts);
 // - `duplexPair` (stream-duplex-pair.ts) and the six `fromWeb`/`toWeb` adapters (stream-web.ts), which the package lacks
 //   or leaves as stubs that throw;
+// - `_isUint8Array` tells a Uint8Array by the typed array's tag, as Node does, so another realm's array is one and an object
+//   that only inherits from `Uint8Array.prototype` is not, and `_uint8ArrayToBuffer` builds the buffer of what the array's
+//   fields name, as Node does, so a value with no `buffer` is an empty buffer; `write` and `push` read both at call time;
 // - `_isArrayBufferView`, `Writable#[Symbol.asyncDispose]` and `Readable#[Symbol.asyncDispose]` as async functions, and
 //   `Duplex#destroy` the one of `Writable`; `Readable#asIndexedPairs`, which Node 24 removed, is gone.
 
+import { Buffer } from 'buffer'
 import stream from 'readable-stream/lib/stream.js'
 import { abortError } from '../node-errors.js'
 import { duplexPair } from './stream-duplex-pair.js'
@@ -50,8 +54,16 @@ type Disposal = (this: Disposable & { readableEnded: boolean, writableFinished: 
 
 installWebAdapters()
 
+const typedArrayTag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)?.get as (this: unknown) => unknown
+
 stream.duplexPair = duplexPair
 stream._isArrayBufferView = ArrayBuffer.isView
+stream._isUint8Array = (value) => typedArrayTag.call(value) === 'Uint8Array'
+stream._uint8ArrayToBuffer = (chunk) => {
+  // Node's body is `new FastBuffer(chunk.buffer, chunk.byteOffset, chunk.byteLength)`: the view first, so a value that is no array gives what the constructor gives.
+  const view = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+  return Buffer.from(view.buffer, view.byteOffset, view.byteLength)
+}
 
 export { Duplex, Readable, Writable, finished, duplexPair }
 export const { PassThrough, Stream, Transform, addAbortSignal, compose, destroy, getDefaultHighWaterMark, isDestroyed, isDisturbed, isErrored, isReadable, isWritable, pipeline, promises, setDefaultHighWaterMark } = stream
