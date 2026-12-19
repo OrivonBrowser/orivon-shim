@@ -238,6 +238,10 @@ export function installNodeBuffer (BufferClass: BufferClassLike, options: NodeBu
   installed.add(BufferClass)
   const proto = BufferClass.prototype as Record<string | symbol, any>
 
+  // A bundler renames the package's `function Buffer` (`Buffer2`, or a short name when it minifies), and the class prints, and names
+  // itself in an error, by that name: Node's is `Buffer`, a function name's descriptor (read-only, configurable).
+  Object.defineProperty(BufferClass, 'name', { value: 'Buffer', configurable: true })
+
   /** The class instances are made by: `Buffer.prototype` on a `Uint8Array`, as Node's `FastBuffer` is. */
   const FastBuffer = function FastBuffer (...args: unknown[]): Uint8Array {
     return Reflect.construct(Uint8Array, args, new.target ?? FastBuffer)
