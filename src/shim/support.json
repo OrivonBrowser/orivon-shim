@@ -1353,21 +1353,45 @@
         },
         {
           "level": "partial",
-          "members": ["EventEmitter", "once", "listenerCount"],
-          "note": "`once` ignores `{ signal }`, the `captureRejections` option is ignored, an unhandled `'error'` has no `code`, and `listenerCount(event, listener)` ignores its second argument.",
-          "report": "once ignores signal; captureRejections is ignored",
+          "members": ["EventEmitter", "once"],
+          "note": "Both are Node's down to the errors, with two differences. The message of the error an `'error'` event with no listener throws for a value that is not an `Error` quotes the value as the page's `util.inspect` writes it, which is Node's for a string with no single quote, a number but `-0`, a boolean, `null`, `undefined`, a regular expression, a named function and a short plain object or array, and differs for a string holding a single quote, a string holding both kinds of quote, `-0`, a bigint, a symbol, a `Date`, a `Map`, a `Set`, a typed array, a boxed primitive, an object with no prototype, an object with symbol keys, a cycle, a `Promise`, a `WeakMap`, a class instance, a class itself, an anonymous function, an array of more than 6 numbers and any other value Node writes over several lines; the `code` and `context` are Node's. And the abort listener `once` puts on its `signal`, whatever the emitter, and its event listener on an `EventTarget`, are listeners like any other: they do not hear an abort, or an event, that an earlier listener stopped with `stopImmediatePropagation()`, which Node's still hear, and a `once` so stopped never settles.",
+          "report": "some error texts and a stopped abort or event differ",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": [
-            "on", "getEventListeners", "getMaxListeners", "setMaxListeners", "addAbortListener",
-            "EventEmitterAsyncResource", "errorMonitor", "captureRejections", "captureRejectionSymbol",
-            "usingDomains"
-          ],
-          "note": "These read `undefined`.",
-          "report": "reads undefined, so a call is a TypeError",
-          "absent": true
+          "level": "full",
+          "members": ["listenerCount"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["errorMonitor", "captureRejections", "captureRejectionSymbol", "usingDomains"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["on", "addAbortListener"],
+          "note": "The listener that ends `on` (its `signal`) or runs for `addAbortListener` is an ordinary `abort` listener, so an earlier listener that calls `stopImmediatePropagation()` on the event keeps it from running; Node's cannot be stopped.",
+          "report": "an abort listener can be stopped by an earlier one",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["getEventListeners", "getMaxListeners", "setMaxListeners"],
+          "note": "A platform `EventTarget` keeps its listeners where a page cannot read them, so `getEventListeners` answers `[]` for one. It also never warns of a leak: `setMaxListeners` keeps the number on the target and `getMaxListeners` reads it back (0 for an `AbortSignal`, else the default of every emitter), but nothing counts against it. An emitter is answered exactly.",
+          "report": "an EventTarget's listeners cannot be listed or counted",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["EventEmitterAsyncResource"],
+          "note": "Built on the shim's `AsyncResource`: its ids are the shim's own, its `asyncResource` has no hidden properties, and an async hook is never told of it. `emit` runs each listener in the context the emitter was made in, as Node's does.",
+          "report": "async ids are the shim's own, no async hooks",
+          "absent": false
         }
       ]
     },
