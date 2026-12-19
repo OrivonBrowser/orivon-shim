@@ -96,9 +96,13 @@ function base64OfText (text: string): string {
   return btoa(binary)
 }
 
-/** The code with its source map as a base64 data URL comment (RFC 4648 section 4, not base64url). */
+/**
+ * The code with its source map as a base64 data URL comment (RFC 4648 section 4, not base64url). The comment is joined with
+ * `+`, not written in a template literal: a bundler prints a template with real line breaks, which would leave a line of this
+ * bundle that starts with a source map comment, and a tool reading a bundle's source map would take it for the bundle's own.
+ */
 function addSourceMap (code: string, sourceMap: string): string {
-  return `${code}\n\n//# sourceMappingURL=data:application/json;base64,${base64OfText(sourceMap)}`
+  return code + '\n\n//# sourceMappingURL=data:application/json;base64,' + base64OfText(sourceMap)
 }
 
 const EMPTY_OPTIONS: StripOptions = Object.freeze({})
