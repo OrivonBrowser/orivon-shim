@@ -140,10 +140,14 @@ function assertInternal (value: unknown, message: string): asserts value {
   if (!value) throw codedError(Error, 'ERR_INTERNAL_ASSERTION', `${message}${INTERNAL_ASSERTION_TAIL}`)
 }
 
-/** `Buffer.allocUnsafe` with Node's range check on the size, which the page's `buffer` package words differently. */
+/**
+ * `Buffer.allocUnsafe` as Node's: the range check on the size is Node's, and the memory comes from the engine's own
+ * allocation (`new Uint8Array`), so a size it cannot give is the engine's `RangeError`, where the page's `buffer` package
+ * words that refusal its own way.
+ */
 function allocateOutput (size: number): Uint8Array {
   if (size > kMaxLength) throw outOfRangeError('size', `>= 0 && <= ${kMaxLength}`, size)
-  return Buffer.allocUnsafe(size)
+  return Buffer.from(new Uint8Array(size).buffer)
 }
 
 /** `ArrayBuffer` or `SharedArrayBuffer`, whichever realm made it. */

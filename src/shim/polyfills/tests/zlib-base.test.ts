@@ -377,6 +377,18 @@ describe('ZlibBase options, compared with Node', () => {
     })
   }
 
+  it('a chunkSize no allocation can give is refused with the engine\'s own RangeError, as Node refuses it', () => {
+    for (const family of FAMILIES) {
+      for (const chunkSize of [2 ** 40, 2 ** 52]) {
+        const options = { chunkSize }
+        const theirs = outcome(() => family.node(options) as never)
+        const ours = outcome(() => makeCopyStream(options, family.mode, family.defaults, family.finish) as never)
+        expect(theirs).toContain('RangeError')
+        expect(ours, `${family.name}: ${String(chunkSize)}`).toBe(theirs)
+      }
+    }
+  })
+
   it('a non-byte stream mode is made a byte stream, whatever the options say', () => {
     for (const options of [{ encoding: 'utf8' }, { objectMode: true }, { writableObjectMode: true }]) {
       const stream = makeCopyStream(options) as unknown as { _readableState: { objectMode: boolean, encoding: unknown }, _writableState: { objectMode: boolean } }
