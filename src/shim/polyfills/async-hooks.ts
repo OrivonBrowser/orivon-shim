@@ -1,79 +1,42 @@
-// `async_hooks` module target (module-map.ts): AsyncResource and
-// AsyncLocalStorage over one table of "current stores" that a callback bound
-// with AsyncResource.bind carries and restores. A page has no per-continuation
-// context, so a store set by run() is visible only while its callback runs
-// synchronously, and to callbacks bound to it; a continuation after an `await`
-// or a timer that nothing bound sees none. README.md's Design notes say more.
-// createHook returns a hook that never fires: no resource is ever reported.
+// `async_hooks` module target (module-map.ts): `createHook` over a registry of enabled hooks, `AsyncResource` and
+// `AsyncLocalStorage` over one table of "current stores", and the ids of the code that is running.
+//
+// A page has no per-continuation context. A store set by `run()` is carried into a callback bound with
+// `AsyncResource.bind` and, once something has enabled a hook or used an `AsyncLocalStorage`, into the callbacks of
+// `setTimeout`, `setInterval`, `setImmediate`, `process.nextTick` and `queueMicrotask` (async-hooks-timers.ts); a
+// continuation after an `await` or a `.then` sees none, and neither does a callback of an event, a fetch or a
+// worker message. A native promise and every I/O resource are never reported to a hook either. README.md's Design
+// notes say more. Derived from Node 24.11.1's lib/async_hooks.js and its AsyncContextFrame-based
+// AsyncLocalStorage (MIT, Node.js contributors).
 
+import { invalidArgType } from '../arg-errors.js'
 import { nodeModule } from './module-proxy.js'
+import { currentFrame, createHook, setStores } from './async-hooks-registry.js'
+import { releaseStorage, retainStorage } from './async-hooks-timers.js'
+import { AsyncResource } from './async-resource.js'
 
-type Stores = ReadonlyMap<AsyncLocalStorage<unknown>, unknown>
+export type { AsyncHook } from './async-hooks-registry.js'
+export { AsyncResource, createHook }
 
-let current: Stores = new Map()
-let nextAsyncId = 2
-let currentAsyncId = 1
-let currentTriggerId = 0
-let currentResource: object = {}
+/** `process.binding('async_wrap').Providers` of Node 24.11.1: the names of the resources Node reports, as data (null prototype, frozen). */
+export const asyncWrapProviders = Object.freeze({
+  __proto__: null,
+  NONE: 0, DIRHANDLE: 1, DNSCHANNEL: 2, ELDHISTOGRAM: 3, FILEHANDLE: 4, FILEHANDLECLOSEREQ: 5, BLOBREADER: 6, FSEVENTWRAP: 7,
+  FSREQCALLBACK: 8, FSREQPROMISE: 9, GETADDRINFOREQWRAP: 10, GETNAMEINFOREQWRAP: 11, HEAPSNAPSHOT: 12, HTTP2SESSION: 13,
+  HTTP2STREAM: 14, HTTP2PING: 15, HTTP2SETTINGS: 16, HTTPINCOMINGMESSAGE: 17, HTTPCLIENTREQUEST: 18, LOCKS: 19, JSSTREAM: 20,
+  JSUDPWRAP: 21, MESSAGEPORT: 22, PIPECONNECTWRAP: 23, PIPESERVERWRAP: 24, PIPEWRAP: 25, PROCESSWRAP: 26, PROMISE: 27,
+  QUERYWRAP: 28, QUIC_ENDPOINT: 29, QUIC_LOGSTREAM: 30, QUIC_PACKET: 31, QUIC_SESSION: 32, QUIC_STREAM: 33, QUIC_UDP: 34,
+  SHUTDOWNWRAP: 35, SIGNALWRAP: 36, STATWATCHER: 37, STREAMPIPE: 38, TCPCONNECTWRAP: 39, TCPSERVERWRAP: 40, TCPWRAP: 41,
+  TTYWRAP: 42, UDPSENDWRAP: 43, UDPWRAP: 44, SIGINTWATCHDOG: 45, WORKER: 46, WORKERCPUPROFILE: 47, WORKERCPUUSAGE: 48,
+  WORKERHEAPPROFILE: 49, WORKERHEAPSNAPSHOT: 50, WORKERHEAPSTATISTICS: 51, WRITEWRAP: 52, ZLIB: 53, CHECKPRIMEREQUEST: 54,
+  PBKDF2REQUEST: 55, KEYPAIRGENREQUEST: 56, KEYGENREQUEST: 57, KEYEXPORTREQUEST: 58, ARGON2REQUEST: 59, CIPHERREQUEST: 60,
+  DERIVEBITSREQUEST: 61, HASHREQUEST: 62, RANDOMBYTESREQUEST: 63, RANDOMPRIMEREQUEST: 64, SCRYPTREQUEST: 65, SIGNREQUEST: 66,
+  TLSWRAP: 67, VERIFYREQUEST: 68
+}) as unknown as Readonly<Record<string, number>>
 
-/** Runs `fn` with `stores` as the current table and the given ids, then restores what was there. */
-function withContext<R> (stores: Stores, asyncId: number, triggerId: number, resource: object, fn: () => R): R {
-  const saved = { stores: current, asyncId: currentAsyncId, triggerId: currentTriggerId, resource: currentResource }
-  current = stores
-  currentAsyncId = asyncId
-  currentTriggerId = triggerId
-  currentResource = resource
-  try {
-    return fn()
-  } finally {
-    current = saved.stores
-    currentAsyncId = saved.asyncId
-    currentTriggerId = saved.triggerId
-    currentResource = saved.resource
-  }
-}
-
-export class AsyncResource {
-  readonly #stores: Stores
-  readonly #asyncId: number
-  readonly #triggerId: number
-
-  constructor (type: string, options: number | { triggerAsyncId?: number, requireManualDestroy?: boolean } = {}) {
-    if (typeof type !== 'string' || type === '') {
-      throw Object.assign(new TypeError('The "type" argument must be of type string. Received ' + String(type)), { code: 'ERR_INVALID_ARG_TYPE' })
-    }
-    this.#stores = current
-    this.#asyncId = nextAsyncId++
-    this.#triggerId = typeof options === 'number' ? options : (options.triggerAsyncId ?? currentAsyncId)
-  }
-
-  runInAsyncScope<This, Args extends unknown[], R> (fn: (this: This, ...args: Args) => R, thisArg?: This, ...args: Args): R {
-    return withContext(this.#stores, this.#asyncId, this.#triggerId, this, () => fn.apply(thisArg as This, args))
-  }
-
-  emitDestroy (): this { return this }
-  asyncId (): number { return this.#asyncId }
-  triggerAsyncId (): number { return this.#triggerId }
-
-  bind<F extends (...args: never[]) => unknown> (fn: F, thisArg?: unknown): F & { asyncResource: AsyncResource } {
-    if (typeof fn !== 'function') {
-      throw Object.assign(new TypeError('The "fn" argument must be of type function. Received ' + typeof fn), { code: 'ERR_INVALID_ARG_TYPE' })
-    }
-    const resource = this
-    const bound = function (this: unknown, ...args: unknown[]): unknown {
-      return resource.runInAsyncScope(fn as unknown as (...rest: unknown[]) => unknown, thisArg === undefined ? this : thisArg, ...args)
-    }
-    // orivon:locked-global -- `bound` is the function an app is handed, never a page global; Node gives a bound function its `length` read-only
-    Object.defineProperties(bound, {
-      length: { configurable: true, enumerable: false, value: fn.length, writable: false },
-      asyncResource: { configurable: true, enumerable: true, value: this, writable: true }
-    })
-    return bound as unknown as F & { asyncResource: AsyncResource }
-  }
-
-  static bind<F extends (...args: never[]) => unknown> (fn: F, type?: string, thisArg?: unknown): F & { asyncResource: AsyncResource } {
-    return new AsyncResource(type ?? (fn.name || 'bound-anonymous-fn')).bind(fn, thisArg)
-  }
+export interface AsyncLocalStorageOptions<T> {
+  defaultValue?: T
+  name?: string
 }
 
 export class AsyncLocalStorage<T> {
@@ -82,57 +45,66 @@ export class AsyncLocalStorage<T> {
   }
 
   static snapshot (): <R, Args extends unknown[]> (fn: (...args: Args) => R, ...args: Args) => R {
-    const resource = new AsyncResource('AsyncLocalStorageSnapshot')
-    return (fn, ...args) => resource.runInAsyncScope(fn, undefined, ...args)
+    return AsyncLocalStorage.bind(<R, Args extends unknown[]>(fn: (...args: Args) => R, ...args: Args): R => fn(...args))
   }
 
-  #enabled = true
+  readonly #defaultValue: T | undefined
+  readonly #name: string | undefined
+  /** True from the first store this storage set until it is disabled: the timers carry the stores for as long. */
+  #held = false
+
+  constructor (options: AsyncLocalStorageOptions<T> = {}) {
+    if (typeof options !== 'object' || options === null || Array.isArray(options)) throw invalidArgType('options', 'of type object', options)
+    this.#defaultValue = options.defaultValue
+    if (options.name !== undefined) this.#name = `${options.name}`
+  }
+
+  get name (): string { return this.#name || '' }
 
   getStore (): T | undefined {
-    return this.#enabled ? current.get(this as AsyncLocalStorage<unknown>) as T | undefined : undefined
+    const { stores } = currentFrame()
+    return stores.has(this) ? stores.get(this) as T : this.#defaultValue
   }
 
   run<R, Args extends unknown[]> (store: T, fn: (...args: Args) => R, ...args: Args): R {
-    this.#enabled = true
-    const stores = new Map(current).set(this as AsyncLocalStorage<unknown>, store)
-    return withContext(stores, currentAsyncId, currentTriggerId, currentResource, () => fn(...args))
+    const prior = this.getStore()
+    if (Object.is(prior, store)) return Reflect.apply(fn, null, args) as R
+    this.enterWith(store)
+    try {
+      return Reflect.apply(fn, null, args) as R
+    } finally {
+      this.enterWith(prior as T)
+    }
   }
 
   exit<R, Args extends unknown[]> (fn: (...args: Args) => R, ...args: Args): R {
-    const stores = new Map(current)
-    stores.delete(this as AsyncLocalStorage<unknown>)
-    return withContext(stores, currentAsyncId, currentTriggerId, currentResource, () => fn(...args))
+    return this.run(undefined as T, fn, ...args)
   }
 
   /** Sets the store until something restores the table: the end of an enclosing run() or bound callback. Outside one, it stays for the page's whole life, as long as no other call replaces it. */
   enterWith (store: T): void {
-    this.#enabled = true
-    current = new Map(current).set(this as AsyncLocalStorage<unknown>, store)
+    if (!this.#held) {
+      this.#held = true
+      retainStorage()
+    }
+    setStores(new Map(currentFrame().stores).set(this, store))
   }
 
+  /** Removes this storage's store from the table of the running scope, which every callback scheduled in that scope shares. */
   disable (): void {
-    this.#enabled = false
-    const stores = new Map(current)
-    stores.delete(this as AsyncLocalStorage<unknown>)
-    current = stores
+    currentFrame().stores.delete(this)
+    if (this.#held) {
+      this.#held = false
+      releaseStorage()
+    }
   }
 }
 
-export function executionAsyncId (): number { return currentAsyncId }
-export function triggerAsyncId (): number { return currentTriggerId }
-export function executionAsyncResource (): object { return currentResource }
-
-export interface AsyncHook {
-  enable (): AsyncHook
-  disable (): AsyncHook
-}
-
-export function createHook (_callbacks: object): AsyncHook {
-  const hook: AsyncHook = { enable: () => hook, disable: () => hook }
-  return hook
-}
+export function executionAsyncId (): number { return currentFrame().asyncId }
+export function triggerAsyncId (): number { return currentFrame().triggerId }
+export function executionAsyncResource (): object { return currentFrame().resource }
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/async-hooks.js'
 
-export default nodeModule('async_hooks', { AsyncResource, AsyncLocalStorage, executionAsyncId, triggerAsyncId, executionAsyncResource, createHook })
+export default nodeModule('async_hooks', { AsyncResource, AsyncLocalStorage, executionAsyncId, triggerAsyncId, executionAsyncResource, createHook, asyncWrapProviders })

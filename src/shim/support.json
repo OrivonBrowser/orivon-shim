@@ -2147,25 +2147,30 @@
         },
         {
           "level": "different",
-          "members": [
-            "AsyncLocalStorage", "executionAsyncId", "executionAsyncResource", "triggerAsyncId"
-          ],
-          "note": "The stored value is lost, silently, after an `await` or in a timer that was not bound.",
-          "report": "the stored value is lost after an await",
+          "members": ["AsyncLocalStorage"],
+          "note": "The store follows `run`, `enterWith`, a bound callback and, once a storage holds a store, the callbacks of `setTimeout`, `setInterval`, `setImmediate`, `process.nextTick` and `queueMicrotask`. It is lost, silently, after an `await` or in a `.then`, and in an event, fetch, stream or worker-message callback: the engine carries no context across them.",
+          "report": "the store is lost after an await or a promise reaction",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["executionAsyncId", "executionAsyncResource", "triggerAsyncId"],
+          "note": "Answer the running resource's ids and object inside an `AsyncResource` scope and, once a hook is enabled or a storage holds a store, inside the callback of a timer, an immediate, a tick or a microtask. Inside a promise reaction, an event or an I/O callback they answer the entry code's: 1, 0 and an empty object.",
+          "report": "ids stay the entry code's in a promise or an event",
           "absent": false
         },
         {
           "level": "different",
           "members": ["createHook"],
-          "note": "Returns a hook that never fires.",
-          "report": "the hook never fires",
+          "note": "Tells `init`, `before`, `after` and `destroy` for an `AsyncResource` and, while a hook holds a callback, for the page's timers, immediates, ticks and microtasks (their global functions are wrapped, so one an app took earlier is not seen). A native promise, an `await` and every I/O resource are never reported and `promiseResolve` never fires. `destroy` arrives from a microtask. A hook that throws is reported as an uncaught error and the operation goes on, where Node ends the process.",
+          "report": "never reports a promise or an I/O resource",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["asyncWrapProviders"],
-          "note": "Data in Node, but it reads as a function that refuses when called.",
-          "report": "reads a function, not the value",
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]

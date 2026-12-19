@@ -12,4 +12,4 @@
  * as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
  * Checked by the freshness test above, so a member that changes shape is still seen.
  */
-export const DATA_GAPS: readonly string[] = ["asyncWrapProviders"]
+export const DATA_GAPS: readonly string[] = []
