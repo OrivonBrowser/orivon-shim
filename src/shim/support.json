@@ -1645,7 +1645,7 @@
         {
           "level": "different",
           "members": ["Console"],
-          "note": "Node's own class, a port of its constructor, and `console.Console` is set on the page's console when the `console` module loads, so a bundle that never loads the module reads it as `undefined`. A stream with no `once`, `listenerCount` or `removeListener` (the page's `process.stdout`) is written to without Node's error handler, where Node throws, and `table` of a Map or Set iterator prints a table with no rows, since a script cannot read what an iterator has left.",
+          "note": "Node's own class, a port of its constructor, and `console.Console` is set on the page's console when the `console` module loads, so a bundle that never loads the module reads it as `undefined`. A stream with no `once`, `listenerCount` or `removeListener` (the page's `process.stdout`) is written to without Node's error handler, where Node throws, and `table` of a Map or Set iterator prints a table with no rows, since a script cannot read what an iterator has left. The trace event Node writes for each `count` and `time` call is not written, as a page has no sink for it.",
           "report": "console.Console is there only once the console module loads",
           "absent": false
         },

@@ -56,7 +56,9 @@ falls back to HTTP/1.1 on the error.
 
 **`constants` is data from real Node** ([`constants.generated.json`](constants.generated.json), a snapshot of one
 Node version, Linux's numbering like `node-errors.ts`): the deprecated flat merge of `os`, `fs` and `crypto`
-constants. `graceful-fs` and `random-access-file` read their open flags from it as they evaluate.
+constants. `graceful-fs` and `random-access-file` read their open flags from it as they evaluate. The file has no
+regeneration switch, so `tests/constants.test.ts` holds its names and values to Node's, among them the two cipher-list strings
+(`defaultCoreCipherList` and `defaultCipherList`) to those of Node's own `crypto.constants`.
 
 **`os` answers as a Linux x64 machine.** [`os.ts`](os.ts) keeps `platform()`, `type()` and `arch()` equal to
 `process`'s, and `userInfo()`, `version()` and `machine()` answer fixed placeholders that agree with them (a user
@@ -174,12 +176,14 @@ groupIndentation, ignoreErrors })`, the per-instance bound methods, `Symbol.hasI
 of it, as Node's global is), `log`, `table`, `group`, `count`, `assert` and `dir` over [`util-format.ts`](util-format.ts) and
 [`util-inspect.ts`](util-inspect.ts), the grid of [`console-table.ts`](console-table.ts) (`internal/cli_table`) and the timers of
 [`console-time.ts`](console-time.ts) (`time`, `timeEnd`, `timeLog`, reading `process.hrtime` at call time). Its differences from
-Node are the ones the `console` rows of [`../support.json`](../support.json) state: Node's `kResistStopPropagation` abort
-listener is missing, a stream with no `once`, `listenerCount` or `removeListener` is written to directly where Node throws, a
-Map or Set iterator prints a `table` with no rows, and no trace event is emitted. [`console.ts`](console.ts) sets `Console` on the
-page's console when it loads. [`timers-promises.ts`](timers-promises.ts) is `lib/timers/promises.js` over the page's timer
-functions, which it reads from `globalThis` at call time so a wrapper installed on `setTimeout`, `setInterval`, `setImmediate`
-or `queueMicrotask` after load still sees every call; [`abort-error.ts`](abort-error.ts) is Node's `AbortError`. `setInterval` is
-an async generator, which gives Node's queueing and its count of missed ticks without code of its own. The tests run Node's
-own `Console` and `timers/promises` beside the shim (`tests/console-class.test.ts`, `tests/timers-promises.test.ts`) and compare
-output, errors and call order.
+Node are the ones the `console` rows of [`../support.json`](../support.json) state: a stream with no `once`, `listenerCount` or
+`removeListener` is written to directly where Node throws, a Map or Set iterator prints a `table` with no rows, and no trace
+event is written for `count` and `time`. [`console.ts`](console.ts) sets `Console` on the page's console when it loads.
+[`timers-promises.ts`](timers-promises.ts) is `lib/timers/promises.js` over the page's timer functions, which it reads from
+`globalThis` at call time so a wrapper installed on `setTimeout`, `setInterval` or `setImmediate` after load still sees every
+call; [`abort-error.ts`](abort-error.ts) is Node's `AbortError`. Its differences from Node are the two its rows state: an earlier
+listener of the signal's `abort` event that calls `stopImmediatePropagation()` stops the abort, because a script cannot register
+the listener as Node does, and `ref: false` unrefs a handle that holds nothing open on a page. `setInterval` is an async
+generator, which gives Node's queueing and its count of missed ticks without code of its own. The tests run Node's own `Console`
+and `timers/promises` beside the shim (`tests/console-class.test.ts`, `tests/timers-promises.test.ts`) and compare output, errors
+and call order.
