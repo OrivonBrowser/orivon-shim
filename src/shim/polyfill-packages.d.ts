@@ -41,7 +41,7 @@ declare module 'browserify-zlib' {
   export default browserifyZlib
 }
 
-declare module 'stream-browserify' {
+declare module 'readable-stream/lib/stream.js' {
   import stream = require('node:stream')
   export = stream
 }
