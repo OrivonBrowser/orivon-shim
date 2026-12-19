@@ -71,10 +71,12 @@ describe('the bundled list', () => {
     expect({ set: mine?.set, enumerable: mine?.enumerable, configurable: mine?.configurable }).toEqual({ set: real?.set, enumerable: real?.enumerable, configurable: real?.configurable })
     expect(() => { (shim.default as unknown as { rootCertificates: unknown }).rootCertificates = [] }).toThrow(TypeError)
     expect(() => { (nodeTls as { rootCertificates: unknown }).rootCertificates = [] }).toThrow(TypeError)
-    expect(() => Object.defineProperty(shim.default, 'rootCertificates', { value: [] })).toThrow(TypeError)
-    expect(() => Object.defineProperty(nodeTls, 'rootCertificates', { value: [] })).toThrow(TypeError)
-    expect(Reflect.deleteProperty(shim.default, 'rootCertificates')).toBe(false)
-    expect(Reflect.deleteProperty(nodeTls, 'rootCertificates')).toBe(false)
+    const shimTls: object = shim.default
+    const realTls: object = nodeTls
+    expect(() => Object.defineProperty(shimTls, 'rootCertificates', { value: [] })).toThrow(TypeError)
+    expect(() => Object.defineProperty(realTls, 'rootCertificates', { value: [] })).toThrow(TypeError)
+    expect(Reflect.deleteProperty(shimTls, 'rootCertificates')).toBe(false)
+    expect(Reflect.deleteProperty(realTls, 'rootCertificates')).toBe(false)
     expect(Object.keys(shim.default)).toContain('rootCertificates')
   })
 
