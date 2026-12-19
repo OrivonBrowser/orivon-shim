@@ -1988,10 +1988,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["postMessageToThread"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {

@@ -13,6 +13,7 @@ import type { ParentChannel } from './parent.js'
 import type { ThreadStart } from './protocol.js'
 import { type ForkScope, setupChildProcess } from './runtime-fork.js'
 import { wrapPort, wrapPorts } from './node-port.js'
+import { installThreadMessages } from './thread-messages.js'
 import { WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from './symbols.js'
 
 export async function runThread (start: ThreadStart, parent: ParentChannel, scope: ForkScope, load: (url: string) => Promise<unknown>): Promise<void> {
@@ -31,6 +32,9 @@ export async function runThread (start: ThreadStart, parent: ParentChannel, scop
   ;(scope as unknown as Record<symbol, WorkerThreadsGlobals>)[WORKER_THREADS_SYMBOL] = {
     threadId: start.threadId, workerData: wrapPorts(start.workerData), parentPort, resourceLimits: {}
   }
+
+  // workers-c: what postMessageToThread sends this thread reaches its process.on('workerMessage') listeners.
+  installThreadMessages(scope, start.control, (event, ...args) => proc.emit(event, ...args))
 
   parent.post({ type: 'started' })
   liveness.ref()

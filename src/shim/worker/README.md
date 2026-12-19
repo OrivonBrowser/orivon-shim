@@ -167,3 +167,31 @@ dispatches `'close'` to a listener added either way, but under plain Node -- whi
 file's own unit tests (`tests/host.test.ts`) run a `MessagePort` pair under -- only
 `addEventListener` ever fires it; `.onclose = ...` is silently never called. `addEventListener`
 is what both agree on, so that is the only form used here.
+
+**A `NodeMessagePort` owns the queue of what has reached it and nobody has read** (`node-port.ts`).
+A started port delivers from the queue, one message to a task so what a listener awaits has run
+before the next one is called; `receiveMessageOnPort` takes from it with `takeMessage()`, the one
+reader of the queue. A web port delivers only by event, so the wrapper reads its port eagerly into
+the queue: a port that crossed a realm answers `receiveMessageOnPort` with what it has already
+received, never with a message still on its way (a thread that waits in `Atomics.wait` and then
+reads a message another thread posted finds none until it returns to its event loop). A pair made
+by `createMessageChannel` has no web channel while both ends stay in the realm: `postMessage`
+clones into the other end's queue before it returns. A web channel opens when either end is handed
+to the platform (`rawPort()`, for a transfer), and the messages the leaving end had not read travel
+through it first. A port that is not one end of such a pair cannot take its unread messages with
+it when it is transferred: they stay behind.
+
+**`postMessage` refuses what Node refuses before it posts**: a transfer list naming an object
+marked untransferable (`../untransferable.ts`) and a value holding an object marked uncloneable
+(`../uncloneable.ts`), each with Node's `DataCloneError`. The exported `BroadcastChannel` is a
+subclass whose `postMessage` checks the second. The platform's `structuredClone` and a bare
+`postMessage` never read either mark: a global is never patched.
+
+**`postMessageToThread` rides the thread hub** (`thread-messages.ts`, `thread-hub.ts`). The root
+realm holds every thread's control port; a thread posts up the one it was started with and the root
+forwards to the target's port, so a message between two threads takes two hops, as Node's takes
+them through the main thread. A verdict port travels with the message, the buffers and ports of the
+transfer list ride along, and whoever runs the target's `process.on('workerMessage')` listeners
+answers on the verdict port. The thread runtime sets its end up (`installThreadMessages`) and the
+root answers once per realm (`installRootRouter`, called when the `worker_threads` module loads
+there). A listener on `workerMessage` does not keep a thread alive, as in Node.

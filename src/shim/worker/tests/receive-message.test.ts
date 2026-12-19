@@ -6,7 +6,21 @@ import * as nodeWorkerThreads from 'node:worker_threads'
 import { describe, expect, it } from 'vitest'
 import { createMessageChannel, receiveMessageOnPort, wrapPort } from '../node-port.js'
 
-const tick = async (): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, 20)) }
+/** Waits, in turns, until `done` holds: a delivery is a task, and how many tasks fit in a fixed wait depends on the load. */
+async function until (done: () => boolean): Promise<void> {
+  for (let turn = 0; turn < 400; turn++) {
+    if (done()) return
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  throw new Error('never happened')
+}
+
+/** The next message `port` has, waiting for one to reach it. */
+async function nextOn (port: Parameters<typeof receiveMessageOnPort>[0]): Promise<unknown> {
+  let read: { message: unknown } | undefined
+  await until(() => { read = receiveMessageOnPort(port); return read !== undefined })
+  return read
+}
 
 /** What a call throws, as a comparable record. */
 function thrown (call: () => unknown): { name: string, code: unknown, message: string } | undefined {
@@ -65,7 +79,7 @@ describe('receiveMessageOnPort', () => {
       port1.postMessage(1); port1.postMessage(2); port1.postMessage(3)
       const receive = (make === createMessageChannel ? receiveMessageOnPort : nodeWorkerThreads.receiveMessageOnPort) as (port: unknown) => unknown
       expect(receive(port2)).toEqual({ message: 1 })
-      await tick()
+      await until(() => seen.length === 2)
       expect(seen).toEqual([2, 3])
       port1.close()
     }
@@ -77,7 +91,7 @@ describe('receiveMessageOnPort', () => {
     expect(receiveMessageOnPort(port2)).toEqual({ message: 'x' })
     const seen: unknown[] = []
     port2.on('message', (value: unknown) => seen.push(value))
-    await tick()
+    await until(() => seen.length === 1)
     expect(seen).toEqual(['y'])
     port1.close()
   })
@@ -95,7 +109,7 @@ describe('receiveMessageOnPort', () => {
     listening.port2.on('close', () => events.push('close'))
     listening.port1.postMessage('a'); listening.port1.postMessage('b')
     listening.port1.close()
-    await tick()
+    await until(() => events.length === 3)
     expect(events).toEqual(['a', 'b', 'close'])
   })
 
@@ -118,9 +132,29 @@ describe('delivery to a listener', () => {
     })
     port1.postMessage(1); port1.postMessage(2)
     order.push('posted')
-    await tick()
+    await until(() => order.length === 5)
     expect(order).toEqual(['posted', 'got 1', 'after 1', 'got 2', 'after 2'])
     port1.close()
+  })
+})
+
+describe('a message that carries a port, or a buffer', () => {
+  it('is read the same turn, and the port it carries works as a port of the pair it came from', async () => {
+    const { port1, port2 } = createMessageChannel()
+    const inner = createMessageChannel()
+    port1.postMessage({ port: inner.port2 }, [inner.port2])
+    const { message } = receiveMessageOnPort(port2) as { message: { port: ReturnType<typeof wrapPort> } }
+    inner.port1.postMessage('through the carried port')
+    expect(await nextOn(message.port)).toEqual({ message: 'through the carried port' })
+    message.port.close(); inner.port1.close(); port1.close()
+  })
+
+  it('detaches a buffer named in the transfer list as the clone takes it', () => {
+    const { port1, port2 } = createMessageChannel()
+    const buffer = new ArrayBuffer(8)
+    port1.postMessage(buffer, [buffer])
+    expect(buffer.byteLength).toBe(0)
+    expect((receiveMessageOnPort(port2) as { message: ArrayBuffer }).message.byteLength).toBe(8)
   })
 })
 
@@ -164,11 +198,10 @@ describe('a port that crossed a realm', () => {
     const native = new MessageChannel()
     const wrapped = wrapPort(native.port2)
     native.port1.postMessage('one'); native.port1.postMessage('two'); native.port1.postMessage('three')
-    await tick()
-    expect(receiveMessageOnPort(wrapped)).toEqual({ message: 'one' })
+    expect(await nextOn(wrapped)).toEqual({ message: 'one' })
     const seen: unknown[] = []
     wrapped.on('message', (value: unknown) => seen.push(value))
-    await tick()
+    await until(() => seen.length === 2)
     expect(seen).toEqual(['two', 'three'])
     wrapped.close()
   })
@@ -178,8 +211,7 @@ describe('a port that crossed a realm', () => {
     const wrapped = wrapPort(native.port2)
     native.port1.postMessage('in flight')
     expect(receiveMessageOnPort(wrapped)).toBeUndefined()
-    await tick()
-    expect(receiveMessageOnPort(wrapped)).toEqual({ message: 'in flight' })
+    expect(await nextOn(wrapped)).toEqual({ message: 'in flight' })
     wrapped.close()
   })
 
@@ -188,8 +220,7 @@ describe('a port that crossed a realm', () => {
     const wrapped = wrapPort(native.port2)
     const inner = new MessageChannel()
     native.port1.postMessage({ inner: inner.port2 }, [inner.port2])
-    await tick()
-    const { message } = receiveMessageOnPort(wrapped) as { message: { inner: { postMessage: unknown } } }
+    const { message } = await nextOn(wrapped) as { message: { inner: { postMessage: unknown } } }
     expect(typeof message.inner.postMessage).toBe('function')
     inner.port1.close(); wrapped.close()
   })

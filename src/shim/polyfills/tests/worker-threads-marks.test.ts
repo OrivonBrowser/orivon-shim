@@ -86,7 +86,7 @@ describe('markAsUncloneable', () => {
     port2.on('message', (value: unknown) => seen.push(value))
     expect(() => { port1.postMessage({ marked }) }).toThrow(expect.objectContaining({ name: 'DataCloneError' }))
     port1.postMessage('after')
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    for (let turn = 0; turn < 400 && seen.length === 0; turn++) await new Promise((resolve) => setTimeout(resolve, 5))
     expect(seen).toEqual(['after'])
     port1.close()
   })

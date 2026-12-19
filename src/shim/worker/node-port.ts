@@ -224,8 +224,8 @@ export class NodeMessagePort extends EventEmitter {
     const rawValue = mapOneLevel(value, toRaw)
     const rawTransfer = list.map(toRaw) as Transferable[]
     const peer = this.#peer
-    // Both ends in this realm and no port to hand over: the other end has the clone before this returns.
-    if (peer !== undefined && !rawTransfer.some((item) => item instanceof MessagePort)) {
+    // Both ends still in this realm: the other end has the clone before this returns.
+    if (peer !== undefined) {
       const clone = structuredClone(rawValue, rawTransfer.length > 0 ? { transfer: rawTransfer } : undefined)
       if (!this.#closed) peer.#receive(clone)
       return

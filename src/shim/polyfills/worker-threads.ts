@@ -11,6 +11,7 @@ import { Worker } from '../child-process/thread.js'
 import { markAsUncloneable, refuseUncloneable } from '../uncloneable.js'
 import { isMarkedAsUntransferable, markAsUntransferable } from '../untransferable.js'
 import { NodeMessagePort, createMessageChannel, receiveMessageOnPort } from '../worker/node-port.js'
+import { createPostMessageToThread, installRootRouter } from '../worker/thread-messages.js'
 import { WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from '../worker/symbols.js'
 import { nodeModule } from './module-proxy.js'
 
@@ -40,6 +41,11 @@ export function setEnvironmentData (key: unknown, value: unknown): void {
 
 // workers-c
 export { isMarkedAsUntransferable, markAsUntransferable, markAsUncloneable, receiveMessageOnPort }
+
+/** The page, or a forked child's main, answers the messages its threads post up; a thread's own runtime set up its end. */
+if (registered === undefined) installRootRouter()
+
+export const postMessageToThread = createPostMessageToThread()
 
 export class MessageChannel {
   readonly port1: NodeMessagePort
@@ -91,6 +97,7 @@ export default nodeModule('worker_threads', {
   markAsUntransferable,
   isMarkedAsUntransferable,
   markAsUncloneable,
+  postMessageToThread,
   MessageChannel,
   MessagePort,
   BroadcastChannel,
