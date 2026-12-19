@@ -6,8 +6,9 @@
 // connection's state, the closing handshake and the events.
 //
 // No extension is offered, so `extensions` stays empty and no frame is compressed. A connection that ends without a
-// closing handshake, a server that breaks the protocol, a refused handshake and a refused connection all end the
-// same way: an `error` event, then `close` with code 1006 and `wasClean` false.
+// closing handshake, a server that breaks the protocol, a refused handshake, a refused connection and an opening
+// handshake that is never answered all end the same way: an `error` event, then `close` with code 1006 and `wasClean`
+// false.
 
 import type { ClientRequest, RequestSocket } from './client.js'
 import type { IncomingMessage } from './message.js'
@@ -18,7 +19,7 @@ import {
   ABNORMAL_CLOSURE, NO_STATUS_RECEIVED, acceptFor, checkCloseArguments, closePayload, decodeUtf8, newHandshakeKey,
   parseClosePayload, parseWebSocketUrl, readConnectOptions
 } from './websocket-protocol.js'
-import { codedError } from '../node-errors.js'
+import { codedError, systemError } from '../node-errors.js'
 
 export type WebSocketRequest = (...args: readonly unknown[]) => ClientRequest
 
@@ -39,6 +40,9 @@ type EventHandler = ((event: Event) => unknown) | null
 /** A close frame's reason is 123 bytes at most; a failure's own wording is cut to fit. */
 const MAX_REASON_BYTES = 123
 
+/** How long a server may take to answer the opening handshake once connected: the 300 s of Node's HTTP client's headers timeout. */
+const OPENING_TIMEOUT_MS = 300_000
+
 interface State {
   readyState: 0 | 1 | 2 | 3
   readonly url: URL
@@ -49,6 +53,8 @@ interface State {
   request: ClientRequest | null
   /** Set once the connection's end has been decided, so a second cause (an error after a close) is not heard. */
   finished: boolean
+  /** Runs while the opening handshake waits for its answer: from the socket's connect to the 101 or the end. */
+  openingTimer: ReturnType<typeof setTimeout> | undefined
   closeSent: boolean
   closeReceived: { code: number | undefined, reason: string } | undefined
   /** The fragments of a message whose last frame has not come. */
@@ -57,7 +63,6 @@ interface State {
   queued: number
   tail: Promise<void>
   readonly handlers: Record<EventName, EventHandler>
-  readonly wired: Set<EventName>
 }
 
 function illegalInvocation (): Error {
@@ -108,6 +113,25 @@ function handshakeProblem (res: IncomingMessage, expectedAccept: string, request
   return { protocol: chosen }
 }
 
+/**
+ * The handshake request's headers, as Node's WebSocket writes them: the defaults of a fetch first, then the app's own
+ * (so an app's `User-Agent` or `Accept` replaces the default), then the ones the handshake sets and will not give up.
+ * One entry per name, whatever its case.
+ */
+function handshakeHeaders (key: string, protocols: readonly string[], extra: ReadonlyArray<readonly [string, string]>): Record<string, string> {
+  const headers = new Map<string, [string, string]>()
+  const put = (name: string, value: string): void => { headers.set(name.toLowerCase(), [name, value]) }
+  for (const [name, value] of Object.entries({
+    Accept: '*/*', 'Accept-Language': '*', 'User-Agent': 'node', Pragma: 'no-cache', 'Cache-Control': 'no-cache', 'Accept-Encoding': 'gzip, deflate'
+  })) put(name, value)
+  for (const [name, value] of extra) put(name, value)
+  for (const [name, value] of Object.entries({
+    Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Key': key, 'Sec-WebSocket-Version': '13', 'Sec-Fetch-Mode': 'websocket'
+  })) put(name, value)
+  if (protocols.length > 0) put('Sec-WebSocket-Protocol', protocols.join(', '))
+  return Object.fromEntries(headers.values())
+}
+
 /** The WebSocket class of an `http` module whose clients are `requests`. */
 export function createWebSocket (requests: WebSocketRequests): typeof globalThis.WebSocket {
   class WebSocket extends EventTarget {
@@ -125,8 +149,8 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
       const options = readConnectOptions(rest[0])
       this.#s = {
         readyState: CONNECTING, url: target, protocol: '', binaryType: 'blob', bufferedAmount: 0, socket: null, request: null,
-        finished: false, closeSent: false, closeReceived: undefined, fragments: undefined, queued: 0, tail: Promise.resolve(),
-        handlers: { open: null, error: null, close: null, message: null }, wired: new Set()
+        finished: false, openingTimer: undefined, closeSent: false, closeReceived: undefined, fragments: undefined, queued: 0,
+        tail: Promise.resolve(), handlers: { open: null, error: null, close: null, message: null }
       }
       this.#connect(options.protocols, options.headers)
     }
@@ -139,8 +163,8 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
     get binaryType (): BinaryType { return WebSocket.#stateOf(this).binaryType }
     set binaryType (value: BinaryType) {
       const state = WebSocket.#stateOf(this)
-      const wanted = `${value as string}`
-      if (wanted === 'blob' || wanted === 'arraybuffer') state.binaryType = wanted
+      // Anything but 'arraybuffer' sets 'blob', as Node's setter does: an unknown string, another type, or 'blob' itself.
+      state.binaryType = value === 'arraybuffer' ? 'arraybuffer' : 'blob'
     }
 
     get onopen (): EventHandler { return WebSocket.#stateOf(this).handlers.open }
@@ -194,11 +218,15 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
 
     #setHandler (name: EventName, handler: unknown): void {
       const state = WebSocket.#stateOf(this)
-      state.handlers[name] = typeof handler === 'function' ? handler as EventHandler : null
-      // The listener takes its place among the others when a handler is first set, and stays there.
-      if (typeof handler !== 'function' || state.wired.has(name)) return
-      state.wired.add(name)
-      this.addEventListener(name, (event) => { state.handlers[name]?.call(this, event) })
+      // As Node's: the handler is a listener of its own, which a new handler removes and replaces at the end of the list.
+      const previous = state.handlers[name]
+      if (previous !== null) this.removeEventListener(name, previous)
+      if (typeof handler === 'function') {
+        state.handlers[name] = handler as EventHandler
+        this.addEventListener(name, handler as EventListener)
+      } else {
+        state.handlers[name] = null
+      }
     }
 
     #connect (protocols: readonly string[], extra: ReadonlyArray<readonly [string, string]>): void {
@@ -208,16 +236,11 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
       const expected = acceptFor(key)
       // Read only when the answer arrives; a connection that never gets that far must not leave a rejection unhandled.
       expected.catch(() => {})
-      const headers: Record<string, string> = {}
-      for (const [name, value] of extra) headers[name] = value
-      Object.assign(headers, {
-        Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Key': key, 'Sec-WebSocket-Version': '13',
-        ...(protocols.length > 0 ? { 'Sec-WebSocket-Protocol': protocols.join(', ') } : {}),
-        Accept: '*/*', 'Accept-Language': '*', 'Sec-Fetch-Mode': 'websocket', 'User-Agent': 'node', Pragma: 'no-cache',
-        'Cache-Control': 'no-cache', 'Accept-Encoding': 'gzip, deflate'
-      })
+      const headers = handshakeHeaders(key, protocols, extra)
       let request: ClientRequest
       try {
+        // A port of 0 is dialed as written, and refused: the request client reads 0 as "the scheme's port".
+        if (state.url.port === '0') throw systemError('ECONNREFUSED', 'connect', { address: state.url.hostname.replace(/^\[|\]$/g, ''), port: 0 })
         request = (secure ? requests.https : requests.http)({
           protocol: secure ? 'https:' : 'http:', hostname: state.url.hostname, port: state.url.port === '' ? undefined : Number(state.url.port),
           path: `${state.url.pathname}${state.url.search}`, method: 'GET', headers, agent: false
@@ -227,6 +250,7 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
         return
       }
       state.request = request
+      request.on('socket', (socket: RequestSocket) => { this.#timeOpening(socket) })
       request.on('upgrade', (res: IncomingMessage, socket: RequestSocket, head: Uint8Array) => { this.#upgraded(res, socket, head, expected, protocols) })
       request.on('response', (res: IncomingMessage) => {
         res.resume()
@@ -236,19 +260,34 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
       request.end()
     }
 
+    /** The server has this long, from the socket's connect, to answer the handshake: past it the connection fails. */
+    #timeOpening (socket: RequestSocket): void {
+      const state = this.#s
+      const start = (): void => {
+        if (state.finished || state.openingTimer !== undefined) return
+        state.openingTimer = setTimeout(() => { this.#end(`WebSocket opening handshake was not answered in ${OPENING_TIMEOUT_MS / 1000} s`, undefined) }, OPENING_TIMEOUT_MS)
+      }
+      if ((socket as { pending?: boolean }).pending === false) start()
+      else socket.once('connect', start)
+    }
+
     /** The 101 arrived: the socket is the app's no longer, and frames start once the answer has been checked. */
     #upgraded (res: IncomingMessage, socket: RequestSocket, head: Uint8Array, expected: Promise<string>, requested: readonly string[]): void {
       const state = this.#s
       state.socket = socket
+      this.#stopOpeningTimer()
       const early: Uint8Array[] = [head]
       const parser = new FrameParser((frame) => { this.#onFrame(frame) })
+      // Nothing may escape this listener: a throw out of it would reach the app as an uncaught error and leave the socket
+      // open with a parser that reads no more. What breaks the protocol is answered with its own close code, a message
+      // that cannot be held (RangeError) with 1009, and anything else with 1011.
       const receive = (chunk: Uint8Array): void => {
         if (state.finished) return
         try {
           parser.push(chunk)
         } catch (error) {
           if (error instanceof ProtocolError) this.#fail(error.message, error.closeCode)
-          else throw error
+          else this.#fail(`WebSocket receive failed: ${(error as Error).message}`, error instanceof RangeError ? 1009 : 1011, error)
         }
       }
       let opened = false
@@ -351,14 +390,20 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
     }
 
     /** The server broke the protocol: it is told so with a close frame, and the connection fails. */
-    #fail (reason: string, code: number): void {
+    #fail (reason: string, code: number, cause?: unknown): void {
       const state = this.#s
       if (state.finished) return
       if (state.socket !== null && !state.closeSent) {
         state.closeSent = true
         this.#write(OPCODE.close, closePayload(code, reasonBytes(reason)))
       }
-      this.#end(reason, undefined)
+      this.#end(reason, cause)
+    }
+
+    #stopOpeningTimer (): void {
+      const state = this.#s
+      if (state.openingTimer !== undefined) clearTimeout(state.openingTimer)
+      state.openingTimer = undefined
     }
 
     /** Ends the connection without a closing handshake: `error`, then `close` with 1006, in a task of their own. */
@@ -366,6 +411,7 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
       const state = this.#s
       if (state.finished) return
       state.finished = true
+      this.#stopOpeningTimer()
       state.readyState = CLOSING
       state.request?.destroy()
       const socket = state.socket

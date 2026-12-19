@@ -79,9 +79,20 @@ describe('FrameParser', () => {
     expect(frames.map((frame) => [frame.fin, frame.opcode])).toEqual([[false, OPCODE.text], [true, OPCODE.continuation]])
   })
 
-  it('gives each payload a buffer of exactly its size, which a message may hand on', () => {
+  it('gives each payload a buffer of exactly its size, which a message may hand on, however its bytes arrived', () => {
     const [frame] = parse(frameBytes(OPCODE.binary, patterned(10)))
     expect(frame?.payload.buffer.byteLength).toBe(10)
+    const whole = frameBytes(OPCODE.binary, patterned(300))
+    const [split] = parse(whole.subarray(0, 100), whole.subarray(100, 200), whole.subarray(200))
+    expect(split?.payload.buffer.byteLength).toBe(300)
+    expect(Array.from(split?.payload ?? [])).toEqual(Array.from(patterned(300)))
+  })
+
+  it('does not keep the chunk a payload came in: the buffer it hands on is its own', () => {
+    const chunk = new Uint8Array(frameBytes(OPCODE.binary, patterned(10)))
+    const [frame] = parse(chunk)
+    chunk.fill(0)
+    expect(Array.from(frame?.payload ?? [])).toEqual(Array.from(patterned(10)))
   })
 
   const refused: Array<[string, Buffer, 1002 | 1009, RegExp]> = [
@@ -111,6 +122,46 @@ describe('FrameParser', () => {
     head[1] = 127
     head.writeBigUInt64BE(BigInt(MAX_FRAME_PAYLOAD) + 1n, 2)
     expect(() => new FrameParser(() => {}).push(head)).toThrow(ProtocolError)
+  })
+
+  describe('a header that announces a payload larger than what follows', () => {
+    const header = (length: number): Buffer => {
+      const head = Buffer.alloc(10)
+      head[0] = 0x82
+      head[1] = 127
+      head.writeBigUInt64BE(BigInt(length), 2)
+      return head
+    }
+
+    it('allocates nothing for it: four headers of 128 MiB leave the memory held by array buffers where it was', () => {
+      const before = process.memoryUsage().arrayBuffers
+      const parsers = Array.from({ length: 4 }, () => {
+        const parser = new FrameParser(() => {})
+        parser.push(header(MAX_FRAME_PAYLOAD))
+        return parser
+      })
+      const grown = process.memoryUsage().arrayBuffers - before
+      expect(parsers).toHaveLength(4)
+      expect(grown).toBeLessThan(1024 * 1024)
+    })
+
+    it('holds only the bytes that came, and hands the payload over when the last one has', () => {
+      const frames: Frame[] = []
+      const parser = new FrameParser((frame) => frames.push(frame))
+      const before = process.memoryUsage().arrayBuffers
+      parser.push(header(MAX_FRAME_PAYLOAD))
+      const piece = new Uint8Array(64 * 1024).fill(7)
+      for (let i = 0; i < 16; i++) parser.push(piece)
+      const grown = process.memoryUsage().arrayBuffers - before
+      expect(frames).toEqual([])
+      expect(grown).toBeLessThan(4 * 1024 * 1024)
+    })
+
+    it('hands over a payload that came in pieces as one buffer, once it is whole', () => {
+      const frames = parse(header(200000), ...Array.from({ length: 4 }, () => patterned(50000)))
+      expect(frames.map((frame) => frame.payload.length)).toEqual([200000])
+      expect(frames[0]?.payload.buffer.byteLength).toBe(200000)
+    })
   })
 
   it('reads nothing once it has refused a frame', () => {

@@ -10,6 +10,7 @@ import { connectViaRealSocket } from '../../tests/support/real-tcp-connect.js'
 import { closeBody, startWebSocketServer, type HandshakeAnswer, type Peer, type TestServer } from '../../tests/support/websocket-server.js'
 import { OPCODE } from '../websocket-frames.js'
 import type { NetDialFn } from '../../net/socket.js'
+import type { TcpSocket } from '../../../contracts/handles.js'
 
 const sleep = async (ms: number): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, ms)) }
 const text = (bytes: Uint8Array): string => new TextDecoder().decode(bytes)
@@ -32,6 +33,29 @@ function classOver (plain: NetDialFn = connectViaRealSocket(), secure: NetDialFn
   const http = createHttpModule({ connect: plain, defaultPort: 80 })
   const https = createHttpModule({ connect: secure, defaultPort: 443, protocol: 'https:' })
   return createWebSocket({ http: http.request, https: https.request })
+}
+
+/** A dial that connects after `delay` ms and then says nothing, as a server that takes the connection and never answers. */
+function silentDial (delay = 0): NetDialFn {
+  return async ({ host, port }) => {
+    if (delay > 0) await new Promise<void>((resolve) => setTimeout(resolve, delay))
+    let release!: () => void
+    const closed = new Promise<void>((resolve) => { release = resolve })
+    const tcp: TcpSocket = {
+      id: 'silent-socket',
+      closed,
+      close: async () => { release() },
+      readable: new ReadableStream<Uint8Array>({ cancel: () => { release() } }),
+      writable: new WritableStream<Uint8Array>({ abort: () => { release() } }),
+      remoteAddress: host,
+      remotePort: port,
+      localAddress: '127.0.0.1',
+      localPort: 1,
+      setNoDelay: async () => {},
+      setKeepAlive: async () => {}
+    }
+    return tcp
+  }
 }
 
 const WS = classOver()
@@ -140,16 +164,30 @@ describe('the constructor', () => {
     }
   })
 
-  it('takes a binaryType of blob or arraybuffer, and ignores any other value', () => {
+  it('takes a binaryType of blob or arraybuffer, and any other value sets blob, as Node does', () => {
     const ws = new WS('ws://127.0.0.1:1/')
     sockets.push(ws)
     ws.onerror = () => {}
     ws.binaryType = 'arraybuffer'
     expect(ws.binaryType).toBe('arraybuffer')
     ws.binaryType = 'bogus' as BinaryType
-    expect(ws.binaryType).toBe('arraybuffer')
+    expect(ws.binaryType).toBe('blob')
+    ws.binaryType = 'arraybuffer'
     ws.binaryType = 'blob'
     expect(ws.binaryType).toBe('blob')
+  })
+
+  it('reads every kind of value into the same binaryType as Node\'s own WebSocket', () => {
+    const values: unknown[] = ['arraybuffer', 'bogus', 'ARRAYBUFFER', new String('arraybuffer'), { toString: () => 'arraybuffer' }, 5, null, undefined, 'blob']
+    const read = (Class: new (url: string) => WebSocket): string[] => values.map((value) => {
+      const ws = new Class('ws://127.0.0.1:1/')
+      sockets.push(ws)
+      ws.onerror = () => {}
+      ws.binaryType = 'arraybuffer'
+      ws.binaryType = value as BinaryType
+      return ws.binaryType
+    })
+    expect(read(WS as unknown as new (url: string) => WebSocket)).toEqual(read(globalThis.WebSocket as unknown as new (url: string) => WebSocket))
   })
 })
 
@@ -206,6 +244,39 @@ describe('the opening handshake', () => {
     expect(headers.host).toBe(`127.0.0.1:${server.port}`)
     expect(headers.connection).toBe('Upgrade')
     expect(headers['sec-websocket-key']).not.toBe('AAAAAAAAAAAAAAAAAAAAAA==')
+  })
+
+  describe('headers', () => {
+    const options = {
+      headers: {
+        'User-Agent': 'mine', Accept: 'text/x', 'Accept-Encoding': 'identity', Pragma: 'p', 'Cache-Control': 'max-age=1', 'Accept-Language': 'it',
+        'Sec-Fetch-Mode': 'cors', Origin: 'https://o.example', Host: 'other.example', 'X-Token': 'abc'
+      }
+    }
+
+    /** What a server of Node's own received from `Class`: every header but the two that differ by design (the key, and the extension offer). */
+    async function received (Class: new (url: string, options?: unknown) => WebSocket, given: unknown): Promise<Record<string, unknown>> {
+      const server = await serve()
+      const ws = new Class(`ws://127.0.0.1:${server.port}/`, given)
+      sockets.push(ws)
+      await watch(ws).opened
+      const { 'sec-websocket-key': _key, 'sec-websocket-extensions': _extensions, ...rest } = server.requests[0]?.headers ?? {}
+      return { ...rest, host: rest.host === `127.0.0.1:${server.port}` ? 'the server' : rest.host, connection: String(rest.connection).toLowerCase() }
+    }
+
+    it('the app\'s own win over the defaults, and the handshake\'s own over the app\'s', async () => {
+      const sent = await received(WS as unknown as new (url: string, options?: unknown) => WebSocket, options)
+      expect(sent).toMatchObject({
+        'user-agent': 'mine', accept: 'text/x', 'accept-encoding': 'identity', pragma: 'p', 'cache-control': 'max-age=1', 'accept-language': 'it',
+        origin: 'https://o.example', 'x-token': 'abc', 'sec-fetch-mode': 'websocket', host: 'the server', connection: 'upgrade', upgrade: 'websocket'
+      })
+    })
+
+    it.each([['none', undefined], ['the app\'s own', options]])('sends the headers Node\'s own WebSocket does for %s', async (_name, given) => {
+      const mine = await received(WS as unknown as new (url: string, options?: unknown) => WebSocket, given)
+      const node = await received(globalThis.WebSocket as unknown as new (url: string, options?: unknown) => WebSocket, given)
+      expect(mine).toEqual(node)
+    })
   })
 
   it('sends no Authorization for a user in the URL, as Node does not', async () => {
@@ -311,6 +382,23 @@ describe('a handshake that does not open the connection', () => {
     expect(ws.readyState).toBe(0)
     await seen.closed
     expect(seen.log).toEqual(['error@3', 'close@3 1006 false ""'])
+  })
+
+  it.each(['ws://127.0.0.1:0/', 'wss://127.0.0.1:0/', 'ws://[::1]:0/'])('%s is refused as a dial of port 0 is, and nothing dials the scheme\'s own port', async (url) => {
+    const dialed: number[] = []
+    const dial: NetDialFn = async ({ port }) => { dialed.push(port); throw new Error('stop') }
+    const Class = classOver(dial, dial)
+    const ws = new Class(url)
+    sockets.push(ws)
+    const seen = watch(ws)
+    await seen.closed
+    expect(dialed).toEqual([])
+    expect(seen.log).toEqual(['error@3', 'close@3 1006 false ""'])
+    expect((seen.errors[0]?.error as { cause?: { code?: string } }).cause?.code).toBe('ECONNREFUSED')
+    const node = new (globalThis.WebSocket as unknown as new (url: string) => WebSocket)(url)
+    const nodeSeen = watch(node)
+    await nodeSeen.closed
+    expect(nodeSeen.log).toEqual(seen.log)
   })
 
   it('close() while connecting leaves it closing at once, and ends as a failed connection', async () => {
@@ -782,6 +870,22 @@ describe('the on* attributes', () => {
     expect(calls).toEqual(['second:one'])
   })
 
+  it('a handler set again takes its place at the end of the listeners, as in Node', async () => {
+    const orderOf = async (Class: new (url: string) => WebSocket): Promise<string[]> => {
+      const server = await serve()
+      const ws = new Class(`ws://127.0.0.1:${server.port}/`)
+      sockets.push(ws)
+      const order: string[] = []
+      ws.onopen = () => order.push('handler-1')
+      ws.addEventListener('open', () => order.push('listener'))
+      ws.onopen = () => order.push('handler-2')
+      await new Promise<void>((resolve) => ws.addEventListener('open', () => setTimeout(resolve, 10)))
+      return order
+    }
+    expect(await orderOf(WS as unknown as new (url: string) => WebSocket)).toEqual(['listener', 'handler-2'])
+    expect(await orderOf(globalThis.WebSocket as unknown as new (url: string) => WebSocket)).toEqual(['listener', 'handler-2'])
+  })
+
   it('removeEventListener stops a listener, and the event\'s target is the socket', async () => {
     const server = await serve()
     const ws = open(server)
@@ -873,6 +977,7 @@ describe('where it differs from Node\'s WebSocket, as the support row says', () 
 
 describe('the WebSocket of the http module, over a stubbed orivon.net', () => {
   afterEach(() => {
+    vi.useRealTimers()
     delete (globalThis as { orivon?: unknown }).orivon
     vi.resetModules()
   })
@@ -911,6 +1016,25 @@ describe('the WebSocket of the http module, over a stubbed orivon.net', () => {
     expect(calls[which === 'plain' ? 'secure' : 'plain']).toEqual([])
   })
 
+  it('a wss: handshake that is not answered in 300 s fails too, counted from the secure socket\'s connect', async () => {
+    const dial = silentDial()
+    ;(globalThis as { orivon?: unknown }).orivon = {
+      net: {
+        connect: async () => { throw new Error('the plain call was not asked for') },
+        connectSecure: async (options: { host: string, port: number }) => Object.assign(await dial(options as never), { authorized: true, alpnProtocol: false, peerCertificate: null })
+      }
+    }
+    const http = await import('../http.js')
+    vi.useFakeTimers()
+    const ws = new http.WebSocket('wss://127.0.0.1:1/')
+    sockets.push(ws)
+    const seen = watch(ws)
+    await vi.advanceTimersByTimeAsync(299_999)
+    expect([ws.readyState, seen.log]).toEqual([0, []])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(seen.log).toEqual(['error@3', 'close@3 1006 false ""'])
+  })
+
   it('a site with no net grant gets `error` and `close`, with the broker\'s refusal as the cause', async () => {
     const denied = Object.assign(new Error('tcp.connect is not granted'), { name: 'OrivonError', code: 'denied' })
     ;(globalThis as { orivon?: unknown }).orivon = { net: { connect: async () => { throw denied }, connectSecure: async () => { throw denied } } }
@@ -939,6 +1063,99 @@ describe('a refused handshake whose answer has a body that never ends', () => {
       expect(uncaught).toEqual([])
     } finally {
       process.off('uncaughtException', onUncaught)
+    }
+  })
+})
+
+describe('the opening handshake\'s timeout', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it('fails a handshake that is not answered in 300 s, as Node\'s does: `error`, then `close` 1006', async () => {
+    vi.useFakeTimers()
+    const ws = new (classOver(silentDial()))('ws://127.0.0.1:1/')
+    sockets.push(ws)
+    const seen = watch(ws)
+    await vi.advanceTimersByTimeAsync(299_999)
+    expect([ws.readyState, seen.log]).toEqual([0, []])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(seen.log).toEqual(['error@3', 'close@3 1006 false ""'])
+    expect((seen.errors[0]?.error as Error).message).toMatch(/not answered in 300 s/)
+  })
+
+  it('counts from the socket\'s connect, not from the constructor', async () => {
+    vi.useFakeTimers()
+    const ws = new (classOver(silentDial(100_000)))('ws://127.0.0.1:1/')
+    sockets.push(ws)
+    const seen = watch(ws)
+    await vi.advanceTimersByTimeAsync(399_999)
+    expect([ws.readyState, seen.log]).toEqual([0, []])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(seen.log).toEqual(['error@3', 'close@3 1006 false ""'])
+  })
+
+  it('stops its timer when the 101 arrives: an open connection is still open at 300 s', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const server = await serve()
+    const ws = open(server)
+    const seen = watch(ws)
+    await seen.opened
+    expect(vi.getTimerCount()).toBe(0)
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect([ws.readyState, seen.log]).toEqual([1, ['open@1']])
+  })
+
+  it('stops its timer when the connection ends, and when close() is called while it waits', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const refused = await serve(() => {}, { status: '403 Forbidden' })
+    await watch(open(refused)).closed
+    expect(vi.getTimerCount()).toBe(0)
+
+    const ws = new (classOver(silentDial()))('ws://127.0.0.1:1/')
+    sockets.push(ws)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.getTimerCount()).toBe(1)
+    const seen = watch(ws)
+    ws.close()
+    await seen.closed
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('a message larger than the page will hold', () => {
+  it('a message in parts that adds up past 128 MiB fails the connection with 1009, though no part is that large', async () => {
+    const { peer, seen } = await connected()
+    const server = await peer
+    const part = Buffer.alloc(65 * 1024 * 1024, 0x61)
+    server.send(OPCODE.text, part, { fin: false })
+    server.send(OPCODE.continuation, part)
+    await seen.closed
+    expect(seen.log).toEqual(['open@1', 'error@3', 'close@3 1006 false ""'])
+    expect(seen.messages).toEqual([])
+    expect((seen.errors[0]?.error as Error).message).toBe('Received payload is too large.')
+    const [frame] = await server.waitForFrames(1)
+    expect([frame?.opcode, frame?.payload.readUInt16BE(0)]).toEqual([OPCODE.close, 1009])
+  }, 30_000)
+
+  it('a message that fails while it is delivered fails the connection with a close frame, and nothing escapes the socket\'s listener', async () => {
+    const uncaught: unknown[] = []
+    const record = (error: unknown): void => { uncaught.push(error) }
+    process.on('uncaughtException', record)
+    process.on('unhandledRejection', record)
+    vi.stubGlobal('Blob', class { constructor () { throw new RangeError('Array buffer allocation failed') } })
+    try {
+      const { peer, seen } = await connected()
+      const server = await peer
+      server.send(OPCODE.binary, 'xyz')
+      await vi.waitFor(() => { expect(seen.log).toEqual(['open@1', 'error@3', 'close@3 1006 false ""']) }, { timeout: 3000 })
+      const [frame] = await server.waitForFrames(1)
+      expect([frame?.opcode, frame?.payload.readUInt16BE(0)]).toEqual([OPCODE.close, 1009])
+      expect(((seen.errors[0]?.error as Error).cause as Error).message).toBe('Array buffer allocation failed')
+      await sleep(40)
+      expect(uncaught).toEqual([])
+    } finally {
+      vi.unstubAllGlobals()
+      process.off('uncaughtException', record)
+      process.off('unhandledRejection', record)
     }
   })
 })

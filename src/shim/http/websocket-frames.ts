@@ -6,7 +6,11 @@ export const OPCODE = { continuation: 0x0, text: 0x1, binary: 0x2, close: 0x8, p
 /** The payload a single control frame may carry (RFC 6455 section 5.5). */
 export const MAX_CONTROL_PAYLOAD = 125
 
-/** A message beyond this size fails the connection with 1009, as one too long for the platform to hold would. */
+/**
+ * The largest frame, and the largest message in parts, this client takes: one past it fails the connection with 1009. It
+ * bounds the page's memory, since a message is held whole and, while its parts are joined, twice. Node's WebSocket has
+ * no bound this low (it delivers a message of 129 MiB), so the limit is this package's own.
+ */
 export const MAX_FRAME_PAYLOAD = 128 * 1024 * 1024
 
 export interface Frame {
@@ -59,7 +63,9 @@ export function encodeFrame (opcode: number, payload: Uint8Array): Uint8Array {
 /**
  * Reads frames off a byte stream, whatever size the chunks are. A frame is handed over once its payload is whole;
  * `push` throws a ProtocolError for what a server may not send (a masked frame, a reserved bit or opcode, a fragmented
- * or oversized control frame, a payload past the limit) and the parser is then finished.
+ * or oversized control frame, a payload past the limit) and the parser is then finished. A header only names the length:
+ * the payload is kept as the pieces that arrive and joined when the last one has, so a header that announces more than
+ * the server then sends costs nothing.
  */
 export class FrameParser {
   private readonly head = new Uint8Array(10)
@@ -67,7 +73,10 @@ export class FrameParser {
   private headNeeded = 2
   private fin = false
   private opcode = 0
-  private payload: Uint8Array<ArrayBuffer> | null = null
+  /** True from the header that named a payload until its last byte. */
+  private inPayload = false
+  private length = 0
+  private pieces: Array<Uint8Array<ArrayBuffer>> = []
   private filled = 0
   private failed = false
 
@@ -79,6 +88,7 @@ export class FrameParser {
       this.read(chunk)
     } catch (error) {
       this.failed = true
+      this.pieces = []
       throw error
     }
   }
@@ -86,7 +96,7 @@ export class FrameParser {
   private read (chunk: Uint8Array): void {
     let at = 0
     while (at < chunk.length) {
-      if (this.payload === null) {
+      if (!this.inPayload) {
         while (this.headLength < this.headNeeded && at < chunk.length) this.head[this.headLength++] = chunk[at++] as number
         if (this.headLength < this.headNeeded) return
         if (this.headNeeded === 2) {
@@ -94,14 +104,17 @@ export class FrameParser {
         } else {
           this.startPayload(this.extendedLength())
         }
-        if (this.payload === null) continue
+        if (!this.inPayload) continue
       }
-      const payload = this.payload as Uint8Array<ArrayBuffer>
-      const take = Math.min(payload.length - this.filled, chunk.length - at)
-      payload.set(chunk.subarray(at, at + take), this.filled)
+      const take = Math.min(this.length - this.filled, chunk.length - at)
+      // A copy into a plain Uint8Array (a Buffer's own slice() is a view), so a piece owns its bytes and does not keep
+      // the whole chunk it came from alive.
+      const piece = new Uint8Array(take)
+      piece.set(chunk.subarray(at, at + take))
+      this.pieces.push(piece)
       this.filled += take
       at += take
-      if (this.filled === payload.length) this.finishFrame()
+      if (this.filled === this.length) this.finishFrame()
     }
   }
 
@@ -135,14 +148,27 @@ export class FrameParser {
       throw new ProtocolError(1002, 'Control frame either too large or fragmented')
     }
     if (length > MAX_FRAME_PAYLOAD) throw new ProtocolError(1009, 'Received payload is too large.')
-    this.payload = new Uint8Array(length)
+    this.length = length
     this.filled = 0
+    this.pieces = []
+    this.inPayload = length > 0
     if (length === 0) this.finishFrame()
   }
 
+  /** The payload is whole: its pieces become one buffer of exactly its size, and the parser is ready for the next header. */
   private finishFrame (): void {
-    const frame: Frame = { fin: this.fin, opcode: this.opcode, payload: this.payload as Uint8Array<ArrayBuffer> }
-    this.payload = null
+    const pieces = this.pieces
+    let payload: Uint8Array<ArrayBuffer>
+    if (pieces.length === 1) {
+      payload = pieces[0] as Uint8Array<ArrayBuffer>
+    } else {
+      payload = new Uint8Array(this.length)
+      let at = 0
+      for (const piece of pieces) { payload.set(piece, at); at += piece.length }
+    }
+    const frame: Frame = { fin: this.fin, opcode: this.opcode, payload }
+    this.pieces = []
+    this.inPayload = false
     this.headLength = 0
     this.headNeeded = 2
     this.onFrame(frame)

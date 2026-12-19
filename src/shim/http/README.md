@@ -102,11 +102,25 @@ before `open` throws `InvalidStateError`, and an `error` event is always followe
 second argument may also be `{ protocols, headers }`; `dispatcher` is accepted and ignored. What it does not do:
 
 - **No extension is offered**, so `extensions` is `''` and no frame is compressed, where Node offers `permessage-deflate`.
-- **A message is capped at 128 MiB**: one past it fails the connection with 1009.
-- **No timeout of its own**: a server that takes the connection and never answers the handshake leaves the socket
-  `CONNECTING`, and one that answers a close frame but never ends the connection leaves it `CLOSING`, until the
-  connection ends. Node's closing handshake waits the same way; its opening one gives up after its HTTP client's own
-  headers timeout.
+- **A frame, and a message in parts, is capped at 128 MiB**: one past it fails the connection with 1009. The cap bounds
+  the page's memory, since a message is held whole and, while its parts are joined, twice; Node's has no cap this low
+  (it delivers a message of 129 MiB). A frame's header costs nothing: the payload is kept as the pieces that arrive and
+  joined when the last one has, so a header that announces more than the server sends allocates nothing. Whatever else
+  goes wrong while a message is read fails the connection the same way, with a close frame (1009 for a message that
+  cannot be allocated, 1011 otherwise) and `close` 1006, and never reaches the app as an uncaught error.
+- **The opening handshake is given up after 300 s**, counted from the socket's connect, as Node's is (its HTTP client's
+  headers timeout): `error`, then `close` 1006. Making the connection has no timeout here, where Node's gives up after
+  10 s. Neither has a timeout on the closing handshake: a server that answers a close frame but never ends the
+  connection leaves the socket `CLOSING`, until the connection ends.
+- **The headers option**: the app's headers replace the defaults of a fetch (`User-Agent`, `Accept`, `Accept-Language`,
+  `Accept-Encoding`, `Pragma`, `Cache-Control`), and the handshake's own (`Connection`, `Upgrade`, `Sec-WebSocket-Key`,
+  `Sec-WebSocket-Version`, `Sec-WebSocket-Protocol`, `Sec-Fetch-Mode`) replace the app's; `Host` is dropped and `Origin`
+  passes. Names go out in lower case, where Node sends them as written. A `Sec-WebSocket-Protocol` given there with no
+  `protocols` fails the connection, where Node opens it.
+- **A port of 0** is refused as a dial of port 0 is (`ECONNREFUSED`, as the `cause`), and dials nothing: the request
+  client reads 0 as the scheme's port.
+- **An `on*` attribute keeps a function and reads anything else back as `null`**, where Node reads an object back. A
+  handler set again leaves its old place among the listeners and goes to the end, as Node's does.
 - **Listeners run on the realm's own `EventTarget`**, so a listener that throws is reported as that realm reports it.
 - **`CloseEvent` and `MessageEvent` are the realm's own classes** (a page has both, as Node has both as globals), and
   the stand-ins of `websocket-events.ts` only stand in where the realm has none. The `error` event carries a
