@@ -109,27 +109,27 @@ describe('fs.promises.open -- the local cursor', () => {
   })
 })
 
-describe('fs.promises.open -- FileHandle stream gap', () => {
-  it('createReadStream refuses loudly, naming what works instead, rather than returning a stream that can never move a byte', async () => {
-    installFakeOrivon()
+describe('fs.promises.open -- FileHandle streams', () => {
+  it('createReadStream reads the handle from where it stands, and closes the handle when it ends', async () => {
+    installFakeOrivon(new Uint8Array([1, 2, 3, 4, 5]))
     const { openHandle } = await import('../handle.js')
     const handle = await openHandle('piece-0', 'r')
-    const { OrivonShimError } = await import('../../errors.js')
-    expect(() => handle.createReadStream()).toThrow(OrivonShimError)
-    try {
-      handle.createReadStream()
-    } catch (error) {
-      expect((error as InstanceType<typeof OrivonShimError>).reason).toBe('not-built')
-      expect((error as InstanceType<typeof OrivonShimError>).message).toMatch(/fs\.createReadStream\(path\)/)
-    }
+    await handle.read(new Uint8Array(2))
+    const chunks: Uint8Array[] = []
+    for await (const chunk of handle.createReadStream()) chunks.push(chunk as Uint8Array)
+    expect(Buffer.concat(chunks)).toEqual(Buffer.from([3, 4, 5]))
+    expect(handle.fd).toBe(-1)
   })
 
-  it('createWriteStream refuses the same way', async () => {
-    installFakeOrivon()
+  it('createWriteStream writes the handle from where it stands, and closes the handle when it ends', async () => {
+    const fake = installFakeOrivon()
     const { openHandle } = await import('../handle.js')
     const handle = await openHandle('piece-0', 'w')
-    const { OrivonShimError } = await import('../../errors.js')
-    expect(() => handle.createWriteStream()).toThrow(OrivonShimError)
+    const stream = handle.createWriteStream()
+    await new Promise<void>((resolve, reject) => { stream.on('error', reject); stream.on('close', () => { resolve() }); stream.end(Buffer.from([7, 8, 9])) })
+    expect([...fake.bytes()]).toEqual([7, 8, 9])
+    expect(fake.closed()).toBe(true)
+    expect(handle.fd).toBe(-1)
   })
 })
 
