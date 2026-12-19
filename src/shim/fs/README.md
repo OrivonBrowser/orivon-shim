@@ -1,6 +1,6 @@
 # `src/shim/fs/`: Node's `fs` over `orivon.fs`
 
-**What lives here.** Callback `fs`, `fs.promises`, `FileHandle`, `Dir` and the `fs` streams, all over
+**What lives here.** Callback `fs`, `fs.promises`, `FileHandle`, `Dir`, `glob` and the `fs` streams, all over
 one shared async core (`core.ts`) so the two surfaces cannot drift. `handle.ts` rebuilds Node's
 implicit file position (`cursor.ts` holds it), which `orivon.fs` deliberately lacks. `links.ts` keeps the symbolic links
 `orivon.fs` has none of (`link-store.ts` reads and writes their entry files), and `paths.ts` follows them in the one step every path goes through.
@@ -112,7 +112,35 @@ bytes, not its elements) are joined into one buffer and written by `NodeFileHand
 makes one `writev`. `FileHandle#writev` is that call resolving `{ bytesWritten, buffers }`, and `fs.writevSync` is the same bytes over
 `writeSync`, so it works where `writeSync` works and is `EBADF` where no descriptor can exist. Node's checks come first, in its words (a
 descriptor that is a number, `buffers` an array of views, the callback named `cb`), and a descriptor that is not open is `EBADF`
-naming `write`. `readv` is not built.
+naming `write`.
+
+**`fs.readv` is one `read` split across the views** (`handle.ts`). The views' bytes are read as one `read` into a buffer as long as all of
+them, through `NodeFileHandle#read`, so a `position` that is a safe integer reads there and leaves the cursor where it was, and anything else
+(missing, `null`, a fraction, a string, a bigint, a number past the safe integers) reads at the cursor and moves it, as Node's does. The
+bytes are then copied into the views in order, a short read filling the first ones and leaving the rest as they were, and the callback
+hears `(error, bytesRead, buffers)` with the array it was given. An empty list is `EINVAL` naming `read` whatever the descriptor, and
+checked before it, as Node does. `fs.readvSync` is the same over `readSync`. There is no `FileHandle#readv` here.
+
+**`fs.glob`, `fs.globSync` and `fs.promises.glob` are one walk, driven twice** (`glob.ts`). Node's `lib/internal/fs/glob.js` is a
+synchronous walk and an asynchronous walk that repeat each other. Here the walk is a generator that asks for a `stat`, a `readdir` or
+reports a result, and a synchronous driver answers the asks with `lstatSync` and `readdirSync` while an asynchronous one answers
+them with `lstat` and `readdir`, so the two cannot drift and `withFileTypes` entries are the shim's own `Dirent`. The patterns go
+through `minimatch` with the options Node gives it (`nonegate`, `nocomment`, `optimizationLevel` 2, a POSIX platform, `nocaseMagicOnly`,
+`windowsPathsNoEscape`), the walk's order, its cache of what was seen and its handling of `**/..` are Node's, and Node's own test table
+(`tests/support/glob-cases.ts`) is run through all three calls. Where the walk differs: a folder it cannot list is skipped, as Node skips one,
+except the app's root, which `readdir` refuses and the walk then refuses with `EACCES` rather than answer as if the root were empty;
+`globSync` fails `ENOSYS` in a picked folder (it has no synchronous wire) while `glob` walks it; a pattern's results are the app's own
+paths, never the confined ones.
+
+**`fs.ReadStream` and `fs.WriteStream` are functions, not classes** (`streams.ts`). graceful-fs, and so fs-extra, takes `fs.ReadStream`,
+makes `Object.create(ReadStream.prototype)` its own class, replaces `open()` and starts the base with `ReadStream.apply(this, arguments)`;
+an ES `class` cannot be called that way, so each is a function that may be called with or without `new`, and an ES `class` may still
+extend it. `FileReadStream` and `FileWriteStream` are the same objects, as in Node. The page's `stream` (readable-stream 3) has no
+`_construct`, which is where Node opens the file, so the constructor starts `begin`: it opens the file itself, or, when `open` is not the
+one the class has, calls the replaced one and waits for its `open` or `error` event, one microtask later so a subclass has finished its own
+constructor. The same stream has `autoDestroy` off, so each class destroys itself at the end, at `finish` and on an error unless
+`autoClose` is false. `tests/streams-constructors.test.ts` runs the graceful-fs shape, an ES `class`, and the fields, events and
+argument errors beside Node's.
 
 **A `Dir` holds the one listing made when it opened** (`dir.ts`). `orivon.fs` has no open directory, so `opendir`, `fs.promises.opendir` and
 `opendirSync` list the folder through `doReaddir` and `doReaddirSync` with `withFileTypes` (the syscall they name is `opendir`) and

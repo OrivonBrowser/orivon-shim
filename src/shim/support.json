@@ -175,10 +175,10 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": ["createReadStream", "createWriteStream"],
-          "note": "Ignore `highWaterMark` and `autoClose`, and the stream is not an `fs.ReadStream` or `fs.WriteStream`.",
-          "report": "stream options such as highWaterMark are ignored",
+          "note": "Answer an `fs.ReadStream` or `fs.WriteStream`. The `fs` and `signal` options are ignored, and a `FileHandle` given as `fd` is used by its descriptor number.",
+          "report": "the fs and signal options are ignored",
           "absent": false
         },
         {
@@ -241,17 +241,31 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["glob", "globSync", "readv", "readvSync"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "level": "partial",
+          "members": ["glob", "globSync"],
+          "note": "Walk as Node 24 does, through `lstat` and `readdir`, matched by `minimatch` with the options Node gives it, for `cwd`, `exclude` (a function or patterns), `withFileTypes` and a list of patterns. A pattern that has to list the site's root folder fails `EACCES`, as `readdir` of it does, where Node would list it. `globSync` works only in a Worker of a site whose manifest sets `crossOriginIsolated`, and fails `ENOSYS` in a picked folder, which `glob` walks.",
+          "report": "a pattern that lists the site's root fails EACCES",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "partial",
+          "members": ["readv"],
+          "note": "Works on a descriptor from `open`, not one from `openSync`. The views are read as one `read` into a buffer as long as all of them, which is split across the views, so that buffer is held in memory a second time.",
+          "report": "the views are read as one read, then split",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["readvSync"],
+          "note": "Works only in a Worker of a site whose manifest sets `crossOriginIsolated`, on a descriptor from `openSync`. The views are read as one `readSync`, then split.",
+          "report": "works only in a cross-origin isolated Worker",
+          "absent": false
+        },
+        {
+          "level": "different",
           "members": ["ReadStream", "WriteStream", "FileReadStream", "FileWriteStream"],
-          "note": "Classes.",
-          "report": "the class is not built",
+          "note": "`FileReadStream` and `FileWriteStream` are the same classes, as in Node. They are constructors that a library can call with `apply(this, arguments)` and subclass with its own `open()`, as graceful-fs and fs-extra do, and a `class` can extend them. They derive from the page's `stream`, which has no `_construct`, so a class opens its file itself (or waits for the `open()` that replaced its own) and destroys itself at the end, at `finish` and on an error. The `fs` and `signal` options are ignored, and a `FileHandle` given as `fd` is used by its descriptor number.",
+          "report": "built on the page's stream, which has no _construct",
           "absent": false
         },
         {
@@ -409,10 +423,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "partial",
           "members": ["glob"],
-          "note": "Called through `fs.promises` it refuses by name. A named import of one of these fails the build.",
-          "report": "not built: a named import fails the build",
+          "note": "An async generator over the walk of `fs.glob`, with its options. A pattern that has to list the site's root folder rejects `EACCES`, where Node would list it.",
+          "report": "a pattern that lists the site's root fails EACCES",
           "absent": false
         }
       ]
