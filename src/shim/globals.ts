@@ -412,7 +412,6 @@ export function installGlobals (
     return previous
   }
 
-
   // ---- Errors and slots, shared by every group of members below.
 
   // Node's coded error, built here because installGlobals may not import node-errors.ts's codedError: `name` stays
@@ -483,8 +482,6 @@ export function installGlobals (
   function filesOf (): Partial<ProcessFiles> | undefined {
     return slotOf('fs') as Partial<ProcessFiles> | undefined
   }
-
-  // process-a begin
 
   // Node's validateInteger: a number, whole, within the safe integers.
   function validateInteger (value: unknown, name: string): asserts value is number {
@@ -824,9 +821,6 @@ export function installGlobals (
     currentDirectory = resolved
   }
 
-  // process-a end
-
-  // process-b begin
   function validateString (value: unknown, name: string): string {
     if (typeof value !== 'string') throw invalidArgType(name, 'of type string', value)
     return value
@@ -1301,9 +1295,6 @@ export function installGlobals (
     get excludeEnv () { return reportSettings.excludeEnv },
     set excludeEnv (value: boolean) { reportSettings.excludeEnv = validateBoolean(value, 'excludeEnv') }
   }
-  // process-b end
-
-  // process-c begin
 
   // ---- warnings and uncaught errors
 
@@ -1683,9 +1674,6 @@ export function installGlobals (
     return stdin
   }
 
-  // process-c end
-
-  // process-d begin
   // What reports on the process from outside: CPU time and memory, what is still pending, and the lookups of the module
   // system. Nothing here imports. What another module holds (the built-in registry, the constants, the synchronous fs,
   // the .env parser) is read at call time from a slot that module sets when it loads, on this target or else on the
@@ -1875,7 +1863,6 @@ export function installGlobals (
 
   // The tick queue is the microtask queue, which a script cannot drain by hand.
   function _tickCallback (): void {}
-  // process-d end
 
   const process: ShimProcess = {
     // '[object process]' in Node, which is how detect-node-style checks tell it apart.
@@ -1894,7 +1881,7 @@ export function installGlobals (
     memoryUsage,
     umask,
 
-    // process-a begin
+    // The emitter's layout, ending the program, signals, the working directory and `ref`/`unref`.
     _events: initialEvents(),
     _eventsCount: 3,
     _maxListeners: undefined,
@@ -1937,9 +1924,8 @@ export function installGlobals (
     reallyExit,
     ref,
     unref,
-    // process-a end
 
-    // process-b begin
+    // What Node says of its build, its user and its diagnostic report.
     release: { ...node.release },
     versions: { ...node.versions },
     config: frozenCopy(node.config),
@@ -1966,10 +1952,9 @@ export function installGlobals (
     setegid: (id) => { changeId('setegid', 'Group', id) },
     setgroups: changeGroups,
     initgroups: initializeGroups,
-    // process-b end
 
-    // process-c begin
-    // Assigning replaces the stream, as a plain property would (README.md's Design notes); Node has no setter.
+    // The stdio streams, warnings, the clock and uncaught errors. Assigning to a stream replaces it, as a plain property would
+    // (README.md's Design notes); Node has no setter.
     get stdout () { return stdio('stdout') as ShimProcess['stdout'] },
     set stdout (value) { stdioStreams.stdout = value },
     get stderr () { return stdio('stderr') as ShimProcess['stderr'] },
@@ -1984,9 +1969,8 @@ export function installGlobals (
     hasUncaughtExceptionCaptureCallback,
     _fatalException: fatalException,
     _rawDebug,
-    // process-c end
 
-    // process-d begin
+    // CPU time and memory, what is pending, the module system's lookups and Node's internals.
     cpuUsage,
     threadCpuUsage,
     resourceUsage,
@@ -2004,8 +1988,6 @@ export function installGlobals (
     _startProfilerIdleNotifier: () => undefined,
     _stopProfilerIdleNotifier: () => undefined,
     _tickCallback
-    // process-d end
-
   }
 
   // Plain assignments, never a locked defineProperty: ADR-0021, an app may

@@ -112,8 +112,8 @@ export interface ProcessFiles {
   writeFileSync: (path: string, data: string) => void
 }
 
-/** The `process` members of lane process-a: control, signals, ending, IPC members and the emitter's layout. */
-export interface ProcessMembersA {
+/** The `process` members that end the program, signal, change the working directory and keep Node's emitter layout. */
+export interface ProcessControlMembers {
   /** Node's EventEmitter layout, which the emitter below works on: a null-prototype object, a function or an array of them per event, with `newListener`, `removeListener` and `warning` present as Node registers them. */
   _events: ProcessListeners
   _eventsCount: number
@@ -173,8 +173,8 @@ export interface ProcessFinalization {
   readonly unregister: (object: object) => void
 }
 
-/** The `process` members of lane process-b: identity, users, the described build. */
-export interface ProcessMembersB {
+/** The `process` members that describe Node's build, its user and its diagnostic report. */
+export interface ProcessIdentityMembers {
   /** Node 24.11.1's own: `name`, `lts`, `sourceUrl` and `headersUrl`. It describes Node's release, not the engine that runs the page. */
   readonly release: Readonly<Record<string, string>>
   /**
@@ -219,8 +219,8 @@ export interface ProcessMembersB {
   readonly initgroups: (user: number | string, extraGroup: number | string) => never
 }
 
-/** The `process` members of lane process-c: stdio, warnings, time and terminals. */
-export interface ProcessMembersC {
+/** The `process` members of the standard streams, warnings, the clock and uncaught errors. */
+export interface ProcessStdioMembers {
   readonly stdin: ShimStdin
   /** `process.stdin.resume()`, and the stream. */
   readonly openStdin: () => ShimStdin
@@ -251,8 +251,8 @@ export interface ProcessResources {
   remove: (owner: object) => void
 }
 
-/** The `process` members of lane process-d: usage, built-in modules, handles and internals. */
-export interface ProcessMembersD {
+/** The `process` members that report CPU time and memory, what is pending, the module system's lookups and Node's internals. */
+export interface ProcessUsageMembers {
   /** Microseconds since the realm started, all of it `user`: a page cannot read its CPU time. A previous reading is checked as Node checks it and subtracted. */
   readonly cpuUsage: (previous?: CpuUsage) => CpuUsage
   readonly threadCpuUsage: (previous?: CpuUsage) => CpuUsage
@@ -277,7 +277,7 @@ export interface ProcessMembersD {
   readonly _tickCallback: () => void
 }
 
-export interface ShimProcess extends ProcessMembersA, ProcessMembersB, ProcessMembersC, ProcessMembersD {
+export interface ShimProcess extends ProcessControlMembers, ProcessIdentityMembers, ProcessStdioMembers, ProcessUsageMembers {
   readonly [Symbol.toStringTag]: 'process'
   /** 'linux' on every host: the platform whose rules the app's files follow (node-identity.ts), so a library takes its POSIX paths and XDG directories. */
   readonly platform: NodeIdentity['platform']

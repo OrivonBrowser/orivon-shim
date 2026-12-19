@@ -4,7 +4,7 @@
 // or the app has patched answers; the data members are the objects the global
 // holds when this module loads, which the runtime has set up by then.
 
-import type { ProcessMembersA } from '../globals-types.js'
+import type { ProcessControlMembers } from '../globals-types.js'
 
 type Call = (...args: unknown[]) => unknown
 const current = (): Record<string, Call> => globalThis.process as unknown as Record<string, Call>
@@ -12,8 +12,8 @@ const forward = (name: string): Call => (...args) => current()[name]!(...args)
 
 const proc = globalThis.process
 
-// process-a
-export const { _events, _eventsCount, _maxListeners, _exiting, exitCode } = proc as unknown as ProcessMembersA
+// The emitter's layout, ending the program, signals and the working directory.
+export const { _events, _eventsCount, _maxListeners, _exiting, exitCode } = proc as unknown as ProcessControlMembers
 export const chdir = forward('chdir')
 export const kill = forward('kill')
 export const _kill = forward('_kill')
@@ -22,7 +22,7 @@ export const reallyExit = forward('reallyExit')
 export const ref = forward('ref')
 export const unref = forward('unref')
 
-// process-b
+// Node's build, its user and its diagnostic report.
 // `domain`, `_preload_modules` and `moduleLoadList` are Node's own members, which its type for the process leaves out.
 const described = proc as typeof proc & { domain: null, _preload_modules: string[], moduleLoadList: string[] }
 export const { release, versions, argv0, domain, _preload_modules, config, features, moduleLoadList, allowedNodeEnvironmentFlags, finalization, report } = described
@@ -39,7 +39,7 @@ export const setegid = forward('setegid')
 export const setgroups = forward('setgroups')
 export const initgroups = forward('initgroups')
 
-// process-c
+// The standard streams, warnings, the clock and uncaught errors.
 export const { stdout, stderr, stdin } = proc
 export const emitWarning = forward('emitWarning')
 export const uptime = forward('uptime')
@@ -50,7 +50,7 @@ export const hasUncaughtExceptionCaptureCallback = forward('hasUncaughtException
 export const _fatalException = forward('_fatalException')
 export const _rawDebug = forward('_rawDebug')
 
-// process-d
+// CPU time and memory, what is pending, the module system's lookups and Node's internals.
 export const cpuUsage = forward('cpuUsage')
 export const threadCpuUsage = forward('threadCpuUsage')
 export const resourceUsage = forward('resourceUsage')
@@ -69,7 +69,7 @@ export const _startProfilerIdleNotifier = forward('_startProfilerIdleNotifier')
 export const _stopProfilerIdleNotifier = forward('_stopProfilerIdleNotifier')
 export const _tickCallback = forward('_tickCallback')
 
-// shared
+// The process's identity and the emitter's methods.
 export const { env, argv, execArgv, platform, version, pid, ppid, title, arch } = proc
 export const nextTick = forward('nextTick')
 export const cwd = forward('cwd')
