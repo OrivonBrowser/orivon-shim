@@ -11,7 +11,7 @@ loads: `tty`, `readline`, `http2`, `diagnostics_channel`, `async_hooks`, `perf_h
 
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
 [`../unimplemented.ts`](../unimplemented.ts), [`../uncaught.ts`](../uncaught.ts) (the callbacks of `pbkdf2` and
-`randomInt`) and [`../virtual-root.ts`](../virtual-root.ts)
+`randomInt`, and a hook that throws) and [`../virtual-root.ts`](../virtual-root.ts)
 (`os.ts`'s `homedir()`/`tmpdir()`); `module.ts` also on [`../addon/`](../addon/), which installs
 `process.dlopen` when it loads, and on [`../module-map.ts`](../module-map.ts) for
 `builtinModules`; `worker-threads.ts` also on [`../child-process/`](../child-process/)'s
@@ -72,14 +72,31 @@ that is not root, with the virtual root as its home). `getPriority()` and `setPr
 Node does and keep no priority. `os.constants` and `os.devNull` are Node 24's Linux x64 values, written out as data in
 [`os-constants.ts`](os-constants.ts) and built with Node's own attributes, never read from the host.
 
-**`async_hooks` cannot follow an `await`.** A page has no per-continuation context, so
-[`async-hooks.ts`](async-hooks.ts) keeps one table of current stores. `AsyncLocalStorage#run`
-sets its store for the synchronous run of the callback, and `AsyncResource` captures the table
-when it is made and restores it in `runInAsyncScope` and `bind`: a callback bound inside `run`
-sees the store when it is called later, and a continuation after `await` or a timer that nothing
-bound sees `undefined`. `createHook` returns a hook that never fires, since no resource is
-reported; `express`'s `on-finished` wraps every response in an `AsyncResource` and needs no
-more. Provisional: what would settle it is the platform's `AsyncContext`, which no engine ships.
+**`async_hooks` reports what a page can see, and cannot follow an `await`.**
+[`async-hooks.ts`](async-hooks.ts) holds `AsyncLocalStorage` and the ids of the running code,
+[`async-resource.ts`](async-resource.ts) `AsyncResource`, [`async-hooks-registry.ts`](async-hooks-registry.ts) the
+enabled hooks, the id counter, the context a callback runs in and the functions that tell the hooks, and
+[`async-hooks-timers.ts`](async-hooks-timers.ts) the wrappers of the page's timer functions. A page has no
+per-continuation context, so there is one table of current stores. `AsyncLocalStorage#run` and `enterWith` follow
+Node 24's rules over it (`disable` empties the table of the scope it is called in, for every callback scheduled
+there); `AsyncResource` captures the table when it is made and restores it in `runInAsyncScope` and `bind`.
+`createHook` tells `init`, `before`, `after` and `destroy` for an `AsyncResource` and, while a hook holds a callback,
+for what `setTimeout`, `setInterval`, `setImmediate`, `process.nextTick` and `queueMicrotask` schedule (a `Timeout`, an
+`Immediate`, a `TickObject`, a `Microtask`). The same wrappers carry a store into those callbacks and answer
+`executionAsyncId`, `triggerAsyncId` and `executionAsyncResource` inside them.
+
+The wrappers are plain assignments on the global object and on `process`, made only while a hook holds a callback or
+an `AsyncLocalStorage` holds a store, never at import. The last disable puts each function back, and only where the
+global still holds the wrapper: what another party installed since stays, and the wrapper under it passes every call
+through. A function an app took before (`const { setTimeout } = globalThis`) is never seen, nor are the shim's own
+calls on the originals it holds (`globals.ts`), and a `Timeout` ended by `close()` reports no `destroy`. A native
+promise, an `await` and every I/O resource are never reported, `promiseResolve` never fires, and a store does not
+follow an `await`, a `.then` or the callback of an event, a fetch, a stream or a worker message. `destroy` reaches the
+hooks from a microtask after the call that ended the resource, where Node's comes from a later turn of its loop, and for a
+collected `AsyncResource` through a `FinalizationRegistry`. A hook that throws is reported as an uncaught
+error ([`../uncaught.ts`](../uncaught.ts)) in a later tick and the operation goes on, where Node ends the process.
+`express`'s `on-finished` wraps every response in an `AsyncResource` and needs no more. Provisional: what would
+settle the `await` limit is the platform's `AsyncContext`, which no engine ships.
 
 **`diagnostics_channel` is real JavaScript** ([`diagnostics-channel.ts`](diagnostics-channel.ts)):
 one channel per name held by a `WeakRef`, `bindStore`/`runStores` over `AsyncLocalStorage`, and
