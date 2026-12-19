@@ -33,8 +33,10 @@ export class AbortError extends Error {
     super(message, options)
     this.code = 'ABORT_ERR'
     this.name = 'AbortError'
-    // The stack text V8 wrote when `super` returned names the error `Error`: write it again now that it has its name.
-    const capture = (Error as { captureStackTrace?: (target: object, constructor?: unknown) => void }).captureStackTrace
-    if (typeof capture === 'function') capture(this, AbortError)
   }
 }
+
+// A bundler renames a class that collides with another of the same name (an app's own, or events') and a minifier
+// shortens every one, so the name is set where Node's reads it: `constructor.name` and the head of `util.inspect`.
+// orivon:locked-global -- the class this module defines, never a page global; a class declaration's `name` is read-only and configurable, and stays so
+Object.defineProperty(AbortError, 'name', { value: 'AbortError' })
