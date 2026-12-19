@@ -6,7 +6,7 @@
 import { mkdirSync, mkdtempSync, opendirSync as nodeOpendirSync, rmSync, writeFileSync } from 'node:fs'
 import { opendir as nodeOpendir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
@@ -68,11 +68,15 @@ interface Walked { name: string, parent: string, kind: string }
 const kind = (entry: { isDirectory: () => boolean, isFile: () => boolean }): string => entry.isDirectory() ? 'dir' : entry.isFile() ? 'file' : 'other'
 const shown = (name: unknown): string => ArrayBuffer.isView(name) ? `<${Buffer.from(name.buffer, name.byteOffset, name.byteLength).toString()}>` : String(name)
 
-/** Every entry a Dir hands out, read by `read()`, `for await` or `readSync()`. */
-async function walk (open: () => Promise<any> | any, how: 'read' | 'iterate' | 'sync', strip: string): Promise<Walked[]> {
+/** A path with `/` for the host's separator: Node on Windows answers its own, the shim always `/`. */
+const slashed = (path: string): string => path.split(sep).join('/')
+
+/** Every entry a Dir hands out, read by `read()`, `for await` or `readSync()`, its parent with `root` and the `/` after it taken out. */
+async function walk (open: () => Promise<any> | any, how: 'read' | 'iterate' | 'sync', root: string): Promise<Walked[]> {
   const out: Walked[] = []
   const dir = await open()
-  const take = (entry: any): void => { out.push({ name: shown(entry.name), parent: shown(entry.parentPath).replace(strip, ''), kind: kind(entry) }) }
+  const strip = root === '' ? '' : `${slashed(root)}/`
+  const take = (entry: any): void => { out.push({ name: shown(entry.name), parent: slashed(shown(entry.parentPath)).replace(strip, ''), kind: kind(entry) }) }
   if (how === 'iterate') for await (const entry of dir) take(entry)
   else if (how === 'sync') { for (let entry = dir.readSync(); entry !== null; entry = dir.readSync()) take(entry); dir.closeSync() }
   else { for (let entry = await dir.read(); entry !== null; entry = await dir.read()) take(entry); await dir.close() }
@@ -85,7 +89,7 @@ describe('opendir with recursive', () => {
   it('walks in the order Node\'s Dir does, for read(), for await and readSync(), whatever the bufferSize', async () => {
     const { fs, nodeRoot } = await load()
     for (const options of OPTIONS) {
-      const node = await walk(async () => await nodeOpendir(join(nodeRoot, 'top'), options), 'read', `${nodeRoot}/`)
+      const node = await walk(async () => await nodeOpendir(join(nodeRoot, 'top'), options), 'read', nodeRoot)
       const viaRead = await walk(async () => await fs.promises.opendir('top', options), 'read', '')
       const viaIterate = await walk(async () => await fs.promises.opendir('top', options), 'iterate', '')
       const viaSync = await walk(() => fs.opendirSync('top', options), 'sync', '')
@@ -135,7 +139,7 @@ describe('opendir with an encoding', () => {
   it('reads the names as Buffers for buffer, in the encoding for the others, with the parent as written', async () => {
     const { fs, nodeRoot } = await load()
     for (const encoding of ['buffer', 'hex', 'latin1', 'utf8', 'base64']) {
-      const node = await walk(async () => await nodeOpendir(join(nodeRoot, 'top', 'g'), { encoding: encoding as BufferEncoding }), 'read', `${nodeRoot}/`)
+      const node = await walk(async () => await nodeOpendir(join(nodeRoot, 'top', 'g'), { encoding: encoding as BufferEncoding }), 'read', nodeRoot)
       const shim = await walk(async () => await fs.promises.opendir('top/g', { encoding }), 'read', '')
       const viaString = await walk(async () => await fs.promises.opendir('top/g', encoding), 'read', '')
       expect(shim, encoding).toEqual(node)

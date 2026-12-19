@@ -4,6 +4,7 @@
 // (a fractional `length` aborts its process) is not here.
 
 import { describe, expect, it } from 'vitest'
+import { HOST_IS_LINUX } from '../../tests/support/linux-errno.js'
 import { onBothSides, settle, textOf } from './support/both-sides.js'
 
 const FILE = '0123456789'
@@ -198,7 +199,8 @@ describe('FileHandle#write', () => {
       { label: 'an undefined offset and length with a position', run: write(() => [Buffer.from('XYZ'), undefined, undefined, 3]) },
       { label: 'a null offset: the options form, so the length is lost', run: write(() => [Buffer.from('XYZ'), null, 2]) },
       { label: 'a position of -1', run: write(() => [Buffer.from('XYZ'), 0, 3, -1]) },
-      { label: 'a negative position', run: write(() => [Buffer.from('XYZ'), 0, 1, -5]) },
+      // Node on Linux writes at the handle's place for a negative position, as the shim does; Node on Windows fails EINVAL.
+      ...(HOST_IS_LINUX ? [{ label: 'a negative position', run: write(() => [Buffer.from('XYZ'), 0, 1, -5]) }] : []),
       { label: 'a fractional position', run: write(() => [Buffer.from('XYZ'), 0, 1, 1.5]) },
       { label: 'a position that is a bigint', run: write(() => [Buffer.from('XYZ'), 0, 1, 2n]) },
       { label: 'a position that is a string', run: write(() => [Buffer.from('XYZ'), 0, 1, '2']) },

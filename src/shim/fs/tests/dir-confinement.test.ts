@@ -4,7 +4,7 @@
 // own walk, which lists the same entries for the same tree, and for the root of the app, which the walk refuses as `readdir` does.
 
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
-import { join, posix } from 'node:path'
+import { join, posix, sep } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { nodeScratch } from './support/beside-node.js'
 import { loadShim, unloadShim, type Fs } from './support/shim-on-disk.js'
@@ -28,8 +28,11 @@ function kindOf (entry: { isSymbolicLink: () => boolean, isDirectory: () => bool
   return entry.isSymbolicLink() ? 'link' : entry.isDirectory() ? 'dir' : 'file'
 }
 
+/** A path with `/` for the host's separator: Node on Windows answers its own, the shim always `/`. */
+const slashed = (path: string): string => path.split(sep).join('/')
+
 /** An entry as its path under `top` and its kind. */
-const nameOf = (top: string, entry: { name: string, parentPath: string }): readonly [string, string] => [posix.relative(top, posix.join(entry.parentPath, entry.name)), kindOf(entry as never)]
+const nameOf = (top: string, entry: { name: string, parentPath: string }): readonly [string, string] => [posix.relative(slashed(top), posix.join(slashed(entry.parentPath), entry.name)), kindOf(entry as never)]
 
 /** The entries by path, as `path:kind`. */
 const sorted = (found: Array<readonly [string, string]>): Walked => found.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([path, kind]) => `${path}:${kind}`)
