@@ -224,7 +224,7 @@ describe('where a member works but not as Node does', () => {
     expect((new NodeStringDecoder('ucs2') as unknown as { encoding: string }).encoding).toBe('utf16le')
   })
 
-  it('assert fails the checks it once passed as Node does, and words an unreadable falsy ok as Node does', async () => {
+  it('assert fails a non-string match and two different URLs as Node does, and words an unreadable falsy ok as Node does', async () => {
     const shim = (await import('../polyfills/assert.js')).default as unknown as typeof nodeAssert
     const pairs: Array<[string, () => void, () => void]> = [
       ['match(5, /5/)', () => shim.match(5 as never, /5/), () => nodeAssert.match(5 as never, /5/)],
