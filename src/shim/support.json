@@ -1187,7 +1187,7 @@
       "about": "gzip and deflate",
       "rows": [
         {
-          "level": "full",
+          "level": "different",
           "members": [
             "Deflate", "DeflateRaw", "Gunzip", "Gzip", "Inflate", "InflateRaw", "Unzip", "createDeflate",
             "createDeflateRaw", "createGunzip", "createGzip", "createInflate", "createInflateRaw",
@@ -1195,8 +1195,8 @@
             "deflateSync", "deflateRawSync", "gunzipSync", "gzipSync", "inflateSync", "inflateRawSync",
             "unzipSync"
           ],
-          "note": "",
-          "report": "",
+          "note": "`browserify-zlib` over `pako`, not Node's stream classes, so the family differs from Node in these measured ways. `maxOutputLength` is ignored, in the Sync and the callback forms, so nothing caps decompressed output (Node throws `ERR_BUFFER_TOO_LARGE`). `info: true` returns the compressed bytes alone, with no `buffer` or `engine`, and `bytesWritten` reads `undefined`. `params(level, strategy, cb)` never calls back and throws `deflateParams Not supported` as an uncaught error. An option out of range (`level`, `chunkSize`, `windowBits`, `strategy`) throws a plain `Error` with no `code` and the package's wording (`Invalid compression level: 99`), where Node throws a `RangeError` `ERR_OUT_OF_RANGE`; a number for the buffer is a `TypeError` with no `code`, where Node's is `ERR_INVALID_ARG_TYPE`. Zero bytes after a gzip member throw `incorrect header check`, where Node ignores them (other bytes after a member throw in both). The stream classes have no `ZlibBase` in their prototype chain. A gunzip stream given good input emits `end`, `finish`, `close` and `close` again, where Node emits `finish`, `end` and `close`; given bad input it emits `error` and no `close`, where Node emits `error` and `close`.",
+          "report": "maxOutputLength, info, params, errors and events differ",
           "absent": false
         },
         {
