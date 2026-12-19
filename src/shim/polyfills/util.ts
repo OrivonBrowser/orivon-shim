@@ -10,9 +10,13 @@
 // the package is used despite its dependency tree.
 
 import utilPackage from 'util/util.js'
-import * as brandChecks from './brand-checks.js'
-import { isDeepEqual } from './deep-equal.js'
 import { nodeModule } from './module-proxy.js'
+// util-a
+// util-b
+// util-c
+import { isDeepEqual } from './deep-equal.js'
+// util-d
+import * as brandChecks from './brand-checks.js'
 
 // Typed as `Function`, matching @types/node's own signature for
 // util.inherits -- callers pass an ordinary pre-ES6-class constructor
@@ -65,15 +69,27 @@ export function promisify<T extends Function> (original: T): (...args: unknown[]
 }
 promisify.custom = PROMISIFY_CUSTOM
 
-export function isDeepStrictEqual (a: unknown, b: unknown): boolean { return isDeepEqual(a, b, true) }
-
 export const TextEncoder = globalThis.TextEncoder
 export const TextDecoder = globalThis.TextDecoder
-export const callbackify = utilPackage.callbackify
+// Real on the package's default export only: named here too, so a bundled
+// CommonJS require()'s namespace (which never sees the default) carries them.
+export const isArray = utilPackage.isArray
+export const _extend = utilPackage._extend
+
+// The named exports and the members of the default export are grouped by the names built together, so a block
+// changes without touching its neighbours: util-a the inspect engine and what formats through it (format, inspect,
+// debuglog, styleText), util-b MIME types, diff, dotenv and call sites, util-c deep comparison and argument
+// parsing, util-d system errors, deprecation, abort signals and the type checks.
+// util-a
 export const debuglog = utilPackage.debuglog
-export const deprecate = utilPackage.deprecate
 export const format = utilPackage.format
 export const inspect = utilPackage.inspect
+// util-b
+// util-c
+export function isDeepStrictEqual (a: unknown, b: unknown): boolean { return isDeepEqual(a, b, true) }
+// util-d
+export const callbackify = utilPackage.callbackify
+export const deprecate = utilPackage.deprecate
 /**
  * The `util` package throws for these three, which need engine internals. A library that asks (a
  * request timer asks `isProxy(socket)` for every socket it sees) must get an answer: a Proxy cannot
@@ -87,20 +103,21 @@ export const types = nodeModule('util.types', {
   isExternal: (_value: unknown): boolean => false,
   isModuleNamespaceObject: (value: unknown): boolean => typeof value === 'object' && value !== null && Object.prototype.toString.call(value) === '[object Module]'
 })
-// Real on the package's default export only: named here too, so a bundled
-// CommonJS require()'s namespace (which never sees the default) carries them.
-export const isArray = utilPackage.isArray
-export const _extend = utilPackage._extend
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/util.js'
 
 export default nodeModule('util', {
   ...utilPackage,
+  // util-a
+  // util-b
+  // util-c
+  isDeepStrictEqual,
+  // util-d
   types,
+  // in no block
   inherits,
   promisify,
-  isDeepStrictEqual,
   TextEncoder,
   TextDecoder
 })

@@ -1378,9 +1378,23 @@
         },
         {
           "level": "partial",
-          "members": ["callbackify", "deprecate", "debuglog", "isDeepStrictEqual"],
-          "note": "`callbackify` passes a falsy rejection as `null`. `deprecate` warns once through `console.error`, never `process.emitWarning`. `debuglog` is active only if `NODE_DEBUG` matched when the module loaded. `isDeepStrictEqual` returns `true` for two different `URL`s and two `WeakSet`s.",
-          "report": "small differences in warnings and deep equality",
+          "members": ["debuglog"],
+          "note": "`debuglog` is active only if `NODE_DEBUG` matched when the module loaded.",
+          "report": "active only if NODE_DEBUG matched at load",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["isDeepStrictEqual"],
+          "note": "`isDeepStrictEqual` returns `true` for two different `URL`s and two `WeakSet`s.",
+          "report": "equal for two different URLs or two WeakSets",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["callbackify", "deprecate"],
+          "note": "`callbackify` passes a falsy rejection as `null`. `deprecate` warns once through `console.error`, never `process.emitWarning`.",
+          "report": "a falsy rejection is null, the warning is console.error",
           "absent": false
         },
         {
@@ -1406,11 +1420,31 @@
         },
         {
           "level": "unsupported",
+          "members": ["formatWithOptions", "stripVTControlCharacters", "styleText", "debug"],
+          "note": "Each reads as a function that refuses when called, so a test such as `if (util.styleText)` is true and the call then refuses.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["parseEnv", "getCallSites", "diff", "setTraceSigInt", "MIMEType", "MIMEParams"],
+          "note": "Each reads as a function that refuses when called, so a test such as `if (util.styleText)` is true and the call then refuses.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["parseArgs"],
+          "note": "Each reads as a function that refuses when called, so a test such as `if (util.styleText)` is true and the call then refuses.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
           "members": [
-            "formatWithOptions", "stripVTControlCharacters", "styleText", "toUSVString", "parseArgs",
-            "parseEnv", "getSystemErrorName", "getSystemErrorMap", "getSystemErrorMessage", "getCallSites",
-            "diff", "setTraceSigInt", "MIMEType", "MIMEParams", "aborted", "transferableAbortController",
-            "transferableAbortSignal", "debug", "_errnoException", "_exceptionWithHostPort"
+            "toUSVString", "getSystemErrorName", "getSystemErrorMap", "getSystemErrorMessage", "aborted",
+            "transferableAbortController", "transferableAbortSignal", "_errnoException",
+            "_exceptionWithHostPort"
           ],
           "note": "Each reads as a function that refuses when called, so a test such as `if (util.styleText)` is true and the call then refuses.",
           "report": "not built: a call throws by name",
@@ -1467,8 +1501,15 @@
         },
         {
           "level": "unsupported",
-          "members": ["isCryptoKey", "isFloat16Array", "isKeyObject"],
+          "members": ["isCryptoKey", "isFloat16Array"],
           "note": "Refuse by name.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["isKeyObject"],
+          "note": "Refuses by name.",
           "report": "not built: a call throws by name",
           "absent": false
         }
