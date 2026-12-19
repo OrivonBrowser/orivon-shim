@@ -2,9 +2,9 @@
 // key each makes, the bytes an argument may be, and every argument error, each held to Node's own `node:crypto`.
 
 import { spawnSync } from 'node:child_process'
-import { hkdf as nodeHkdf, hkdfSync as nodeHkdfSync, getHashes } from 'node:crypto'
+import { createSecretKey as nodeCreateSecretKey, generateKeyPairSync, hkdf as nodeHkdf, hkdfSync as nodeHkdfSync, getHashes } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import crypto, { hkdf, hkdfSync } from '../crypto.js'
+import crypto, { createPrivateKey, createPublicKey, createSecretKey, hkdf, hkdfSync } from '../crypto.js'
 import { capturing, expectUncaught } from '../../tests/support/uncaught-capture.js'
 import { callbackOutcome, hexOf, outcomeOf, WRONG_VALUES } from './crypto-kdf-compare.js'
 
@@ -102,10 +102,40 @@ describe('crypto.hkdfSync', () => {
     }
   })
 
-  it('takes a secret KeyObject for the key, by what it says of itself', () => {
-    const secret = { type: 'secret', export: () => Buffer.from('key') }
-    expect(hexOf(hkdfSync('sha256', secret, 'salt', 'info', 16))).toBe(hexOf(nodeHkdfSync('sha256', 'key', 'salt', 'info', 16)))
-    expect(() => hkdfSync('sha256', { type: 'public', export: () => Buffer.from('key') }, 'salt', 'info', 16)).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }))
+  it('takes a secret KeyObject for the key, and makes the key Node makes from the same bytes', () => {
+    const key = createSecretKey(Buffer.from('key'))
+    expect(hexOf(hkdfSync('sha256', key, 'salt', 'info', 16))).toBe(hexOf(nodeHkdfSync('sha256', nodeCreateSecretKey(Buffer.from('key')), 'salt', 'info', 16)))
+    expect(hexOf(hkdfSync('sha256', key, 'salt', 'info', 16))).toBe(hexOf(nodeHkdfSync('sha256', 'key', 'salt', 'info', 16)))
+  })
+
+  it('reads the bytes of a KeyObject when called, and leaves the key as it was', () => {
+    const key = createSecretKey(Buffer.from('key'))
+    const before = hexOf(hkdfSync('sha256', key, 'salt', 'info', 16))
+    const exported = key.export() as Buffer
+    exported.fill(0)
+    expect(hexOf(hkdfSync('sha256', key, 'salt', 'info', 16))).toBe(before)
+  })
+
+  it('refuses an object that only looks like a secret key, as Node does, without calling its export', () => {
+    const lookAlike = (): { type: string, export: () => Buffer } => ({ type: 'secret', export: vi.fn(() => Buffer.from('key')) })
+    for (const [label, call] of [
+      ['hkdfSync', (key: unknown) => hkdfSync('sha256', key as never, 'salt', 'info', 16)],
+      ['hkdf', (key: unknown) => hkdf('sha256', key as never, 'salt', 'info', 16, () => {})]
+    ] as const) {
+      const fake = lookAlike()
+      expect(() => call(fake), label).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE', message: expect.stringContaining('The "ikm" argument must be of type string or an instance of SecretKeyObject') }))
+      expect(fake.export, label).not.toHaveBeenCalled()
+    }
+    const message = (call: () => unknown): string => { try { call(); return 'returns' } catch (error) { return (error as Error).message } }
+    expect(message(() => hkdfSync('sha256', lookAlike() as never, 'salt', 'info', 16))).toBe(message(() => nodeHkdfSync('sha256', lookAlike() as never, 'salt', 'info', 16)))
+  })
+
+  it('refuses a public or a private KeyObject with the error the other functions give a key of the wrong type', () => {
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+    const page = { public: createPublicKey(publicKey.export({ format: 'pem', type: 'spki' })), private: createPrivateKey(privateKey.export({ format: 'pem', type: 'pkcs8' })) }
+    for (const [type, key] of Object.entries(page)) {
+      expect(() => hkdfSync('sha256', key, 'salt', 'info', 16), type).toThrow(expect.objectContaining({ code: 'ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE', message: `Invalid key object type ${type}, expected secret.` }))
+    }
   })
 
   describe('answers a wrong argument with the error Node answers, to the word', () => {

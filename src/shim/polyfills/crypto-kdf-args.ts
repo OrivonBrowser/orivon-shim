@@ -5,6 +5,7 @@
 
 import { codedError } from '../node-errors.js'
 import { isAnyArrayBuffer } from './brand-checks.js'
+import { isKeyObject, secretKeyBytes } from './crypto-key-object.js'
 
 type Coded<E extends Error> = E & { code: string }
 
@@ -173,14 +174,13 @@ export function byteSourceOf (value: unknown, name: string): Uint8Array<ArrayBuf
   throw argTypeError(name, ['string', 'ArrayBuffer', 'TypedArray', 'DataView', 'Buffer'], value)
 }
 
-/** A secret `KeyObject`, told by what it says of itself: `type` is `secret` and `export()` gives its bytes. */
-function isSecretKeyObject (value: unknown): value is { export: () => ArrayBufferView } {
-  return typeof value === 'object' && value !== null && (value as { type?: unknown }).type === 'secret' && typeof (value as { export?: unknown }).export === 'function'
-}
-
-/** The input key material of `hkdf`: what Node's `prepareKey` takes, a secret `KeyObject` as well as bytes. */
+/**
+ * The input key material of `hkdf`: what Node's `prepareKey` takes, a `KeyObject` of this module as well as bytes. An
+ * object that only looks like a key is refused as any other value is, and its `export` is never called. Node's process
+ * aborts on a public or private key here; the page throws the error the other functions give a key of the wrong type.
+ */
 export function inputKeyOf (value: unknown): Uint8Array<ArrayBuffer> {
-  if (isSecretKeyObject(value)) return copyOfBytes(value.export())
+  if (isKeyObject(value)) return copyOfBytes(secretKeyBytes(value))
   if (typeof value === 'string' || isAnyArrayBuffer(value) || ArrayBuffer.isView(value)) return copyOfBytes(value as string | ArrayBuffer | ArrayBufferView)
   throw argTypeError('ikm', ['string', 'SecretKeyObject', 'ArrayBuffer', 'TypedArray', 'DataView', 'Buffer'], value)
 }
