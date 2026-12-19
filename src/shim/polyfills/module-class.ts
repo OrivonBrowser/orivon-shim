@@ -138,13 +138,14 @@ const wrapState = {
     '(function (exports, require, module, __filename, __dirname) { ',
     '\n});'
   ], {
-    set (target, property, value, receiver): boolean {
+    set (array, property, value, receiver): boolean {
       wrapState.patched = true
-      return Reflect.set(target, property, value, receiver)
+      return Reflect.set(array, property, value, receiver)
     },
-    defineProperty (target, property, descriptor): boolean {
+    defineProperty (array, property, descriptor): boolean {
       wrapState.patched = true
-      return Reflect.defineProperty(target, property, descriptor)
+      // orivon:locked-global -- the object is the module.wrapper array that the proxy stands in front of, not a page global
+      return Reflect.defineProperty(array, property, descriptor)
     }
   })
 }
