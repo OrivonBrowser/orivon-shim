@@ -11,6 +11,7 @@ import { connect, createServer as createRealServer, type Server as RealServer } 
 import { format as nodeFormat, inspect as nodeInspect, types as nodeTypes } from 'node:util'
 import { pathToFileURL as nodePathToFileURL } from 'node:url'
 import nodeAssert from 'node:assert'
+import nodeStream from 'node:stream'
 import nodeOs from 'node:os'
 import nodePath from 'node:path'
 import { StringDecoder as NodeStringDecoder } from 'node:string_decoder'
@@ -192,14 +193,20 @@ describe('where a member works but not as Node does', () => {
     expect(nodeTypes.isProxy(new Proxy({}, {}))).toBe(true)
   })
 
-  it('stream takes only streams as stages, starts with a 16 KiB buffer, and does not destroy a finished stream', () => {
-    const source = new pageStream.PassThrough()
-    const sink = new pageStream.PassThrough()
-    expect(() => pageStream.pipeline(source, async function * (stage: AsyncIterable<unknown>) { yield * stage } as never, sink, () => {})).toThrow()
+  it('stream is readable-stream 4 with Node 24\'s additions: a 64 KiB buffer, auto-destroy, the iterator helpers and the state accessors', () => {
     const readable = new pageStream.Readable() as unknown as { _readableState: { highWaterMark: number, autoDestroy: boolean }, map?: unknown, toArray?: unknown, closed?: unknown }
-    expect(readable._readableState.highWaterMark).toBe(16384)
-    expect(readable._readableState.autoDestroy).toBe(false)
-    expect([readable.map, readable.toArray, readable.closed]).toEqual([undefined, undefined, undefined])
+    expect(readable._readableState.highWaterMark).toBe(65536)
+    expect(readable._readableState.autoDestroy).toBe(true)
+    expect(new nodeStream.Readable().readableHighWaterMark).toBe(65536)
+    expect(typeof readable.map).toBe('function')
+    expect(typeof readable.toArray).toBe('function')
+    expect(readable.closed).toBe(false)
+  })
+
+  it('stream\'s classes word a few refusals as Node 18 did, where Node 24 words them otherwise', () => {
+    const refusal = (kit: typeof nodeStream): string => { try { new kit.Writable({ write (_c, _e, done) { done() } }).write(5 as never); return '' } catch (error) { return (error as Error).message } }
+    expect(refusal(nodeStream)).toMatch(/Buffer, TypedArray, or DataView/)
+    expect(refusal(pageStream)).toMatch(/Buffer or Uint8Array/)
   })
 
   it('events.once ignores a signal that is already aborted, where Node rejects', async () => {

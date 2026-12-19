@@ -1,7 +1,14 @@
-// stream-browserify, the page's `stream` (module-map.ts), for a test that
-// must build streams of the same implementation a shim module uses. It ships
-// no types; it is typed as Node's own module, which it stands in for.
+// The shim's own `stream` (polyfills/stream.ts: readable-stream 4 with Node 24's additions), the one a page build gives
+// every shim module, for a test that must build streams of the same implementation a shim module uses, or compare it with
+// node:stream. Typed as Node's own module, which it stands in for, with the members @types/node leaves off it.
 
-import { createRequire } from 'node:module'
+import stream from '../../polyfills/stream.js'
 
-export const pageStream = createRequire(import.meta.url)('stream-browserify') as typeof import('node:stream')
+export type StreamModule = typeof import('node:stream') & {
+  compose: (...streams: unknown[]) => import('node:stream').Duplex
+  destroy: (stream: unknown, error?: Error | null) => void
+  isDestroyed: (stream: unknown) => boolean
+  isDisturbed: (stream: unknown) => boolean
+}
+
+export const pageStream: StreamModule = stream

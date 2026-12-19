@@ -41,7 +41,22 @@ declare module 'browserify-zlib' {
   export default browserifyZlib
 }
 
-declare module 'stream-browserify' {
+declare module 'readable-stream/lib/stream.js' {
   import stream = require('node:stream')
-  export = stream
+  /** Node's module object: what @types/node leaves off it is added here. */
+  const streams: typeof stream & {
+    compose: (...streams: unknown[]) => stream.Duplex
+    destroy: (stream: unknown, error?: Error | null) => void
+    isDestroyed: (stream: unknown) => boolean
+    isDisturbed: (stream: unknown) => boolean
+    _isArrayBufferView: typeof ArrayBuffer.isView
+    _isUint8Array: (value: unknown) => boolean
+    _uint8ArrayToBuffer: (chunk: Uint8Array) => Buffer
+  }
+  export = streams
+}
+
+declare module 'readable-stream/lib/internal/shims/process.js' {
+  const packageProcess: { nextTick: typeof process.nextTick }
+  export default packageProcess
 }

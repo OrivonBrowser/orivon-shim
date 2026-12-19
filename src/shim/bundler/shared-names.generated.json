@@ -19,7 +19,6 @@
     "zlib": ["BrotliCompress","BrotliDecompress","ZstdCompress","ZstdDecompress","brotliCompress","brotliCompressSync","brotliDecompress","brotliDecompressSync","crc32","createBrotliCompress","createBrotliDecompress","createZstdCompress","createZstdDecompress","zstdCompress","zstdCompressSync","zstdDecompress","zstdDecompressSync"]
   },
   "none": {
-    "stream": ["_isArrayBufferView","_isUint8Array","_uint8ArrayToBuffer","addAbortSignal","compose","destroy","duplexPair","getDefaultHighWaterMark","isDestroyed","isDisturbed","isErrored","isReadable","isWritable","promises","setDefaultHighWaterMark"],
     "zlib": ["constants"]
   }
 }

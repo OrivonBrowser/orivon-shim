@@ -1,9 +1,6 @@
-// The net.Socket lifecycle checks, defined once and run twice: under
-// vitest's own `node:stream` (net/tests/socket.test.ts) and under
-// readable-stream 3, the `stream` the renderer actually gets
-// (net/tests/socket-rs3.test.ts, which mocks 'stream' to stream-browserify).
-// readable-stream 3 defaults autoDestroy to false, so a lifecycle that only
-// holds under node:stream is the bug these exist to catch.
+// The net.Socket lifecycle checks, defined once and run twice: under the page's own `stream` (net/tests/socket.test.ts:
+// polyfills/stream.ts, what a page build gives net.Socket) and under Node's (net/tests/socket-node-stream.test.ts, which
+// replaces that module). A lifecycle that only holds under one of them is the bug these exist to catch.
 
 import { describe, expect, it, vi } from 'vitest'
 import { Socket, kDial } from '../../net/socket.js'
