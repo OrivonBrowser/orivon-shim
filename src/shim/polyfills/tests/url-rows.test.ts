@@ -1,5 +1,5 @@
 // The `url` rows of support.json against what a run in Chromium measures, which the unit tests of this folder cannot see
-// (they run Node's own `URL`).
+// (they run Node's own `URL`), and the sources of `url` and `querystring` against any marker of how they were written.
 
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -44,5 +44,15 @@ describe('the url rows of support.json', () => {
 
   it('says in the note of parse that a host is the engine\'s IDNA\'s to decide', () => {
     expect(rowOf('parse')?.note).toMatch(/engine's IDNA tables decide/)
+  })
+})
+
+describe('the sources of url and querystring', () => {
+  const FILES = ['url.ts', 'url-idna.ts', 'url-file.ts', 'url-legacy.ts', 'querystring.ts', 'internal-querystring.ts']
+
+  it.each(FILES)('%s carries no marker of the lane or block it was written in', (file) => {
+    const text = readFileSync(fileURLToPath(new URL(`../${file}`, import.meta.url)), 'utf8')
+    expect(text).not.toMatch(/^\s*\/\/\s*(?:url|querystring)-[a-z]\s*$/m)
+    expect(text).not.toMatch(/\bin no block\b|\bgrouped by the names built together\b/)
   })
 })

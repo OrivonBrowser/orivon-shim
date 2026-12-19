@@ -4,10 +4,8 @@
 // does not replace (it rejects a relative URL and has no Url object).
 
 import { nodeModule, nodeModuleRefusal } from './module-proxy.js'
-// url-a
 import { domainToASCII, domainToUnicode } from './url-idna.js'
 import { Url, format, parse, resolve, resolveObject } from './url-legacy.js'
-// url-b
 import { invalidArgType } from '../arg-errors.js'
 import { refusingExport } from '../generated-refusal.js'
 import { fileURLToPath, fileURLToPathBuffer, pathToFileURL } from './url-file.js'
@@ -19,13 +17,8 @@ function nodeTypeError (code: string, message: string): TypeError & { code: stri
   return Object.assign(new TypeError(message), { code })
 }
 
-// The named exports and the members of the default export are grouped by the names built together, so a block
-// changes without touching its neighbours: url-a the legacy Url with parse, format and resolve and the domain
-// conversions, url-b the file URL conversions, URLPattern and the rest.
-// url-a
 export { Url, format, parse, resolve, resolveObject, domainToASCII, domainToUnicode }
 
-// url-b
 export { fileURLToPath, fileURLToPathBuffer, pathToFileURL }
 
 /**
@@ -74,7 +67,6 @@ export function urlToHttpOptions (url: HttpOptionsSource): Record<string, unknow
 export * from './generated/url.js'
 
 export default nodeModule('url', {
-  // url-a
   Url,
   domainToASCII,
   domainToUnicode,
@@ -82,13 +74,11 @@ export default nodeModule('url', {
   parse,
   resolve,
   resolveObject,
-  // url-b
   URLPattern,
   fileURLToPath,
   fileURLToPathBuffer,
   pathToFileURL,
   urlToHttpOptions,
-  // in no block
   URL,
   URLSearchParams
 })
