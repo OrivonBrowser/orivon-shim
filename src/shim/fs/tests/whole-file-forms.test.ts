@@ -98,6 +98,43 @@ describe('readFile', () => {
     })
   })
 
+  it('reads the whole file with an append flag, which opens it for appending but reads from its start', async () => {
+    for (const flag of ['a+', 'as+']) {
+      await same(async (side) => await outcomeOfAsync(async () => await side.fs.promises.readFile!(side.at('data.txt'), { flag, encoding: 'utf8' })))
+      await same(async (side) => await outcomeOfCallback((done) => { side.fs.readFile!(side.at('data.txt'), { flag, encoding: 'utf8' }, done) }))
+    }
+    // The flag creates a file that is not there, and reads it empty.
+    await same(async (side) => await outcomeOfAsync(async () => await side.fs.promises.readFile!(side.at('made.txt'), { flag: 'a+', encoding: 'utf8' })))
+    // A file longer than one read piece is read to its last byte.
+    await same(async (side) => {
+      side.fs.writeFileSync!(side.at('big.txt'), 'x'.repeat(2_500_000))
+      const outcome = await outcomeOfAsync(async () => String(await side.fs.promises.readFile!(side.at('big.txt'), { flag: 'a+', encoding: 'utf8' })).length)
+      return outcome
+    })
+  })
+
+  it('fails with an AbortError when the signal aborts after the call has started, in the promise and the callback form', async () => {
+    for (const options of [{}, { encoding: 'utf8' }, { flag: 'rs' }]) {
+      await same(async (side) => {
+        const controller = new AbortController()
+        const pending = outcomeOfAsync(async () => await side.fs.promises.readFile!(side.at('data.txt'), { ...options, signal: controller.signal }))
+        controller.abort()
+        return await pending
+      })
+      await same(async (side) => {
+        const controller = new AbortController()
+        return await outcomeOfCallback((done) => { side.fs.readFile!(side.at('data.txt'), { ...options, signal: controller.signal }, done); controller.abort() })
+      })
+    }
+    await same(async (side) => {
+      const controller = new AbortController()
+      const pending = outcomeOfAsync(async () => await side.fs.promises.readFile!(side.at('data.txt'), { signal: controller.signal }))
+      await Promise.resolve()
+      controller.abort()
+      return await pending
+    })
+  })
+
   it('an aborted signal fails the call with an AbortError before anything is read, in the promise and the callback form', async () => {
     const aborted = (): AbortSignal => AbortSignal.abort()
     await same(async (side) => await outcomeOfAsync(async () => await side.fs.promises.readFile!(side.at('data.txt'), { signal: aborted() })))

@@ -66,17 +66,28 @@ export function decodeFile (bytes: Uint8Array, encoding: string | null | undefin
   return decode(bytes, encoding)
 }
 
-/** Reads `handle` from where it is to the end, a megabyte at a time, looking at the signal before each piece. */
-async function readToEnd (handle: NodeFileHandle, signal: AbortSignal | undefined): Promise<Uint8Array> {
+/**
+ * Reads `handle` to the end, a megabyte at a time, looking at the signal before each piece: from where the handle stands, or
+ * with `fromStart` from the first byte at explicit positions (a file the call opened itself, whose append flag starts the
+ * handle's position at the end).
+ */
+async function readToEnd (handle: NodeFileHandle, signal: AbortSignal | undefined, fromStart = false): Promise<Uint8Array> {
   const chunk = new Uint8Array(READ_CHUNK)
   const parts: Uint8Array[] = []
+  let position = 0
   for (;;) {
     if (signal?.aborted === true) throw abortError(signal)
-    const { bytesRead } = await handle.read(chunk, 0, READ_CHUNK)
+    const { bytesRead } = await handle.read(chunk, 0, READ_CHUNK, fromStart ? position : null)
     if (bytesRead === 0) break
     parts.push(chunk.slice(0, bytesRead))
+    position += bytesRead
   }
   return toBytesJoined(parts)
+}
+
+/** Fails the call `AbortError` when the signal has aborted by now: a call, so a look made before an `await` is not taken for the answer after it. */
+function throwIfAborted (signal: AbortSignal | undefined): void {
+  if (signal?.aborted === true) throw abortError(signal)
 }
 
 /** The open handle a descriptor or a `FileHandle` stands for. A closed `FileHandle` has the descriptor -1, which Node's check of one reports. */
@@ -90,8 +101,9 @@ function openedHandle (target: number | NodeFileHandle, syscall: string): NodeFi
 /**
  * `readFile`: one `readFile` call of the broker for the plain flag `r`. Any other flag opens the file with it, as
  * Node does (a write-only flag has made or emptied the file by the time the read fails `EBADF`), and a descriptor or a
- * `FileHandle` is read from where it stands to the end, the descriptor left open. The signal is looked at before
- * anything is asked and before each piece, and fails the call `AbortError`.
+ * `FileHandle` is read from where it stands to the end, the descriptor left open. A file the call opens is read whole
+ * from its first byte, an append flag included. The signal is looked at before anything is asked, before each piece and
+ * once the read of the plain flag has answered, and fails the call `AbortError`.
  */
 export async function doReadFile (path: PathLike | number | NodeFileHandle, encoding: string | null | undefined, extras: ReadFileExtras = {}): Promise<Uint8Array | string> {
   const { signal } = extras
@@ -106,16 +118,22 @@ export async function doReadFile (path: PathLike | number | NodeFileHandle, enco
     const handle = await openHandle(path, extras.flag as string | number | null | undefined)
     try {
       if (!flagReads(typeof extras.flag === 'number' ? extras.flag : request.flags)) throw fsError('EBADF', 'bad file descriptor', 'read')
-      return decodeFile(await readToEnd(handle, signal), encoding)
+      return decodeFile(await readToEnd(handle, signal, true), encoding)
     } finally {
       await handle.close().catch(() => {})
     }
   }
   const picked = pickedTarget(path, 'open')
-  if (picked !== undefined) return decodeFile(await pickedReadFile(picked), encoding)
+  if (picked !== undefined) {
+    const bytes = await pickedReadFile(picked)
+    throwIfAborted(signal)
+    return decodeFile(bytes, encoding)
+  }
   const confined = await confine(path, 'open')
   if (isRootPath(confined)) rootIsDirectoryError('read')
-  return decodeFile(await guarded(async () => await getOrivon().fs.readFile(confined), { syscall: 'open', path }), encoding)
+  const bytes = await guarded(async () => await getOrivon().fs.readFile(confined), { syscall: 'open', path })
+  throwIfAborted(signal)
+  return decodeFile(bytes, encoding)
 }
 
 /** Node's writeFile flag: 'w' (the default) is one whole-file write; any other flag opens the file with it, so 'a' appends and 'wx' is an exclusive create. */
