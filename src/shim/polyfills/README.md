@@ -27,7 +27,7 @@ README's "What it must never import".
 **A package-backed module is a local wrapper, except `events`.** A wrapper re-exports
 its package by name and wraps the default export with `module-proxy.ts`'s `nodeModule`, so a
 member the package lacks refuses by name. It imports its package by a name the alias map does not
-match (`'buffer/'`, `'path-browserify'`), never by the specifier it stands for, which would resolve
+match (`'buffer/'`, `'crypto-browserify'`), never by the specifier it stands for, which would resolve
 back to itself. `stream` and `events` keep the package's own object as their default: apps subclass
 them and compare them by identity, and a `Proxy` default would make `EventEmitter` differ from
 `EventEmitter.EventEmitter`. So a member they lack reads `undefined`. `events` is the package itself;
@@ -98,3 +98,16 @@ a function that `StringDecoder.call(this, encoding)` can extend (`iconv-lite` do
 `body-parser` reads), `buffer.isUtf8` and `isAscii` exist (`ws` prefers them, and destructuring a
 refusing stand-in would have made it pick one that throws), and `util.types.isProxy` returns false,
 since a Proxy cannot be told from its target in userland (a request timer asks it of every socket).
+
+**`path.posix` and `path.win32` are Node's own code.** [`path-node.ts`](path-node.ts) holds the `posix` and `win32`
+objects of Node 24.11.1's `lib/path.js`, sharing its `normalizeString`, `_format` and validators, with its primordials
+written as the methods they call and its validators as [`../arg-errors.ts`](../arg-errors.ts)'s errors, so each answer
+and each error is Node's, and so are the functions' names and lengths; Node's copyright and permission notice stay at its
+top. The guest is POSIX, so `posix.resolve` reads `process.cwd()` as it is, and `win32.resolve` reads it as a POSIX path and
+rewrites its slashes, as Node does on a POSIX host. `matchesGlob` ([`path-glob.ts`](path-glob.ts)) is `minimatch` called
+with the options of Node's `lib/internal/fs/glob.js`, which is case-sensitive here because Node turns case folding on
+only for a macOS or Windows host and the guest is Linux. `_makeLong` is `toNamespacedPath`, which answers the path
+unchanged on POSIX. [`path.ts`](path.ts) wraps `posix` as the module's default export, with `posix` and `win32.posix`
+pointing back at it. The tests hold each flavour to the calls Node's own `test-path-*.js` make
+(`tests/path-posix-cases.ts`, `tests/path-win32-cases.ts`) and, on Node 24.11.1 on Linux, to Node beside it over generated
+paths and over every kind of value that is no path.

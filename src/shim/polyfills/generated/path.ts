@@ -6,17 +6,10 @@
 // builds drops its stand-in on the next regeneration. Do not hand-edit -- regenerate with
 // ORIVON_WRITE_SHIM_REFUSALS=1 npx vitest run src/shim/tests/generated-refusals.test.ts
 
-import { refusingExport } from '../../generated-refusal.js'
-import { nodeModuleRefusal } from '../module-proxy.js'
-
-const classify = (prop: string) => nodeModuleRefusal('path', prop)
-
-export const _makeLong = refusingExport('_makeLong', classify)
-export const matchesGlob = refusingExport('matchesGlob', classify)
 
 /**
  * Node `path` members this file has no stand-in for: real Node exposes each
  * as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
  * Checked by the freshness test above, so a member that changes shape is still seen.
  */
-export const DATA_GAPS: readonly string[] = ["win32"]
+export const DATA_GAPS: readonly string[] = []
