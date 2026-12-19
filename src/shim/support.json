@@ -196,16 +196,16 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["chown", "fchown", "lchown", "chownSync", "fchownSync", "lchownSync"],
-          "note": "Ownership.",
-          "report": "no user or group exists to set",
+          "note": "Check their arguments and that the path or descriptor exists, then do nothing: no owner is stored, so a call that asks for another user succeeds where Node fails `EPERM`. `lchown` follows a link the shim keeps. `chownSync` and `lchownSync` work on the page, and `fchownSync` needs a descriptor from `openSync`, so a Worker of a site whose manifest sets `crossOriginIsolated`.",
+          "report": "the owner is checked, never set",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["link", "linkSync"],
-          "note": "Hard links.",
+          "note": "Fail with `EPERM`, naming both paths, once the arguments are checked, the source exists and the destination is free, as on a volume with no hard links: no second name is made, and a library that falls back on a copy works. `linkSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `existsSync` does.",
           "report": "hard links cannot be made",
           "absent": false
         },
@@ -231,13 +231,38 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": [
-            "truncate", "truncateSync", "ftruncateSync", "fsyncSync", "fdatasync", "fdatasyncSync", "exists",
-            "statfs", "statfsSync", "mkdtempDisposableSync"
-          ],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "level": "full",
+          "members": ["truncate", "fdatasync", "exists"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["truncateSync"],
+          "note": "On the page the file is read, cut or padded with zeros and written back, so a file or a length over 2 MiB is refused, and a length of 0 writes an empty file. In a Worker, which needs `crossOriginIsolated`, it truncates the opened file in place.",
+          "report": "a file or length over 2 MiB is refused on the page",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["ftruncateSync", "fsyncSync", "fdatasyncSync"],
+          "note": "Work on a descriptor from `openSync` only, so in a Worker of a site whose manifest sets `crossOriginIsolated`: on the page no such descriptor exists and they fail `EBADF`.",
+          "report": "works only in a cross-origin isolated Worker",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["statfs", "statfsSync"],
+          "note": "Answer fixed figures for any path that exists: 4096-byte blocks, 2^30 blocks and files, all free, and type 0. `bigint: true` is honoured. `statfsSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `existsSync` does.",
+          "report": "the figures are fixed answers",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["mkdtempDisposableSync"],
+          "note": "The folder is made as `mkdtemp` makes it, so its name and its errors are that row's. A template ending in `X` prints no warning, and `encoding: 'buffer'` throws, as in Node 24.11.1. Works on the page, and in a Worker it needs `crossOriginIsolated`, as `mkdtempSync` does.",
+          "report": "the folder is made as mkdtemp makes it",
           "absent": false
         },
         {
@@ -402,10 +427,38 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["chown", "lchown", "link", "truncate", "statfs", "mkdtempDisposable"],
-          "note": "Called through `fs.promises` each refuses by name. A named import of one of these fails the build.",
-          "report": "not built: a named import fails the build",
+          "level": "different",
+          "members": ["chown", "lchown"],
+          "note": "Check their arguments and that the path exists, then do nothing: no owner is stored. `lchown` follows a link the shim keeps.",
+          "report": "the owner is checked, never set",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["link"],
+          "note": "Fails with `EPERM`, naming both paths, once the arguments are checked, the source exists and the destination is free, as on a volume with no hard links: no second name is made.",
+          "report": "hard links cannot be made",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["truncate"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["statfs"],
+          "note": "Answers fixed figures for any path that exists: 4096-byte blocks, 2^30 blocks and files, all free, and type 0. `bigint: true` is honoured.",
+          "report": "the figures are fixed answers",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["mkdtempDisposable"],
+          "note": "The folder is made as `mkdtemp` makes it, so its name and its errors are that row's. A template ending in `X` prints no warning, and `encoding: 'buffer'` rejects, as in Node 24.11.1.",
+          "report": "the folder is made as mkdtemp makes it",
           "absent": false
         },
         {

@@ -166,7 +166,7 @@ describe('fs.promises', () => {
     const { promises } = await import('../promises.js')
     const { OrivonShimError } = await import('../../errors.js')
     const rec = promises as unknown as Record<string, () => unknown>
-    expect(() => rec.link).not.toThrow()
-    expect(() => rec.link!()).toThrow(OrivonShimError)
+    expect(() => rec.unbuiltMember).not.toThrow()
+    expect(() => rec.unbuiltMember!()).toThrow(OrivonShimError)
   })
 })

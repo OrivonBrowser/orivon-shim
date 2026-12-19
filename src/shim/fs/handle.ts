@@ -378,7 +378,7 @@ export function write (fd: number, data: Uint8Array | string, ...args: readonly 
 }
 
 /** Node's own check of a descriptor argument (`validateInt32(fd, 'fd', 0)`): a number, an integer, not negative. */
-function assertFd (fd: unknown): void {
+export function assertFd (fd: unknown): void {
   if (typeof fd !== 'number') throw invalidArgType('fd', 'of type number', fd)
   if (!Number.isInteger(fd)) throw outOfRangeError('fd', 'an integer', fd)
   if (fd < 0 || fd > 0x7fffffff) throw outOfRangeError('fd', '>= 0 && <= 2147483647', fd)
@@ -521,6 +521,15 @@ class SyncNodeFileHandle {
   }
 
   stat (): NodeStats { return guardedSync(() => toNodeStats(this.handle.stat(), this.identity), { syscall: 'fstat' }) }
+
+  truncate (length: number): void {
+    if (this.isRoot) rootTruncateError()
+    guardedSync(() => { this.handle.truncate(length) }, { syscall: 'ftruncate' })
+    announce(this.identity, 'change')
+  }
+
+  /** `syscall` is the call Node names in the error: `fsync`, or `fdatasync`, which the one durability primitive of the handle answers too. */
+  sync (syscall: 'fsync' | 'fdatasync'): void { guardedSync(() => { this.handle.sync() }, { syscall }) }
 
   close (): void {
     openByFdSync.delete(this.fd)
