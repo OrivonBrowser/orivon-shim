@@ -24,17 +24,28 @@ README's "What it must never import".
 
 ## Design notes
 
-**A package-backed module is a local wrapper, except `events`.** A wrapper re-exports
+**A package-backed module is a local wrapper, except `stream`.** A wrapper re-exports
 its package by name and wraps the default export with `module-proxy.ts`'s `nodeModule`, so a
 member the package lacks refuses by name. It imports its package by a name the alias map does not
 match (`'buffer/'`, `'crypto-browserify'`), never by the specifier it stands for, which would resolve
-back to itself. `stream` and `events` keep the package's own object as their default: apps subclass
-them and compare them by identity, and a `Proxy` default would make `EventEmitter` differ from
-`EventEmitter.EventEmitter`. So a member they lack reads `undefined`. `events` is the package itself;
-[`stream.ts`](stream.ts) is a wrapper only to give `Readable.from` a body
-([`stream-from.ts`](stream-from.ts), to Node 24's measured behaviour), since readable-stream's browser
-build has a stub there that throws. It sets it on the package's own class, so every caller of the
-package, the shim's own modules included, has it.
+back to itself. `stream` keeps the package's own object as its default: apps subclass it and compare
+it by identity, and a `Proxy` default would make `Readable` differ from the one every stream class
+extends. So a member it lacks reads `undefined`. [`stream.ts`](stream.ts) is a wrapper only to give
+`Readable.from` a body ([`stream-from.ts`](stream-from.ts), to Node 24's measured behaviour), since
+readable-stream's browser build has a stub there that throws. It sets it on the package's own class, so
+every caller of the package, the shim's own modules included, has it.
+
+**`events` is Node's own `EventEmitter`, written out** ([`events-emitter.ts`](events-emitter.ts)), not the `events`
+package, which ignores the constructor's options and has no `captureRejections`, no `errorMonitor` hook and no
+`code` on its errors. The module is the function itself, as in Node (`require('events') === require('events').EventEmitter`),
+so an app subclasses it and compares it by identity, and `EventEmitter.call(this)` in a constructor works.
+[`events-once.ts`](events-once.ts) is `events.once` (`signal`, and an `EventTarget` as the emitter);
+[`events-validate.ts`](events-validate.ts) holds the `ERR_*` errors and validators Node's `events` calls, and its `AbortError`.
+`emit` reads `EventEmitter.errorMonitor` and an emitter reads `EventEmitter.captureRejections` as they stand when
+it emits or is made, so whichever part defines them is the one the mechanism answers to. The message of the error an
+`'error'` event with no listener throws quotes the value through [`util.ts`](util.ts)'s `inspect`, which writes some
+values (a symbol, a bigint, a `Map`, a class instance) otherwise than Node. The `events` package stays a dependency
+for an app that imports it by name (`events/`).
 
 **`crypto` is polyfill-grade, not Orivon-grade**, and an app cannot tell which it is using:
 T26 in [`security-model.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/architecture/security-model.md) (A132). Closing that
