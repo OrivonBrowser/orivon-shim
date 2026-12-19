@@ -866,10 +866,24 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["scrypt", "scryptSync", "hkdf", "hkdfSync", "argon2", "argon2Sync"],
-          "note": "Key derivation.",
-          "report": "this key derivation is not built",
+          "level": "security",
+          "members": ["scrypt", "scryptSync", "argon2", "argon2Sync"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL (`@noble/hashes`). Do not assume constant-time behaviour with a secret key. The key is Node's, byte for byte, and takes about 1.1 to 2 times as long. The Sync forms block the page for the whole derivation; the callback forms give it back to its event loop every 10 ms. A key of 512 MiB or more, or a derivation that needs more memory than the page can allocate, fails with `Deriving bits failed`, where Node makes it.",
+          "report": "not constant-time: {0} runs as JavaScript",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["hkdfSync"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL (`@noble/hashes`). Do not assume constant-time behaviour with a secret key. Takes md5, sha1, the sha2 and sha3 digests, ripemd160 and the blake2 digests, by every name Node knows them by; `sm3` and `md5-sha1` refuse by name. A length of 2^32 bytes or more is an error here, where Node's process aborts.",
+          "report": "not constant-time: runs as JavaScript",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["hkdf"],
+          "note": "SubtleCrypto derives with sha1, sha256, sha384 and sha512. Every other digest (md5, sha224, sha512-224, sha512-256, the sha3 digests, ripemd160 and the blake2 digests) runs as JavaScript (`@noble/hashes`), which is not constant-time with a secret key; `sm3` and `md5-sha1` refuse by name. A length of 2^32 bytes or more is an error here, where Node's process aborts.",
+          "report": "refuses sm3 and md5-sha1; sha224 and sha3 run as JavaScript",
           "absent": false
         },
         {
