@@ -151,18 +151,20 @@ describe('new Assert(options)', () => {
     const instance = new shim.Assert({ diff: 'full' }) as unknown as Record<PropertyKey, unknown>
     const key = Reflect.ownKeys(instance).find((k) => typeof k === 'symbol') as symbol
     expect(() => { 'use strict'; instance[key] = {} }).toThrow(TypeError)
+    // orivon:locked-global -- `instance` is an `Assert` the test made, never a page global
     expect(() => Object.defineProperty(instance, key, { value: {} })).toThrow(TypeError)
     expect(Object.keys(instance)).not.toContain(String(key))
   })
 
   it('makes methods that fail with the instance\'s diff and skipPrototype, and that fail as the module\'s do on the defaults', () => {
-    const full = new shim.Assert({ diff: 'full' })
+    const full: { strictEqual: (a: unknown, b: unknown) => void } = new shim.Assert({ diff: 'full' })
+    const strictEqual = shim.strictEqual as (a: unknown, b: unknown) => void
     const left = Object.fromEntries(Array.from({ length: 60 }, (_, index) => [`k${index}`, index]))
     const right = { ...left }
     let withFull = ''
     let withDefault = ''
     try { full.strictEqual(left, right) } catch (error) { withFull = (error as Error).message }
-    try { shim.strictEqual(left, right) } catch (error) { withDefault = (error as Error).message }
+    try { strictEqual(left, right) } catch (error) { withDefault = (error as Error).message }
     expect(withFull.split('\n').length).toBeGreaterThan(withDefault.split('\n').length)
     expect(withDefault).toContain('Skipped lines')
     expect(withFull).not.toContain('Skipped lines')
@@ -218,6 +220,6 @@ describe('assert.CallTracker', () => {
     for (let attempt = 0; attempt < 2; attempt++) {
       try { new shim.CallTracker() } catch { /* a stand-in that refuses by name still warns first */ }
     }
-    expect(emit.mock.calls.filter((call) => call[2] === 'DEP0173')).toEqual([['assert.CallTracker is deprecated.', 'DeprecationWarning', 'DEP0173']])
+    expect((emit.mock.calls as unknown[][]).filter((call) => call[2] === 'DEP0173')).toEqual([['assert.CallTracker is deprecated.', 'DeprecationWarning', 'DEP0173']])
   })
 })

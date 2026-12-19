@@ -167,3 +167,22 @@ The platform's own classes (`URL`, `URLSearchParams`) carry no Node `inspect.cus
 object. `tests/util-inspect.test.ts` and `tests/util-format.test.ts` hold the port to `node:util` over the corpus of
 `tests/util-inspect-cases.ts`, in 24 sets of options. No package stands under the engine: `node-inspect-extracted` prints what Node prints for 4,683 of that corpus's 4,872
 cases, the port for all 4,872.
+
+**`assert` has Node's structure and writes Node's messages** ([`assert.ts`](assert.ts) and [`assert/`](assert/)): an `Assert`
+class whose prototype carries every method, a module whose own functions are those methods (`assert.equal` is
+`Assert.prototype.equal`, `assert.strict.equal` is `strictEqual`, `assert.ok` and `assert.strict.ok` are `assert`), and
+`assert.strict`, in the property order Node sets them. [`assert/assertion-error.ts`](assert/assertion-error.ts) is
+`lib/internal/assert/assertion_error.js`: the layout of every operator's message (one line, the stacked `+` and `-`
+pair, the line diff over [`myers-diff.ts`](myers-diff.ts), the `simple` and `full` modes, the cuts at 50, 512 and 1,024),
+the fields, a stack whose first line reads `AssertionError [ERR_ASSERTION]: message`, and an inspection that prints a long
+`actual` or `expected` short; its values print through [`util-inspect.ts`](util-inspect.ts) with the options Node passes.
+[`assert/equality.ts`](assert/equality.ts) holds `fail`, `ok`, the eight comparisons, `match`, `doesNotMatch` and
+`ifError`, over the comparisons of [`deep-equal.ts`](deep-equal.ts); each reads its instance's `diff` and
+`skipPrototype` through an optional chain, so a method taken off an `Assert` instance answers with the defaults, as Node's.
+`assert.CallTracker` is the wrapper that warns once with `DEP0173`, through [`util-deprecate.ts`](util-deprecate.ts). A
+page has no terminal, so no message carries a colour escape, and it cannot read the script that called `ok`: a falsy value
+with no message fails with `false == true`, the text Node uses when it cannot read the source of the call.
+`tests/assert-messages.test.ts` runs every comparison over every pair of about ninety values, and `fail`, `ok`, `match`,
+`ifError`, `AssertionError` built by hand and the `diff` and `skipPrototype` options, through `node:assert` and the
+shim, and requires the same class, message, fields, first line of the stack and printed form; `tests/assert-class.test.ts`
+holds the members, their order, their identities and the options of `Assert` to Node's.

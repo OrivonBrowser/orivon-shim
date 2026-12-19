@@ -1623,11 +1623,18 @@
         {
           "level": "full",
           "members": [
-            "AssertionError", "ok", "equal", "notEqual", "strictEqual", "notStrictEqual", "deepEqual",
-            "notDeepEqual", "notDeepStrictEqual", "fail", "strict"
+            "AssertionError", "equal", "notEqual", "strictEqual", "notStrictEqual", "deepEqual",
+            "notDeepEqual", "notDeepStrictEqual", "fail"
           ],
-          "note": "Pass and fail decisions match Node. The message has no source expression and no diff.",
+          "note": "",
           "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["ok", "strict"],
+          "note": "A falsy value with no message fails with `false == true`, the text Node uses when it cannot read the source of the call. Where it can, Node writes `The expression evaluated to a falsy value:` and the text of the call (`ok(false)`), and a page cannot read the script that made the call. The same holds of the callable `assert(value)`, `assert.ok` and `assert.strict(value)`.",
+          "report": "a falsy ok with no message does not quote the call",
           "absent": false
         },
         {
@@ -1638,10 +1645,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["match", "deepStrictEqual"],
-          "note": "`match(5, /5/)` passes where Node fails. A failed `deepStrictEqual` carries a message with no diff.",
-          "report": "match accepts a non-string, no diff in the message",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -1652,10 +1659,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["Assert", "doesNotMatch", "ifError"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {

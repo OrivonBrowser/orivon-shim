@@ -90,14 +90,14 @@ function isErrorStackTraceLimitWritable (): boolean {
 
 /** A plain copy of an error (and of its `cause`, when that is an error too), so the stacks of the copies stay out of the message. */
 function copyError (source: Error): Error {
-  const target = Object.assign({ __proto__: Object.getPrototypeOf(source) as object | null }, source) as Error
-  Object.defineProperty(target, 'message', nullPrototype({ value: source.message }))
+  const copy = Object.assign({ __proto__: Object.getPrototypeOf(source) as object | null }, source) as Error
+  Object.defineProperty(copy, 'message', nullPrototype({ value: source.message }))
   if (Object.prototype.hasOwnProperty.call(source, 'cause')) {
     let { cause } = source
     if (isError(cause)) cause = copyError(cause as Error)
-    Object.defineProperty(target, 'cause', nullPrototype({ value: cause }))
+    Object.defineProperty(copy, 'cause', nullPrototype({ value: cause }))
   }
-  return target
+  return copy
 }
 
 function inspectValue (value: unknown): string {

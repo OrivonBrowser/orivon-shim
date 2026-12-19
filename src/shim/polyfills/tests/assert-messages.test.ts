@@ -31,7 +31,7 @@ interface Fingerprint {
   diff?: unknown
   header?: string
   keys?: string[]
-  toString?: string
+  asString?: string
   printed?: string
 }
 
@@ -68,7 +68,7 @@ function fingerprint (run: () => unknown, inspect: (value: unknown) => string): 
       diff: error.diff,
       header: stackHead(error),
       keys: Object.keys(error),
-      toString: String(error),
+      asString: String(error),
       printed: printed(error, inspect)
     }
   }
@@ -156,6 +156,66 @@ describe('every comparison, over every pair of values', () => {
   }, 120_000)
 })
 
+/** A small, repeatable random source: the same seed gives the same structures on every run. */
+function seeded (seed: number): () => number {
+  let state = seed >>> 0
+  return () => {
+    state = (state + 0x6D2B79F5) >>> 0
+    let t = state
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+/** A random value: a leaf, or an array, an object, a Map or a Set of values. */
+function randomValue (random: () => number, depth: number): unknown {
+  const pick = Math.floor(random() * (depth > 3 ? 6 : 12))
+  switch (pick) {
+    case 0: return Math.floor(random() * 5)
+    case 1: return ['a', 'bb', 'it\'s', 'one\ntwo', ''][Math.floor(random() * 5)]
+    case 2: return [true, false, null, undefined][Math.floor(random() * 4)]
+    case 3: return random() < 0.5 ? -0 : 0.5
+    case 4: return BigInt(Math.floor(random() * 3))
+    case 5: return new Date(Math.floor(random() * 3) * 1000)
+    case 6: case 7: return Array.from({ length: Math.floor(random() * 5) }, () => randomValue(random, depth + 1))
+    case 8: case 9: return Object.fromEntries(Array.from({ length: Math.floor(random() * 5) }, (_, index) => [`k${Math.floor(random() * 4)}_${index}`, randomValue(random, depth + 1)]))
+    case 10: return new Map(Array.from({ length: Math.floor(random() * 3) }, (_, index) => [index, randomValue(random, depth + 1)]))
+    default: return new Set(Array.from({ length: Math.floor(random() * 3) }, () => randomValue(random, depth + 1)))
+  }
+}
+
+/** The same structure with one leaf of it replaced. */
+function changed (value: unknown, random: () => number): unknown {
+  if (Array.isArray(value) && value.length > 0) { const copy = [...value] as unknown[]; const at = Math.floor(random() * copy.length); copy[at] = changed(copy[at], random); return copy }
+  if (value instanceof Map && value.size > 0) { const copy = new Map(value); const key = [...copy.keys()][Math.floor(random() * copy.size)]; copy.set(key, changed(copy.get(key), random)); return copy }
+  if (value instanceof Set) return new Set([...value, 'extra'])
+  if (typeof value === 'object' && value !== null && !(value instanceof Date) && Object.keys(value).length > 0) {
+    const copy = { ...value } as Record<string, unknown>
+    const keys = Object.keys(copy)
+    const key = keys[Math.floor(random() * keys.length)] as string
+    copy[key] = changed(copy[key], random)
+    return copy
+  }
+  return typeof value === 'number' ? value + 1 : 'changed'
+}
+
+describe('random structures with one value changed', () => {
+  it('fail as Node\'s do, for every comparison, over 400 seeded pairs and 100 pairs of the same structure', () => {
+    const random = seeded(20241119)
+    const cases: Array<readonly [string, (api: Api) => unknown]> = []
+    for (let index = 0; index < 500; index++) {
+      const left = randomValue(random, 0)
+      const right = index < 400 ? changed(left, random) : structuredClone(left)
+      for (const operator of [...strictOperators, ...looseOperators]) {
+        cases.push([`#${index} ${operator}`, (api) => (api[operator] as (a: unknown, b: unknown) => void)(left, right)])
+      }
+      cases.push([`#${index} full diff`, (api) => new api.Assert({ diff: 'full' } as ConstructorParameters<Api['Assert']>[0]).deepStrictEqual(left, right)])
+    }
+    expect(compare(cases)).toEqual([])
+  }, 60_000)
+})
+
 describe('a message the caller gives', () => {
   const messages: ReadonlyArray<readonly [string, unknown]> = [
     ['a string', 'mine'], ['an empty string', ''], ['undefined', undefined], ['null', null], ['a number', 5], ['zero', 0], ['an object', { x: 1 }], ['an Error', new RangeError('own')], ['a multi-line string', 'first\nsecond']
@@ -194,7 +254,7 @@ describe('fail', () => {
     for (const api of [node, shim]) {
       for (const args of [[1, 2], [1, 2, 'm'], ['a']]) { try { (api.fail as (...rest: unknown[]) => void)(...args) } catch { /* the failure is the point */ } }
     }
-    const warnings = emit.mock.calls.filter((call) => call[1] === 'DeprecationWarning')
+    const warnings = (emit.mock.calls as unknown[][]).filter((call) => call[1] === 'DeprecationWarning')
     expect(warnings.length).toBeLessThanOrEqual(2)
     for (const call of warnings) {
       expect(call).toEqual(['assert.fail() with more than one argument is deprecated. Please use assert.strictEqual() instead or only pass a message.', 'DeprecationWarning', 'DEP0094'])
@@ -238,9 +298,10 @@ describe('ok', () => {
   })
 
   it('fails with the text Node uses when it cannot read the source of the call, which a page never can', () => {
+    const loose = shim as unknown as ((...args: unknown[]) => void) & { ok: (...args: unknown[]) => void, strict: ((...args: unknown[]) => void) & { ok: (...args: unknown[]) => void }, Assert: new () => { ok: (...args: unknown[]) => void } }
     const calls: ReadonlyArray<readonly [unknown, () => void]> = [
-      [false, () => shim.ok(false)], [false, () => (shim as unknown as (value: unknown) => void)(false)], [0, () => shim.strict.ok(0)], [0, () => shim.ok(0, undefined)],
-      [null, () => shim.ok(null, null)], ['', () => new shim.Assert().ok('')], [undefined, () => (shim.strict as unknown as (value: unknown) => void)(undefined)]
+      [false, () => loose.ok(false)], [false, () => loose(false)], [0, () => loose.strict.ok(0)], [0, () => loose.ok(0, undefined)],
+      [null, () => loose.ok(null, null)], ['', () => new loose.Assert().ok('')], [undefined, () => loose.strict(undefined)]
     ]
     for (const [value, call] of calls) {
       const unreadable = new node.AssertionError({ actual: value, expected: true, operator: '==' })
@@ -282,7 +343,7 @@ describe('ifError', () => {
   it('puts the frames of the error that was handed in after the frames of the check', () => {
     const original = withStack(new Error('framed'), 'Error: framed\n    at one (a.js:1:1)\n    at two (b.js:2:2)')
     let caught: Error | undefined
-    try { shim.ifError(original) } catch (error) { caught = error as Error }
+    try { (shim.ifError as (value: unknown) => void)(original) } catch (error) { caught = error as Error }
     expect(caught?.stack?.endsWith('\n    at one (a.js:1:1)\n    at two (b.js:2:2)')).toBe(true)
     const heads = (caught?.stack ?? '').split('\n')
     expect(heads[0]).toBe('AssertionError [ERR_ASSERTION]: ifError got unwanted exception: framed')
@@ -291,7 +352,8 @@ describe('ifError', () => {
 
 describe('the frames of a failure', () => {
   it('start at the caller of the assertion, not inside the module', () => {
-    for (const run of [() => shim.strictEqual(1, 2), () => shim.deepStrictEqual({}, { a: 1 }), () => shim.equal(1, 2), () => shim.fail('x'), () => shim.match('a', /b/), () => shim.ifError(new Error('e')), () => shim.notStrictEqual(1, 1)]) {
+    const loose = shim as unknown as Record<string, (...args: unknown[]) => void> & ((...args: unknown[]) => void)
+    for (const run of [() => loose(false), () => loose.ok?.(0), () => loose.strict?.(0), () => (loose.strict as unknown as Record<string, (...args: unknown[]) => void>).equal?.(1, 2), () => new (loose.Assert as unknown as new () => Record<string, (...args: unknown[]) => void>)().ok?.(0), () => loose.doesNotMatch?.('a', /a/),() => loose.strictEqual?.(1, 2), () => loose.deepStrictEqual?.({}, { a: 1 }), () => loose.equal?.(1, 2), () => loose.fail?.('x'), () => loose.match?.('a', /b/), () => loose.ifError?.(new Error('e')), () => loose.notStrictEqual?.(1, 1)]) {
       let error: Error | undefined
       try { run() } catch (caught) { error = caught as Error }
       const firstFrame = (error?.stack ?? '').split('\n').find((line) => /^\s+at /.test(line)) ?? ''
@@ -325,8 +387,8 @@ describe('the options of a diff', () => {
   it('a method taken off an instance uses the defaults, as Node\'s does', () => {
     const cases: Array<readonly [string, (api: Api) => unknown]> = []
     for (const [label, left, right] of shapes) {
-      cases.push([`deepStrictEqual ${label}`, (api) => { const { deepStrictEqual } = new api.Assert({ diff: 'full' } as ConstructorParameters<Api['Assert']>[0]); deepStrictEqual(left, right) }])
-      cases.push([`strictEqual ${label}`, (api) => { const { strictEqual } = new api.Assert({ diff: 'full' } as ConstructorParameters<Api['Assert']>[0]); strictEqual(left, right) }])
+      cases.push([`deepStrictEqual ${label}`, (api) => { const { deepStrictEqual }: { deepStrictEqual: (a: unknown, b: unknown) => void } = new api.Assert({ diff: 'full' } as ConstructorParameters<Api['Assert']>[0]); deepStrictEqual(left, right) }])
+      cases.push([`strictEqual ${label}`, (api) => { const { strictEqual }: { strictEqual: (a: unknown, b: unknown) => void } = new api.Assert({ diff: 'full' } as ConstructorParameters<Api['Assert']>[0]); strictEqual(left, right) }])
     }
     expect(compare(cases)).toEqual([])
   })
