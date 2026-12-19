@@ -191,7 +191,7 @@
         {
           "level": "partial",
           "members": ["createReadStream", "createWriteStream"],
-          "note": "Answer an `fs.ReadStream` or `fs.WriteStream`. The `fs` and `signal` options are ignored, and a `FileHandle` given as `fd` is used by its descriptor number.",
+          "note": "Answer an `fs.ReadStream` or `fs.WriteStream`. The `fs` and `signal` options are ignored, and a `FileHandle` given as `fd` is read and written itself and kept open until the stream ends, as in Node.",
           "report": "the fs and signal options are ignored",
           "absent": false
         },
@@ -310,7 +310,7 @@
         {
           "level": "different",
           "members": ["ReadStream", "WriteStream", "FileReadStream", "FileWriteStream"],
-          "note": "`FileReadStream` and `FileWriteStream` are the same classes, as in Node. They are constructors that a library can call with `apply(this, arguments)` and subclass with its own `open()`, as graceful-fs and fs-extra do, and a `class` can extend them. They derive from the page's `stream`, which has no `_construct`, so a class opens its file itself (or waits for the `open()` that replaced its own) and destroys itself at the end, at `finish` and on an error. The `fs` and `signal` options are ignored, and a `FileHandle` given as `fd` is used by its descriptor number.",
+          "note": "`FileReadStream` and `FileWriteStream` are the same classes, as in Node. They are constructors that a library can call with `apply(this, arguments)` and subclass with its own `open()`, as graceful-fs and fs-extra do, and a `class` can extend them. They derive from the page's `stream`, which has no `_construct`, so a class opens its file itself (or waits for the `open()` that replaced its own) and destroys itself at the end, at `finish` and on an error. The `fs` and `signal` options are ignored, and a `FileHandle` given as `fd` is read and written itself and kept open until the stream ends, as in Node.",
           "report": "built on the page's stream, which has no _construct",
           "absent": false
         },
