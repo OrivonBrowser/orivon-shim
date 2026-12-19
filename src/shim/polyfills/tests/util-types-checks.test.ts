@@ -1,4 +1,4 @@
-// The 30 `util/types` checks the table files as full, and `isPromise`, each read against Node's own over every kind of value a program
+// The `util/types` checks the table files as full, and `isPromise`, each read against Node's own over every kind of value a program
 // hands one: a primitive, a plain object, a boxed primitive, each typed array, a buffer, a collection and its
 // iterators, a generator, a promise, a regular expression, a date and `arguments`, then over an object that only carries
 // the tag, the prototype or the Proxy of a kind (Node reads the internal slot: it answers false for all of them, and for
@@ -19,6 +19,8 @@ const typesRows = table.modules.find((module) => module.name === 'util/types')?.
 const fullChecks = typesRows.filter((row) => row.level === 'full').flatMap((row) => row.members)
 /** The checks held to Node's answers over every value: the full ones, and `isPromise`, whose few differences are named in its row. */
 const EXACT = [...fullChecks, 'isPromise']
+/** How many checks the table files as full: the integrator's `isKeyObject` makes it one more. */
+const FULL_CHECKS = 34
 /** The three whose intrinsics have no method that leaves the value alone: filed as different. */
 const BY_ADVANCING = ['isGeneratorObject', 'isMapIterator', 'isSetIterator']
 
@@ -37,6 +39,9 @@ const VALUES: Record<string, unknown> = {
   object: {},
   array: [],
   function: () => {},
+  asyncFunction: async () => {},
+  generatorFunction: function * () {},
+  asyncGeneratorFunction: async function * () {},
   arguments: args(),
   date: new Date(0),
   regexp: /x/,
@@ -54,6 +59,7 @@ const VALUES: Record<string, unknown> = {
   uint32: new Uint32Array(2),
   float32: new Float32Array(2),
   float64: new Float64Array(2),
+  float16: new Float16Array(2),
   bigInt64: new BigInt64Array(2),
   bigUint64: new BigUint64Array(2),
   buffer: Buffer.from('ab'),
@@ -71,9 +77,9 @@ const VALUES: Record<string, unknown> = {
   bigintObject: Object(1n)
 }
 
-const TAGGED = ['Map', 'Set', 'Date', 'RegExp', 'ArrayBuffer', 'SharedArrayBuffer', 'Promise', 'DataView', 'Int8Array', 'Uint8Array', 'Float64Array',
+const TAGGED = ['Float16Array', 'AsyncFunction', 'GeneratorFunction', 'AsyncGeneratorFunction', 'Map', 'Set', 'Date', 'RegExp', 'ArrayBuffer', 'SharedArrayBuffer', 'Promise', 'DataView', 'Int8Array', 'Uint8Array', 'Float64Array',
   'BigInt64Array', 'WeakMap', 'WeakSet', 'Map Iterator', 'Set Iterator', 'Generator', 'Arguments', 'Number', 'String', 'Boolean', 'Symbol', 'BigInt']
-const PROTOTYPES = [Map, Set, Date, RegExp, ArrayBuffer, SharedArrayBuffer, Promise, DataView, Int8Array, Uint8Array, Float64Array, BigInt64Array,
+const PROTOTYPES = [Float16Array, Map, Set, Date, RegExp, ArrayBuffer, SharedArrayBuffer, Promise, DataView, Int8Array, Uint8Array, Float64Array, BigInt64Array,
   WeakMap, WeakSet, Number, String, Boolean, Symbol, BigInt, Error].map((kind) => kind.prototype as object)
 
 /**
@@ -88,8 +94,8 @@ const IMPOSTORS: Record<string, unknown> = {
 }
 
 describe('util/types, the checks the table files as full', () => {
-  it('name the 30 the table lists, all functions', () => {
-    expect(fullChecks).toHaveLength(30)
+  it('name the checks the table lists, all functions', () => {
+    expect(fullChecks).toHaveLength(FULL_CHECKS)
     expect(fullChecks.filter((name) => typeof (types as Record<string, unknown>)[name] !== 'function')).toEqual([])
   })
 
@@ -126,7 +132,7 @@ describe('util/types, a value that only looks like the kind', () => {
     expect(rows[0]?.note).toMatch(/anything that carries the (string )?tag/)
     expect(rows[0]?.note).toContain('Proxy')
     expect(fullChecks).not.toEqual(expect.arrayContaining(BY_ADVANCING))
-    expect(fullChecks).toHaveLength(30)
+    expect(fullChecks).toHaveLength(FULL_CHECKS)
   })
 
   it('files isPromise as different, and the note names what answers otherwise: no prototype, a constructor that is no function, a Proxy\'s trap', () => {
@@ -138,7 +144,7 @@ describe('util/types, a value that only looks like the kind', () => {
     expect(rows[0]?.note).toMatch(/still reported/)
   })
 
-  it('answers as Node does for an impostor of each of the 30 a slot can tell and for isPromise: a tag, a prototype or a Proxy of the kind is not one', () => {
+  it('answers as Node does for an impostor of each of the full checks and for isPromise: a tag, a prototype or a Proxy of the kind is not one', () => {
     const differ = EXACT.flatMap((name) => {
       const shim = (types as unknown as Record<string, (value: unknown) => boolean>)[name]
       const real = (nodeTypes as unknown as Record<string, (value: unknown) => boolean>)[name]

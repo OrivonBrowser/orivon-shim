@@ -1391,10 +1391,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["callbackify", "deprecate"],
-          "note": "`callbackify` passes a falsy rejection as `null`. `deprecate` warns once through `console.error`, never `process.emitWarning`.",
-          "report": "a falsy rejection is null, the warning is console.error",
+          "note": "`deprecate` warns through `process.emitWarning`, so what is printed is that function's. Its fourth argument, `useEmitSync`, has no effect.",
+          "report": "",
           "absent": false
         },
         {
@@ -1419,9 +1419,9 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["types"],
-          "note": "The same object as `util/types`.",
+          "note": "The same object as `util/types`, so each check answers as it does there.",
           "report": "see util/types",
           "absent": false
         },
@@ -1454,14 +1454,27 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": [
-            "toUSVString", "getSystemErrorName", "getSystemErrorMap", "getSystemErrorMessage", "aborted",
-            "transferableAbortController", "transferableAbortSignal", "_errnoException",
-            "_exceptionWithHostPort"
+            "toUSVString", "getSystemErrorName", "getSystemErrorMap", "getSystemErrorMessage",
+            "_errnoException", "_exceptionWithHostPort"
           ],
-          "note": "Each reads as a function that refuses when called, so a test such as `if (util.styleText)` is true and the call then refuses.",
-          "report": "not built: a call throws by name",
+          "note": "The error table is Linux x64's, the platform this package reports, whatever system the page runs on.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["aborted"],
+          "note": "Resolves when the signal aborts while `resource` is alive, holding `resource` weakly. It stops listening when an earlier listener of the same abort event calls `stopImmediatePropagation()`, where Node's keeps listening.",
+          "report": "stopped by an earlier listener's stopImmediatePropagation",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["transferableAbortController", "transferableAbortSignal"],
+          "note": "The signal is marked and validated as Node does, but posting one through a `MessagePort` still throws the platform's `DataCloneError`: `postMessage` is the platform's, and its structured clone cannot carry an `AbortSignal`.",
+          "report": "posting the signal through a MessagePort still throws",
           "absent": false
         }
       ]
@@ -1500,10 +1513,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["isAsyncFunction", "isGeneratorFunction", "isNativeError"],
-          "note": "`isAsyncFunction` and `isGeneratorFunction` are `false` for an `async function*`, and `isNativeError` is `true` for `Object.create(Error.prototype)`.",
-          "report": "wrong for async generators and look-alike errors",
+          "note": "`isAsyncFunction` and `isGeneratorFunction` read the function's source text. `isNativeError` is `Error.isError`; an engine without it is asked through a structured clone, which answers `false` for an error with no built-in `Error` in its prototype chain, one whose `name` is a getter that throws and one whose `cause` cannot be cloned.",
+          "report": "",
           "absent": false
         },
         {
@@ -1514,10 +1527,17 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["isCryptoKey", "isFloat16Array"],
-          "note": "Refuse by name.",
-          "report": "not built: a call throws by name",
+          "level": "full",
+          "members": ["isFloat16Array"],
+          "note": "`false` for every value in an engine that has no `Float16Array`.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["isCryptoKey"],
+          "note": "Asks the platform's `CryptoKey`, so a Proxy of a key is not one, where Node's check passes a Proxy through and answers `true`. `false` for every value in an engine that has no `CryptoKey`.",
+          "report": "false for a Proxy of a key",
           "absent": false
         },
         {
