@@ -27,12 +27,14 @@ class CopyHandle implements ZlibHandle {
   resets = 0
   failWith: [string, number, string] | undefined
   trailerDone = false
+  readonly flags: number[] = []
   readonly writeState = new Uint32Array(2)
   onerror: ZlibHandle['onerror']
 
   constructor (readonly finishFlag: number) {}
 
   writeSync (flushFlag: number, input: Uint8Array, inOff: number, inLen: number, out: Uint8Array, outOff: number, outLen: number): void {
+    this.flags.push(flushFlag)
     if (this.failWith !== undefined) {
       this.onerror?.call(this, ...this.failWith)
       return
@@ -151,6 +153,18 @@ describe('ZlibBase as a stream', () => {
     expect(text(chunks)).toBe('part one!')
   })
 
+  it('flush(level) reaches the handle as that flush level, and flush() as the default full flush, through the stream the page has', async () => {
+    const stream = makeCopyStream(undefined)
+    stream.on('data', () => undefined)
+    stream.write('a')
+    for (const level of [undefined, 2, 1, 5, 0]) {
+      await new Promise<void>((resolve) => { if (level === undefined) stream.flush(() => resolve()); else stream.flush(level, () => resolve()) })
+    }
+    stream.end()
+    await new Promise<void>((resolve) => stream.on('close', resolve))
+    expect(stream.handleForTest.flags).toEqual([0, 3, 2, 1, 5, 0, 4])
+  })
+
   it('flush() on a stream that has ended waits for end, and on one that finished calls back at once', async () => {
     const stream = makeCopyStream(undefined)
     const done = collect(stream)
@@ -264,6 +278,17 @@ describe('ZlibBase one-shot helpers', () => {
     expect(Object.keys(info)).toEqual(['buffer', 'engine'])
     expect(String(info.buffer)).toBe('abc!')
     expect(info.engine._handle).toBeNull()
+  })
+
+  it('the callback form refuses input that is no bytes with the message Node gives', () => {
+    for (const value of [5, {}, [], true]) {
+      let ours: Error | undefined
+      try { zlibBuffer(makeCopyStream(undefined), value, () => undefined) } catch (error) { ours = error as Error }
+      let theirs: Error | undefined
+      try { (nodeZlib.deflate as (...args: unknown[]) => void)(value, () => undefined) } catch (error) { theirs = error as Error }
+      expect(ours?.message).toBe(theirs?.message)
+      expect((ours as Error & { code: string }).code).toBe('ERR_INVALID_ARG_TYPE')
+    }
   })
 
   it('the callback form refuses a missing callback as Node does', () => {

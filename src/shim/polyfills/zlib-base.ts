@@ -215,6 +215,10 @@ export function zlibBuffer (engine: ZlibBaseStream, buffer: unknown, callback: u
   } else if (isAnyArrayBuffer(input)) {
     input = Buffer.from(input as ArrayBuffer)
   }
+  // `end(undefined)` and `end(null)` end the stream with no data; any other input that is no bytes is the stream's own refusal.
+  if (input !== undefined && input !== null && typeof input !== 'string' && !ArrayBuffer.isView(input)) {
+    throw invalidArgType('chunk', 'of type string or an instance of Buffer, TypedArray, or DataView', input)
+  }
   engine.buffers = null
   engine.nread = 0
   engine.cb = callback as ZlibBaseStream['cb']
@@ -306,6 +310,8 @@ function ZlibBaseImpl (this: ZlibBaseStream, opts: ZlibBaseOptions | undefined, 
   this._rejectGarbageAfterEnd = options?.rejectGarbageAfterEnd === true
 }
 
+// The function is `ZlibBaseImpl` here only because `ZlibBase` is the name of its typed export.
+Object.defineProperty(ZlibBaseImpl, 'name', { value: 'ZlibBase', configurable: true })
 export const ZlibBase = ZlibBaseImpl as unknown as ZlibBaseConstructor
 Object.setPrototypeOf(ZlibBaseImpl.prototype, Transform.prototype)
 Object.setPrototypeOf(ZlibBaseImpl, Transform)
@@ -345,12 +351,35 @@ function maxFlush (a: number, b: number): number {
   return flushiness[a]! > flushiness[b]! ? a : b
 }
 
-// The zero-length buffers `flush()` writes to put a flush into the write sequence.
-const kFlushBuffers: Array<Uint8Array & { [kFlushFlag]?: number }> = []
-for (const flushFlag of kFlushFlagList) {
-  const marker: Uint8Array & { [kFlushFlag]?: number } = Buffer.from(new ArrayBuffer(0))
-  marker[kFlushFlag] = flushFlag
-  kFlushBuffers[flushFlag] = marker
+/** The Buffer class the page's `stream` hands to `_transform`, found by writing a string to a probe stream: a bundle gives the stream package and this module one class, but a stream package loaded on its own (a test) may have its own, and it replaces a chunk of any other class with a copy that has lost the mark a flush carries. */
+let streamBufferClass: { from: (buffer: ArrayBuffer) => Uint8Array } | undefined
+function streamBuffer (): NonNullable<typeof streamBufferClass> {
+  if (streamBufferClass === undefined) {
+    let found: unknown
+    const probe = new (Transform as unknown as new (options: object) => { write: (chunk: string) => void, destroy: () => void })({
+      transform (chunk: { constructor: unknown }, _encoding: string, callback: () => void) {
+        found = chunk.constructor
+        callback()
+      }
+    })
+    probe.write('x')
+    probe.destroy()
+    streamBufferClass = (typeof found === 'function' && typeof (found as { from?: unknown }).from === 'function' ? found : Buffer) as NonNullable<typeof streamBufferClass>
+  }
+  return streamBufferClass
+}
+
+// The zero-length buffers `flush()` writes to put a flush into the write sequence, made on first use, one per level.
+const kFlushBuffers: Array<(Uint8Array & { [kFlushFlag]?: number }) | undefined> = []
+function flushBuffer (level: unknown): Uint8Array | undefined {
+  if (typeof level !== 'number' || !kFlushFlagList.includes(level)) return undefined
+  let marker = kFlushBuffers[level]
+  if (marker === undefined) {
+    marker = streamBuffer().from(new ArrayBuffer(0)) as Uint8Array & { [kFlushFlag]?: number }
+    marker[kFlushFlag] = level
+    kFlushBuffers[level] = marker
+  }
+  return marker
 }
 
 proto.flush = function (this: ZlibBaseStream, kind?: number | Callback, callback?: Callback): void {
@@ -366,7 +395,7 @@ proto.flush = function (this: ZlibBaseStream, kind?: number | Callback, callback
   } else if (isWritableEnded(this)) {
     if (done !== undefined) this.once('end', done)
   } else {
-    this.write(kFlushBuffers[level as number], '', done)
+    this.write(flushBuffer(level), '', done)
   }
 }
 
