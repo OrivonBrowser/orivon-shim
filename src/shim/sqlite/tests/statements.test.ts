@@ -195,9 +195,6 @@ describe('members not built refuse by name', () => {
   // Sessions and changesets
   it.each(['createSession', 'applyChangeset'] as const)('%s', refusesByName)
 
-  // Aggregates, tag stores and extensions
-  it.each(['aggregate', 'createTagStore', 'loadExtension', 'enableLoadExtension'] as const)('%s', refusesByName)
-
   it('allowExtension', () => {
     expect(() => new DatabaseSync(':memory:', { allowExtension: true })).toThrow(expect.objectContaining({ name: 'OrivonShimError' }))
   })

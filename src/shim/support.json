@@ -2099,15 +2099,15 @@
         {
           "level": "partial",
           "members": ["DatabaseSync"],
-          "note": "Open a database file only in a forked child or an isolated Worker, without WAL. `aggregate` throws.",
+          "note": "Open a database file only in a forked child or an isolated Worker, without WAL. `allowExtension: true` throws, since a native extension cannot be loaded into WebAssembly.",
           "report": "a file database needs a forked child or Worker",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["StatementSync"],
-          "note": "Open a database file only in a forked child or an isolated Worker, without WAL. `aggregate` throws.",
-          "report": "a file database needs a forked child or Worker",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
