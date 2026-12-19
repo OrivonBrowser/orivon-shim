@@ -4,19 +4,13 @@
 // the class, `code`, `name`, `message`, `generatedMessage` and `operator` of what it threw, and whether `actual` and
 // `expected` are the very values the call was given.
 //
-// The error these functions raise is `AssertionError`, whose message layout (the diff of two objects) is the business of
-// `assert/assertion-error.ts` and its own tests. So that this file proves what is `expected-error.ts`'s alone (which
-// check runs, which error is raised, the options handed to the AssertionError and the messages made here), the
-// AssertionError is Node's own class unless `ORIVON_ASSERT_B_SHIM_ERROR=1` asks for the shim's: the pair as built.
+// The error these functions raise is `AssertionError` of `assert/assertion-error.ts`, whose message layout (the diff of two
+// objects) is tested with it: here the whole is held to Node's, so the class, the options handed to it and the messages made
+// in `expected-error.ts` are checked together.
 
 import * as nodeAssert from 'node:assert'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { doesNotReject, doesNotThrow, rejects, throws } from '../assert/expected-error.js'
-
-vi.mock('../assert/assertion-error.js', async (importOriginal) => {
-  if (process.env.ORIVON_ASSERT_B_SHIM_ERROR === '1') return await importOriginal()
-  return { AssertionError: (await import('node:assert')).AssertionError }
-})
 
 const node = nodeAssert as unknown as Record<'throws' | 'doesNotThrow' | 'rejects' | 'doesNotReject', (...args: unknown[]) => unknown>
 

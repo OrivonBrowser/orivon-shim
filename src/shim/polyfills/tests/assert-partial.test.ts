@@ -3,18 +3,13 @@
 // diff modes, with and without a message, over passing and failing pairs of every kind of value. Whether a pair is contained
 // is `deep-equal.ts`'s and tested with it (`comparisons-node.test.ts`); here is what the function does with the answer.
 //
-// The error is an AssertionError whose message is a diff: its layout is `assert/assertion-error.ts`'s, so the AssertionError
-// is Node's own class unless `ORIVON_ASSERT_B_SHIM_ERROR=1` asks for the shim's: the pair as built.
+// The error is an AssertionError whose message is a diff, built by `assert/assertion-error.ts`: the two are held to Node's
+// together.
 
 import * as nodeAssert from 'node:assert'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { kOptions } from '../assert/options.js'
 import { partialDeepStrictEqual } from '../assert/partial.js'
-
-vi.mock('../assert/assertion-error.js', async (importOriginal) => {
-  if (process.env.ORIVON_ASSERT_B_SHIM_ERROR === '1') return await importOriginal()
-  return { AssertionError: (await import('node:assert')).AssertionError }
-})
 
 type Diff = 'simple' | 'full'
 const { Assert } = nodeAssert as unknown as { Assert: new (options: { diff?: Diff }) => { partialDeepStrictEqual: (...args: unknown[]) => void } }

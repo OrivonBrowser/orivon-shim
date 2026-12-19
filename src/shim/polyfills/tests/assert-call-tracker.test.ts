@@ -2,18 +2,12 @@
 // and without an exact count, what the wrapped function does, `report`, `verify`, `getCalls`, `reset` and the arguments each
 // refuses. The deprecation warning (DEP0173) is `assert.ts`'s, so Node's own is silenced for the comparison.
 //
-// `verify` raises an AssertionError that carries every mismatch as numbered properties; its construction is
-// `assert/assertion-error.ts`'s, so the AssertionError is Node's own class unless `ORIVON_ASSERT_B_SHIM_ERROR=1` asks for the
-// shim's: the pair as built.
+// `verify` raises an AssertionError that carries every mismatch as numbered properties, built by
+// `assert/assertion-error.ts`: the two are held to Node's together.
 
 import * as nodeAssert from 'node:assert'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { CallTracker } from '../assert/call-tracker.js'
-
-vi.mock('../assert/assertion-error.js', async (importOriginal) => {
-  if (process.env.ORIVON_ASSERT_B_SHIM_ERROR === '1') return await importOriginal()
-  return { AssertionError: (await import('node:assert')).AssertionError }
-})
 
 type Tracker = InstanceType<typeof CallTracker>
 const NodeCallTracker = (nodeAssert as unknown as { CallTracker: new () => Tracker }).CallTracker

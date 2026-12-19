@@ -28,7 +28,6 @@
 
 import { nodeModule } from './module-proxy.js'
 import { deprecate } from './util-deprecate.js'
-// assert-a
 import { constructCallRequired, validateOneOf } from './assert/argument-errors.js'
 import { AssertionError } from './assert/assertion-error.js'
 import {
@@ -50,7 +49,6 @@ import {
 import { okMethod } from './assert/ok-method.js'
 import { kOptions, nullPrototype } from './assert/options.js'
 import type { AssertOptions } from './assert/options.js'
-// assert-b
 import { CallTracker as UndeprecatedCallTracker } from './assert/call-tracker.js'
 import {
   doesNotReject,
@@ -135,13 +133,11 @@ methods.deepStrictEqual = deepStrictEqual
 methods.notDeepStrictEqual = notDeepStrictEqual
 methods.strictEqual = strictEqual
 methods.notStrictEqual = notStrictEqual
-// assert-b
 methods.partialDeepStrictEqual = partialDeepStrictEqual
 methods.throws = throws
 methods.rejects = rejects
 methods.doesNotThrow = doesNotThrow
 methods.doesNotReject = doesNotReject
-// assert-a
 methods.ifError = ifError
 methods.match = match
 methods.doesNotMatch = doesNotMatch
@@ -176,11 +172,9 @@ type StrictModule = typeof strictFunction & Members & { strict: StrictModule }
 // `assert` is `ok`, as `require('assert')` is in Node, and each member is set on it in Node's order.
 const assert = ok as AssertModule
 assert.AssertionError = AssertionError
-// assert-b
 // The class reads and constructs as the wrapper that warns once, as Node's does, under `assert.CallTracker` and as a named export.
 const CallTracker = deprecate(UndeprecatedCallTracker as unknown as (...args: unknown[]) => unknown, 'assert.CallTracker is deprecated.', 'DEP0173') as unknown as typeof UndeprecatedCallTracker
 assert.CallTracker = CallTracker
-// assert-a
 // `assert.ok` is the module itself, and the module is the wrapper that names a member it lacks, so `assert.ok === assert`
 // holds of what an app imports.
 const assertModule = nodeModule('assert', assert)
@@ -210,14 +204,16 @@ assert.Assert = AssertClass
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/assert.js'
 
-// assert-a
 export {
   AssertClass as Assert,
   AssertionError,
   assertModule as ok,
+  CallTracker,
   deepEqual,
   deepStrictEqual,
   doesNotMatch,
+  doesNotReject,
+  doesNotThrow,
   equal,
   fail,
   ifError,
@@ -226,16 +222,10 @@ export {
   notDeepStrictEqual,
   notEqual,
   notStrictEqual,
-  strict,
-  strictEqual
-}
-// assert-b
-export {
-  CallTracker,
-  doesNotReject,
-  doesNotThrow,
   partialDeepStrictEqual,
   rejects,
+  strict,
+  strictEqual,
   throws
 }
 

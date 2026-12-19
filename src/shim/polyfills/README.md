@@ -203,5 +203,5 @@ not either; `partialDeepStrictEqual` reads it from the instance it was taken fro
 `CallTracker` refuses `calls` while `process._exiting` is true, read when it is called. `rejects` and `doesNotReject` accept what
 `util.types.isPromise` accepts (and an object with a `then` and a `catch`), so a promise whose prototype was removed is refused.
 The tests (`tests/assert-expected-error.test.ts`, `assert-call-tracker.test.ts`, `assert-partial.test.ts`) run each call on
-Node's `assert` beside it, over every kind of thrown value against every kind of `expected` and message, and use Node's own
-`AssertionError` unless `ORIVON_ASSERT_B_SHIM_ERROR=1` asks for this build's, so what they prove is these files' own.
+Node's `assert` beside it, over every kind of thrown value against every kind of `expected` and message, so the errors they raise
+are held to Node's with this build's `AssertionError`.

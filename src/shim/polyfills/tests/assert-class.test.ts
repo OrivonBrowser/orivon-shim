@@ -217,9 +217,7 @@ describe('assert.CallTracker', () => {
 
   it('warns once with DEP0173 when it is used', () => {
     const emit = vi.spyOn(process, 'emitWarning').mockImplementation(() => undefined)
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try { new shim.CallTracker() } catch { /* a stand-in that refuses by name still warns first */ }
-    }
+    for (let attempt = 0; attempt < 2; attempt++) new shim.CallTracker()
     expect((emit.mock.calls as unknown[][]).filter((call) => call[2] === 'DEP0173')).toEqual([['assert.CallTracker is deprecated.', 'DeprecationWarning', 'DEP0173']])
   })
 })
