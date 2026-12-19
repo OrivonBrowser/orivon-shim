@@ -58,6 +58,47 @@ bound, 64, at a time, in order). A socket destroyed while it is connecting abort
 The queue stays for the dials nobody abandons: a program that dials hundreds of silent addresses and waits on them
 would otherwise fill the origin's slots and fail its file calls. A socket destroyed while its dial waits is never dialled.
 
+**A connect that names a `lookup`, or a `family` of 4 or 6, resolves its host in the shim**
+([`connect-lookup.ts`](connect-lookup.ts)), in Node's order and with Node's events and errors: the options are checked,
+the lookup is called as `lookup(host, { family, hints, all? }, callback)`, `'lookup'` is emitted for each answer, and the
+addresses are dialled one at a time with `connectionAttempt`, `connectionAttemptFailed` and `connectionAttemptTimeout`,
+each address but the last given `autoSelectFamilyAttemptTimeout` ms (`net.setDefaultAutoSelectFamily*` set the defaults,
+[`auto-select-family.ts`](auto-select-family.ts)). Several failures are one `AggregateError`. Any other connect gives
+the name to the browser, which resolves it, checks every answer against the grants and tries the addresses itself.
+The grants are why the two differ: a grant of a host name authorises the name, never an address it resolved to, so an
+address the connect picks is judged by the grants that cover that address, and one that names only the host refuses it
+as `EACCES`, as it would any connect to that address. Then the connect goes on by the name, and the browser picks the
+address, so the family is kept only under a grant that covers the address (`*`, or the address itself). That holds for a
+`family` with no `lookup`, which asks the shim's own `dns.lookup` (and a refused lookup goes on by the name too), and for an
+app's own `lookup` whose refused address is one of the name's own, found with `orivon.net.lookup`, as a caching or
+forwarding lookup answers; an address the name does not resolve to (a lookup that pins or redirects) stays refused. A refusal
+that goes on by the name is no failed attempt and emits no `connectionAttemptFailed`. The `dns.lookup` of the shim passed as
+`lookup` is the default. A lookup that throws
+ends the socket with its error, where Node throws out of `connect`. `localAddress` and `localPort` are checked as Node
+checks them and not sent: `orivon.net.connect` binds no local end. A TLS socket is always dialled by name, because the
+browser verifies the certificate for the name it is given.
+
+**The `blockList` option screens the addresses this folder can see, and checks the one the browser picks once it is connected**
+([`block-list-option.ts`](block-list-option.ts)). `net.connect`, `new net.Socket`, `net.createServer` and `tls.createServer`
+take a `net.BlockList`, check it as Node does (a falsy value is no option, any other value that is no `BlockList` is
+`ERR_INVALID_ARG_TYPE`) and keep it as the `blockList` property, which is read again at each connect and each accept.
+`tls.connect` takes none, as in Node, where a `TLSSocket` hands `net.Socket` a fixed set of options. A connect checks each
+address it is about to dial before it dials it: an IP address host, the address a `lookup` or a `family` picked, each
+address of a name, in Node's order and with Node's events. A lone listed address ends the connect with `ERR_IP_BLOCKED`
+after its `connectionAttempt`; one of several is a failed attempt that was never made, and the others are tried. A name the
+browser would resolve by itself is looked up by the shim first ([`connect-lookup.ts`](connect-lookup.ts), every address):
+with none listed the browser dials the name as for any connect; with one listed the others are dialled by address, and the
+connect never goes on by the name when a grant refuses an address, because the browser's own pick could be the listed one.
+`localhost` is two addresses to the browser, `127.0.0.1` and `::1`, whichever answers, so a list that holds either one
+refuses the name before any dial. The address the browser picks for a name is one the shim may never have seen (a private
+answer `orivon.net.lookup` hides, a second resolution that differs, a lookup that failed and left the name to the
+browser), so it is checked once connected (`Socket#dialByName`): a handle on a listed address is closed and the socket
+destroyed with `ERR_IP_BLOCKED` before the app sees `connect`, and the connect callback is not called. That address did get
+its TCP handshake, which is the difference from a screen made before the dial. A server checks the remote address of each
+accepted handle after its `maxConnections` check and closes a listed one with no `connection` and no `drop`; a secure
+listener's handle arrives after the broker finished the handshake, so a listed TLS client completes its handshake before it
+is closed. The `http` and `https` modules pass the option on as [`../http/README.md`](../http/README.md) says.
+
 **[`server.ts`](server.ts) and [`dgram-socket.ts`](dgram-socket.ts) map a bind address onto a
 scope, and refuse an address that is neither loopback nor "every interface"**
 ([`../bind-scope.ts`](../bind-scope.ts), `ADR-0034`). `127.0.0.1`, `::1` and `localhost` ask for
@@ -116,3 +157,21 @@ port still get Node's `EADDRINUSE`.
 
 **[`dgram-socket.ts`](dgram-socket.ts) validates a send before the broker sees it**, as Node does:
 the broker's write path drops a malformed datagram silently.
+
+**`BlockList`, `SocketAddress` and `_normalizeArgs` are pure computation and ask for no permission.**
+[`ip-address.ts`](ip-address.ts) reads an address text as libuv does (`uv_ip4_addr`, `uv_ip6_addr`: no leading zero in an
+IPv4 part, a `%zone` cut off), writes it as `uv_inet_ntop` does (`::1:2` is `::0.1.0.2`, the longest run of zero groups
+is `::`), and compares and matches as Node's `node_sockaddr.cc` does, rule for rule, including the ones that look odd: a
+prefix that ends on a whole byte ignores the byte after it, and an IPv4 rule holds the IPv4-mapped form of an address.
+[`socket-address.ts`](socket-address.ts) and [`block-list.ts`](block-list.ts) keep Node's shape: their state sits under
+a symbol (`isSocketAddress` and `isBlockList` ask for it), a rule list is read newest first, and the errors are Node's
+(`ERR_INVALID_ARG_TYPE`, `ERR_INVALID_ARG_VALUE`, `ERR_OUT_OF_RANGE`, `ERR_INVALID_ADDRESS`, with their messages).
+Neither survives `postMessage`, `structuredClone` or `workerData`: the browser copies an object's own string-keyed
+properties and drops its prototype and its symbols, so a copy is a plain object. An IPv6 flow label above 20 bits is a
+RangeError, where Node ends the process on an assertion. [`inspect-value.ts`](inspect-value.ts) writes the values an error
+message quotes as `util.inspect` writes them, for the shapes the messages hold, because the page's `util.inspect` runs no
+custom inspector and breaks lines differently; the classes' own `nodejs.util.inspect.custom` methods use the `inspect` the
+caller passes, so Node's `util.inspect` prints them as Node prints its own.
+`normalizeArgs` in [`args.ts`](args.ts) is Node's `net._normalizeArgs`: the `[options, callback]` pair of `connect`,
+`Socket#connect` and `listen`, marked with a symbol so that `Socket#connect` takes a pair it made as it is, as Node's does.
+A string that reads as a negative number names a pipe there, as in Node.
