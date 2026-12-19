@@ -68,11 +68,16 @@ constants. `graceful-fs` and `random-access-file` read their open flags from it 
 
 **`url`'s file URL conversions are Node's own, over the engine's `URL`** ([`url-file.ts`](url-file.ts)):
 `fileURLToPath`, `fileURLToPathBuffer` and `pathToFileURL` are `lib/internal/url.js` and the path escaping of
-`src/node_url.cc`, with `{ windows }` read as Node reads it, drive letters, UNC hosts (an `xn--` host shown as Unicode
-by [`url-idna.ts`](url-idna.ts)'s decoder, the one the domain conversion uses), an encoded separator refused, and Node's errors. A call with no `windows` answers
+`src/node_url.cc`, with `{ windows }` read as Node reads it, drive letters, UNC hosts (shown as `domainToUnicode` shows them),
+an encoded separator refused, and Node's errors. A call with no `windows` answers
 as Node does on Linux, as the app's `process.platform` says, whatever the host runs. A UNC path whose host the URL
 parser refuses throws `ERR_INVALID_URL`, where Node aborts the process. The parser is the engine's, so what Chromium and
-Node's ada disagree on is a difference these functions carry, as `URL` and `URLPattern` do (both the engine's own).
+Node's ada disagree on is a difference these functions carry, as `URL` and `URLPattern` do (both the engine's own): a file URL
+string with a `C|` drive letter, four slashes after `file:`, `..` past a drive letter or `C:` as a host reads differently in
+Chromium, and a `URL` whose host is `localhost` is read as an empty host. The domain conversions in [`url-idna.ts`](url-idna.ts)
+check every `xn--` label themselves, since Chromium's host parser takes an ASCII one as it stands, and the table
+[`support.json`](../support.json) files `domainToASCII`, `domainToUnicode` and `URLPattern` as different for what a run in
+Chromium measures.
 `urlToHttpOptions` is in [`url.ts`](url.ts).
 
 **`os` answers as a Linux x64 machine.** [`os.ts`](os.ts) keeps `platform()`, `type()` and `arch()` equal to
