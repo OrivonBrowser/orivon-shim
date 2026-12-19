@@ -187,7 +187,10 @@ class Membrane {
   private copyObject (value: object, to: Realm, crossed: (part: unknown) => unknown, seen: Seen): object {
     const copy = getPrototypeOf(value) === null ? to.Object.create(null) as object : new to.Object() as object
     seen.set(value, copy)
-    for (const key of Object.keys(value)) Reflect.defineProperty(copy, key, { value: crossed(Reflect.get(value, key)), writable: true, enumerable: true, configurable: true })
+    for (const key of Object.keys(value)) {
+      // orivon:locked-global -- `copy` is a plain object made for the other realm, never a page global; each key is the original's own, and the property is writable, enumerable and configurable
+      Reflect.defineProperty(copy, key, { value: crossed(Reflect.get(value, key)), writable: true, enumerable: true, configurable: true })
+    }
     return copy
   }
 
@@ -231,6 +234,7 @@ class Membrane {
       if (typeof key !== 'string') continue
       const descriptor = Object.getOwnPropertyDescriptor(value, key)
       const part = descriptor !== undefined && 'value' in descriptor ? descriptor.value : Reflect.get(value, key)
+      // orivon:locked-global -- `copy` is an error made for the other realm, never a page global; each key is the original's own, and the property is writable and configurable
       Reflect.defineProperty(copy, key, { value: this.cross(part, from, to, seen), writable: true, enumerable: descriptor?.enumerable === true, configurable: true })
     }
     const given = Reflect.get(value, 'name')
@@ -344,7 +348,7 @@ class Membrane {
     const guard = <T>(run: () => T): T => {
       try { return run() } catch (error) { throw into(error) }
     }
-    const descriptor = (target: object, key: PropertyKey): PropertyDescriptor | undefined => {
+    const descriptor = (shadow: object, key: PropertyKey): PropertyDescriptor | undefined => {
       const found = Reflect.getOwnPropertyDescriptor(original, key)
       if (found === undefined) return undefined
       const crossed: PropertyDescriptor = 'value' in found
@@ -352,8 +356,9 @@ class Membrane {
         : { get: into(found.get) as () => unknown, set: into(found.set) as (value: unknown) => void, enumerable: found.enumerable === true, configurable: found.configurable === true }
       if (found.configurable === true) return crossed
       // A property the original cannot lose is held by the target too, as a proxy must report it.
-      Reflect.defineProperty(target, key, crossed)
-      return Reflect.getOwnPropertyDescriptor(target, key)
+      // orivon:locked-global -- `shadow` is the stand-in's own proxy target, never a page global; it must hold what the original cannot lose, with the original's attributes
+      Reflect.defineProperty(shadow, key, crossed)
+      return Reflect.getOwnPropertyDescriptor(shadow, key)
     }
     // A function stand-in is called and constructed as its original is; one with no `prototype` of its own is no constructor.
     const target: object = typeof original !== 'function' ? new to.Object() : own(original, 'prototype') ? function () {} : () => {}
@@ -369,6 +374,7 @@ class Membrane {
       set: (_target, key, value, receiver) => guard(() => {
         if (receiver === proxy || setterOf(original, key) !== undefined) return Reflect.set(original, key, back(value))
         // An assignment to an object that inherits from the stand-in makes a property of that object's own, as an ordinary one's does.
+        // orivon:locked-global -- `receiver` is an object an app made, inheriting from the stand-in, never a page global; the property is the ordinary writable, enumerable and configurable one an assignment makes
         return Reflect.defineProperty(receiver as object, key, { value, writable: true, enumerable: true, configurable: true })
       }),
       has: (_target, key) => guard(() => Reflect.has(original, key)),
@@ -380,7 +386,9 @@ class Membrane {
         if ('value' in given) crossed.value = back(given.value)
         if ('get' in given) crossed.get = back(given.get) as () => unknown
         if ('set' in given) crossed.set = back(given.set) as (value: unknown) => void
+        // orivon:locked-global -- passes the descriptor the app gave to `original` as given, so the stand-in adds no lock of its own and `original` is not made a page global by it
         const defined = Reflect.defineProperty(original, key, crossed)
+        // orivon:locked-global -- `shadow` is the stand-in's own proxy target, never a page global; a proxy must hold a property the app made non-configurable, as given
         if (defined && given.configurable === false) Reflect.defineProperty(shadow, key, given)
         return defined
       }),

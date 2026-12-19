@@ -58,6 +58,12 @@ falls back to HTTP/1.1 on the error.
 Node version, Linux's numbering like `node-errors.ts`): the deprecated flat merge of `os`, `fs` and `crypto`
 constants. `graceful-fs` and `random-access-file` read their open flags from it as they evaluate.
 
+**`os` answers as a Linux x64 machine.** [`os.ts`](os.ts) keeps `platform()`, `type()` and `arch()` equal to
+`process`'s, and `userInfo()`, `version()` and `machine()` answer fixed placeholders that agree with them (a user
+that is not root, with the virtual root as its home). `getPriority()` and `setPriority()` check their arguments as
+Node does and keep no priority. `os.constants` and `os.devNull` are Node 24's Linux x64 values, written out as data in
+[`os-constants.ts`](os-constants.ts) and built with Node's own attributes, never read from the host.
+
 **`async_hooks` cannot follow an `await`.** A page has no per-continuation context, so
 [`async-hooks.ts`](async-hooks.ts) keeps one table of current stores. `AsyncLocalStorage#run`
 sets its store for the synchronous run of the callback, and `AsyncResource` captures the table

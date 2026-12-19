@@ -13,6 +13,7 @@ export class SqliteError extends Error {
   }
 }
 // On the prototype and not enumerable, as Node's own error names are: an instance's own keys are `code` alone.
+// orivon:locked-global -- the prototype of an error class an app is handed, never a page global; the property is writable and configurable
 Reflect.defineProperty(SqliteError.prototype, 'name', { value: 'SqliteError', writable: true, configurable: true })
 
 const NOT_OPEN = 'The database connection is not open'
