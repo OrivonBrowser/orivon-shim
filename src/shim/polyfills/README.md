@@ -3,7 +3,7 @@
 **What lives here.** The modules a dependency graph needs just to *evaluate*, independent of any
 capability: wrappers over the `buffer`, `crypto`, `os`, `path`, `stream`, `util` and `zlib` packages, and
 hand-written `assert`, `querystring`, `string_decoder`, `timers`, `url` and `stream/promises`,
-`module` (`createRequire`: a native addon's `.node` path over [`../addon/`](../addon/), and any other file through [`cjs-loader.ts`](cjs-loader.ts)),
+`module` (`Module` and `createRequire`: a native addon's `.node` path over [`../addon/`](../addon/), and any other file through [`module.ts`](module.ts)'s loader),
 `worker_threads` (`Worker` over [`../child-process/`](../child-process/)'s Web Worker runtime,
 `isMainThread`/`parentPort`/`workerData` read at evaluation time) and `vm`
 (code run in the page's own context), and the modules a server's dependency graph asks for as it
@@ -100,6 +100,20 @@ each stands on machinery a loader should not pull into every bundle; `registerBu
 one. Every module's `require` shares one cache, keyed by resolved path. Cycles return the partial
 exports as Node does, and a module that throws is dropped from the cache. Provisional: package
 resolution would settle whether a `node_modules` directory ever appears in an app's own fs.
+
+**`module` is `Module`, the class a `require` is built on** ([`module.ts`](module.ts)): the default export is the constructor
+function itself, as in Node, so `require('module') === require('module').Module`, `new Module(id, parent)` has Node's
+fields and `Module.call(this, id, parent)` works for a library that inherits from it. Its static members are assigned
+in `module.ts`, in four groups of one name per line, so a function an app replaces there (`Module._load`,
+`Module._resolveFilename`, `Module._extensions['.ts']`) is what every later `require` calls. The class is
+[`module-class.ts`](module-class.ts) (`load`, `require`, `_compile`, `parent`, `wrap`, `wrapper`), the order a request is
+answered in [`module-load.ts`](module-load.ts) (`_load`, the `.js`, `.json` and `.node` handlers, `createRequire`, `_preloadModules`, `runMain`), where a
+request is looked for [`module-resolve.ts`](module-resolve.ts), the evaluation of a file's text
+[`cjs-loader.ts`](cjs-loader.ts), and the two points other code hooks into [`module-hooks.ts`](module-hooks.ts):
+`resolveWithHooks` and `loadWithHooks` are the identity while nothing is registered, and `observeLoad` calls each function
+pushed onto `loadObservers` with a file's name and text just before `_compile` evaluates it. A member Node has and this
+package has not built is the generated stand-in of [`generated/module.ts`](generated/module.ts), which refuses by name
+when called.
 
 **`process` is the global, with forwarding named exports** ([`process.ts`](process.ts)): the default
 export is the global itself, so a bundled `require('process') === process`. The named function members
