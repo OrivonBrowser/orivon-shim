@@ -140,9 +140,30 @@ what c-ares refuses before it asks (an empty label, a label past 63 characters, 
 stays `denied`. The answer has no time to live, so `{ ttl: true }` gives `ttl: 0`, the value Node itself gives an answer from
 a hosts file, which tells a cache to ask again. `localhost` and names under it answer loopback without asking the browser,
 as Node does. This path serves a resolver no server was set on; once one was, the query goes to the client below.
+The lookup is the browser's own name resolution, so every name it resolves answers here (the next section).
 
 **[`dns-constants.ts`](dns-constants.ts) holds the 27 values `dns` exports as data**, Node 24's own; `dns/promises` and
 `dns.promises` hold the 24 error codes and not the three hint flags, as Node's do.
+
+### `dns`: names the browser resolves
+
+**While no server is set, an address lookup is the browser's own name resolution.** `lookup`, `dns.promises.lookup`,
+`resolve4`, `resolve6` and `resolve(name[, 'A'])` or `resolve(name, 'AAAA')`, on the module, on `dns.promises` and on a
+`Resolver` that no server was set on, ask `orivon.net.lookup` for the hostname as the app wrote it (a trailing dot is
+dropped, as the browser's name has none) and answer what it answers, in its order. So every name the browser resolves
+answers through Node's ordinary functions, whatever its top-level label: a name under `.eth` does, though no server of the
+root zone holds it. The shim looks at no label's meaning. What it refuses before it asks is what c-ares refuses
+(`EBADNAME`: an empty label, a label past 63 characters, a name past 255, a space, an IPv6 literal), and `localhost` and
+names under it answer loopback without asking. A name the browser cannot resolve fails as one that does not exist
+(`ENOTFOUND`, worded `queryA ENOTFOUND name.eth`).
+
+**A server the app sets takes the call over.** Once `setServers` (the module's, `dns.promises`' for the promise form, or a
+`Resolver`'s own) names a server, `resolve4`, `resolve6` and `resolve` of every type send the question to it, the name as
+the app wrote it, and the browser is not asked; an empty list is no server, so the browser answers again. `lookup` does not
+read the servers, as Node's does not: it asks the browser whether a server is set or not. Every record type other than
+`A` and `AAAA` has no answer from the browser, so it needs servers the app sets.
+[`dns-browser-names.test.ts`](tests/dns-browser-names.test.ts) holds each of these: a stand-in for `orivon.net.lookup` that
+knows `.eth` names and says what it was asked, and a DNS server in the test process for the calls with a server set.
 
 ### `dns`: the DNS client, `Resolver` and `lookupService`
 
