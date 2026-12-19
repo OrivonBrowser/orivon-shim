@@ -138,6 +138,21 @@ export const fromBase64Url = (text: string): Uint8Array => fromBase64(text.repla
 /** One `-----BEGIN label-----` block: its RFC 1421 header lines (`Proc-Type`, `DEK-Info`) and the bytes of its body. */
 export interface PemBlock { label: string, headers: Record<string, string>, body: Uint8Array }
 
+const HEADER_NAME = /^[A-Za-z0-9-]+$/
+const LINE_BREAK = /[\n\r\u2028\u2029]/
+
+/**
+ * The name and the trimmed value of a header line: a name of letters, digits and hyphens, a colon, blanks, and a value that holds no
+ * line break (a blank that is one is skipped with the rest). Split at the first colon and trimmed by the engine's own scans: one
+ * expression for the whole line takes time quadratic in a run of blanks that a lone carriage return follows.
+ */
+function headerOf (line: string): [name: string, value: string] | undefined {
+  const colon = line.indexOf(':')
+  if (colon <= 0 || !HEADER_NAME.test(line.slice(0, colon))) return undefined
+  const value = line.slice(colon + 1).trimStart()
+  return LINE_BREAK.test(value) ? undefined : [line.slice(0, colon), value.trimEnd()]
+}
+
 /** Every block in `text`, in order. A line of other text before or between blocks is skipped, as OpenSSL does. */
 export function readPemBlocks (text: string): PemBlock[] {
   const lines = text.split(/\r?\n/)
@@ -153,8 +168,8 @@ export function readPemBlocks (text: string): PemBlock[] {
     for (i++; i < lines.length; i++) {
       const line = lines[i]!
       if (line.trimEnd() === `-----END ${label}-----`) { closed = true; break }
-      const header = inHeaders ? /^([A-Za-z0-9-]+):\s*(.*)$/.exec(line) : null
-      if (header !== null) { headers[header[1]!] = header[2]!.trim(); continue }
+      const header = inHeaders ? headerOf(line) : undefined
+      if (header !== undefined) { headers[header[0]] = header[1]; continue }
       if (inHeaders && line.trim() === '') { inHeaders = false; continue }
       inHeaders = false
       body.push(line.trim())
