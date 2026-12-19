@@ -2063,11 +2063,28 @@
         },
         {
           "level": "unsupported",
-          "members": [
-            "Module", "runMain", "register", "registerHooks", "findPackageJSON", "findSourceMap", "SourceMap",
-            "getSourceMapsSupport", "setSourceMapsSupport", "enableCompileCache", "flushCompileCache",
-            "getCompileCacheDir", "stripTypeScriptTypes", "syncBuiltinESMExports"
-          ],
+          "members": ["Module", "runMain"],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["_debug", "_load", "_preloadModules"],
+          "note": "Node internals: assigning over one succeeds and nothing ever calls it.",
+          "report": "a patched hook is never called",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["_cache", "_extensions"],
+          "note": "Objects and arrays in Node, but each reads as a function that refuses when called.",
+          "report": "reads a function, not the value",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["findPackageJSON"],
           "note": "Refuses by name when called.",
           "report": "not built: a call throws by name",
           "absent": false
@@ -2075,8 +2092,7 @@
         {
           "level": "unsupported",
           "members": [
-            "_debug", "_findPath", "_initPaths", "_load", "_nodeModulePaths", "_preloadModules",
-            "_resolveFilename", "_resolveLookupPaths"
+            "_findPath", "_initPaths", "_nodeModulePaths", "_resolveFilename", "_resolveLookupPaths"
           ],
           "note": "Node internals: assigning over one succeeds and nothing ever calls it.",
           "report": "a patched hook is never called",
@@ -2084,9 +2100,33 @@
         },
         {
           "level": "unsupported",
-          "members": ["_cache", "_extensions", "_pathCache", "constants", "globalPaths"],
+          "members": ["_pathCache", "globalPaths"],
           "note": "Objects and arrays in Node, but each reads as a function that refuses when called.",
           "report": "reads a function, not the value",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": [
+            "findSourceMap", "SourceMap", "getSourceMapsSupport", "setSourceMapsSupport",
+            "enableCompileCache", "flushCompileCache", "getCompileCacheDir"
+          ],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["constants"],
+          "note": "Objects and arrays in Node, but each reads as a function that refuses when called.",
+          "report": "reads a function, not the value",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["register", "registerHooks", "stripTypeScriptTypes", "syncBuiltinESMExports"],
+          "note": "Refuses by name when called.",
+          "report": "not built: a call throws by name",
           "absent": false
         }
       ]
