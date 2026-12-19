@@ -5,6 +5,7 @@ import nodeVm from 'node:vm'
 import { inspect } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import * as shimVm from '../vm.js'
+import { contextRecordOf, evaluateIn, functionIn, scopeOf } from '../vm-context.js'
 
 type Vm = typeof nodeVm
 
@@ -47,6 +48,10 @@ describe('createContext and isContext', () => {
   same('createContext with an origin that is not a string', (vm) => vm.createContext({}, { origin: 5 } as never))
   same('createContext with codeGeneration that is not an object', (vm) => vm.createContext({}, { codeGeneration: 'x' } as never))
   same('createContext with a bad microtaskMode', (vm) => vm.createContext({}, { microtaskMode: 'x' } as never))
+  same('this of a context made with DONT_CONTEXTIFY is the object itself', (vm) => {
+    const global = vm.createContext(nodeVm.constants.DONT_CONTEXTIFY as never)
+    return [vm.runInContext('this', global) === global, vm.runInContext('var q = 1; this.q', global), (global as { q?: number }).q]
+  })
   it('createContext(DONT_CONTEXTIFY) makes an ordinary object that is its own global', () => {
     // The constant is `vm.constants.DONT_CONTEXTIFY`, a Symbol the contexts read by its description.
     const dontContextify = nodeVm.constants.DONT_CONTEXTIFY
@@ -224,9 +229,95 @@ describe('what a context shows', () => {
     return [script.runInNewContext(), script.runInNewContext()]
   })
   same('this.constructor.constructor reaches the Function of the sandbox\'s realm', (vm) => vm.runInContext('x.constructor.constructor("return typeof process")()', vm.createContext({ x: {} })))
+  same('a let read before its declaration, in the same run', (vm) => vm.runInNewContext('typeof q; let q = 1'))
+  same('a function declared in a context and called from the host sees the context', (vm) => {
+    const sandbox = vm.createContext({ a: 3 })
+    const f = vm.runInContext('(function () { return typeof a + typeof b })', sandbox) as () => string
+    sandbox.b = 1
+    return f()
+  })
+  same('Function made inside a context reads as the engine writes it', (vm) => vm.runInNewContext('typeof Function + Function.name + Function("a", "b", "return a").toString() + Function("return 1").name'))
+  same('a function and Function inside a context are a Function', (vm) => vm.runInNewContext('(function(){}) instanceof Function && Function.prototype === Object.getPrototypeOf(function(){})'))
+  same('an async function reads a name the script declares after it ran', (vm) => {
+    const sandbox = vm.createContext({})
+    const promise = vm.runInContext('var later = 0; async function run () { await null; later = 5; return typeof helper }; function helper() {}; run()', sandbox) as Promise<string>
+    return promise.then((kind) => [kind, sandbox.later])
+  })
+  same('a CommonJS wrapper made in a context and called by the host', (vm) => {
+    const wrapper = vm.runInNewContext('(function (exports, module) { module.exports = [typeof require, typeof exports, typeof console] })', {}) as (exports: object, module: { exports?: unknown }) => void
+    const module: { exports?: unknown } = {}
+    wrapper({}, module)
+    return module.exports
+  })
   same('a syntax error', (vm) => vm.runInNewContext('var ;'))
   same('a let declared twice in one script', (vm) => vm.runInNewContext('let x = 1; let x = 2'))
   same('top-level await, return, yield and import.meta', (vm) => [vm.runInNewContext, vm.runInNewContext, vm.runInNewContext, vm.runInNewContext].map((run, index) => show(() => run(['await 1', 'return 1', 'yield 1', 'import.meta'][index] as string), vm)))
+})
+
+describe('the entry points the rest of the module builds on', () => {
+  it('contextRecordOf finds what createContext made, and nothing else', () => {
+    const sandbox = shimVm.createContext({ a: 1 })
+    expect(contextRecordOf(sandbox)?.sandbox).toBe(sandbox)
+    expect(contextRecordOf({})).toBeUndefined()
+    expect(contextRecordOf(1)).toBeUndefined()
+    expect(contextRecordOf(null)).toBeUndefined()
+  })
+
+  it('evaluateIn runs code in the record, with the options the Script methods give it', () => {
+    const sandbox = shimVm.createContext({ a: 20 })
+    const record = contextRecordOf(sandbox)!
+    expect(evaluateIn(record, 'var b = a + 22; b')).toBe(42)
+    expect((sandbox as { b?: number }).b).toBe(42)
+    try { evaluateIn(record, '\nnull.x', { filename: 'api.js', lineOffset: 4 }) } catch (error) { expect((error as Error).stack).toMatch(/api\.js:6:6/) }
+  })
+
+  it('scopeOf is the object `this` and `globalThis` are in the context', () => {
+    const sandbox = shimVm.createContext({})
+    const record = contextRecordOf(sandbox)!
+    expect(evaluateIn(record, 'this')).toBe(scopeOf(record))
+    expect(evaluateIn(record, 'globalThis')).toBe(scopeOf(record))
+    scopeOf(record).constructor // the global answers like the sandbox it stands in front of
+    expect((scopeOf(record) as { added?: number }).added).toBeUndefined()
+    ;(scopeOf(record) as { added?: number }).added = 1
+    expect((sandbox as { added?: number }).added).toBe(1)
+  })
+
+  it('functionIn makes a function over the context, written as Function writes it or as compileFunction does', () => {
+    const sandbox = shimVm.createContext({ c: 100 })
+    const record = contextRecordOf(sandbox)!
+    const add = functionIn(record, ['a', 'b'], 'return a + b + c')
+    expect(add(1, 2)).toBe(103)
+    expect(add.toString()).toBe('function anonymous(a,b\n) {\nreturn a + b + c\n}')
+    expect(add.name).toBe('anonymous')
+    const compiled = functionIn(record, ['a', 'b'], 'return a + b', { style: 'compiled' })
+    expect(compiled.toString()).toBe(nodeVm.compileFunction('return a + b', ['a', 'b']).toString())
+    expect(compiled.name).toBe('')
+    expect(functionIn(record, [], 'return this')()).toBe(scopeOf(record))
+    expect(functionIn(record, [], '"use strict"; return this')()).toBeUndefined()
+    expect(() => functionIn(record, [], 'return ;;;{')).toThrow(SyntaxError)
+    functionIn(record, [], 'undeclaredByFunction = 5')()
+    expect((sandbox as { undeclaredByFunction?: number }).undeclaredByFunction).toBe(5)
+    expect('undeclaredByFunction' in globalThis).toBe(false)
+  })
+
+  it('the names the engine adds to a script\'s text never reach the sandbox or the page', () => {
+    const sandbox = shimVm.createContext({})
+    shimVm.runInContext('let a = 1; const { b } = { b: 2 }; class K {}; function f () { return import("x").catch(() => 0) }; var v = 1', sandbox)
+    expect(Object.keys(sandbox).sort()).toEqual(['f', 'v'])
+    expect(Object.keys(globalThis).filter((name) => name.startsWith('$ovm'))).toEqual([])
+  })
+
+  it('a name the page defines is not seen by a script, and not created by one', () => {
+    const globals = globalThis as Record<string, unknown>
+    globals.pageOwnedName = 'page'
+    try {
+      expect(shimVm.runInNewContext('typeof pageOwnedName')).toBe('undefined')
+      expect(shimVm.runInNewContext('pageOwnedName = "context"; pageOwnedName')).toBe('context')
+      expect(globals.pageOwnedName).toBe('page')
+    } finally {
+      delete globals.pageOwnedName
+    }
+  })
 })
 
 describe('the calls and their arguments', () => {
@@ -366,6 +457,22 @@ describe('what a page cannot give, against Node', () => {
     const data = new shimVm.Script('1+1').createCachedData()
     expect(data.length).toBe(9)
     expect(new shimVm.Script('1+1+1', { cachedData: data }).cachedDataRejected).toBe(true)
+  })
+  it('a function declared inside a block, and a var in eval text, stay local to the run', () => {
+    for (const code of ['if (true) { function bf () {} }; typeof bf', 'eval("var ev = 1"); typeof ev']) {
+      const sandbox = shim.createContext({})
+      expect(shim.runInContext(code, sandbox)).toMatch(/function|number/)
+      expect(Object.keys(sandbox)).toEqual([])
+      const nodeSandbox = nodeVm.createContext({})
+      nodeVm.runInContext(code, nodeSandbox)
+      expect(Object.keys(nodeSandbox).length).toBe(1)
+    }
+  })
+  it('a frozen sandbox still holds what a script declares in it, as the engine\'s global does', () => {
+    const sandbox = shim.createContext(Object.freeze({}))
+    shim.runInContext('function f () { return 1 }; var v = 2', sandbox)
+    expect(shim.runInContext('f() + v', sandbox)).toBe(3)
+    expect(Object.keys(sandbox)).toEqual([])
   })
   it('the engine\'s timeout is checked and not enforced', () => {
     expect(shim.runInNewContext('1', {}, { timeout: 1 })).toBe(1)

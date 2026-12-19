@@ -165,7 +165,7 @@ function run (record: ContextRecord, text: string, declarations: string, functio
     record.entering = true
   }
   const put = (...pairs: unknown[]): void => {
-    for (let index = 0; index < pairs.length; index += 2) Reflect.set(record.sandbox, pairs[index] as string, pairs[index + 1], record.sandbox)
+    for (let index = 0; index < pairs.length; index += 2) Reflect.set(record.scope, pairs[index] as string, pairs[index + 1], record.scope)
   }
   const lexical = (bindings: Array<[string, () => unknown, (value: unknown) => void]>): void => {
     for (const [name, get, set] of bindings) record.lexical.set(name, { get, set })
@@ -232,10 +232,13 @@ export function functionIn (record: ContextRecord, params: readonly string[], co
 
 /** The `Function` a context's code sees: it makes functions that resolve their names on the context. */
 function makeContextFunction (record: ContextRecord): unknown {
-  const ContextFunction = function Function (...args: unknown[]): unknown {
-    if (!record.codeGeneration.strings) throw new EvalError('Code generation from strings disallowed for this context')
-    const params = args.slice(0, -1).map(String)
-    return functionIn(record, params.length === 0 ? [] : [params.join(',')], args.length === 0 ? '' : String(args[args.length - 1]))
+  // A property of an object literal, so the function is named `Function` whatever a bundler does to a declaration of that name.
+  const { Function: ContextFunction } = {
+    Function: function (...args: unknown[]): unknown {
+      if (!record.codeGeneration.strings) throw new EvalError('Code generation from strings disallowed for this context')
+      const params = args.slice(0, -1).map(String)
+      return functionIn(record, params.length === 0 ? [] : [params.join(',')], args.length === 0 ? '' : String(args[args.length - 1]))
+    }
   }
   ContextFunction.prototype = globalThis.Function.prototype
   return ContextFunction
