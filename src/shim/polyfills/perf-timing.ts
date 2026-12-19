@@ -102,6 +102,7 @@ export function createNodeTiming (source: TimingSource, EntryClass: { prototype:
   class PerformanceNodeTiming {
     constructor () {
       const own = (name: string, get: () => unknown): void => {
+        // orivon:locked-global -- `this` is the PerformanceNodeTiming being built, never a page global; Node gives each field as an enumerable, configurable getter
         Object.defineProperty(this, name, { get, enumerable: true, configurable: true })
       }
       Object.defineProperty(this, 'name', { value: 'node', enumerable: true, configurable: true })
