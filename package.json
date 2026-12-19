@@ -85,7 +85,6 @@
       "minimatch",
       "os-browserify",
       "pako",
-      "path-browserify",
       "stream-browserify",
       "util"
     ]
@@ -101,7 +100,6 @@
     "minimatch": "10.0.3",
     "os-browserify": "^0.3.0",
     "pako": "^3.0.1",
-    "path-browserify": "^1.0.1",
     "stream-browserify": "^3.0.0",
     "util": "^0.12.5"
   },

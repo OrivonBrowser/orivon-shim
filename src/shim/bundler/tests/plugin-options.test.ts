@@ -115,10 +115,10 @@ describe('modules: shared', () => {
     const root = app(`shared-${format}`, { 'main.js': SOURCE })
     const { text, inputs } = await bundle(root, 'main.js', { modules: 'shared' }, format)
     // The module behind the free name `process` is an input of every such build, and in no bundle that never names it.
-    // An `import` of a module whose object answers names it does not own goes through the ES module over the module's stub:
-    // `path` is one, and `fs` is not, since it answers every name Node's has.
+    // An `import` of a module whose object answers names it does not own goes through the ES module over the module's stub
+    // (shared-names.test.ts); neither `fs` nor `path` is one, since each answers every name Node's has.
     expect(inputs.sort()).toEqual([
-      'main.js', 'orivon-shim-free:process', 'orivon-shim-shared-names:path',
+      'main.js', 'orivon-shim-free:process',
       'orivon-shim-shared:electron', 'orivon-shim-shared:events', 'orivon-shim-shared:fs', 'orivon-shim-shared:path'
     ])
     expect(text).not.toContain('runtime.process')
