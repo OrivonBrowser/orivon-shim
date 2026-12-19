@@ -1,7 +1,7 @@
-// The `FileHandle` that `fs.promises.open` returns carries the members of Node's that the package can honour over
-// `orivon.fs`. The table names the ones it lacks: `readLines`, `readv`, `utimes`, `chown`, `getAsyncId` and
-// `readableWebStream` read `undefined` (a library that probes for one takes its fallback), and `createReadStream` and
-// `createWriteStream` exist and refuse by name. Each is read beside the handle Node's `fs/promises` gives.
+// The `FileHandle` that `fs.promises.open` returns carries every member of Node's, read member by member beside the handle
+// Node's `fs/promises` gives: the methods are functions, `fd` is a number, and the handle is an event emitter. What each
+// member does is held by the tests of that member (handle-members, handle-closed, handle-web-stream, handle-streams and
+// handle-read-lines).
 
 import { open as nodeOpen } from 'node:fs/promises'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -15,83 +15,83 @@ import { withNoLinksOrivon } from '../../tests/support/link-table.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 
-const ABSENT = ['readLines', 'readv', 'utimes', 'chown', 'getAsyncId', 'readableWebStream']
-const REFUSED = ['createReadStream', 'createWriteStream']
-const HELD = ['appendFile', 'chmod', 'close', 'datasync', 'read', 'readFile', 'stat', 'sync', 'truncate', 'write', 'writeFile', 'writev']
+const METHODS = [
+  'appendFile', 'chmod', 'chown', 'close', 'createReadStream', 'createWriteStream', 'datasync', 'getAsyncId', 'read', 'readFile',
+  'readLines', 'readableWebStream', 'readv', 'stat', 'sync', 'truncate', 'utimes', 'write', 'writeFile', 'writev'
+]
 
 afterEach(() => {
   delete (globalThis as GlobalWithOrivon).orivon
   vi.resetModules()
 })
 
-async function shimHandle (): Promise<Record<string, unknown>> {
+async function shimHandle (): Promise<Record<string | symbol, unknown>> {
   const fake = createFakeFileHandle(new Uint8Array([1, 2, 3]))
   ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({ fs: { open: async () => fake.handle } } as unknown as Orivon)
   const fs = await import('../promises.js')
-  return await (fs.default as unknown as { open: (path: string, flags: string) => Promise<Record<string, unknown>> }).open('f', 'r')
+  return await (fs.default as unknown as { open: (path: string, flags: string) => Promise<Record<string | symbol, unknown>> }).open('f', 'r')
+}
+
+/** The own and inherited names of a Node handle, `constructor` left out, and the handle itself for the caller to close. */
+async function nodeHandle (): Promise<{ names: string[], symbols: symbol[], close: () => Promise<void> }> {
+  const dir = mkdtempSync(join(tmpdir(), 'orivon-handle-'))
+  writeFileSync(join(dir, 'f'), 'abc')
+  const real = await nodeOpen(join(dir, 'f'), 'r')
+  const names = new Set<string>()
+  const symbols = new Set<symbol>()
+  for (let proto: object | null = real; proto !== null && proto !== Object.prototype; proto = Object.getPrototypeOf(proto) as object | null) {
+    for (const name of Object.getOwnPropertyNames(proto)) if (name !== 'constructor') names.add(name)
+    for (const symbol of Object.getOwnPropertySymbols(proto)) symbols.add(symbol)
+  }
+  return { names: [...names], symbols: [...symbols], close: async () => { await real.close(); rmSync(dir, { recursive: true, force: true }) } }
 }
 
 describe('the FileHandle of fs.promises.open', () => {
-  it.each(ABSENT)('has no %s, where Node\'s does', async (member) => {
-    const dir = mkdtempSync(join(tmpdir(), 'orivon-handle-'))
+  it.each(METHODS)('has %s as a function, where Node\'s does', async (member) => {
+    const node = await nodeHandle()
     try {
-      writeFileSync(join(dir, 'f'), 'abc')
-      const real = await nodeOpen(join(dir, 'f'), 'r')
-      try {
-        expect(typeof (real as unknown as Record<string, unknown>)[member]).toBe('function')
-      } finally {
-        await real.close()
-      }
+      expect(node.names).toContain(member)
     } finally {
-      rmSync(dir, { recursive: true, force: true })
+      await node.close()
     }
-    const handle = await shimHandle()
-    expect(handle[member]).toBeUndefined()
-    expect(member in handle).toBe(false)
-  })
-
-  it.each(REFUSED)('has %s, and a call refuses by name', async (member) => {
     const handle = await shimHandle()
     expect(typeof handle[member]).toBe('function')
-    expect(() => (handle[member] as () => unknown)()).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: `FileHandle#${member}` }))
+    expect(member in handle).toBe(true)
   })
 
-  it('has the rest of the members the table does not name', async () => {
-    const handle = await shimHandle()
-    expect(HELD.filter((member) => typeof handle[member] !== 'function')).toEqual([])
-  })
-
-  /** The own and inherited names of a Node handle and of the package's, `constructor` left out. */
-  async function bothNames (): Promise<{ node: string[], shim: string[] }> {
-    const dir = mkdtempSync(join(tmpdir(), 'orivon-handle-'))
+  it('has every member Node\'s carries beside its event emitter\'s, and no member of Node\'s is left out of the list above', async () => {
+    const node = await nodeHandle()
+    const shim = await shimHandle()
     try {
-      writeFileSync(join(dir, 'f'), 'abc')
-      const real = await nodeOpen(join(dir, 'f'), 'r')
-      try {
-        const names = (target: object): string[] => {
-          const found = new Set<string>()
-          for (let proto: object | null = target; proto !== null && proto !== Object.prototype; proto = Object.getPrototypeOf(proto) as object | null) {
-            for (const name of Object.getOwnPropertyNames(proto)) if (name !== 'constructor') found.add(name)
-          }
-          return [...found]
-        }
-        return { node: names(real), shim: names(await shimHandle()) }
-      } finally {
-        await real.close()
-      }
+      const emitter = new Set(Object.getOwnPropertyNames(EventEmitter.prototype).concat(['_events', '_eventsCount', '_maxListeners']))
+      const carried = node.names.filter((name) => !emitter.has(name))
+      expect(carried.filter((name) => !(name in shim))).toEqual([])
+      expect(carried.filter((name) => name !== 'fd' && !METHODS.includes(name))).toEqual([])
+      expect(typeof shim.fd).toBe('number')
+      expect(node.symbols.map(String)).toContain('Symbol(Symbol.asyncDispose)')
+      expect(typeof shim[Symbol.asyncDispose]).toBe('function')
     } finally {
-      rmSync(dir, { recursive: true, force: true })
+      await node.close()
     }
-  }
-
-  it('lacks, of the members Node\'s carries beside its event emitter\'s, only the six', async () => {
-    const { node, shim } = await bothNames()
-    const emitter = new Set(Object.getOwnPropertyNames(EventEmitter.prototype).concat(['_events', '_eventsCount', '_maxListeners']))
-    expect(node.filter((name) => !shim.includes(name) && !emitter.has(name)).sort()).toEqual([...ABSENT].sort())
   })
 
-  it('lacks only the six the table names, the members of the event emitter it is among them that it has', async () => {
-    const { node, shim } = await bothNames()
-    expect(node.filter((name) => !shim.includes(name)).sort()).toEqual([...ABSENT].sort())
+  it('is an event emitter that has Node\'s own names', async () => {
+    const node = await nodeHandle()
+    const shim = await shimHandle()
+    try {
+      const emitter = Object.getOwnPropertyNames(EventEmitter.prototype).filter((name) => name !== 'constructor')
+      expect(emitter.filter((name) => !node.names.includes(name))).toEqual([])
+      expect(emitter.filter((name) => !(name in shim))).toEqual([])
+    } finally {
+      await node.close()
+    }
+  })
+
+  it('keeps close as an own property, as Node\'s does, so it works taken off the handle', async () => {
+    const shim = await shimHandle()
+    expect(Object.getOwnPropertyNames(shim)).toContain('close')
+    const { close } = shim as { close: () => Promise<void> }
+    await expect(close()).resolves.toBeUndefined()
+    expect(shim.fd).toBe(-1)
   })
 })
