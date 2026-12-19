@@ -257,6 +257,8 @@ export class Server extends NetServer {
     const listener = typeof optionsOrListener === 'function' ? optionsOrListener : maybeListener
     const secure = secureListener(options, 'tls.createServer')
     const serverOptions: ServerOptions = { ...acceptedSocketOptions(options), [kSecureAccept]: secure.accept }
+    // `tls.Server` is a `net.Server` in Node, so it takes the list and checks it, though `tls.connect` takes none.
+    if (options.blockList) serverOptions.blockList = options.blockList
     super(secure.listen, serverOptions)
     if (typeof listener === 'function') this.on('secureConnection', listener)
   }

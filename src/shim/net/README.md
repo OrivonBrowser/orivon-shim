@@ -69,10 +69,25 @@ The grants are why the two differ: a grant of a host name authorises the name, n
 address the app's own `lookup` picks is judged by the grants that cover that address, and one that names only the host
 refuses it as `EACCES`, as it would any connect to that address. A `family` with no `lookup` asks the shim's own
 `dns.lookup`, and when the browser refuses the address goes on by the name, so a call that worked before `family` was
-honoured keeps working; the `dns.lookup` of the shim passed as `lookup` is that same default. A lookup that throws
+honoured keeps working (not under a `blockList`, next paragraph); the `dns.lookup` of the shim passed as `lookup` is that same default. A lookup that throws
 ends the socket with its error, where Node throws out of `connect`. `localAddress` and `localPort` are checked as Node
 checks them and not sent: `orivon.net.connect` binds no local end. A TLS socket is always dialled by name, because the
 browser verifies the certificate for the name it is given.
+
+**The `blockList` option screens the addresses this folder can see, and never guesses the ones it cannot**
+([`block-list-option.ts`](block-list-option.ts)). `net.connect`, `new net.Socket`, `net.createServer` and `tls.createServer`
+take a `net.BlockList`, check it as Node does (a falsy value is no option, any other value that is no `BlockList` is
+`ERR_INVALID_ARG_TYPE`) and keep it as the `blockList` property, which is read again at each connect and each accept.
+`tls.connect` takes none, as in Node, where a `TLSSocket` hands `net.Socket` a fixed set of options. A connect checks each
+address it is about to dial: an IP address host, the address a `lookup` or a `family` picked, each address of a name, in
+Node's order and with Node's events. A lone listed address ends the connect with `ERR_IP_BLOCKED` after its
+`connectionAttempt`; one of several is a failed attempt that was never made, and the others are tried. A name the browser
+would resolve by itself is looked up by the shim first ([`connect-lookup.ts`](connect-lookup.ts), every address): with none
+listed the browser dials the name as for any connect, and the address it picks is not seen here; with one listed the
+others are dialled by address, and the connect never goes on by the name when a grant refuses an address or the lookup
+fails, because the browser's own pick could be the listed one. A server checks the remote address of each accepted handle
+after its `maxConnections` check and closes a listed one with no `connection` and no `drop`; a secure listener's handle
+arrives after the broker finished the handshake, so a listed TLS client completes its handshake before it is closed.
 
 **[`server.ts`](server.ts) and [`dgram-socket.ts`](dgram-socket.ts) map a bind address onto a
 scope, and refuse an address that is neither loopback nor "every interface"**

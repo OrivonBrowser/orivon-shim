@@ -495,7 +495,7 @@
         {
           "level": "partial",
           "members": ["connect", "createConnection", "Socket", "Stream"],
-          "note": "A name with no `lookup` and no `family` is resolved and dialled by the browser, which picks the address and tries the others itself. `lookup` and `family` work as in Node, and the address they pick is dialled: a permission that names the host and not that address refuses it, and a `family` then goes on by the name. `localAddress` and `localPort` are checked and ignored, as the browser binds no local end. There are no Unix sockets, and the stream members Node 24 added, such as `map`, `toArray`, `closed` and `writableEnded`, are `undefined`.",
+          "note": "A name with no `lookup` and no `family` is resolved and dialled by the browser, which picks the address and tries the others itself. `lookup` and `family` work as in Node, and the address they pick is dialled: a permission that names the host and not that address refuses it, and a `family` then goes on by the name. `localAddress` and `localPort` are checked and ignored, as the browser binds no local end. `blockList` works as in Node: an address on the list is never dialled and ends the connect with `ERR_IP_BLOCKED`, whether it is an IP address, the one `lookup` or `family` picked, or one of a name's. With a list the shim looks a name up itself first. When none of its addresses is on the list the browser dials the name, and may pick an address the shim did not see; when one is, the others are dialled by address, so a permission that names only the host refuses them, and a `family` does not go on by the name. `tls.connect` ignores the option, as Node does. There are no Unix sockets, and the stream members Node 24 added, such as `map`, `toArray`, `closed` and `writableEnded`, are `undefined`.",
           "report": "no Unix sockets; a local address or port is ignored",
           "absent": false
         },
@@ -512,7 +512,7 @@
         {
           "level": "partial",
           "members": ["createServer", "Server"],
-          "note": "The port must be 1024 or higher and declared in the manifest. Binds only loopback or every interface, and IPv4 only. `close()` frees the port at once and closes every accepted socket, where Node only stops accepting.",
+          "note": "The port must be 1024 or higher and declared in the manifest. Binds only loopback or every interface, and IPv4 only. `close()` frees the port at once and closes every accepted socket, where Node only stops accepting. `blockList` works as in Node: a connection from an address the list holds is closed with no `connection` and no `drop`.",
           "report": "binds IPv4 only; the port must be declared",
           "absent": false
         },

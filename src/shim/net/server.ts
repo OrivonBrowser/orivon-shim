@@ -25,6 +25,8 @@ import { openAtScope, scopeForHost } from '../bind-scope.js'
 import { portReleased, releasingPort } from '../port-releases.js'
 import type { BindScope } from '../../contracts/index.js'
 import { fromEventLoop, queueFromEventLoop } from '../uncaught.js'
+import { isIP } from './isip.js'
+import { blockListOption, isBlocked, type AddressScreen } from './block-list-option.js'
 
 export type NetListenFn = (opts: { port: number, scope: BindScope }) => Promise<TcpServer>
 
@@ -39,6 +41,7 @@ export const kSecureAccept: unique symbol = Symbol('orivon-node-shim.secure-acce
 
 export type SecureAcceptFn = (handle: TcpSocket, options: SocketOptions) => Socket
 
+/** `blockList` is the server's own: the sockets it accepts take none (`SocketOptions.blockList`), as in Node. */
 export interface ServerOptions extends SocketOptions {
   [kSecureAccept]?: SecureAcceptFn
 }
@@ -105,6 +108,8 @@ function refuseHost (host: string): Error {
 export class Server extends EventEmitter {
   /** Node's cap on concurrent accepted connections; a connection past it is closed and 'drop' is emitted. */
   maxConnections: number | undefined
+  /** The list an accepted connection's remote address is checked against, as Node reads it at every accept: the option, or whatever the app assigns; absent until one is given. */
+  declare blockList?: AddressScreen
   private readonly doListen: NetListenFn
   private readonly socketOptions: ServerOptions
   /** The listening handle; `null` from the close() that ends it. */
@@ -118,8 +123,11 @@ export class Server extends EventEmitter {
   constructor (listenFn: NetListenFn, opts: ServerOptions = {}, connectionListener?: (socket: Socket) => void) {
     super()
     this.doListen = listenFn
-    this.socketOptions = opts
+    const { blockList: _list, ...forAccepted } = opts
+    this.socketOptions = forAccepted
     if (connectionListener !== undefined) this.on('connection', connectionListener)
+    const blockList = blockListOption(opts)
+    if (blockList !== undefined) this.blockList = blockList
   }
 
   get listening (): boolean { return this.handle !== null }
@@ -205,6 +213,12 @@ export class Server extends EventEmitter {
     if (this.maxConnections !== undefined && this.connections.size >= this.maxConnections) {
       socket.destroy()
       this.emit('drop', { localAddress: handle.localAddress, localPort: handle.localPort, remoteAddress: handle.remoteAddress, remotePort: handle.remotePort })
+      return
+    }
+    // After the cap, as in Node: a peer the list holds is closed with no 'connection' and no 'drop'.
+    const version = isIP(handle.remoteAddress)
+    if (version !== 0 && isBlocked(this.blockList, handle.remoteAddress, version)) {
+      socket.destroy()
       return
     }
     this.connections.add(socket)

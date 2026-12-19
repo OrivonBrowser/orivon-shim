@@ -26,6 +26,7 @@ import { refuseShim } from '../errors.js'
 import { dialQueue, retryLimited } from '../limit-retry.js'
 import { getOrivon } from '../orivon-global.js'
 import { isIP } from './isip.js'
+import { blockListOption, ipBlocked, isBlocked, type AddressScreen } from './block-list-option.js'
 import { refusedConnect } from './refused.js'
 import { connectPort, normalizeConnectArgs, type ConnectTarget } from './args.js'
 import { ConnectAbandoned, ConnectFailure, dialResolved, planConnect, type ConnectContext, type LookupPlan } from './connect-lookup.js'
@@ -43,6 +44,8 @@ export interface SocketOptions {
   noDelay?: boolean
   keepAlive?: boolean
   keepAliveInitialDelay?: number
+  /** A `net.BlockList` whose addresses the socket never connects to (`net.connect`, `new net.Socket`); a TLS socket takes none. */
+  blockList?: unknown
   [kDial]?: NetDialFn
 }
 
@@ -66,6 +69,8 @@ export class Socket extends Duplex {
   timeout: number | undefined
   /** The `address:port` of every address a connect that resolved its host tried, once it tried several; absent otherwise, as in Node. */
   declare autoSelectFamilyAttemptedAddresses?: string[]
+  /** The list a connect screens its addresses with: the option, or whatever the app assigns, read at each connect; absent until one is given, as in Node. */
+  declare blockList?: AddressScreen
 
   protected readonly dial: NetDialFn
   private handle: TcpSocket | null = null
@@ -97,6 +102,8 @@ export class Socket extends Duplex {
       if (signal.aborted) queueMicrotask(() => this.destroy(abortError(signal.reason)))
       else signal.addEventListener('abort', () => this.destroy(abortError(signal.reason)), { once: true })
     }
+    const blockList = blockListOption(options)
+    if (blockList !== undefined) this.blockList = blockList
   }
 
   /** `connect(options[, cb])`, `connect(path[, cb])`, `connect(port[, host][, cb])` -- Node's own overloads and argument errors. */
@@ -121,7 +128,7 @@ export class Socket extends Duplex {
     const abandon = new AbortController()
     this.dialAbort = abandon
     const promise = plan === undefined
-      ? (async () => await this.dialByName(host, port, abandon.signal))()
+      ? this.dialHost(host, port, abandon.signal)
       : dialResolved(this.connectContext(host, port, options.port, abandon.signal), plan)
     this.connectPromise = promise
     // Two-argument then(): a throw from a 'connect' listener is the app's own
@@ -150,7 +157,14 @@ export class Socket extends Duplex {
    * browser. A TLS socket never resolves: the browser verifies the certificate for the name it is given.
    */
   protected resolvePlan (options: ConnectTarget, host: string): LookupPlan | undefined {
-    return planConnect(options, host)
+    return planConnect(options, host, this.blockList ?? undefined)
+  }
+
+  /** A host that is an IP address, dialled as it stands unless the list holds it: that ends the connect with `ERR_IP_BLOCKED`, as in Node. */
+  private async dialHost (host: string, port: number, signal: AbortSignal): Promise<TcpSocket> {
+    const version = isIP(host)
+    if (version !== 0 && isBlocked(this.blockList, host, version)) throw new ConnectFailure(ipBlocked(host))
+    return await this.dialByName(host, port, signal)
   }
 
   /** One dial of the host by its name, waiting its turn in the realm's dial queue; a socket destroyed while it waited is never dialled. */
@@ -425,11 +439,12 @@ export function socketOptionsFrom (options: ConnectTarget, dial: NetDialFn): Soc
   return picked
 }
 
-/** net.connect()/net.createConnection(): construct a Socket and connect it in one call, with Node's overloads and its `timeout` option. */
+/** net.connect()/net.createConnection(): construct a Socket and connect it in one call, with Node's overloads, its `timeout` option and its `blockList`. */
 export function createConnectFactory (dial: NetDialFn): (...args: readonly unknown[]) => Socket {
   return function connect (...args: readonly unknown[]): Socket {
     const { options, callback } = normalizeConnectArgs(args)
-    const socket = new Socket(socketOptionsFrom(options, dial))
+    // Not part of `socketOptionsFrom`: a TLS socket is built from the same options and takes no list, as in Node.
+    const socket = new Socket({ ...socketOptionsFrom(options, dial), blockList: options.blockList })
     if (typeof options.timeout === 'number') socket.setTimeout(options.timeout)
     return socket.connect(options, callback)
   }

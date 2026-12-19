@@ -21,13 +21,23 @@
 //     event is emitted for each address it answers;
 //   - several valid addresses are tried in turn, the family of the first one first and the families alternating,
 //     each given `autoSelectFamilyAttemptTimeout` ms before the next is tried (the last is given as long as the
-//     browser allows), and the failures of all of them are one `AggregateError`; a single address is a plain dial.
+//     browser allows), and the failures of all of them are one `AggregateError`; a single address is a plain dial;
+//   - an address the connect's `blockList` holds is never dialled: a lone address ends the connect with
+//     `ERR_IP_BLOCKED` right after its `connectionAttempt`, one of several is a failed attempt of its own
+//     (`connectionAttemptFailed`, never a `connectionAttempt` and never in `autoSelectFamilyAttemptedAddresses`).
+//
+// A `blockList` also takes a name the browser would resolve by itself into this file: the shim asks its own
+// `dns.lookup` for every address of the name first. When none is on the list the name is dialled as it is, and the
+// browser picks among addresses the list does not hold; when one is, the answered addresses are dialled one at a time
+// as above. The browser can pick an address of its own that no lookup of the shim showed, so once a list is in force
+// a dial by name is made only after such a clean answer, never as the way out of a refused address or lookup.
 
 import type { TcpSocket } from '../../contracts/handles.js'
 import { invalidOption } from '../arg-errors.js'
 import { codedError, systemError } from '../node-errors.js'
 import { lookup as shimLookup } from './dns.js'
 import { isIP } from './isip.js'
+import { ipBlocked, isBlocked, type AddressScreen } from './block-list-option.js'
 import { attemptTimeoutOption, getDefaultAutoSelectFamily, getDefaultAutoSelectFamilyAttemptTimeout } from './auto-select-family.js'
 import type { ConnectTarget } from './args.js'
 
@@ -45,6 +55,10 @@ export interface LookupPlan {
   /** The lookup is asked for every address and answers a list. */
   readonly all: boolean
   readonly attemptTimeoutMs: number
+  /** The list the connect screens addresses with: an address it holds is never dialled. */
+  readonly blockList?: AddressScreen
+  /** The browser resolves the name itself: the lookup is asked for every address, to find whether the list holds one. */
+  readonly screenOnly: boolean
 }
 
 /** What a connect needs of its socket: the events Node emits, one dial of an address, and the error a failed dial reads as. */
@@ -100,9 +114,10 @@ function dnsFamily (family: unknown): unknown {
 
 /**
  * Checks the options of a connect to `host` as Node does before it does anything, and says how to resolve it:
- * `undefined` for a host the browser resolves (an IP address, or no `lookup` and no `family` of 4 or 6).
+ * `undefined` for a host the browser resolves (an IP address, or no `lookup` and no `family` of 4 or 6, and no
+ * `blockList` to screen its addresses with).
  */
-export function planConnect (options: ConnectTarget, host: string): LookupPlan | undefined {
+export function planConnect (options: ConnectTarget, host: string, blockList?: AddressScreen): LookupPlan | undefined {
   const { localAddress, localPort } = options
   if (Boolean(localAddress) && isIP(localAddress as string) === 0) throw invalidIpAddress(localAddress)
   if (Boolean(localPort) && typeof localPort !== 'number') throw invalidOption('localPort', 'of type number', localPort)
@@ -126,19 +141,23 @@ export function planConnect (options: ConnectTarget, host: string): LookupPlan |
       throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The property 'options.family' must be one of: 0, 4, 6. Received ${showValue(family)}`)
     }
     // No `lookup` and no family to honour: the browser resolves the name and tries its addresses.
-    if (family !== 4 && family !== 6) return undefined
+    if (family !== 4 && family !== 6 && blockList === undefined) return undefined
   }
   const pinned = family === 4 || family === 6
   const hints: unknown = options.hints || 0
   const all = !pinned && !localAddress && autoSelectFamily
+  // A name the browser would resolve is looked up for every address, so that the list can screen all of them.
+  const screenOnly = !custom && !pinned
   const lookupOptions: Record<string, unknown> = { family, hints: !pinned && hints === 0 ? ADDRCONFIG : hints }
-  if (all) lookupOptions.all = true
+  if (all || screenOnly) lookupOptions.all = true
   return {
     lookup: custom ? options.lookup as LookupFunction : shimLookup as unknown as LookupFunction,
     custom,
     options: lookupOptions,
     all,
-    attemptTimeoutMs
+    attemptTimeoutMs,
+    ...(blockList === undefined ? {} : { blockList }),
+    screenOnly
   }
 }
 
@@ -164,9 +183,10 @@ function isRefusal (error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { orivonCode?: unknown }).orivonCode === 'denied'
 }
 
-/** One address, dialled alone: its attempt is announced, and its failure is the connect's. */
-async function dialOne (context: ConnectContext, address: string, family: number): Promise<TcpSocket> {
+/** One address, dialled alone: its attempt is announced, and its failure is the connect's. An address the list holds is not dialled and fails after its announcement, with no `connectionAttemptFailed`. */
+async function dialOne (context: ConnectContext, plan: LookupPlan, address: string, family: number): Promise<TcpSocket> {
   context.emit('connectionAttempt', address, context.port, family)
+  if (isBlocked(plan.blockList, address, family)) throw new ConnectFailure(ipBlocked(address))
   try {
     return await context.dialAddress(address, context.signal)
   } catch (error) {
@@ -220,6 +240,13 @@ async function dialEach (context: ConnectContext, plan: LookupPlan, order: reado
   context.attempted(attempted)
   for (const [position, { address, family }] of order.entries()) {
     if (context.signal.aborted) throw new ConnectAbandoned()
+    // An address the list holds is a failed attempt that was never made: no announcement, no dial, no timeout to wait.
+    if (isBlocked(plan.blockList, address, family)) {
+      const failure = ipBlocked(address)
+      errors.push(failure)
+      context.emit('connectionAttemptFailed', address, context.port, family, failure)
+      continue
+    }
     attempted.push(`${address}:${String(context.port)}`)
     context.emit('connectionAttempt', address, context.port, family)
     const attempt = new AbortController()
@@ -259,7 +286,7 @@ async function dialAnswer (context: ConnectContext, plan: LookupPlan, answer: un
     if (Boolean(error)) throw new ConnectFailure(error as Error)
     if (typeof address !== 'string' || isIP(address) === 0) throw new ConnectFailure(invalidIpAddress(address))
     if (family !== 4 && family !== 6) throw new ConnectFailure(invalidAddressFamily(family, context.host, context.askedPort))
-    return await dialOne(context, address, family)
+    return await dialOne(context, plan, address, family)
   }
   const [error, addresses] = answer
   if (Boolean(error)) {
@@ -273,8 +300,29 @@ async function dialAnswer (context: ConnectContext, plan: LookupPlan, answer: un
     throw failure instanceof ConnectAbandoned ? failure : new ConnectFailure(failure as Error)
   }
   const only = order[0]
-  if (order.length === 1 && only !== undefined) return await dialOne(context, only.address, only.family)
+  if (order.length === 1 && only !== undefined) return await dialOne(context, plan, only.address, only.family)
   return await dialEach(context, plan, order)
+}
+
+/** What `dialScreened` answers when the browser is to resolve and dial the name itself. */
+const BY_NAME: unique symbol = Symbol('orivon-node-shim.dial-by-name')
+
+/**
+ * A name the browser resolves, under a list: the name is dialled as it is, `BY_NAME`, when the list holds none of its
+ * addresses. Otherwise the answer is dialled address by address, as Node does, and the first address alone when the
+ * connect asks for one (`autoSelectFamily` off, or a `localAddress`); a failed lookup is the connect's error.
+ */
+async function dialScreened (context: ConnectContext, plan: LookupPlan, answer: unknown[]): Promise<TcpSocket | typeof BY_NAME> {
+  const [error, addresses] = answer
+  const list = Array.isArray(addresses) ? addresses as Array<{ address?: unknown, family?: unknown }> : []
+  const holds = list.some(({ address, family }) => typeof address === 'string' && isBlocked(plan.blockList, address, Number(family)))
+  if (!Boolean(error) && !holds) {
+    if (context.signal.aborted) throw new ConnectAbandoned()
+    return BY_NAME
+  }
+  if (plan.all) return await dialAnswer(context, plan, answer)
+  const first = list[0]
+  return await dialAnswer(context, plan, Boolean(error) || first === undefined ? [error] : [null, first.address, first.family])
 }
 
 /**
@@ -284,14 +332,17 @@ async function dialAnswer (context: ConnectContext, plan: LookupPlan, answer: un
 export async function dialResolved (context: ConnectContext, plan: LookupPlan): Promise<TcpSocket> {
   try {
     const answer = await askLookup(plan, context.host)
-    return await dialAnswer(context, plan, answer)
+    const dialled = await (plan.screenOnly ? dialScreened(context, plan, answer) : dialAnswer(context, plan, answer))
+    if (dialled !== BY_NAME) return dialled
   } catch (error) {
     // An address the browser refused, or a name it would not resolve for the lookup, can still be dialled by its
-    // name when the shim's lookup chose the address: the name is what the grants cover then.
+    // name when the shim's lookup chose the address: the name is what the grants cover then. Not under a list:
+    // the browser would pick an address of its own, one the list may hold.
     const reason = error instanceof ConnectFailure ? error.error : error
     const refused = isRefusal(reason) || (reason instanceof AggregateError && reason.errors.every(isRefusal))
-    if (!plan.custom && refused && !context.signal.aborted) return await context.dialName()
+    if (!plan.custom && plan.blockList === undefined && refused && !context.signal.aborted) return await context.dialName()
     if (error instanceof ConnectFailure || error instanceof ConnectAbandoned) throw error
     throw new ConnectFailure(error as Error)
   }
+  return await context.dialName()
 }
