@@ -15,10 +15,62 @@ export const OBJECT_ID = 0x06
 /** One element: its tag byte and its content octets (a constructed element's content is its children, back to back). */
 export interface Asn1 { tag: number, content: Uint8Array }
 
-/** Bytes that are not the DER this reader takes: a truncated element, an indefinite length, a tag past one byte. */
-export class DerError extends Error {}
+/** The OpenSSL reasons a primitive element's content can fail with when `d2i` reads it. */
+export type ContentReason =
+  | 'invalid object encoding' | 'boolean is wrong length' | 'null is wrong length' | 'string too short' | 'invalid bit string bits left'
+  | 'illegal zero content' | 'illegal padding' | 'bmpstring is wrong length' | 'universalstring is wrong length'
+  | 'type not primitive' | 'type not constructed' | 'unexpected eoc'
 
-/** The element at `at`, and where the next one starts. */
+/** Bytes that are not the DER this reader takes: a truncated element, an indefinite length, a tag past one byte, or content OpenSSL's `d2i` refuses (`reason` names why). */
+export class DerError extends Error {
+  constructor (message: string, readonly reason?: ContentReason) { super(message) }
+}
+
+const refuse = (reason: ContentReason): never => { throw new DerError(reason, reason) }
+
+/** An element where the type is ANY (an AlgorithmIdentifier's parameter): OpenSSL takes any element but an end-of-contents marker, `00 00`. */
+export function checkAny (node: Asn1 | undefined): void {
+  if (node !== undefined && node.tag === 0 && node.content.length === 0) refuse('unexpected eoc')
+}
+
+/** `c2i_ASN1_OBJECT`'s check: not empty, no sub-identifier padded with a leading 0x80, and the last byte ends one. */
+const checkObjectContent = (content: Uint8Array): void => {
+  if (content.length === 0 || (content[content.length - 1]! & 0x80) !== 0) refuse('invalid object encoding')
+  for (let at = 0; at < content.length; at++) if (content[at] === 0x80 && (at === 0 || (content[at - 1]! & 0x80) === 0)) refuse('invalid object encoding')
+}
+
+/**
+ * What `d2i` refuses in a universal element's content wherever it reads that element (an AlgorithmIdentifier's parameter
+ * included, which is any type): the lengths of a BOOLEAN, a NULL and the wide strings, a padded or empty INTEGER, the
+ * bits of a BIT STRING, an object identifier's shape, and a SEQUENCE or SET that is not constructed. Content of a
+ * constructed element is not looked at: OpenSSL leaves a SEQUENCE and a SET in encoded form.
+ */
+function checkContent (tag: number, content: Uint8Array): void {
+  if ((tag & 0xc0) !== 0) return
+  const type = tag & 0x1f
+  if ((tag & 0x20) !== 0) {
+    if (type === 1 || type === 2 || type === 5 || type === 6 || type === 10) refuse('type not primitive')
+    return
+  }
+  switch (type) {
+    case 16: case 17: return refuse('type not constructed')
+    case 1: if (content.length !== 1) refuse('boolean is wrong length'); return
+    case 5: if (content.length !== 0) refuse('null is wrong length'); return
+    case 6: return checkObjectContent(content)
+    case 3:
+      if (content.length === 0) refuse('string too short')
+      if (content[0]! > 7) refuse('invalid bit string bits left')
+      return
+    case 2: case 10:
+      if (content.length === 0) refuse('illegal zero content')
+      if (content.length > 1 && ((content[0] === 0 && (content[1]! & 0x80) === 0) || (content[0] === 0xff && (content[1]! & 0x80) !== 0))) refuse('illegal padding')
+      return
+    case 30: if (content.length % 2 !== 0) refuse('bmpstring is wrong length'); return
+    case 28: if (content.length % 4 !== 0) refuse('universalstring is wrong length')
+  }
+}
+
+/** The element at `at`, and where the next one starts. A universal element whose content `d2i` refuses is a `DerError` with its reason. */
 export function readAsn1 (bytes: Uint8Array, at = 0): { node: Asn1, end: number } {
   if (at + 2 > bytes.length) throw new DerError('truncated')
   const tag = bytes[at]!
@@ -33,7 +85,9 @@ export function readAsn1 (bytes: Uint8Array, at = 0): { node: Asn1, end: number 
     start += count
   }
   if (start + length > bytes.length) throw new DerError('truncated')
-  return { node: { tag, content: bytes.subarray(start, start + length) }, end: start + length }
+  const content = bytes.subarray(start, start + length)
+  checkContent(tag, content)
+  return { node: { tag, content }, end: start + length }
 }
 
 /** The one element `bytes` is made of, with nothing after it. */
@@ -74,16 +128,25 @@ export function bigIntToBytes (value: bigint, length?: number): Uint8Array {
 
 export const asBigInt = (node: Asn1): bigint => bytesToBigInt(node.content)
 
+/** The dotted text of an object identifier, an arc of any size exact (past 2^53 it is a `bigint`); an encoding `c2i_ASN1_OBJECT` refuses is a `DerError`. */
 export function objectIdOf (node: Asn1): string {
-  const parts: number[] = []
-  let value = 0
+  checkObjectContent(node.content)
+  const arcs: Array<number | bigint> = []
+  let small = 0
+  let big: bigint | undefined
   for (const byte of node.content) {
-    value = value * 128 + (byte & 0x7f)
-    if ((byte & 0x80) === 0) { parts.push(value); value = 0 }
+    if (big === undefined) {
+      small = small * 128 + (byte & 0x7f)
+      if (small > 2 ** 45) big = BigInt(small)
+    } else {
+      big = big * 128n + BigInt(byte & 0x7f)
+    }
+    if ((byte & 0x80) === 0) { arcs.push(big ?? small); small = 0; big = undefined }
   }
-  const first = parts.shift() ?? 0
-  const head = first < 40 ? [0, first] : first < 80 ? [1, first - 40] : [2, first - 80]
-  return [...head, ...parts].join('.')
+  // The first sub-identifier carries two arcs: 0 and 1 take below 40, 2 takes the rest.
+  const first = arcs.shift()!
+  const head = first < 40 ? [0, first] : first < 80 ? [1, BigInt(first) - 40n] : [2, BigInt(first) - 80n]
+  return [...head, ...arcs].join('.')
 }
 
 /** The bytes of a BIT STRING that ends on a byte boundary. */

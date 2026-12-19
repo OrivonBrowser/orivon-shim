@@ -5,7 +5,7 @@
 
 import { Buffer } from 'buffer'
 import { objectIdOf } from './crypto-asn1.js'
-import { CertificateFault, type Element, childrenWith, elementsIn, opensslFailure, readElement } from './crypto-x509-der.js'
+import { CertificateFault, type Element, childrenWith, elementsIn, explicitContent, opensslFailure, readElement } from './crypto-x509-der.js'
 import { type Name, parseName } from './crypto-x509-name.js'
 import { SilentPemFailure, pemBody } from './crypto-x509-pem.js'
 import { checkTime } from './crypto-x509-time.js'
@@ -40,19 +40,20 @@ const OCTET_STRING = 0x04
 const OBJECT_ID = 0x06
 const BOOLEAN = 0x01
 
-/** An INTEGER whose content is empty or padded with a needless byte is no INTEGER. */
+/** An INTEGER: the element's own content (an empty or padded one is refused as it is read) under the tag asked. */
 export function checkInteger (element: Element | undefined): Element {
   if (element === undefined) throw new CertificateFault('field missing')
-  const { tag, content } = element
-  if (tag !== INTEGER) throw new CertificateFault('wrong tag')
-  if (content.length === 0 || (content.length > 1 && ((content[0] === 0 && (content[1]! & 0x80) === 0) || (content[0] === 0xff && (content[1]! & 0x80) !== 0)))) throw new CertificateFault('wrong tag')
+  if (element.tag !== INTEGER) throw new CertificateFault('wrong tag')
   return element
 }
 
+/** An AlgorithmIdentifier: an object identifier, then at most one parameter of any type. */
 function checkAlgorithm (element: Element | undefined): Element {
-  const [id] = childrenWith(element, SEQUENCE)
+  const [id, parameters, ...rest] = childrenWith(element, SEQUENCE)
   if (id === undefined) throw new CertificateFault('field missing')
   if (id.tag !== OBJECT_ID) throw new CertificateFault('wrong tag')
+  if (rest.length > 0) throw new CertificateFault('sequence length mismatch')
+  if (parameters !== undefined && parameters.tag === 0 && parameters.content.length === 0) throw new CertificateFault('unexpected eoc')
   return element!
 }
 
@@ -63,7 +64,9 @@ function parseExtension (element: Element): Extension {
   const value = critical ? third : second
   if (id.tag !== OBJECT_ID || (!critical && second.tag !== OCTET_STRING)) throw new CertificateFault('wrong tag')
   if (value === undefined) throw new CertificateFault('field missing')
-  if (value.tag !== OCTET_STRING || rest.length > 0 || (critical && third?.tag !== OCTET_STRING)) throw new CertificateFault('wrong tag')
+  if (value.tag !== OCTET_STRING || (critical && third?.tag !== OCTET_STRING)) throw new CertificateFault('wrong tag')
+  // The extension is `extnID, critical DEFAULT FALSE, extnValue`: nothing may follow the value.
+  if (rest.length > 0 || (!critical && third !== undefined)) throw new CertificateFault('sequence length mismatch')
   return { oid: objectIdOf({ tag: id.tag, content: id.content }), critical: critical && second.content.some((byte) => byte !== 0), value: value.content }
 }
 
@@ -72,12 +75,13 @@ function decode (element: Element): Certificate {
   if (element.tag !== SEQUENCE) throw new CertificateFault('wrong tag')
   const [tbs, outerAlgorithm, signature, ...extra] = elementsIn(element.content)
   if (tbs === undefined || outerAlgorithm === undefined || signature === undefined) throw new CertificateFault('field missing')
-  if (extra.length > 0 || signature.tag !== BIT_STRING || signature.content.length === 0) throw new CertificateFault('wrong tag')
+  if (signature.tag !== BIT_STRING) throw new CertificateFault('wrong tag')
+  if (extra.length > 0) throw new CertificateFault('sequence length mismatch')
   const fields = childrenWith(tbs, SEQUENCE)
   let at = 0
   let version = 1
   if (fields[0]?.tag === 0xa0) {
-    const inner = checkInteger(elementsIn(fields[0].content)[0])
+    const inner = checkInteger(explicitContent(fields[0]))
     version = inner.content.length === 1 ? inner.content[0]! + 1 : 4
     at++
   }
@@ -85,16 +89,17 @@ function decode (element: Element): Certificate {
   const tbsAlgorithm = checkAlgorithm(fields[at++])
   const issuer = parseName(fields[at++])
   const [notBefore, notAfter, ...more] = childrenWith(fields[at++], SEQUENCE)
-  if (more.length > 0) throw new CertificateFault('wrong tag')
+  if (more.length > 0) throw new CertificateFault('sequence length mismatch')
   const subject = parseName(fields[at++])
   const spki = fields[at++]
-  const [spkiAlgorithm, spkiKey] = childrenWith(spki, SEQUENCE)
+  const [spkiAlgorithm, spkiKey, ...spkiExtra] = childrenWith(spki, SEQUENCE)
   checkAlgorithm(spkiAlgorithm)
   if (spkiKey?.tag !== BIT_STRING) throw new CertificateFault(spkiKey === undefined ? 'field missing' : 'wrong tag')
+  if (spkiExtra.length > 0) throw new CertificateFault('sequence length mismatch')
   let extensions: Extension[] = []
   for (; at < fields.length; at++) {
     const field = fields[at]!
-    if (field.tag === 0xa3) extensions = childrenWith(elementsIn(field.content)[0], SEQUENCE).map(parseExtension)
+    if (field.tag === 0xa3) extensions = childrenWith(explicitContent(field), SEQUENCE).map(parseExtension)
     else if (field.tag !== 0x81 && field.tag !== 0x82) throw new CertificateFault('wrong tag')
   }
   return {

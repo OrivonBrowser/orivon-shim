@@ -12,7 +12,7 @@ import { Buffer } from 'buffer'
 import { refuseShim } from '../errors.js'
 import { bytesOf } from './crypto-bytes.js'
 import {
-  type Asn1, BIT_STRING, DerError, INTEGER, OBJECT_ID, SEQUENCE, asBigInt, bitString, childrenOf, element, objectIdOf, readAsn1, sequence, writePem
+  type Asn1, BIT_STRING, DerError, INTEGER, OBJECT_ID, SEQUENCE, asBigInt, bitString, checkAny, childrenOf, element, objectIdOf, readAsn1, sequence, writePem
 } from './crypto-asn1.js'
 import { verifyEcdsa } from './crypto-ecdsa.js'
 import { verifyEd25519 } from './crypto-eddsa.js'
@@ -100,6 +100,7 @@ function algorithmOf (node: Asn1 | undefined): { oid: string, parameters: Asn1 |
   if (node === undefined || node.tag !== SEQUENCE) return fail()
   const [oid, parameters, ...rest] = childrenOf(node)
   if (oid === undefined || oid.tag !== OBJECT_ID || rest.length > 0) return fail()
+  checkAny(parameters)
   return { oid: objectIdOf(oid), parameters }
 }
 

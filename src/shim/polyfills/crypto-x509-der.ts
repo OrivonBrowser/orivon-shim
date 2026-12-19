@@ -5,13 +5,13 @@
 
 import { Buffer } from 'buffer'
 import { codedError } from '../node-errors.js'
-import { DerError, readAsn1 } from './crypto-asn1.js'
+import { type ContentReason, DerError, readAsn1 } from './crypto-asn1.js'
 
 /** An element with its tag, its content and its whole encoding. */
 export interface Element { tag: number, content: Uint8Array, der: Uint8Array }
 
 /** Why a certificate's bytes are not a certificate, as OpenSSL's `d2i_X509` words it. */
-export type Fault = 'wrong tag' | 'too long' | 'field missing' | 'nested asn1 error'
+export type Fault = 'wrong tag' | 'too long' | 'field missing' | 'nested asn1 error' | 'explicit length mismatch' | 'sequence length mismatch' | 'too small' | ContentReason
 
 export class CertificateFault extends Error {
   constructor (readonly fault: Fault) { super(fault) }
@@ -21,7 +21,7 @@ export class CertificateFault extends Error {
 export function readElement (bytes: Uint8Array, at = 0): { element: Element, end: number } {
   let read: ReturnType<typeof readAsn1>
   try { read = readAsn1(bytes, at) } catch (error) {
-    if (error instanceof DerError) throw new CertificateFault(error.message === 'high tag number' ? 'wrong tag' : 'too long')
+    if (error instanceof DerError) throw new CertificateFault(error.reason ?? (error.message === 'high tag number' ? 'wrong tag' : 'too long'))
     throw error
   }
   return { element: { tag: read.node.tag, content: read.node.content, der: bytes.subarray(at, read.end) }, end: read.end }
@@ -43,6 +43,14 @@ export function childrenWith (element: Element | undefined, tag: number): Elemen
   if (element === undefined) throw new CertificateFault('field missing')
   if (element.tag !== tag) throw new CertificateFault('wrong tag')
   return elementsIn(element.content)
+}
+
+/** The one element an EXPLICIT wrapper holds: OpenSSL reads it and fails where more follows (`explicit length mismatch`) or nothing does (`too small`). */
+export function explicitContent (element: Element): Element {
+  if (element.content.length === 0) throw new CertificateFault('too small')
+  const { element: inner, end } = readElement(element.content)
+  if (end !== element.content.length) throw new CertificateFault('explicit length mismatch')
+  return inner
 }
 
 /** A definite-length DER element, its length written in as few bytes as hold it (what `i2d` writes). */
@@ -72,7 +80,22 @@ const OPENSSL: Record<string, [code: string, hex: string, library: string, reaso
   'wrong tag': ['ERR_OSSL_ASN1_WRONG_TAG', '068000A8', 'asn1 encoding routines', 'wrong tag'],
   'too long': ['ERR_OSSL_ASN1_TOO_LONG', '0680009B', 'asn1 encoding routines', 'too long'],
   'field missing': ['ERR_OSSL_ASN1_FIELD_MISSING', '06800079', 'asn1 encoding routines', 'field missing'],
-  'nested asn1 error': ['ERR_OSSL_ASN1_NESTED_ASN1_ERROR', '0688010A', 'asn1 encoding routines', 'nested asn1 error']
+  'nested asn1 error': ['ERR_OSSL_ASN1_NESTED_ASN1_ERROR', '0688010A', 'asn1 encoding routines', 'nested asn1 error'],
+  'explicit length mismatch': ['ERR_OSSL_ASN1_EXPLICIT_LENGTH_MISMATCH', '06800077', 'asn1 encoding routines', 'explicit length mismatch'],
+  'sequence length mismatch': ['ERR_OSSL_ASN1_SEQUENCE_LENGTH_MISMATCH', '06800094', 'asn1 encoding routines', 'sequence length mismatch'],
+  'too small': ['ERR_OSSL_ASN1_TOO_SMALL', '068000E0', 'asn1 encoding routines', 'too small'],
+  'invalid object encoding': ['ERR_OSSL_ASN1_INVALID_OBJECT_ENCODING', '068000D8', 'asn1 encoding routines', 'invalid object encoding'],
+  'boolean is wrong length': ['ERR_OSSL_ASN1_BOOLEAN_IS_WRONG_LENGTH', '0680006A', 'asn1 encoding routines', 'boolean is wrong length'],
+  'null is wrong length': ['ERR_OSSL_ASN1_NULL_IS_WRONG_LENGTH', '06800090', 'asn1 encoding routines', 'null is wrong length'],
+  'string too short': ['ERR_OSSL_ASN1_STRING_TOO_SHORT', '06800098', 'asn1 encoding routines', 'string too short'],
+  'invalid bit string bits left': ['ERR_OSSL_ASN1_INVALID_BIT_STRING_BITS_LEFT', '068000DC', 'asn1 encoding routines', 'invalid bit string bits left'],
+  'illegal zero content': ['ERR_OSSL_ASN1_ILLEGAL_ZERO_CONTENT', '068000DE', 'asn1 encoding routines', 'illegal zero content'],
+  'illegal padding': ['ERR_OSSL_ASN1_ILLEGAL_PADDING', '068000DD', 'asn1 encoding routines', 'illegal padding'],
+  'bmpstring is wrong length': ['ERR_OSSL_ASN1_BMPSTRING_IS_WRONG_LENGTH', '068000D6', 'asn1 encoding routines', 'bmpstring is wrong length'],
+  'universalstring is wrong length': ['ERR_OSSL_ASN1_UNIVERSALSTRING_IS_WRONG_LENGTH', '068000D7', 'asn1 encoding routines', 'universalstring is wrong length'],
+  'type not primitive': ['ERR_OSSL_ASN1_TYPE_NOT_PRIMITIVE', '068000C3', 'asn1 encoding routines', 'type not primitive'],
+  'type not constructed': ['ERR_OSSL_ASN1_TYPE_NOT_CONSTRUCTED', '0680009C', 'asn1 encoding routines', 'type not constructed'],
+  'unexpected eoc': ['ERR_OSSL_ASN1_UNEXPECTED_EOC', '0680009F', 'asn1 encoding routines', 'unexpected eoc']
 }
 
 /** The error Node throws for an OpenSSL failure: `error:<hex>:<library>::<reason>`, with its `code`, `library` and `reason`. */

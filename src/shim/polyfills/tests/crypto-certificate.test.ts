@@ -138,6 +138,11 @@ const ecAlgorithm = ecSpki.subarray(4, ecSpki.length - 65 - 3)
 const CORPUS: Array<[string, string]> = [
   ...(['md5', 'sha1', 'sha224', 'sha256', 'sha384', 'sha512', 'ripemd160'] as const).map((digest): [string, string] => [`RSA with ${digest}`, rsaSpkac({ digest })]),
   ['RSA sha256 with no parameters', rsaSpkac({ parameters: 'none' })],
+  ['RSA sha256 with an end-of-contents marker for its parameter', rsaSpkac({ parameters: Buffer.from([0, 0]) })],
+  ['RSA sha256 with a NULL that has content', rsaSpkac({ parameters: Buffer.from([5, 1, 0]) })],
+  ['RSA sha256 with a BOOLEAN of two bytes for its parameter', rsaSpkac({ parameters: Buffer.from([1, 2, 1, 1]) })],
+  ['RSA sha256 with an object identifier that is not minimal for its parameter', rsaSpkac({ parameters: Buffer.from([6, 2, 0x80, 1]) })],
+  ['RSA sha256 with an INTEGER that has a needless zero for its parameter', rsaSpkac({ parameters: Buffer.from([2, 2, 0, 1]) })],
   ['RSA sha256 whose signature used sha384', rsaSpkac({ signatureOid: SIGNATURE.sha384 })],
   ['RSA key with an ECDSA algorithm', rsaSpkac({ signatureOid: SIGNATURE.ecSha256 })],
   ['RSA key with an unknown algorithm', rsaSpkac({ signatureOid: '1.2.3.4' })],

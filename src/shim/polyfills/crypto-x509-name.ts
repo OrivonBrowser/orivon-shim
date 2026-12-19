@@ -47,7 +47,8 @@ function checkString (tag: number, content: Uint8Array): void {
 function parseAva (element: Element): Ava {
   const [id, value, ...rest] = childrenWith(element, 0x30)
   if (id === undefined || value === undefined) throw new CertificateFault('field missing')
-  if (id.tag !== 0x06 || rest.length > 0 || !STRING_TAGS.has(value.tag)) throw new CertificateFault('wrong tag')
+  if (id.tag !== 0x06 || !STRING_TAGS.has(value.tag)) throw new CertificateFault('wrong tag')
+  if (rest.length > 0) throw new CertificateFault('sequence length mismatch')
   checkString(value.tag, value.content)
   return { oid: objectIdOf({ tag: id.tag, content: id.content }), tag: value.tag, content: value.content }
 }
