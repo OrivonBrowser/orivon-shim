@@ -18,7 +18,7 @@ import { StringDecoder as NodeStringDecoder } from 'node:string_decoder'
 import { setTimeout as nodeSleep } from 'node:timers/promises'
 import { randomFillSync as nodeRandomFillSync } from 'node:crypto'
 import { constants as nodeBufferConstants } from 'node:buffer'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createServerFactory } from '../net/server.js'
 import { createServer as createHttpServer, kListen } from '../http/server.js'
 import { listenViaRealSocket } from './support/real-tcp-listen.js'
@@ -325,6 +325,49 @@ describe('the zlib rows', () => {
       expect(row.note, name).toContain('rejectGarbageAfterEnd')
       expect(row.note, name).toContain('`finish`, `error`, `close` and then `end`')
       expect(row.report, name).toContain('events')
+    }
+  })
+
+  it('Zstd: a decompressor with rejectGarbageAfterEnd emits its events in another order than Node, and a late-compiling host reports a refused option at the first write, and the row says both', async () => {
+    const shim = (await import('../polyfills/zlib.js')).default as unknown as typeof nodeZlib
+    const sequence = async (zlib: typeof nodeZlib): Promise<string[]> => {
+      const stream = zlib.createZstdDecompress({ rejectGarbageAfterEnd: true } as never)
+      const seen: string[] = []
+      stream.resume()
+      for (const event of ['finish', 'end', 'error', 'close'] as const) stream.on(event, () => seen.push(event))
+      stream.end(Buffer.concat([nodeZlib.zstdCompressSync('hello'), Buffer.from('junk')]))
+      await sleep(150)
+      return seen
+    }
+    expect(await sequence(nodeZlib)).toEqual(['error', 'close'])
+    expect(await sequence(shim)).toEqual(['finish', 'error', 'close', 'end'])
+
+    // A parameter the library refuses: Node throws from the constructor; a host that refuses a synchronous compile gives an `error` event at the first write.
+    const refused = { params: { 101: 99 } }
+    let thrown: (Error & { code?: string }) | undefined
+    try { new nodeZlib.ZstdCompress(refused as never) } catch (error) { thrown = error as Error }
+    expect(thrown?.code).toBe('ERR_ZLIB_INITIALIZATION_FAILED')
+    const RealModule = WebAssembly.Module
+    vi.resetModules()
+    ;(WebAssembly as unknown as { Module: unknown }).Module = function (): never { throw new RangeError('WebAssembly.Compile is disallowed on the main thread') }
+    try {
+      const late = (await import('../polyfills/zlib.js')).default as unknown as typeof nodeZlib
+      let constructed: unknown
+      expect(() => { constructed = new late.ZstdCompress(refused as never) }).not.toThrow()
+      const error = await new Promise<Error & { code?: string }>((resolve) => {
+        ;(constructed as nodeZlib.ZstdCompress).on('error', resolve)
+        ;(constructed as nodeZlib.ZstdCompress).write('x')
+      })
+      expect(error.code).toBe('ERR_ZLIB_INITIALIZATION_FAILED')
+    } finally {
+      ;(WebAssembly as unknown as { Module: unknown }).Module = RealModule
+    }
+
+    for (const name of ['ZstdCompress', 'ZstdDecompress', 'createZstdCompress', 'createZstdDecompress', 'zstdCompress', 'zstdDecompress', 'zstdCompressSync', 'zstdDecompressSync']) {
+      const row = zlibRow(name)
+      expect(row.level, name).toBe('different')
+      expect(row.note, name).toContain('`error` event at its first write, where Node throws ERR_ZLIB_INITIALIZATION_FAILED from the constructor')
+      expect(row.note, name).toContain('`finish`, `error`, `close` and then `end`')
     }
   })
 })

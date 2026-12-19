@@ -58,12 +58,19 @@ imported. An asynchronous call or the first write of a stream loads it with `Web
 (`zstdCompressSync`, `zstdDecompressSync`) instantiates it synchronously, which a Worker or a Node process allows; a page's
 main thread in Chromium refuses a synchronous compile of a module this size, and then the call refuses by name and says to
 await one asynchronous zstd call first, after which every synchronous call works. A stream made in such a host is built
-without the engine and makes its context at its first write.
+without the engine and makes its context at its first write, so a parameter or a dictionary the library refuses
+(`ERR_ZLIB_INITIALIZATION_FAILED`) is an `error` event at that first write, where Node throws it from the constructor.
+Where the engine is there at once, the constructor throws as Node's does.
 
 ## What a handle does as Node's does
 
 A write is processed in the order Node's binding applies things: the pledged size is checked (a negative one throws),
-the dictionary is loaded, each parameter is set in key order (a refused one throws `ERR_ZLIB_INITIALIZATION_FAILED`), then
-the pledged size is given to the library. The input of a write that the output buffer was too small for is copied into
+the dictionary is loaded, each parameter is set in key order (a refused one is `ERR_ZLIB_INITIALIZATION_FAILED`, thrown from
+the constructor unless the engine loads late, see Loading), then the pledged size is given to the library. The input of a write that the output buffer was too small for is copied into
 the engine once, not once per output block. `reset()` resets the session and gives the library the pledged size again, as
 Node's does.
+
+A decompressor made with `rejectGarbageAfterEnd` that is given bytes after the end of its stream fails the write from the
+completion callback, as Node's does, and the events come in the order of the page's stream package (readable-stream 3 in
+this build): `finish`, `error`, `close` and then `end`, where Node emits `error` and `close`. `tests/zstd-streams.test.ts`
+leaves `finish` and `end` out of that one scenario, and `../tests/support-claims.test.ts` holds both orders.
