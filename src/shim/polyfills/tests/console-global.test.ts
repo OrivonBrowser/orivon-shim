@@ -3,11 +3,24 @@
 // without an inspector when it does not.
 
 import nodeConsole from 'node:console'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import consoleModule, * as consoleNamespace from '../console.js'
 import { Console } from '../console-class.js'
+import type { SupportLevel, SupportTable } from '../../support-table.js'
 
 const NODE_MEMBERS = ['log', 'info', 'debug', 'warn', 'error', 'dir', 'time', 'timeEnd', 'timeLog', 'trace', 'assert', 'clear', 'count', 'countReset', 'group', 'groupEnd', 'table', 'dirxml', 'groupCollapsed', 'profile', 'profileEnd', 'timeStamp', 'context', 'createTask']
+
+const supportTable = JSON.parse(readFileSync(fileURLToPath(new URL('../../support.json', import.meta.url)), 'utf8')) as SupportTable
+
+/** The level of every row of the support table that names a member of the `console` module. */
+function levelsOf (member: string): SupportLevel[] {
+  const module = supportTable.modules.find((entry) => entry.runtime === 'node' && entry.name === 'console')
+  return (module?.rows ?? []).filter((row) => row.members.includes(member)).map((row) => row.level)
+}
+
+const CONTEXT_MEMBER_NAMES = ['dir', 'dirXml', 'table', 'groupEnd', 'clear', 'count', 'countReset', 'profile', 'profileEnd', 'debug', 'error', 'info', 'log', 'warn', 'trace', 'group', 'groupCollapsed', 'assert', 'time', 'timeLog', 'timeEnd', 'timeStamp']
 
 const nodeCreateTask = (name: string): unknown => (nodeConsole as unknown as { createTask: (name: string) => unknown }).createTask(name)
 
@@ -98,6 +111,26 @@ describe('the members of the console module', () => {
     made.dirXml('x')
     made.timeStamp('s')
     expect(seen).toEqual([['log', 'a', 1], ['dirxml', 'x'], ['timeStamp', 's']])
+  })
+
+  it('answers a page console\'s own context as it is, and that context has Node\'s 22 members in Node\'s order, each of Node\'s name and length, as Chromium\'s does', () => {
+    const real = (nodeConsole as unknown as { context: (name: string) => Record<string, unknown> }).context('n')
+    const answered: unknown[] = []
+    // A page console that answers `context` as Chromium's does: V8's own object, which Node's context is.
+    vi.stubGlobal('console', { context: (name: string) => { const made = (nodeConsole as unknown as { context: (name: string) => object }).context(name); answered.push(made); return made } })
+    const made = consoleNamespace.context('n') as Record<string, unknown>
+    expect(made).toBe(answered[0])
+    expect(Reflect.ownKeys(made)).toEqual(CONTEXT_MEMBER_NAMES)
+    expect(Reflect.ownKeys(real)).toEqual(CONTEXT_MEMBER_NAMES)
+    for (const key of CONTEXT_MEMBER_NAMES) {
+      const method = made[key] as { name: string, length: number }
+      expect([key, method.name, method.length]).toEqual([key, key, 1])
+      expect(Object.getOwnPropertyDescriptor(made, key), key).toMatchObject({ writable: true, enumerable: true, configurable: true })
+    }
+  })
+
+  it('is filed as full: the page console\'s own context is Node\'s 22 members, and no row of the table calls it different', () => {
+    expect(levelsOf('context')).toEqual(['full'])
   })
 
   it('forwards the members it always had to the page\'s console when they are called, so a console patched since answers', () => {
