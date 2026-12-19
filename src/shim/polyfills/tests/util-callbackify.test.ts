@@ -91,7 +91,9 @@ describe('callbackify', () => {
     ['an async arrow function', async (_a: number) => 1],
     ['a function carrying properties', Object.assign(async function carrying (_a: number) { return 1 }, { extra: 1, [Symbol.for('s')]: 2 })],
     ['a function that returns a promise', function plain (_a: number, _b: number, _c: number) { return Promise.resolve(1) }],
+    // orivon:locked-global -- a test value: the target is a function or error built here, never a page global
     ['a function with a name that is not a string', Object.defineProperty(async function () {}, 'name', { value: 7 })],
+    // orivon:locked-global -- a test value: the target is a function or error built here, never a page global
     ['a function with a length that is not a number', Object.defineProperty(async function () {}, 'length', { value: 'many' })]
   ])('answers %s with the name, length and properties Node gives', (_what, original) => {
     const shim = callbackify(original as never)

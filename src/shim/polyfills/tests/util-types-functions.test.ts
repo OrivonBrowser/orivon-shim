@@ -35,10 +35,13 @@ describe('isAsyncFunction and isGeneratorFunction', () => {
     objectAsyncMethod: ({ async am () {} }).am, objectGeneratorMethod: ({ * gm () {} }).gm, objectAsyncGeneratorMethod: ({ async * agm () {} }).agm,
     boundAsync: (async function () {}).bind(null), boundGenerator: (function * () {}).bind(null), boundAsyncArrow: (async () => {}).bind(null),
     proxyOfAsync: new Proxy(async function () {}, {}), proxyOfGenerator: new Proxy(function * () {}, {}), proxyOfClass: new Proxy(class {}, {}),
+    // orivon:locked-global -- a test value: the target is a function or error built here, never a page global
     native: Math.max, nativeBound: Function.prototype.bind.call(Math.max, null), nativeClass: Map, nativeAsyncLooking: Object.defineProperty(function () {}, 'name', { value: 'async' }),
     functionNamedAsync: function async () {},
     viaFunction: new Function('return 1'), viaAsyncFunction: new AsyncFunction('return 1'), viaGeneratorFunction: new GeneratorFunction('yield 1'), viaAsyncGeneratorFunction: new AsyncGeneratorFunction('yield 1'),
+    // orivon:locked-global -- a test value: the target is a function or error built here, never a page global
     spoofedTagAsync: Object.defineProperty(function () {}, Symbol.toStringTag, { value: 'AsyncFunction' }),
+    // orivon:locked-global -- a test value: the target is a function or error built here, never a page global
     spoofedTagGenerator: Object.defineProperty(function () {}, Symbol.toStringTag, { value: 'GeneratorFunction' }),
     spoofedAsyncPrototype: Object.setPrototypeOf(function () {}, Object.getPrototypeOf(async function () {})),
     spoofedGeneratorPrototype: Object.setPrototypeOf(function () {}, Object.getPrototypeOf(function * () {})),
@@ -190,6 +193,7 @@ describe('isAsyncFunction and isGeneratorFunction', () => {
     const ran: string[] = []
     const handler = new Proxy({}, { get: (_target, name) => { ran.push(String(name)); return undefined } })
     const proxy = new Proxy(async function () {}, handler)
+    // orivon:locked-global -- a test value: the target is a function or error built here, never a page global
     const lying = Object.defineProperty(Object.assign(async function () { ran.push('called') }, { toString: () => { ran.push('toString'); return 'function () {}' } }), Symbol.toStringTag, { value: 'Nope' })
     expect([shim.isAsyncFunction?.(proxy), shim.isGeneratorFunction?.(proxy), shim.isAsyncFunction?.(lying)]).toEqual([false, false, true])
     expect(ran).toEqual([])
@@ -218,6 +222,7 @@ describe('isNativeError', () => {
     domException: new DOMException('d', 'AbortError'), abortReason: AbortSignal.abort().reason as unknown, timeoutReason: undefined,
     otherRealmError: otherRealm.error, otherRealmTypeError: otherRealm.type, otherRealmAggregate: otherRealm.aggregate,
     errorWithNoPrototype: Object.setPrototypeOf(new Error('n'), null), errorWithObjectPrototype: Object.setPrototypeOf(new Error('n'), Object.prototype),
+    // orivon:locked-global -- a test value: the target is a function or error built here, never a page global
     errorWithOwnTag: Object.assign(new Error('t'), { [Symbol.toStringTag]: 'Nope' }), errorWithGetterName: Object.defineProperty(new Error('g'), 'name', { get () { throw new Error('read') } }),
     objectCreateErrorPrototype: Object.create(Error.prototype), objectCreateAnError: Object.create(new Error('p')), prototypeObject: Error.prototype,
     asPlainObject: { name: 'Error', message: 'x', stack: 'Error: x\n    at y' }, tagged: { [Symbol.toStringTag]: 'Error' }, thenable: { then () {} },
@@ -335,6 +340,7 @@ describe('isFloat16Array', () => {
     float16: new Float16Array(2), empty: new Float16Array(0), subclass: new Mine(1), onOtherBuffer: new Float16Array(new ArrayBuffer(8), 2, 2),
     float32: new Float32Array(1), float64: new Float64Array(1), int16: new Int16Array(1), uint16: new Uint16Array(1), uint8: new Uint8Array(1), buffer: Buffer.from('ab'),
     bigInt64: new BigInt64Array(1), dataView: new DataView(new ArrayBuffer(2)), arrayBuffer: new ArrayBuffer(2), array: [1],
+    // orivon:locked-global -- a test value: the target is a function or error built here, never a page global
     taggedFloat16: { [Symbol.toStringTag]: 'Float16Array' }, uint8WithTag: Object.defineProperty(new Uint8Array(1), Symbol.toStringTag, { value: 'Float16Array' }),
     objectCreateFloat16Prototype: Object.create(Float16Array.prototype), float16Prototype: Float16Array.prototype, proxyOfFloat16: new Proxy(new Float16Array(1), {}),
     otherRealm: runInNewContext('new Float16Array(2)') as unknown, null: null, undefined, number: 1, string: 'Float16Array', function: () => {}, float16Constructor: Float16Array
