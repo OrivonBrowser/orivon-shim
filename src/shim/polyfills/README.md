@@ -181,7 +181,9 @@ the fields, a stack whose first line reads `AssertionError [ERR_ASSERTION]: mess
 `skipPrototype` through an optional chain, so a method taken off an `Assert` instance answers with the defaults, as Node's.
 `assert.CallTracker` is the wrapper that warns once with `DEP0173`, through [`util-deprecate.ts`](util-deprecate.ts). A
 page has no terminal, so no message carries a colour escape, and it cannot read the script that called `ok`: a falsy value
-with no message fails with `false == true`, the text Node uses when it cannot read the source of the call.
+with no message fails with `false == true`, the text Node uses when it cannot read the source of the call. A value that
+`util.inspect` cannot read as Node does (a Promise, a Proxy, a Map or Set iterator) prints as `inspect` prints it here, so a
+message that shows one differs from Node's, and the table files the names whose messages print values as `different`.
 `tests/assert-messages.test.ts` runs every comparison over every pair of about ninety values, and `fail`, `ok`, `match`,
 `ifError`, `AssertionError` built by hand and the `diff` and `skipPrototype` options, through `node:assert` and the
 shim, and requires the same class, message, fields, first line of the stack and printed form; `tests/assert-class.test.ts`

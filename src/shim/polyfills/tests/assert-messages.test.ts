@@ -216,6 +216,25 @@ describe('random structures with one value changed', () => {
   }, 60_000)
 })
 
+describe('what no script can read of a value', () => {
+  /** The message a failed call leaves, whichever side fails it. */
+  function messageOf (run: () => void): string {
+    try { run() } catch (error) { return (error as Error).message }
+    return 'did not fail'
+  }
+
+  it('prints a Promise as pending, as util.inspect does here, where Node prints its result', () => {
+    expect(messageOf(() => shim.strictEqual(Promise.resolve(1), Promise.resolve(2)))).toBe('Values have same structure but are not reference-equal:\n\nPromise {\n  <pending>\n}\n')
+    expect(messageOf(() => node.strictEqual(Promise.resolve(1), Promise.resolve(2)))).toContain('Promise {\n+   1\n-   2\n  }')
+  })
+
+  it('prints a Map or Set iterator without its items, where Node prints them', () => {
+    expect(messageOf(() => shim.strictEqual(new Map([[1, 2]]).entries(), new Map([[1, 3]]).entries()))).toBe('Values have same structure but are not reference-equal:\n\n[Map Iterator] {\n  <items unknown>\n}\n')
+    expect(messageOf(() => node.strictEqual(new Map([[1, 2]]).entries(), new Map([[1, 3]]).entries()))).toContain('[Map Entries] {')
+    expect(messageOf(() => shim.strictEqual(new Set([1]).values(), new Set([2]).values()))).toContain('<items unknown>')
+  })
+})
+
 describe('a message the caller gives', () => {
   const messages: ReadonlyArray<readonly [string, unknown]> = [
     ['a string', 'mine'], ['an empty string', ''], ['undefined', undefined], ['null', null], ['a number', 5], ['zero', 0], ['an object', { x: 1 }], ['an Error', new RangeError('own')], ['a multi-line string', 'first\nsecond']

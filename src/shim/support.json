@@ -1621,13 +1621,13 @@
       "about": "Assertions",
       "rows": [
         {
-          "level": "full",
+          "level": "different",
           "members": [
             "AssertionError", "equal", "notEqual", "strictEqual", "notStrictEqual", "deepEqual",
             "notDeepEqual", "notDeepStrictEqual", "fail"
           ],
-          "note": "",
-          "report": "",
+          "note": "A message prints each value as `util.inspect` prints it here, so a value `inspect` cannot read as Node does prints differently: a Promise is always `<pending>`, a live Proxy is read through its traps, a Map or Set iterator prints `<items unknown>`, and an object a class made whose prototype was removed is named `Object`. The layout, the diff, the fields and the first line of the stack are Node's.",
+          "report": "a message that prints a Promise or Proxy differs",
           "absent": false
         },
         {
@@ -1645,10 +1645,10 @@
           "absent": false
         },
         {
-          "level": "full",
+          "level": "different",
           "members": ["match", "deepStrictEqual"],
-          "note": "",
-          "report": "",
+          "note": "A message prints each value as `util.inspect` prints it here, so a value `inspect` cannot read as Node does prints differently: a Promise is always `<pending>`, a live Proxy is read through its traps, a Map or Set iterator prints `<items unknown>`, and an object a class made whose prototype was removed is named `Object`. The layout, the diff, the fields and the first line of the stack are Node's.",
+          "report": "a message that prints a Promise or Proxy differs",
           "absent": false
         },
         {
@@ -1660,9 +1660,16 @@
         },
         {
           "level": "full",
-          "members": ["Assert", "doesNotMatch", "ifError"],
+          "members": ["Assert"],
           "note": "",
           "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["doesNotMatch", "ifError"],
+          "note": "A message prints each value as `util.inspect` prints it here, so a value `inspect` cannot read as Node does prints differently: a Promise is always `<pending>`, a live Proxy is read through its traps, a Map or Set iterator prints `<items unknown>`, and an object a class made whose prototype was removed is named `Object`. The layout, the diff, the fields and the first line of the stack are Node's.",
+          "report": "a message that prints a Promise or Proxy differs",
           "absent": false
         },
         {
