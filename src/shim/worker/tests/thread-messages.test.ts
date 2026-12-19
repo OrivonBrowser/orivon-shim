@@ -124,6 +124,9 @@ describe('postMessageToThread', () => {
     listening(target.process)
     for (const list of [undefined, null, [], {}, { transfer: [] }]) expect(await rootPost(1, 'x', list)).toBeUndefined()
     expect(await failure(rootPost(1, 'x', 'str'))).toEqual({ name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE', message: 'Optional transferList argument must be an iterable' })
+    // Nothing of the value or the list is looked at where the root has no port to post to, and a thread always posts up.
+    expect(await failure(rootPost(99, () => {}, 'str'))).toMatchObject({ code: 'ERR_WORKER_MESSAGING_FAILED' })
+    expect(await failure(thread(2).post(99, 'x', 'str'))).toMatchObject({ code: 'ERR_INVALID_ARG_TYPE' })
   })
 
   it('transfers a buffer and a port named in the transfer list, to a thread and through the root to another', async () => {

@@ -159,8 +159,6 @@ export function createPostMessageToThread (realm: () => Realm = currentRealm): (
     const here = realm()
     if (threadId === here.threadId) throw codedError(Error, 'ERR_WORKER_MESSAGING_SAME_THREAD', 'Cannot sent a message to the same thread')
 
-    const list = transferItems(transferList)
-    const transfer = list.map(unwrapPorts) as Transferable[]
     const channel = new MessageChannel()
     let timer: ReturnType<typeof setTimeout> | undefined
     const verdict = new Promise<Verdict | 'timed-out'>((resolve) => {
@@ -168,16 +166,19 @@ export function createPostMessageToThread (realm: () => Realm = currentRealm): (
       // A timer holds at most 2**31 - 1 ms; a longer wait is, in practice, no wait limit.
       if (typeof timeout === 'number' && timeout <= MAX_TIMER) timer = setTimeout(() => { resolve('timed-out') }, timeout)
     })
-    const message: WorkerMessage = { type: 'worker-message', source: here.threadId, target: threadId, value: unwrapPorts(value), transfer, ack: channel.port2 }
     const settle = (): void => { if (timer !== undefined) clearTimeout(timer); channel.port1.close() }
     try {
-      // Where the message goes first: the root for a thread, the target's own port for the root.
+      // Where the message goes first: the root for a thread, the target's own port for the root. The root with no such
+      // port has nothing to post, so, as in Node, nothing about the value or the transfer list is looked at.
       const port = here.control ?? (here.threadId === 0 ? portTo(threadId) : undefined)
       if (port === undefined) {
-        answer(message.ack, 'no-listener')
+        answer(channel.port2, 'no-listener')
       } else {
+        const list = transferItems(transferList)
         refuseUntransferable(list)
         refuseUncloneable(value)
+        const transfer = list.map(unwrapPorts) as Transferable[]
+        const message: WorkerMessage = { type: 'worker-message', source: here.threadId, target: threadId, value: unwrapPorts(value), transfer, ack: channel.port2 }
         port.postMessage(message, carriedBy(message))
       }
     } catch (error) {
