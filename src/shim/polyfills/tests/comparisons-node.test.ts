@@ -507,6 +507,46 @@ describe('random structures, one value changed', () => {
   })
 })
 
+describe('large typed arrays', () => {
+  it('compares sixteen million bytes as Node does, without listing sixteen million keys', () => {
+    const a = new Uint8Array(2 ** 24)
+    const b = new Uint8Array(2 ** 24)
+    expect(isDeepStrictEqual(a, b)).toBe(nodeIsDeepStrictEqual(a, b))
+    expect(isDeepStrictEqual(a, b)).toBe(true)
+    b[b.length - 1] = 1
+    expect(isDeepStrictEqual(a, b)).toBe(false)
+    expect(isDeepEqual(a, b, false)).toBe(false)
+    expect(isPartialStrictEqual(new Uint8Array(2 ** 24), new Uint8Array(8))).toBe(true)
+    const floats = new Float64Array(2 ** 23)
+    expect(isDeepEqual(floats, new Float64Array(2 ** 23), false)).toBe(true)
+  })
+
+  it('looks for a named own property on a typed array of up to 65,536 elements, as Node does', () => {
+    const marked = Object.assign(new Uint8Array(65536), { note: 1 })
+    const plain = new Uint8Array(65536)
+    expect(isDeepStrictEqual(marked, plain)).toBe(false)
+    expect(isDeepStrictEqual(marked, plain)).toBe(nodeIsDeepStrictEqual(marked, plain))
+  })
+
+  it('does not look for one past that size, where Node does: the stated difference', () => {
+    const marked = Object.assign(new Uint8Array(65537), { note: 1 })
+    const plain = new Uint8Array(65537)
+    expect(nodeIsDeepStrictEqual(marked, plain)).toBe(false)
+    expect(isDeepStrictEqual(marked, plain)).toBe(true)
+    // A symbol key costs nothing to list, so it is still compared.
+    const tagged = Object.assign(new Uint8Array(65537), { [sym]: 1 })
+    expect(isDeepStrictEqual(tagged, plain)).toBe(false)
+  })
+
+  it('compares an array of 300,000 elements as Node does', () => {
+    const a = Array.from({ length: 300000 }, (_, i) => i)
+    const b = a.slice()
+    expect(isDeepStrictEqual(a, b)).toBe(true)
+    b[299999] = -1
+    expect(isDeepStrictEqual(a, b)).toBe(false)
+  })
+})
+
 describe('the shape of the exports', () => {
   it('isDeepStrictEqual is Node\'s own kind of function', () => {
     expect(isDeepStrictEqual.name).toBe(nodeIsDeepStrictEqual.name)

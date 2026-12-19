@@ -1386,7 +1386,7 @@
         {
           "level": "full",
           "members": ["isDeepStrictEqual"],
-          "note": "",
+          "note": "A typed array of more than 65,536 elements is compared by its bytes and symbols, not asked for named own properties (the engine lists every index of a typed array with them).",
           "report": "",
           "absent": false
         },
