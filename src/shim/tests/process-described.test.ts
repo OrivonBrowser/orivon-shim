@@ -364,7 +364,7 @@ describe('finalization', () => {
     expect(outcome(() => { page.finalization.unregister(1 as unknown as object) })).toMatchObject({ name: 'TypeError', message: "Invalid unregisterToken ('1')" })
   })
 
-  it('warns once per call, as Node\'s experimental features do', () => {
+  it('warns once per call, as Node\'s experimental features do', async () => {
     const page = install()
     const warnings: Array<{ name: string, message: string }> = []
     page.on('warning', (warning: { name: string, message: string }) => warnings.push({ name: warning.name, message: warning.message }))
@@ -374,6 +374,8 @@ describe('finalization', () => {
     page.finalization.registerBeforeExit({}, () => {})
     page.finalization.unregister(thing)
     page.finalization.unregister(thing)
+    // A warning is emitted on a later tick, as Node's is.
+    await new Promise((resolve) => setTimeout(resolve, 0))
     expect(warnings.map((warning) => warning.message)).toEqual([
       'process.finalization.register is an experimental feature and might change at any time',
       'process.finalization.registerBeforeExit is an experimental feature and might change at any time',
