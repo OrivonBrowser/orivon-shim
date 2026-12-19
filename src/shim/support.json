@@ -1735,7 +1735,7 @@
         {
           "level": "full",
           "members": ["cwd", "emit"],
-          "note": "`cwd` returns the site's private folder, `/orivon/app`.",
+          "note": "`cwd` returns the working directory: the site's private folder, `/orivon/app`, until `chdir` moves it. A forked child starts in the directory its `cwd` option names.",
           "report": "",
           "absent": false
         },
@@ -1763,7 +1763,7 @@
         {
           "level": "different",
           "members": ["exit"],
-          "note": "Ends a forked child. On a page it emits `'exit'` and then throws.",
+          "note": "Ends a forked child or a thread, with the exit code Node gives. On a page it emits `'exit'` once and then throws: an app tab cannot end its own process.",
           "report": "throws after emitting exit",
           "absent": false
         },
@@ -1817,17 +1817,17 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["exitCode"],
-          "note": "A plain data property, initially `undefined`, read back by `process.exit()`.",
-          "report": "a plain property that nothing enforces",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["send", "disconnect", "connected"],
-          "note": "Only in a forked child. On a page they read `undefined`.",
-          "report": "only in a forked child",
+          "note": "Present where Node has an IPC channel: in a forked child. On a page they read `undefined`, as in a Node process started with no channel.",
+          "report": "",
           "absent": false
         },
         {
@@ -1839,10 +1839,38 @@
         },
         {
           "level": "unsupported",
-          "members": ["abort", "chdir", "kill", "execve", "reallyExit", "ref", "unref"],
-          "note": "Ending or moving the process. Each reads `undefined`.",
+          "members": ["execve"],
+          "note": "A Node process replaces itself with another program image; a page has none to replace. It reads `undefined`, as `execve` does in Node on Windows.",
           "report": "reads undefined, so a call is a TypeError",
           "absent": true
+        },
+        {
+          "level": "different",
+          "members": ["chdir"],
+          "note": "Keeps a working directory for the realm, which `cwd()` answers and a relative fs path follows, and a `..` never leaves the site's folder. A directory outside it fails `EACCES`, as every fs path there does. Where the synchronous fs is there it checks the directory (`ENOENT`, `ENOTDIR`, worded as Node words them); where it is not, the directory is taken as given. `fs.glob` and `fs.cp` still read a relative path from the site's folder.",
+          "report": "a folder outside the site fails EACCES",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["kill", "_kill"],
+          "note": "Node's checks and errors (`ERR_INVALID_ARG_TYPE`, `ERR_UNKNOWN_SIGNAL`, `ESRCH`, `EINVAL`), signal 0 only asking whether the pid exists. Pid 1, the page itself, runs the signal's listeners later, as Node does; with none, a signal that ends a Node process ends the program: on a page that throws, in a forked child or a thread it ends the child with that signal and no `'exit'` event. A pid `child_process` handed out ends that child, whatever the signal (a Worker cannot handle one), and only in the realm that started it. No other pid exists, so `ESRCH`.",
+          "report": "signals reach only this page's own children",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["abort", "reallyExit"],
+          "note": "A forked child or a thread ends: with the signal `SIGABRT` and no exit code (`abort`), or with the code and no `'exit'` event (`reallyExit`, which `exit` calls last). On a page both throw, as `exit` does. There is no core dump.",
+          "report": "throws on a page, ends a forked child",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["ref", "unref"],
+          "note": "",
+          "report": "",
+          "absent": false
         },
         {
           "level": "unsupported",
@@ -1887,11 +1915,11 @@
           "absent": true
         },
         {
-          "level": "unsupported",
-          "members": ["_disconnect", "_kill", "_send"],
-          "note": "Node internals. Each reads `undefined`.",
-          "report": "reads undefined, so a call is a TypeError",
-          "absent": true
+          "level": "full",
+          "members": ["_disconnect", "_send"],
+          "note": "The functions `send` and `disconnect` call, present where Node has an IPC channel: in a forked child. On a page they read `undefined`.",
+          "report": "",
+          "absent": false
         },
         {
           "level": "unsupported",
@@ -1911,14 +1939,32 @@
           "absent": true
         },
         {
-          "level": "unsupported",
-          "members": [
-            "_events", "_eventsCount", "_exiting", "_handleQueue", "_maxListeners", "_pendingMessage",
-            "channel"
-          ],
-          "note": "Each reads `undefined`.",
-          "report": "reads undefined",
-          "absent": true
+          "level": "full",
+          "members": ["_events", "_eventsCount", "_exiting"],
+          "note": "The emitter keeps Node's layout, with the `newListener`, `removeListener` and `warning` listeners Node registers. `prependListener`, `prependOnceListener`, `eventNames`, `rawListeners` and `setMaxListeners` are Node's, over it.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["_maxListeners"],
+          "note": "Holds what `setMaxListeners` set, `undefined` until then, as in Node. `getMaxListeners()` answers 10 for `undefined` and does not follow a change to `EventEmitter.defaultMaxListeners`.",
+          "report": "getMaxListeners ignores EventEmitter.defaultMaxListeners",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["_handleQueue", "_pendingMessage"],
+          "note": "`null`, where Node has an IPC channel: in a forked child. On a page they read `undefined`.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["channel"],
+          "note": "In a forked child an object with `ref()` and `unref()`, which hold or release the child's channel as Node's do; it has none of Node's other members. On a page it reads `undefined`.",
+          "report": "only ref and unref, in a forked child",
+          "absent": false
         },
         {
           "level": "unsupported",

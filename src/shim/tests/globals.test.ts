@@ -106,6 +106,52 @@ describe('installGlobals', () => {
       const { target } = install()
       expect(target.process?.cwd()).toBe(VIRTUAL_ROOT)
     })
+
+    // Node's `process.chdir`: the new directory is relative to the current one, `..` climbs, nothing is returned, and a bad
+    // argument is Node's own error. A directory outside the app's files is refused as every path outside them is.
+    it('chdir() moves cwd() to a directory under the root, relative paths resolving from where it is, and returns undefined', () => {
+      const { target } = install()
+      const process = target.process
+      if (process === undefined) throw new Error('setup failed')
+      expect(process.chdir('sub')).toBeUndefined()
+      expect(process.cwd()).toBe(`${VIRTUAL_ROOT}/sub`)
+      process.chdir('./a/../b/')
+      expect(process.cwd()).toBe(`${VIRTUAL_ROOT}/sub/b`)
+      process.chdir('..')
+      process.chdir('..')
+      expect(process.cwd()).toBe(VIRTUAL_ROOT)
+      process.chdir(`${VIRTUAL_ROOT}/other`)
+      expect(process.cwd()).toBe(`${VIRTUAL_ROOT}/other`)
+    })
+
+    it('chdir() refuses a directory outside the app\'s files with EACCES, and keeps the directory it had', () => {
+      const { target } = install()
+      const process = target.process
+      if (process === undefined) throw new Error('setup failed')
+      process.chdir('sub')
+      for (const outside of ['../..', '/', '/etc', `${VIRTUAL_ROOT}/../elsewhere`, `${VIRTUAL_TMPDIR}/../..`]) {
+        expect(() => process.chdir(outside), outside).toThrow(expect.objectContaining({ code: 'EACCES', syscall: 'chdir' }))
+        expect(process.cwd(), outside).toBe(`${VIRTUAL_ROOT}/sub`)
+      }
+    })
+
+    it('chdir() answers a missing or wrong argument as Node does', async () => {
+      const { target } = install()
+      const process = target.process
+      if (process === undefined) throw new Error('setup failed')
+      const { spawnSync } = await import('node:child_process')
+      const shown = (error: unknown, cwd: string): string => `${(error as Error).name} ${String((error as { code?: unknown }).code)}: ${(error as Error).message.replace(cwd, '<cwd>')}`
+      const node = spawnSync(globalThis.process.execPath, ['-e', `const out = []
+        for (const value of [undefined, 5, null, {}, '']) {
+          try { process.chdir(value); out.push('did not throw') } catch (error) { out.push(error.name + ' ' + error.code + ': ' + error.message.replace(process.cwd(), '<cwd>')) }
+        }
+        console.log(JSON.stringify(out))`], { encoding: 'utf8' })
+      const here: string[] = []
+      for (const value of [undefined, 5, null, {}, '']) {
+        try { process.chdir(value as string); here.push('did not throw') } catch (error) { here.push(shown(error, process.cwd())) }
+      }
+      expect(here).toEqual(JSON.parse(node.stdout))
+    })
   })
 
   describe('process.nextTick', () => {

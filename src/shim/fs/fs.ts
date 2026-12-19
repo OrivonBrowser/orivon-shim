@@ -848,4 +848,8 @@ const fsMembers = refusingProxy({
 // A `Utf8Stream` calls the members of `fs` as they are when it is made, those of a branch that adds one included.
 useFsMembers(() => fsMembers as unknown as Partial<Utf8StreamMembers>)
 
+// The registered slot `Symbol.for('orivon.process.fs')` on the realm's global object: the synchronous calls `process.chdir`,
+// `process.report.writeReport` and `process.loadEnvFile` make, which globals.ts may not import. Unset until this module loads.
+;(globalThis as Record<symbol, unknown>)[Symbol.for('orivon.process.fs')] = { statSync, readFileSync, writeFileSync }
+
 export default fsMembers
