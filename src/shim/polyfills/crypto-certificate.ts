@@ -76,6 +76,7 @@ interface Spkac {
   /** The DER of the `SubjectPublicKeyInfo`, its key bits read as OpenSSL reads a BIT STRING (the unused bits cleared). */
   spki: Uint8Array
   publicKeyAlgorithm: string
+  publicKeyParameters: Asn1 | undefined
   /** The challenge's bytes. */
   challenge: Uint8Array
   /** The DER of the `PublicKeyAndChallenge`, which the signature covers. */
@@ -122,9 +123,11 @@ function readSpkac (text: Uint8Array): Spkac | undefined {
     if (challenge.tag !== IA5_STRING) return undefined
     const key = bitsOf(keyBits)
     const sig = bitsOf(signature)
+    const keyAlgorithm = algorithmOf(algorithm)
     return {
       spki: sequence(element(SEQUENCE, algorithm.content), bitString(key.bytes)),
-      publicKeyAlgorithm: algorithmOf(algorithm).oid,
+      publicKeyAlgorithm: keyAlgorithm.oid,
+      publicKeyParameters: keyAlgorithm.parameters,
       challenge: challenge.content,
       signed: element(SEQUENCE, pair.content),
       signatureAlgorithm: algorithmOf(signatureAlgorithm),
@@ -146,13 +149,27 @@ function heldByOpenssl (oid: string): boolean {
   return /^2\.16\.840\.1\.101\.3\.4\.3\.(1[7-9]|2\d|30|31)$/.test(oid) || /^2\.16\.840\.1\.101\.3\.4\.4\.[1-3]$/.test(oid)
 }
 
+const EC_PUBLIC_KEY = '1.2.840.10045.2.1'
+
+/** Whether the parameters of an EC key are an `ECParameters` structure OpenSSL reads (its version, 1, first), as against bytes it cannot read as any curve. */
+function explicitCurve (parameters: Asn1 | undefined): boolean {
+  if (parameters === undefined || parameters.tag !== SEQUENCE) return false
+  const [version] = childrenOf(parameters)
+  return version !== undefined && version.tag === INTEGER && asBigInt(version) === 1n
+}
+
 /** The public key of the SPKAC: the key; `undefined` where OpenSSL cannot read one; `unsupported` for a key it reads and this build cannot hold. */
 function readKey (spkac: Spkac): KeyRead {
   try {
     const decoded = decodeAsymmetricDer(spkac.spki)
     return 'key' in decoded ? { key: decoded.key } : undefined
   } catch (error) {
-    if (error instanceof UnsupportedKeyError) return { unsupported: error.message }
+    if (error instanceof UnsupportedKeyError) {
+      // An EC key whose parameters are neither a curve's name nor a curve's definition is no key to OpenSSL.
+      const parameters = spkac.publicKeyParameters
+      if (spkac.publicKeyAlgorithm === EC_PUBLIC_KEY && parameters?.tag !== OBJECT_ID && !explicitCurve(parameters)) return undefined
+      return { unsupported: error.message }
+    }
     if (error instanceof UnrecognisedKeyError) return heldByOpenssl(spkac.publicKeyAlgorithm) ? { unsupported: 'this type of key' } : undefined
     throw error
   }
@@ -310,7 +327,7 @@ function exportChallenge (spkac: unknown, encoding?: unknown): Buffer | string {
 
 /** A function, not a class, so it is called with or without `new`, as Node's is. */
 export function Certificate (this: unknown): unknown {
-  if (!(this instanceof Certificate)) return new (Certificate as unknown as new () => object)()
+  if (new.target === undefined) return new (Certificate as unknown as new () => object)()
   return undefined
 }
 

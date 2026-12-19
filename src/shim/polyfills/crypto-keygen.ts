@@ -19,14 +19,14 @@ import {
 import { type RsaMaterial, generateRsaAsync, generateRsaSync } from './crypto-rsa-generation.js'
 
 /** `count` random bytes from the platform, which gives 65536 a call at most. */
-function randomBytes (count: number): Uint8Array {
+export function randomBytes (count: number): Uint8Array {
   const bytes = new Uint8Array(count)
   for (let at = 0; at < count; at += 65_536) globalThis.crypto.getRandomValues(bytes.subarray(at, at + 65_536))
   return bytes
 }
 
 /** A scalar of `curve` drawn uniformly from 1 to n - 1, as bytes of the curve's size. */
-function randomScalar (curve: Curve): Uint8Array {
+export function randomScalar (curve: Curve): Uint8Array {
   const bits = curve.n.toString(2).length
   const length = Math.ceil(bits / 8)
   for (;;) {

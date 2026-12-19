@@ -71,7 +71,7 @@ function modeOf (key: RsaKey, digest: Digest | undefined, options: RsaOptions, o
 // ---------------------------------------------------------------------------------------------------- the key's operations
 
 /** `value` to the private exponent: through the Chinese remainder theorem, and checked by the public exponent so a fault never leaves as a signature. */
-function privateOperation (key: RsaKey, value: bigint): bigint {
+export function privateOperation (key: RsaKey, value: bigint): bigint {
   const { d, p, q, dp, dq, qi } = key.secret!
   const m1 = power(value, dp, p)
   const m2 = power(value, dq, q)
