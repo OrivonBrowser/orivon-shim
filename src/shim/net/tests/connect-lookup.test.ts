@@ -4,11 +4,12 @@
 // asserted is Node's behaviour, measured on Node 24.11.1; the cases that need a second address family or an address
 // that does not answer run the shim only, against a stand-in for the browser's dial (`kDial`).
 
-import { connect as realConnect, createServer as createRealServer, setDefaultAutoSelectFamily as realSetAutoSelectFamily, type Server as RealServer, type Socket as RealSocket } from 'node:net'
+import { Socket as RealSocketClass, connect as realConnect, createServer as createRealServer, setDefaultAutoSelectFamily as realSetAutoSelectFamily, type Server as RealServer, type Socket as RealSocket } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import type { TcpSocket } from '../../../contracts/handles.js'
 import { createFakeTcpSocket } from '../../tests/support/fake-tcp-socket.js'
+import { asLinuxErrno } from '../../tests/support/linux-errno.js'
 import { Socket, kDial, type NetDialFn } from '../socket.js'
 import { lookup as shimDnsLookup } from '../dns.js'
 import { connectTls } from '../tls.js'
@@ -30,20 +31,22 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** An error as an assertion compares it: the fields Node sets, and the errors an AggregateError holds. */
-function plain (value: unknown): unknown {
+/** An error as an assertion compares it: the fields Node sets, and the errors an AggregateError holds. An error of the host's own Node (`fromHost`) has its errno as Node on Linux numbers it, the numbering the shim answers in. */
+function plain (value: unknown, fromHost = false): unknown {
   if (!(value instanceof Error)) return value
   const error = value as Error & { code?: string, errno?: number, syscall?: string, address?: string, port?: number, host?: string, errors?: Error[] }
   const fields: Record<string, unknown> = { name: error.constructor.name, message: error.message }
   for (const key of ['code', 'errno', 'syscall', 'address', 'port', 'host'] as const) if (error[key] !== undefined) fields[key] = error[key]
-  if (error.errors !== undefined) fields.errors = error.errors.map(plain)
+  if (fromHost && fields.errno !== undefined) fields.errno = asLinuxErrno(fields.code, fields.errno)
+  if (error.errors !== undefined) fields.errors = error.errors.map((inner) => plain(inner, fromHost))
   return fields
 }
 
 /** The events of a socket until it closes, each as `[name, ...arguments]`. */
 async function record (socket: RealSocket | Socket, events: readonly string[] = EVENTS): Promise<Entry[]> {
   const log: Entry[] = []
-  for (const event of events) socket.on(event, (...args: unknown[]) => { log.push([event, ...args.map(plain)]) })
+  const fromHost = socket instanceof RealSocketClass
+  for (const event of events) socket.on(event, (...args: unknown[]) => { log.push([event, ...args.map((arg) => plain(arg, fromHost))]) })
   socket.on('data', () => {})
   await new Promise<void>((resolve) => {
     socket.once('connect', () => setTimeout(resolve, 5))
@@ -320,7 +323,7 @@ describe('several addresses', () => {
     const { dial, dials } = broker((host) => host === '10.0.0.3' ? 'ok' : 'hang')
     const socket = shimSocket(dial)
     const log: Entry[] = []
-    for (const event of EVENTS) socket.on(event, (...args: unknown[]) => { log.push([event, ...args.map(plain)]) })
+    for (const event of EVENTS) socket.on(event, (...args: unknown[]) => { log.push([event, ...args.map((arg) => plain(arg))]) })
     socket.connect({ host: 'name.test', port: 80, autoSelectFamilyAttemptTimeout: 20, lookup: now(...listAnswer(['10.0.0.1', 4], ['10.0.0.2', 4], ['10.0.0.3', 4])) })
     await vi.advanceTimersByTimeAsync(19)
     expect(dials.map(({ host }) => host)).toEqual(['10.0.0.1'])

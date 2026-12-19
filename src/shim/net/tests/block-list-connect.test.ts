@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import type { TcpSocket } from '../../../contracts/handles.js'
 import { createFakeTcpSocket } from '../../tests/support/fake-tcp-socket.js'
+import { asLinuxErrno } from '../../tests/support/linux-errno.js'
 import { BlockList } from '../block-list.js'
 import { Socket, createConnectFactory, kDial, type NetDialFn } from '../socket.js'
 import { connectTls } from '../tls.js'
@@ -22,20 +23,22 @@ const EVENTS = ['lookup', 'connectionAttempt', 'connectionAttemptFailed', 'conne
 
 afterEach(() => { delete (globalThis as GlobalWithOrivon).orivon })
 
-/** An error as an assertion compares it: the fields Node sets, and the errors an AggregateError holds. */
-function plain (value: unknown): unknown {
+/** An error as an assertion compares it: the fields Node sets, and the errors an AggregateError holds. An error of the host's own Node (`fromHost`) has its errno as Node on Linux numbers it, the numbering the shim answers in. */
+function plain (value: unknown, fromHost = false): unknown {
   if (!(value instanceof Error)) return value
   const error = value as Error & { code?: string, errno?: number, syscall?: string, address?: string, port?: number, errors?: Error[] }
   const fields: Record<string, unknown> = { name: error.constructor.name, message: error.message }
   for (const key of ['code', 'errno', 'syscall', 'address', 'port'] as const) if (error[key] !== undefined) fields[key] = error[key]
-  if (error.errors !== undefined) fields.errors = error.errors.map(plain)
+  if (fromHost && fields.errno !== undefined) fields.errno = asLinuxErrno(fields.code, fields.errno)
+  if (error.errors !== undefined) fields.errors = error.errors.map((inner) => plain(inner, fromHost))
   return fields
 }
 
 /** The events of a socket until it closes, each as `[name, ...arguments]`; the close of a connection that went well is left out, since when the peer ends it is no part of what a connect does. */
 async function record (socket: RealSocket | Socket): Promise<Entry[]> {
   const log: Entry[] = []
-  for (const event of EVENTS) socket.on(event, (...args: unknown[]) => { log.push([event, ...args.map(plain)]) })
+  const fromHost = socket instanceof RealSocketClass
+  for (const event of EVENTS) socket.on(event, (...args: unknown[]) => { log.push([event, ...args.map((arg) => plain(arg, fromHost))]) })
   socket.on('data', () => {})
   await new Promise<void>((resolve) => {
     socket.once('connect', () => setTimeout(resolve, 5))
@@ -294,12 +297,13 @@ describe('a connect that names its own lookup, under a list', () => {
     expect(every.socket.autoSelectFamilyAttemptedAddresses).toEqual([])
     expect(every.nodeSocket.autoSelectFamilyAttemptedAddresses).toEqual([])
 
+    // The address that refuses is 127.0.0.1, the only loopback address every host answers on: macOS routes no other address of 127/8.
     const { deadPort } = await loopback()
-    const mixed = await bothConnect(['127.0.0.1'], ({ port }) => ({ host: 'name.test', port, lookup: later(...listAnswer(['127.0.0.2', 4], ['127.0.0.1', 4])) }), (host) => host === '127.0.0.2' ? 'refuse' : 'ok', deadPort)
+    const mixed = await bothConnect(['127.0.0.2'], ({ port }) => ({ host: 'name.test', port, lookup: later(...listAnswer(['127.0.0.1', 4], ['127.0.0.2', 4])) }), (host) => host === '127.0.0.1' ? 'refuse' : 'ok', deadPort)
     expect(names(mixed.node)).toEqual(['lookup', 'lookup', 'connectionAttempt', 'connectionAttemptFailed', 'connectionAttemptFailed', 'error', 'close'])
     expect(mixed.shim).toEqual(mixed.node)
     expect(mixed.node.at(-2)?.[1]).toMatchObject({ name: 'AggregateError', code: 'ECONNREFUSED', errors: [{ code: 'ECONNREFUSED' }, { code: 'ERR_IP_BLOCKED' }] })
-    expect(mixed.dials).toEqual(['127.0.0.2'])
+    expect(mixed.dials).toEqual(['127.0.0.1'])
   })
 
   it('checks each address of the family it was answered in', async () => {
