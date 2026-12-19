@@ -117,3 +117,17 @@ unchanged on POSIX. [`path.ts`](path.ts) wraps `posix` as the module's default e
 pointing back at it. The tests hold each flavour to the calls Node's own `test-path-*.js` make
 (`tests/path-posix-cases.ts`, `tests/path-win32-cases.ts`) and, on Node 24.11.1 on Linux, to Node beside it over generated
 paths and over every kind of value that is no path.
+
+**`buffer.transcode` is Node's function over the platform's decoders** ([`buffer-transcode.ts`](buffer-transcode.ts)):
+the four encodings Node's ICU converts between (`utf8`, `ucs2`/`utf16le`, `latin1`/`binary`, `ascii`), with each pair
+answering as Node 24.11.1 does: `utf8` to `ucs2` and `ucs2` to `utf8` refuse a malformed input (`U_INVALID_CHAR_FOUND`),
+`latin1` and `ascii` to `ucs2` widen each byte, and every other pair substitutes U+FFFD for what the source cannot decode
+and `?` for what a single-byte target cannot hold, or nothing for a default-ignorable code point. An encoding Node has no
+converter for (`hex`, `base64`) is `U_ILLEGAL_ARGUMENT_ERROR`. The tests hold it to Node beside it over random byte
+strings and every one-byte and two-byte input.
+
+**`buffer.resolveObjectURL` reads the page's `blob:` URLs through a synchronous request**
+([`buffer-object-url.ts`](buffer-object-url.ts)): a page has no table of its object URLs, and `fetch` answers later, so
+the one call that answers within the call is a synchronous `XMLHttpRequest`. A Window reads the bytes as
+`x-user-defined` text, since it refuses a binary response type to a synchronous request; a Worker asks for an
+`ArrayBuffer`. A URL the platform cannot read answers `undefined`, as Node does for a URL it does not know.

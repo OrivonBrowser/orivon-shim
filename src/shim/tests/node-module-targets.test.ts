@@ -84,7 +84,8 @@ describe('package-backed wrappers', () => {
     expect(buffer.Buffer).toBe(PageBuffer)
     expect(buffer.default.Buffer).toBe(PageBuffer)
     expect(buffer.atob('aGk=')).toBe('hi')
-    const { transcode } = buffer.default as unknown as { transcode: () => unknown }
-    expect(refusalOf(() => transcode())).toMatchObject({ name: 'OrivonShimError', api: 'buffer.transcode' })
+    const { transcode } = buffer.default as unknown as { transcode: (source: unknown, from: string, to: string) => { toString: (encoding: string) => string } }
+    expect(transcode(PageBuffer.from('é'), 'utf8', 'latin1').toString('hex')).toBe('e9')
+    expect(refusalOf(() => transcode(PageBuffer.from('é'), 'utf8', 'hex'))).toMatchObject({ code: 'U_ILLEGAL_ARGUMENT_ERROR' })
   })
 })
