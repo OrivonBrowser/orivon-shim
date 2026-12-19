@@ -685,7 +685,7 @@
         {
           "level": "partial",
           "members": ["createServer", "Server"],
-          "note": "Serves the site's own certificate and key over a listener it holds a grant for. It is an `http.Server`, not a `tls.Server`, and refuses `SNICallback`, `secureContext`, session-ticket options and a second certificate.",
+          "note": "Serves the site's own certificate and key over a listener it holds a grant for. It is an `http.Server`, not a `tls.Server`, and refuses `SNICallback`, session-ticket options and a second certificate. `secureContext` is ignored, as Node 24 ignores it.",
           "report": "one certificate only; no SNICallback",
           "absent": false
         }
@@ -706,33 +706,58 @@
         {
           "level": "security",
           "members": ["connect", "TLSSocket"],
-          "note": "The browser runs the handshake and checks the certificate, not your code. `minVersion` and `ciphers` are dropped silently, so a pin such as `minVersion: 'TLSv1.3'` is not enforced. STARTTLS does not work, and `getCipher`, `exportKeyingMaterial` and other members read `undefined`.",
+          "note": "The browser runs the handshake and checks the certificate, not your code. `minVersion` and `ciphers` are dropped silently, so a pin such as `minVersion: 'TLSv1.3'` is not enforced. A `secureContext` from `createSecureContext` supplies `ca`, `cert`, `key` and `pfx`, but one that trusts its own `ca` and the built-in roots at once refuses. STARTTLS does not work, and `getCipher`, `exportKeyingMaterial` and other members read `undefined`.",
           "report": "minVersion is dropped: the browser negotiates TLS",
           "absent": false
         },
         {
           "level": "partial",
           "members": ["createServer", "Server"],
-          "note": "Serves the site's own certificate and key over a listener it holds a grant for. One certificate only: `SNICallback`, `secureContext` and session-ticket options refuse. `minVersion` and `ciphers` are dropped.",
+          "note": "Serves the site's own certificate and key over a listener it holds a grant for. One certificate only: `SNICallback` and session-ticket options refuse. `minVersion` and `ciphers` are dropped, and `secureContext` is ignored, as Node 24 ignores it: pass `cert` and `key`.",
           "report": "one certificate only; version pins are dropped",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "security",
+          "members": ["createSecureContext", "SecureContext"],
+          "note": "Holds the options of a context, checked as Node checks them, and hands `ca`, `cert`, `key`, `pfx` and `passphrase` to `tls.connect` and `https` requests as `secureContext`. `minVersion`, `maxVersion`, `ciphers`, `ecdhCurve`, `sigalgs`, `crl` and the other options are kept and not applied, so a version pin or a revocation list is not enforced. A certificate, key or bundle is not parsed until a connection uses it, and an OpenSSL engine refuses. `context` has the methods that configure it, not `getCertificate` or `getIssuer`.",
+          "report": "version, cipher and crl options are kept, not enforced",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["convertALPNProtocols"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["getCiphers"],
+          "note": "Node 24.11.1's list, fixed. The browser picks the cipher of a connection, so a name here may never be used.",
+          "report": "lists Node's ciphers, not the browser's",
+          "absent": false
+        },
+        {
+          "level": "different",
           "members": [
-            "createSecureContext", "SecureContext", "convertALPNProtocols", "getCACertificates",
-            "setDefaultCACertificates", "getCiphers"
+            "DEFAULT_CIPHERS", "DEFAULT_ECDH_CURVE", "DEFAULT_MIN_VERSION", "DEFAULT_MAX_VERSION",
+            "CLIENT_RENEG_LIMIT", "CLIENT_RENEG_WINDOW"
           ],
+          "note": "Node's values, writable as Node's are. `createSecureContext` reads the four `DEFAULT_*` values as Node does, but the browser's handshake reads none of them, so assigning one does not change what a connection negotiates.",
+          "report": "assigning a default changes no connection",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["getCACertificates", "setDefaultCACertificates"],
           "note": "Refuses by name when called.",
           "report": "not built: a call throws by name",
           "absent": false
         },
         {
           "level": "unsupported",
-          "members": [
-            "rootCertificates", "DEFAULT_CIPHERS", "DEFAULT_ECDH_CURVE", "DEFAULT_MIN_VERSION",
-            "DEFAULT_MAX_VERSION", "CLIENT_RENEG_LIMIT", "CLIENT_RENEG_WINDOW"
-          ],
+          "members": ["rootCertificates"],
           "note": "Each reads as a function that refuses when called, so a comparison with the value never matches.",
           "report": "reads a function, not the value",
           "absent": false

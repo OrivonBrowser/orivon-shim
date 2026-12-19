@@ -9,6 +9,7 @@ import type { SecureConnectOptions } from '../../contracts/capability-api.js'
 import type { PeerCertificate, SecureHandshake } from '../../contracts/handles.js'
 import { isIP } from './isip.js'
 import { refuseShim, type OrivonShimError } from '../errors.js'
+import { heldCredentials, invalidContext } from './tls-context.js'
 import { verificationError } from './tls-verify-errors.js'
 
 export type BrokerTlsOptions = Omit<SecureConnectOptions, 'host' | 'port'>
@@ -87,22 +88,33 @@ function credentials (options: Record<string, unknown>, api: string): Partial<Re
 
 /**
  * Builds the plan for `options`, or the named refusal. Refused: upgrading an
- * existing socket (STARTTLS), a prebuilt `secureContext`, and a credential
- * array holding more than one entry -- nothing the broker could apply.
+ * existing socket (STARTTLS), a credential array holding more than one entry,
+ * and a `secureContext` that trusts its own `ca` and the built-in roots at once
+ * -- nothing the broker could apply. A `secureContext` that is no SecureContext
+ * throws Node's own error. One that is takes the place of the options it was
+ * built from, as in Node: `ca`, `cert`, `key`, `pfx` and `passphrase` are
+ * read from it and the same fields of `options` are ignored.
  */
 export function planTls (options: Record<string, unknown>, api: string): TlsPlan | OrivonShimError {
   if (options.socket !== undefined && options.socket !== null) {
     return unsupported(api, 'upgrading an existing socket (the `socket` option, STARTTLS)',
       'orivon.net.connectSecure opens a connection that is TLS from its first byte, and has no operation that upgrades a plain one in place.')
   }
-  if (options.secureContext !== undefined && options.secureContext !== null) {
-    return unsupported(api, "the 'secureContext' option", "a native context cannot cross to the broker; pass its ca/cert/key options instead.")
+  let source = options
+  if (options.secureContext) {
+    const held = heldCredentials(options.secureContext)
+    if (held === undefined) throw invalidContext()
+    if (held.trustsCaAndRoots) {
+      return unsupported(api, "a 'secureContext' that trusts its own ca and the built-in roots together",
+        'orivon.net.connectSecure takes either trust anchors of its own or the built-in roots, not both. Build the context with ca alone, or with none.')
+    }
+    source = { ...options, ca: held.ca, cert: held.cert, key: held.key, pfx: held.pfx, passphrase: undefined }
   }
   const check = options.checkServerIdentity
   if (check !== undefined && typeof check !== 'function') {
     return unsupported(api, 'a checkServerIdentity that is not a function', 'pass a function, as Node requires.')
   }
-  const creds = credentials(options, api)
+  const creds = credentials(source, api)
   if (creds instanceof Error) return creds
 
   const broker: Partial<Record<keyof BrokerTlsOptions, unknown>> = { ...creds }
@@ -111,8 +123,8 @@ export function planTls (options: Record<string, unknown>, api: string): TlsPlan
   // broker must not refuse on the default check first: the shim enforces the
   // chain and runs the app's check itself (verdictFor below).
   if (!rejectUnauthorized || check !== undefined) broker.rejectUnauthorized = false
-  if (options.ca !== undefined && options.ca !== null) {
-    const ca = Array.isArray(options.ca) ? options.ca.map(pemText) : pemText(options.ca)
+  if (source.ca !== undefined && source.ca !== null) {
+    const ca = Array.isArray(source.ca) ? source.ca.map(pemText) : pemText(source.ca)
     if (Array.isArray(ca) ? ca.includes(undefined) : ca === undefined) return unsupported(api, "this 'ca' shape", 'pass PEM strings or Buffers.')
     broker.ca = ca
   }
