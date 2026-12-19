@@ -119,6 +119,10 @@ the broker's write path drops a malformed datagram silently.
 
 ### `dns`: the result order, the address resolvers and the constants
 
+**[`dns-lookup.ts`](dns-lookup.ts) holds `lookup` and `dns.promises.lookup`** over `orivon.net.lookup`, in a file of its own: `dgram` resolves the
+name of a datagram's destination with it, and the DNS client sends over `dgram`, so a `lookup` that lived in [`dns.ts`](dns.ts) beside the resolver
+would make the three import each other, which a bundle evaluates in the wrong order.
+
 **[`dns-order.ts`](dns-order.ts) holds the result order, one setting per realm.** `lookup` arranges the addresses
 `orivon.net.lookup` gave by the call's `order`, else its `verbatim` flag (`false` is `ipv4first`), else the default
 (`verbatim`, Node 24's): `verbatim` is the resolver's own order, the other two put one family first and keep the resolver's
