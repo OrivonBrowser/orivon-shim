@@ -23,6 +23,7 @@ import { refusedConnect } from './refused.js'
 import { refuseShim, type OrivonShimError } from '../errors.js'
 import { throwUncaught } from '../uncaught.js'
 import { refusingProxy } from '../unimplemented.js'
+import { pinNames } from '../pin-names.js'
 import { checkServerIdentity } from './tls-identity.js'
 import { SecureContext, convertALPNProtocols, createSecureContext, getCiphers, tlsExports } from './tls-context.js'
 import { nodePeerCertificate, planTls, verdictFor, type TlsPlan, type TlsVerdict } from './tls-options.js'
@@ -323,4 +324,17 @@ function tlsDefaultExport (): typeof tlsExports {
   return exported
 }
 
-export default /* @__PURE__ */ refusingProxy(/* @__PURE__ */ tlsDefaultExport(), otherTlsMember)
+// A bundle renames a binding (`Server` becomes `Server2`, `connect` becomes `a`), so each name is pinned as Node has it.
+// Marked pure with the object, so it goes with the object when a bundle drops it.
+export default /* @__PURE__ */ pinNames(/* @__PURE__ */ refusingProxy(/* @__PURE__ */ tlsDefaultExport(), otherTlsMember), {
+  Server: 'Server',
+  TLSSocket: 'TLSSocket',
+  checkServerIdentity: 'checkServerIdentity',
+  connect: 'connect',
+  convertALPNProtocols: 'convertALPNProtocols',
+  createSecureContext: 'createSecureContext',
+  createServer: 'createServer',
+  getCACertificates: 'getCACertificates',
+  getCiphers: 'getCiphers',
+  setDefaultCACertificates: 'setDefaultCACertificates'
+})
