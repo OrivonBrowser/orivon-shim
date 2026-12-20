@@ -18,9 +18,7 @@ export const fileURLToPathBuffer = refusingExport('fileURLToPathBuffer', classif
 export const resolveObject = refusingExport('resolveObject', classify)
 export const urlToHttpOptions = refusingExport('urlToHttpOptions', classify)
 
-/**
- * Node `url` members this file has no stand-in for: real Node exposes each
- * as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
- * Checked by the freshness test above, so a member that changes shape is still seen.
- */
-export const DATA_GAPS: readonly string[] = []
+// Node `url` members this file has no stand-in for: real Node exposes each
+// as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
+// Checked by the freshness test above, so a member that changes shape is still seen.
+// Data members: []

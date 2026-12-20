@@ -2,13 +2,8 @@
 // false for every descriptor, which is what libraries read to decide not to
 // colour their output or ask for a prompt. The stream classes refuse by name.
 
-import { refuseShim } from '../errors.js'
+import { otherTtyMember } from './module-refusals.js'
 import { nodeModule } from './module-proxy.js'
-
-export function otherTtyMember (prop: string): Error {
-  return refuseShim(`tty.${prop}`, 'not-applicable',
-    `tty.${prop} needs a terminal, and an app has none: tty.isatty() is false for every descriptor, and process.stdout is a plain stream`)
-}
 
 export function isatty (_fd?: number): boolean {
   return false

@@ -59,9 +59,7 @@ export const setuid = refusingExport('setuid', classify)
 export const threadCpuUsage = refusingExport('threadCpuUsage', classify)
 export const unref = refusingExport('unref', classify)
 
-/**
- * Node `process` members this file has no stand-in for: real Node exposes each
- * as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
- * Checked by the freshness test above, so a member that changes shape is still seen.
- */
-export const DATA_GAPS: readonly string[] = ["_events","_eventsCount","_exiting","_handleQueue","_maxListeners","_pendingMessage","_preload_modules","allowedNodeEnvironmentFlags","argv0","channel","config","connected","debugPort","domain","execPath","exitCode","features","finalization","moduleLoadList","report","sourceMapsEnabled","stdin"]
+// Node `process` members this file has no stand-in for: real Node exposes each
+// as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
+// Checked by the freshness test above, so a member that changes shape is still seen.
+// Data members: ["_events","_eventsCount","_exiting","_handleQueue","_maxListeners","_pendingMessage","_preload_modules","allowedNodeEnvironmentFlags","argv0","channel","config","connected","debugPort","domain","execPath","exitCode","features","finalization","moduleLoadList","report","sourceMapsEnabled","stdin"]

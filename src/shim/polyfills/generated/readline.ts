@@ -7,7 +7,7 @@
 // ORIVON_WRITE_SHIM_REFUSALS=1 npx vitest run src/shim/tests/generated-refusals.test.ts
 
 import { refusingExport } from '../../generated-refusal.js'
-import { otherReadlineMember } from '../readline.js'
+import { otherReadlineMember } from '../module-refusals.js'
 
 const classify = otherReadlineMember
 
@@ -19,9 +19,7 @@ export const cursorTo = refusingExport('cursorTo', classify)
 export const emitKeypressEvents = refusingExport('emitKeypressEvents', classify)
 export const moveCursor = refusingExport('moveCursor', classify)
 
-/**
- * Node `readline` members this file has no stand-in for: real Node exposes each
- * as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
- * Checked by the freshness test above, so a member that changes shape is still seen.
- */
-export const DATA_GAPS: readonly string[] = ["promises"]
+// Node `readline` members this file has no stand-in for: real Node exposes each
+// as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
+// Checked by the freshness test above, so a member that changes shape is still seen.
+// Data members: ["promises"]

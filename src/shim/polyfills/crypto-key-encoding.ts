@@ -44,8 +44,15 @@ const HASH_OIDS: Record<string, string> = {
   'sha3-512': '2.16.840.1.101.3.4.2.10'
 }
 
-/** A key in a form this build cannot hold: a type or a curve OpenSSL has and the shim does not build. */
-export class UnsupportedKeyError extends Error {}
+/** A key in a form this build cannot hold: a type or a curve OpenSSL has and the shim does not build. `algorithm` names the type where the key is of one (`'ed448'`). */
+export class UnsupportedKeyError extends Error {
+  readonly algorithm: string | undefined
+
+  constructor (message: string, algorithm?: string) {
+    super(message)
+    this.algorithm = algorithm
+  }
+}
 
 /** Bytes that name no key of any form: a structure none of the decoders knows. */
 export class UnrecognisedKeyError extends Error {}
@@ -252,7 +259,7 @@ function readAlgorithm (node: Asn1): { oid: string, parameters: Asn1 | undefined
 
 function refuseOtherType (oid: string): never {
   const name = REFUSED_ALGORITHMS[oid]
-  if (name !== undefined) throw new UnsupportedKeyError(`${name} keys`)
+  if (name !== undefined) throw new UnsupportedKeyError(`${name} keys`, name)
   throw new UnrecognisedKeyError(`algorithm ${oid}`)
 }
 

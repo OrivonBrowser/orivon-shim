@@ -89,6 +89,8 @@ export class FSWatcher extends EventEmitter {
   }
 }
 
+Object.defineProperty(FSWatcher, 'name', { value: 'FSWatcher', configurable: true })
+
 function watchedPath (path: PathLike): string {
   const confined = normalizeNoticePath(confineSync(path, 'watch', 'fs.watch'))
   if (!existsSyncCore(path, (target) => getOrivon().fs.readFileSync(target))) {
