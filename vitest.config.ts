@@ -16,7 +16,7 @@ function isShimImporter (importer: string | undefined): boolean {
 /**
  * A shim module's own `stream`/`buffer`/`events`/... import resolves to what a page build aliases it to
  * (src/shim/module-map.ts), not to Node's builtin; every other importer keeps Node's. Without it a shim test
- * runs against `node:stream`, whose defaults readable-stream 3 does not share, and a bug the page would hit
+ * runs against `node:stream`, whose errors and defaults the page's `stream` words differently in places, and a bug the page would hit
  * passes here.
  *
  * An alias with a `customResolver`, not a plugin `resolveId`: Vitest settles a bare builtin before plugin

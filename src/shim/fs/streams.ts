@@ -9,18 +9,18 @@
 // OLD-STYLE CONSTRUCTORS, ON PURPOSE: graceful-fs (so fs-extra, and most of what reads files) takes `fs.ReadStream`, makes a
 // subclass of its own with `Object.create(ReadStream.prototype)`, replaces its `open()`, and starts the base with
 // `ReadStream.apply(this, arguments)`. An ES `class` cannot be called that way, so these are functions, called with or
-// without `new`, as Node's are. Node starts a stream's open from `_construct`, which the page's `stream` (readable-stream 3)
-// does not have, so `begin` does what `_construct` does: it opens the file, or, when `open` is not the one the class has,
-// calls that one and waits for its 'open' or 'error' event.
+// without `new`, as Node's are. Node starts a stream's open from `_construct`, which a function constructor called with
+// `apply` cannot give its class, so `begin` does what `_construct` does: it opens the file, or, when `open` is not the one
+// the class has, calls that one and waits for its 'open' or 'error' event.
 //
 // REACHED BY A REAL CALLER: @seald-io/nedb's Node storage layer (lib/storage.js) captures both `createReadStream` and
 // `createWriteStream` at module load and its persistence layer calls them on every load and compaction (see
 // src/shim/tests/nedb-storage.test.ts).
 //
-// Node's fs streams destroy themselves at end/finish and on error, which releases the descriptor and emits 'close'.
-// readable-stream 3 defaults autoDestroy to false, and turning it on for a Writable swallows a failed write's 'error' event
-// (it marks the error emitted before destroying), so both classes destroy by hand, unless `autoClose` is false. Never from
-// an 'error' listener: one would stop an unhandled stream error being thrown.
+// Node's fs streams destroy themselves at end/finish and on error, which releases the descriptor and emits 'close'. Both
+// classes take `autoDestroy` from `autoClose` themselves: they destroy by hand, unless `autoClose` is false, so a stream
+// that failed to open or failed a write reports its error once and then closes. Never from an 'error' listener: one would
+// stop an unhandled stream error being thrown.
 
 import { Readable, Writable, finished } from 'stream'
 import { Buffer } from 'buffer'
@@ -214,7 +214,9 @@ function begin (stream: FileStreamInstance, defaultOpen: () => void): Promise<vo
       )
     }).catch(reject)
   })
-  ready.catch((error: unknown) => { fromEventLoop(() => { stream.destroy(error as Error) }) })
+  // A subclass's `open` may have destroyed the stream before it raised the error (graceful-fs does): destroying again with
+  // an error does nothing, so the error is emitted here, ahead of the 'close' the first destroy has queued.
+  ready.catch((error: unknown) => { fromEventLoop(() => { if (stream.destroyed) stream.emit('error', error); else stream.destroy(error as Error) }) })
   return ready
 }
 

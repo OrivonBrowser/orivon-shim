@@ -12,6 +12,7 @@ import { EventEmitter } from 'events'
 import type { Readable, Writable } from 'stream'
 import { refuseShim } from '../errors.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
+import { refuseUntransferable } from '../untransferable.js'
 import { createWarnOnce } from '../warn-once.js'
 import { mapOneLevel, unwrapPorts, wrapPort } from '../worker/node-port.js'
 import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL } from '../worker/symbols.js'
@@ -94,6 +95,7 @@ export class Worker extends EventEmitter {
 
     const workerData = unwrapPorts(options.workerData)
     const transferList = (options.transferList ?? []).map(unwrapPorts) as Transferable[]
+    refuseUntransferable(transferList)
     assertCloneable(workerData, transferList)
 
     const origin = globalThis.location.origin
