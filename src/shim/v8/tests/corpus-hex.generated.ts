@@ -300,5 +300,17 @@ export const MALFORMED_RESULTS: Readonly<Record<string, string>> = {
   "error stack then cause": "value [a] { [cause]: 1 }",
   "error prototype then stack": "value [a]",
   "error prototype, message, stack and cause in order": "value [b] { [cause]: 1 }",
-  "error cause is the error itself": "value <ref *1> [Error] { [cause]: [Circular *1] }"
+  "error cause is the error itself": "value <ref *1> [Error] { [cause]: [Circular *1] }",
+  "version 13 view of a resizable buffer with the flags the version 13 writer wrote": "value Uint8Array(4) [ 1, 2, 3, 4 ]",
+  "version 13 length-tracking view with the flags the version 13 writer wrote": "value Uint8Array(4) [ 1, 2, 3, 4 ]",
+  "version 13 flagged view with unknown flag bits": "Error: Unable to deserialize cloned data.",
+  "version 13 view of a resizable buffer with no flags at all": "Error: Unable to deserialize cloned data.",
+  "version 13 view of a fixed buffer with trailing flags": "value Uint8Array(4) [ 1, 2, 3, 4 ]",
+  "version 13 unknown tag": "Error: Unable to deserialize cloned data.",
+  "version 13 flagged view, then a reference to the first reading's array": "value [ Uint8Array(4) [ 1, 2, 3, 4 ], [ <2 empty items> ] ]",
+  "version 13 flagged view, then a reference to the first reading's buffer": "value [ Uint8Array(4) [ 1, 2, 3, 4 ], ArrayBuffer { [Uint8Contents]: <01 02 03 04>, [byteLength]: 4 } ]",
+  "version 13 flagged view, then a reference to the first reading's view": "Error: Unable to deserialize cloned data.",
+  "version 13 flagged view, then a reference to the second reading's array": "value <ref *1> [ Uint8Array(4) [ 1, 2, 3, 4 ], [Circular *1] ]",
+  "version 13 flagged view, then a reference to the second reading's buffer": "value [ Uint8Array(4) [ 1, 2, 3, 4 ], ArrayBuffer { [Uint8Contents]: <01 02 03 04>, [byteLength]: 4 } ]",
+  "version 13 flagged view, then a reference to the second reading's view": "value [ Uint8Array(4) [ 1, 2, 3, 4 ], Uint8Array(4) [ 1, 2, 3, 4 ] ]"
 }

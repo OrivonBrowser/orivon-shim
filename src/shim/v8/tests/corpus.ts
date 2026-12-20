@@ -301,5 +301,17 @@ export const MALFORMED: ReadonlyArray<{ readonly name: string, readonly hex: str
   { name: 'error stack then cause', hex: 'ff0f72732201616349022e' },
   { name: 'error prototype then stack', hex: 'ff0f7254732201612e' },
   { name: 'error prototype, message, stack and cause in order', hex: 'ff0f72546d220161732201626349022e' },
-  { name: 'error cause is the error itself', hex: 'ff0f72635e002e' }
+  { name: 'error cause is the error itself', hex: 'ff0f72635e002e' },
+  { name: 'version 13 view of a resizable buffer with the flags the version 13 writer wrote', hex: 'ff0d7e0408010203045642000402' },
+  { name: 'version 13 length-tracking view with the flags the version 13 writer wrote', hex: 'ff0d7e0408010203045642000003' },
+  { name: 'version 13 flagged view with unknown flag bits', hex: 'ff0d7e0408010203045642000404' },
+  { name: 'version 13 view of a resizable buffer with no flags at all', hex: 'ff0d7e04080102030456420004' },
+  { name: 'version 13 view of a fixed buffer with trailing flags', hex: 'ff0d4204010203045642000402' },
+  { name: 'version 13 unknown tag', hex: 'ff0d58' },
+  { name: 'version 13 flagged view, then a reference to the first reading\'s array', hex: 'ff0d41027e04080102030456420004025e00240002' },
+  { name: 'version 13 flagged view, then a reference to the first reading\'s buffer', hex: 'ff0d41027e04080102030456420004025e01240002' },
+  { name: 'version 13 flagged view, then a reference to the first reading\'s view', hex: 'ff0d41027e04080102030456420004025e02240002' },
+  { name: 'version 13 flagged view, then a reference to the second reading\'s array', hex: 'ff0d41027e04080102030456420004025e03240002' },
+  { name: 'version 13 flagged view, then a reference to the second reading\'s buffer', hex: 'ff0d41027e04080102030456420004025e04240002' },
+  { name: 'version 13 flagged view, then a reference to the second reading\'s view', hex: 'ff0d41027e04080102030456420004025e05240002' }
 ]

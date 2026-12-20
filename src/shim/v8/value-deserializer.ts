@@ -35,8 +35,13 @@ for (const [name, tag] of Object.entries(ViewTag)) {
   VIEWS.set(tag, { make, size, dataView: name === 'DataView' })
 }
 
+/** The errors `fail` threw: a stream that is not a value, as against an exception from a delegate or the engine. */
+const dataFailures = new WeakSet<object>()
+
 function fail (): never {
-  throw new Error(DESERIALIZE_ERROR)
+  const error = new Error(DESERIALIZE_ERROR)
+  dataFailures.add(error)
+  throw error
 }
 
 /** `new ArrayBuffer(length, { maxByteLength })`, which the language level of this package's types does not list. */
@@ -49,6 +54,8 @@ export class ValueDeserializer {
   #position = 0
   #version = 0
   #nextId = 0
+  /** Set once a version-13 stream needed the second reading (view flags, which V8's version-13 writer wrote by mistake); it stays set. */
+  #flagsInVersion13 = false
   readonly #ids = new Map<number, unknown>()
   readonly #transfers = new Map<number, ArrayBuffer | SharedArrayBuffer>()
 
@@ -79,8 +86,27 @@ export class ValueDeserializer {
     return true
   }
 
+  /**
+   * A value. V8 once wrote view flags into version-13 streams, so when a version-13 value is refused as data, it is read
+   * again from its start with the flags read. The ids the first reading took stay taken, and the second reading stays on
+   * for the later values. An exception of a delegate or the engine is not retried.
+   */
   readValue (): unknown {
-    return this.#readObject()
+    const start = this.#position
+    try {
+      try {
+        return this.#readObject()
+      } catch (thrown) {
+        if (this.#version !== 13 || !isDataFailure(thrown)) throw thrown
+      }
+      this.#position = start
+      this.#flagsInVersion13 = true
+      return this.#readObject()
+    } catch (thrown) {
+      // Past the outermost read, a refused stream is an exception like any other: a value a delegate reads inside is not read again.
+      if (isDataFailure(thrown)) throw new Error(DESERIALIZE_ERROR)
+      throw thrown
+    }
   }
 
   transferArrayBuffer (id: number, buffer: ArrayBuffer | SharedArrayBuffer): void {
@@ -392,13 +418,13 @@ export class ValueDeserializer {
     return buffer
   }
 
-  /** The view tag that follows a buffer: its kind, offset and length in bytes, and, from version 14, its flags. */
+  /** The view tag that follows a buffer: its kind, offset and length in bytes, and, from version 14 (or in the second reading of a version-13 value), its flags. */
   #readView (buffer: ArrayBuffer): ArrayBufferView {
     const id = this.#nextId++
     const kind = VIEWS.get(this.#readVarint32())
     const byteOffset = this.#readVarint32()
     const byteLength = this.#readVarint32()
-    const flags = this.#version >= 14 ? this.#readVarint32() : 0
+    const flags = this.#version >= 14 || this.#flagsInVersion13 ? this.#readVarint32() : 0
     if (kind === undefined || byteOffset % kind.size !== 0 || byteLength % kind.size !== 0) fail()
     if (byteOffset > buffer.byteLength || byteLength > buffer.byteLength - byteOffset) fail()
     const tracking = (flags & ViewFlag.lengthTracking) !== 0
@@ -464,6 +490,10 @@ export class ValueDeserializer {
     if (stack === undefined) result.stack = undefined as unknown as string
     return result
   }
+}
+
+function isDataFailure (thrown: unknown): boolean {
+  return typeof thrown === 'object' && thrown !== null && dataFailures.has(thrown)
 }
 
 /** Latin-1 text from bytes: each byte is the code unit of the same number. */

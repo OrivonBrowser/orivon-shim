@@ -244,5 +244,33 @@ export const SCENARIOS: ReadonlyArray<readonly [string, (api: Api) => string]> =
     const der = new DefaultDeserializer(bytes(0xff, 0x0f, 0x5c, 0x05, 0x03, 0x01, 0x02, 0x03))
     der.readHeader()
     return attempt(() => der.readValue())
+  }],
+  ['a version 13 value refused as data is read again with its view flags', ({ Deserializer }) => {
+    const reads = (text: string, count: number, delegate?: (der: InstanceType<typeof Deserializer>, log: string[]) => unknown): string => {
+      const log: string[] = []
+      class Reading extends Deserializer { _readHostObject (): unknown { return delegate?.(this, log) } }
+      const der = new Reading(bytes(...(text.replace(/\s+/g, '').match(/../g) ?? []).map((pair) => parseInt(pair, 16))))
+      der.readHeader()
+      for (let at = 0; at < count; at++) log.push(attempt(() => layout(der.readValue())))
+      return log.join(' | ')
+    }
+    const flagged = 'ff0d 7e 04 08 01020304 56 42 00 04 02'
+    const plain = '42 02 0102 56 42 00 02'
+    const lines = [reads(flagged, 1), reads(`${flagged} ${plain} 7b`, 3), reads(`ff0d ${plain} 7e 04 08 01020304 56 42 00 04 02`, 3)]
+    for (const id of [0, 1, 2, 3, 4, 5]) lines.push(reads(`ff0d 41 02 7e 04 08 01020304 56 42 00 04 02 5e 0${id} 24 00 02`, 1))
+    lines.push(reads('ff0d 5c 00', 2, (der, log) => { log.push('delegate'); throw new RangeError('delegate') }))
+    lines.push(reads('ff0d 41 02 7e 04 08 01020304 56 42 00 04 02 5c 00 24 00 02', 1, (der, log) => { log.push('delegate'); throw new RangeError('delegate') }))
+    lines.push(reads('ff0d 5c 00 58', 2, (der, log) => { log.push('delegate'); return der.readValue() }))
+    lines.push(reads('ff0d 41 02 5c 00 7e 04 08 01020304 56 42 00 04 02 24 00 02', 1, (der, log) => { log.push('delegate'); return der.readValue() }))
+    return lines.join('\n')
   }]
 ]
+
+/** A value as its layout: what it holds, and for a view whether its buffer resizes; a value that holds itself says so. */
+function layout (value: unknown, holder?: unknown): string {
+  if (value === holder) return 'the holder'
+  if (ArrayBuffer.isView(value)) return `${show(value)}${(value.buffer as { resizable?: boolean }).resizable === true ? ' of a resizable buffer' : ''}`
+  if (value instanceof ArrayBuffer) return `ArrayBuffer ${value.byteLength} of ${(value as { maxByteLength?: number }).maxByteLength}`
+  if (Array.isArray(value)) return `[${Array.from({ length: value.length }, (_, at) => at in value ? layout(value[at], value) : 'a hole').join(', ')}]`
+  return show(value)
+}
