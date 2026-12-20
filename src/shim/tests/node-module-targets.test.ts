@@ -45,8 +45,9 @@ describe('subpath targets', () => {
     const sink = new pageStream.Writable({ write (chunk: unknown, _encoding, callback) { seen.push(String(chunk)); callback() } })
     await pipeline(source, sink)
     expect(seen).toEqual(['a', 'b'])
-    // Already finished: readable-stream 3 alone would wait forever for an event.
+    // Already finished: it resolves at once, as Node's does.
     await expect(finished(sink)).resolves.toBeUndefined()
+    expect((await import('../polyfills/stream-promises.js')).default).toBe(pageStream.promises)
   })
 })
 
@@ -66,17 +67,22 @@ describe('package-backed wrappers', () => {
     expect(crypto.default.createHash).toBe(crypto.createHash)
     expect(crypto.randomUUID()).toMatch(/^[0-9a-f-]{36}$/)
     expect(crypto.default.webcrypto).toBe(globalThis.crypto)
-    const { generateKeyPairSync } = crypto.default as unknown as { generateKeyPairSync: () => unknown }
-    expect(refusalOf(() => generateKeyPairSync())).toMatchObject({ name: 'OrivonShimError', api: 'crypto.generateKeyPairSync' })
+    // Every member of Node's crypto is built, so none is a refusing stand-in: path, zlib and buffer below hold that check.
+    expect(crypto.default.X509Certificate).toBe(crypto.X509Certificate)
+    expect(typeof crypto.X509Certificate).toBe('function')
   })
 
-  it('zlib round-trips gzip and refuses brotli by name', async () => {
+  it('zlib round-trips gzip, brotli and zstd, and http2 refuses a connection by name', async () => {
     const zlib = await import('../polyfills/zlib.js')
     // A string, not a Buffer: under vitest the package runs on Node's own
     // Buffer, which does not recognise the page's.
     expect(String(zlib.gunzipSync(zlib.gzipSync('hello')))).toBe('hello')
-    const { brotliCompressSync } = zlib.default as unknown as { brotliCompressSync: () => unknown }
-    expect(refusalOf(() => brotliCompressSync())).toMatchObject({ name: 'OrivonShimError', api: 'zlib.brotliCompressSync' })
+    const { brotliCompressSync, brotliDecompressSync } = zlib.default as unknown as { brotliCompressSync: (input: string) => Uint8Array, brotliDecompressSync: (input: Uint8Array) => Uint8Array }
+    expect(String(brotliDecompressSync(brotliCompressSync('hello')))).toBe('hello')
+    const { zstdCompressSync, zstdDecompressSync } = zlib.default as unknown as { zstdCompressSync: (input: string) => Uint8Array, zstdDecompressSync: (input: Uint8Array) => Uint8Array }
+    expect(String(zstdDecompressSync(zstdCompressSync('hello')))).toBe('hello')
+    const { connect } = (await import('../polyfills/http2.js')).default as unknown as { connect: () => unknown }
+    expect(refusalOf(() => connect())).toMatchObject({ name: 'OrivonShimError', api: 'http2.connect' })
   })
 
   it('buffer is the package\'s Buffer, plus the platform\'s atob/btoa/Blob', async () => {
@@ -84,7 +90,8 @@ describe('package-backed wrappers', () => {
     expect(buffer.Buffer).toBe(PageBuffer)
     expect(buffer.default.Buffer).toBe(PageBuffer)
     expect(buffer.atob('aGk=')).toBe('hi')
-    const { transcode } = buffer.default as unknown as { transcode: () => unknown }
-    expect(refusalOf(() => transcode())).toMatchObject({ name: 'OrivonShimError', api: 'buffer.transcode' })
+    const { transcode } = buffer.default as unknown as { transcode: (source: unknown, from: string, to: string) => { toString: (encoding: string) => string } }
+    expect(transcode(PageBuffer.from('é'), 'utf8', 'latin1').toString('hex')).toBe('e9')
+    expect(refusalOf(() => transcode(PageBuffer.from('é'), 'utf8', 'hex'))).toMatchObject({ code: 'U_ILLEGAL_ARGUMENT_ERROR' })
   })
 })
