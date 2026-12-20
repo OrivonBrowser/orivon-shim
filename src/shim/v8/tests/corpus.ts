@@ -313,5 +313,10 @@ export const MALFORMED: ReadonlyArray<{ readonly name: string, readonly hex: str
   { name: 'version 13 flagged view, then a reference to the first reading\'s view', hex: 'ff0d41027e04080102030456420004025e02240002' },
   { name: 'version 13 flagged view, then a reference to the second reading\'s array', hex: 'ff0d41027e04080102030456420004025e03240002' },
   { name: 'version 13 flagged view, then a reference to the second reading\'s buffer', hex: 'ff0d41027e04080102030456420004025e04240002' },
-  { name: 'version 13 flagged view, then a reference to the second reading\'s view', hex: 'ff0d41027e04080102030456420004025e05240002' }
+  { name: 'version 13 flagged view, then a reference to the second reading\'s view', hex: 'ff0d41027e04080102030456420004025e05240002' },
+  { name: 'utf8 string that is a byte-order mark', hex: 'ff0f5303efbbbf' },
+  { name: 'utf8 string that starts with a byte-order mark', hex: 'ff0f5304efbbbf61' },
+  { name: 'utf8 string of two byte-order marks', hex: 'ff0f5306efbbbfefbbbf' },
+  { name: 'utf8 string that ends with a byte-order mark', hex: 'ff0f530461efbbbf' },
+  { name: 'object key that is a utf8 byte-order mark', hex: 'ff0f6f5303efbbbf49027b01' }
 ]

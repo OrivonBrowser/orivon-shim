@@ -312,5 +312,10 @@ export const MALFORMED_RESULTS: Readonly<Record<string, string>> = {
   "version 13 flagged view, then a reference to the first reading's view": "Error: Unable to deserialize cloned data.",
   "version 13 flagged view, then a reference to the second reading's array": "value <ref *1> [ Uint8Array(4) [ 1, 2, 3, 4 ], [Circular *1] ]",
   "version 13 flagged view, then a reference to the second reading's buffer": "value [ Uint8Array(4) [ 1, 2, 3, 4 ], ArrayBuffer { [Uint8Contents]: <01 02 03 04>, [byteLength]: 4 } ]",
-  "version 13 flagged view, then a reference to the second reading's view": "value [ Uint8Array(4) [ 1, 2, 3, 4 ], Uint8Array(4) [ 1, 2, 3, 4 ] ]"
+  "version 13 flagged view, then a reference to the second reading's view": "value [ Uint8Array(4) [ 1, 2, 3, 4 ], Uint8Array(4) [ 1, 2, 3, 4 ] ]",
+  "utf8 string that is a byte-order mark": "value '\ufeff'",
+  "utf8 string that starts with a byte-order mark": "value '\ufeffa'",
+  "utf8 string of two byte-order marks": "value '\ufeff\ufeff'",
+  "utf8 string that ends with a byte-order mark": "value 'a\ufeff'",
+  "object key that is a utf8 byte-order mark": "value { '\ufeff': 1 }"
 }

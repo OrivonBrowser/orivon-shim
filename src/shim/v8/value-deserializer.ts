@@ -233,7 +233,8 @@ export class ValueDeserializer {
       }
       case Tag.utf8String: {
         const start = this.#readBytes(this.#readVarint32())
-        return new TextDecoder().decode(this.#bytes.subarray(start, this.#position))
+        // A byte-order mark at the start of the text is a character of it, as V8 reads it.
+        return new TextDecoder('utf-8', { ignoreBOM: true }).decode(this.#bytes.subarray(start, this.#position))
       }
       default: return fail()
     }
