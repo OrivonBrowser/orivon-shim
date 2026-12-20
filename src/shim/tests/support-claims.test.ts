@@ -8,7 +8,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { once } from 'node:events'
 import { connect, createServer as createRealServer, type Server as RealServer } from 'node:net'
-import { format as nodeFormat, inspect as nodeInspect, types as nodeTypes } from 'node:util'
+import { format as nodeFormat, inspect as nodeInspect, isDeepStrictEqual as nodeIsDeepStrictEqual, types as nodeTypes } from 'node:util'
 import { fileURLToPath, pathToFileURL as nodePathToFileURL } from 'node:url'
 import nodeAssert from 'node:assert'
 import nodeOs from 'node:os'
@@ -184,6 +184,21 @@ describe('where a member works but not as Node does', () => {
     expect(shim.inspect(new Map([[1, 2]]).keys())).toBe('[Map Iterator] { <items unknown> }')
     expect(nodeInspect(new Map([[1, 2]]).keys())).toBe('[Map Iterator] { 1 }')
     expect(shim.inspect(new Map([[1, 2]]))).toBe(nodeInspect(new Map([[1, 2]])))
+  })
+
+  it('util.isDeepStrictEqual calls two different CryptoKeys equal, and two big typed arrays that differ in a named property, where Node does not', async () => {
+    const shim = await import('../polyfills/util.js')
+    const generate = async (): Promise<CryptoKey> => await crypto.subtle.generateKey({ name: 'AES-GCM', length: 128 }, true, ['encrypt']) as CryptoKey
+    const [first, second] = [await generate(), await generate()]
+    expect(shim.isDeepStrictEqual(first, second)).toBe(true)
+    expect(nodeIsDeepStrictEqual(first, second)).toBe(false)
+    const named = new Uint8Array(70000)
+    Object.assign(named, { extra: 1 })
+    expect(shim.isDeepStrictEqual(named, new Uint8Array(70000))).toBe(true)
+    expect(nodeIsDeepStrictEqual(named, new Uint8Array(70000))).toBe(false)
+    const small = new Uint8Array(4)
+    Object.assign(small, { extra: 1 })
+    expect(shim.isDeepStrictEqual(small, new Uint8Array(4))).toBe(false)
   })
 
   it('util/types answers as Node does for an async generator and a look-alike error, and differently for a Proxy', async () => {

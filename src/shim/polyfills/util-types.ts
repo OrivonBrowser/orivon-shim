@@ -10,7 +10,9 @@ export const {
   isNativeError, isNumberObject, isPromise, isRegExp, isSet, isSetIterator, isSharedArrayBuffer, isStringObject,
   isSymbolObject, isProxy, isExternal, isModuleNamespaceObject, isTypedArray, isUint8Array, isUint8ClampedArray, isUint16Array, isUint32Array, isWeakMap, isWeakSet,
   isCryptoKey,
-  isFloat16Array
+  isFloat16Array,
+  isBigIntObject,
+  isKeyObject
 } = types
 
 export default types

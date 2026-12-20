@@ -41,7 +41,9 @@ T26 in [`security-model.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/ma
 would be a `src/contracts/` change, not one here.
 
 **[`util.ts`](util.ts) stands on the `util` package, and corrects it** (`d-0074`, Orivon's Rule 6, prefer mature components):
-the `types` predicates, `deprecate` and `callbackify` are costly to get right by hand. The cost is about
+the `types` predicates are costly to get right by hand, and `isArray`, `_extend` and the legacy `is*` helpers are the package's
+own. `inspect`, `format`, `callbackify`, `deprecate` and the rest of what Node's `util` does are Node's own code, in the files
+named below. The cost is about
 thirty small pure-JS packages in any bundle importing `util`, which is every bundle using
 `stream`. The package reads `process.env.NODE_DEBUG` at load, so it needs the `process` global
 installed first. What `util.ts` replaces, and why: its header.
@@ -51,8 +53,16 @@ installed first. What `util.ts` replaces, and why: its header.
 `readline` has no member yet and each refuses as *unimplemented*. `http2` carries Node's real
 `constants` ([`http2-constants.generated.json`](http2-constants.generated.json), a snapshot of
 one Node version), which `http2-wrapper` and `undici` destructure as they evaluate; every
-function refuses as *not-built*, since `orivon.net` carries no HTTP/2 session, and a client
-falls back to HTTP/1.1 on the error.
+function that needs a session refuses as *not-built*, since `orivon.net` carries no HTTP/2
+session, and a client falls back to HTTP/1.1 on the error.
+
+**`http2`'s SETTINGS functions are Node's own** ([`http2-settings.ts`](http2-settings.ts)):
+`getDefaultSettings`, `getPackedSettings` and `getUnpackedSettings` only read and write the payload of a
+SETTINGS frame, so they need no session. Node keeps the settings in one `Uint32Array` that its HTTP/2 library
+packs; the same array is kept here, so what Node does with it, such as truncating a fractional value, reading a
+`customSettings` id below seven as a position in that array or answering `undefined` for a value the protocol
+forbids (an `initialWindowSize` above 2^31 - 1), happens here too.
+`polyfills/tests/http2-settings.test.ts` runs Node's own `http2` beside them over seeded inputs.
 
 **`constants` is data from real Node** ([`constants.generated.json`](constants.generated.json), a snapshot of one
 Node version, Linux's numbering like `node-errors.ts`): the deprecated flat merge of `os`, `fs` and `crypto`
@@ -118,11 +128,32 @@ pointing back at it. The tests hold each flavour to the calls Node's own `test-p
 (`tests/path-posix-cases.ts`, `tests/path-win32-cases.ts`) and, on Node 24.11.1 on Linux, to Node beside it over generated
 paths and over every kind of value that is no path.
 
+**`util.inspect`, `format`, `formatWithOptions`, `stripVTControlCharacters`, `styleText` and `debuglog` are Node 24.11.1's own
+code.** [`util-inspect.ts`](util-inspect.ts) is `lib/internal/util/inspect.js` and [`util-format.ts`](util-format.ts) its
+`format`; [`util-inspect-width.ts`](util-inspect-width.ts) measures a string's columns by a table read from Node's ICU
+([`util-inspect-width-table.ts`](util-inspect-width-table.ts), checked code point by code point in
+`tests/util-inspect-width.test.ts`); [`util-style.ts`](util-style.ts) and [`util-debuglog.ts`](util-debuglog.ts) are
+`styleText` and `debuglog`, which write to `process.stderr` and read `NODE_DEBUG` once, when the module loads, as Node does
+at start. Node's primordials are the intrinsics of [`util-primordials.ts`](util-primordials.ts), taken when it loads (every
+pattern is hardened as Node's `hardenRegExp` does, and `SafeMap` and `SafeSet` keep the methods of load time), so an app that
+replaces `Array.prototype.push`, `RegExp.prototype.exec` or `Map.prototype.get` afterwards changes no answer
+(`tests/util-inspect-tamper.test.ts` breaks each in turn). `internalBinding('util')` is
+[`util-inspect-bindings.ts`](util-inspect-bindings.ts), whose header lists the four answers a script cannot read.
+`tests/util-inspect-limits.test.ts` pins each: a Promise always prints
+`<pending>`, a live Proxy is read through its traps (and `showProxy` prints its target), a Map or Set iterator and a
+WeakMap or WeakSet print `<items unknown>`, and an object a class made, whose prototype was removed, is named `Object`.
+The platform's own `URL` and `URLSearchParams` carry no Node `inspect.custom`, so `util-inspect.ts` holds Node's two
+inspectors for them, written over their public accessors and `forEach` (`tests/util-inspect-url.test.ts`). Every other
+platform class prints as the engine shows it (`Blob {}`, `Event { isTrusted: [Getter] }`): the `inspect` row of
+`src/shim/support.json` lists them. `tests/util-inspect.test.ts` and `tests/util-format.test.ts` hold the port to `node:util` over the corpus of
+`tests/util-inspect-cases.ts`, in 24 sets of options. No package stands under the engine: `node-inspect-extracted` prints what Node prints for 4,683 of that corpus's 4,872
+cases, the port for all 4,872.
+
 **`util`'s MIME types, diff, dotenv parser and call sites are Node's code or Node's grammar, held to Node.**
 [`util-mime.ts`](util-mime.ts) is `MIMEType` and `MIMEParams` of `lib/internal/mime.js` (the WHATWG MIME Sniffing parser, with
 the parameters parsed on first use), [`myers-diff.ts`](myers-diff.ts) is `lib/internal/assert/myers_diff.js` (`myersDiff`,
-`printMyersDiff`, `printSimpleMyersDiff`: `util.diff` in [`util-diff.ts`](util-diff.ts) and `assert`'s messages share it),
-and [`dotenv.ts`](dotenv.ts) is Node's C++ dotenv grammar (`util.parseEnv`, and what `process.loadEnvFile` reads) written as
+`printMyersDiff`, `printSimpleMyersDiff`: `util.diff` in [`util-diff.ts`](util-diff.ts) is built on it),
+and [`dotenv.ts`](dotenv.ts) is Node's C++ dotenv grammar (`util.parseEnv`) written as
 the same steps over one string, quirks included. Each is tested against `node:util` beside it over hand-written and seeded
 inputs. [`util-call-sites.ts`](util-call-sites.ts) is the one that cannot match: `getCallSites` parses the text of the page's
 own V8 stack, so positions are the bundle's and no more frames come back than the page's `Error.stackTraceLimit`, which it
@@ -135,10 +166,11 @@ frame. Its `setTraceSigInt` keeps nothing, and reads `isMainThread` from the reg
 JavaScript. It exports `isDeepEqual(a, b, strict)`, `isDeepStrictEqual(a, b, skipPrototype?)` and
 `isPartialStrictEqual(actual, expected)`, which `util` and `assert` share, so two URLs, two functions, two WeakSets, a
 regexp's `lastIndex`, float zeros and `NaN`, sets and maps by Node's pool algorithm and a sparse array are answered as Node
-answers them. A `KeyObject` and a `CryptoKey` are compared as plain objects, because this module reaches neither class, a
+answers them. A `KeyObject` and a `CryptoKey` are compared as plain objects, because this module reaches neither class, and so is
+a platform object whose state the engine keeps (two different `Event`s are equal); a
 typed array of more than 65,536 elements is not asked for named own properties (the engine lists every index of one with
-them, which costs 170 ms per million and fails at ten million), and `isNativeError` asks `Error.isError` (an engine without
-it answers from the string tag). `tests/comparisons-node.test.ts`
+them, which costs 170 ms per million and fails at ten million). `isNativeError` is the one of
+[`brand-checks.ts`](brand-checks.ts), which `util.types` and `inspect` ask too. `tests/comparisons-node.test.ts`
 runs Node's `util.isDeepStrictEqual` and `assert`'s `deepEqual`, `deepStrictEqual`, `Assert({ skipPrototype })` and
 `partialDeepStrictEqual` beside it over a corpus of every kind of value and over seeded random pairs, each way round.
 
@@ -148,25 +180,6 @@ every `ERR_PARSE_ARGS_*`, `ERR_INVALID_ARG_TYPE` and `ERR_INVALID_ARG_VALUE` mes
 `process.argv` where Node does (after the script, or after the executable when `process.execArgv` holds `-e`, `--eval`, `-p`
 or `--print`), and the shim's `process.argv` is empty, so an app passes its arguments. `tests/util-parse-args.test.ts`
 holds it to Node's own `parseArgs` over a corpus of usage and of every configuration error and over seeded argument lists.
-
-**`util.inspect`, `format`, `formatWithOptions`, `stripVTControlCharacters`, `styleText` and `debuglog` are Node 24.11.1's own
-code.** [`util-inspect.ts`](util-inspect.ts) is `lib/internal/util/inspect.js` and [`util-format.ts`](util-format.ts) its
-`format`; [`util-inspect-width.ts`](util-inspect-width.ts) measures a string's columns by a table read from Node's ICU
-([`util-inspect-width-table.ts`](util-inspect-width-table.ts), checked code point by code point in
-`tests/util-inspect-width.test.ts`); [`util-style.ts`](util-style.ts) and [`util-debuglog.ts`](util-debuglog.ts) are
-`styleText` and `debuglog`, which write to `process.stderr` and read `NODE_DEBUG` once, when the module loads, as Node does
-at start. Node's primordials are the intrinsics of [`util-primordials.ts`](util-primordials.ts), taken when it loads (every
-pattern is hardened as Node's `hardenRegExp` does, and `SafeMap` and `SafeSet` keep the methods of load time), so an app that
-replaces `Array.prototype.push`, `RegExp.prototype.exec` or `Map.prototype.get` afterwards changes no answer
-(`tests/util-inspect-tamper.test.ts` breaks each in turn). `internalBinding('util')` is
-[`util-inspect-bindings.ts`](util-inspect-bindings.ts), whose header lists the four answers a script cannot read. They are
-the whole of the difference from Node, and `tests/util-inspect-limits.test.ts` pins each: a Promise always prints
-`<pending>`, a live Proxy is read through its traps (and `showProxy` prints its target), a Map or Set iterator and a
-WeakMap or WeakSet print `<items unknown>`, and an object a class made, whose prototype was removed, is named `Object`.
-The platform's own classes (`URL`, `URLSearchParams`) carry no Node `inspect.custom`, so they print as the engine prints any
-object. `tests/util-inspect.test.ts` and `tests/util-format.test.ts` hold the port to `node:util` over the corpus of
-`tests/util-inspect-cases.ts`, in 24 sets of options. No package stands under the engine: `node-inspect-extracted` prints what Node prints for 4,683 of that corpus's 4,872
-cases, the port for all 4,872.
 
 **`assert` has Node's structure and writes Node's messages** ([`assert.ts`](assert.ts) and [`assert/`](assert/)): an `Assert`
 class whose prototype carries every method, a module whose own functions are those methods (`assert.equal` is

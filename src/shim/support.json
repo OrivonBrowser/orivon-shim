@@ -1018,13 +1018,13 @@
     {
       "runtime": "node",
       "name": "http2",
-      "about": "Loads, so constants can be read",
+      "about": "Loads, so constants can be read, and SETTINGS frames can be packed and read",
       "rows": [
         {
           "level": "unsupported",
           "members": [
             "connect", "createServer", "createSecureServer", "Http2ServerRequest", "Http2ServerResponse",
-            "getDefaultSettings", "getPackedSettings", "getUnpackedSettings", "performServerHandshake"
+            "performServerHandshake"
           ],
           "note": "The module itself loads, so a library that only reads its constants still works.",
           "report": "no HTTP/2 session exists: a call throws by name",
@@ -1034,6 +1034,13 @@
           "level": "full",
           "members": ["constants", "sensitiveHeaders"],
           "note": "Node's names, copied from one Node version.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["getDefaultSettings", "getPackedSettings", "getUnpackedSettings"],
+          "note": "",
           "report": "",
           "absent": false
         }
@@ -1377,10 +1384,10 @@
           "absent": false
         },
         {
-          "level": "full",
+          "level": "different",
           "members": ["isDeepStrictEqual"],
-          "note": "A typed array of more than 65,536 elements is compared by its bytes and symbols, not asked for named own properties (the engine lists every index of a typed array with them).",
-          "report": "",
+          "note": "Node's own comparison, but for three things. A `CryptoKey` is compared as a plain object, so two different keys are equal, where Node compares the algorithm, the usages and the key. A platform object whose state the engine keeps, such as an `Event` or an `AbortSignal`, is compared by its own properties, which hold none of that state, so two different Events and an aborted and a live signal are equal, where Node's classes keep the state in own symbol properties and call them unequal. A typed array of more than 65,536 elements is compared by its bytes and symbols and not asked for named own properties (the engine lists every index of a typed array with them), so two such arrays that differ only in a named property are equal.",
+          "report": "two different CryptoKeys or Events compare equal",
           "absent": false
         },
         {
@@ -1400,8 +1407,8 @@
         {
           "level": "different",
           "members": ["inspect"],
-          "note": "Node's own engine, including `inspect.custom`, `inspect.defaultOptions`, `inspect.colors` and `inspect.styles`. A script cannot read what the engine reads, so a Promise always prints `<pending>`, a live Proxy is read through its traps and `showProxy` prints its target, a Map or Set iterator and a WeakMap or WeakSet print `<items unknown>`, and an object with no prototype that a class made is named `Object`. The page's `URL` and `URLSearchParams` print as plain objects, since Node's property lists come from an `inspect.custom` of their own.",
-          "report": "a Promise, Proxy, iterator or weak collection differs",
+          "note": "Node's own engine, including `inspect.custom`, `inspect.defaultOptions`, `inspect.colors` and `inspect.styles`. A script cannot read what the engine reads. A Promise always prints `<pending>`. A live Proxy is read through its traps, so a Proxy of a Map, a Set or a Date prints as `Map {}`, `Set {}` or `Date {}`, of a class as `[Function: A]` and of an Error as `[Error: x]` without its stack, and one whose `get` trap throws makes `inspect` throw; `showProxy` prints its target. A Map or Set iterator and a WeakMap or WeakSet print `<items unknown>`, and an object with no prototype that a class made is named `Object`. An object made on the Map or Set iterator prototype prints as an iterator, and a frozen null-prototype object tagged `Module` prints as a namespace. A platform class that Node prints through an inspector of its own prints as `Name {}` (`Blob`, `File`, `Headers`, `FormData`, `AbortController`, `AbortSignal`, `TextEncoder`, `TextDecoder`, `MessageChannel`, `ReadableStream`, `Response`, `Request`, `CryptoKey`) and an `Event` as `Event { isTrusted: [Getter] }`. A `DOMException` has no `stack` in Chromium, so it prints in brackets with no frames. The page's `URL` and `URLSearchParams` print as Node prints them, but `showHidden` adds no `[Symbol(context)]` to a `URL`.",
+          "report": "a Promise, Proxy, iterator or platform class differs",
           "absent": false
         },
         {

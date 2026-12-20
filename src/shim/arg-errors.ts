@@ -35,6 +35,11 @@ export function invalidArgType (name: string, expected: string, value: unknown):
   return codedError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "${name}" argument must be ${expected}. ${receivedText(value)}`)
 }
 
+/** `The "name" property must be <expected>. Received ...`, for a property named by its whole path, as `superCtor.prototype`. */
+export function invalidProperty (name: string, expected: string, value: unknown): TypeError & { code: string } {
+  return codedError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "${name}" property must be ${expected}. ${receivedText(value)}`)
+}
+
 /** `The "options.name" property must be <expected>. Received ...`, for one field of an options object. */
 export function invalidOption (name: string, expected: string, value: unknown): TypeError & { code: string } {
   return codedError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "options.${name}" property must be ${expected}. ${receivedText(value)}`)

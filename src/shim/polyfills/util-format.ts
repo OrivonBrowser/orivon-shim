@@ -41,6 +41,8 @@ import {
 
 // Values are typed `any` throughout: the formatter reads whatever a script hands it.
 
+const MAX_PROTOTYPE_WALK = 1000;
+
 function hasBuiltInToString (value: any) {
   // Prevent triggering proxy traps.
   const getFullProxy = false;
@@ -73,8 +75,11 @@ function hasBuiltInToString (value: any) {
 
   // Find the object that has the `toString` property or `Symbol.toPrimitive` property
   // as own property in the prototype chain.
+  // A Proxy may answer every `getPrototypeOf` with another Proxy: past this many steps the chain counts as built-in.
   let pointer = value;
+  let steps = 0;
   do {
+    if (steps++ >= MAX_PROTOTYPE_WALK) return true;
     pointer = ObjectGetPrototypeOf(pointer);
   } while (!hasOwnToString(pointer, 'toString') &&
     !hasOwnToPrimitive(pointer, SymbolToPrimitive));

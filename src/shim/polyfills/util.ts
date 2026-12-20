@@ -1,36 +1,33 @@
-// `util` module target (module-map.ts). The `util` package supplies types, deprecate, callbackify and the legacy isX
-// helpers: the parts most costly to get right by hand. Node's own engine supplies format, formatWithOptions, inspect,
-// stripVTControlCharacters, styleText and debuglog (util-inspect.ts and the files beside it). This file adds what the
-// package gets wrong or predates: a promisify keyed on Node's registry symbol
-// (the package's own is a private Symbol no library can set), inherits with
-// Node's setPrototypeOf semantics (the package's `inherits` replaces the
-// prototype, dropping methods already on it), isDeepStrictEqual, the
-// TextEncoder/TextDecoder Node re-exports, and the `types` checks of a kind with an internal slot (brand-checks.ts: the
-// package answers from a tag or a prototype, which an impostor carries). README.md's Design notes has why
-// the package is used despite its dependency tree.
+// `util` module target (module-map.ts). Node's own code supplies format, formatWithOptions, inspect,
+// stripVTControlCharacters, styleText and debuglog (util-inspect.ts and the files beside it), the deep comparisons
+// (deep-equal.ts), parseArgs, MIMEType, diff, parseEnv, getCallSites, callbackify, deprecate, the system errors and the
+// abort helpers (the util-*.ts files beside this one). The `util` package supplies isArray, _extend, the legacy isX
+// helpers and the base of `types`. This file adds what the package gets wrong or predates: a promisify keyed on Node's
+// registry symbol (the package's own is a private Symbol no library can set), inherits with Node's setPrototypeOf
+// semantics (the package's `inherits` replaces the prototype, dropping methods already on it), the TextEncoder and
+// TextDecoder Node re-exports, toUSVString, and the `types` checks of a kind with an internal slot (brand-checks.ts: the
+// package answers from a tag or a prototype, which an impostor carries). README.md's Design notes has why the package
+// is used despite its dependency tree.
 
 import utilPackage from 'util/util.js'
+import { invalidArgType, invalidProperty } from '../arg-errors.js'
+import * as brandChecks from './brand-checks.js'
+import { isDeepStrictEqual } from './deep-equal.js'
+import { parseEnv } from './dotenv.js'
 import { nodeModule } from './module-proxy.js'
-// util-a
+import { aborted, transferableAbortController, transferableAbortSignal } from './util-abort.js'
+import { getCallSites, setTraceSigInt } from './util-call-sites.js'
+import { callbackify } from './util-callbackify.js'
 import { debuglog } from './util-debuglog.js'
+import { deprecate } from './util-deprecate.js'
+import { diff } from './util-diff.js'
 import { format, formatWithOptions } from './util-format.js'
 import { inspect } from './util-inspect.js'
 import { stripVTControlCharacters } from './util-inspect-width.js'
-import { styleText } from './util-style.js'
-// util-b
-import { diff } from './util-diff.js'
 import { MIMEParams, MIMEType } from './util-mime.js'
-import { parseEnv } from './dotenv.js'
-import { getCallSites, setTraceSigInt } from './util-call-sites.js'
-// util-c
-import { isDeepStrictEqual } from './deep-equal.js'
 import { parseArgs } from './util-parse-args.js'
-// util-d
-import { aborted, transferableAbortController, transferableAbortSignal } from './util-abort.js'
-import { callbackify } from './util-callbackify.js'
-import { deprecate } from './util-deprecate.js'
+import { styleText } from './util-style.js'
 import { _errnoException, _exceptionWithHostPort, getSystemErrorMap, getSystemErrorMessage, getSystemErrorName } from './util-system-errors.js'
-import * as brandChecks from './brand-checks.js'
 
 // Typed as `Function`, matching @types/node's own signature for
 // util.inherits -- callers pass an ordinary pre-ES6-class constructor
@@ -40,13 +37,13 @@ import * as brandChecks from './brand-checks.js'
 
 export function inherits (ctor: Function, superCtor: Function): void {
   if (ctor === undefined || ctor === null) {
-    throw new TypeError('The "ctor" argument must be of type function')
+    throw invalidArgType('ctor', 'of type function', ctor)
   }
   if (superCtor === undefined || superCtor === null) {
-    throw new TypeError('The "superCtor" argument must be of type function')
+    throw invalidArgType('superCtor', 'of type function', superCtor)
   }
   if (superCtor.prototype === undefined) {
-    throw new TypeError('The "superCtor.prototype" property must be of type object')
+    throw invalidProperty('superCtor.prototype', 'of type object', superCtor.prototype)
   }
 
   Object.defineProperty(ctor, 'super_', { value: superCtor, writable: true, configurable: true })
@@ -57,28 +54,26 @@ const PROMISIFY_CUSTOM = Symbol.for('nodejs.util.promisify.custom')
 
 type Callback = (error: unknown, ...values: unknown[]) => void
 
-function notAFunction (name: string, value: unknown): TypeError & { code: string } {
-  return Object.assign(new TypeError(`The "${name}" argument must be of type function. Received ${typeof value}`), { code: 'ERR_INVALID_ARG_TYPE' })
-}
-
 /** Node's util.promisify: the callback's first value resolves the promise; a function carrying a custom form under the registry symbol gets that form back. */
 export function promisify<T extends Function> (original: T): (...args: unknown[]) => Promise<unknown> {
-  if (typeof original !== 'function') throw notAFunction('original', original)
+  if (typeof original !== 'function') throw invalidArgType('original', 'of type function', original)
   const custom = (original as unknown as Record<symbol, unknown>)[PROMISIFY_CUSTOM]
-  if (custom !== undefined) {
-    if (typeof custom !== 'function') throw notAFunction('util.promisify.custom', custom)
-    return custom as (...args: unknown[]) => Promise<unknown>
+  if (custom) {
+    if (typeof custom !== 'function') throw invalidProperty('util.promisify.custom', 'of type function', custom)
+    // orivon:locked-global -- `custom` is the function an app set under the symbol, never a page global; Node marks it as its own result, not enumerable and not writable
+    return Object.defineProperty(custom, PROMISIFY_CUSTOM, { value: custom, enumerable: false, writable: false, configurable: true }) as (...args: unknown[]) => Promise<unknown>
   }
   function promisified (this: unknown, ...args: unknown[]): Promise<unknown> {
     return new Promise((resolve, reject) => {
-      const callback: Callback = (error, ...values) => { if (error !== null && error !== undefined) reject(error); else resolve(values[0]) }
+      const callback: Callback = (error, ...values) => { if (error) reject(error); else resolve(values[0]) }
       Reflect.apply(original, this, [...args, callback])
     })
   }
   Object.setPrototypeOf(promisified, Object.getPrototypeOf(original) as object)
+  // orivon:locked-global -- `promisified` is the function an app is handed, never a page global; the symbol names it as its own custom form, not enumerable and not writable, as Node does
+  Object.defineProperty(promisified, PROMISIFY_CUSTOM, { value: promisified, enumerable: false, writable: false, configurable: true })
   // orivon:locked-global -- `promisified` is the function an app is handed, never a page global; it takes `original`'s own descriptors as they are, as Node does
   Object.defineProperties(promisified, Object.getOwnPropertyDescriptors(original))
-  ;(promisified as unknown as Record<symbol, unknown>)[PROMISIFY_CUSTOM] = promisified
   return promisified
 }
 promisify.custom = PROMISIFY_CUSTOM
@@ -86,33 +81,32 @@ promisify.custom = PROMISIFY_CUSTOM
 export const TextEncoder = globalThis.TextEncoder
 export const TextDecoder = globalThis.TextDecoder
 // Real on the package's default export only: named here too, so a bundled
-// CommonJS require()'s namespace (which never sees the default) carries them.
-export const isArray = utilPackage.isArray
-export const _extend = utilPackage._extend
+// CommonJS require()'s namespace (which never sees the default) carries them. Node 24 warns when either is first called.
+export const isArray = deprecate(utilPackage.isArray, 'The `util.isArray` API is deprecated. Please use `Array.isArray()` instead.', 'DEP0044')
+export const _extend = deprecate(utilPackage._extend, 'The `util._extend` API is deprecated. Please use Object.assign() instead.', 'DEP0060')
 
-// The named exports and the members of the default export are grouped by the names built together, so a block
-// changes without touching its neighbours: util-a the inspect engine and what formats through it (format, inspect,
-// debuglog, styleText), util-b MIME types, diff, dotenv and call sites, util-c deep comparison and argument
-// parsing, util-d system errors, deprecation, abort signals and the type checks.
-// util-a
-export { debuglog, debuglog as debug, format, formatWithOptions, inspect, stripVTControlCharacters, styleText }
-// util-b
-export { diff }
-export { getCallSites }
-export { MIMEParams }
-export { MIMEType }
-export { parseEnv }
-export { setTraceSigInt }
-// util-c
-export { isDeepStrictEqual, parseArgs }
-// util-d
+export { debuglog as debug }
 export {
   aborted,
   callbackify,
+  debuglog,
   deprecate,
+  diff,
+  format,
+  formatWithOptions,
+  getCallSites,
   getSystemErrorMap,
   getSystemErrorMessage,
   getSystemErrorName,
+  inspect,
+  isDeepStrictEqual,
+  MIMEParams,
+  MIMEType,
+  parseArgs,
+  parseEnv,
+  setTraceSigInt,
+  stripVTControlCharacters,
+  styleText,
   transferableAbortController,
   transferableAbortSignal,
   _errnoException,
@@ -141,40 +135,37 @@ export * from './generated/util.js'
 
 export default nodeModule('util', {
   ...utilPackage,
-  // util-a
-  debug: debuglog,
-  debuglog,
-  format,
-  formatWithOptions,
-  inspect,
-  stripVTControlCharacters,
-  styleText,
-  // util-b
-  diff,
-  getCallSites,
-  MIMEParams,
-  MIMEType,
-  parseEnv,
-  setTraceSigInt,
-  // util-c
-  isDeepStrictEqual,
-  parseArgs,
-  // util-d
+  _extend,
   aborted,
   callbackify,
+  debug: debuglog,
+  debuglog,
   deprecate,
+  diff,
+  format,
+  formatWithOptions,
+  getCallSites,
   getSystemErrorMap,
   getSystemErrorMessage,
   getSystemErrorName,
+  inherits,
+  inspect,
+  isArray,
+  isDeepStrictEqual,
+  MIMEParams,
+  MIMEType,
+  parseArgs,
+  parseEnv,
+  promisify,
+  setTraceSigInt,
+  stripVTControlCharacters,
+  styleText,
+  TextDecoder,
+  TextEncoder,
   toUSVString,
   transferableAbortController,
   transferableAbortSignal,
-  _errnoException,
-  _exceptionWithHostPort,
   types,
-  // in no block
-  inherits,
-  promisify,
-  TextEncoder,
-  TextDecoder
+  _errnoException,
+  _exceptionWithHostPort
 })

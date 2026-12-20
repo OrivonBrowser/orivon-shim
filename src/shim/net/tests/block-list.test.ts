@@ -333,6 +333,6 @@ describe('where net.BlockList differs from Node', () => {
     nodeList.addAddress('1.1.1.1')
     expect(pageInspect(list)).toBe("BlockList { rules: [ 'Address: IPv4 1.1.1.1' ] }")
     expect(pageInspect(list)).toBe(nodeInspect(nodeList))
-    expect(pageInspect(new SocketAddress())).toBe(nodeInspect(new NodeSocketAddress()))
+    expect(pageInspect(new SocketAddress())).toBe(nodeInspect(new NodeSocketAddress({})))
   })
 })

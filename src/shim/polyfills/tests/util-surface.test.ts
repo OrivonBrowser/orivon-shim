@@ -154,14 +154,6 @@ describe('the default export', () => {
     expect((util as unknown as { isArray: (value: unknown) => boolean }).isArray([])).toBe(true)
   })
 
-  it('parses arguments as Node\'s parseArgs does', () => {
-    const { parseArgs } = util as unknown as { parseArgs: (config: object) => unknown }
-    const values = Object.assign(Object.create(null) as object, { file: 'a.txt', verbose: true })
-    expect(parseArgs({ args: ['--file', 'a.txt', '-v', 'rest'], options: { file: { type: 'string' }, verbose: { type: 'boolean', short: 'v' } }, allowPositionals: true }))
-      .toStrictEqual({ values, positionals: ['rest'] })
-    expect(() => parseArgs({ args: ['--nope'] })).toThrow(expect.objectContaining({ code: 'ERR_PARSE_ARGS_UNKNOWN_OPTION', message: "Unknown option '--nope'" }))
-  })
-
   it('carries each name the deprecation, error and abort helpers add, a working function and not a refusal', () => {
     for (const name of ['aborted', 'callbackify', 'deprecate', 'getSystemErrorMap', 'getSystemErrorMessage', 'getSystemErrorName', 'toUSVString', 'transferableAbortController', 'transferableAbortSignal', '_errnoException', '_exceptionWithHostPort']) {
       expect(typeof (util as unknown as Record<string, unknown>)[name], name).toBe('function')
@@ -171,8 +163,11 @@ describe('the default export', () => {
     expect(util.transferableAbortController().signal).toBeInstanceOf(AbortSignal)
   })
 
-  it('refuses a member it lacks by name, only when called', () => {
-    const { notAUtilMember } = util as unknown as { notAUtilMember: () => unknown }
-    expect(() => notAUtilMember()).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'util.notAUtilMember' }))
+  it('parses arguments as Node\'s parseArgs does', () => {
+    const { parseArgs } = util as unknown as { parseArgs: (config: object) => unknown }
+    const values = Object.assign(Object.create(null) as object, { file: 'a.txt', verbose: true })
+    expect(parseArgs({ args: ['--file', 'a.txt', '-v', 'rest'], options: { file: { type: 'string' }, verbose: { type: 'boolean', short: 'v' } }, allowPositionals: true }))
+      .toStrictEqual({ values, positionals: ['rest'] })
+    expect(() => parseArgs({ args: ['--nope'] })).toThrow(expect.objectContaining({ code: 'ERR_PARSE_ARGS_UNKNOWN_OPTION', message: "Unknown option '--nope'" }))
   })
 })

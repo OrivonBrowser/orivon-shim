@@ -268,6 +268,24 @@ describe('what no script can read of a value named by an argument error', () => 
   })
 })
 
+describe('a Proxy whose prototype is itself', () => {
+  // `getPrototypeOf` answers the Proxy, so a walk up the prototype chain never ends: Node prints the target, and so does the shim.
+  const make = (): object => { const proxy: object = new Proxy({}, { getPrototypeOf: () => proxy }); return proxy }
+  const calls: ReadonlyArray<readonly [string, (api: Api) => unknown]> = [
+    ['strictEqual', (api) => api.strictEqual(make(), 1)],
+    ['ifError', (api) => api.ifError(make())],
+    ['partialDeepStrictEqual', (api) => api.partialDeepStrictEqual(make() as never, { a: 1 } as never)]
+  ]
+
+  it('is printed as the empty object it wraps, as Node prints it, by strictEqual, ifError and partialDeepStrictEqual', () => {
+    expect(compare(calls)).toEqual([])
+    const messageOf = (run: (api: Api) => unknown): string => { try { run(shim) } catch (error) { return (error as Error).message } return 'did not fail' }
+    expect(messageOf(calls[0]![1])).toBe('Expected values to be strictly equal:\n\n{} !== 1\n')
+    expect(messageOf(calls[1]![1])).toBe('ifError got unwanted exception: {}')
+    expect(messageOf(calls[2]![1])).toBe('Expected values to be partially and strictly deep-equal:\n+ actual - expected\n\n+ {}\n- {\n-   a: 1\n- }\n')
+  })
+})
+
 describe('a message the caller gives', () => {
   const messages: ReadonlyArray<readonly [string, unknown]> = [
     ['a string', 'mine'], ['an empty string', ''], ['undefined', undefined], ['null', null], ['a number', 5], ['zero', 0], ['an object', { x: 1 }], ['an Error', new RangeError('own')], ['a multi-line string', 'first\nsecond']

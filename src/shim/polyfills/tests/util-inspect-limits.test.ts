@@ -60,6 +60,45 @@ describe('a Proxy', () => {
     expect(node(new Proxy(new Map([[1, 2]]), {}))).toBe('Map(1) { 1 => 2 }')
   })
 
+  describe('whose prototype chain never ends', () => {
+    // Each trap throws after TRAP_LIMIT calls, so a walk with no bound fails here instead of hanging the run.
+    const TRAP_LIMIT = 50_000
+    /** A bounded walk takes at most this many steps per read of the chain; the test asserts the count stays near it. */
+    const WALK_BOUND = 1000
+
+    function selfPrototype (): { proxy: object, calls: () => number } {
+      let calls = 0
+      const proxy: object = new Proxy({}, {
+        getPrototypeOf () {
+          if (++calls > TRAP_LIMIT) throw new RangeError('the prototype walk has no bound')
+          return proxy
+        }
+      })
+      return { proxy, calls: () => calls }
+    }
+
+    function freshPrototype (): { proxy: object, calls: () => number } {
+      let calls = 0
+      const handler: ProxyHandler<object> = {
+        getPrototypeOf () {
+          if (++calls > TRAP_LIMIT) throw new RangeError('the prototype walk has no bound')
+          return new Proxy({}, handler)
+        }
+      }
+      return { proxy: new Proxy({}, handler), calls: () => calls }
+    }
+
+    for (const [name, make] of [['itself', selfPrototype], ['a new Proxy each time', freshPrototype]] as const) {
+      it(`prints as Node does when the prototype is ${name}`, () => {
+        const { proxy, calls } = make()
+        expect(node(proxy)).toBe('{}')
+        expect(inspect(proxy)).toBe('{}')
+        expect(inspect(proxy, { showHidden: true })).toBe('{}')
+        expect(calls()).toBeLessThan(40 * WALK_BOUND)
+      })
+    }
+  })
+
   it('is known once revoked, as Node knows it', () => {
     const { proxy, revoke } = Proxy.revocable({ a: 1 }, {})
     revoke()
