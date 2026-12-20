@@ -3,6 +3,7 @@
 // colour their output or ask for a prompt. The stream classes refuse by name.
 
 import { refuseShim } from '../errors.js'
+import { pinNames } from '../pin-names.js'
 import { nodeModule } from './module-proxy.js'
 
 export function otherTtyMember (prop: string): Error {
@@ -25,4 +26,9 @@ export class WriteStream {
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/tty.js'
 
-export default nodeModule('tty', { isatty, ReadStream, WriteStream }, otherTtyMember)
+// A bundle renames bindings, so the exports carry Node's names as strings.
+export default pinNames(nodeModule('tty', { isatty, ReadStream, WriteStream }, otherTtyMember), {
+  ReadStream: 'ReadStream',
+  WriteStream: 'WriteStream',
+  isatty: 'isatty'
+})
