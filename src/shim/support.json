@@ -1902,7 +1902,7 @@
         {
           "level": "different",
           "members": ["chdir"],
-          "note": "Keeps a working directory for the realm, which `cwd()` answers and a relative fs path follows, and a `..` never leaves the site's folder. A directory outside it fails `EACCES`, as every fs path there does. Where the synchronous fs is there it checks the directory (`ENOENT`, `ENOTDIR`, worded as Node words them); where it is not, the directory is taken as given. `fs.glob` and `fs.cp` still read a relative path from the site's folder.",
+          "note": "Keeps a working directory for the realm, which `cwd()` answers and a relative fs path follows, and a `..` never leaves the site's folder. A directory outside it fails `EACCES`, as every fs path there does. Where the synchronous fs is there it checks the directory (`ENOENT`, `ENOTDIR`, worded as Node words them); where it is not, the directory is taken as given. `fs.watchFile` and `fs.unwatchFile` follow it like the rest; `fs.glob`, and the check `fs.cp` makes for a folder copied into itself, still read a relative path from the site's folder.",
           "report": "a folder outside the site fails EACCES",
           "absent": false
         },
