@@ -1,7 +1,9 @@
 // One relayed connection between the primary and a worker: a BroadcastChannel both ends open by name (a
-// `MessagePort` cannot travel the fork's IPC channel), carrying frames that never leave the origin. Either end sends
-// bytes only while the other has room, and the other says so as it takes them, so a slow reader slows its writer
-// instead of filling memory. Order is the channel's: frames of one sender arrive in the order sent.
+// `MessagePort` cannot travel the fork's IPC channel), carrying frames that never leave the origin. The name is random
+// (relay.ts) and reaches the worker only over the fork's IPC channel, because every context of the origin that opens the
+// same name hears every frame. Either end sends bytes only while the other has room, and the other says so as it takes
+// them, so a slow reader slows its writer instead of filling memory. Order is the channel's: frames of one sender arrive
+// in the order sent.
 
 /** Bytes either end may have sent and the other not yet taken. */
 export const RELAY_WINDOW = 256 * 1024
