@@ -210,6 +210,14 @@ describe('worker_threads.locks', () => {
     expect(Object.prototype.toString.call(lockManager())).toBe('[object LockManager]')
   })
 
+  it('is a manager of the realm where the page\'s navigator.locks is null, as a DOM stand-in has it, and does not throw', () => {
+    vi.stubGlobal('navigator', { locks: null })
+    const manager = lockManager()
+    expect(manager).not.toBeNull()
+    expect(manager).toBe(lockManager())
+    expect(Object.prototype.toString.call(manager)).toBe('[object LockManager]')
+  })
+
   it('answers every scenario as Node\'s own LockManager does', async () => {
     const node = await run(asManager((globalThis.navigator as unknown as { locks: unknown }).locks), 'node')
     const fallback = await run(asManager(fallbackLockManager()), 'fallback')

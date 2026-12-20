@@ -256,11 +256,11 @@ const FALLBACK = Symbol.for('orivon.worker_threads.locks')
 /** The managers made over each platform manager of this realm, shared by every bundle's copy of this module. */
 const WRAPPERS = Symbol.for('orivon.worker_threads.platform-locks')
 
-/** The realm's own manager over `navigator.locks` where the platform has it, else a manager of the realm's own. */
+/** The realm's own manager over `navigator.locks` where the platform has it (a browser with no Web Locks answers `undefined`, and a DOM stand-in such as happy-dom's `null`), else a manager of the realm's own. */
 export function lockManager (): LockManager | PlatformLockManager {
   const platform = (globalThis.navigator as unknown as { locks?: PlatformLocks } | undefined)?.locks
   const holder = globalThis as unknown as Record<symbol, WeakMap<object, PlatformLockManager> | LockManager | undefined>
-  if (platform !== undefined) {
+  if (platform !== undefined && platform !== null) {
     const made = (holder[WRAPPERS] ??= new WeakMap<object, PlatformLockManager>()) as WeakMap<object, PlatformLockManager>
     let wrapper = made.get(platform)
     if (wrapper === undefined) { wrapper = platformLockManager(platform); made.set(platform, wrapper) }
