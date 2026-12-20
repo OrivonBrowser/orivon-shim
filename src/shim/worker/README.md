@@ -249,7 +249,14 @@ clones into the other end's queue before it returns. A web channel opens when ei
 to the platform (`rawPort()`, for a transfer), and the messages the leaving end had not read travel
 through it first. A port that is read (started, or asked for a message) and is not one end of such
 a pair cannot take the messages it has taken but not delivered with it when it is transferred: they
-stay behind.
+stay behind. A port whose other end has closed keeps what reached it and stays open while any of it is
+unread: it closes (and emits `'close'`) once its queue is empty, whether delivered to a listener or read with
+`receiveMessageOnPort`, so a thread that posts three messages and closes leaves all three readable on the
+page's end, started now or later, read with `receiveMessageOnPort` or handed on, as in Node
+(`tests/port-peer-closed.test.ts`). A pair in this realm learns it from the other end's
+`close()`; a web port learns it from the platform's own `close` event, which Chromium fires with its
+MessagePortCloseEvent feature (Electron turns it on) and not otherwise, so without it such a port delivers the
+messages and never emits `'close'`.
 
 **A wrapper's channel can be handed to another wrapper** (`detach()`, `node-port.ts`): the new wrapper has what had
 reached the old one, the end it is paired with and the web port under it (still read when the old wrapper was reading

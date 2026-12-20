@@ -5,7 +5,10 @@
 // MessagePort.start()'s own note that assigning `onmessage` does the same.
 // The underlying port's own native 'close' -- which fires for either twin
 // when the other one closes, not only the one `.close()` was called on
-// (measured) -- becomes this wrapper's 'close'. A port arriving in a
+// (measured) -- says the other end is gone: the wrapper keeps what reached it,
+// stays open while any of it is unread, and emits 'close' once it is not, as
+// Node's does (the native event itself comes only once the port is started and
+// has dispatched its last message). A port arriving in a
 // message, or passed in a transfer list, is wrapped or unwrapped wherever a
 // structured clone finds it (deep-map.ts: plain objects, arrays, Maps and Sets
 // are entered), as Node hands a MessagePort at any depth.
@@ -182,7 +185,7 @@ export class NodeMessagePort extends EventEmitter {
     this.#port = port
     this.#peer = undefined
     wrappers.set(port, this)
-    port.addEventListener('close', () => { this.#onClosed() })
+    port.addEventListener('close', () => { this.#peerClosed() })
     if (this.#reading) this.#attach(port)
     // A started port holds a Node process open as Node's own does; one nobody listens on does not.
     else (port as { unref?: () => void }).unref?.()
@@ -296,7 +299,7 @@ export class NodeMessagePort extends EventEmitter {
     this.#read()
     ;(this.#port as { ref?: () => void } | undefined)?.ref?.()
     this.#syncActive()
-    if (this.#queue.length > 0) this.#scheduleDrain()
+    if (this.#queue.length > 0 || this.#peerGone) this.#scheduleDrain()
   }
 
   /** `transferList` also takes Node's `{ transfer: [...] }` form (measured), not only a bare array. */
@@ -322,7 +325,10 @@ export class NodeMessagePort extends EventEmitter {
   takeMessage (): { message: unknown } | undefined {
     this.#read()
     if (this.#queue.length === 0) return undefined
-    return { message: mapDeep(this.#queue.shift(), wrapReceived) }
+    const message = mapDeep(this.#queue.shift(), wrapReceived)
+    // The last unread message of a port whose other end is gone: the port closes behind it.
+    if (this.#peerGone && this.#queue.length === 0) this.#scheduleDrain()
+    return { message }
   }
 
   /**
@@ -353,7 +359,6 @@ export class NodeMessagePort extends EventEmitter {
     this.#refd = false
     if (this.#active) { this.#active = false; this.#onActive?.(false) }
     if (port !== undefined) moved.#adopt(port)
-    if (moved.#peerGone) moved.#scheduleDrain()
     return moved
   }
 
@@ -385,16 +390,18 @@ export class NodeMessagePort extends EventEmitter {
     if (this.#port === undefined && peer !== undefined) {
       const channel = new MessageChannel()
       this.#adopt(channel.port1)
+      // Before the other end adopts its half: a closed one closes it, and what this port holds must have been posted by then.
+      this.#replay(channel.port2)
       peer.#adopt(channel.port2)
     }
     this.#replay()
     return this.#port as MessagePort
   }
 
-  /** What this port had not delivered goes ahead of everything the other end sends from now on, through the other end's own web port. A port with no such twin keeps it (it cannot be handed on). */
-  #replay (): void {
+  /** What this port had not delivered goes ahead of everything the other end sends from now on, through `channel` or else the other end's own web port. A port with no such twin keeps it (it cannot be handed on). */
+  #replay (channel?: MessagePort): void {
     const twin = this.#twin
-    const through = twin === undefined ? undefined : twin.#port
+    const through = channel ?? (twin === undefined ? undefined : twin.#port)
     if (through === undefined || this.#queue.length === 0) return
     for (const entry of this.#queue.drain()) {
       try { through.postMessage(entry, portsIn(entry)) } catch { /* the twin has left already: nothing can carry it */ }
@@ -412,6 +419,7 @@ export class NodeMessagePort extends EventEmitter {
     if (this.#started && !this.#closed) this.#scheduleDrain()
   }
 
+  /** The other end is gone (it closed, or the platform's own `close` says so, which comes only after the last message). What reached this port stays and the port stays open while any of it is unread, started or not; it closes when the queue is empty, as in Node. */
   #peerClosed (): void {
     if (this.#closed) return
     this.#peerGone = true
@@ -433,7 +441,7 @@ export class NodeMessagePort extends EventEmitter {
         if (more()) this.#deliverOne()
       } finally {
         if (more()) this.#scheduleDrain()
-        else if (this.#peerGone) this.#onClosed()
+        else if (this.#peerGone && this.#queue.length === 0) this.#onClosed()
       }
     })
   }
