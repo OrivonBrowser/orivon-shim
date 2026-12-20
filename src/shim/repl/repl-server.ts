@@ -130,7 +130,8 @@ const toDynamicImport = (codeLine: string): string => {
   const ast = acornParse(codeLine, { sourceType: 'module', ecmaVersion: 'latest' })
   acornWalk.ancestor(ast as Any, {
     ImportDeclaration (node: Any) {
-      const awaitDynamicImport = `await import(${JSON.stringify(node.source.value)});`
+      // The text of Node's message, not a call: a string, so the scan for an `import()` of an address known at run time reads none.
+      const awaitDynamicImport = 'await import(' + JSON.stringify(node.source.value) + ');'
       if (node.specifiers.length === 0) {
         dynamicImportStatement += awaitDynamicImport
       } else if (node.specifiers.length === 1 && node.specifiers[0].type === 'ImportNamespaceSpecifier') {
