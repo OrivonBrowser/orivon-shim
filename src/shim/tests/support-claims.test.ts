@@ -19,12 +19,14 @@ import { StringDecoder as NodeStringDecoder } from 'node:string_decoder'
 import { setTimeout as nodeSleep } from 'node:timers/promises'
 import { randomFillSync as nodeRandomFillSync } from 'node:crypto'
 import { constants as nodeBufferConstants, kStringMaxLength as nodeBufferKStringMaxLength } from 'node:buffer'
+import esbuild from 'esbuild'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createServerFactory } from '../net/server.js'
 import { createServer as createHttpServer, kListen } from '../http/server.js'
 import { listenViaRealSocket } from './support/real-tcp-listen.js'
 import { fetchFrom, rawExchange, stopServers } from './support/http-server-harness.js'
 import { pageStream } from './support/page-stream.js'
+import { shimEsbuildPlugin } from './support/shim-esbuild-plugin.js'
 import { loadSurface } from './support/support-surface.js'
 import type { SupportTable, SupportTableRow } from '../support-table.js'
 
@@ -225,6 +227,55 @@ describe('where a member works but not as Node does', () => {
     expect(new shim.StringDecoder('ucs2').encoding).toBe('ucs2')
     expect((new NodeStringDecoder('ucs2') as unknown as { encoding: string }).encoding).toBe('utf16le')
   })
+
+  it('stream\'s setEncoding of UTF-16LE text turns a lone high surrogate at the end into U+FFFD, and joins a surrogate pair split across three chunks, where Node keeps the surrogate and delivers two strings', async () => {
+    // One program on the page's Readable (bundled for a page, so it decodes through the shim's string_decoder) and on Node's.
+    const program = `async (Readable, Buffer, cases) => {
+      const result = {}
+      for (const [name, chunks] of Object.entries(cases)) {
+        const readable = new Readable({ read () {} })
+        readable.setEncoding('utf16le')
+        const parts = []
+        const done = new Promise((resolve) => { readable.on('data', (part) => { parts.push(part) }); readable.on('end', resolve) })
+        for (const chunk of chunks) readable.push(Buffer.from(chunk))
+        readable.push(null)
+        await done
+        result[name] = parts
+      }
+      return result
+    }`
+    // The bytes of U+D83D are 3d d8 and of U+DE00 00 de.
+    const cases = {
+      loneHighSurrogate: [[0x3d, 0xd8]],
+      pairInOneChunk: [[0x3d, 0xd8, 0x00, 0xde]],
+      pairSplitAfterItsHighHalf: [[0x3d, 0xd8], [0x00], [0xde]],
+      pairSplitInsideItsHighHalf: [[0x3d], [0xd8, 0x00], [0xde]]
+    }
+    const built = await esbuild.build({
+      stdin: { contents: `import { Buffer } from 'buffer'\nimport { Readable } from 'stream'\nglobalThis.__utf16Claim = (${program})(Readable, Buffer, ${JSON.stringify(cases)})`, resolveDir: process.cwd(), sourcefile: 'utf16-claim.js', loader: 'js' },
+      bundle: true,
+      platform: 'browser',
+      format: 'iife',
+      write: false,
+      plugins: [shimEsbuildPlugin()],
+      logLevel: 'silent'
+    })
+    const [output] = built.outputFiles
+    if (output === undefined) throw new Error('esbuild produced no output for the UTF-16LE claim')
+    // eslint-disable-next-line no-new-func -- runs esbuild's own IIFE output, the same way a <script> tag would.
+    new Function(output.text)()
+    const onPage = await (globalThis as unknown as { __utf16Claim: Promise<Record<string, string[]>> }).__utf16Claim
+    const onNode = await (0, eval)(program)(nodeStream.Readable, Buffer, cases) as Record<string, string[]>
+    expect(onNode.loneHighSurrogate).toEqual(['\ud83d'])
+    expect(onPage.loneHighSurrogate).toEqual(['\ufffd'])
+    expect(onNode.pairSplitInsideItsHighHalf).toEqual(['\ud83d', '\ude00'])
+    expect(onPage.pairSplitInsideItsHighHalf).toEqual(['\u{1f600}'])
+    // Where the chunks split the pair in other places Node, too, delivers it as one character.
+    expect(onNode.pairInOneChunk).toEqual(['\u{1f600}'])
+    expect(onPage.pairInOneChunk).toEqual(['\u{1f600}'])
+    expect(onNode.pairSplitAfterItsHighHalf).toEqual(['\u{1f600}'])
+    expect(onPage.pairSplitAfterItsHighHalf).toEqual(['\u{1f600}'])
+  }, 60_000)
 
   it('assert passes three checks Node fails', async () => {
     const shim = (await import('../polyfills/assert.js')).default as unknown as typeof nodeAssert
