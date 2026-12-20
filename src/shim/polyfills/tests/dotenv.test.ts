@@ -190,6 +190,45 @@ describe('util.parseEnv', () => {
   })
 })
 
+/** The characters `String.prototype.indexOf` read while `run` ran: from where each search started to where it stopped. */
+function charactersSearched (run: () => void): number {
+  const original = String.prototype.indexOf
+  let examined = 0
+  String.prototype.indexOf = function (this: string, search: string, from?: number): number {
+    const start = Math.min(Math.max(from ?? 0, 0), this.length)
+    const found = original.call(this, search, start)
+    examined += (found === -1 ? this.length : found + search.length) - start
+    return found
+  }
+  try {
+    run()
+  } finally {
+    String.prototype.indexOf = original
+  }
+  return examined
+}
+
+describe('parseEnv does work linear in the size of the file', () => {
+  // A comment on the last line only: a search for `#` that runs on past the end of its line reads the rest of the file
+  // from every value before it.
+  const file = (count: number): string => Array.from({ length: count }, (_, index) => `K${index}=value${index}`).join('\n') + '\n# end\n'
+
+  it('looks for a comment after a value only inside the value\'s own line', () => {
+    const small = file(2000)
+    const large = file(4000)
+    const smallWork = charactersSearched(() => dotenvParseEnv(small))
+    const largeWork = charactersSearched(() => dotenvParseEnv(large))
+    expect(smallWork).toBeLessThan(small.length * 3)
+    expect(largeWork).toBeLessThan(large.length * 3)
+    expect(largeWork).toBeLessThan(smallWork * 2.5)
+    expect(entriesOf(dotenvParseEnv, large)).toEqual(entriesOf(nodeParseEnv, large))
+  })
+
+  it('still ends a value at a comment on its own line', () => {
+    for (const content of ['A=b # c\nD=e\n', 'A=b#c\nD=e # f\n# g\nH=i', 'A= # only a comment\nB=2', 'A=b\n# c\nD=e#f']) expectSame(content)
+  })
+})
+
 function outcomeOf (call: () => unknown): unknown {
   try {
     return { value: call() }

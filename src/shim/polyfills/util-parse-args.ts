@@ -26,6 +26,7 @@
 
 import { receivedText } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
+import { format } from './util-format.js'
 
 // A parser reads properties of whatever the caller passed, as Node's does, so its operands are `any` where it does.
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -150,13 +151,6 @@ function validateBooleanArray (value: unknown, name: string): void {
 
 function validateUnion (value: unknown, name: string, union: string[]): void {
   if (!union.includes(value as string)) throw argTypeError(name, `('${union.join('|')}')`, value)
-}
-
-/** An argument as `%s` of Node's message formatter shows it: a string as it is, `-0` and a bigint as numbers are written. */
-function shownArgument (value: unknown): string {
-  if (typeof value === 'bigint') return `${value}n`
-  if (Object.is(value, -0)) return '-0'
-  return String(value)
 }
 
 const parseArgsError = (code: string, message: string): TypeError & { code: string } => codedError(TypeError, code, message)
@@ -532,7 +526,7 @@ export const parseArgs = (config: ParseArgsConfig = kEmptyObject as ParseArgsCon
       storeOption(token, options, result.values, parseConfig.allowNegative)
     } else if (token.kind === 'positional') {
       if (!allowPositionals) {
-        throw parseArgsError('ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL', `Unexpected argument '${shownArgument(token.value)}'. This command does not take positional arguments`)
+        throw parseArgsError('ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL', `Unexpected argument '${format('%s', token.value)}'. This command does not take positional arguments`)
       }
       result.positionals.push(token.value)
     }

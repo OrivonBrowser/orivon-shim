@@ -2,9 +2,9 @@
 // package's types/deprecate/callbackify, Node's own format, inspect and their companions (their tests are util-format,
 // util-inspect, util-style and util-debuglog), a Node-exact promisify, and the members the package predates.
 
-import { format as nodeFormat, stripVTControlCharacters as nodeStrip } from 'node:util'
+import { format as nodeFormat, stripVTControlCharacters as nodeStrip, types as nodeTypes } from 'node:util'
 import { describe, expect, it, vi } from 'vitest'
-import util, { _extend, callbackify, debug, debuglog, format, formatWithOptions, inspect, isArray, isDeepStrictEqual, promisify, stripVTControlCharacters, styleText, TextDecoder, TextEncoder, types } from '../util.js'
+import util, { _extend, callbackify, debug, debuglog, format, formatWithOptions, getSystemErrorName, inspect, isArray, isDeepStrictEqual, promisify, stripVTControlCharacters, styleText, TextDecoder, TextEncoder, toUSVString, types } from '../util.js'
 
 describe('promisify', () => {
   it('resolves with the callback\'s value and rejects with its error', async () => {
@@ -75,10 +75,39 @@ describe('the members built here', () => {
     expect(types.isDate(new Date())).toBe(true)
   })
 
+  it('types answers for functions, errors and the kinds newer than the package, as Node does', () => {
+    const answers = (check: string, values: unknown[]): unknown[] => values.map((value) => (types as unknown as Record<string, (value: unknown) => boolean>)[check]?.(value))
+    const expected = (check: string, values: unknown[]): unknown[] => values.map((value) => (nodeTypes as unknown as Record<string, (value: unknown) => boolean>)[check]?.(value))
+    const values = [async () => {}, async function * () {}, function * () {}, () => {}, class {}, new Error('e'), Object.create(Error.prototype), new Float16Array(1), new Float32Array(1), {}, null]
+    for (const check of ['isAsyncFunction', 'isGeneratorFunction', 'isNativeError', 'isFloat16Array', 'isCryptoKey']) expect(answers(check, values)).toEqual(expected(check, values))
+  })
+
   it('callbackify calls back with the resolved value', async () => {
     const cb = vi.fn()
     callbackify(async (n: number) => n + 1)(1, cb)
     await vi.waitFor(() => { expect(cb).toHaveBeenCalledWith(null, 2) })
+  })
+
+  it('callbackify calls back with an error that holds a falsy rejection, and with the rejection otherwise', async () => {
+    const falsy = vi.fn()
+    const truthy = vi.fn()
+    callbackify(async () => { throw 0 })(falsy)
+    callbackify(async () => { throw new Error('boom') })(truthy)
+    await vi.waitFor(() => { expect(falsy).toHaveBeenCalledOnce() })
+    await vi.waitFor(() => { expect(truthy).toHaveBeenCalledOnce() })
+    expect(falsy.mock.calls[0]?.[0]).toMatchObject({ code: 'ERR_FALSY_VALUE_REJECTION', reason: 0 })
+    expect(truthy.mock.calls[0]?.[0]).toMatchObject({ message: 'boom' })
+  })
+
+  it('toUSVString replaces each unpaired surrogate and leaves a pair alone', () => {
+    expect(toUSVString('a\ud800b')).toBe('a\ufffdb')
+    expect(toUSVString('\ud83d\ude00')).toBe('\ud83d\ude00')
+    expect(toUSVString(12)).toBe('12')
+    expect(() => toUSVString(Symbol('s'))).toThrow(TypeError)
+  })
+
+  it('getSystemErrorName names an errno', () => {
+    expect(getSystemErrorName(-2)).toBe('ENOENT')
   })
 })
 
@@ -123,6 +152,15 @@ describe('the default export', () => {
     expect(util.promisify).toBe(promisify)
     expect(util.inherits).toBeTypeOf('function')
     expect((util as unknown as { isArray: (value: unknown) => boolean }).isArray([])).toBe(true)
+  })
+
+  it('carries each name the deprecation, error and abort helpers add, a working function and not a refusal', () => {
+    for (const name of ['aborted', 'callbackify', 'deprecate', 'getSystemErrorMap', 'getSystemErrorMessage', 'getSystemErrorName', 'toUSVString', 'transferableAbortController', 'transferableAbortSignal', '_errnoException', '_exceptionWithHostPort']) {
+      expect(typeof (util as unknown as Record<string, unknown>)[name], name).toBe('function')
+    }
+    expect(util.getSystemErrorMap().get(-111)).toEqual(['ECONNREFUSED', 'connection refused'])
+    expect(util._exceptionWithHostPort(-111, 'connect', '127.0.0.1', 80, 'x').message).toBe('connect ECONNREFUSED 127.0.0.1:80 - Local (x)')
+    expect(util.transferableAbortController().signal).toBeInstanceOf(AbortSignal)
   })
 
   it('parses arguments as Node\'s parseArgs does', () => {

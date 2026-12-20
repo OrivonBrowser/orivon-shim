@@ -15,7 +15,7 @@ const require = createRequire(import.meta.url)
 /** What a build is handed for a module: the default export, and the namespace a bundler's named import reads. */
 export interface Surface {
   readonly def: Record<string, unknown>
-  /** Undefined for a module that is an unwrapped package (`stream`, `events`), which has no namespace of its own. */
+  /** Undefined for a module that is an unwrapped package, which has no namespace of its own. */
   readonly ns: Record<string, unknown> | undefined
   /** `console` is judged by its namespace: its default export is the host's own console. */
   readonly judgedBy: 'default' | 'namespace'
@@ -28,8 +28,7 @@ export async function loadSurface (specifier: string): Promise<Surface> {
   const entry = SHIM_MODULE_MAP.find((candidate) => candidate.specifier === specifier)
   if (entry === undefined || entry.implementation === undefined) throw new Error(`module-map.ts has no row for ${specifier}`)
   if (entry.kind === 'package') {
-    // `events` is read with the trailing slash a bundler's alias uses, so the package and not Node's own is loaded.
-    return { def: require(specifier === 'events' ? 'events/' : entry.implementation) as Record<string, unknown>, ns: undefined, judgedBy: 'default' }
+    return { def: require(entry.implementation) as Record<string, unknown>, ns: undefined, judgedBy: 'default' }
   }
   const ns = await import(/* @vite-ignore */ `../../${entry.implementation.slice(2)}`) as Record<string, unknown>
   if (specifier === 'process') {

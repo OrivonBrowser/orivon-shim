@@ -7,7 +7,6 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EventEmitter as NodeEmitter } from 'node:events'
-import { EventEmitter as PageEmitter } from 'events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { createFakeFileHandle, type FakeFileHandle } from '../../tests/support/fake-file-handle.js'
@@ -38,8 +37,10 @@ const sides: Array<[string, () => Promise<Side>]> = [
     const fake: FakeFileHandle = createFakeFileHandle(new Uint8Array([1, 2, 3]))
     ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({ fs: { open: async () => fake.handle } } as unknown as Orivon)
     const fs = await import('../promises.js')
+    // Read after the reset of the module registry, from the registry the handle's own `events` came from.
+    const { EventEmitter: PageEmitter } = await import('../../polyfills/events.js')
     const handle = await (fs.default as unknown as { open: (path: string, flags: string) => Promise<Handle> }).open('f', 'r')
-    return { emitter: PageEmitter as typeof NodeEmitter, handle, log: [], closing: () => fake.closed(), done: async () => { await handle.close() } }
+    return { emitter: PageEmitter as unknown as typeof NodeEmitter, handle, log: [], closing: () => fake.closed(), done: async () => { await handle.close() } }
   }]
 ]
 

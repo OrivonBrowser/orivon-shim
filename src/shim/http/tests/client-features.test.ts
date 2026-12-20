@@ -14,7 +14,7 @@ import { PageBuffer } from '../../tests/support/page-buffer.js'
 const enc = new TextEncoder()
 const dec = new TextDecoder()
 
-httpLifecycleSuite('node:stream')
+httpLifecycleSuite('the page stream')
 
 function over (fake: FakeTcpSocket = createFakeTcpSocket()): { fake: FakeTcpSocket, calls: Array<{ host: string, port: number }>, http: ReturnType<typeof createHttpModule> } {
   const calls: Array<{ host: string, port: number }> = []

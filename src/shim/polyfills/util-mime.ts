@@ -35,7 +35,20 @@ const NOT_HTTP_TOKEN_CODE_POINT = /[^!#$%&'*+\-.^_`|~A-Za-z0-9]/g
 const NOT_HTTP_QUOTED_STRING_CODE_POINT = /[^\t\u0020-~\u0080-\u00FF]/g
 
 const END_BEGINNING_WHITESPACE = /[^\r\n\t ]|$/
-const START_ENDING_WHITESPACE = /[\r\n\t ]*$/
+
+/**
+ * The index where the HTTP whitespace (`\r`, `\n`, `\t`, space) that ends `text` begins, or `text.length` when it ends in none.
+ * Read back from the end: a pattern `/[\r\n\t ]*$/` run from every start position takes time quadratic in a run of whitespace.
+ */
+function startOfEndingWhitespace (text: string): number {
+  let index = text.length
+  while (index > 0) {
+    const code = text.charCodeAt(index - 1)
+    if (code !== 0x20 && code !== 0x09 && code !== 0x0A && code !== 0x0D) break
+    index--
+  }
+  return index
+}
 
 function toASCIILower (str: string): string {
   let result = ''
@@ -71,7 +84,7 @@ function parseTypeAndSubtype (str: string): [type: string, subtype: string, posi
     // skip ';'
     position += 1
   }
-  const trimmedSubtype = rawSubtype.slice(0, rawSubtype.search(START_ENDING_WHITESPACE))
+  const trimmedSubtype = rawSubtype.slice(0, startOfEndingWhitespace(rawSubtype))
   const invalidSubtypeIndex = trimmedSubtype.search(NOT_HTTP_TOKEN_CODE_POINT)
   if (trimmedSubtype === '' || invalidSubtypeIndex !== -1) {
     throw invalidMimeSyntax('subtype', str, invalidSubtypeIndex)
@@ -139,10 +152,11 @@ export class MIMEParams {
 
   /**
    * Used to instantiate a MIMEParams object within the MIMEType class and
-   * to allow it to be parsed lazily.
+   * to allow it to be parsed lazily. It makes the instance with `new this()`, called on `MIMEParams`: a class that names
+   * itself in its body is renamed by a bundler that keeps no names (`_MIMEParams`).
    */
-  static instantiateMimeParams (str: string): MIMEParams {
-    const instance = new MIMEParams()
+  static instantiateMimeParams (this: new () => MIMEParams, str: string): MIMEParams {
+    const instance = new this()
     instance.#string = str
     instance.#processed = false
     return instance
@@ -217,7 +231,7 @@ export class MIMEParams {
     const paramsMap = this.#data
     let position = 0
     const str = this.#string!
-    const endOfSource = str.slice(position).search(START_ENDING_WHITESPACE) + position
+    const endOfSource = startOfEndingWhitespace(str.slice(position)) + position
     while (position < endOfSource) {
       // Skip any whitespace before parameter
       position += str.slice(position).search(END_BEGINNING_WHITESPACE)
@@ -265,7 +279,7 @@ export class MIMEParams {
         const valueEnd = str.indexOf(SEMICOLON, position)
         const rawValue = valueEnd === -1 ? str.slice(position) : str.slice(position, valueEnd)
         position += rawValue.length
-        const trimmedValue = rawValue.slice(0, rawValue.search(START_ENDING_WHITESPACE))
+        const trimmedValue = rawValue.slice(0, startOfEndingWhitespace(rawValue))
         // Ignore parameters without values
         if (trimmedValue === '') continue
         parameterValue = trimmedValue
@@ -298,8 +312,9 @@ Object.defineProperty(MIMEParams.prototype, 'toJSON', {
   writable: true
 })
 
-const { instantiateMimeParams } = MIMEParams
+const { instantiateMimeParams: instantiateOnMimeParams } = MIMEParams
 Reflect.deleteProperty(MIMEParams, 'instantiateMimeParams')
+const instantiateMimeParams = (str: string): MIMEParams => Reflect.apply(instantiateOnMimeParams, MIMEParams, [str]) as MIMEParams
 
 /** A MIME type: `type/subtype` and its parameters, normalised the way the WHATWG MIME Sniffing standard says. */
 export class MIMEType {
