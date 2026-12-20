@@ -1354,7 +1354,7 @@
         {
           "level": "partial",
           "members": ["EventEmitter", "once", "listenerCount"],
-          "note": "`once` ignores `{ signal }`, the `captureRejections` option is ignored, an unhandled `'error'` has no `code`, and `listenerCount(event, listener)` ignores its second argument.",
+          "note": "`once` ignores `{ signal }`, the `captureRejections` option is ignored, an unhandled `'error'` has no `code`, and `listenerCount(event, listener)` ignores its second argument. `EventEmitter` is the npm package itself, so a bundle holds the package's own function names.",
           "report": "once ignores signal; captureRejections is ignored",
           "absent": false
         },
@@ -1419,7 +1419,7 @@
             "diff", "setTraceSigInt", "MIMEType", "MIMEParams", "aborted", "transferableAbortController",
             "transferableAbortSignal", "debug", "_errnoException", "_exceptionWithHostPort"
           ],
-          "note": "Each reads as a function that refuses when called, so a test such as `if (util.styleText)` is true and the call then refuses.",
+          "note": "Each reads as a function that refuses when called, so a test such as `if (util.styleText)` is true and the call then refuses. `debug` is `debuglog` in Node, so its refusal is named `debug`, not `debuglog`.",
           "report": "not built: a call throws by name",
           "absent": false
         }

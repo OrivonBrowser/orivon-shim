@@ -138,13 +138,17 @@ function allowedNames (node: Table, path: string): { readonly allowed: ReadonlyS
 }
 
 /**
- * Members whose name the shim keeps different from what `allowedNames` says, because the module legitimately differs
- * (a function Node implements natively under another name). `row` is the `support.json` member that says so: its row
- * names `path` in its `note`.
+ * Members whose name the shim keeps different from what `allowedNames` says, because the module legitimately differs.
+ * `path` is `*` for every path of the module. `row` is the member of `support.json` whose row says so, in a note that
+ * holds `mention`.
  */
-const NODE_NAME_EXCEPTIONS: readonly { readonly module: string, readonly path: string, readonly reason: string, readonly row: string }[] = []
+interface NameException { readonly module: string, readonly path: string, readonly reason: string, readonly row: string, readonly mention: string }
+const NODE_NAME_EXCEPTIONS: readonly NameException[] = [
+  { module: 'util', path: 'debug', row: 'debug', mention: '`debug` is `debuglog`', reason: "Node's util.debug is util.debuglog, one function with one name; the shim refuses debug with a function named after the member" },
+  { module: 'events', path: '*', row: 'EventEmitter', mention: 'the npm package itself', reason: 'events is the npm package itself: no code of the shim runs when a bundle imports it, so a bundle holds the package own names, collisions and minifying included' }
+]
 
-const exceptionsUsed = new Set<string>()
+const exceptionsUsed = new Set<NameException>()
 
 /** The support row of `member` in `module`'s table, if there is one. */
 function rowOf (module: string, member: string): SupportTable['modules'][number]['rows'][number] | undefined {
@@ -160,7 +164,8 @@ function differences (module: string, mode: Mode, shim: Table, node: Table): str
     if (expectation === undefined) continue
     for (const [name] of entries) {
       if (expectation.allowed.has(name)) continue
-      if (NODE_NAME_EXCEPTIONS.some((entry) => entry.module === module && entry.path === path)) { exceptionsUsed.add(`${module} ${path}`); continue }
+      const exception = NODE_NAME_EXCEPTIONS.find((entry) => entry.module === module && (entry.path === '*' || entry.path === path))
+      if (exception !== undefined) { exceptionsUsed.add(exception); continue }
       const accepted = expectation.chosen ? '' : `, an accident of how Node builds it, so ${JSON.stringify(tailOf(path))} passes too`
       lines.push(`${module} ${path} [${mode}]: the shim's name is ${JSON.stringify(name)}, Node's is ${JSON.stringify(expectation.nodeName)}${accepted}`)
     }
@@ -209,9 +214,9 @@ describe('names in a bundle built without keepNames', () => {
   it('lists only exceptions a bundle still needs, each with a support row that says so', () => {
     const stale: string[] = []
     for (const entry of NODE_NAME_EXCEPTIONS) {
-      if (!exceptionsUsed.has(`${entry.module} ${entry.path}`)) stale.push(`${entry.module} ${entry.path} is no longer an exception`)
+      if (!exceptionsUsed.has(entry)) stale.push(`${entry.module} ${entry.path} is no longer an exception`)
       const row = rowOf(entry.module, entry.row)
-      if (row === undefined || !row.note.includes(entry.path)) stale.push(`${entry.module} ${entry.path}: the support.json row of ${entry.row} does not name it in its note`)
+      if (row === undefined || !row.note.includes(entry.mention)) stale.push(`${entry.module} ${entry.path}: the support.json row of ${entry.row} does not say ${entry.mention} in its note`)
     }
     expect(stale).toEqual([])
   })
