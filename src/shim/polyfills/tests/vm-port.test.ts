@@ -181,6 +181,30 @@ describe('delivery to the port of a context', () => {
     track(inner.port2)
     return await received(kit, (peer) => { peer.postMessage(inner.port1, [inner.port1]) }, (event) => [event.ports.length, event.data === event.ports[0], typeof event.data.on, event.data.constructor.name])
   })
+  /** What the context's code sees of each port a message carries: its kind, where `ports` lists it, and that it is a bare port. */
+  const seenPort = (event: any, port: any): unknown => [typeof port, port.constructor.name, event.ports.indexOf(port), typeof port.on, typeof port.postMessage, typeof port.hasRef]
+  /** A message holding `count` ports at the places `build` puts them, every one of them named in the transfer list (`ports` then lists them all, in Node, whether or not the data holds them). */
+  async function deepPorts (kit: Kit, count: number, build: (ports: any[]) => unknown, project: (event: any) => unknown): Promise<unknown[]> {
+    const inner = Array.from({ length: count }, () => new kit.wt.MessageChannel())
+    for (const channel of inner) { track(channel.port1); track(channel.port2) }
+    const ports = inner.map((channel) => channel.port1)
+    return await received(kit, (peer) => { peer.postMessage(build(ports), ports) }, project)
+  }
+  same('delivers a port deeper than one level as a port of the context, and lists it in ports', async (kit) => deepPorts(kit, 1, ([a]) => ({ a: { b: { p: a } } }), (event) => [event.ports.length, seenPort(event, event.data.a.b.p), event.data.a.b.p === event.ports[0]]))
+  same('delivers a port in an array, a Map and a Set as a port of the context', async (kit) => deepPorts(kit, 2, ([a, b]) => ({ list: [a], map: new Map([['k', b]]), set: new Set([a]) }), (event) => [
+    event.ports.length,
+    seenPort(event, event.data.list[0]),
+    seenPort(event, event.data.map.get('k')),
+    seenPort(event, [...event.data.set][0]),
+    event.data.list[0] === [...event.data.set][0]
+  ]))
+  same('delivers one port for a channel the message holds twice, and two for two', async (kit) => deepPorts(kit, 2, ([a, b]) => ({ first: a, again: [a], other: { b } }), (event) => [
+    event.ports.length,
+    event.data.first === event.data.again[0],
+    event.data.first === event.data.other.b,
+    event.ports.map((port: unknown) => [event.data.first, event.data.other.b].indexOf(port))
+  ]))
+  same('keeps a message with no port as the clone it is', async (kit) => received(kit, (peer) => { peer.postMessage({ a: { b: [1, { c: new Map([[1, new Set([2])]]) }] } }) }, (event) => [event.ports.length, event.data]))
   same('keeps the order of many messages, one to a task', async (kit) => received(kit, (peer) => { for (let index = 0; index < 5; index++) peer.postMessage(index) }, (event) => event.data, { count: 5 }))
   same('drops a message when onmessage is not a function, and delivers the next once it is', async (kit) => {
     const { result, peer } = moved(kit)

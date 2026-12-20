@@ -6,13 +6,14 @@
 //
 // A context here is a scope in the page's own realm (vm-context.ts), so a message is the structured clone the page
 // makes, with the page's own prototypes, which are the ones the context's code sees; Node re-creates it in the
-// context's own realm. A port that rides in a message surfaces as one of these ports, found one level deep in the data
-// as the shim's own ports are; a port named only in the transfer list, with no place in the data, is not told of in
-// `ports`. The channel itself is the wrapper of ../worker/node-port.ts, which keeps the queue the delivery reads and
-// `receiveMessageOnPort` reads too.
+// context's own realm. A port that rides in a message surfaces as one of these ports wherever a structured clone finds
+// it (deep-map.ts: plain objects, arrays, Maps and Sets), once for each channel, and `ports` lists them; a port named
+// only in the transfer list, with no place in the data, is not told of in `ports`. The channel itself is the wrapper of
+// ../worker/node-port.ts, which keeps the queue the delivery reads and `receiveMessageOnPort` reads too.
 
 import { codedError } from '../node-errors.js'
-import { mapOneLevel, NodeMessagePort, standInFor, wrapperOf } from '../worker/node-port.js'
+import { mapDeep } from '../worker/deep-map.js'
+import { NodeMessagePort, standInFor, wrapperOf } from '../worker/node-port.js'
 import { isRegisteredContext } from './vm-registry.js'
 
 type Handler = ((event: ContextMessageEvent) => void) | null | undefined
@@ -58,17 +59,18 @@ const started = new WeakSet<object>()
 
 /** One message to the port's `onmessage` or `onmessageerror`, if it is a function: any other value drops the message, as Node's does. */
 function deliver (port: ContextMessagePort, value: unknown, type: 'message' | 'messageerror'): void {
-  const ports: ContextMessagePort[] = []
+  // The walk asks about a port more than once, so each channel is given one port of the context, the same each time.
+  const made = new Map<object, ContextMessagePort>()
   const data = type === 'message'
-    ? mapOneLevel(value, (item) => {
+    ? mapDeep(value, (item) => {
       if (!(item instanceof NodeMessagePort)) return item
-      const made = new ContextMessagePort(item)
-      ports.push(made)
-      return made
+      let converted = made.get(item)
+      if (converted === undefined) made.set(item, converted = new ContextMessagePort(item))
+      return converted
     })
     : value
   const handler = (type === 'message' ? port.onmessage : port.onmessageerror) as Handler
-  if (typeof handler === 'function') handler.call(port, new ContextMessageEvent(data, port, type, ports))
+  if (typeof handler === 'function') handler.call(port, new ContextMessageEvent(data, port, type, [...made.values()]))
 }
 
 /** The port `moveMessagePortToContext` returns. */
