@@ -6,7 +6,7 @@
 
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import esbuild from 'esbuild'
+import esbuild, { type Plugin } from 'esbuild'
 import { expect, it } from 'vitest'
 import { shimEsbuildPlugin } from '../../tests/support/shim-esbuild-plugin.js'
 
@@ -15,6 +15,21 @@ import { shimEsbuildPlugin } from '../../tests/support/shim-esbuild-plugin.js'
 const ENTRY = fileURLToPath(new URL('../runtime.ts', import.meta.url))
 const GENERATED = fileURLToPath(new URL('../runtime.generated.json', import.meta.url))
 const REPO_ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
+const SELF_LAUNCH = fileURLToPath(new URL('../launch-self.ts', import.meta.url))
+
+/**
+ * The runtime starts the threads of the `worker_threads` and `child_process` modules a run-time `require` returns in
+ * a thread from its own `blob:` URL, so inside its bundle `launch.js`, which holds the runtime's text, is `launch-self.ts`:
+ * a bundle that held its own text would hold a copy of every earlier one.
+ */
+function selfLaunch (): Plugin {
+  return {
+    name: 'worker-runtime-self-launch',
+    setup (build) {
+      build.onResolve({ filter: /(^|\/)worker\/launch\.js$/ }, () => ({ path: SELF_LAUNCH }))
+    }
+  }
+}
 
 /** The folder of each package an input of the bundle belongs to, relative to the repository: `node_modules/<name>`, or `node_modules/@<scope>/<name>`. */
 function packageFolders (inputs: readonly string[]): string[] {
@@ -29,7 +44,7 @@ function packageFolders (inputs: readonly string[]): string[] {
   return [...folders].sort()
 }
 
-async function bundle (): Promise<{ source: string, packages: string[] }> {
+async function bundle (): Promise<{ source: string, packages: string[], inputs: string[] }> {
   const built = await esbuild.build({
     entryPoints: [ENTRY],
     bundle: true,
@@ -40,7 +55,7 @@ async function bundle (): Promise<{ source: string, packages: string[] }> {
     legalComments: 'none',
     write: false,
     absWorkingDir: REPO_ROOT,
-    plugins: [shimEsbuildPlugin()],
+    plugins: [selfLaunch(), shimEsbuildPlugin()],
     logLevel: 'silent',
     metafile: true
   })
@@ -51,11 +66,20 @@ async function bundle (): Promise<{ source: string, packages: string[] }> {
   }
   const [output] = built.outputFiles
   if (output === undefined) throw new Error('esbuild produced no output for the Worker runtime')
-  return { source: output.text, packages: packageFolders(Object.keys(built.metafile.inputs)) }
+  return { source: output.text, packages: packageFolders(Object.keys(built.metafile.inputs)), inputs: Object.keys(built.metafile.inputs) }
 }
 
 it('runtime.generated.json is the current bundle of runtime.ts', async () => {
-  const fresh = `${JSON.stringify(await bundle())}\n`
+  const { source, packages } = await bundle()
+  const fresh = `${JSON.stringify({ source, packages })}\n`
   if (process.env.ORIVON_WRITE_WORKER_RUNTIME === '1') writeFileSync(GENERATED, fresh)
   expect(readFileSync(GENERATED, 'utf8'), 'stale: rerun with ORIVON_WRITE_WORKER_RUNTIME=1').toBe(fresh)
+}, 30_000)
+
+it('holds no copy of its own text, and starts a thread nested in a thread from its own URL', async () => {
+  const { source, inputs } = await bundle()
+  expect(inputs.filter((input) => input.endsWith('runtime.generated.json'))).toEqual([])
+  expect(inputs.filter((input) => input.endsWith('worker/launch.ts'))).toEqual([])
+  expect(inputs.filter((input) => input.endsWith('worker/launch-self.ts'))).toHaveLength(1)
+  expect(source).toContain('self.location.href')
 }, 30_000)

@@ -172,6 +172,14 @@ root can reach any thread by id. The ids last while the root answers: a root hel
 through the thread that started it, and it ends when that thread ends, whichever way: the
 `ParentChannel` `runtime-thread.ts` hands `setupChildProcess` stops the threads on its `'exit'`.
 
+**A thread's run-time `require` answers `worker_threads`, `child_process` and `wasi` as well**
+(`runtime.ts`'s `loadThreadBuiltins`, run by `runtime-thread.ts` before the thread's code): the shared registry
+of `../polyfills/cjs-builtins.ts` leaves them out, and a string run with `eval: true` has no bundle to carry
+them. They are imported where the thread starts, not with the runtime, because `worker_threads` reads the
+thread's identity as it evaluates. The runtime cannot hold a copy of its own text (`launch.ts` does), so the
+runtime's bundle resolves `launch.js` to `launch-self.ts` (`tests/runtime-bundle.test.ts`), which starts a thread
+nested in such a thread from the `blob:` URL the runtime was started from.
+
 **`eval: true` runs the string as a script in the thread's own global scope** (`runtime-thread.ts`'s
 `runWorkerScript`): `var` and function declarations are globals, `this` is the global object, and
 `module`, `exports`, `__filename` (`[worker eval]`) and `__dirname` (`.`) are globals beside `require`.
