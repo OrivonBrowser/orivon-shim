@@ -317,7 +317,7 @@ function zlibRow (member: string): SupportTableRow {
 }
 
 describe('the zlib rows', () => {
-  it('Brotli streams: a decompressor with rejectGarbageAfterEnd emits its events in another order than Node, and the row says so', async () => {
+  it('Brotli streams: a decompressor with rejectGarbageAfterEnd emits its events in Node\'s order, and the six names are full', async () => {
     const shim = (await import('../polyfills/zlib.js')).default as unknown as typeof nodeZlib
     const sequence = async (zlib: typeof nodeZlib): Promise<string[]> => {
       const stream = zlib.createBrotliDecompress({ rejectGarbageAfterEnd: true } as never)
@@ -329,17 +329,15 @@ describe('the zlib rows', () => {
       return seen
     }
     expect(await sequence(nodeZlib)).toEqual(['error', 'close'])
-    expect(await sequence(shim)).toEqual(['finish', 'error', 'close', 'end'])
+    expect(await sequence(shim)).toEqual(['error', 'close'])
     for (const name of ['BrotliCompress', 'BrotliDecompress', 'createBrotliCompress', 'createBrotliDecompress', 'brotliCompress', 'brotliDecompress']) {
       const row = zlibRow(name)
-      expect(row.level, name).toBe('different')
-      expect(row.note, name).toContain('rejectGarbageAfterEnd')
-      expect(row.note, name).toContain('`finish`, `error`, `close` and then `end`')
-      expect(row.report, name).toContain('events')
+      expect(row.level, name).toBe('full')
+      expect(row.note, name).toBe('')
     }
   })
 
-  it('Zstd: a decompressor with rejectGarbageAfterEnd emits its events in another order than Node, and a late-compiling host reports a refused option at the first write, and the row says both', async () => {
+  it('Zstd: a decompressor with rejectGarbageAfterEnd emits its events in Node\'s order, and a late-compiling host reports a refused option at the first write, and the row says so', async () => {
     const shim = (await import('../polyfills/zlib.js')).default as unknown as typeof nodeZlib
     const sequence = async (zlib: typeof nodeZlib): Promise<string[]> => {
       const stream = zlib.createZstdDecompress({ rejectGarbageAfterEnd: true } as never)
@@ -351,7 +349,7 @@ describe('the zlib rows', () => {
       return seen
     }
     expect(await sequence(nodeZlib)).toEqual(['error', 'close'])
-    expect(await sequence(shim)).toEqual(['finish', 'error', 'close', 'end'])
+    expect(await sequence(shim)).toEqual(['error', 'close'])
 
     // A parameter the library refuses: Node throws from the constructor; a host that refuses a synchronous compile gives an `error` event at the first write.
     const refused = { params: { 101: 99 } }
@@ -378,7 +376,7 @@ describe('the zlib rows', () => {
       const row = zlibRow(name)
       expect(row.level, name).toBe('different')
       expect(row.note, name).toContain('`error` event at its first write, where Node throws ERR_ZLIB_INITIALIZATION_FAILED from the constructor')
-      expect(row.note, name).toContain('`finish`, `error`, `close` and then `end`')
+      expect(row.note, name).not.toContain('rejectGarbageAfterEnd')
     }
   })
 

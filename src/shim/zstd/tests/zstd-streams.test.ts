@@ -45,17 +45,11 @@ async function runBundled (): Promise<Results> {
   return await holder.__ZSTD_RESULTS
 }
 
-/**
- * A run as a short, comparable record: the output as its length and digest. A stream destroyed from inside the
- * completion callback (`rejectGarbageAfterEnd`) orders `finish` and `end` against `error` and `close` as its stream
- * package does (the page's is readable-stream 3, Node's its own), so a run that ended so leaves those two events out.
- */
-function digest (result: Run | string | undefined, key: string): unknown {
+/** A run as a short, comparable record: the output as its length and digest. */
+function digest (result: Run | string | undefined): unknown {
   if (typeof result === 'string') return result.length > 200 ? { length: result.length, sha1: createHash('sha1').update(result).digest('hex') } : result
   if (result === undefined) return undefined
-  const failed = key === 'decompress with rejectGarbageAfterEnd'
-  const events = failed ? result.events.filter((event) => event !== 'finish' && event !== 'end') : result.events
-  return { bytes: result.output.length / 2, sha1: createHash('sha1').update(result.output).digest('hex'), chunks: result.chunks, events }
+  return { bytes: result.output.length / 2, sha1: createHash('sha1').update(result.output).digest('hex'), chunks: result.chunks, events: result.events }
 }
 
 beforeAll(async () => {
@@ -78,7 +72,7 @@ describe('zstd streams, as a bundled page runs them, do what Node\'s do', () => 
     it(`${label}`, () => {
       const keys = Object.keys(expected).filter((key) => key.startsWith(label))
       expect(keys.length).toBeGreaterThan(0)
-      for (const key of keys) expect({ key, result: digest(bundled[key], key) }).toEqual({ key, result: digest(expected[key], key) })
+      for (const key of keys) expect({ key, result: digest(bundled[key]) }).toEqual({ key, result: digest(expected[key]) })
     })
   }
 
