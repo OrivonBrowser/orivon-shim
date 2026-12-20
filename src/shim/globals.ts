@@ -956,7 +956,7 @@ export function installGlobals (
     const nodeFlags = array.map((flag) => flag.replace(/^--?/, ''))
 
     class NodeEnvironmentFlagsSet extends Set<string> {
-      readonly [kInternal]: { readonly array: readonly string[], set?: Set<string> }
+      declare readonly [kInternal]: { readonly array: readonly string[], set?: Set<string> }
 
       constructor (flags: readonly string[]) {
         super()
@@ -1453,16 +1453,22 @@ export function installGlobals (
 
   // Before `stream` loads: what Node's SyncWriteStream answers to write, end and the rest, with the same names and
   // own properties (`fd`, `readable`, `autoClose`, `_type`, `_isStdio`).
+  // The members are assigned in the constructors, not declared as class fields: this function is serialised and evaluated
+  // alone in the page, and a host that bundles it for a target below ES2022 puts the helper a class field needs outside it.
   class SyncWriteStream extends StandInEmitter {
-    fd: number
-    readable = false
-    autoClose = false
-    _type = 'fs'
-    _isStdio = true
+    declare fd: number
+    declare readable: boolean
+    declare autoClose: boolean
+    declare _type: string
+    declare _isStdio: boolean
 
     constructor (fd: number, print: (text: string) => void) {
       super()
       this.fd = fd
+      this.readable = false
+      this.autoClose = false
+      this._type = 'fs'
+      this._isStdio = true
       standIns.set(this, { listeners: new Map(), print, decoder: new TextDecoder(), ended: false, endScheduled: false })
     }
 
@@ -1499,11 +1505,13 @@ export function installGlobals (
 
   // Before `stream` loads: a readable that ends as soon as a reader asks for data, as reading /dev/null does.
   class ReadStream extends StandInEmitter {
-    fd = 0
-    readable = true
+    declare fd: number
+    declare readable: boolean
 
     constructor () {
       super()
+      this.fd = 0
+      this.readable = true
       standIns.set(this, { listeners: new Map(), print: () => {}, decoder: new TextDecoder(), ended: false, endScheduled: false })
     }
 

@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url'
+import esbuild from 'esbuild'
 import { describe, expect, it, vi } from 'vitest'
 import { installGlobals, NODE_IDENTITY, VIRTUAL_ROOT, VIRTUAL_TMPDIR, type GlobalsErrorReporter, type GlobalsTarget } from '../globals.js'
 
@@ -463,5 +465,27 @@ describe('installGlobals -- serialisation safety', () => {
     const immediate = target.setImmediate?.(() => {})
     expect(immediate?.unref()).toBe(immediate)
     target.clearImmediate?.(immediate)
+  })
+
+  // A host that bundles this file for a target below ES2022 (Vite's default build target is ES2020) lowers a class field to
+  // a helper it puts outside the function, which the page then evaluates alone: the page would get no `process` at all.
+  it('stands alone when a host bundles it for es2020, which has no class fields', async () => {
+    const built = await esbuild.build({
+      entryPoints: [fileURLToPath(new URL('../globals.ts', import.meta.url))], bundle: true, platform: 'neutral', format: 'iife',
+      globalName: 'Lowered', target: 'es2020', write: false, logLevel: 'silent'
+    })
+    const lowered = new Function(`${built.outputFiles[0]?.text ?? ''}\nreturn Lowered`)() as { installGlobals: typeof installGlobals }
+    const alone = new Function(`return (${lowered.installGlobals.toString()})`)() as typeof installGlobals
+    const target: GlobalsTarget = {}
+    expect(() => { alone({ reportError: vi.fn<GlobalsErrorReporter>(), ...PATHS }, target) }).not.toThrow()
+    const process = target.process as NonNullable<GlobalsTarget['process']>
+    // The members the class fields held: both stdio stand-ins, and the flag set whose internal slot is a symbol-keyed field.
+    const stdout = process.stdout as unknown as Record<string, unknown>
+    const stdin = process.stdin as unknown as Record<string, unknown>
+    expect(Object.keys(stdout)).toEqual(expect.arrayContaining(['fd', 'readable', 'autoClose', '_type', '_isStdio']))
+    expect([stdout['fd'], stdout['readable'], stdout['autoClose'], stdout['_type'], stdout['_isStdio']]).toEqual([1, false, false, 'fs', true])
+    expect([stdin['fd'], stdin['readable']]).toEqual([0, true])
+    expect(process.allowedNodeEnvironmentFlags.has('--max-old-space-size')).toBe(true)
+    expect(typeof target.setImmediate).toBe('function')
   })
 })
