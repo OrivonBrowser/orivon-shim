@@ -127,6 +127,9 @@ describe('process.binding', () => {
     expect(constants['zlib']).toBe((process.getBuiltinModule('zlib') as { constants: unknown }).constants)
     // Every value both tables have in common is Node's.
     const node = nodeProcess.binding('constants')
+    // zlib's group is Node's whole table, a plain object, not a member that refuses when called.
+    expect(typeof constants['zlib']).toBe('object')
+    assert.deepStrictEqual({ ...constants['zlib'] }, { ...node['zlib'] })
     for (const group of ['crypto', 'zlib'] as const) {
       for (const [key, value] of Object.entries(constants[group]!)) {
         if (key in node[group]!) expect(value, `${group}.${key}`).toBe(node[group]![key])
