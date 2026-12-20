@@ -156,7 +156,7 @@
         {
           "level": "different",
           "members": ["readdir"],
-          "note": "Ignores `recursive`, and `withFileTypes` can report the wrong kind under heavy use.",
+          "note": "Ignores `recursive`. `withFileTypes` stats each entry, a few at a time, and waits while the origin's call budget refills, so a folder of thousands of entries takes seconds; it answers the real kinds, or fails with `limit` if the browser stops admitting calls for several seconds.",
           "report": "recursive is ignored: only one level is listed",
           "absent": false
         },
@@ -436,7 +436,7 @@
         {
           "level": "different",
           "members": ["readdir"],
-          "note": "Ignores `recursive`, and `withFileTypes` can report the wrong kind under heavy use.",
+          "note": "Ignores `recursive`. `withFileTypes` stats each entry, a few at a time, and waits while the origin's call budget refills, so a folder of thousands of entries takes seconds; it answers the real kinds, or fails with `limit` if the browser stops admitting calls for several seconds.",
           "report": "recursive is ignored: only one level is listed",
           "absent": false
         },

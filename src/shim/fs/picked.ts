@@ -17,6 +17,8 @@ export const READ_CHUNK = 1024 * 1024
 
 interface PickedOps {
   readonly stat: (rel: string) => Promise<FileStat>
+  /** `stat` of one entry a listing reads the kind of: the call itself, never asked again here, so the listing paces the refusals of the many it makes (entry-kinds.ts). */
+  readonly entryStat: (rel: string) => Promise<FileStat>
   /** `syscall` names the call that asked (`scandir` for `readdir`, `opendir`) in the errors a pick raises itself. */
   readonly readdir: (rel: string, syscall?: string) => Promise<readonly string[]>
   readonly mkdir: (rel: string, opts: { recursive?: boolean } | undefined) => Promise<void>
@@ -95,6 +97,7 @@ function directoryOps (handle: DirectoryHandle): PickedOps {
   const root = (rel: string): string | undefined => (rel === '' ? undefined : rel)
   return {
     stat: async (rel) => await guarded(async () => await handle.stat(root(rel))),
+    entryStat: async (rel) => await handle.stat(root(rel)),
     readdir: async (rel) => await guarded(async () => await handle.readdir(root(rel))),
     mkdir: async (rel, opts) => {
       if (rel === '') { assertRootMkdirAllowed(opts); return }
@@ -132,12 +135,15 @@ function fileOps (entry: Extract<PickedEntry, { kind: 'file' }>): PickedOps {
     const file = await guarded(async () => await handle.stat())
     return { size: 0, isFile: false, isDirectory: true, mtimeMs: file.mtimeMs }
   }
+  const stat = async (rel: string): Promise<FileStat> => {
+    if (rel === '') return await folderStat()
+    if (rel === name) return await guarded(async () => await handle.stat())
+    throw missing('stat', rel)
+  }
   return {
-    stat: async (rel) => {
-      if (rel === '') return await folderStat()
-      if (rel === name) return await guarded(async () => await handle.stat())
-      throw missing('stat', rel)
-    },
+    stat,
+    // The folder holds the one file: a listing makes a single stat, which asks again itself.
+    entryStat: stat,
     readdir: async (rel, syscall = 'scandir') => {
       if (rel === '') return [name]
       throw rel === name ? fsError('ENOTDIR', 'not a directory', syscall, rel) : missing(syscall, rel)

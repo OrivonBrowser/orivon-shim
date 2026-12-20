@@ -77,6 +77,20 @@ cannot wait and ask again itself -- a program that starts with a burst of file c
 the first call past the bucket. `existsSync`'s own probe asks again the same way, so a refused stat is never read
 as a missing file.
 
+**A listing's kinds wait for the origin's call budget** ([`entry-kinds.ts`](entry-kinds.ts)). `orivon.fs.readdir` answers
+names, so `readdir` with `withFileTypes` (and `opendir`, `glob` and every walk built on them) makes one `stat` per entry,
+and the broker's budget of control calls (a bucket of 200, refilled at 100 a second) is spent by a folder of a few hundred
+entries. Only an entry that vanished since the listing (`ENOENT`) reads as neither a file nor a folder; a stat the limiter
+refuses is asked again, and any other failure is thrown as Node's error for the stat, never turned into an entry of no kind.
+At most 32 entries of one listing are stat-ed at a time, in order. A refused stat does not run its own pauses as
+`guarded`'s calls do: with dozens refused at once, the ones that have waited longest ask least often and the ones just
+begun take every call the budget admits, so one stat could outlast its retries while the listing made progress. A refused
+stat takes its turn instead, in the order it was refused, one asking again at a time over `LIMIT_RETRY_DELAYS_MS`; it
+fails with the refusal (`code` `limit`) only when the limiter refuses it through all of them, about five seconds, and
+the entries still waiting are never asked. A listing of 6,000 entries therefore takes about a minute against a spent
+budget and answers every kind. The synchronous twin asks one entry at a time with `guardedSync`; on a thread that cannot
+block (the page's) the refusal is thrown at once, where the names listing already throws it.
+
 **Every path-based `fs` `*Sync` export, including `realpathSync`, works on the page and in a Worker of a
 cross-origin isolated app** ([`ADR-0016`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0016-synchronous-file-reads-are-permitted.md)'s
 amendments), over a synchronous twin: the Worker's (`../worker/README.md`'s own note), or the page's, which the
