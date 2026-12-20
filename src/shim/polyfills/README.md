@@ -174,7 +174,7 @@ the methods they call, its argument errors from [`events-validate.ts`](events-va
 `InterfaceConstructor` is a plain function, so `repl` can call it as `Interface.call(this, ...)`; the class `Interface`
 that `readline/promises` extends sits on it and holds the symbol-keyed methods (`kTtyWrite`, `kRefreshLine`,
 `kTabCompleter`, ...) with Node's async completer; the exported `Interface` is the function a program calls with or without
-`new`, which carries the 22 underscore methods (`_ttyWrite`, `_refreshLine`, `_insertString`, ...), the 8 underscore accessors
+`new`, which carries the 23 underscore methods (`_ttyWrite`, `_refreshLine`, `_insertString`, ...), the 8 underscore accessors
 over the symbol-keyed fields (`_prompt`, `_line_buffer`, `_sawKeyPress`, ...) and a completer that takes a callback. `Interface.name` is set outright, because a bundler renames a class
 expression that shadows its binding. The line iterator is `events.on` with the `kFirstEventParam` option of Node's
 `events`, which yields the line, not an array of arguments. The history manager, key table, width function and keypress
