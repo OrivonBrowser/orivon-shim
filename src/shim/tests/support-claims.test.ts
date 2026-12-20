@@ -8,7 +8,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { EventEmitter as NodeEmitter, once } from 'node:events'
 import { connect, createServer as createRealServer, type Server as RealServer } from 'node:net'
-import { format as nodeFormat, inspect as nodeInspect, types as nodeTypes } from 'node:util'
+import { format as nodeFormat, inspect as nodeInspect, isDeepStrictEqual as nodeIsDeepStrictEqual, types as nodeTypes } from 'node:util'
 import { fileURLToPath, pathToFileURL as nodePathToFileURL } from 'node:url'
 import nodeAssert from 'node:assert'
 import nodeStream from 'node:stream'
@@ -192,22 +192,44 @@ describe('where a member works but not as Node does', () => {
     expect(real.export().toString()).toBe('abcd')
   })
 
-  it('util.format and util.inspect print a plain object, an array and a Map differently', async () => {
+  it('util.inspect and util.format print a settled Promise, a Proxy under showProxy and a Map iterator differently', async () => {
     const shim = await import('../polyfills/util.js')
-    expect(shim.format('%s %s', { a: 1 }, [1, 2])).toBe('[object Object] 1,2')
-    expect(nodeFormat('%s %s', { a: 1 }, [1, 2])).not.toBe('[object Object] 1,2')
-    expect(shim.inspect(new Map([[1, 2]]))).toBe('{}')
-    expect(nodeInspect(new Map([[1, 2]]))).toBe('Map(1) { 1 => 2 }')
-    expect((shim.inspect as unknown as { custom?: unknown }).custom).toBeUndefined()
+    const resolved = Promise.resolve(1)
+    expect(shim.inspect(resolved)).toBe('Promise { <pending> }')
+    expect(shim.format('%s', resolved)).toBe('Promise { <pending> }')
+    expect(nodeInspect(resolved)).toBe('Promise { 1 }')
+    expect(nodeFormat('%s', resolved)).toBe('Promise { 1 }')
+    const proxy = new Proxy({ a: 1 }, {})
+    expect(shim.inspect(proxy, { showProxy: true })).toBe('{ a: 1 }')
+    expect(nodeInspect(proxy, { showProxy: true })).toBe('Proxy [ { a: 1 }, {} ]')
+    expect(shim.inspect(new Map([[1, 2]]).keys())).toBe('[Map Iterator] { <items unknown> }')
+    expect(nodeInspect(new Map([[1, 2]]).keys())).toBe('[Map Iterator] { 1 }')
+    expect(shim.inspect(new Map([[1, 2]]))).toBe(nodeInspect(new Map([[1, 2]])))
   })
 
-  it('util/types answers differently for an async generator, a look-alike error and a Proxy', async () => {
+  it('util.isDeepStrictEqual calls two different CryptoKeys equal, and two big typed arrays that differ in a named property, where Node does not', async () => {
+    const shim = await import('../polyfills/util.js')
+    const generate = async (): Promise<CryptoKey> => await crypto.subtle.generateKey({ name: 'AES-GCM', length: 128 }, true, ['encrypt']) as CryptoKey
+    const [first, second] = [await generate(), await generate()]
+    expect(shim.isDeepStrictEqual(first, second)).toBe(true)
+    expect(nodeIsDeepStrictEqual(first, second)).toBe(false)
+    const named = new Uint8Array(70000)
+    Object.assign(named, { extra: 1 })
+    expect(shim.isDeepStrictEqual(named, new Uint8Array(70000))).toBe(true)
+    expect(nodeIsDeepStrictEqual(named, new Uint8Array(70000))).toBe(false)
+    const small = new Uint8Array(4)
+    Object.assign(small, { extra: 1 })
+    expect(shim.isDeepStrictEqual(small, new Uint8Array(4))).toBe(false)
+  })
+
+  it('util/types answers as Node does for an async generator and a look-alike error, and differently for a Proxy', async () => {
     const shim = await import('../polyfills/util-types.js')
     const types = (shim.default ?? shim) as typeof nodeTypes
     async function * gen (): AsyncGenerator<number> { yield 1 }
-    expect(types.isAsyncFunction(gen)).toBe(false)
+    expect(types.isAsyncFunction(gen)).toBe(true)
     expect(nodeTypes.isAsyncFunction(gen)).toBe(true)
-    expect(types.isNativeError(Object.create(Error.prototype))).toBe(true)
+    expect(types.isGeneratorFunction(gen)).toBe(nodeTypes.isGeneratorFunction(gen))
+    expect(types.isNativeError(Object.create(Error.prototype))).toBe(false)
     expect(nodeTypes.isNativeError(Object.create(Error.prototype))).toBe(false)
     expect(types.isProxy(new Proxy({}, {}))).toBe(false)
     expect(nodeTypes.isProxy(new Proxy({}, {}))).toBe(true)
@@ -230,7 +252,7 @@ describe('where a member works but not as Node does', () => {
     expect(refusal(pageStream)).toMatch(/Buffer or Uint8Array/)
   })
 
-  it('EventEmitter words the error of an unheard \'error\' event with util.inspect, which writes many values otherwise than Node, and its row names each', async () => {
+  it('EventEmitter words the error of an unheard \'error\' event with util.inspect, which writes a settled Promise otherwise than Node, and its row says so', async () => {
     const { EventEmitter: ShimEmitter } = await import('../polyfills/events.js')
     const { inspect } = await import('../polyfills/util.js')
     const note = eventEmitterRowNote()
@@ -241,27 +263,9 @@ describe('where a member works but not as Node does', () => {
       try { new Emitter().emit('error', value) } catch (error) { return error as { code: string, message: string, context: unknown } }
       throw new Error('an unheard error event did not throw')
     }
-    // Each value, with the words the row uses for it.
+    // The value util.inspect writes otherwise than Node, with the words the row uses for it.
     const differing: Array<[string, unknown]> = [
-      ['a string holding a single quote', 'can\'t connect'],
-      ['a string holding both kinds of quote', 'it\'s "quoted"'],
-      ['`-0`', -0],
-      ['a bigint', 10n],
-      ['a symbol', Symbol('s')],
-      ['a `Date`', new Date(0)],
-      ['a `Map`', new Map([[1, 2]])],
-      ['a `Set`', new Set([1])],
-      ['a typed array', new Uint8Array([1, 2])],
-      ['a boxed primitive', new Number(1)],
-      ['an object with no prototype', Object.assign(Object.create(null) as object, { a: 1 })],
-      ['an object with symbol keys', { [Symbol('k')]: 1 }],
-      ['a cycle', cycle],
-      ['a `Promise`', Promise.resolve(1)],
-      ['a `WeakMap`', new WeakMap()],
-      ['a class instance', new Plain()],
-      ['a class itself', class Itself {}],
-      ['an anonymous function', () => 1],
-      ['an array of more than 6 numbers', [1, 2, 3, 4, 5, 6, 7, 8]]
+      ['a settled `Promise`', Promise.resolve(1)]
     ]
     for (const [words, value] of differing) {
       const shim = emitted(ShimEmitter as never, value)
@@ -272,19 +276,38 @@ describe('where a member works but not as Node does', () => {
       expect([words, shim.message]).not.toEqual([words, node.message])
       expect([words, note.includes(words)]).toEqual([words, true])
     }
+    // Every other value is written as Node writes it, and the row says so.
+    expect(note).toContain('Node\'s for every value but those `util.inspect`\'s row names')
     const equal: Array<[string, unknown]> = [
       ['a string with no single quote', 'say "hi"'],
+      ['a string holding a single quote', 'can\'t connect'],
+      ['a string holding both kinds of quote', 'it\'s "quoted"'],
       ['a number but `-0`', -5],
+      ['`-0`', -0],
+      ['a bigint', 10n],
+      ['a symbol', Symbol('s')],
       ['a boolean', true],
       ['`null`', null],
       ['`undefined`', undefined],
       ['a regular expression', /x/g],
       ['a named function', function named () {}],
-      ['a short plain object or array', { a: [1, 'b', null] }]
+      ['an anonymous function', () => 1],
+      ['a class itself', class Itself {}],
+      ['a short plain object or array', { a: [1, 'b', null] }],
+      ['a `Date`', new Date(0)],
+      ['a `Map`', new Map([[1, 2]])],
+      ['a `Set`', new Set([1])],
+      ['a typed array', new Uint8Array([1, 2])],
+      ['a boxed primitive', new Number(1)],
+      ['an object with no prototype', Object.assign(Object.create(null) as object, { a: 1 })],
+      ['an object with symbol keys', { [Symbol('k')]: 1 }],
+      ['a cycle', cycle],
+      ['a `WeakMap`', new WeakMap()],
+      ['a class instance', new Plain()],
+      ['an array of more than 6 numbers', [1, 2, 3, 4, 5, 6, 7, 8]]
     ]
     for (const [words, value] of equal) {
       expect([words, emitted(ShimEmitter as never, value).message]).toEqual([words, emitted(NodeEmitter as never, value).message])
-      expect([words, note.includes(words)]).toEqual([words, true])
     }
   })
 
@@ -373,17 +396,20 @@ describe('where a member works but not as Node does', () => {
     expect(onPage.pairSplitAfterItsHighHalf).toEqual(['\u{1f600}'])
   }, 60_000)
 
-  it('assert passes three checks Node fails', async () => {
+  it('assert passes two checks Node fails, and fails the third as Node does', async () => {
     const shim = (await import('../polyfills/assert.js')).default as unknown as typeof nodeAssert
     const pairs: Array<[string, () => void, () => void]> = [
       ['match(5, /5/)', () => shim.match(5 as never, /5/), () => nodeAssert.match(5 as never, /5/)],
-      ['throws with another message', () => shim.throws(() => { throw new Error('abd') }, new Error('abc')), () => nodeAssert.throws(() => { throw new Error('abd') }, new Error('abc'))],
-      ['deepStrictEqual of two URLs', () => shim.deepStrictEqual(new URL('http://a'), new URL('http://b')), () => nodeAssert.deepStrictEqual(new URL('http://a'), new URL('http://b'))]
+      ['throws with another message', () => shim.throws(() => { throw new Error('abd') }, new Error('abc')), () => nodeAssert.throws(() => { throw new Error('abd') }, new Error('abc'))]
     ]
     for (const [, shimCall, nodeCall] of pairs) {
       expect(shimCall).not.toThrow()
       expect(nodeCall).toThrow()
     }
+    // Two different URLs are not strictly deep-equal: the comparison is Node's own, so the shim refuses as Node does.
+    expect(() => shim.deepStrictEqual(new URL('http://a'), new URL('http://b'))).toThrow()
+    expect(() => nodeAssert.deepStrictEqual(new URL('http://a'), new URL('http://b'))).toThrow()
+    expect(() => shim.deepStrictEqual(new URL('http://a'), new URL('http://a'))).not.toThrow()
   })
 
   it('url.pathToFileURL drops a trailing slash, and fileURLToPath ignores { windows: true }', async () => {

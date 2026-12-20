@@ -120,6 +120,31 @@ describe('support.json', () => {
   })
 })
 
+describe('the rows of util', () => {
+  const util = table.modules.find((module) => module.runtime === 'node' && module.name === 'util')
+  const rowOf = (name: string): SupportTableRow | undefined => util?.rows.find((r) => r.members.includes(name))
+
+  it('names what util.inspect prints differently in the real engine, and not the page\'s URL as a plain object', () => {
+    const row = rowOf('inspect')
+    expect(row?.level).toBe('different')
+    for (const named of ['Promise', 'Proxy of a Map, a Set or a Date', '`[Function: A]`', 'whose `get` trap throws', '<items unknown>', 'Blob', 'AbortSignal', 'CryptoKey', '`Event { isTrusted: [Getter] }`', 'DOMException', '[Symbol(context)]']) {
+      expect(row?.note, named).toContain(named)
+    }
+    expect(row?.note).not.toContain('plain objects')
+    expect(row?.report).toBe('a Promise, Proxy, iterator or platform class differs')
+  })
+})
+
+describe('the row of util.isDeepStrictEqual', () => {
+  const row = table.modules.find((module) => module.runtime === 'node' && module.name === 'util')?.rows.find((r) => r.members.includes('isDeepStrictEqual'))
+
+  it('stays different, and names the platform objects whose state the engine keeps', () => {
+    expect(row?.level).toBe('different')
+    for (const named of ['`CryptoKey`', '`Event`', '`AbortSignal`', 'own symbol properties', 'typed array']) expect(row?.note, named).toContain(named)
+    expect(row?.report).toBe('two different CryptoKeys or Events compare equal')
+  })
+})
+
 describe('the row of crypto.KeyObject', () => {
   const row = table.modules.find((module) => module.runtime === 'node' && module.name === 'crypto')?.rows.find((r) => r.members.includes('KeyObject'))
 

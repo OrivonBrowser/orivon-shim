@@ -78,6 +78,12 @@ describe('the Node modules', () => {
     }
   }, 60_000)
 
+  it('keeps the name of a class a module builds from inside itself: util.MIMEParams is MIMEParams', async () => {
+    const { MIMEParams, MIMEType } = await load(join(out, 'node', 'util.js')) as { MIMEParams: { name: string }, MIMEType: new (text: string) => { params: object } }
+    expect(MIMEParams.name).toBe('MIMEParams')
+    expect(new MIMEType('a/b;c=d').params.constructor.name).toBe('MIMEParams')
+  })
+
   it('shares a module two entries import: one file holds it, and both entries load it from there', () => {
     // The shared runtime and the script of a utility process's Worker are no entries of that build: classic scripts, each holds every module it gives out itself.
     const whole = ['electron/runtime.js', 'electron/utility-process.js']

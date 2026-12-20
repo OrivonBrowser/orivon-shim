@@ -3,8 +3,9 @@
 
 import { codedError } from './node-errors.js'
 
-/** An integer beyond 2^32 as Node writes it in an out-of-range message: groups of three digits from the right, split by `_`, applied to the digits of its text whatever they are (`1e+21` is `1e_+21`). */
+/** An integer beyond 2^32 as Node writes it in an out-of-range message: groups of three digits from the right, split by `_`, applied to the digits of its text whatever they are (`1e+21` is `1e_+21`); negative zero keeps its sign. */
 function withSeparators (value: number): string {
+  if (Object.is(value, -0)) return '-0'
   const text = String(value)
   if (!Number.isInteger(value) || Math.abs(value) <= 2 ** 32) return text
   const first = text.startsWith('-') ? 1 : 0
@@ -53,6 +54,11 @@ export function receivedText (value: unknown): string {
 /** `The "name" argument must be <expected>. Received ...`. */
 export function invalidArgType (name: string, expected: string, value: unknown): TypeError & { code: string } {
   return codedError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "${name}" argument must be ${expected}. ${receivedText(value)}`)
+}
+
+/** `The "name" property must be <expected>. Received ...`, for a property named by its whole path, as `superCtor.prototype`. */
+export function invalidProperty (name: string, expected: string, value: unknown): TypeError & { code: string } {
+  return codedError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "${name}" property must be ${expected}. ${receivedText(value)}`)
 }
 
 /** `The "options.name" property must be <expected>. Received ...`, for one field of an options object. */
