@@ -4,6 +4,7 @@
 // thrown) that URLSearchParams does not share.
 
 import { nodeModule } from './module-proxy.js'
+import { pinNames } from '../pin-names.js'
 
 export type ParsedUrlQuery = Record<string, string | string[]>
 
@@ -76,4 +77,12 @@ export const encode = stringify
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/querystring.js'
 
-export default nodeModule('querystring', { decode, encode, escape, parse, stringify, unescape })
+// A bundle renames a binding (`parse` becomes `a`), so each name is pinned as Node has it; `decode` and `encode` are `parse` and `stringify`.
+export default pinNames(nodeModule('querystring', { decode, encode, escape, parse, stringify, unescape }), {
+  decode: 'parse',
+  encode: 'stringify',
+  escape: 'escape',
+  parse: 'parse',
+  stringify: 'stringify',
+  unescape: 'unescape'
+})
