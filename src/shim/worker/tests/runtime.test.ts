@@ -650,6 +650,8 @@ describe('runThread', () => {
     return {
       type: 'thread', url: 'https://app.test/thread.js', argv: ['node', '/thread.js'], env: {}, cwd: '/orivon/app',
       threadId: 1, workerData: undefined, name: 'test thread', parentPort: port1, orivon: port,
+      resourceLimits: { maxYoungGenerationSizeMb: 192, maxOldGenerationSizeMb: 4096, codeRangeSizeMb: 0, stackSizeMb: 4 },
+      environmentData: new Map(),
       stdin: false, stdout: false, stderr: false
     }
   }

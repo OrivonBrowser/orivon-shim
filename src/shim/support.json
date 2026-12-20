@@ -2126,10 +2126,10 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["getEnvironmentData", "setEnvironmentData"],
-          "note": "The data is a per-realm `Map`: a value set on the page is not delivered to threads started later.",
-          "report": "environment data is not passed to later threads",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -2154,10 +2154,24 @@
           "absent": false
         },
         {
+          "level": "full",
+          "members": ["isMainThread", "parentPort", "isInternalThread", "threadName"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
           "level": "partial",
-          "members": ["isMainThread", "parentPort", "workerData", "resourceLimits"],
-          "note": "On the page or in a forked child they read `true`, `null`, `0`, `null` and `{}`. In a thread they read what the runtime set, and `resourceLimits` stays `{}`.",
-          "report": "resourceLimits is never filled in",
+          "members": ["workerData"],
+          "note": "`null` on the page and in a forked child; in a thread what the parent sent, `undefined` when it sent none, with a port in it in Node's shape at any depth. A `SharedArrayBuffer` or a shared `WebAssembly.Memory` in it is posted as the platform allows, which on the web is only from a cross-origin isolated site.",
+          "report": "a shared buffer needs a cross-origin isolated site",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["resourceLimits"],
+          "note": "`{}` on the page and in a forked child. A thread reads Node's four limits: the defaults Node 24.11.1 reports on a 64-bit Linux machine (they follow the machine's memory in Node) under the ones its `Worker` was given. They are reported and never enforced, so a thread over them is not stopped and `ERR_WORKER_OUT_OF_MEMORY` never comes.",
+          "report": "resource limits are reported, never enforced",
           "absent": false
         },
         {
@@ -2182,10 +2196,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["isInternalThread", "locks", "threadName"],
-          "note": "Data in Node, but each reads as a function that refuses when called.",
-          "report": "reads a function, not the value",
+          "level": "different",
+          "members": ["locks"],
+          "note": "The platform's `navigator.locks`, which every tab and worker of the same origin shares, where Node's covers one process. Where the page has none (an insecure context) it is a small `LockManager` of this realm that answers as Node's does, `request` and `query` only, and coordinates this realm's callers alone.",
+          "report": "locks are shared with every tab of the origin",
           "absent": false
         }
       ]

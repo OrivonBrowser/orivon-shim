@@ -62,8 +62,8 @@ describe('Worker', () => {
     const worker = new Worker('/echo.js', { workerData: { size: 4 } })
     const reply = new Promise((resolve) => worker.once('message', resolve))
     worker.postMessage('ping')
-    // The thread's own `resourceLimits` is the registered symbol's, which `worker_threads.resourceLimits` reads.
-    expect(await reply).toEqual({ echoed: 'ping', workerData: { size: 4 }, threadId: worker.threadId, resourceLimits: {} })
+    // The thread's own `resourceLimits` is the registered symbol's, which `worker_threads.resourceLimits` reads: Node's defaults, as a thread given no limit sees them.
+    expect(await reply).toEqual({ echoed: 'ping', workerData: { size: 4 }, threadId: worker.threadId, resourceLimits: { maxYoungGenerationSizeMb: 192, maxOldGenerationSizeMb: 4096, codeRangeSizeMb: 0, stackSizeMb: 4 } })
     expect(worker.threadId).toBe(1)
     expect(worker.resourceLimits).toEqual({ maxYoungGenerationSizeMb: 192, maxOldGenerationSizeMb: 4096, codeRangeSizeMb: 0, stackSizeMb: 4 })
     await worker.terminate()

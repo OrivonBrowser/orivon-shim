@@ -33,6 +33,14 @@ export interface ForkStart {
   readonly orivon: MessagePort
 }
 
+/** The four limits Node reports a running thread under (`worker_threads.resourceLimits`). */
+export interface ThreadResourceLimits {
+  readonly maxYoungGenerationSizeMb: number
+  readonly maxOldGenerationSizeMb: number
+  readonly codeRangeSizeMb: number
+  readonly stackSizeMb: number
+}
+
 /** Imports an app module as a `worker_threads` thread: Node's `process`, minus IPC, plus `parentPort` and `workerData`. */
 export interface ThreadStart {
   readonly type: 'thread'
@@ -59,7 +67,12 @@ export interface ThreadStart {
 
   // workers-b
   readonly workerData: unknown
+  /** What `threadName` reads in the thread: the `name` option, trimmed, or `WorkerThread`. */
   readonly name: string
+  /** What `resourceLimits` reads in the thread: Node's defaults under the limits the `Worker` was given. Never enforced. */
+  readonly resourceLimits: ThreadResourceLimits
+  /** A copy of the creator's environment data (`getEnvironmentData`) taken when the `Worker` was constructed. */
+  readonly environmentData: ReadonlyMap<unknown, unknown>
   /** The thread's end of a `MessageChannel` whose other end is the `Worker` instance. */
   readonly parentPort: MessagePort
 
