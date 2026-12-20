@@ -16,8 +16,8 @@
 // the real one, and a wrapped port is a distinct object holding one.
 //
 // A thread's runtime bundle and the app's bundle each hold a copy of this file. The copies share one registry of
-// wrappers (a web port has one wrapper whichever copy asks) and `instanceof` of the class answers for a port of any
-// copy, so `receiveMessageOnPort`, a transfer list and `instanceof MessagePort` agree between them; the ports of a
+// wrappers (a web port has one wrapper whichever copy asks) and of the ports that stand for one, and `instanceof` of
+// the class answers for a port of any copy, so `receiveMessageOnPort`, a transfer list and `instanceof MessagePort` agree between them; the ports of a
 // thread are in any case all made by the one copy its own `worker_threads` runs on (symbols.ts's `ThreadPorts`).
 //
 // A wrapper owns the queue of what has reached it and nobody has read: a started port delivers from it, one message
@@ -39,16 +39,18 @@ import { Fifo } from './fifo.js'
 const INTERNAL = Symbol('orivon.node-message-port')
 
 /**
- * What every copy of this module in a realm shares: the wrapper of each web port, and the set of wrappers. The runtime's
- * bundle and an app's bundle each hold a copy of this file, so a port one copy wrapped must be one the other copy reads,
- * transfers and recognises, and a web port must have one wrapper, not one per copy.
+ * What every copy of this module in a realm shares: the wrapper of each web port, the set of wrappers, and the ports
+ * that stand for one. The runtime's bundle and an app's bundle each hold a copy of this file, so a port one copy wrapped
+ * (or filed as a stand-in) must be one the other copy reads, transfers and recognises, and a web port must have one
+ * wrapper, not one per copy.
  */
 interface PortRegistry {
   readonly wrappers: WeakMap<MessagePort, NodeMessagePort>
   readonly ports: WeakSet<object>
+  readonly standIns: WeakMap<object, NodeMessagePort>
 }
 const REGISTRY_SYMBOL = Symbol.for('orivon.node-message-port.registry')
-const registry = ((globalThis as Record<symbol, PortRegistry | undefined>)[REGISTRY_SYMBOL] ??= { wrappers: new WeakMap(), ports: new WeakSet() }) as PortRegistry
+const registry = ((globalThis as Record<symbol, PortRegistry | undefined>)[REGISTRY_SYMBOL] ??= { wrappers: new WeakMap(), ports: new WeakSet(), standIns: new WeakMap() }) as PortRegistry
 const wrappers = registry.wrappers
 type DomListener = (event: Event | MessageEvent) => void
 
@@ -66,18 +68,15 @@ export function mapOneLevel (value: unknown, convert: (item: unknown) => unknown
   return value
 }
 
-/** A port that is not a wrapper but stands for one: what `vm.moveMessagePortToContext` returns holds the wrapper of the channel it took over. */
-const standIns = new WeakMap<object, NodeMessagePort>()
-
-/** Records that `port` is the stand-in of `wrapper`, so `receiveMessageOnPort` reads its queue and a transfer list carries its channel. */
+/** Records that `port` is the stand-in of `wrapper` (what `vm.moveMessagePortToContext` returns holds the wrapper of the channel it took over), so `receiveMessageOnPort` reads its queue and a transfer list carries its channel, whichever copy of this module asks. */
 export function standInFor (port: object, wrapper: NodeMessagePort): void {
-  standIns.set(port, wrapper)
+  registry.standIns.set(port, wrapper)
 }
 
 /** The wrapper `port` is, or stands for; `undefined` for a value that is neither. */
 export function wrapperOf (port: unknown): NodeMessagePort | undefined {
   if (port instanceof NodeMessagePort) return port
-  return typeof port === 'object' && port !== null ? standIns.get(port) : undefined
+  return typeof port === 'object' && port !== null ? registry.standIns.get(port) : undefined
 }
 
 function toRaw (item: unknown): unknown {

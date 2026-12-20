@@ -3,7 +3,7 @@
 // that stands for a wrapper (the port of a context) is read and transferred as that wrapper is.
 
 import * as nodeWorkerThreads from 'node:worker_threads'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createMessageChannel, receiveMessageOnPort, standInFor, wrapPort, wrapperOf } from '../node-port.js'
 
 const sleep = async (ms: number): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, ms)) }
@@ -103,5 +103,23 @@ describe('a port that stands for a wrapper', () => {
     await until(() => got !== undefined)
     expect(got).toBe('after the move')
     port1.close(); carrier.port1.close()
+  })
+  it('is found by another copy of the module, whichever copy filed it, as a wrapper is', async () => {
+    const { port1, port2 } = createMessageChannel()
+    const standIn = {}
+    standInFor(standIn, port2)
+    // The runtime's bundle and an app's bundle each hold a copy of node-port.ts in one realm.
+    vi.resetModules()
+    const other = await import('../node-port.js')
+    expect(other.wrapperOf(standIn)).toBe(port2)
+    port1.postMessage('read by the other copy')
+    expect(other.receiveMessageOnPort(standIn)).toEqual({ message: 'read by the other copy' })
+    const made = other.createMessageChannel()
+    const filedByOther = {}
+    other.standInFor(filedByOther, made.port2)
+    expect(wrapperOf(filedByOther)).toBe(made.port2)
+    made.port1.postMessage('read by this copy')
+    expect(receiveMessageOnPort(filedByOther)).toEqual({ message: 'read by this copy' })
+    port1.close(); made.port1.close()
   })
 })
