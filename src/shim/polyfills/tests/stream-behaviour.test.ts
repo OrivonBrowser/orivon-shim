@@ -275,7 +275,8 @@ describe('Writable', () => {
       w.write('a', () => log.push('cb a'))
       w.write('b', () => log.push('cb b'))
       w.end('c', () => log.push('cb end'))
-      await sleep(30)
+      // Each write takes a timer, so a slow host needs more than a fixed wait: wait for 'close', or show what came by 1 s.
+      await Promise.race([new Promise((resolve) => w.once('close', resolve)), sleep(1000)])
       return [log, state(w)]
     })
   })

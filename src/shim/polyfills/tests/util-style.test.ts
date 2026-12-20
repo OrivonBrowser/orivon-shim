@@ -7,6 +7,7 @@ import * as nodeUtil from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { inspect } from '../util-inspect.js'
 import { getColorDepth, shouldColorize, styleText } from '../util-style.js'
+import { asLinuxHost } from '../../tests/support/linux-host.js'
 
 const nodeStyleText = nodeUtil.styleText as unknown as (format: unknown, text: unknown, options?: unknown) => string
 const shimStyleText = styleText as unknown as (format: unknown, text: unknown, options?: unknown) => string
@@ -151,7 +152,7 @@ describe('getColorDepth and shouldColorize', () => {
       { TERM_PROGRAM: 'iTerm.app', TERM_PROGRAM_VERSION: '3.2.0' }, { TERM_PROGRAM: 'iTerm.app', TERM_PROGRAM_VERSION: '2.9' }, { TERM_PROGRAM: 'Apple_Terminal' }, { TERM_PROGRAM: 'HyperTerm' },
       { FORCE_COLOR: '1' }, { FORCE_COLOR: '2' }, { FORCE_COLOR: '3' }, { FORCE_COLOR: '0' }, { FORCE_COLOR: 'x' }, { FORCE_COLOR: '', NO_COLOR: '1' }
     ]
-    for (const env of environments) expect(getColorDepth(env), JSON.stringify(env)).toBe(nodeColorDepth(env))
+    for (const env of environments) expect(getColorDepth(env), JSON.stringify(env)).toBe(asLinuxHost(() => nodeColorDepth(env)))
   })
 
   it('warns once that FORCE_COLOR overrides NO_COLOR, in Node\'s words', () => {
