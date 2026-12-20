@@ -52,10 +52,15 @@ function eventEmitterRowNote (): string {
   return table.modules.find((module) => module.runtime === 'node' && module.name === 'events')?.rows.find((row) => row.members.includes('once'))?.note ?? ''
 }
 
+/** The note of the `v8` row that holds `member`. */
+function v8RowNote (member: string): string {
+  const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ runtime: string, name: string, rows: Array<{ members: string[], note: string }> }> }
+  return table.modules.find((module) => module.runtime === 'node' && module.name === 'v8')?.rows.find((row) => row.members.includes(member))?.note ?? ''
+}
+
 /** The note of the `v8` row that holds `serialize`. */
 function serializerRowNote (): string {
-  const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ runtime: string, name: string, rows: Array<{ members: string[], note: string }> }> }
-  return table.modules.find((module) => module.runtime === 'node' && module.name === 'v8')?.rows.find((row) => row.members.includes('serialize'))?.note ?? ''
+  return v8RowNote('serialize')
 }
 
 const closed: RealServer[] = []
@@ -529,6 +534,27 @@ describe('where v8 and trace_events work but not as Node\'s do', () => {
       port1.close()
       port2.close()
     }
+  })
+
+  it('v8.deserialize copies a view it cannot align into an exact-size buffer, where Node copies into a slice of its pool', async () => {
+    const shim = (await import('../v8/v8.js')).default
+    const { default: nodeV8 } = await import('node:v8')
+    // The view's four bytes start at offset 5 of the stream, which two does not divide.
+    const written = nodeV8.serialize(new Uint16Array([97, 98]))
+    const own = Buffer.from(new Uint8Array(written).buffer, 0, written.length)
+    const theirs = nodeV8.deserialize(own) as Uint16Array
+    const ours = shim.deserialize(own) as Uint16Array
+    expect(Array.from(ours)).toEqual(Array.from(theirs))
+    expect(theirs.buffer.byteLength).toBe(8192)
+    expect(ours.buffer.byteLength).toBe(ours.byteLength)
+    expect(ours.byteOffset).toBe(0)
+    expect(v8RowNote('deserialize')).toMatch(/does not divide.*exact-size buffer.*8 KiB buffer pool.*`buffer\.byteLength` and `byteOffset` differ/)
+    // A view the stream holds aligned is read in place by both, so nothing differs there.
+    const aligned = nodeV8.serialize(new Uint16Array(100))
+    const alignedOwn = Buffer.from(new Uint8Array(aligned).buffer, 0, aligned.length)
+    const alignedTheirs = nodeV8.deserialize(alignedOwn) as Uint16Array
+    const alignedOurs = shim.deserialize(alignedOwn) as Uint16Array
+    expect([alignedOurs.buffer.byteLength, alignedOurs.byteOffset]).toEqual([alignedTheirs.buffer.byteLength, alignedTheirs.byteOffset])
   })
 
   it('v8 heap statistics are the page\'s figures, or zeros under a 2 GiB limit where it has none', async () => {

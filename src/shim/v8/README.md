@@ -35,6 +35,11 @@ declares at evaluation: no timer, listener or global is touched until a function
   each of these reads back to the same value from either bytes. Where V8 refuses a value, a Proxy is written
   as the object it stands for, and a platform object of the page (a `MessagePort`, a DOM element) as a plain
   object of its own enumerable properties, usually `{}`.
+- **A view that cannot be read in place is copied into a buffer of its own size.** The default reader hands
+  back a typed array over the stream's bytes when they sit at an offset its element size divides, and copies
+  them otherwise (a `Uint16Array` written after an odd number of bytes). Node copies a small view (under
+  4 KiB) into a slice of its 8 KiB buffer pool; here the copy is exactly as long as the view, so `buffer.byteLength`
+  and `byteOffset` differ though the elements are the same.
 - **Errors carry no V8 stack text.** `stack` is written as the page's engine formats it.
 - **The heap functions report what the page does.** `getHeapStatistics`, `getHeapSpaceStatistics` and
   `getHeapCodeStatistics` return every key Node returns, as integers, from `performance.memory` where the
