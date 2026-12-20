@@ -422,10 +422,10 @@ export class ValueDeserializer {
     return buffer
   }
 
-  /** The view tag that follows a buffer: its kind, offset and length in bytes, and, from version 14 (or in the second reading of a version-13 value), its flags. */
+  /** The view tag that follows a buffer: its kind (a byte, as V8 reads it), offset and length in bytes, and, from version 14 (or in the second reading of a version-13 value), its flags. */
   #readView (buffer: ArrayBuffer): ArrayBufferView {
     const id = this.#nextId++
-    const kind = VIEWS.get(this.#readVarint32())
+    const kind = VIEWS.get(this.#readVarint32() & 0xff)
     const byteOffset = this.#readVarint32()
     const byteLength = this.#readVarint32()
     const flags = this.#version >= 14 || this.#flagsInVersion13 ? this.#readVarint32() : 0
@@ -448,7 +448,7 @@ export class ValueDeserializer {
     return object as object
   }
 
-  /** The prototype, message, stack and cause, each at most once and in that order, then the end; the error exists from its first field on, so a cause may be the error itself. */
+  /** The prototype, message, stack and cause, each at most once and in that order, then the end (each tag a byte, as V8 reads it); the error exists from its first field on, so a cause may be the error itself. */
   #readError (): Error {
     const id = this.#nextId++
     let make: ErrorConstructor = Error
@@ -468,7 +468,7 @@ export class ValueDeserializer {
       last = rank
     }
     for (;;) {
-      const tag = this.#readVarint32()
+      const tag = this.#readVarint32() & 0xff
       if (tag === ErrorTag.end) break
       const prototype = ERROR_CONSTRUCTORS[tag]
       if (prototype !== undefined) {

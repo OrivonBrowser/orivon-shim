@@ -325,5 +325,13 @@ export const MALFORMED_RESULTS: Readonly<Record<string, string>> = {
   "regexp source with a count tag before it": "value /a/",
   "regexp whose source is a string object": "Error: Unable to deserialize cloned data.",
   "error message with a count tag before it": "value [Error: a]",
-  "error stack with a count tag before it": "value [a]"
+  "error stack with a count tag before it": "value [a]",
+  "error message tag with a bit above the eighth": "value [Error: a]",
+  "error end tag with a bit above the eighth": "value [Error]",
+  "error prototype tag with a bit above the eighth": "value [TypeError: a]",
+  "error stack tag with a bit above the eighth": "value [a]",
+  "error cause tag with a bit above the eighth": "value [Error] { [cause]: 1 }",
+  "error message tag with bits above the thirty-second": "Error: Unable to deserialize cloned data.",
+  "view kind with a bit above the eighth": "value Uint8Array(2) [ 1, 2 ]",
+  "view kind with bits above the thirty-second": "Error: Unable to deserialize cloned data."
 }

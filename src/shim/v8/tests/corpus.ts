@@ -326,5 +326,13 @@ export const MALFORMED: ReadonlyArray<{ readonly name: string, readonly hex: str
   { name: 'regexp source with a count tag before it', hex: 'ff0f523f0022016100' },
   { name: 'regexp whose source is a string object', hex: 'ff0f527322016100' },
   { name: 'error message with a count tag before it', hex: 'ff0f726d3f002201612e' },
-  { name: 'error stack with a count tag before it', hex: 'ff0f72733f002201612e' }
+  { name: 'error stack with a count tag before it', hex: 'ff0f72733f002201612e' },
+  { name: 'error message tag with a bit above the eighth', hex: 'ff0f72ed022201612e' },
+  { name: 'error end tag with a bit above the eighth', hex: 'ff0f72ae02' },
+  { name: 'error prototype tag with a bit above the eighth', hex: 'ff0f72d4026d2201612e' },
+  { name: 'error stack tag with a bit above the eighth', hex: 'ff0f72f3022201612e' },
+  { name: 'error cause tag with a bit above the eighth', hex: 'ff0f72e3024902ae02' },
+  { name: 'error message tag with bits above the thirty-second', hex: 'ff0f72edffffffff0f2201612e' },
+  { name: 'view kind with a bit above the eighth', hex: 'ff0f4202010256c202000200' },
+  { name: 'view kind with bits above the thirty-second', hex: 'ff0f4202010256c2ffffffff0f000200' }
 ]
