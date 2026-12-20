@@ -4,6 +4,8 @@
 // or the app has patched answers; the data members are the objects the global
 // holds when this module loads, which the runtime has set up by then.
 
+import { pinNames } from '../pin-names.js'
+
 type Call = (...args: unknown[]) => unknown
 const current = (): Record<string, Call> => globalThis.process as unknown as Record<string, Call>
 const forward = (name: string): Call => (...args) => current()[name]!(...args)
@@ -33,4 +35,18 @@ export const hrtime = Object.assign(forward('hrtime'), { bigint: () => (current(
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/process.js'
 
-export default proc
+// A bundle renames bindings, so the forwarders and the global's own functions carry Node's names as strings.
+const NAMES = {
+  chdir: 'chdir',
+  cwd: 'cwd',
+  emitWarning: 'emitWarning',
+  exit: 'exit',
+  hrtime: 'hrtime',
+  memoryUsage: 'memoryUsage',
+  nextTick: 'nextTick',
+  umask: 'umask',
+  uptime: 'uptime'
+}
+pinNames({ nextTick, emitWarning, cwd, uptime, memoryUsage, umask, exit, hrtime }, NAMES)
+
+export default pinNames(proc, NAMES)
