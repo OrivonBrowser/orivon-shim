@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
 import { EventEmitter as NodeEmitter, once } from 'node:events'
 import { connect, createServer as createRealServer, type Server as RealServer } from 'node:net'
 import { format as nodeFormat, inspect as nodeInspect, types as nodeTypes } from 'node:util'
-import { pathToFileURL as nodePathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL as nodePathToFileURL } from 'node:url'
 import nodeAssert from 'node:assert'
 import nodeStream from 'node:stream'
 import nodeOs from 'node:os'
@@ -217,7 +217,8 @@ describe('where a member works but not as Node does', () => {
     const readable = new pageStream.Readable() as unknown as { _readableState: { highWaterMark: number, autoDestroy: boolean }, map?: unknown, toArray?: unknown, closed?: unknown }
     expect(readable._readableState.highWaterMark).toBe(65536)
     expect(readable._readableState.autoDestroy).toBe(true)
-    expect(new nodeStream.Readable().readableHighWaterMark).toBe(65536)
+    // Node on Linux, as the shim answers; Node on Windows keeps 16 KiB.
+    expect(new nodeStream.Readable().readableHighWaterMark).toBe(process.platform === 'win32' ? 16384 : 65536)
     expect(typeof readable.map).toBe('function')
     expect(typeof readable.toArray).toBe('function')
     expect(readable.closed).toBe(false)
@@ -456,7 +457,7 @@ describe('where a member works but not as Node does', () => {
 
 /** The row of `zlib` in support.json that lists `member`. */
 function zlibRow (member: string): SupportTableRow {
-  const table = JSON.parse(readFileSync(join(dirname(new URL(import.meta.url).pathname), '..', 'support.json'), 'utf8')) as SupportTable
+  const table = JSON.parse(readFileSync(fileURLToPath(new URL('../support.json', import.meta.url)), 'utf8')) as SupportTable
   const row = table.modules.find((module) => module.runtime === 'node' && module.name === 'zlib')?.rows.find((candidate) => candidate.members.includes(member))
   if (row === undefined) throw new Error(`support.json has no zlib row for ${member}`)
   return row
