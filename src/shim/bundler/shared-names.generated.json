@@ -3,7 +3,6 @@
     "assert": ["Assert","CallTracker","doesNotMatch","ifError","partialDeepStrictEqual"],
     "buffer": ["resolveObjectURL","transcode"],
     "child_process": ["_forkChild"],
-    "crypto": ["Certificate","ECDH","KeyObject","X509Certificate","argon2","argon2Sync","checkPrime","checkPrimeSync","createPrivateKey","createPublicKey","createSecretKey","decapsulate","diffieHellman","encapsulate","generateKey","generateKeyPair","generateKeyPairSync","generateKeySync","generatePrime","generatePrimeSync","getCipherInfo","getCurves","getFips","hash","hkdf","hkdfSync","scrypt","scryptSync","secureHeapUsed","setEngine","setFips","sign","timingSafeEqual","verify"],
     "dgram": ["_createSocketHandle"],
     "http": ["_connectionListener"],
     "http2": ["Http2ServerRequest","Http2ServerResponse","connect","createSecureServer","createServer","performServerHandshake"],
