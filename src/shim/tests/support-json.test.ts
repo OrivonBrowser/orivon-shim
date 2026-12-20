@@ -135,6 +135,16 @@ describe('the rows of util', () => {
   })
 })
 
+describe('the row of util.isDeepStrictEqual', () => {
+  const row = table.modules.find((module) => module.runtime === 'node' && module.name === 'util')?.rows.find((r) => r.members.includes('isDeepStrictEqual'))
+
+  it('stays different, and names the platform objects whose state the engine keeps', () => {
+    expect(row?.level).toBe('different')
+    for (const named of ['`CryptoKey`', '`Event`', '`AbortSignal`', 'own symbol properties', 'typed array']) expect(row?.note, named).toContain(named)
+    expect(row?.report).toBe('two different CryptoKeys or Events compare equal')
+  })
+})
+
 describe('the row of child_process.fork', () => {
   const row = table.modules.find((module) => module.runtime === 'node' && module.name === 'child_process')?.rows.find((r) => r.members.includes('fork'))
 

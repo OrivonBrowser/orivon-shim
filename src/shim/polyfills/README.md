@@ -166,7 +166,8 @@ frame. Its `setTraceSigInt` keeps nothing, and reads `isMainThread` from the reg
 JavaScript. It exports `isDeepEqual(a, b, strict)`, `isDeepStrictEqual(a, b, skipPrototype?)` and
 `isPartialStrictEqual(actual, expected)`, which `util` and `assert` share, so two URLs, two functions, two WeakSets, a
 regexp's `lastIndex`, float zeros and `NaN`, sets and maps by Node's pool algorithm and a sparse array are answered as Node
-answers them. A `KeyObject` and a `CryptoKey` are compared as plain objects, because this module reaches neither class, a
+answers them. A `KeyObject` and a `CryptoKey` are compared as plain objects, because this module reaches neither class, and so is
+a platform object whose state the engine keeps (two different `Event`s are equal); a
 typed array of more than 65,536 elements is not asked for named own properties (the engine lists every index of one with
 them, which costs 170 ms per million and fails at ten million). `isNativeError` is the one of
 [`brand-checks.ts`](brand-checks.ts), which `util.types` and `inspect` ask too. `tests/comparisons-node.test.ts`

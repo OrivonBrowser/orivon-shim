@@ -1386,8 +1386,8 @@
         {
           "level": "different",
           "members": ["isDeepStrictEqual"],
-          "note": "Node's own comparison, but for two things. A `CryptoKey` is compared as a plain object, so two different keys are equal, where Node compares the algorithm, the usages and the key. A typed array of more than 65,536 elements is compared by its bytes and symbols and not asked for named own properties (the engine lists every index of a typed array with them), so two such arrays that differ only in a named property are equal.",
-          "report": "two different CryptoKeys compare equal",
+          "note": "Node's own comparison, but for three things. A `CryptoKey` is compared as a plain object, so two different keys are equal, where Node compares the algorithm, the usages and the key. A platform object whose state the engine keeps, such as an `Event` or an `AbortSignal`, is compared by its own properties, which hold none of that state, so two different Events and an aborted and a live signal are equal, where Node's classes keep the state in own symbol properties and call them unequal. A typed array of more than 65,536 elements is compared by its bytes and symbols and not asked for named own properties (the engine lists every index of a typed array with them), so two such arrays that differ only in a named property are equal.",
+          "report": "two different CryptoKeys or Events compare equal",
           "absent": false
         },
         {

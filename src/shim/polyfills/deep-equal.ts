@@ -6,7 +6,9 @@
 // `compare`) as the plain JavaScript that does the same.
 //
 // What differs: Node also compares a `KeyObject` by `equals()` and a `CryptoKey` by its algorithm, usages and key; this
-// module has neither class, so both are compared as plain objects here. A typed array of more than 65,536 elements is
+// module has neither class, so both are compared as plain objects here. So is a platform object whose state the engine
+// keeps (an `Event`, an `AbortSignal`): its own properties hold none of it, so two different ones are equal, where Node's
+// classes keep the state in own symbol properties. A typed array of more than 65,536 elements is
 // not asked for own properties that are named (`MAX_LISTED_ELEMENTS` says why); its bytes and its symbols are compared.
 //
 // Copyright Node.js contributors. All rights reserved.
