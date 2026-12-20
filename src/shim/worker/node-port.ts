@@ -63,8 +63,23 @@ export function mapOneLevel (value: unknown, convert: (item: unknown) => unknown
   return value
 }
 
+/** A port that is not a wrapper but stands for one: what `vm.moveMessagePortToContext` returns holds the wrapper of the channel it took over. */
+const standIns = new WeakMap<object, NodeMessagePort>()
+
+/** Records that `port` is the stand-in of `wrapper`, so `receiveMessageOnPort` reads its queue and a transfer list carries its channel. */
+export function standInFor (port: object, wrapper: NodeMessagePort): void {
+  standIns.set(port, wrapper)
+}
+
+/** The wrapper `port` is, or stands for; `undefined` for a value that is neither. */
+export function wrapperOf (port: unknown): NodeMessagePort | undefined {
+  if (port instanceof NodeMessagePort) return port
+  return typeof port === 'object' && port !== null ? standIns.get(port) : undefined
+}
+
 function toRaw (item: unknown): unknown {
-  return item instanceof NodeMessagePort ? item.rawPort() : item
+  const wrapper = wrapperOf(item)
+  return wrapper === undefined ? item : wrapper.rawPort()
 }
 
 /** The tasks waiting for the bell, and the platform channel that rings it once for each: made on the first delivery, and kept. */
@@ -132,6 +147,8 @@ export class NodeMessagePort extends EventEmitter {
   #reading = false
   #refd = true
   #closed = false
+  /** Set once `detach()` has handed the channel on: this wrapper then sends and delivers nothing. */
+  #detached = false
   #active = false
   #onmessageAttr: DomListener | null = null
   #onmessageerrorAttr: DomListener | null = null
@@ -285,6 +302,7 @@ export class NodeMessagePort extends EventEmitter {
   /** `transferList` also takes Node's `{ transfer: [...] }` form (measured), not only a bare array. */
   postMessage (value: unknown, transferListOrOptions: readonly unknown[] | { readonly transfer?: readonly unknown[] } = []): void {
     const list = (Array.isArray(transferListOrOptions) ? transferListOrOptions : (transferListOrOptions as { readonly transfer?: readonly unknown[] }).transfer) ?? []
+    if (this.#detached) return
     refuseUntransferable(list)
     // Before the one-level unwrapping below, which copies a plain object and with it forgets its mark.
     refuseUncloneable(value)
@@ -305,6 +323,38 @@ export class NodeMessagePort extends EventEmitter {
     this.#read()
     if (this.#queue.length === 0) return undefined
     return { message: mapDeep(this.#queue.shift(), wrapReceived) }
+  }
+
+  /**
+   * Hands the channel (what has reached this port and no one read, the end it is paired with, the web port under it) to a
+   * new wrapper that is not started, and leaves this one detached: it delivers and sends nothing, holds no reference and
+   * closes nothing the other end can see. `undefined` for a port that was closed; a port detached already gives an inert
+   * wrapper, as Node's own port does when it is moved a second time.
+   */
+  detach (): NodeMessagePort | undefined {
+    if (this.#detached) {
+      const inert = new NodeMessagePort(undefined, INTERNAL)
+      inert.#detached = inert.#closed = true
+      return inert
+    }
+    if (this.#closed) return undefined
+    const moved = new NodeMessagePort(undefined, INTERNAL, this.#onActive)
+    const peer = this.#peer
+    const twin = this.#twin
+    if (peer !== undefined) linkPair(moved, peer)
+    else if (twin !== undefined) { moved.#twin = twin; twin.#twin = moved }
+    for (const entry of this.#queue.drain()) moved.#queue.push(entry)
+    moved.#peerGone = this.#peerGone
+    // A port this one was reading goes on being read, into the moved wrapper's queue and not this one's.
+    moved.#reading = this.#reading
+    const port = this.#port
+    this.#port = this.#peer = this.#twin = undefined
+    this.#detached = this.#closed = true
+    this.#refd = false
+    if (this.#active) { this.#active = false; this.#onActive?.(false) }
+    if (port !== undefined) moved.#adopt(port)
+    if (moved.#peerGone) moved.#scheduleDrain()
+    return moved
   }
 
   ref (): this { this.#refd = true; this.#syncActive(); return this }
@@ -330,6 +380,7 @@ export class NodeMessagePort extends EventEmitter {
 
   /** The web port this wraps, unwrapped for a real postMessage's value or transfer list: asking for it is what lets a pair leave this realm. */
   rawPort (): MessagePort {
+    if (this.#detached) throw new DOMException('A detached MessagePort cannot be transferred.', 'DataCloneError')
     const peer = this.#peer
     if (this.#port === undefined && peer !== undefined) {
       const channel = new MessageChannel()
@@ -421,10 +472,11 @@ export function createMessageChannel (): { port1: NodeMessagePort, port2: NodeMe
 
 /** `worker_threads.receiveMessageOnPort`: what has already reached `port` and no listener has taken; the next message, never one another thread posts while this one waits. */
 export function receiveMessageOnPort (port: unknown): { message: unknown } | undefined {
-  if (!(port instanceof NodeMessagePort)) {
+  const wrapper = wrapperOf(port)
+  if (wrapper === undefined) {
     throw codedError(TypeError, 'ERR_INVALID_ARG_TYPE', 'The "port" argument must be a MessagePort instance')
   }
-  return port.takeMessage()
+  return wrapper.takeMessage()
 }
 
 /** What a raw `postMessage` needs instead of a wrapped port found in a value, at any depth: a message, `workerData`, a `Worker`'s own transferList and a `postMessageToThread` each cross this way. */

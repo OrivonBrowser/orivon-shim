@@ -228,6 +228,13 @@ through it first. A port that is read (started, or asked for a message) and is n
 a pair cannot take the messages it has taken but not delivered with it when it is transferred: they
 stay behind.
 
+**A wrapper's channel can be handed to another wrapper** (`detach()`, `node-port.ts`): the new wrapper has what had
+reached the old one, the end it is paired with and the web port under it (still read when the old wrapper was reading
+it, now into the new queue), and the old one sends and delivers nothing, holds no reference and closes nothing the other
+end can see. A port that is not a wrapper but stands for one (`standInFor`, `wrapperOf`) is read by
+`receiveMessageOnPort` and carried in a transfer list as the channel it stands on. `takeMessage()` is the one reader of
+the queue and `emit('message', ...)` the one delivery.
+
 **`postMessage` refuses what Node refuses before it posts**: a transfer list naming an object
 marked untransferable (`../untransferable.ts`) and a value holding an object marked uncloneable
 (`../uncloneable.ts`), each with Node's `DataCloneError`. The exported `BroadcastChannel` is a
