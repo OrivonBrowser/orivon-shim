@@ -13,6 +13,21 @@ export { compileFunction, createContext, createScript, isContext, runInContext, 
 export { constants }
 export { measureMemory }
 
+/** Gives an export the name Node's has, as a string: a bundle renames a function that shares its name with one of the app's. */
+function pinName (exported: object, name: string): void {
+  Object.defineProperty(exported, 'name', { value: name })
+}
+
+pinName(compileFunction, 'compileFunction')
+pinName(createContext, 'createContext')
+pinName(createScript, 'createScript')
+pinName(isContext, 'isContext')
+pinName(measureMemory, 'measureMemory')
+pinName(runInContext, 'runInContext')
+pinName(runInNewContext, 'runInNewContext')
+pinName(runInThisContext, 'runInThisContext')
+pinName(Script, 'Script')
+
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/vm.js'
 
