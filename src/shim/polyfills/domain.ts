@@ -112,12 +112,17 @@ function setStack (next: Domain[]): void {
   exported._stack = stack = next
 }
 
+/** The types of resource that are a callback of the event loop itself: a timer, an immediate, a tick and a microtask. */
+const LOOP_CALLBACKS: ReadonlySet<string> = new Set(['Timeout', 'Immediate', 'TickObject', 'Microtask'])
+
 /**
  * What a callback that ends by throwing needs. Node tells a hook's `after` only when a timer's, a tick's or an immediate's
  * callback returns, so the domain is still entered when `process._fatalException` takes the error. The page tells `after`
  * as the callback unwinds (async-hooks-registry.ts), which leaves the domain before the error is delivered. So the
  * `after` that leaves a domain keeps the stack it left and keeps the capture callback, and the error, if one comes, puts
  * that stack back before it goes to the domain; the next hook event of any kind, or the end of the microtask, drops it.
+ * Only the loop's own callbacks do that: `AsyncResource#runInAsyncScope` tells `after` from a `finally` in Node as well, so
+ * an error thrown inside the scope finds no domain entered there, and is the program's.
  */
 let left: { readonly stack: Domain[] } | null = null
 
@@ -200,7 +205,8 @@ function install (): void {
   })
   currentDomain = null
 
-  const pairing = new Map<number, WeakReference<Domain>>()
+  /** The resources made inside a domain: its reference, and whether the resource is a callback of the event loop. */
+  const pairing = new Map<number, { readonly domain: WeakReference<Domain>, readonly loop: boolean }>()
   const vmPromises = new WeakMap<object, Domain>()
   createHook({
     init (asyncId: number, type: string, _triggerAsyncId: number, resource: object) {
@@ -208,7 +214,7 @@ function install (): void {
       const current = proc.domain
       if (current !== null && current !== undefined) {
         // If this operation is created while in a domain, let's mark it.
-        pairing.set(asyncId, (current as unknown as Record<symbol, WeakReference<Domain>>)[kWeak]!)
+        pairing.set(asyncId, { domain: (current as unknown as Record<symbol, WeakReference<Domain>>)[kWeak]!, loop: LOOP_CALLBACKS.has(type) })
         // Promises from other contexts should not have a domain property as it can be used to escape the sandbox.
         if (type !== 'PROMISE' || resource instanceof Promise) {
           Object.defineProperty(resource, 'domain', {
@@ -229,18 +235,18 @@ function install (): void {
       if (current !== undefined) { // Enter domain for this cb.
         // The domain is taken from the reference, which the resource's `domain` property keeps from being collected; the
         // reference is made strong so that it cannot be collected before the `after` hook.
-        current.incRef()
-        current.get()?.enter()
+        current.domain.incRef()
+        current.domain.get()?.enter()
       }
     },
     after (asyncId: number) {
       const current = pairing.get(asyncId)
       if (current !== undefined) { // Exit domain for this cb.
-        const domain = current.get()
-        current.decRef()
+        const domain = current.domain.get()
+        current.domain.decRef()
         const entered = stack.slice()
         domain?.exit()
-        if (domain !== undefined) {
+        if (domain !== undefined && current.loop) {
           left = { stack: entered }
           updateExceptionCapture()
           void Promise.resolve().then(forgetLeft)

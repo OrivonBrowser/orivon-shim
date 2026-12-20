@@ -240,3 +240,44 @@ describe('domain, beside Node 24.11.1', () => {
     expect(page.crashed).toBe(node.crashed)
   }, 30000)
 })
+
+// A resource made in a domain enters it for every scope it runs, and Node tells `after` of an `AsyncResource` scope from a
+// `finally`, so an error thrown inside the scope finds no domain entered there. Only a tick, an immediate or a timer whose
+// callback throws leaves the domain entered for the error, which Node does by not telling `after` at all.
+const SCOPES: Record<string, string> = {
+  'an error thrown in a resource scope run from an immediate is the program\'s': `
+    const d = domain.create(); d.on('error', (e) => log('D', e.message))
+    let r; d.run(() => { r = new AsyncResource('X') })
+    setImmediate(() => r.runInAsyncScope(() => { log('scope', process.domain === d); throw new Error('ar') }))`,
+  'an error thrown in a resource scope run from a tick is the program\'s': `
+    const d = domain.create(); d.on('error', (e) => log('D', e.message))
+    const r = d.run(() => new AsyncResource('X'))
+    process.nextTick(() => r.runInAsyncScope(() => { throw new Error('ar-tick') }))`,
+  'an error thrown in a resource scope is the caller\'s to catch': `
+    const d = domain.create(); d.on('error', (e) => log('D', e.message))
+    const r = d.run(() => new AsyncResource('X'))
+    setImmediate(() => { try { r.runInAsyncScope(() => { throw new Error('caught by caller') }) } catch (e) { log('caller caught', e.message, process.domain === undefined || process.domain === null, domain._stack.length) } })`,
+  'a resource scope inside a domain\'s own tick leaves that tick\'s domain for the error': `
+    const d = domain.create(); d.on('error', (e) => log('D', e.message, e.domainThrown))
+    d.run(() => { const r = new AsyncResource('X'); process.nextTick(() => r.runInAsyncScope(() => { throw new Error('ar-in-d-tick') })) })`,
+  'a resource scope inside a domain\'s own immediate leaves that immediate\'s domain for the error': `
+    const d = domain.create(); d.on('error', (e) => log('D', e.message, e.domainThrown))
+    d.run(() => { const r = new AsyncResource('X'); setImmediate(() => r.runInAsyncScope(() => { throw new Error('ar-in-d-immediate') })) })`,
+  'a tick and an immediate made in a domain, and one made by its timer, still give it the error': `
+    const d = domain.create(); d.on('error', (e) => log('D', e.message))
+    d.run(() => {
+      process.nextTick(() => { throw new Error('tick') })
+      setImmediate(() => { throw new Error('immediate') })
+      setTimeout(() => setImmediate(() => { throw new Error('immediate of a timer') }), 30)
+    })`
+}
+
+describe('domain, a resource scope and the loop\'s own callbacks, beside Node 24.11.1', () => {
+  it.each(Object.entries(SCOPES))('%s', async (_name, body) => {
+    const node = inNode(body)
+    const page = await inShim(body)
+    expect(page.log).toEqual(node.log)
+    expect(page.crashed).toBe(node.crashed)
+    expect(page.crashes).toEqual(node.crashes)
+  }, 30000)
+})
