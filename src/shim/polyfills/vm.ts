@@ -4,6 +4,7 @@
 // every call that makes or enters one refuses by name.
 
 import { refuseShim } from '../errors.js'
+import { pinNames } from '../pin-names.js'
 import { nodeModule } from './module-proxy.js'
 
 const indirectEval = globalThis.eval
@@ -50,4 +51,13 @@ export function runInNewContext (): never { throw noContext('runInNewContext') }
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/vm.js'
 
-export default nodeModule('vm', { runInThisContext, compileFunction, isContext, Script, createContext, runInContext, runInNewContext })
+// A bundle renames bindings, so the exports carry Node's names as strings.
+export default pinNames(nodeModule('vm', { runInThisContext, compileFunction, isContext, Script, createContext, runInContext, runInNewContext }), {
+  Script: 'Script',
+  compileFunction: 'compileFunction',
+  createContext: 'createContext',
+  isContext: 'isContext',
+  runInContext: 'runInContext',
+  runInNewContext: 'runInNewContext',
+  runInThisContext: 'runInThisContext'
+})
