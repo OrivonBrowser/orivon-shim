@@ -298,7 +298,11 @@ describe('generatePrimeSync', () => {
       expectSameOutcome('generatePrimeSync', bits, options)
     }
     expect(outcome(() => generatePrimeSync(1))).toEqual({ name: 'Error', code: undefined, message: 'error:01800076:bignum routines::bits too small' })
-    expect(outcome(() => generatePrimeSync(2 ** 31 - 1))).toEqual(outcome(() => nodeCrypto.generatePrimeSync(2 ** 31 - 1)))
+    // The guest is Linux: Node 24.11.1 there answers OpenSSL's malloc failure. Node on macOS and Windows answers 'bignum too
+    // long' for the same call, so the host's Node is the claim only on Linux.
+    const linux = { name: 'Error', code: undefined, message: 'error:078C0100:common libcrypto routines::malloc failure' }
+    expect(outcome(() => generatePrimeSync(2 ** 31 - 1))).toEqual(linux)
+    if (process.platform === 'linux') expect(outcome(() => nodeCrypto.generatePrimeSync(2 ** 31 - 1))).toEqual(linux)
   })
 
   it('throws for a request no prime of the size fits, where OpenSSL searches forever or answers a prime of another size', () => {
