@@ -184,7 +184,10 @@ installed when the module loads. [`tests/readline-interface.test.ts`](tests/read
 [`tests/readline-terminal.test.ts`](tests/readline-terminal.test.ts) run each scenario on `node:readline` and on this module
 over a pair of `PassThrough` streams ([`tests/readline-support.ts`](tests/readline-support.ts)) and require the same output
 writes, events, cursor positions and errors; the terminal test includes a corpus of wide, combining and emoji strings and a
-seeded random sample of 2,000.
+seeded random sample of 2,000. One key is not Node's: Ctrl+Z with no `'SIGTSTP'` listener does nothing, as in Node on Windows,
+where Node on Linux and macOS leaves raw mode and stops its process until `SIGCONT`, which a page cannot do to itself. The
+test runs Node's interface with `process.platform` set to `win32` beside this one, and `support.json` files
+`Interface` and `createInterface`, in both modules, as `different`.
 
 **`readline/promises` is Node's, over that interface.** [`readline-promises.ts`](readline-promises.ts) ports `lib/readline/promises.js`
 and `lib/internal/readline/promises.js`: the `Interface` whose `question` returns a promise (settled by the answer, or rejected

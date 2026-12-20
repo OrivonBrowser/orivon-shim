@@ -1457,24 +1457,11 @@ const BaseInterface = class InterfaceBase extends (InterfaceConstructor as unkno
           if (globalThis.process.platform === 'win32') break
           if (this.listenerCount('SIGTSTP') > 0) {
             this.emit('SIGTSTP')
-          } else {
-            globalThis.process.once('SIGCONT', () => {
-              // Don't raise events if stream has already been abandoned.
-              if (!this.paused) {
-                // Stream must be paused and resumed after SIGCONT to catch
-                // SIGINT, SIGTSTP, and EOF.
-                this.pause()
-                this.emit('SIGCONT')
-              }
-              // Explicitly re-enable "raw mode" and move the cursor to
-              // the correct position.
-              // See https://github.com/joyent/node/issues/3295.
-              this[kSetRawMode](true)
-              this[kRefreshLine]()
-            })
-            this[kSetRawMode](false)
-            globalThis.process.kill(globalThis.process.pid, 'SIGTSTP')
           }
+          // With no listener, Node on Linux and macOS leaves raw mode and stops its own process with SIGTSTP until
+          // SIGCONT, which resumes the input, enters raw mode again and redraws the line. A page cannot stop itself
+          // and has no process.kill, so the key does what it does in Node on Windows: nothing, with raw mode, the
+          // listeners on `process` and the line left as they were.
           break
 
         case 'w': // Delete backwards to a word boundary

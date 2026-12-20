@@ -2277,10 +2277,10 @@
       "about": "Reading lines",
       "rows": [
         {
-          "level": "full",
+          "level": "different",
           "members": ["Interface", "createInterface"],
-          "note": "",
-          "report": "",
+          "note": "Ctrl+Z in a terminal interface with no `SIGTSTP` listener leaves the line, raw mode and the listeners on `process` as they are, as Node does on Windows; Node on Linux and macOS leaves raw mode and stops the process until `SIGCONT`, and a page cannot stop itself.",
+          "report": "ctrl-z with no SIGTSTP listener changes nothing",
           "absent": false
         },
         {
@@ -2306,9 +2306,16 @@
       "rows": [
         {
           "level": "full",
-          "members": ["Interface", "Readline", "createInterface"],
+          "members": ["Readline"],
           "note": "",
           "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["Interface", "createInterface"],
+          "note": "Ctrl+Z in a terminal interface with no `SIGTSTP` listener leaves the line, raw mode and the listeners on `process` as they are, as Node does on Windows; Node on Linux and macOS leaves raw mode and stops the process until `SIGCONT`, and a page cannot stop itself.",
+          "report": "ctrl-z with no SIGTSTP listener changes nothing",
           "absent": false
         }
       ]
