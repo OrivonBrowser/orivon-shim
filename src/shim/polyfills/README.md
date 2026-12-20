@@ -190,6 +190,6 @@ seeded random sample of 2,000.
 and `lib/internal/readline/promises.js`: the `Interface` whose `question` returns a promise (settled by the answer, or rejected
 with an `AbortError` when its `signal` fires or Ctrl+C is typed in a terminal), `Readline`, which keeps cursor and clearing
 writes until `commit()` and drops them on `rollback()`, and `createInterface`. `readline.promises` is the same object as
-`require('readline/promises')`. The base's `stream` has no `isWritable`, so `Readline` checks its stream with Node's own test,
-written there over the symbols `readable-stream` and Node's streams share. [`tests/readline-promises.test.ts`](tests/readline-promises.test.ts)
+`require('readline/promises')`. `Readline` checks its stream with Node's own `isWritable`,
+written there over the symbols `readable-stream` and Node's streams share, so it does not depend on the page's `stream`. [`tests/readline-promises.test.ts`](tests/readline-promises.test.ts)
 runs every case on `node:readline/promises` and on this module and requires equal writes, results and whole errors.

@@ -1,7 +1,7 @@
 // `readline/promises`: `Interface`, whose `question` answers with a promise, `Readline`, which keeps cursor and clearing writes
 // until it is committed, and `createInterface`. Node 24.11.1's `readline/promises` and `internal/readline/promises`, with its
-// validators and errors from events-validate.ts. The base's `stream` has no `isWritable`, so the check that a
-// stream can still be written to is Node's own, written here over the same symbols `readable-stream` and Node's streams share.
+// validators and errors from events-validate.ts. The check that a stream can still be written to is Node's own `isWritable`,
+// written here over the same symbols `readable-stream` and Node's streams share, so it does not depend on the page's `stream`.
 //
 // Copyright Joyent, Inc. and other Node contributors.
 //
