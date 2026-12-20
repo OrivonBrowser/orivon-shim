@@ -693,7 +693,7 @@
         {
           "level": "different",
           "members": ["BlockList", "SocketAddress"],
-          "note": "Pure values with Node's methods, errors and rule texts. One sent through `postMessage`, `structuredClone` or `workerData` arrives as a plain object without its methods, where Node's arrives as the class. An IPv6 flow label above 20 bits throws a RangeError, where Node ends the process. The page's `util.inspect` prints either as `{}`.",
+          "note": "Pure values with Node's methods, errors and rule texts. One sent through `postMessage`, `structuredClone` or `workerData` arrives as a plain object without its methods, where Node's arrives as the class. An IPv6 flow label above 20 bits throws a RangeError, where Node ends the process.",
           "report": "one posted to a worker arrives as a plain object",
           "absent": false
         },
@@ -1132,51 +1132,122 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "security",
           "members": ["timingSafeEqual"],
-          "note": "Bring your own constant-time comparison.",
-          "report": "bring your own constant-time compare",
+          "note": "Node's argument checks and errors. It reads every byte of both buffers with no early exit, in JavaScript, and a page gives no constant-time guarantee: do not rely on it against a timing attack.",
+          "report": "not guaranteed constant-time: runs as JavaScript",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": [
-            "KeyObject", "createPrivateKey", "createPublicKey", "createSecretKey", "generateKey",
-            "generateKeySync", "generateKeyPair", "generateKeyPairSync"
-          ],
-          "note": "Keys.",
-          "report": "key objects and key generation are not built",
+          "level": "security",
+          "members": ["generateKey", "generateKeySync", "generateKeyPair", "generateKeyPairSync"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL: keys are made in page memory and nothing is constant-time. Makes HMAC and AES keys and RSA, RSA-PSS, EC (P-256, P-384, P-521, secp256k1), Ed25519 and X25519 key pairs, with Node's options, encodings (PEM, DER, JWK, a passphrase) and errors, and `util.promisify(generateKeyPair)` resolves with both keys as in Node. Ed448, X448, DSA, DH, the post-quantum key types, other curves and explicit curve parameters, an RSA-PSS digest other than SHA-1 and SHA-2, and an RSA key above 16384 bits are refused by name. RSA takes about 0.1 s at 2048 bits and 1 to 4 s at 4096 bits (a laptop), and the synchronous forms hold the page while they search; the callback forms give the page back between steps and ask the platform's Web Crypto for the primes where it takes the key.",
+          "report": "not constant-time: keys are generated as JavaScript",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["scrypt", "scryptSync", "hkdf", "hkdfSync", "argon2", "argon2Sync"],
-          "note": "Key derivation.",
-          "report": "this key derivation is not built",
+          "level": "security",
+          "members": ["KeyObject", "createSecretKey", "createPublicKey", "createPrivateKey"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL: keys sit in page memory and nothing is constant-time. Secret, RSA, RSA-PSS, EC (P-256, P-384, P-521, secp256k1), Ed25519 and X25519 keys are read and written as PEM, DER (PKCS#1, PKCS#8, SEC1, SPKI) and JWK, byte for byte as Node writes them, and a public key can come from an X.509 certificate. Other key types and curves (Ed448, X448, DSA, DH, P-224, Brainpool, JWK `AKP`) and a CryptoKey are refused by name, as are `KeyObject.from` and `toCryptoKey`, which the platform's asynchronous Web Crypto cannot serve. A protected private key is read with a PBES2 or traditional PEM passphrase under AES-CBC or 3DES-CBC and written under those ciphers only. The error of a key that fails to decode has Node's code and message but not OpenSSL's full error stack. A `KeyObject` is accepted wherever Node takes one in `createSign`, `createVerify`, `publicEncrypt`, `publicDecrypt`, `privateEncrypt`, `privateDecrypt`, `createCipheriv`, `createDecipheriv` and `createHmac`. A `KeyObject` does not survive `structuredClone` or `postMessage`: it arrives as an empty object, where Node's arrives as a working key of the same type. Send `key.export()` and read it back with `createSecretKey`, `createPublicKey` or `createPrivateKey`.",
+          "report": "not constant-time: keys are handled as JavaScript",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "security",
+          "members": ["scrypt", "scryptSync", "argon2", "argon2Sync"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL (`@noble/hashes`). Do not assume constant-time behaviour with a secret key. The key is Node's, byte for byte, and takes about 1.1 to 2 times as long. The Sync forms block the page for the whole derivation; the callback forms give it back to its event loop every 10 ms. A key of 512 MiB or more, or a derivation that needs more memory than the page can allocate, fails with `Deriving bits failed`, where Node makes it.",
+          "report": "not constant-time: {0} runs as JavaScript",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["hkdfSync"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL (`@noble/hashes`). Do not assume constant-time behaviour with a secret key. Takes md5, sha1, the sha2 and sha3 digests, ripemd160 and the blake2 digests, by every name Node knows them by; `sm3` and `md5-sha1` refuse by name. A length of 2^32 bytes or more is an error here, where Node's process aborts.",
+          "report": "not constant-time: runs as JavaScript",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["hkdf"],
+          "note": "SubtleCrypto derives with sha1, sha256, sha384 and sha512. Every other digest (md5, sha224, sha512-224, sha512-256, the sha3 digests, ripemd160 and the blake2 digests) runs as JavaScript (`@noble/hashes`), which is not constant-time with a secret key; `sm3` and `md5-sha1` refuse by name. A length of 2^32 bytes or more is an error here, where Node's process aborts.",
+          "report": "refuses sm3 and md5-sha1; sha224 and sha3 run as JavaScript",
+          "absent": false
+        },
+        {
+          "level": "security",
           "members": ["generatePrime", "generatePrimeSync", "checkPrime", "checkPrimeSync"],
-          "note": "Primes.",
-          "report": "prime generation is not built",
+          "note": "Runs as JavaScript over BigInt in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret. A search or a test takes a time that grows quickly with the size: about 3 to 10 times Node's for sizes up to 2048 bits (a 2048-bit prime takes about a second). The callback forms compute in slices of the event loop, not on another thread. `bits` is exact: a request no prime of that size fits (`add` 4 with `rem` 2, or a class whose only members are composite), where Node searches forever or answers a prime of another size, throws `ERR_OUT_OF_RANGE`.",
+          "report": "not constant-time: prime search runs as JavaScript",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["hash", "sign", "verify", "diffieHellman"],
-          "note": "One-shot calls.",
-          "report": "the one-shot call is not built",
+          "level": "security",
+          "members": ["sign", "verify", "diffieHellman"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key: a scalar multiplication takes the same number of steps whatever the scalar, so a signature's time does not grow with the bit length of its nonce, but BigInt arithmetic still takes a time that depends on its values. `sign` and `verify` take RSA keys (PKCS#1 v1.5 and, with `padding` and `saltLength`, PSS), ECDSA keys (P-256, P-384, P-521, secp256k1, with `dsaEncoding` `der` or `ieee-p1363`) and Ed25519 keys, as a `KeyObject`, a PEM, a DER or a JWK, with or without the callback; `diffieHellman` takes EC keys of one curve and X25519 keys. Their arguments and errors are Node's, and an RSA PKCS#1 v1.5 or Ed25519 signature has Node's bytes; an ECDSA or PSS signature differs from Node's by its random nonce or salt, as one of Node's does from the next. The digests are md5, sha1, sha224, sha256, sha384, sha512 and ripemd160: another digest Node has (SHA-3, SHA-512/t, SM3, BLAKE2, SHAKE), X9.31 padding and a CryptoKey are refused by name. The callback runs after the call has returned, on the page's own thread, not a pool's.",
+          "report": "not constant-time: signing runs as JavaScript",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": [
-            "ECDH", "X509Certificate", "Certificate", "encapsulate", "decapsulate", "getCipherInfo",
-            "getCurves", "getFips", "setFips", "setEngine", "secureHeapUsed"
-          ],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "level": "security",
+          "members": ["Certificate"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour. `exportChallenge`, `exportPublicKey` and `verifySpkac`, as static members and as members of an instance (`Certificate` is called with or without `new`), read a SPKAC as OpenSSL reads one: the base64 text, then a SEQUENCE of the public key and challenge, the signature algorithm and the signature. A text that is no SPKAC gives `''` from the two exports and `false` from `verifySpkac`, as in Node. `verifySpkac` checks RSA PKCS#1 v1.5 (md5, sha1, sha224, sha256, sha384, sha512, ripemd160), RSA-PSS with its parameters, ECDSA (sha1 to sha512) and Ed25519 signatures, and answers `false` for an algorithm OpenSSL does not verify. A signature with a SHA-3 or SHA-512/t digest, and a public key of a type the page does not hold (Ed448, X448, DSA, a curve other than P-256, P-384, P-521 and secp256k1, an EC key written with explicit parameters), are refused by name. A SPKAC written in BER with indefinite lengths, or with a challenge made of several pieces, is read as no SPKAC.",
+          "report": "not constant-time: SPKAC checks run as JavaScript",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["encapsulate", "decapsulate"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. RSA keys use RSASVE (the shared key is a random value below the modulus, the ciphertext its power by the public exponent); P-256, P-384, P-521 and X25519 keys use the Diffie-Hellman KEM of RFC 9180 with HKDF over SHA-256, SHA-384, SHA-512 and SHA-256. A ciphertext and shared key made by one side is decapsulated by the other. The key is a `KeyObject`, a PEM, a DER or a JWK, as in Node, and the arguments, results and errors are Node's: secp256k1, Ed25519 and RSA-PSS keys fail with `ERR_CRYPTO_OPERATION_FAILED`, as they do there. So does `encapsulate` with an RSA public key OpenSSL runs no operation with (a modulus above 16384 bits, an exponent not below the modulus, or above 3072 bits of modulus an exponent of more than 64 bits): Node 24.11.1 gives such a key a random shared key and a ciphertext of zeros with no error, which this build does not copy. The callback runs after the call has returned, on the page's own thread, not a pool's. A key the page cannot read (X448, ML-KEM, and the other types `createPublicKey` refuses) cannot be used, and a CryptoKey is refused by name.",
+          "report": "not constant-time: key encapsulation runs as JavaScript",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["X509Certificate"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL: the certificate is read by this package's own DER reader and its signature checked by its own RSA, ECDSA and Ed25519 code, which is not constant-time. Node's class, over PEM or DER, with every property (subject, issuer, subjectAltName, infoAccess, the dates, the three fingerprints, keyUsage, serialNumber, raw, publicKey as a KeyObject, ca) and every method (checkHost, checkEmail, checkIP, checkIssued, checkPrivateKey, verify, toJSON, toString, toLegacyObject), its text forms byte for byte and its errors the OpenSSL ones, held to Node's own on the certificates `tls.rootCertificates` holds and on made ones. Left out, each refused by name: an attribute value that is a BIT STRING or a SEQUENCE (Node itself aborts on it), a certificate whose PEM is encrypted with a passphrase, `verify` of a signature by RSA with sha3 or sha512-224/256, DSA, Ed448 or SM2, of RSA-PSS whose mask digest is not its digest, `publicKey` and `toLegacyObject` of a key on a curve the page does not build (it has P-256, P-384, P-521 and secp256k1), a directory name written in BER (an indefinite length or a constructed string) inside the subjectAltName or the authority key identifier, which OpenSSL reads and the page cannot judge, so `subjectAltName`, `infoAccess`, `ca`, `checkHost`, `checkEmail`, `checkIP` and `checkIssued` of that certificate refuse, and `checkIssued` against an issuer whose key is Ed448, DSA, SM2, ML-DSA or SLH-DSA, or on a curve the page lacks, where the signature algorithm could suit it. An attribute value of a universal type that is no string (a REAL, an ObjectDescriptor, a RELATIVE-OID) is read by Node and refused by the page as no certificate. A name, algorithm or access method that OpenSSL has and the table of 276 this package carries lacks is printed by its dotted number. A KeyObject's text in an error message is the page's. A certificate is not structured-cloned or transferred.",
+          "report": "not constant-time: certificate checks run as JavaScript",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["hash"],
+          "note": "Node 24's one-shot digest over `createHash`, with its output encodings, `outputLength` option and errors, and the algorithms and speed of `createHash`: md5, sha1, sha224, sha256, sha384, sha512 and ripemd160. Any other algorithm, sha3-256 and shake128 among them, throws `Digest method <name> is not supported`.",
+          "report": "{0} is computed in JavaScript, with fewer algorithms",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["ECDH"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. The class `createECDH` makes, with Node's point formats, encodings, errors and `ECDH.convertKey`, for 6 of OpenSSL's 82 curves (prime192v1, prime256v1, secp224r1, secp256k1, secp384r1, secp521r1). A curve OpenSSL has and the page lacks is refused by name.",
+          "report": "not constant-time: key exchange runs as JavaScript",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["getCurves"],
+          "note": "Lists the 6 curves `createECDH` has, sorted as Node sorts its own list of 82.",
+          "report": "lists 6 curves, where Node lists 82",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["getCipherInfo"],
+          "note": "Node's answer, by name or number and with the `keyLength` and `ivLength` options, for the 35 cipher names `createCipheriv` takes: AES in ECB, CBC, CFB, OFB, CTR and GCM, and DES. Any other cipher gives `undefined`, where Node answers for about 130.",
+          "report": "undefined for ciphers createCipheriv does not take",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["getFips", "secureHeapUsed"],
+          "note": "Answer as a Node started with no FIPS provider and no secure heap, which is what a page is: `getFips()` is 0 and the heap is empty.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["setFips", "setEngine"],
+          "note": "`setFips(false)` and `setFips()` do nothing, as in a Node with FIPS off, and `setFips(true)` is refused by name, since a page has no FIPS-validated module. `setEngine` throws `ERR_CRYPTO_ENGINE_UNKNOWN` for every id: a page has no engine, not even the ones OpenSSL has built in.",
+          "report": "turning FIPS on and loading an engine are refused",
           "absent": false
         }
       ]
@@ -1187,7 +1258,7 @@
       "about": "gzip and deflate",
       "rows": [
         {
-          "level": "full",
+          "level": "different",
           "members": [
             "Deflate", "DeflateRaw", "Gunzip", "Gzip", "Inflate", "InflateRaw", "Unzip", "createDeflate",
             "createDeflateRaw", "createGunzip", "createGzip", "createInflate", "createInflateRaw",
@@ -1195,8 +1266,8 @@
             "deflateSync", "deflateRawSync", "gunzipSync", "gzipSync", "inflateSync", "inflateRawSync",
             "unzipSync"
           ],
-          "note": "",
-          "report": "",
+          "note": "`browserify-zlib` over `pako`, not Node's stream classes, so the family differs from Node in these measured ways. `maxOutputLength` is ignored, in the Sync and the callback forms, so nothing caps decompressed output (Node throws `ERR_BUFFER_TOO_LARGE`). `info: true` returns the compressed bytes alone, with no `buffer` or `engine`, and `bytesWritten` reads `undefined`. `params(level, strategy, cb)` never calls back and throws `deflateParams Not supported` as an uncaught error. An option out of range (`level`, `chunkSize`, `windowBits`, `strategy`) throws a plain `Error` with no `code` and the package's wording (`Invalid compression level: 99`), where Node throws a `RangeError` `ERR_OUT_OF_RANGE`; a number for the buffer is a `TypeError` with no `code`, where Node's is `ERR_INVALID_ARG_TYPE`. Zero bytes after a gzip member throw `incorrect header check`, where Node ignores them (other bytes after a member throw in both). The stream classes have no `ZlibBase` in their prototype chain. A stream that fails on bad input emits `error` and no `close`, where Node emits `error` and `close`.",
+          "report": "maxOutputLength, info, params, errors and events differ",
           "absent": false
         },
         {
@@ -1207,37 +1278,44 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["constants"],
-          "note": "On the default export it is a function that refuses when called, so `zlib.constants.Z_BEST_COMPRESSION` reads `undefined`.",
-          "report": "zlib.constants is not built",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["crc32"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": [
             "BrotliCompress", "BrotliDecompress", "createBrotliCompress", "createBrotliDecompress",
-            "brotliCompress", "brotliDecompress", "brotliCompressSync", "brotliDecompressSync"
+            "brotliCompress", "brotliDecompress"
           ],
-          "note": "Brotli.",
-          "report": "brotli is not built",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
+          "members": ["brotliCompressSync", "brotliDecompressSync"],
+          "note": "Node's bytes and errors, from the reference Brotli library as WebAssembly. A page that does not compile a module of that size at once (the main thread of some engines) refuses the call by name until a stream or a callback form has loaded the engine; a Worker, a forked child and Node compile it at once.",
+          "report": "may refuse on a page that cannot compile it at once",
+          "absent": false
+        },
+        {
+          "level": "different",
           "members": [
             "ZstdCompress", "ZstdDecompress", "createZstdCompress", "createZstdDecompress", "zstdCompress",
             "zstdDecompress", "zstdCompressSync", "zstdDecompressSync"
           ],
-          "note": "Zstd.",
-          "report": "zstd is not built",
+          "note": "The zstd 1.5.7 library Node embeds, compiled to WebAssembly: the bytes, the errors and every parameter, flush and pledgedSrcSize are the library's. The engine is 32-bit and has one thread: a windowLog of 31, a chainLog or searchLog of 30, an ldmHashRateLog of 25 and a decoder windowLogMax of 31 are taken and held at the highest value it holds, and nbWorkers, jobSize and overlapLog are taken and left at their defaults, so a frame split over workers is not made. A synchronous call needs a host that compiles WebAssembly synchronously; where it does not, it refuses by name until an asynchronous zstd call has loaded the engine, and a stream made there is built without the engine, so a parameter or a dictionary the library refuses is an `error` event at its first write, where Node throws ERR_ZLIB_INITIALIZATION_FAILED from the constructor.",
+          "report": "held limits and late refusals differ",
           "absent": false
         }
       ]
@@ -1259,29 +1337,36 @@
         {
           "level": "partial",
           "members": ["Buffer"],
-          "note": "Lacks `copyBytesFrom`, a few prototype methods and the `base64url` encoding.",
-          "report": "no base64url encoding",
+          "note": "Every static and prototype method of Node 24, with its argument checks, error codes and messages, the 8 KiB pool and the `base64url` encoding, on the `buffer` package's class. That class keeps its own `_isBuffer` and `TYPED_ARRAY_SUPPORT` and an `isBuffer` that reads `_isBuffer`. Its call form, `Buffer(...)` and `new Buffer(...)`, is the package's own function: it prints no `DEP0005` warning and keeps the package's checks, so an unknown encoding or a negative size throws an error with no `code` and the package's text, `Buffer(NaN)` answers an empty buffer where Node throws `ERR_OUT_OF_RANGE`, a size past 0x7fffffff is refused where Node's limit is `kMaxLength`, and a string or an array is not cut from the pool. A string longer than `kStringMaxLength` is the engine's `RangeError`, where Node throws `ERR_STRING_TOO_LONG`. `util.inspect` shows a buffer's extra properties in full only through Node's own inspector. A transfer through a call the shim does not wrap (the page's own `postMessage`, `structuredClone`, a byte stream) empties every Buffer cut from the pool where Node refuses it with `DataCloneError`; the next small allocation cuts a new pool. The shim's own `MessagePort` and `Worker` refuse it as Node does.",
+          "report": "the class is the buffer package's, with Node's methods",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["kMaxLength"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["transcode"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
           "level": "different",
-          "members": ["kMaxLength"],
-          "note": "Reads 2147483647, where Node 24 reports 9007199254740991.",
-          "report": "the size limit is lower than Node's",
+          "members": ["resolveObjectURL"],
+          "note": "Answers a new `Blob` of the bytes and the type behind a `blob:` URL the page's own `URL.createObjectURL` made, as Node does for its own `blob:nodedata:` URLs, but reads it through a synchronous `XMLHttpRequest`, since a page has no table of its URLs to look in: the thread waits while the bytes are copied. It answers `undefined`, as Node does for a URL it does not know, for a revoked URL, a `blob:nodedata:` URL (the page never makes one), a URL another origin made, a page whose Content-Security-Policy does not let `connect-src` reach `blob:`, and a context with no `XMLHttpRequest`, such as a service worker.",
+          "report": "reads the page's own blob: URLs by a synchronous request",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["transcode", "resolveObjectURL"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
-          "absent": false
-        },
-        {
-          "level": "unsupported",
+          "level": "full",
           "members": ["constants", "kStringMaxLength"],
-          "note": "Read as functions that refuse when called, and are missing from named imports.",
-          "report": "reads a function, not the value",
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]
@@ -1289,52 +1374,45 @@
     {
       "runtime": "node",
       "name": "stream",
-      "about": "Streams, from an older stream package",
+      "about": "Streams: readable-stream 4 with Node 24's additions",
       "rows": [
         {
-          "level": "partial",
-          "members": ["finished", "pipeline"],
-          "note": "Callback forms take streams only: a generator or async-function stage, or an options object such as `{ signal }`, throws. `finished` never calls back for a stream that has already ended.",
-          "report": "generator stages and options are refused",
+          "level": "different",
+          "members": ["Readable", "Writable", "Duplex", "Transform", "PassThrough"],
+          "note": "Node 18's streams from readable-stream 4, with Node 24's `Readable.from`, `fromWeb`, `toWeb`, `Symbol.asyncDispose` and 64 KiB default buffer added, and one object for every caller. A few refusals are worded as Node 18 worded them: a callback that is no function (`map('x')`) and a chunk of the wrong type. `setEncoding` and the `encoding` option decode through the shim's string_decoder, so its differences show: a byte order mark at the start of UTF-8 or UTF-16LE text is dropped, `readableEncoding` keeps `ucs2`, `utf-16le` and `binary` as given where Node says `utf16le` and `latin1`, and an odd last byte of UTF-16LE text becomes U+FFFD where Node drops it. A lone high surrogate at the end of UTF-16LE text becomes U+FFFD too, where Node keeps the surrogate, and a surrogate pair split across three chunks can arrive as one character where Node delivers its two halves as two strings. `_writev` hears `'utf8'` as the encoding of an object-mode chunk where Node's hears `undefined`.",
+          "report": "refusals worded as Node 18 did; string_decoder gaps",
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["Readable", "Writable", "Duplex", "Transform", "PassThrough", "Stream"],
-          "note": "From an older stream package: no `map`, `toArray` or `closed`, and the default buffer is 16 KiB where Node's is 64 KiB. `Readable.from` takes an iterable, an async iterable, a string or a `Buffer`, as Node's does.",
-          "report": "no map or toArray; a smaller default buffer",
+          "level": "different",
+          "members": ["compose", "pipeline", "finished", "promises"],
+          "note": "Take what Node's take, including generator and async function stages, `{ signal }`, `{ end }` and a stream already done. Two refusals are worded by the package: no stream at all (`compose()`, `promises.pipeline` with one stream) gives `ERR_MISSING_ARGS` with a garbled sentence, and a function with no name given as a stream is a `TypeError` with no code.",
+          "report": "two refusals are worded by the package",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": [
-            "compose", "addAbortSignal", "destroy", "duplexPair", "isReadable", "isWritable", "isErrored",
+            "Stream", "addAbortSignal", "destroy", "duplexPair", "isReadable", "isWritable", "isErrored",
             "isDestroyed", "isDisturbed", "getDefaultHighWaterMark", "setDefaultHighWaterMark",
             "_isArrayBufferView", "_isUint8Array", "_uint8ArrayToBuffer"
           ],
-          "note": "These read `undefined`.",
-          "report": "reads undefined, so a call is a TypeError",
-          "absent": true
-        },
-        {
-          "level": "unsupported",
-          "members": ["promises"],
-          "note": "Reads `undefined`: use `stream/promises`.",
-          "report": "reads undefined: import stream/promises",
-          "absent": true
+          "note": "",
+          "report": "",
+          "absent": false
         }
       ]
     },
     {
       "runtime": "node",
       "name": "stream/promises",
-      "about": "The promise forms of pipeline and finished",
+      "about": "The promise forms of pipeline and finished, the promises object of stream",
       "rows": [
         {
-          "level": "partial",
+          "level": "different",
           "members": ["pipeline", "finished"],
-          "note": "`pipeline` rejects a generator or async function stage and an options object (`{ signal }`, `{ end }`), and `finished` rejects `{ signal }`, each by name, before it takes a stream.",
-          "report": "generator stages and signal are rejected by name",
+          "note": "The same object as `stream.promises`: a generator or async function stage, `{ signal }`, `{ end }` and a stream already done work as in Node. A function with no name given as a stream is a `TypeError` with no code, and `pipeline` with one stream says `ERR_MISSING_ARGS` with a garbled sentence.",
+          "report": "two refusals are worded by the package",
           "absent": false
         }
       ]
@@ -1353,21 +1431,45 @@
         },
         {
           "level": "partial",
-          "members": ["EventEmitter", "once", "listenerCount"],
-          "note": "`once` ignores `{ signal }`, the `captureRejections` option is ignored, an unhandled `'error'` has no `code`, and `listenerCount(event, listener)` ignores its second argument.",
-          "report": "once ignores signal; captureRejections is ignored",
+          "members": ["EventEmitter", "once"],
+          "note": "Both are Node's down to the errors, with two differences. The message of the error an `'error'` event with no listener throws for a value that is not an `Error` quotes the value as the page's `util.inspect` writes it, which is Node's for every value but those `util.inspect`'s row names: a settled `Promise`, for one, is written `Promise { <pending> }` where Node writes its value; the `code` and `context` are Node's. And the abort listener `once` puts on its `signal`, whatever the emitter, and its event listener on an `EventTarget`, are listeners like any other: they do not hear an abort, or an event, that an earlier listener stopped with `stopImmediatePropagation()`, which Node's still hear, and a `once` so stopped never settles.",
+          "report": "some error texts and a stopped abort or event differ",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": [
-            "on", "getEventListeners", "getMaxListeners", "setMaxListeners", "addAbortListener",
-            "EventEmitterAsyncResource", "errorMonitor", "captureRejections", "captureRejectionSymbol",
-            "usingDomains"
-          ],
-          "note": "These read `undefined`.",
-          "report": "reads undefined, so a call is a TypeError",
-          "absent": true
+          "level": "full",
+          "members": ["listenerCount"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["errorMonitor", "captureRejections", "captureRejectionSymbol", "usingDomains"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["on", "addAbortListener"],
+          "note": "The listener that ends `on` (its `signal`) or runs for `addAbortListener` is an ordinary `abort` listener, so an earlier listener that calls `stopImmediatePropagation()` on the event keeps it from running; Node's cannot be stopped.",
+          "report": "an abort listener can be stopped by an earlier one",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["getEventListeners", "getMaxListeners", "setMaxListeners"],
+          "note": "A platform `EventTarget` keeps its listeners where a page cannot read them, so `getEventListeners` answers `[]` for one. It also never warns of a leak: `setMaxListeners` keeps the number on the target and `getMaxListeners` reads it back (0 for an `AbortSignal`, else the default of every emitter), but nothing counts against it. An emitter is answered exactly.",
+          "report": "an EventTarget's listeners cannot be listed or counted",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["EventEmitterAsyncResource"],
+          "note": "Built on the shim's `AsyncResource`: its ids are the shim's own, its `asyncResource` has no hidden properties, and an async hook is never told of it. `emit` runs each listener in the context the emitter was made in, as Node's does.",
+          "report": "async ids are the shim's own, no async hooks",
+          "absent": false
         }
       ]
     },
@@ -1384,43 +1486,97 @@
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["callbackify", "deprecate", "debuglog", "isDeepStrictEqual"],
-          "note": "`callbackify` passes a falsy rejection as `null`. `deprecate` warns once through `console.error`, never `process.emitWarning`. `debuglog` is active only if `NODE_DEBUG` matched when the module loaded. `isDeepStrictEqual` returns `true` for two different `URL`s and two `WeakSet`s.",
-          "report": "small differences in warnings and deep equality",
+          "level": "different",
+          "members": ["isDeepStrictEqual"],
+          "note": "Node's own comparison, but for three things. A `CryptoKey` is compared as a plain object, so two different keys are equal, where Node compares the algorithm, the usages and the key. A platform object whose state the engine keeps, such as an `Event` or an `AbortSignal`, is compared by its own properties, which hold none of that state, so two different Events and an aborted and a live signal are equal, where Node's classes keep the state in own symbol properties and call them unequal. A typed array of more than 65,536 elements is compared by its bytes and symbols and not asked for named own properties (the engine lists every index of a typed array with them), so two such arrays that differ only in a named property are equal.",
+          "report": "two different CryptoKeys or Events compare equal",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["callbackify", "deprecate"],
+          "note": "`deprecate` warns through `process.emitWarning`, so what is printed is that function's. Its fourth argument, `useEmitSync`, has no effect.",
+          "report": "",
           "absent": false
         },
         {
           "level": "different",
-          "members": ["format"],
-          "note": "Predates Node 12: `%s` of a plain object prints `[object Object]` and of an array `1,2`, and `%i`, `%f`, `%o`, `%O` and `%c` print literally.",
-          "report": "format specifiers differ from Node",
+          "members": ["format", "formatWithOptions"],
+          "note": "Node's own. An argument that prints through `inspect` prints as `inspect` prints it, so it differs where `inspect` does.",
+          "report": "an argument printed by inspect differs where inspect does",
           "absent": false
         },
         {
           "level": "different",
           "members": ["inspect"],
-          "note": "Misprints `Map`, `Set` and class names. `inspect.custom` and `inspect.defaultOptions` read `undefined`.",
-          "report": "objects print differently from Node",
+          "note": "Node's own engine, including `inspect.custom`, `inspect.defaultOptions`, `inspect.colors` and `inspect.styles`. A script cannot read what the engine reads. A Promise always prints `<pending>`. A live Proxy is read through its traps, so a Proxy of a Map, a Set or a Date prints as `Map {}`, `Set {}` or `Date {}`, of a class as `[Function: A]` and of an Error as `[Error: x]` without its stack, and one whose `get` trap throws makes `inspect` throw; `showProxy` prints its target. A Map or Set iterator and a WeakMap or WeakSet print `<items unknown>`, and an object with no prototype that a class made is named `Object`. An object made on the Map or Set iterator prototype prints as an iterator, and a frozen null-prototype object tagged `Module` prints as a namespace. A platform class that Node prints through an inspector of its own prints as `Name {}` (`Blob`, `File`, `Headers`, `FormData`, `AbortController`, `AbortSignal`, `TextEncoder`, `TextDecoder`, `MessageChannel`, `ReadableStream`, `Response`, `Request`, `CryptoKey`) and an `Event` as `Event { isTrusted: [Getter] }`. A `DOMException` has no `stack` in Chromium, so it prints in brackets with no frames. The page's `URL` and `URLSearchParams` print as Node prints them, but `showHidden` adds no `[Symbol(context)]` to a `URL`.",
+          "report": "a Promise, Proxy, iterator or platform class differs",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
+          "members": ["stripVTControlCharacters", "styleText", "debuglog", "debug"],
+          "note": "`debuglog` reads `NODE_DEBUG` once, when the module loads, as Node reads it at start; `debug` is the same function. `styleText` takes `process.stdout` and `process.stderr` as the streams it checks.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
           "members": ["types"],
-          "note": "The same object as `util/types`.",
+          "note": "The same object as `util/types`, so each check answers as it does there.",
           "report": "see util/types",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
+          "members": ["MIMEType", "MIMEParams", "diff", "parseEnv"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["getCallSites"],
+          "note": "`getCallSites` reads the stack text the page's engine writes, so a position is the line and column of the script the page loaded (a bundle), `scriptId` is a number this build gives each script, and no more frames come back than the page's `Error.stackTraceLimit` allows, which this build never changes. A function V8 named from an assignment to a capitalised object (`Foo.run = function () {}`) reads as `run`. `options.sourceMap` is checked and has no effect: the page has no source map to read.",
+          "report": "positions are the bundle's, no script ids",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["setTraceSigInt"],
+          "note": "`setTraceSigInt` checks where it is called (a thread refuses, as in Node) and keeps nothing: no SIGINT reaches a page.",
+          "report": "does nothing: no SIGINT reaches a page",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["parseArgs"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
           "members": [
-            "formatWithOptions", "stripVTControlCharacters", "styleText", "toUSVString", "parseArgs",
-            "parseEnv", "getSystemErrorName", "getSystemErrorMap", "getSystemErrorMessage", "getCallSites",
-            "diff", "setTraceSigInt", "MIMEType", "MIMEParams", "aborted", "transferableAbortController",
-            "transferableAbortSignal", "debug", "_errnoException", "_exceptionWithHostPort"
+            "toUSVString", "getSystemErrorName", "getSystemErrorMap", "getSystemErrorMessage",
+            "_errnoException", "_exceptionWithHostPort"
           ],
-          "note": "Each reads as a function that refuses when called, so a test such as `if (util.styleText)` is true and the call then refuses.",
-          "report": "not built: a call throws by name",
+          "note": "The error table is Linux x64's, the platform this package reports, whatever system the page runs on.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["aborted"],
+          "note": "Resolves when the signal aborts while `resource` is alive, holding `resource` weakly. It stops listening when an earlier listener of the same abort event calls `stopImmediatePropagation()`, where Node's keeps listening.",
+          "report": "stopped by an earlier listener's stopImmediatePropagation",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["transferableAbortController", "transferableAbortSignal"],
+          "note": "The signal is marked and validated as Node does, but posting one through a `MessagePort` still throws the platform's `DataCloneError`: `postMessage` is the platform's, and its structured clone cannot carry an `AbortSignal`.",
+          "report": "posting the signal through a MessagePort still throws",
           "absent": false
         }
       ]
@@ -1459,10 +1615,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["isAsyncFunction", "isGeneratorFunction", "isNativeError"],
-          "note": "`isAsyncFunction` and `isGeneratorFunction` are `false` for an `async function*`, and `isNativeError` is `true` for `Object.create(Error.prototype)`.",
-          "report": "wrong for async generators and look-alike errors",
+          "note": "`isAsyncFunction` and `isGeneratorFunction` read the function's source text. `isNativeError` is `Error.isError`; an engine without it is asked through a structured clone, which answers `false` for an error with no built-in `Error` in its prototype chain, one whose `name` is a getter that throws and one whose `cause` cannot be cloned.",
+          "report": "",
           "absent": false
         },
         {
@@ -1473,9 +1629,23 @@
           "absent": false
         },
         {
+          "level": "full",
+          "members": ["isFloat16Array"],
+          "note": "`false` for every value in an engine that has no `Float16Array`.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["isCryptoKey"],
+          "note": "Asks the platform's `CryptoKey`, so a Proxy of a key is not one, where Node's check passes a Proxy through and answers `true`. `false` for every value in an engine that has no `CryptoKey`.",
+          "report": "false for a Proxy of a key",
+          "absent": false
+        },
+        {
           "level": "unsupported",
-          "members": ["isCryptoKey", "isFloat16Array", "isKeyObject"],
-          "note": "Refuse by name.",
+          "members": ["isKeyObject"],
+          "note": "Refuses by name.",
           "report": "not built: a call throws by name",
           "absent": false
         }
@@ -1973,8 +2143,8 @@
         {
           "level": "different",
           "members": ["markAsUntransferable", "isMarkedAsUntransferable"],
-          "note": "The mark is recorded and `postMessage` never consults it, so a marked `ArrayBuffer` in a `transferList` is transferred anyway.",
-          "report": "a marked buffer is still transferred",
+          "note": "The `postMessage` of this module's ports and a `Worker`'s `transferList` refuse a marked object with `DataCloneError`, as Node's do. `structuredClone` and the page's own `postMessage` never read the mark, so a marked `ArrayBuffer` transferred there is transferred anyway.",
+          "report": "only this module's ports and Worker read the mark",
           "absent": false
         },
         {
