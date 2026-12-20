@@ -318,6 +318,18 @@ a copy of its namespace. The plugin answers a `require-call` of a local row with
 wrapper (the `orivon-shim-require` namespace) that exports the default when it is a function or an
 object, and a copy of the namespace only when a module has no default.
 
+**A bundle keeps the names of what a module exports only where the module pins them.** A function is named after
+its binding, esbuild renames a binding that collides with another module's (`ok` becomes `ok2`, `Interface` becomes
+`Interface2`) and a minified build renames every one, so `fn.name`, `util.inspect` of an instance and a stack frame
+read wrong in a port's bundle. A module gives each function and class it exports Node's name with
+[`pinNames`](../pin-names.ts), as a string no bundler touches. `tests/bundled-names.test.ts` bundles every module of
+`module-map.ts` alone, plain and minified, with `keepNames` off, walks what it exports (functions, classes, their
+static and prototype methods, the functions inside an exported object) and compares each `.name` with Node's, so
+a module that adds an export it does not pin fails there, and so does a module added to the table. Where Node's own
+name is an accident (an empty string, `deprecated`, `wrappedFn`) the shim's may be Node's or the member's key. A
+module that legitimately differs is an entry of the test's `NODE_NAME_EXCEPTIONS`, with the reason and the
+`support.json` row that says so.
+
 **What it may depend on.** Node's own modules, and `import type` from `esbuild`.
 **What it must never import.** Any other file of this repository, Orivon's [`src/broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker)
 or `electron`. `is-shim-source.ts` treats this directory as build tooling: a module here resolves
