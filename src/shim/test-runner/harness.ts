@@ -8,7 +8,6 @@
 // runtime emits it, ends it the same way.
 
 import { createHook, executionAsyncId } from 'async_hooks'
-import { relative } from 'path/posix'
 import { clearTimeout, setTimeout } from './real-timers.js'
 import { kCancelledByParent } from './constants.js'
 import { ERR_TEST_FAILURE } from './errors.js'
@@ -16,7 +15,7 @@ import { getCallerLocation } from './caller-location.js'
 import { createGlobalOptions, type GlobalOptions, type TestRunnerOptions } from './options.js'
 import { Suite, Test, testResources } from './test.js'
 import { type TestsStream } from './tests-stream.js'
-import { pinName, reporterScope, withResolvers } from './utils.js'
+import { pinName, reportedFile, reporterScope, withResolvers } from './utils.js'
 
 const kGenericUserError = 1
 
@@ -105,21 +104,72 @@ function createTestTree (rootTestOptions: object, globalOptions: GlobalOptions):
   return { root, harness }
 }
 
+/** Where an error came from, as far as the page can tell. */
+export interface ErrorOrigin {
+  /** The test the callback that returned just before the error was reported belongs to (none when it belongs to no test), or nothing when no callback did. */
+  ended: () => { test: Test | undefined } | undefined
+  /** True for an event of the page itself (`error`, `unhandledrejection`), which the page reports by itself whatever the runner does. */
+  fromPage: boolean
+}
+
+/** The tests that are running, the innermost of each branch: started, not finished, with no running subtest. */
+function runningTests (root: Test): Test[] {
+  const found: Test[] = []
+  const walk = (parent: Test): void => {
+    let deeper = false
+    for (const subtest of parent.subtests as Test[]) {
+      if (subtest.startTime === null || subtest.finished) continue
+      deeper = true
+      walk(subtest)
+    }
+    if (!deeper && parent !== root) found.push(parent)
+  }
+  walk(root)
+  return found
+}
+
 /**
  * The handler for an uncaught exception or an unhandled rejection: it fails the test that the error came from,
  * or says so in a diagnostic when the test has already ended or the error came from no test.
+ *
+ * Node finds the test by the async id the error was raised under. A page raises a timer's throw once the callback has
+ * returned, so the id is the callback's only through `origin.ended`; a rejection carries no id at all, and is charged to
+ * the test that is running (several running at once: a diagnostic, since none can be told from another).
  */
-export function createProcessEventHandler (eventName: string, rootTest: Test): (err: unknown) => void {
+export function createProcessEventHandler (eventName: string, rootTest: Test, origin: ErrorOrigin): (err: unknown) => void {
+  const report = (msg: string): void => {
+    rootTest.diagnostic(msg)
+    rootTest.harness.success = false
+    rootTest.config.setExitCode(kGenericUserError)
+  }
+
   return (err) => {
     if (rootTest.harness.bootstrapPromise) {
       // Something went wrong during the asynchronous part of starting the runner. It is not set up, so all that is left is to throw.
+      if (origin.fromPage) return
       throw err
     }
 
-    const test = testResources.get(executionAsyncId())
+    let test: Test | undefined = testResources.get(executionAsyncId())
+    if (test === undefined) {
+      const ended = origin.ended()
+      if (ended !== undefined) {
+        test = ended.test
+      } else if (origin.fromPage) {
+        const running = runningTests(rootTest)
+        if (running.length > 1) {
+          report('Error: A resource generated asynchronous activity while ' +
+            `${String(running.length)} tests were running, so the runner cannot tell which one it came from. ` +
+            `This activity created the error "${String(err)}" which triggered an ${eventName} event, caught by the test runner.`)
+          return
+        }
+        test = running[0]
+      }
+    }
 
     // An error from a reporter is thrown, not charged to a test.
     if (test === reporterScope()) {
+      if (origin.fromPage) return
       throw err
     }
 
@@ -131,7 +181,7 @@ export function createProcessEventHandler (eventName: string, rootTest: Test): (
         const name = test.hookType ? `Test hook "${String(test.hookType)}"` : `Test "${String(test.name)}"`
         let locInfo = ''
         if (test.loc) {
-          const relPath = relative(rootTest.config.cwd, test.loc.file)
+          const relPath = reportedFile(rootTest.config.cwd, test.loc.file)
           locInfo = ` at ${relPath}:${String(test.loc.line)}:${String(test.loc.column)}`
         }
 
@@ -145,9 +195,7 @@ export function createProcessEventHandler (eventName: string, rootTest: Test): (
           `triggered an ${eventName} event, caught by the test runner.`
       }
 
-      rootTest.diagnostic(msg)
-      rootTest.harness.success = false
-      rootTest.config.setExitCode(kGenericUserError)
+      report(msg)
       return
     }
 
@@ -164,7 +212,18 @@ function forgetResources (test: Test): void {
   }
 }
 
+/** What a page's `error` event carries as the error: the thrown value, or an error made of its message when the page withholds it (a script of another origin). */
+function errorOfEvent (event: { error?: unknown, message?: unknown }): unknown {
+  return event.error ?? new Error(typeof event.message === 'string' && event.message !== '' ? event.message : 'Script error.')
+}
+
 function setupProcessState (root: Test, globalOptions: GlobalOptions, harness: any): void {
+  // The test the callback that returned last belongs to. A page reports what a timer threw once its callback has
+  // returned, and the hook's `destroy` has forgotten the callback by then, so `after` takes the test while the
+  // callback is still known and keeps it until the next microtask checkpoint, which comes after the report.
+  // `Promise.resolve().then` is the page's own: the shim's wrappers leave a native promise alone, where a
+  // `queueMicrotask` here would be one more callback for this hook to see.
+  let lastEnded: { test: Test | undefined } | undefined
   const hook = createHook({
     init (asyncId: number, _type: string, triggerAsyncId: number, resource: unknown) {
       if (resource instanceof Test) {
@@ -178,6 +237,11 @@ function setupProcessState (root: Test, globalOptions: GlobalOptions, harness: a
         testResources.set(asyncId, parent)
       }
     },
+    after (asyncId: number) {
+      const ended = { test: testResources.get(asyncId) as Test | undefined }
+      lastEnded = ended
+      void Promise.resolve().then(() => { if (lastEnded === ended) lastEnded = undefined })
+    },
     destroy (asyncId: number) {
       testResources.delete(asyncId)
     }
@@ -185,8 +249,16 @@ function setupProcessState (root: Test, globalOptions: GlobalOptions, harness: a
 
   hook.enable()
 
-  const exceptionHandler = createProcessEventHandler('uncaughtException', root)
-  const rejectionHandler = createProcessEventHandler('unhandledRejection', root)
+  const ended = (): { test: Test | undefined } | undefined => lastEnded
+  const exceptionHandler = createProcessEventHandler('uncaughtException', root, { ended, fromPage: false })
+  const rejectionHandler = createProcessEventHandler('unhandledRejection', root, { ended, fromPage: false })
+  // What a timer throws and a promise leaves unhandled reaches the page as an event, not `process`. The handlers
+  // leave the event as it is, so the console and the page's own listeners still see the error.
+  const pageException = createProcessEventHandler('uncaughtException', root, { ended, fromPage: true })
+  const pageRejection = createProcessEventHandler('unhandledRejection', root, { ended, fromPage: true })
+  const onPageError = (event: { error?: unknown, message?: unknown }): void => { pageException(errorOfEvent(event)) }
+  const onPageRejection = (event: { reason?: unknown }): void => { pageRejection(event.reason) }
+  const pageEvents = globalOptions.pageEvents
 
   let ending: Promise<void> | undefined
   const exitHandler = (kill?: unknown): Promise<void> => {
@@ -207,14 +279,21 @@ function setupProcessState (root: Test, globalOptions: GlobalOptions, harness: a
         kCancelledByParent
       ))
 
-      hook.disable()
-      if (globalOptions.processEvents) {
-        globalThis.process.removeListener('uncaughtException', exceptionHandler)
-        globalThis.process.removeListener('unhandledRejection', rejectionHandler)
-        globalThis.process.removeListener('beforeExit', exitHandler)
+      try {
+        // Before the hook comes off, so a timer a test mocked is put back under the hook's wrapper and the wrapper then goes too.
+        globalOptions.afterRun?.()
+      } finally {
+        hook.disable()
+        if (globalOptions.processEvents) {
+          globalThis.process.removeListener('uncaughtException', exceptionHandler)
+          globalThis.process.removeListener('unhandledRejection', rejectionHandler)
+          globalThis.process.removeListener('beforeExit', exitHandler)
+        }
+        pageEvents?.removeEventListener('error', onPageError)
+        pageEvents?.removeEventListener('unhandledrejection', onPageRejection)
+        forgetResources(root)
+        harness.ended.resolve()
       }
-      forgetResources(root)
-      harness.ended.resolve()
     })()
     return ending
   }
@@ -224,6 +303,8 @@ function setupProcessState (root: Test, globalOptions: GlobalOptions, harness: a
     globalThis.process.on('unhandledRejection', rejectionHandler)
     globalThis.process.on('beforeExit', exitHandler)
   }
+  pageEvents?.addEventListener('error', onPageError)
+  pageEvents?.addEventListener('unhandledrejection', onPageRejection)
 
   // Every test has settled: end the run once no other test has been declared in the next tick.
   let exitTimer: unknown
@@ -372,6 +453,15 @@ export function createHarness (options: TestRunnerOptions = {}): Harness {
   }
 }
 
+const afterDefaultRun: Array<() => void> = []
+
+/** Asks the harness `node:test` itself uses to call `callback` once, when its run has ended. */
+export function onDefaultRunEnd (callback: () => void): void {
+  afterDefaultRun.push(callback)
+}
+
 /** The harness `node:test` itself uses: made on first call, reporting with `spec` to `process.stdout`. */
-export const defaultHarness: Harness = createHarness()
+export const defaultHarness: Harness = createHarness({
+  afterRun: () => { for (const callback of afterDefaultRun.splice(0)) callback() }
+})
 export const { test, suite, before, after, beforeEach, afterEach } = defaultHarness

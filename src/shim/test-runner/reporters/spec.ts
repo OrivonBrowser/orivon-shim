@@ -3,9 +3,8 @@
 
 import assert from 'assert'
 import { Transform } from 'stream'
-import { relative } from 'path/posix'
 import { colors } from '../colors.js'
-import { pinName } from '../utils.js'
+import { pinName, reportedFile } from '../utils.js'
 import { kSubtestsFailed } from '../constants.js'
 import { getCoverageReport } from '../coverage-report.js'
 import { formatTestReport, indent, reporterColorMap, reporterUnicodeSymbolMap, type ReportedTest } from './utils.js'
@@ -37,7 +36,7 @@ export default class SpecReporter extends Transform {
       const formattedErr = formatTestReport('test:fail', test)
 
       if (test.file) {
-        const relPath = relative(this.#cwd, test.file)
+        const relPath = reportedFile(this.#cwd, test.file)
         const location = `test at ${relPath}:${String(test.line)}:${String(test.column)}`
         results.push(location)
       }

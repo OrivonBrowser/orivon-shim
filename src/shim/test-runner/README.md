@@ -37,12 +37,29 @@ touching the module's singleton or `process`.
 root ends the run one timer tick after its last declared test has reported (and on `beforeExit`, where the runtime emits it). A
 test declared by a timer that fires after that, or by code that awaits something slower than a tick, is not part of the run.
 
+**What a page's `process` is, for a run.** `process.argv` and `process.execArgv` are empty, so the root has no location and no entry
+file, `spec` lists the failed tests with the summary, and a snapshot file needs `setResolveSnapshotPath`. `process.stdout` is a stream
+over the console: every write is one console line (the `dot` reporter's dots arrive one per line), it has no `columns` or
+`getColorDepth`, and a reporter colours its output only when `FORCE_COLOR` is set in `process.env`. The page's `process` emits neither
+`exit` nor `beforeExit`, and `os.hostname()` answers the page's host, which `junit` writes as `hostname`. These are what a page is,
+not gaps the runner waits on to close.
+
 **A page cannot follow an `await`.** Node finds the test a call belongs to by the async id of the code that made it, and its
 async hooks follow every promise. The shim's `async_hooks` carries a context only through the synchronous run of a callback
 (`AsyncResource#runInAsyncScope`), so a `test()`, `it()` or `describe()` called from the synchronous part of a test, suite or hook
 body belongs to it, and one called after an `await` there belongs to the root. `t.test(...)` and `t.before(...)` name their
-test and are not affected. An uncaught exception or unhandled rejection that belongs to a still-running test is reported as a
-diagnostic on the root, since the page cannot say which test caused it.
+test and are not affected.
+
+**An error a running test leaves behind fails the test.** Node finds the test an `uncaughtException` or `unhandledRejection`
+belongs to by the async id it was raised under. A page raises neither on `process`: what a timer throws and what a promise
+leaves unhandled are its `error` and `unhandledrejection` events, so `harness.ts` listens to both from the first test to the end
+of the run (`pageEvents` of `createHarness` names another target, or `false` for none; a throw from `process.nextTick` or
+`setImmediate` reaches the `process` listener the shim calls, and is charged by the same rule). The page reports a timer's throw once
+its callback has returned, so the harness's async hook keeps the test that callback belongs to until the next microtask:
+the error fails that test with `uncaughtException`, or is a diagnostic of the run when the test has ended, as in Node. An error with
+no such callback behind it, and every rejection (a native promise reports no async id), is charged to the test that is running when
+the event comes: the innermost one, and a diagnostic naming none when several run at once. The handlers never cancel or stop an event: the console and the app's own
+handlers still see the error. The listeners come off when the run ends, so an error that comes after it reaches the page alone.
 
 **What the command line decides in Node is an option here.** `--test-only`, `--test-name-pattern`, `--test-skip-pattern`,
 `--test-timeout`, `--test-concurrency` and `--test-reporter` are not read; `createHarness()` takes them as `only`,
@@ -69,7 +86,8 @@ through the plugin and holds every name to Node's.
 
 **`getCallerLocation` reads the stack text.** Node reads the call stack in C++; here the frame text of an `Error` is parsed, so a
 test's `file`, `line` and `column` are those of the engine's own frames (a bundle's URL in a page). A frame of code made by
-`eval` or `new Function` has no file, and the test has no location, as in Node.
+`eval` or `new Function` has no file, and the test has no location, as in Node. A report prints a path relative to the working
+directory and a URL as it stands (`utils.ts`'s `reportedFile`): `path/posix.relative` of a URL loses a slash of its scheme.
 
 **`mock.timers` replaces members of the page and of two modules, and the runner keeps real time.** `enable()` assigns the mock
 functions to `globalThis` (`setTimeout`, `clearTimeout`, `setInterval`, `clearInterval`, `setImmediate`, `clearImmediate`, `Date`)
@@ -77,3 +95,8 @@ and to the members of `timers` and `timers/promises` that carry the same names, 
 puts the members back by assignment, and removes one that did not exist before. The runner's own timers (a test's timeout,
 `t.waitFor`, the tick that ends a run) call `real-timers.ts`, never the page's current functions, so a test that mocks time does
 not stop its own timeout. `scheduler.wait` and `timers/promises.setInterval` are replaced only where `timers/promises` has them.
+
+**The module's `mock` is reset when the run ends.** A test's `t.mock` is reset when the test ends. `node:test`'s own `mock` is not,
+in Node, since the process exits where the run does; a page keeps running, and a test that throws before its `mock.timers.reset()`
+would leave `setTimeout` mocked for the page's life. `index.ts` registers a reset with the default harness (`onDefaultRunEnd`), which
+calls it from the root's end (`afterRun` of `createHarness`), before the async hook's timer wrappers come off so they go with it.

@@ -3,6 +3,7 @@
 // counted, and the scope that tells an error from a reporter from an error in a test.
 
 import { AsyncResource } from 'async_hooks'
+import { isAbsolute, relative } from 'path/posix'
 import { ERR_TEST_FAILURE, kIsNodeError, type TestFailureError } from './errors.js'
 
 /** Node's `kEmptyObject`: a frozen object with no prototype, for an options argument left out. */
@@ -154,4 +155,13 @@ export function addAbortListener (signal: AbortSignal, listener: () => void): { 
 export function pinName<T extends object> (named: T, name: string): T {
   Object.defineProperty(named, 'name', { value: name, configurable: true })
   return named
+}
+
+/**
+ * A test's file as a report prints it: relative to the working directory when it is a path, as it is for every test Node
+ * runs. In a page it is the URL of the script that declared the test, which `relative` would break
+ * (`https:/host/app.js`), so it is printed as it stands.
+ */
+export function reportedFile (cwd: string, file: string): string {
+  return isAbsolute(file) ? relative(cwd, file) : file
 }
