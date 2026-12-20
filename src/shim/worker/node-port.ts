@@ -31,6 +31,7 @@ import { refuseUncloneable } from '../uncloneable.js'
 import { refuseUntransferable } from '../untransferable.js'
 import { codedError } from '../node-errors.js'
 import { mapDeep } from './deep-map.js'
+import { Fifo } from './fifo.js'
 
 const INTERNAL = Symbol('orivon.node-message-port')
 
@@ -66,10 +67,33 @@ function toRaw (item: unknown): unknown {
   return item instanceof NodeMessagePort ? item.rawPort() : item
 }
 
-/** Runs `task` in a task of its own, after the microtasks and the timers already due: a delivery is never synchronous with the post that caused it. */
+/** The tasks waiting for the bell, and the platform channel that rings it once for each: made on the first delivery, and kept. */
+const tasks: Array<() => void> = []
+let bell: MessageChannel | undefined
+
+/** Holds a Node process open while a task waits and not otherwise (the platform's own ports have no `ref`). */
+function holdBell (held: boolean): void {
+  const port = bell?.port1 as { ref?: () => void, unref?: () => void } | undefined
+  if (held) port?.ref?.()
+  else port?.unref?.()
+}
+
+/**
+ * Runs `task` in a task of its own, after the microtasks and the timers already due: a delivery is never synchronous
+ * with the post that caused it. Every task of the realm rings one platform channel, which makes a task cost one
+ * message instead of a channel; a task is taken off the list before it runs, so one that throws does not stop the rest.
+ */
 function nextTask (task: () => void): void {
-  const bell = new MessageChannel()
-  bell.port1.onmessage = () => { bell.port1.close(); task() }
+  if (bell === undefined) {
+    bell = new MessageChannel()
+    bell.port1.onmessage = () => {
+      const next = tasks.shift()
+      if (tasks.length === 0) holdBell(false)
+      next?.()
+    }
+    holdBell(false)
+  }
+  if (tasks.push(task) === 1) holdBell(true)
   bell.port2.postMessage(null)
 }
 
@@ -97,7 +121,7 @@ export class NodeMessagePort extends EventEmitter {
   readonly #onActive?: ((active: boolean) => void) | undefined
   readonly #domListeners = new Map<string, Map<DomListener, (...args: any[]) => void>>()
   /** What has reached this port and no one has read, as `event.data` carries it (ports in it are still web ports). */
-  readonly #queue: unknown[] = []
+  readonly #queue = new Fifo<unknown>()
   /** The other end of a pair that has not left this realm, and for life the end it was made with. */
   #peer: NodeMessagePort | undefined
   #twin: NodeMessagePort | undefined
@@ -321,7 +345,7 @@ export class NodeMessagePort extends EventEmitter {
     const twin = this.#twin
     const through = twin === undefined ? undefined : twin.#port
     if (through === undefined || this.#queue.length === 0) return
-    for (const entry of this.#queue.splice(0)) {
+    for (const entry of this.#queue.drain()) {
       try { through.postMessage(entry, portsIn(entry)) } catch { /* the twin has left already: nothing can carry it */ }
     }
   }

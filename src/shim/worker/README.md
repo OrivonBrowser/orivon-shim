@@ -211,7 +211,9 @@ is what both agree on, so that is the only form used here.
 
 **A `NodeMessagePort` owns the queue of what has reached it and nobody has read** (`node-port.ts`).
 A started port delivers from the queue, one message to a task so what a listener awaits has run
-before the next one is called; `receiveMessageOnPort` takes from it with `takeMessage()`, the one
+before the next one is called (every task of a realm rings one platform channel the realm keeps, `nextTask`, and the
+queue takes from its front in constant time, `fifo.ts`: a channel per task cost 30 s for 200k messages in
+Chromium where the platform's own channel takes 1.2 s, and an array's `shift` is quadratic in a backlog); `receiveMessageOnPort` takes from it with `takeMessage()`, the one
 reader of the queue. A web port delivers only by event, so the wrapper reads its port into the
 queue once it is started or `receiveMessageOnPort` asks, and not before: a port that crossed a
 realm answers `receiveMessageOnPort` with what it has already received since the first ask, never
