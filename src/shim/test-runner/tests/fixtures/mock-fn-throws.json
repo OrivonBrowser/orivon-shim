@@ -1,0 +1,31 @@
+{
+ "thrown": {
+  "threw": {
+   "name": "RangeError",
+   "message": "nope"
+  }
+ },
+ "recorded": [
+  {
+   "keys": [
+    "arguments",
+    "error",
+    "result",
+    "stack",
+    "target",
+    "this"
+   ],
+   "plainObject": true,
+   "arguments": [
+    1
+   ],
+   "error": {
+    "name": "RangeError",
+    "message": "nope"
+   },
+   "stackIsError": true,
+   "stackName": "Error",
+   "thisIs": "undefined"
+  }
+ ]
+}

@@ -10,9 +10,9 @@ import { clearTimeout, setTimeout } from 'timers'
 import { fileURLToPath } from 'url'
 import { types } from 'util'
 import assert from 'assert'
-import { refuseShim } from '../errors.js'
 import { getAssertionMap } from './assert.js'
 import { getCallerLocation } from './caller-location.js'
+import { MockTracker } from './mock.js'
 import {
   kAborted,
   kCallbackAndPromisePresent,
@@ -275,8 +275,9 @@ export class TestContext {
     return this.#assert
   }
 
-  get mock (): never {
-    throw refuseShim('test.TestContext.mock', 'unimplemented', 't.mock is not built: MockTracker has not been ported yet.')
+  get mock (): MockTracker {
+    this.#test.mock ??= new MockTracker()
+    return this.#test.mock
   }
 
   runOnly (value: unknown): void {

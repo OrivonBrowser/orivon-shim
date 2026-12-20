@@ -1,0 +1,8 @@
+{
+ "keepsValue": 5,
+ "afterSet": [
+  6,
+  3
+ ],
+ "afterReset": 5
+}

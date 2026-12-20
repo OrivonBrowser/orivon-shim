@@ -63,6 +63,17 @@ export function validateNumber (value: unknown, name: string, min?: number, max?
   }
 }
 
+export function validateBoolean (value: unknown, name: string): asserts value is boolean {
+  if (typeof value !== 'boolean') throw invalidArgType(name, 'boolean', value)
+}
+
+/** Node's `validateInteger`: a number with no fraction in `min` to `max`, by default the safe integers. */
+export function validateInteger (value: unknown, name: string, min = Number.MIN_SAFE_INTEGER, max = Number.MAX_SAFE_INTEGER): asserts value is number {
+  if (typeof value !== 'number') throw invalidArgType(name, 'number', value)
+  if (!Number.isInteger(value)) throw outOfRange(name, 'an integer', value)
+  if (value < min || value > max) throw outOfRange(name, `>= ${min} && <= ${max}`, value)
+}
+
 /** An integer from 0, or from 1 when `positive`, up to 2^32 - 1. */
 export function validateUint32 (value: unknown, name: string, positive = false): asserts value is number {
   if (typeof value !== 'number') throw invalidArgType(name, 'number', value)

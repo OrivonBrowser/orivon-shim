@@ -1,0 +1,48 @@
+{
+ "className": "MockTracker",
+ "keys": [],
+ "protoNames": [
+  "constructor",
+  "timers",
+  "fn",
+  "method",
+  "getter",
+  "setter",
+  "property",
+  "reset",
+  "restoreAll"
+ ],
+ "lengths": {
+  "fn": [
+   0,
+   "fn"
+  ],
+  "method": [
+   2,
+   "method"
+  ],
+  "getter": [
+   2,
+   "getter"
+  ],
+  "setter": [
+   2,
+   "setter"
+  ],
+  "property": [
+   3,
+   "property"
+  ],
+  "reset": [
+   0,
+   "reset"
+  ],
+  "restoreAll": [
+   0,
+   "restoreAll"
+  ]
+ },
+ "timersIsGetter": "function",
+ "timersStable": true,
+ "timersClass": "MockTimers"
+}

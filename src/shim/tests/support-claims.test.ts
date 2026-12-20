@@ -305,12 +305,12 @@ describe('where a member works but not as Node does', () => {
 
 // missing-e
 describe('node:test and node:test/reporters', () => {
-  it('node:test has Node\'s 15 names in Node\'s order, mock and snapshot not built yet', async () => {
+  it('node:test has Node\'s names in Node\'s order, snapshot not built yet', async () => {
     const { def } = await loadSurface('test')
     const nodeTest = require('node:test') as Record<string, unknown>
     const have = Object.keys(def).filter((name) => name !== 'default')
-    expect(have).toEqual(Object.keys(nodeTest).filter((name) => name !== 'mock' && name !== 'snapshot'))
-    expect(def.mock).toBeUndefined()
+    expect(have).toEqual(Object.keys(nodeTest).filter((name) => name !== 'snapshot'))
+    expect(typeof def.mock).toBe('object')
     expect(def.snapshot).toBeUndefined()
   })
 

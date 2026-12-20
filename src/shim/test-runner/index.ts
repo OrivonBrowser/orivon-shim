@@ -6,6 +6,7 @@
 import { registerBuiltin } from '../polyfills/cjs-builtins.js'
 import { register } from './assert.js'
 import { after, afterEach, before, beforeEach, suite, test } from './harness.js'
+import { MockTracker } from './mock.js'
 import { run } from './runner.js'
 
 export { after, afterEach, before, beforeEach, run, suite, test }
@@ -17,6 +18,18 @@ export const { skip, todo, only } = test
 export const assert = { __proto__: null, register } as { register: typeof register }
 
 Object.assign(test, { after, afterEach, before, beforeEach, describe: suite, it: test, run, suite, test })
+let lazyMock: MockTracker | undefined
+
+/** `mock`: the module's own tracker, made on first read; a test's `t.mock` is a tracker of its own. */
+Object.defineProperty(test, 'mock', {
+  configurable: true,
+  enumerable: true,
+  get () {
+    lazyMock ??= new MockTracker()
+    return lazyMock
+  }
+})
+
 Object.defineProperty(test, 'assert', {
   configurable: true,
   enumerable: true,

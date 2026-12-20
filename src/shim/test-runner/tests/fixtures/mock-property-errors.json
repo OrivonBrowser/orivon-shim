@@ -1,0 +1,73 @@
+{
+ "objectString": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_TYPE",
+   "message": "The \"object\" argument must be of type object. Received type string ('x')"
+  }
+ },
+ "objectNull": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_TYPE",
+   "message": "The \"object\" argument must be of type object. Received null"
+  }
+ },
+ "objectFunction": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_TYPE",
+   "message": "The \"object\" argument must be of type object. Received function "
+  }
+ },
+ "nameNumber": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_TYPE",
+   "message": "The \"propertyName\" argument must be one of type string or symbol. Received type number (1)"
+  }
+ },
+ "missing": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_VALUE",
+   "message": "The argument 'propertyName' is not a property of the object. Received 'b'"
+  }
+ },
+ "inherited": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_VALUE",
+   "message": "The argument 'propertyName' is not a property of the object. Received 'a'"
+  }
+ },
+ "readOnlyRead": 2,
+ "readOnlyMockImplementation": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_VALUE",
+   "message": "The argument 'propertyName' cannot be set. Received 'fixed'"
+  }
+ },
+ "readOnlySet": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_VALUE",
+   "message": "The argument 'propertyName' cannot be set. Received 'fixed'"
+  }
+ },
+ "computedRead": 9,
+ "computedMock": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_VALUE",
+   "message": "The argument 'propertyName' cannot be set. Received 'computed'"
+  }
+ },
+ "computedRestore": {
+  "threw": {
+   "name": "TypeError",
+   "message": "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, [object Object]"
+  }
+ }
+}

@@ -2149,8 +2149,15 @@
           "absent": false
         },
         {
+          "level": "partial",
+          "members": ["mock"],
+          "note": "`mock.fn`, `method`, `getter`, `setter`, `property`, `reset` and `restoreAll` record calls and restore as Node's do, and `t.mock` is reset when its test ends. `mock.module` refuses by name: it hooks the module loader, and a page has none. `mock.timers` is not built yet and refuses by name.",
+          "report": "mock.module refuses, mock.timers is not built",
+          "absent": false
+        },
+        {
           "level": "unsupported",
-          "members": ["mock", "snapshot"],
+          "members": ["snapshot"],
           "note": "Not built yet: the member reads `undefined`.",
           "report": "not built",
           "absent": true

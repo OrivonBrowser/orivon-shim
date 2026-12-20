@@ -1,0 +1,15 @@
+{
+ "sameObject": true,
+ "className": "MockTracker",
+ "keys": [],
+ "during": "mocked in test",
+ "subtestOwnTracker": true,
+ "inSubtest": "mocked in subtest",
+ "afterSubtest": "mocked in test",
+ "property": 99,
+ "afterTest": [
+  true,
+  "original",
+  1
+ ]
+}
