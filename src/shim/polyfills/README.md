@@ -375,7 +375,10 @@ continuation, an `await` or an I/O callback. Node tells `after` only when a time
 returns, so the domain is still entered when `process._fatalException` takes an error the callback threw; the page's hooks tell
 `after` as the callback unwinds, which would leave the domain first. The `after` that leaves a domain therefore keeps the stack
 it left and the capture callback, and the error, if one comes straight after, puts that stack back before the domain's handler
-runs; the next hook event or the end of the microtask drops it. A timer's callback that throws is the page's own uncaught
-error and never reaches `process._fatalException`, so no domain hears it. [`tests/domain.test.ts`](tests/domain.test.ts) runs
-each scenario in a page and in a Node beside it, and [`tests/domain-inert.test.ts`](tests/domain-inert.test.ts) holds the
-evaluation to changing nothing.
+runs; the next hook event or the end of the microtask drops it. Only a timer, an immediate, a tick and a microtask do that: an
+`AsyncResource` scope tells `after` from a `finally` in Node as well, so an error thrown inside one is not the domain's. A
+timer's callback that throws is the page's own uncaught error and never reaches `process._fatalException`, so no domain hears
+it; the page's `error` event, which `install` listens for, ends the domains such a throw left entered, as Node's
+`_errorHandler` does for every uncaught error. [`tests/domain.test.ts`](tests/domain.test.ts) runs each scenario in a page and in a Node beside it,
+[`tests/domain-page-error.test.ts`](tests/domain-page-error.test.ts) holds the page's `error` event to ending a domain, and
+[`tests/domain-inert.test.ts`](tests/domain-inert.test.ts) holds the evaluation to changing nothing.

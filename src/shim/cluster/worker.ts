@@ -51,6 +51,8 @@ export function createWorkerClass (): WorkerClass {
     }
     return undefined
   }
+  // A bundler renames this binding when it collides with another module's (`Worker4`) and a minifier renames every one: the property keeps Node's name.
+  Object.defineProperty(Worker, 'name', { value: 'Worker', configurable: true })
   Object.setPrototypeOf(Worker.prototype, EventEmitter.prototype)
   Object.setPrototypeOf(Worker, EventEmitter)
   const prototype = Worker.prototype as unknown as ClusterWorker

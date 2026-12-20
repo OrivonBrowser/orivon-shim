@@ -18,7 +18,8 @@ or of a file `lib/internal/repl/` holds, with Node's notice at its top and its p
 `../polyfills/readline-interface.js` (the `Interface` and its symbols), `readline-history.js`, `readline-callbacks.js`,
 `readline-utils.js`, `events-validate.js` (Node's error shapes), `tty.js` and `cjs-builtins.js`; the shim's own modules by their
 names (`readline`, `vm`, `domain`, `fs`, `path`, `util`, `console`, `module`), which a page build aliases as every other shim
-folder's imports are; `acorn` and `acorn-walk`.
+folder's imports are; `acorn` and `acorn-walk`. `acorn` is pinned exactly to the version Node vendors (`process.versions.acorn`):
+what `isValidSyntax` and `isRecoverableError` accept is that parser's grammar, and a later release refuses inputs Node accepts.
 
 ## What it must never import
 

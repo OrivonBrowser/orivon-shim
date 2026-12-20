@@ -18,7 +18,8 @@
 // timer, an immediate, a tick and a microtask. A native promise's continuation, an `await` and any I/O callback never carry
 // one (the engine does not tell a hook of them). A throw from a timer callback never reaches the domain either: the page
 // reports it to its own error handling and not through `process._fatalException`, which is where the domain takes errors
-// from, as it does for one from a tick, an immediate and an event handler. `useDomainTrampoline` and the DEP0097 warning of
+// from, as it does for one from a tick, an immediate and an event handler. What Node's `_errorHandler` ends, the domains a
+// throw left entered, the page's `error` event ends. `useDomainTrampoline` and the DEP0097 warning of
 // `MakeCallback` belong to native code, which a page has none of.
 
 import { EventEmitter } from 'events'
@@ -111,12 +112,17 @@ function setStack (next: Domain[]): void {
   exported._stack = stack = next
 }
 
+/** The types of resource that are a callback of the event loop itself: a timer, an immediate, a tick and a microtask. */
+const LOOP_CALLBACKS: ReadonlySet<string> = new Set(['Timeout', 'Immediate', 'TickObject', 'Microtask'])
+
 /**
  * What a callback that ends by throwing needs. Node tells a hook's `after` only when a timer's, a tick's or an immediate's
  * callback returns, so the domain is still entered when `process._fatalException` takes the error. The page tells `after`
  * as the callback unwinds (async-hooks-registry.ts), which leaves the domain before the error is delivered. So the
  * `after` that leaves a domain keeps the stack it left and keeps the capture callback, and the error, if one comes, puts
  * that stack back before it goes to the domain; the next hook event of any kind, or the end of the microtask, drops it.
+ * Only the loop's own callbacks do that: `AsyncResource#runInAsyncScope` tells `after` from a `finally` in Node as well, so
+ * an error thrown inside the scope finds no domain entered there, and is the program's.
  */
 let left: { readonly stack: Domain[] } | null = null
 
@@ -162,6 +168,23 @@ function domainUncaughtExceptionClear (): void {
   updateExceptionCapture()
 }
 
+/** The part of the page's global object the module listens on: a window, or a worker's scope. */
+interface PageEvents {
+  addEventListener?: (type: 'error', listener: (event: { target?: unknown }) => void, capture: boolean) => void
+}
+
+/**
+ * An error the page reports itself (a timer callback, a DOM or `MessagePort` listener, a script) is not taken through
+ * `process._fatalException`, so no domain's `_errorHandler` ends the domains it left entered. Node clears the stack for
+ * every uncaught error, so here the page's `error` event does. An `error` event of a resource that failed to load is heard
+ * in the capture phase too and is no uncaught error: its target is the element, not the page.
+ */
+function onPageError (event: { target?: unknown }): void {
+  const target = event.target
+  if (target !== undefined && target !== null && target !== globalThis) return
+  domainUncaughtExceptionClear()
+}
+
 /** Everything Node's module does as it loads, done once, at the first `Domain`. */
 function install (): void {
   if (installed) return
@@ -182,7 +205,8 @@ function install (): void {
   })
   currentDomain = null
 
-  const pairing = new Map<number, WeakReference<Domain>>()
+  /** The resources made inside a domain: its reference, and whether the resource is a callback of the event loop. */
+  const pairing = new Map<number, { readonly domain: WeakReference<Domain>, readonly loop: boolean }>()
   const vmPromises = new WeakMap<object, Domain>()
   createHook({
     init (asyncId: number, type: string, _triggerAsyncId: number, resource: object) {
@@ -190,7 +214,7 @@ function install (): void {
       const current = proc.domain
       if (current !== null && current !== undefined) {
         // If this operation is created while in a domain, let's mark it.
-        pairing.set(asyncId, (current as unknown as Record<symbol, WeakReference<Domain>>)[kWeak]!)
+        pairing.set(asyncId, { domain: (current as unknown as Record<symbol, WeakReference<Domain>>)[kWeak]!, loop: LOOP_CALLBACKS.has(type) })
         // Promises from other contexts should not have a domain property as it can be used to escape the sandbox.
         if (type !== 'PROMISE' || resource instanceof Promise) {
           Object.defineProperty(resource, 'domain', {
@@ -211,18 +235,18 @@ function install (): void {
       if (current !== undefined) { // Enter domain for this cb.
         // The domain is taken from the reference, which the resource's `domain` property keeps from being collected; the
         // reference is made strong so that it cannot be collected before the `after` hook.
-        current.incRef()
-        current.get()?.enter()
+        current.domain.incRef()
+        current.domain.get()?.enter()
       }
     },
     after (asyncId: number) {
       const current = pairing.get(asyncId)
       if (current !== undefined) { // Exit domain for this cb.
-        const domain = current.get()
-        current.decRef()
+        const domain = current.domain.get()
+        current.domain.decRef()
         const entered = stack.slice()
         domain?.exit()
-        if (domain !== undefined) {
+        if (domain !== undefined && current.loop) {
           left = { stack: entered }
           updateExceptionCapture()
           void Promise.resolve().then(forgetLeft)
@@ -260,6 +284,9 @@ function install (): void {
       if (listeners.length === 1 && listeners[0] === domainUncaughtExceptionClear) host.removeListener(name, domainUncaughtExceptionClear)
     }
   })
+
+  // Capture, so the app's own `error` listeners find no domain left entered by the throw they hear.
+  ;(globalThis as unknown as PageEvents).addEventListener?.('error', onPageError, true)
 
   patchEmitter()
 }

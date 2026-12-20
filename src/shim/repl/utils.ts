@@ -67,6 +67,9 @@ export const globalBuiltins = new Set<string>()
 function Recoverable (this: { err: unknown }, err: unknown): void {
   this.err = err
 }
+// The names Node's functions have: a bundler renames a binding that collides with another module's and a minifier renames
+// every one, but neither touches the value of a property.
+Object.defineProperty(Recoverable, 'name', { value: 'Recoverable', configurable: true })
 Object.setPrototypeOf(Recoverable.prototype, SyntaxError.prototype)
 Object.setPrototypeOf(Recoverable, SyntaxError)
 const RecoverableClass = Recoverable as unknown as new (err: unknown) => SyntaxError & { err: unknown }
@@ -355,6 +358,7 @@ export function isValidSyntax (input: string): boolean {
     }
   }
 }
+Object.defineProperty(isValidSyntax, 'name', { value: 'isValidSyntax', configurable: true })
 
 /**
  * Checks if some provided code represents an object literal. This is helpful to prevent confusing repl code evaluations
@@ -1013,6 +1017,8 @@ export function completeOnEditorMode (callback: (error: unknown, result?: [strin
     callback(null, [result, completeOn])
   }
 }
+// Node's is an arrow function assigned to a member of the prototype, which has no name.
+Object.defineProperty(completeOnEditorMode, 'name', { value: '', configurable: true })
 
 export function addCommonWords (completionGroups: string[][]): void {
   // Only words which do not yet exist as global property should be added to this list.

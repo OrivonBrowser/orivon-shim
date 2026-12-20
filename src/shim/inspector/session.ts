@@ -101,3 +101,7 @@ export class Session extends EventEmitter {
   }
 }
 
+
+// The name Node's class has: a bundler renames a binding that collides with another module's (`Session2`) and a minifier
+// renames every one, but neither touches the value of a property.
+Object.defineProperty(Session, 'name', { value: 'Session', configurable: true })

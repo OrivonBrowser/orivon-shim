@@ -46,6 +46,19 @@ describe('Recoverable and isValidSyntax', () => {
     expect(cases.map((c) => shim.isValidSyntax(c))).toEqual(cases.map((c) => nodeRepl.isValidSyntax(c)))
   })
 
+  it('isValidSyntax answers as Node does on the 80 inputs and on inputs only the parser\'s version decides', async () => {
+    const shim = (await import('../repl.js')).default as unknown as typeof nodeRepl
+    // Node 24.11.1 vendors acorn 8.15.0, which accepts each of the first five and refuses the last two; later releases of the
+    // parser refuse the first five, so the answer follows the version the package pins.
+    const byVersion = [
+      'class A extends B { constructor () { new super() } }', 'async (a)(b) => c', 'switch (x) { case 1: using y = z }', '() => {} ? 1 : 2', 'a => {} ** 2',
+      '({ __proto__: 1, __proto__: 2 }).x', 'for (using of of []) ;'
+    ]
+    const cases = [...INPUTS, ...byVersion, '"use strict" in x; with (a) {}', 'x = 1']
+    expect(cases.map((c) => shim.isValidSyntax(c))).toEqual(cases.map((c) => nodeRepl.isValidSyntax(c)))
+    expect(byVersion.map((c) => shim.isValidSyntax(c))).toEqual([true, true, true, true, true, false, false])
+  })
+
   it('the module has the names Node\'s has, with the same modes', async () => {
     const shim = (await import('../repl.js')).default as unknown as typeof nodeRepl
     expect(Object.keys(shim)).toEqual(Object.keys(nodeRepl))
