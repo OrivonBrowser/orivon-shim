@@ -1,9 +1,10 @@
 // `vm` contexts: a registry of the objects made contexts, and the engine that runs code in one.
 //
 // A context here is the page's own realm with a scope in front of it. A script runs as a direct `eval` inside two
-// `with` statements (vm-scope.ts), so a free name in it is looked up on the sandbox first and the page's own globals
-// are never found. `var` declarations and functions end up as properties of the sandbox, `let`, `const` and `class`
-// bindings in a record of the context that later scripts read first (vm-source.ts says how the text is prepared).
+// `with` statements (vm-scope.ts), so a free name in it is looked up on the sandbox first. A name that is a property of
+// the page's global then reads as `undefined`, and a top-level `let`, `const` or `class` of a page script, which is no
+// property of it, is found. `var` declarations and functions end up as properties of the sandbox, `let`, `const` and
+// `class` bindings in a record of the context that later scripts read first (vm-source.ts says how the text is prepared).
 // Nothing of the page's is hidden from the code that runs: the intrinsics are the page's, and `orivon`, `fetch` and the
 // DOM are reachable by `this.constructor.constructor('return globalThis')()`. This is not a security boundary, and it
 // needs the site's policy to allow `'unsafe-eval'`.

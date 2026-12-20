@@ -298,3 +298,66 @@ describe('where a member works but not as Node does', () => {
     expect(seen).toEqual([3])
   })
 })
+
+/** The note of the row of support.json that holds `member` of `vm`. */
+function vmNote (member: string): string {
+  const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ name: string, rows: Array<{ members: string[], note: string }> }> }
+  const row = table.modules.find((module) => module.name === 'vm')?.rows.find((candidate) => candidate.members.includes(member))
+  if (row === undefined) throw new Error(`support.json has no vm row for ${member}`)
+  return row.note
+}
+
+/** The part of a docs page that starts with `start` and ends at a line break (a table row) or a blank line (a paragraph), on one line. */
+function pageLine (path: string, start: string): string {
+  const text = readFileSync(new URL(path, import.meta.url), 'utf8')
+  const from = text.indexOf(start)
+  if (from < 0 || (from > 0 && text[from - 1] !== '\n')) throw new Error(`${path} has no line or paragraph starting ${start}`)
+  const end = path.endsWith('README.md') ? text.indexOf('\n\n', from) : text.indexOf('\n', from)
+  return text.slice(from, end < 0 ? undefined : end).replace(/\s+/g, ' ')
+}
+
+/** The places that state what a vm context finds by name, each with the line a reader meets there. */
+function vmContextStatements (): Record<string, string> {
+  return {
+    'support.json': vmNote('createContext'),
+    'table-3g': pageLine('../../../docs/compatibility/table-3g-running-code.md', '| `vm.createContext`'),
+    'table-2a': pageLine('../../../docs/compatibility/table-2a-node-modules.md', '| `vm` |'),
+    'polyfills/README': pageLine('../polyfills/README.md', '**A `vm` context is a scope')
+  }
+}
+
+describe('what a vm context reads from the page, and where its import() goes', () => {
+  it('a property of the page\'s global reads as undefined in a context where Node throws, and a page script\'s top-level let, const and class are found by name', async () => {
+    const shim = await import('../polyfills/vm.js')
+    const nodeVm = await import('node:vm')
+    const page = globalThis as Record<string, unknown>
+    page.vmClaimProperty = 'PROPERTY'
+    // A script, not eval text: its top-level bindings join the global lexical record and are no property of the global.
+    nodeVm.runInThisContext('const vmClaimConst = "CONST"; let vmClaimLet = "LET"; class VmClaimClass { static tag = "CLASS" }')
+    try {
+      expect([page.vmClaimConst, page.vmClaimLet, page.VmClaimClass]).toEqual([undefined, undefined, undefined])
+      for (const name of ['vmClaimProperty', 'fetch', 'process']) {
+        expect(shim.runInNewContext(name), name).toBeUndefined()
+        expect(shim.runInNewContext(`typeof ${name}`), name).toBe('undefined')
+        expect(() => nodeVm.runInNewContext(name), name).toThrow(expect.objectContaining({ name: 'ReferenceError', message: `${name} is not defined` }))
+        expect(nodeVm.runInNewContext(`typeof ${name}`), name).toBe('undefined')
+      }
+      expect(shim.runInNewContext('vmClaimConst')).toBe('CONST')
+      expect(shim.runInNewContext('vmClaimLet')).toBe('LET')
+      expect(shim.runInNewContext('VmClaimClass.tag')).toBe('CLASS')
+      expect(shim.runInNewContext('typeof vmClaimConst')).toBe('string')
+      for (const name of ['vmClaimConst', 'vmClaimLet', 'VmClaimClass']) {
+        expect(() => nodeVm.runInNewContext(name), name).toThrow(expect.objectContaining({ name: 'ReferenceError', message: `${name} is not defined` }))
+        expect(nodeVm.runInNewContext(`typeof ${name}`), name).toBe('undefined')
+      }
+    } finally {
+      delete page.vmClaimProperty
+    }
+    for (const [place, text] of Object.entries(vmContextStatements())) {
+      expect(text, place).toContain('is a property of the page\'s global')
+      expect(text, place).toContain('reads as `undefined`')
+      expect(text, place).toContain('Node throws ReferenceError')
+      expect(text, place).toContain('top-level `let`, `const` or `class` of a page script is found by name')
+    }
+  })
+})

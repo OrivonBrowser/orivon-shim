@@ -1,7 +1,9 @@
 // What a `vm` context's code sees as its global scope. Two objects stand in front of the page's global: the
 // context's global (what `this` and `globalThis` are, and the first `with` object a free name meets), and a guard
-// behind it (the second) that keeps a name the context does not hold from reaching the page's own globals and from
-// creating one. Neither is a security boundary: code can still reach the page by the page's own intrinsics
+// behind it (the second) that answers `undefined` for a name the context does not hold but the page's global has as a
+// property, so the page's value is not reached by name, and that takes an undeclared assignment into the sandbox. A
+// page script's top-level `let`, `const` or `class` is no property of the page's global, so the guard never sees it and
+// the name is found. Neither object is a security boundary: code can still reach the page by the page's own intrinsics
 // (`({}).constructor.constructor('return globalThis')()`), and the module's note says so.
 
 import { RESERVED_PREFIX } from './vm-source.js'
@@ -154,7 +156,8 @@ export function createGlobal (state: ScopeState, pageEval: unknown): object {
 
 /**
  * The scope behind the context's global: it holds the names a script assigns to (an undeclared assignment creates a
- * property of the sandbox), and the names of the page's own globals, which read as `undefined` instead of the page's value.
+ * property of the sandbox), and the names of the properties of the page's global, which read as `undefined` instead of
+ * the page's value. A page script's top-level `let`, `const` or `class` is not among them: the name is found.
  */
 export function createGuard (state: ScopeState): object {
   return new Proxy(Object.create(null) as object, {

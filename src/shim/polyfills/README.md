@@ -130,7 +130,7 @@ paths and over every kind of value that is no path.
 [`vm-context.ts`](vm-context.ts) keeps a registry of the objects `createContext` made contexts and the engine that runs
 code in one: a script runs as a direct `eval` inside two `with` statements ([`vm-scope.ts`](vm-scope.ts)), the first over a
 proxy of the sandbox (so `this`, `globalThis` and a free name all read and write it) and the second over a guard that
-keeps the page's own globals out of reach by name and lets an undeclared assignment create a property of the sandbox.
+answers for a name that is a property of the page's global: it reads as `undefined` there (Node throws ReferenceError), and an undeclared assignment creates a property of the sandbox. A top-level `let`, `const` or `class` of a page script is found by name, since it is no property of the global.
 `acorn` ([`vm-source.ts`](vm-source.ts)) reads each script once: `var` and function declarations end on the sandbox
 (the functions through a second evaluation of their text alone, so they exist before the script runs), `let`, `const` and
 `class` bindings stay in the context for later scripts through closures made beside the declaration, and a dynamic
