@@ -115,6 +115,28 @@ describe('a thread moves a port the runtime\'s copy of worker_threads wrapped', 
   })
 })
 
+describe('a thread that posted and closed before its port is moved', () => {
+  it('leaves everything it posted for the port of a context, which hears it in order when started, as in Node', async () => {
+    thread((wt) => {
+      const { port } = wt.workerData as { port: { postMessage: (value: unknown) => void, close: () => void } }
+      for (const letter of ['a', 'b', 'c']) port.postMessage(letter)
+      port.close()
+      wt.parentPort?.postMessage('done')
+    })
+    const { port1, port2 } = new shimWt.MessageChannel()
+    const worker = new Worker('/app.js', { workerData: { port: port2 }, transferList: [port2 as never] })
+    expect(await messageFrom(worker)).toBe('done')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const moved = shimWt.moveMessagePortToContext(port1 as never, shimVm.createContext({}))
+    const heard: unknown[] = []
+    ;(moved as { onmessage: unknown }).onmessage = (event: { data: unknown }) => { heard.push(event.data) }
+    moved.start()
+    await vi.waitFor(() => { expect(heard).toEqual(['a', 'b', 'c']) })
+    moved.close()
+    await worker.terminate()
+  })
+})
+
 describe('one copy of worker_threads wraps a port and another moves it', () => {
   it('moves a port another copy wrapped, and moves on a port of a context another copy made', async () => {
     const { port1, port2 } = new shimWt.MessageChannel()

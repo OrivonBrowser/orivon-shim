@@ -219,6 +219,32 @@ describe('delivery to the port of a context', () => {
     await wait(50)
     return seen
   })
+  same('delivers what reached the port before its other end closed, moved at once and started 50 ms later', async (kit) => {
+    const { port1, port2 } = new kit.wt.MessageChannel()
+    track(port1)
+    track(port2)
+    port2.postMessage('a')
+    port2.close()
+    const result = kit.wt.moveMessagePortToContext(port1, kit.vm.createContext({})) as any
+    track(result)
+    const got: unknown[] = []
+    result.onmessage = (event: { data: unknown }) => got.push(event.data)
+    await wait(50)
+    result.start()
+    await wait(50)
+    return { got, after: kit.wt.receiveMessageOnPort(result as never) }
+  })
+  same('moves a port whose other end closed with a message unread, and reads it', async (kit) => {
+    const { port1, port2 } = new kit.wt.MessageChannel()
+    track(port1)
+    track(port2)
+    port2.postMessage('a')
+    port2.close()
+    await wait(50)
+    const result = kit.wt.moveMessagePortToContext(port1, kit.vm.createContext({})) as any
+    track(result)
+    return [kit.wt.receiveMessageOnPort(result as never), kit.wt.receiveMessageOnPort(result as never)]
+  })
   same('delivers to two ports of one context, each its own', async (kit) => {
     const context = kit.vm.createContext({})
     const first = moved(kit, context)
