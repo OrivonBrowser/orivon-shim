@@ -120,6 +120,34 @@ describe('the port moveMessagePortToContext returns', () => {
     const { result, original } = moved(kit)
     return [result === original, typeof original.on, original instanceof kit.wt.MessagePort]
   })
+  same('cannot be constructed or called from script, with anything or nothing, nor extended', (kit) => {
+    const { result } = moved(kit)
+    const attempt = (make: () => unknown): string => { try { return typeof make() } catch (error) { return `${(error as Error).constructor.name} ${(error as { code: string }).code} ${(error as Error).message}` } }
+    const Ctor = result.constructor
+    return [
+      attempt(() => new Ctor()),
+      attempt(() => new Ctor({})),
+      attempt(() => new Ctor({ takeMessage: () => ({ message: 'forged' }), detach: () => undefined, rawPort: () => undefined })),
+      attempt(() => Ctor()),
+      attempt(() => Ctor.call({})),
+      attempt(() => { class Derived extends Ctor {} return new Derived() }),
+      [Ctor.name, Ctor.length, Object.getPrototypeOf(result) === Ctor.prototype, result instanceof Ctor, Ctor.prototype.constructor === Ctor]
+    ]
+  })
+  same('is not made by an object that only has its prototype: no method answers it, and no function takes it for a port', (kit) => {
+    const { result } = moved(kit)
+    const forged = Object.create(Object.getPrototypeOf(result)) as any
+    const other = new kit.wt.MessageChannel()
+    track(other.port1)
+    track(other.port2)
+    const attempt = (make: () => unknown): string => { try { return String(make()) } catch (error) { return `${(error as Error).constructor.name} ${(error as { code: string }).code} ${(error as Error).message}` } }
+    return [
+      ['postMessage', 'start', 'close', 'ref', 'unref', 'hasRef'].map((name) => attempt(() => forged[name](1))),
+      attempt(() => kit.wt.receiveMessageOnPort(forged)),
+      attempt(() => call(kit, forged, kit.vm.createContext({}))),
+      attempt(() => other.port1.postMessage('x', [forged]))
+    ]
+  })
   same('answers ref, unref and close with nothing, and hasRef with whether it holds the process', (kit) => {
     const { result } = moved(kit)
     const first = result.hasRef()

@@ -36,9 +36,11 @@ class ContextMessageEvent {
 // Kept under Node's names: a bundle renames a class whose name another module of the bundle already holds.
 Object.defineProperty(ContextMessageEvent, 'name', { value: 'MessageEvent', configurable: true })
 
-/** The channel a port stands on. */
+/** The channel a port stands on; a method called on an object that is no such port is refused as Node's native one is. */
 function channelOf (port: object): NodeMessagePort {
-  return wrapperOf(port) as NodeMessagePort
+  const channel = wrapperOf(port)
+  if (channel === undefined) throw new TypeError('Illegal invocation')
+  return channel
 }
 
 /** The ports of a context that were moved on: Node's native port still answers `hasRef()` with `true` there, whatever it was. */
@@ -98,7 +100,18 @@ export class ContextMessagePort extends HandleWrap {
   }
 }
 
-Object.defineProperty(ContextMessagePort, 'name', { value: 'MessagePort', configurable: true })
+/**
+ * What a script reaches as `port.constructor`. Node's native class cannot be called or constructed from script, and a
+ * port made here from anything a script passes would be one the registry takes for a channel's own, so the class above
+ * stays out of reach: its prototype's `constructor` is this function, which refuses every call, `class extends` included.
+ */
+function ContextMessagePortConstructor (): never {
+  throw codedError(TypeError, 'ERR_CONSTRUCT_CALL_INVALID', 'Constructor cannot be called')
+}
+ContextMessagePortConstructor.prototype = ContextMessagePort.prototype
+Object.defineProperty(ContextMessagePort.prototype, 'constructor', { value: ContextMessagePortConstructor })
+// Kept under Node's name: a bundle renames a function whose name another module of the bundle already holds.
+Object.defineProperty(ContextMessagePortConstructor, 'name', { value: 'MessagePort', configurable: true })
 
 /**
  * `moveMessagePortToContext(port, contextifiedObject)`: the port Node documents, over the channel `port` held. Checks
