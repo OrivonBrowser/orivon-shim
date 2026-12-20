@@ -52,7 +52,9 @@ async function bundle (): Promise<{ source: string, packages: string[] }> {
   }
   const [output] = built.outputFiles
   if (output === undefined) throw new Error('esbuild produced no output for the Worker runtime')
-  return { source: output.text, packages: packageFolders(Object.keys(built.metafile.inputs)) }
+  // The bundle that embeds this script carries the package's MIT notice once itself; a second copy inside the script would make two.
+  const source = output.text.replace(/\/\*! @orivon\/shim, MIT License\.[^\n]*\*\/\n/, '')
+  return { source, packages: packageFolders(Object.keys(built.metafile.inputs)) }
 }
 
 it('runtime.generated.json is the current bundle of runtime.ts', async () => {
