@@ -2,6 +2,7 @@
 // page's own timers. An aborted `signal` rejects with Node's AbortError and
 // clears the pending timer.
 
+import { pinNames } from '../pin-names.js'
 import { nodeModule } from './module-proxy.js'
 
 interface TimerOptions { signal?: AbortSignal | undefined }
@@ -29,4 +30,8 @@ export function setImmediate<T = void> (value?: T, options?: TimerOptions): Prom
   return scheduled((fire) => globalThis.setImmediate(fire), (handle) => { globalThis.clearImmediate(handle as NodeJS.Immediate) }, value as T, options)
 }
 
-export default nodeModule('timers/promises', { setTimeout, setImmediate })
+// A bundle renames bindings, so the exports carry Node's names as strings.
+export default pinNames(nodeModule('timers/promises', { setTimeout, setImmediate }), {
+  setImmediate: 'setImmediate',
+  setTimeout: 'setTimeout'
+})
