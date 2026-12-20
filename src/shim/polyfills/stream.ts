@@ -7,6 +7,7 @@
 // throws), so stream-from.ts gives it one, set on the class itself before any caller reads it.
 
 import streamBrowserify from 'stream-browserify'
+import { registerStreamClasses } from './process-slots.js'
 import { readableFrom, type FromReadableClass } from './stream-from.js'
 
 const { Readable: PackageReadable } = streamBrowserify
@@ -15,6 +16,9 @@ PackageReadable.from = function (iterable: unknown, options?: object) {
 } as typeof PackageReadable.from
 
 export const { Duplex, PassThrough, Readable, Stream, Transform, Writable, addAbortSignal, duplexPair, finished, getDefaultHighWaterMark, isErrored, isReadable, isWritable, pipeline, promises, setDefaultHighWaterMark } = streamBrowserify
+
+// process.stdout, stderr and stdin are streams of these two classes (globals.ts's stdio).
+registerStreamClasses({ Writable, Readable })
 
 /** Node's names that @types/node leaves off the module object. The package has none of them. */
 type Untyped = 'compose' | 'destroy' | 'isDestroyed' | 'isDisturbed' | '_isArrayBufferView' | '_isUint8Array' | '_uint8ArrayToBuffer'
