@@ -46,10 +46,11 @@ describe('the call form of Buffer', () => {
   })
 
   it('refuses a size past 0x7fffffff with the package\'s RangeError, where Node\'s limit is kMaxLength', () => {
-    const refused = caught(() => shim(2 ** 40))
+    // Past any address space, so Node's allocation fails on every host (macOS hands out 2 ** 40 bytes lazily).
+    const refused = caught(() => shim(2 ** 50))
     expect(refused.message).toContain('0x7fffffff')
     expect(refused.code).toBeUndefined()
-    expect(caught(() => node(2 ** 40)).message).not.toContain('0x7fffffff')
+    expect(caught(() => node(2 ** 50)).message).not.toContain('0x7fffffff')
   })
 
   it('makes a buffer of a string or an array in memory of its own, where Node cuts it from the pool', () => {

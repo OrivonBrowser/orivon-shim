@@ -100,6 +100,25 @@ export const RegExpPrototypeToString = uncurryThis(RegExp.prototype.toString)
 export const RegExpPrototypeSymbolReplace = uncurryThis(RegExp.prototype[Symbol.replace]) as (self: RegExp, text: string, replacer: string | ((substring: string, ...args: any[]) => string)) => string
 export const RegExpPrototypeSymbolSplit = uncurryThis(RegExp.prototype[Symbol.split]) as (self: RegExp, text: string, limit?: number) => string[]
 
+const regExpSourceOf = uncurryThis(getterOf(RegExp.prototype, 'source')) as (self: unknown) => string
+// Each flag by its own getter, which reads the pattern's own slots, in the order the `flags` getter writes them. The
+// `flags` getter reads those as properties, which a pattern with no prototype lacks. An engine without a flag has no getter.
+const regExpFlagReaders = ([['d', 'hasIndices'], ['g', 'global'], ['i', 'ignoreCase'], ['m', 'multiline'], ['s', 'dotAll'], ['u', 'unicode'], ['v', 'unicodeSets'], ['y', 'sticky']] as const)
+  .flatMap(([letter, name]): Array<[string, (self: unknown) => unknown]> => {
+    const getter = Object.getOwnPropertyDescriptor(RegExp.prototype, name)?.get
+    return getter === undefined ? [] : [[letter, uncurryThis(getter)]]
+  })
+
+/**
+ * What `RegExp.prototype.toString` answers for `new RegExp(pattern)`, a copy made from the pattern's own source and flags,
+ * without making one: it holds for a pattern whose prototype is gone, whose `source` and `flags` no longer read through.
+ */
+export function regExpPatternText (pattern: RegExp): string {
+  let flags = ''
+  for (const [letter, read] of regExpFlagReaders) if (read(pattern) === true) flags += letter
+  return `/${regExpSourceOf(pattern)}/${flags}`
+}
+
 const regExpMethods: Array<[PropertyKey, unknown]> = [
   [Symbol.match, RegExp.prototype[Symbol.match]],
   [Symbol.matchAll, RegExp.prototype[Symbol.matchAll]],

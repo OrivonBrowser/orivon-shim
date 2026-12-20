@@ -71,7 +71,9 @@ export function normalizeStdio (stdio: SpawnOptions['stdio'], api: string): { mo
 
 /** The environment a child gets: `env` as given, or the page's process.env. */
 export function environmentOf (env: SpawnOptions['env']): Record<string, string> {
-  const source = env ?? (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}
+  // Through a local, never one optional chain from `globalThis`: a bundler's define of it drops the `?.` (util-debuglog.ts).
+  const page = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
+  const source = env ?? page?.env ?? {}
   return Object.fromEntries(Object.entries(source).flatMap(([key, value]) => value === undefined ? [] : [[key, String(value)]]))
 }
 

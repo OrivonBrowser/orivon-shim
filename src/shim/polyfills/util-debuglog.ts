@@ -33,7 +33,10 @@ type Logger = (...args: unknown[]) => void
 
 // `debugImpls` and `testEnabled` are set when this module loads, from the `NODE_DEBUG` it finds then.
 const debugImpls: Record<string, Logger> = { __proto__: null } as unknown as Record<string, Logger>
-const testEnabled = initializeDebugEnv(globalThis.process?.env?.NODE_DEBUG)
+// The process is read into a local first: a bundler's define of `globalThis.process.env` (an Electron preload build has
+// one) also matches that chain written with `?.` and drops the `?.`, which throws where no global `process` is installed.
+const processAtLoad = globalThis.process as { env?: Record<string, string | undefined> } | undefined
+const testEnabled = initializeDebugEnv(processAtLoad === undefined ? undefined : processAtLoad.env?.NODE_DEBUG)
 
 /** The test of a section name against `debugEnv`, the value of `NODE_DEBUG` at load. */
 function initializeDebugEnv (debugEnv: string | undefined): (section: string) => boolean {
