@@ -2099,15 +2099,15 @@
         {
           "level": "partial",
           "members": ["DatabaseSync"],
-          "note": "Open a database file only in a forked child or an isolated Worker, and only one connection at a time: a second `DatabaseSync`, `ATTACH` or `VACUUM INTO` on a file this thread has open throws `database is locked`, where Node allows several, and a connection to the file in another Worker is not detected and corrupts it. `allowExtension: true` throws, since a native extension cannot be loaded into WebAssembly.",
+          "note": "Open a database file only in a forked child or an isolated Worker, and only one connection at a time: a second `DatabaseSync`, `ATTACH` or `VACUUM INTO` on a file this thread has open throws `database is locked`, where Node allows several, and a connection to the file in another Worker is not detected and corrupts it. `allowExtension: true` throws, since a native extension cannot be loaded into WebAssembly. The three constructors are bound functions: `String(DatabaseSync)` prints `function () { [native code] }` where Node prints `function DatabaseSync() { [native code] }`, and `instanceof` reads the `prototype` the constructor had when the module loaded, so a later assignment to `DatabaseSync.prototype` is not seen by it.",
           "report": "a file database needs a forked child or Worker",
           "absent": false
         },
         {
-          "level": "full",
+          "level": "different",
           "members": ["StatementSync"],
-          "note": "",
-          "report": "",
+          "note": "The constructor is a bound function: `String(StatementSync)` prints `function () { [native code] }` where Node prints `function StatementSync() { [native code] }`, and `instanceof` reads the `prototype` the constructor had when the module loaded, so a later assignment to `StatementSync.prototype` is not seen by it.",
+          "report": "the constructor prints without its name",
           "absent": false
         },
         {
@@ -2118,10 +2118,10 @@
           "absent": false
         },
         {
-          "level": "full",
+          "level": "different",
           "members": ["Session"],
-          "note": "",
-          "report": "",
+          "note": "The constructor is a bound function: `String(Session)` prints `function () { [native code] }` where Node prints `function Session() { [native code] }`, and `instanceof` reads the `prototype` the constructor had when the module loaded, so a later assignment to `Session.prototype` is not seen by it.",
+          "report": "the constructor prints without its name",
           "absent": false
         },
         {

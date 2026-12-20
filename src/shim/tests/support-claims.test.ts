@@ -16,6 +16,7 @@ import nodePath from 'node:path'
 import { StringDecoder as NodeStringDecoder } from 'node:string_decoder'
 import { setTimeout as nodeSleep } from 'node:timers/promises'
 import { randomFillSync as nodeRandomFillSync } from 'node:crypto'
+import * as nodeSqlite from 'node:sqlite'
 import { constants as nodeBufferConstants } from 'node:buffer'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createServerFactory } from '../net/server.js'
@@ -23,6 +24,7 @@ import { createServer as createHttpServer, kListen } from '../http/server.js'
 import { listenViaRealSocket } from './support/real-tcp-listen.js'
 import { fetchFrom, rawExchange, stopServers } from './support/http-server-harness.js'
 import { pageStream } from './support/page-stream.js'
+import { loadTestEngine } from '../sqlite/tests/support/engine.js'
 import { loadSurface } from './support/support-surface.js'
 
 const require = createRequire(import.meta.url)
@@ -292,5 +294,47 @@ describe('where a member works but not as Node does', () => {
     ;(def.on as (name: string, listener: (code: number) => void) => void)('exit', (code) => seen.push(code))
     expect(() => (def.exit as (code: number) => void)(3)).toThrow(/cannot end its own process/)
     expect(seen).toEqual([3])
+  })
+})
+
+describe('node:sqlite constructors', () => {
+  // The three constructors are bound functions (sqlite/shape.ts). V8 prints a bound function without a name and takes
+  // `instanceof` from its target, so both differ from Node's native constructors, which the rows of the three name.
+  type Constructor = (new (...args: never[]) => object) & { prototype: object }
+  type Side = { DatabaseSync: Constructor & (new (path: string) => { prepare (sql: string): object, createSession (): object }), StatementSync: Constructor, Session: Constructor }
+  const sides = async (): Promise<Array<[string, Side]>> => {
+    await loadTestEngine()
+    return [['this module', await import('../sqlite/index.js') as unknown as Side], ['node:sqlite', nodeSqlite as unknown as Side]]
+  }
+
+  it('each prints as a native function, with no name where Node prints it', async () => {
+    const [[, mine], [, node]] = await sides() as [[string, Side], [string, Side]]
+    for (const name of ['DatabaseSync', 'StatementSync', 'Session'] as const) {
+      expect(String(node[name])).toBe(`function ${name}() { [native code] }`)
+      expect(String(mine[name])).toBe('function () { [native code] }')
+      expect(mine[name].name).toBe(name)
+    }
+  })
+
+  it('`instanceof` reads the prototype each had when the module loaded, where Node reads the current one', async () => {
+    const results: Record<string, boolean[]> = {}
+    for (const [label, side] of await sides()) {
+      const database = new side.DatabaseSync(':memory:')
+      const made: Record<string, object> = { DatabaseSync: database, StatementSync: database.prepare('select 1'), Session: database.createSession() }
+      results[label] = []
+      for (const name of ['DatabaseSync', 'StatementSync', 'Session'] as const) {
+        const constructor = side[name]
+        const kept = constructor.prototype
+        const before = made[name] instanceof constructor
+        constructor.prototype = {}
+        try {
+          results[label]!.push(before, made[name] instanceof constructor)
+        } finally {
+          constructor.prototype = kept
+        }
+      }
+    }
+    expect(results['node:sqlite']).toEqual([true, false, true, false, true, false])
+    expect(results['this module']).toEqual([true, true, true, true, true, true])
   })
 })
