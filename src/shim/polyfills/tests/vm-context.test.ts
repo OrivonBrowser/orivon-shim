@@ -415,6 +415,24 @@ describe('runInThisContext', () => {
     const frame = (vm: Vm): string | undefined => { try { vm.runInThisContext('\nnull.x', { filename: 'this.js', lineOffset: 4 }) } catch (error) { return ((error as Error).stack as string).match(/this\.js:\d+:\d+/)?.[0] } return undefined }
     expect(frame(shim)).toBe(frame(nodeVm))
   })
+  it('reads the source before the file name is appended, so a file name never runs as code', () => {
+    // A source that ends inside a string (a line continuation) or inside a comment would absorb the `//# sourceURL=` line
+    // appended after it, and the file name would be read as code: Node reads the source first and throws.
+    const page = globalThis as Record<string, unknown>
+    const cases: Array<[string, string]> = [['"abc\\', 'x";globalThis.injected=11//'], ['/*', '*/globalThis.injected=10//']]
+    delete page.injected
+    try {
+      for (const [source, filename] of cases) {
+        const answer = show(() => shim.runInThisContext(source, { filename }), shim)
+        expect(answer).toMatch(/^THROW SyntaxError /)
+        expect(answer).toBe(show(() => nodeVm.runInThisContext(source, { filename }), nodeVm))
+        expect(show(() => shim.runInThisContext(source, filename), shim)).toBe(answer)
+        expect(page.injected).toBeUndefined()
+      }
+    } finally {
+      delete page.injected
+    }
+  })
 })
 
 describe('what a page cannot give, against Node', () => {

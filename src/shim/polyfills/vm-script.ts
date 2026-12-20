@@ -6,7 +6,7 @@ import { invalidArgType } from '../arg-errors.js'
 import { Buffer } from './buffer.js'
 import { contextRecordOf, evaluateIn, isContext, makeContext, type ContextRecord } from './vm-context.js'
 import { optionsBag, runOptions, scriptOptions, type ScriptOptions } from './vm-options.js'
-import { analyseScript, frameText, magicComments, type ScriptAnalysis } from './vm-source.js'
+import { analyseScript, frameText, type ScriptAnalysis } from './vm-source.js'
 
 type ShimBuffer = InstanceType<typeof Buffer>
 
@@ -115,13 +115,10 @@ export function createScript (code: unknown, options?: unknown): Script {
   return new Script(code, options)
 }
 
-/** `vm.runInThisContext(code, options)`: `code` run in the page's own context, as an indirect eval runs it. */
+/** `vm.runInThisContext(code, options)`: `code` run in the page's own context, as an indirect eval runs it, after it has been read as a script (the file name is appended to text nothing has read otherwise). */
 export function runInThisContext (code: unknown, options?: unknown): unknown {
   const bag = optionsBag(options)
-  const script = scriptOptions(bag)
-  runOptions(bag)
-  const source = `${code as string}`
-  return indirectEval(frameText(source, script, magicComments(source).sourceURL !== undefined))
+  return createScript(code, bag).runInThisContext(bag)
 }
 
 /** `vm.runInContext(code, contextifiedObject, options)`. */
