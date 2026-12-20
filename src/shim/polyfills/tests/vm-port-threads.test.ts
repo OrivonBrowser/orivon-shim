@@ -84,7 +84,9 @@ describe('a thread moves a port the runtime\'s copy of worker_threads wrapped', 
       moved.start()
       wt.parentPort?.postMessage('moved-ready')
     })
-    const channel = new shimWt.MessageChannel()
+    // The platform's own channel: this harness runs the thread in the page's realm and hands a transferred port over by
+    // reference, where a thread of its own would receive a new one.
+    const channel = new nodeWorkerThreads.MessageChannel()
     const worker = new Worker('/app.js', { workerData: { port: channel.port2 }, transferList: [channel.port2 as never] })
     expect(await messageFrom(worker)).toBe('moved-ready')
     const echoed = new Promise((resolve) => { channel.port1.once('message', resolve) })
@@ -133,6 +135,20 @@ describe('a thread that posted and closed before its port is moved', () => {
     moved.start()
     await vi.waitFor(() => { expect(heard).toEqual(['a', 'b', 'c']) })
     moved.close()
+    await worker.terminate()
+  })
+})
+
+describe('a port that left to a thread', () => {
+  it('cannot be moved once a Worker\'s transfer list carried it, as in Node', async () => {
+    thread((wt) => { wt.parentPort?.postMessage('up') })
+    const { port1, port2 } = new shimWt.MessageChannel()
+    const worker = new Worker('/app.js', { workerData: { port: port2 }, transferList: [port2 as never] })
+    expect(await messageFrom(worker)).toBe('up')
+    const attempt = (): unknown => shimWt.moveMessagePortToContext(port2 as never, shimVm.createContext({}))
+    expect(attempt).toThrow(expect.objectContaining({ code: 'ERR_CLOSED_MESSAGE_PORT', message: 'Cannot send data on closed MessagePort' }))
+    // The one it was paired with is not affected.
+    expect(shimWt.moveMessagePortToContext(port1 as never, shimVm.createContext({}))).toBeDefined()
     await worker.terminate()
   })
 })

@@ -4,7 +4,7 @@
 
 import * as nodeWorkerThreads from 'node:worker_threads'
 import { describe, expect, it, vi } from 'vitest'
-import { createMessageChannel, receiveMessageOnPort, standInFor, wrapPort, wrapperOf } from '../node-port.js'
+import { createMessageChannel, receiveMessageOnPort, standInFor, transferredAway, wrapPort, wrapperOf } from '../node-port.js'
 
 const sleep = async (ms: number): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, ms)) }
 
@@ -74,6 +74,29 @@ describe('detach', () => {
     expect(seen.indexOf('b')).toBeLessThan(seen.indexOf('c'))
     expect(receiveMessageOnPort(wrapped)).toBeUndefined()
     moved?.close(); native.port1.close()
+  })
+
+  it('answers undefined for a port that has left in a transfer list, in this realm or to another, and for what the list was named only', async () => {
+    const carrier = createMessageChannel()
+    const inRealm = createMessageChannel()
+    const crossing = createMessageChannel()
+    const namedOnly = createMessageChannel()
+    carrier.port1.postMessage({ p: inRealm.port1 }, [inRealm.port1])
+    expect(inRealm.port1.detach()).toBeUndefined()
+    const native = new nodeWorkerThreads.MessageChannel()
+    const web = wrapPort(native.port1 as unknown as MessagePort)
+    carrier.port1.postMessage('web', [native.port1 as never])
+    expect(web.detach()).toBeUndefined()
+    carrier.port1.postMessage('named only', [namedOnly.port1])
+    expect(namedOnly.port1.detach()).toBeUndefined()
+    // A post that threw transferred nothing.
+    expect(() => carrier.port1.postMessage(() => 1, [crossing.port1])).toThrow(expect.objectContaining({ name: 'DataCloneError' }))
+    expect(crossing.port1.detach()).toBeDefined()
+    // Whatever carries a transfer list on (a thread's start, a message to another thread) says so the same way.
+    const listed = createMessageChannel()
+    transferredAway([listed.port1])
+    expect(listed.port1.detach()).toBeUndefined()
+    for (const port of [carrier.port1, carrier.port2, inRealm.port2, crossing.port2, namedOnly.port2, listed.port2, native.port2]) port.close()
   })
 
   it('refuses to transfer a port that was detached', () => {

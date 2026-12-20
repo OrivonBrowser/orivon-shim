@@ -417,6 +417,45 @@ describe('the port a port was moved from', () => {
   })
 })
 
+describe('a port that left in a transfer list', () => {
+  /** What moving `port` into a fresh context answers: the port's kind, or the error. */
+  function tryMove (kit: Kit, port: unknown): string {
+    try { return typeof call(kit, port, kit.vm.createContext({})) } catch (error) { return `${(error as Error).constructor.name} ${(error as { code: string }).code} ${(error as Error).message}` }
+  }
+  same('cannot be moved: it is closed, whether the value carried it or only the list named it', (kit) => {
+    const carried = new kit.wt.MessageChannel()
+    const named = new kit.wt.MessageChannel()
+    const other = new kit.wt.MessageChannel()
+    for (const port of [carried.port1, carried.port2, named.port1, named.port2, other.port1, other.port2]) track(port)
+    other.port1.postMessage({ p: carried.port1 }, [carried.port1])
+    other.port1.postMessage('x', [named.port1])
+    return [tryMove(kit, carried.port1), tryMove(kit, named.port1)]
+  })
+  same('can still be moved when the post that named it threw', (kit) => {
+    const { port1, port2 } = new kit.wt.MessageChannel()
+    track(port1)
+    track(port2)
+    try { port2.postMessage(() => 1, [port1]) } catch { /* DataCloneError: nothing was transferred */ }
+    return tryMove(kit, port1)
+  })
+  same('is refused when it is a port of a context that was transferred, as the first move gave it', (kit) => {
+    const { result } = moved(kit)
+    const other = new kit.wt.MessageChannel()
+    track(other.port1)
+    track(other.port2)
+    other.port1.postMessage(result, [result as never])
+    return tryMove(kit, result)
+  })
+  same('is refused when a message through a port of a context carried it away', (kit) => {
+    const { result } = moved(kit)
+    const inner = new kit.wt.MessageChannel()
+    track(inner.port1)
+    track(inner.port2)
+    result.postMessage({ p: inner.port1 }, [inner.port1])
+    return tryMove(kit, inner.port1)
+  })
+})
+
 describe('what moveMessagePortToContext cannot do as Node does', () => {
   it('delivers what the page clones, with the page\'s prototypes, where Node re-creates the data in the context\'s own realm', async () => {
     const check = async (kit: Kit): Promise<unknown> => {

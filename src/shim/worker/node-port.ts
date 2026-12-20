@@ -42,15 +42,16 @@ const INTERNAL = Symbol('orivon.node-message-port')
  * What every copy of this module in a realm shares: the wrapper of each web port, the set of wrappers, and the ports
  * that stand for one. The runtime's bundle and an app's bundle each hold a copy of this file, so a port one copy wrapped
  * (or filed as a stand-in) must be one the other copy reads, transfers and recognises, and a web port must have one
- * wrapper, not one per copy.
+ * wrapper, not one per copy. `transferred` holds the wrappers whose web port has left in a transfer list.
  */
 interface PortRegistry {
   readonly wrappers: WeakMap<MessagePort, NodeMessagePort>
   readonly ports: WeakSet<object>
   readonly standIns: WeakMap<object, NodeMessagePort>
+  readonly transferred: WeakSet<object>
 }
 const REGISTRY_SYMBOL = Symbol.for('orivon.node-message-port.registry')
-const registry = ((globalThis as Record<symbol, PortRegistry | undefined>)[REGISTRY_SYMBOL] ??= { wrappers: new WeakMap(), ports: new WeakSet(), standIns: new WeakMap() }) as PortRegistry
+const registry = ((globalThis as Record<symbol, PortRegistry | undefined>)[REGISTRY_SYMBOL] ??= { wrappers: new WeakMap(), ports: new WeakSet(), standIns: new WeakMap(), transferred: new WeakSet() }) as PortRegistry
 const wrappers = registry.wrappers
 type DomListener = (event: Event | MessageEvent) => void
 
@@ -77,6 +78,15 @@ export function standInFor (port: object, wrapper: NodeMessagePort): void {
 export function wrapperOf (port: unknown): NodeMessagePort | undefined {
   if (port instanceof NodeMessagePort) return port
   return typeof port === 'object' && port !== null ? registry.standIns.get(port) : undefined
+}
+
+/** Records that every port named in `list` has left in it, once the post, the thread's start or the message carrying it is past the point it can be refused: a port that left is closed, as Node's is, so its channel cannot be handed on. */
+export function transferredAway (list: readonly unknown[]): void {
+  for (const item of list) {
+    // A web port in the list that has a wrapper is that wrapper's port leaving.
+    const wrapper = wrapperOf(item) ?? (typeof item === 'object' && item !== null ? wrappers.get(item as MessagePort) : undefined)
+    if (wrapper !== undefined) registry.transferred.add(wrapper)
+  }
 }
 
 function toRaw (item: unknown): unknown {
@@ -314,10 +324,12 @@ export class NodeMessagePort extends EventEmitter {
     // Both ends still in this realm: the other end has the clone before this returns.
     if (peer !== undefined) {
       const clone = structuredClone(rawValue, rawTransfer.length > 0 ? { transfer: rawTransfer } : undefined)
+      transferredAway(list)
       if (!this.#closed) peer.#receive(clone)
       return
     }
     this.#channel().postMessage(rawValue, rawTransfer)
+    transferredAway(list)
   }
 
   /** The oldest message no one has read, in Node's `{ message }` shape, or `undefined`: it is not delivered to a listener afterwards. The one reader of the queue. */
@@ -333,10 +345,11 @@ export class NodeMessagePort extends EventEmitter {
   /**
    * Hands the channel (what has reached this port and no one read, the end it is paired with, the web port under it) to a
    * new wrapper that is not started, and leaves this one detached: it delivers and sends nothing, holds no reference and
-   * closes nothing the other end can see. `undefined` for a port that was closed; a port detached already gives an inert
-   * wrapper, as Node's own port does when it is moved a second time.
+   * closes nothing the other end can see. `undefined` for a port that was closed or has left in a transfer list; a port
+   * detached already gives an inert wrapper, as Node's own port does when it is moved a second time.
    */
   detach (): NodeMessagePort | undefined {
+    if (registry.transferred.has(this)) return undefined
     if (this.#detached) {
       const inert = new NodeMessagePort(undefined, INTERNAL)
       inert.#detached = inert.#closed = true
