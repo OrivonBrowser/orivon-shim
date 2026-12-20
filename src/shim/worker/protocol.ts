@@ -3,6 +3,8 @@
 // MessagePort that carries the Worker's orivon.* calls to the page
 // (orivon-server.ts, orivon-client.ts).
 
+import type { ThreadIdBlock } from './thread-hub.js'
+
 /** What a Worker is handed to run: a compiled preview1 module, or where a component's jco output is. */
 export type SpawnProgram =
   | { readonly kind: 'core', readonly module: WebAssembly.Module }
@@ -46,6 +48,14 @@ export interface ThreadStart {
   readonly stdin: boolean
   readonly stdout: boolean
   readonly stderr: boolean
+  /** The code of a thread started with `eval: true`, which runs as a CommonJS script in place of the module at `url`. */
+  readonly evalSource?: string
+  /** The thread's end of its control channel to the process's thread hub (`./thread-hub.ts`). */
+  readonly control?: MessagePort
+  /** The ids this thread may give the threads it starts, where the site is not cross-origin isolated. */
+  readonly idBlock?: ThreadIdBlock
+  /** The counter every thread of the process takes ids from, where the site is cross-origin isolated. */
+  readonly idCounter?: SharedArrayBuffer
 
   // workers-b
   readonly workerData: unknown

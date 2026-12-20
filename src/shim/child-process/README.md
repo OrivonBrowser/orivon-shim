@@ -10,7 +10,11 @@ app module with `process.send` and an IPC channel. Durable: no Electron API.
 
 Also `thread.ts`'s `Worker`, `worker_threads`' target (`../polyfills/worker-threads.ts`), not
 `child_process`'s: it lives beside `fork` because it wraps the same `ChildProcess` and reuses
-`spawn.ts`'s `launchChild()`, minus IPC and plus its own `parentPort` `MessageChannel`.
+`spawn.ts`'s `launchChild()`, minus IPC and plus its own `parentPort` `MessageChannel`. It checks its
+arguments in Node's order and with Node's messages (`worker-exec-argv.ts` holds the flag names `execArgv`
+may carry, `worker-resource-limits.ts` the limits it reports), numbers each thread through the thread hub
+(`../worker/thread-hub.ts`), starts `eval: true` strings and threads nested in a thread, and has the
+members of Node's `Worker` prototype.
 
 Also the halves of an Electron utility process that need the Node layer, which
 [`../../shim-electron/`](../../shim-electron/) may not import: `utility.ts`, the page's launch,
