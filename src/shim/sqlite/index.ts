@@ -2,6 +2,7 @@
 // synchronous SQLite over the engine in engine.ts.
 
 import { refuseShim } from '../errors.js'
+import { pinNames } from '../pin-names.js'
 import { nodeModule } from '../polyfills/module-proxy.js'
 import { constants } from './constants.js'
 import { DatabaseSync } from './database.js'
@@ -18,4 +19,9 @@ export function backup (): never {
 // A bundler's CommonJS require() reads the namespace, so the members this shim lacks are named there too (generated/).
 export * from './generated/sqlite.js'
 
-export default nodeModule('sqlite', { DatabaseSync, StatementSync, constants, backup })
+// A bundle renames bindings, so the exports carry Node's names as strings.
+export default pinNames(nodeModule('sqlite', { DatabaseSync, StatementSync, constants, backup }), {
+  DatabaseSync: 'DatabaseSync',
+  StatementSync: 'StatementSync',
+  backup: 'backup'
+})
