@@ -16,7 +16,7 @@ import { getCallerLocation } from './caller-location.js'
 import { createGlobalOptions, type GlobalOptions, type TestRunnerOptions } from './options.js'
 import { Suite, Test, testResources } from './test.js'
 import { type TestsStream } from './tests-stream.js'
-import { reporterScope, withResolvers } from './utils.js'
+import { pinName, reporterScope, withResolvers } from './utils.js'
 
 const kGenericUserError = 1
 
@@ -288,6 +288,8 @@ function declarations (bootstrap: () => Test): Pick<Harness, 'test' | 'suite' | 
 
       return run(name, options, fn, overrides)
     }) as TestFunction
+    // Node's `test` is an arrow assigned to a constant, so it is named `test` whatever it is called here (and `suite` is one too).
+    pinName(test, 'test')
     for (const keyword of ['skip', 'todo', 'only'] as const) {
       test[keyword] = (name?: unknown, options?: unknown, fn?: unknown): Promise<void> => {
         const overrides = {

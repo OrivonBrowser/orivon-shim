@@ -9,7 +9,7 @@ import { dirname } from 'path/posix'
 import { getAssertionMap } from './assert.js'
 import { invalidState } from './errors.js'
 import { parseSnapshotFile } from './snapshot-file.js'
-import { kEmptyObject } from './utils.js'
+import { kEmptyObject, pinName } from './utils.js'
 import { validateArray, validateFunction, validateObject, validateString } from './validators.js'
 
 type Serializer = (value: unknown) => unknown
@@ -326,3 +326,5 @@ export function lazyAssertObject (harness: { snapshotManager: SnapshotManager | 
 
   return map
 }
+pinName(setDefaultSnapshotSerializers, 'setDefaultSnapshotSerializers')
+pinName(setResolveSnapshotPath, 'setResolveSnapshotPath')

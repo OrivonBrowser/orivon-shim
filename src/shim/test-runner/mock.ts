@@ -6,7 +6,7 @@
 
 import { refuseShim } from '../errors.js'
 import { MockTimers } from './mock-timers.js'
-import { kEmptyObject } from './utils.js'
+import { kEmptyObject, pinName } from './utils.js'
 import { invalidArgType, invalidArgValue, validateBoolean, validateFunction, validateInteger, validateObject } from './validators.js'
 
 function kDefaultFunction (): void {}
@@ -508,3 +508,6 @@ export class MockTracker {
     return mock
   }
 }
+pinName(MockTracker, 'MockTracker')
+pinName(MockFunctionContext, 'MockFunctionContext')
+pinName(MockPropertyContext, 'MockPropertyContext')

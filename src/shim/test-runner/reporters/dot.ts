@@ -2,6 +2,7 @@
 // then the failed tests.
 
 import { colors } from '../colors.js'
+import { pinName } from '../utils.js'
 import { formatTestReport, type ReportedTest } from './utils.js'
 
 interface TestEvent { type: string, data: ReportedTest & Record<string, unknown> }
@@ -38,3 +39,4 @@ export default async function * dot (source: AsyncIterable<TestEvent>): AsyncGen
     }
   }
 }
+pinName(dot, 'dot')

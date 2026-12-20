@@ -7,7 +7,7 @@
 import nodeTimers from 'timers'
 import nodeTimersPromises from 'timers/promises'
 import { PriorityQueue } from './priority-queue.js'
-import { addAbortListener, SymbolDispose, withResolvers } from './utils.js'
+import { addAbortListener, pinName, SymbolDispose, withResolvers } from './utils.js'
 import { AbortError, invalidState } from './errors.js'
 import {
   invalidArgValue,
@@ -543,3 +543,4 @@ export class MockTimers {
     this.tick(longestTimer.runAt - this.#now)
   }
 }
+pinName(MockTimers, 'MockTimers')

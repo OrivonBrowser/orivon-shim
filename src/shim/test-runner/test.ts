@@ -33,6 +33,7 @@ import {
   isTestFailureError,
   kEmptyObject,
   once as runOnce,
+  pinName,
   SymbolDispose,
   withResolvers
 } from './utils.js'
@@ -1404,3 +1405,7 @@ function getFullName (test: any): string {
 
   return fullName
 }
+
+// The contexts a test body is given: `t.constructor.name` reads these.
+pinName(TestContext, 'TestContext')
+pinName(SuiteContext, 'SuiteContext')

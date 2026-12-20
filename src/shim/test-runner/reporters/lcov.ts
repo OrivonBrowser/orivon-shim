@@ -3,6 +3,7 @@
 // `test:coverage` event reaches it from the runner and the reporter writes nothing, unless it is fed one.
 
 import { Transform } from 'stream'
+import { pinName } from '../utils.js'
 import { relative } from 'path/posix'
 
 interface LcovFile {
@@ -79,3 +80,4 @@ export default class LcovReporter extends Transform {
     callback(null, lcov)
   }
 }
+pinName(LcovReporter, 'LcovReporter')

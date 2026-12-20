@@ -61,6 +61,12 @@ on, and a harness made by `createHarness` has a manager of its own. `process.arg
 empty `argv` a snapshot file needs `setResolveSnapshotPath`; a run writes snapshots when `updateSnapshots` is set or
 `process.execArgv` holds `--test-update-snapshots` as the run starts.
 
+**Names are pinned as strings.** A bundler renames a top-level binding that collides with another module's (`test` becomes
+`test2`) and a minifier renames every one, so `utils.ts`'s `pinName` gives each function and class an app can reach (`test`
+and its aliases, `run`, `register`, the mock classes, the two `snapshot` functions, the reporters, the contexts) Node's `.name`
+as the value of the property, which neither touches. `tests/bundled-names.test.ts` bundles both modules plain and minified
+through the plugin and holds every name to Node's.
+
 **`getCallerLocation` reads the stack text.** Node reads the call stack in C++; here the frame text of an `Error` is parsed, so a
 test's `file`, `line` and `column` are those of the engine's own frames (a bundle's URL in a page). A frame of code made by
 `eval` or `new Function` has no file, and the test has no location, as in Node.

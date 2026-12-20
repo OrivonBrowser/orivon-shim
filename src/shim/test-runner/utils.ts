@@ -146,3 +146,12 @@ export function addAbortListener (signal: AbortSignal, listener: () => void): { 
     [SymbolDispose]: () => { removeEventListener?.() }
   }
 }
+
+/**
+ * Gives a function or class the `.name` Node has for it, written as a string: a bundler renames a binding that collides with
+ * another module's and a minifier renames them all, but neither touches the value of a property.
+ */
+export function pinName<T extends object> (named: T, name: string): T {
+  Object.defineProperty(named, 'name', { value: name, configurable: true })
+  return named
+}

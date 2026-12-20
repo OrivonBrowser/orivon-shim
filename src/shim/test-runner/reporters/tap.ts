@@ -2,7 +2,7 @@
 
 import { kUnwrapErrors } from '../constants.js'
 import { getCoverageReport } from '../coverage-report.js'
-import { kEmptyObject } from '../utils.js'
+import { kEmptyObject, pinName } from '../utils.js'
 import { inspectWithNoCustomRetry } from './utils.js'
 
 const kDefaultIndent = '    ' // 4 spaces
@@ -268,4 +268,4 @@ function jsToYaml (indentation: string, name: string | null, value: unknown, see
 
   return result
 }
-
+pinName(tapReporter, 'tapReporter')

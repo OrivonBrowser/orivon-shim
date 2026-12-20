@@ -2,6 +2,7 @@
 // which are the `assert` module's own, plus any added with `register`.
 
 import assert from 'assert'
+import { pinName } from './utils.js'
 import { validateFunction, validateString } from './validators.js'
 
 type Assertion = (this: unknown, ...args: never[]) => unknown
@@ -47,3 +48,4 @@ export function register (name: string, fn: Assertion): void {
   const map = getAssertionMap()
   map.set(name, fn)
 }
+pinName(register, 'register')

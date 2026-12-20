@@ -2,6 +2,7 @@
 // the run ends.
 
 import { hostname } from 'os'
+import { pinName } from '../utils.js'
 import { inspectWithNoCustomRetry } from './utils.js'
 
 const inspectOptions = { colors: false, breakLength: Infinity }
@@ -162,3 +163,4 @@ export default async function * junitReporter (source: AsyncIterable<JunitEvent>
   }
   yield '</testsuites>\n'
 }
+pinName(junitReporter, 'junitReporter')
