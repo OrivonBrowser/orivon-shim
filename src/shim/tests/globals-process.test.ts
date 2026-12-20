@@ -24,14 +24,22 @@ describe('process fields', () => {
   // d-0594: apps are Node-shaped, so the fields a library reads to pick its Node path say Node.
   it('answers the fields libraries read as Node does', () => {
     const { process } = install()
-    expect(process.versions).toEqual({ node: NODE_BUILTIN_EXPORTS.nodeVersion })
+    expect(process.versions).toEqual(NODE_IDENTITY.versions)
+    expect(Object.keys(process.versions)).toHaveLength(27)
+    expect(process.versions['node']).toBe(NODE_BUILTIN_EXPORTS.nodeVersion)
     expect(process.argv).toEqual([])
     expect(process.execArgv).toEqual([])
     expect(process.execPath).toBe('')
     expect(process.pid).toBeGreaterThan(0)
     expect(process.title).toBe('node')
     expect(process.arch).toBe('x64')
-    expect(process.release.name).toBe('node')
+    expect(process.release).toEqual({
+      name: 'node',
+      lts: 'Krypton',
+      sourceUrl: `https://nodejs.org/download/release/v${NODE_BUILTIN_EXPORTS.nodeVersion}/node-v${NODE_BUILTIN_EXPORTS.nodeVersion}.tar.gz`,
+      headersUrl: `https://nodejs.org/download/release/v${NODE_BUILTIN_EXPORTS.nodeVersion}/node-v${NODE_BUILTIN_EXPORTS.nodeVersion}-headers.tar.gz`
+    })
+    expect(Object.keys(process.release)).toEqual(['name', 'lts', 'sourceUrl', 'headersUrl'])
     expect(process.umask()).toBe(0o022)
   })
 
@@ -81,16 +89,91 @@ describe('process fields', () => {
       log.mockRestore()
     }
     expect(process.stderr.fd).toBe(2)
-    expect(process.stdout.isTTY).toBe(false)
+    // Node leaves isTTY unset on a stream that is not a terminal, so `if (process.stdout.isTTY)` reads undefined.
+    expect(process.stdout.isTTY).toBeUndefined()
+    expect(process.stderr.isTTY).toBeUndefined()
   })
 
   it('exit emits \'exit\' and then throws a named error', () => {
     const { process } = install()
     const onExit = vi.fn()
     process.on('exit', onExit)
-    expect(() => process.exit(3)).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'process.exit' }))
-    expect(onExit).toHaveBeenCalledWith(3)
+    expect(() => process.exit(3)).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'process.exit', code: 'ERR_ORIVON_PROCESS_EXIT', reason: 'not-applicable' }))
+    expect(onExit).toHaveBeenCalledExactlyOnceWith(3)
     expect(process.exitCode).toBe(3)
+  })
+})
+
+// Node's own sequence: the code, the 'exit' event once while `_exiting` is true, then `reallyExit` with the code the
+// listeners left, which on a page is the throw.
+describe('ending the program', () => {
+  it('runs the \'exit\' listeners once with the code, `_exiting` true meanwhile, and ends with the code a listener sets', () => {
+    const { process } = install()
+    const seen: unknown[] = []
+    process.on('exit', (code) => { seen.push(['exit', code, process._exiting]); process.exitCode = 9 })
+    const really = vi.spyOn(process, 'reallyExit')
+    expect(process._exiting).toBe(false)
+    expect(() => process.exit(4)).toThrow(/cannot end its own process/)
+    expect(seen).toEqual([['exit', 4, true]])
+    expect(really).toHaveBeenCalledExactlyOnceWith(9)
+    // A listener that calls exit() again does not start a second round; the event is emitted once.
+    expect(() => process.exit()).toThrow(/process\.exit\(9\)/)
+    expect(seen).toHaveLength(1)
+    expect(process.exitCode).toBe(9)
+  })
+
+  it('exit() with no argument ends with the code already set, and with 0 when none is', () => {
+    const first = install().process
+    expect(() => first.exit()).toThrow(/process\.exit\(0\)/)
+    const second = install().process
+    second.exitCode = 5
+    expect(() => second.exit()).toThrow(/process\.exit\(5\)/)
+    const third = install().process
+    third.exitCode = 5
+    expect(() => third.exit(undefined)).toThrow(/process\.exit\(0\)/)
+    expect(third.exitCode).toBeUndefined()
+  })
+
+  it('exitCode takes an integer or the text of one, nothing or null clear it, and anything else is Node\'s own error', () => {
+    const { process } = install()
+    process.exitCode = 2
+    expect(process.exitCode).toBe(2)
+    process.exitCode = '4' as unknown as number
+    expect(process.exitCode).toBe(4)
+    process.exitCode = 2 ** 40
+    expect(process.exitCode).toBe(0)
+    process.exitCode = null as unknown as undefined
+    expect(process.exitCode).toBeUndefined()
+    process.exitCode = 7
+    expect(() => { process.exitCode = 1.5 }).toThrow(expect.objectContaining({ code: 'ERR_OUT_OF_RANGE', message: 'The value of "code" is out of range. It must be an integer. Received 1.5' }))
+    expect(() => { process.exitCode = 'x' as unknown as number }).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE', message: 'The "code" argument must be of type number. Received type string (\'x\')' }))
+    expect(() => { process.exitCode = true as unknown as number }).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }))
+    // A refused value leaves the code as it was.
+    expect(process.exitCode).toBe(7)
+    expect(() => process.exit('x' as unknown as number)).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }))
+  })
+
+  it('reallyExit and abort end without the event, and abort says what Node says: no exit, then SIGABRT', () => {
+    const { process } = install()
+    const onExit = vi.fn()
+    process.on('exit', onExit)
+    expect(() => process.reallyExit(5)).toThrow(expect.objectContaining({ api: 'process.exit', message: expect.stringContaining('process.exit(5)') as unknown }))
+    expect(() => process.abort()).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'process.abort', reason: 'not-applicable' }))
+    expect(onExit).not.toHaveBeenCalled()
+    expect(process._exiting).toBe(false)
+  })
+
+  it('a realm that can end its program is handed the code, or the signal, and does not throw the refusal', () => {
+    const { process } = install()
+    const ended: unknown[] = []
+    class Stop extends Error {}
+    const host = (process.reallyExit as unknown as Record<symbol, { end?: (code: number | null, signal: string | null) => never }>)[Symbol.for('orivon.process.host')]
+    if (host === undefined) throw new Error('the realm hook is missing')
+    host.end = (code, signal) => { ended.push([code, signal]); throw new Stop() }
+    expect(() => process.exit(300)).toThrow(Stop)
+    expect(() => process.abort()).toThrow(Stop)
+    expect(() => process.kill(process.pid, 'SIGTERM')).toThrow(Stop)
+    expect(ended).toEqual([[300, null], [null, 'SIGABRT'], [null, 'SIGTERM']])
   })
 })
 
@@ -109,6 +192,19 @@ describe('process as an event emitter', () => {
     expect(process.emit('custom')).toBe(false)
   })
 
+  it('keeps its listeners in `_events`, and `prependListener` puts one first', () => {
+    const { process } = install()
+    const order: string[] = []
+    const last = (): void => { order.push('last') }
+    const first = (): void => { order.push('first') }
+    process.on('custom', last)
+    process.prependListener('custom', first)
+    expect(process._events['custom']).toEqual([first, last])
+    expect(process.eventNames()).toContain('custom')
+    process.emit('custom')
+    expect(order).toEqual(['first', 'last'])
+  })
+
   it('an \'uncaughtException\' listener receives a nextTick error instead of the page', async () => {
     const pageReportError = vi.fn()
     const { process } = install({ reportError: pageReportError })
@@ -119,6 +215,24 @@ describe('process as an event emitter', () => {
     await Promise.resolve()
     expect(handler).toHaveBeenCalledWith(boom, 'uncaughtException')
     expect(pageReportError).not.toHaveBeenCalled()
+  })
+
+  it('every \'uncaughtException\' listener is called, in the order of the emitter, and a once listener only for the first error', async () => {
+    const pageReportError = vi.fn()
+    const { process } = install({ reportError: pageReportError })
+    const order: string[] = []
+    process.on('uncaughtException', () => { order.push('second') })
+    process.prependListener('uncaughtException', () => { order.push('first') })
+    process.prependOnceListener('uncaughtException', () => { order.push('once') })
+    process.nextTick(() => { throw new Error('one') })
+    process.nextTick(() => { throw new Error('two') })
+    await vi.waitFor(() => { expect(order).toHaveLength(5) })
+    expect(order).toEqual(['once', 'first', 'second', 'first', 'second'])
+    expect(pageReportError).not.toHaveBeenCalled()
+    // With the listeners gone the page's own report gets the next one.
+    process.removeAllListeners('uncaughtException')
+    process.nextTick(() => { throw new Error('three') })
+    await vi.waitFor(() => { expect(pageReportError).toHaveBeenCalledTimes(1) })
   })
 })
 
@@ -137,19 +251,33 @@ describe('with no reporter passed', () => {
     expect(pageReportError).toHaveBeenNthCalledWith(2, immediateError)
   })
 
-  it('a warning goes to a \'warning\' listener, else to the page console', () => {
+  it('a warning prints on stderr as Node prints it, and every \'warning\' listener hears it too', async () => {
     const { process } = install()
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const written: string[] = []
+    process.stderr.write = (chunk: unknown): boolean => { written.push(String(chunk)); return true }
+    process.emitWarning('first')
+    await vi.waitFor(() => { expect(written).toHaveLength(1) })
+    expect(written[0]).toMatch(/^\(node:\d+\) Warning: first\n/)
+    const listener = vi.fn()
+    process.on('warning', listener)
+    process.emitWarning('second')
+    await vi.waitFor(() => { expect(listener).toHaveBeenCalledOnce() })
+    expect(written).toHaveLength(2)
+    expect(written[1]).toMatch(/^\(node:\d+\) Warning: second\n/)
+  })
+
+  it('the \'warning\' listener Node registers prints an emitted warning on stderr, and an app\'s own listener runs beside it', () => {
+    const { process } = install()
+    const printed = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
-      process.emitWarning('first')
-      expect(warn).toHaveBeenCalledOnce()
       const listener = vi.fn()
       process.on('warning', listener)
-      process.emitWarning('second')
-      expect(listener).toHaveBeenCalledOnce()
-      expect(warn).toHaveBeenCalledOnce()
+      const warning = Object.assign(new Error('careful'), { name: 'Warning' })
+      expect(process.emit('warning', warning)).toBe(true)
+      expect(listener).toHaveBeenCalledExactlyOnceWith(warning)
+      expect(printed).toHaveBeenCalledExactlyOnceWith(`(node:${process.pid}) Warning: careful\n(Use \`node --trace-warnings ...\` to show where the warning was created)`)
     } finally {
-      warn.mockRestore()
+      printed.mockRestore()
     }
   })
 })
