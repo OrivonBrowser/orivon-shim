@@ -1,6 +1,6 @@
-// `vm.runInThisContext` and `vm.Script` run code the way an indirect `eval` does, in the page's own context, and a
-// context runs it as a direct `eval` inside a scope, so each needs the site's content security policy to allow
-// `'unsafe-eval'`. Under a policy that does not, the engine's own EvalError reaches the caller: the shim neither
+// `vm.runInThisContext`, `vm.Script` and `vm.compileFunction` run code the way an indirect `eval` does, in the page's own
+// context, and a context runs it as a direct `eval` inside a scope, so each needs the site's content security policy to
+// allow `'unsafe-eval'`. Under a policy that does not, the engine's own EvalError reaches the caller: the shim neither
 // catches it nor falls back to anything else. Making a script or a context runs nothing, so it never raises it. A page
 // under such a policy is stood in for by an `eval` and a `Function` that throw what the engine throws there.
 
@@ -90,5 +90,38 @@ describe('Script', () => {
     expect(typeof script.runInContext).toBe('function')
     expect(typeof script.runInNewContext).toBe('function')
     expect(() => new vm.Script('var ;')).toThrow(SyntaxError)
+  })
+})
+
+describe('vm.compileFunction on a page whose policy lacks \'unsafe-eval\'', () => {
+  /** The module as it loads on such a page: `eval` refuses, and so does `Function` where `functionRefuses` says. */
+  async function loadRefusing (functionRefuses: boolean): Promise<typeof import('../vm.js')> {
+    vi.resetModules()
+    vi.stubGlobal('eval', () => { throw evalRefusedByPolicy() })
+    if (functionRefuses) vi.stubGlobal('Function', function Function () { throw evalRefusedByPolicy() })
+    return await import('../vm.js')
+  }
+
+  it('lets the engine\'s EvalError out, whether the engine refuses `Function` or only `eval`', async () => {
+    for (const functionRefuses of [false, true]) {
+      const vm = await loadRefusing(functionRefuses)
+      expect(() => vm.compileFunction('return 1')).toThrow(EvalError)
+      expect(() => vm.default.compileFunction('return 1', ['a'])).toThrow(/unsafe-eval/)
+      expect(() => vm.compileFunction('return x', [], { contextExtensions: [{ x: 1 }] })).toThrow(EvalError)
+      expect(() => vm.compileFunction('return k', [], { parsingContext: vm.createContext({ k: 1 }) })).toThrow(EvalError)
+    }
+  })
+
+  it('checks its arguments first, so a wrong one is Node\'s TypeError and never the EvalError', async () => {
+    const vm = await loadRefusing(true)
+    expect(() => vm.compileFunction(1 as never)).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }))
+    expect(() => vm.compileFunction('', [], { filename: 1 as never })).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }))
+  })
+
+  it('makes a function where the page allows it, through the same entry points', async () => {
+    vi.resetModules()
+    const vm = await import('../vm.js')
+    expect(vm.compileFunction('return a * b', ['a', 'b'])(6, 7)).toBe(42)
+    expect(vm.default.compileFunction('return n + m', [], { parsingContext: vm.createContext({ n: 40 }), contextExtensions: [{ m: 2 }] })()).toBe(42)
   })
 })

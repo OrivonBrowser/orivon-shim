@@ -2011,10 +2011,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "security",
           "members": ["compileFunction"],
-          "note": "Takes no contexts.",
-          "report": "no contexts",
+          "note": "Runs in the page's own realm and is not a security boundary: code can reach the page and `orivon`; needs `'unsafe-eval'`, which weakens your site's own content security policy. `parsingContext` and `contextExtensions` work as in Node (the last extension is the innermost layer, in front of the parameters). The function is anonymous and `toString()` reads as Node's, but a stack frame counts one line more than Node's when `lineOffset` is 0, and a `columnOffset` is spaces before the first line. A function made in a context that uses `this` is called through a proxy, so a plain call sees the context's global, and its `toString()` reads as native code. `cachedData` is the shim's own marker, as for `Script`. `importModuleDynamically` is checked and not called: an `import()` in the function is the page's own. A parameter that is not a plain name aborts Node 24; here the engine reads it as it would in `new Function`.",
+          "report": "needs 'unsafe-eval', which weakens the site's policy",
           "absent": false
         },
         {
@@ -2032,17 +2032,17 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["measureMemory"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "note": "Answers with Node's shape from `performance.measureUserAgentSpecificMemory()` on a cross-origin isolated page (the estimate is both ends of the range), else from Chromium's `performance.memory`, and rejects with an error naming `vm.measureMemory` on a page with neither. The numbers are the page's, not a context's: `other` is empty, `WebAssembly` is zero and `execution` changes nothing.",
+          "report": "the page's memory, not a context's",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["constants"],
-          "note": "Data in Node, but it reads as a function that refuses when called.",
-          "report": "reads a function, not the value",
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]

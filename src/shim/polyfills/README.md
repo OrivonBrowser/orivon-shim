@@ -144,3 +144,12 @@ points the rest of the module builds on are `contextRecordOf`, `evaluateIn`, `fu
 [`vm-script.ts`](vm-script.ts) holds `Script` and the calls that run one, [`vm-options.ts`](vm-options.ts) checks the
 options as Node does, and [`vm.ts`](vm.ts) assembles the module. `tests/vm-context.test.ts` runs the same cases on Node's
 `vm` and the shim's and asserts the differences by name.
+
+**`vm.compileFunction`, `vm.measureMemory` and `vm.constants` sit beside the context engine.**
+[`vm-function.ts`](vm-function.ts) makes the function as an anonymous function expression, so `toString()` and `name` are
+Node's, after `new Function` has read the parameters and the body on their own (the engine's own syntax error, and no body
+that closes the wrapper); a `parsingContext` evaluates that text through `evaluateIn`, and `contextExtensions` become one `with`
+layer each, the last innermost, in front of the parameters. [`vm-memory.ts`](vm-memory.ts) answers `measureMemory` from
+`performance.measureUserAgentSpecificMemory()` or Chromium's `performance.memory`, the page's numbers and never a context's.
+[`vm-constants.ts`](vm-constants.ts) holds the two symbols and the frozen object that `vm.constants` is. The tests
+`tests/vm-function.test.ts`, `tests/vm-memory.test.ts` and `tests/vm-constants.test.ts` run Node's `vm` beside the shim's.

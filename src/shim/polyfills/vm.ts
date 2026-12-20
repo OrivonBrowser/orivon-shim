@@ -4,12 +4,20 @@
 
 import { nodeModule } from './module-proxy.js'
 import { createContext, isContext } from './vm-context.js'
+import { constants } from './vm-constants.js'
 import { compileFunction } from './vm-function.js'
+import { measureMemory } from './vm-memory.js'
 import { createScript, runInContext, runInNewContext, runInThisContext, Script } from './vm-script.js'
 
 export { compileFunction, createContext, createScript, isContext, runInContext, runInNewContext, runInThisContext, Script }
+export { constants }
+export { measureMemory }
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/vm.js'
 
-export default nodeModule('vm', { runInThisContext, compileFunction, isContext, Script, createContext, createScript, runInContext, runInNewContext })
+export default nodeModule('vm', {
+  runInThisContext, compileFunction, isContext, Script, createContext, createScript, runInContext, runInNewContext,
+  measureMemory,
+  constants
+})
