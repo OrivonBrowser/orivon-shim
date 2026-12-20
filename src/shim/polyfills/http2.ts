@@ -9,6 +9,7 @@ import { refuseShim } from '../errors.js'
 import table from './http2-constants.generated.json'
 import { getDefaultSettings, getPackedSettings, getUnpackedSettings } from './http2-settings.js'
 import { nodeModule } from './module-proxy.js'
+import { pinNames } from '../pin-names.js'
 
 export function otherHttp2Member (prop: string): Error {
   return refuseShim(`http2.${prop}`, 'not-built',
@@ -24,4 +25,9 @@ export { getDefaultSettings, getPackedSettings, getUnpackedSettings }
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/http2.js'
 
-export default nodeModule('http2', { constants, sensitiveHeaders, getDefaultSettings, getPackedSettings, getUnpackedSettings }, otherHttp2Member)
+// A bundle renames a binding (`getPackedSettings` becomes `a`), so each name is pinned as Node has it.
+export default pinNames(nodeModule('http2', { constants, sensitiveHeaders, getDefaultSettings, getPackedSettings, getUnpackedSettings }, otherHttp2Member), {
+  getDefaultSettings: 'getDefaultSettings',
+  getPackedSettings: 'getPackedSettings',
+  getUnpackedSettings: 'getUnpackedSettings'
+})
