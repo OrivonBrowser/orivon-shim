@@ -2259,38 +2259,143 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["createRequire"],
-          "note": "Loads the site's own CommonJS files, Node's modules and `.node` addons, as their WebAssembly builds. A bare package name throws `MODULE_NOT_FOUND`.",
-          "report": "bare package names are not found",
+          "note": "Takes a file URL, a file URL string, an absolute path or a folder, and refuses anything else with Node's error. It also takes an `https:` or `http:` address, by its path, which is where a bundle's `import.meta.url` points and which Node refuses. The `require` it returns loads the site's own CommonJS files, Node's modules and `.node` addons as their WebAssembly builds, and finds a package by `_resolveFilename`.",
+          "report": "also takes an https: address",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["runMain"],
+          "note": "Loads the file, or `process.argv[1]`, as the main module (`require.main`, `process.mainModule`, id `.`), and a file that does not exist throws `MODULE_NOT_FOUND`. An ES module, a `.mjs` file or a `.js` file of a package whose `package.json` says `\"type\": \"module\"`, is refused by name: nothing here evaluates one.",
+          "report": "an ES module entry is refused",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["_debug", "_preloadModules"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["_extensions"],
+          "note": "Handlers for `.js`, `.json` and `.node`, called with the module and the file's name, and a handler added for another extension is called for a file of that name. `.js` reads the file as CommonJS and refuses an `.mjs` file; it does not read a `package.json` to find an ES module or a TypeScript file. `.node` loads the addon's WebAssembly build.",
+          "report": "no ES module or TypeScript handling",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["Module"],
+          "note": "Node's class: `new Module(id, parent)`, `load`, `require`, `_compile`, `parent`, `wrap` and `wrapper`, and `require('module') === Module`. It loads the site's own files only, evaluates them with `vm.compileFunction`, which needs the page's `'unsafe-eval'`, and cannot `require` an ES module.",
+          "report": "loads the site's own files, not ES modules",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["_load"],
+          "note": "Node's order: the cache, a `node:` name or a builtin, then a new `Module` that is cached and loaded, and dropped again when it throws. A function assigned over it is called by every later `require`. A builtin is one of the modules this package maps, and a `node:` name it does not map throws a named refusal, not `ERR_UNKNOWN_BUILTIN_MODULE`.",
+          "report": "loads the site's own files and mapped builtins",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["_cache"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["findPackageJSON"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["_findPath", "_initPaths", "_resolveFilename", "_resolveLookupPaths"],
+          "note": "Node 24's resolution, with its errors and `requireStack`: files, folders, `.json`, `main`, `exports`, `imports`, a package's own name, `options.paths` and a replaced `_findPath` or `_resolveLookupPaths` that every later `require` goes through. Only the app's own folder is searched: a package is found in a `node_modules` folder there once something has written it at run time, and no install prefix, home folder or `NODE_PATH` entry outside it is. A request for a `.node` file is answered as written, never looked for. The conditions are `require`, `node`, `node-addons` and `module-sync`; `--conditions` has no effect.",
+          "report": "searches only the app's own folder",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["_nodeModulePaths"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["_pathCache", "globalPaths"],
+          "note": "Node's objects: `_pathCache` is kept as Node keeps it, and `globalPaths` holds the `NODE_PATH` entries and the app's own `.node_modules` and `.node_libraries` folders, with no install prefix and no home folder.",
+          "report": "no install prefix or home folder in the paths",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["findSourceMap"],
+          "note": "Answers a `SourceMap` only for a file the shim's loader ran while source maps were on, and `undefined` for the page's own bundle and for every ES module.",
+          "report": "sees only files the shim's loader ran",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["constants"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["getSourceMapsSupport", "setSourceMapsSupport"],
+          "note": "Keep Node's `{ enabled, nodeModules, generatedCode }` flag and check their arguments as Node does, but the flag only switches `findSourceMap` on: `error.stack` is never rewritten, and `generatedCode` has no effect.",
+          "report": "the flag does not rewrite error.stack",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["enableCompileCache", "flushCompileCache", "getCompileCacheDir"],
+          "note": "A page keeps no compile cache: `enableCompileCache()` answers `{ status: DISABLED, message }`, `getCompileCacheDir()` answers `undefined` and `flushCompileCache()` writes nothing. Arguments are checked as Node checks them.",
+          "report": "no compile cache is ever enabled",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["SourceMap"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
           "level": "unsupported",
-          "members": [
-            "Module", "runMain", "register", "registerHooks", "findPackageJSON", "findSourceMap", "SourceMap",
-            "getSourceMapsSupport", "setSourceMapsSupport", "enableCompileCache", "flushCompileCache",
-            "getCompileCacheDir", "stripTypeScriptTypes", "syncBuiltinESMExports"
-          ],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "members": ["register"],
+          "note": "Refuses by name when called: asynchronous hooks customise the engine's ES module loader, which a page cannot hook. The error names `registerHooks`.",
+          "report": "a call throws, and names registerHooks",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": [
-            "_debug", "_findPath", "_initPaths", "_load", "_nodeModulePaths", "_preloadModules",
-            "_resolveFilename", "_resolveLookupPaths"
-          ],
-          "note": "Node internals: assigning over one succeeds and nothing ever calls it.",
-          "report": "a patched hook is never called",
+          "level": "different",
+          "members": ["registerHooks"],
+          "note": "Node's own chain, with its context objects, checks and error codes: hooks run last registered first, and a request keeps the chain it began with. Only a `require` that this package's loader serves meets a hook; a native `import()` and an ES module graph never do. A load hook is not called for a builtin, and a hook's own `conditions` do not change which file is found.",
+          "report": "hooks see only requires this package's loader serves",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["_cache", "_extensions", "_pathCache", "constants", "globalPaths"],
-          "note": "Objects and arrays in Node, but each reads as a function that refuses when called.",
-          "report": "reads a function, not the value",
+          "level": "different",
+          "members": ["syncBuiltinESMExports"],
+          "note": "Does nothing and returns `undefined`: the named exports of a module here are fixed bindings of its own source, so a function patched onto the default object is not what a later named import names, where Node updates it.",
+          "report": "does nothing: a named import does not follow a patch",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["stripTypeScriptTypes"],
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]

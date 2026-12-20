@@ -1,12 +1,49 @@
-// `module` module target: createRequire, which loads a native addon by its
-// `.node` path (../addon/) and any other file or builtin through cjs-loader.ts.
+// `module` module target: the default export is `Module` itself, as in Node, so `require('module') === require('module').Module`
+// and a function an app assigns to one of its members is the one every later `require` goes through. The class is
+// module-class.ts, the order a request is answered in module-load.ts, where it is looked for module-resolve.ts, and the
+// seams module customisation hooks and source maps plug into module-hooks.ts. This file puts them together, one name per
+// line in the imports, the named exports and the statics of `Module`; a member this package has not built is imported
+// from generated/module.ts, whose stand-in refuses by name when called.
 
-import { dirname, resolve } from 'path/posix'
-import { loadAddon } from '../addon/index.js'
 import { SHIM_MODULE_MAP } from '../module-map.js'
 import { registerBuiltin } from './cjs-builtins.js'
-import { createCjsRequire } from './cjs-loader.js'
-import { nodeModule } from './module-proxy.js'
+import { Module } from './module-class.js'
+import {
+  constants,
+  enableCompileCache,
+  flushCompileCache,
+  getCompileCacheDir
+} from './module-compile-cache.js'
+import {
+  register,
+  registerHooks,
+  syncBuiltinESMExports
+} from './module-customization.js'
+import { findSourceMap } from './module-find-source-map.js'
+import {
+  _load,
+  _preloadModules,
+  createRequire,
+  deprecated as _debug,
+  extensionHandlers,
+  runMain
+} from './module-load.js'
+import {
+  _findPath,
+  _initPaths,
+  _nodeModulePaths,
+  _pathCache,
+  _resolveFilename,
+  _resolveLookupPaths,
+  findPackageJSON,
+  globalPaths
+} from './module-resolve.js'
+import { SourceMap } from './module-source-map.js'
+import {
+  getSourceMapsSupport,
+  setSourceMapsSupport
+} from './module-source-maps.js'
+import { stripTypeScriptTypes } from './module-typescript.js'
 
 export const builtinModules: readonly string[] = [...new Set(SHIM_MODULE_MAP.map((entry) => entry.prefixOnly === true ? `node:${entry.specifier}` : entry.specifier))]
 
@@ -14,27 +51,72 @@ export function isBuiltin (name: string): boolean {
   return builtinModules.includes(name) || builtinModules.includes(name.replace(/^node:/, ''))
 }
 
-type ShimRequire = ReturnType<typeof createCjsRequire>
-
-export function createRequire (filename: string | URL): ShimRequire {
-  const from = (typeof filename === 'string' && !/^[a-z][a-z0-9+.-]*:/i.test(filename)) ? filename : new URL(filename).pathname
-  const base = from.endsWith('/') ? from : dirname(from)
-  const files = createCjsRequire(from)
-  const addonPath = (id: string): string => id.startsWith('.') || id.startsWith('/') ? resolve(base, id) : id
-  const require = ((id: string): unknown => {
-    if (typeof id === 'string' && id.endsWith('.node')) return loadAddon(addonPath(id))
-    return files(id)
-  }) as ShimRequire
-  require.resolve = (id: string): string => id.endsWith('.node') ? addonPath(id) : files.resolve(id)
-  require.cache = files.cache
-  require.main = files.main
-  return require
+export const _cache = Module._cache
+export const _extensions = Module._extensions
+export {
+  Module,
+  SourceMap,
+  _debug,
+  _findPath,
+  _initPaths,
+  _load,
+  _nodeModulePaths,
+  _pathCache,
+  _preloadModules,
+  _resolveFilename,
+  _resolveLookupPaths,
+  constants,
+  createRequire,
+  enableCompileCache,
+  findPackageJSON,
+  findSourceMap,
+  flushCompileCache,
+  getCompileCacheDir,
+  getSourceMapsSupport,
+  globalPaths,
+  register,
+  registerHooks,
+  runMain,
+  setSourceMapsSupport,
+  stripTypeScriptTypes,
+  syncBuiltinESMExports
 }
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/module.js'
 
-const moduleExports = nodeModule('module', { createRequire, builtinModules, isBuiltin })
-registerBuiltin('module', moduleExports)
+Object.assign(Module._extensions, extensionHandlers)
 
-export default moduleExports
+Object.assign(Module, {
+  _debug,
+  _findPath,
+  _initPaths,
+  _load,
+  _nodeModulePaths,
+  _pathCache,
+  _preloadModules,
+  _resolveFilename,
+  _resolveLookupPaths,
+  SourceMap,
+  builtinModules,
+  constants,
+  createRequire,
+  enableCompileCache,
+  findPackageJSON,
+  findSourceMap,
+  flushCompileCache,
+  getCompileCacheDir,
+  getSourceMapsSupport,
+  globalPaths,
+  isBuiltin,
+  register,
+  registerHooks,
+  runMain,
+  setSourceMapsSupport,
+  stripTypeScriptTypes,
+  syncBuiltinESMExports
+})
+
+registerBuiltin('module', Module)
+
+export default Module

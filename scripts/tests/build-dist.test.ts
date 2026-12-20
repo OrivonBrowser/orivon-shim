@@ -321,17 +321,19 @@ describe('the Electron files', () => {
 
     // Both scripts hold every built-in, `tls` among them, and with it the list of root certificates `tls.rootCertificates`
     // answers: about 209 KB of base64 no minifier shortens, held twice in each script (once as the `tls` module, once inside
-    // the Worker runtime the script embeds). Each budget is the size with the list in it, with about a tenth of headroom.
+    // the Worker runtime the script embeds). They also hold `amaro`, the TypeScript engine `module.stripTypeScriptTypes`
+    // requires on its first call: 3.5 MB of source, most of it its WebAssembly module in base64, held twice the same way.
+    // Each budget is the size with both in them, with about a tenth of headroom.
     it('writes the shared runtime minified: well under its size as written, a few hundred lines, no module header', () => {
       const code = read('runtime.js')
-      expect(code.length).toBeLessThan(3_900_000)
+      expect(code.length).toBeLessThan(11_660_000)
       expect(code.split('\n').length).toBeLessThan(2000)
       expect(code).not.toMatch(/^\/\/ src\/shim/m)
     })
 
     it('writes the script of a utility process\'s Worker with its names and syntax minified, and its marks kept', () => {
       const code = read('utility-process.js')
-      expect(code.length).toBeLessThan(4_530_000)
+      expect(code.length).toBeLessThan(12_320_000)
       expect(code).toContain('// src/shim/child-process/utility-worker.ts')
       // `const`, `let` and the names of a module's own variables are short: the longest identifier a module declares at its top level is not written out.
       expect(code).not.toContain('function launchUtilityProcess')

@@ -3,7 +3,7 @@
 **What lives here.** The modules a dependency graph needs just to *evaluate*, independent of any
 capability: wrappers over the `buffer`, `crypto`, `os`, `path`, `stream`, `util` and `zlib` packages, and
 hand-written `assert`, `querystring`, `string_decoder`, `timers`, `url` and `stream/promises`,
-`module` (`createRequire`: a native addon's `.node` path over [`../addon/`](../addon/), and any other file through [`cjs-loader.ts`](cjs-loader.ts)),
+`module` (`Module` and `createRequire`: a native addon's `.node` path over [`../addon/`](../addon/), and any other file through [`module.ts`](module.ts)'s loader),
 `worker_threads` (`Worker` over [`../child-process/`](../child-process/)'s Web Worker runtime,
 `isMainThread`/`parentPort`/`workerData` read at evaluation time) and `vm`
 (code run in the page's own context), and the modules a server's dependency graph asks for as it
@@ -145,21 +145,80 @@ than the loop was. The timers of both and of `loopStart` are scheduled outside w
 one channel per name held by a `WeakRef`, `bindStore`/`runStores` over `AsyncLocalStorage`, and
 `tracingChannel`. A subscriber that throws surfaces on the next tick, as in Node.
 
-**The run-time `require` reads files and names builtins; it never searches `node_modules`**
+**The run-time `require` resolves as Node 24 does, in the app's own folder**
 ([`cjs-loader.ts`](cjs-loader.ts), behind `createRequire` and a forked child's global
-`require`). A relative or absolute path loads through the exact name, `.js`, `.cjs`, `.json` and
-`/index.js`, read with the shim's `readFileSync` (so it works on a page as well as in a Worker)
+`require`). A file is read with the shim's `readFileSync` (so it works on a page as well as in a Worker)
 and evaluated by `vm.compileFunction` with `(exports, require, module, __filename, __dirname)`.
 That evaluation needs the served CSP's `'unsafe-eval'`, which a page's document and the child
 host's document both carry, and a Worker started from a `blob:` URL inherits; where a CSP refuses
 it the call fails with a named error, never silently. A bare name is answered from
-[`cjs-builtins.ts`](cjs-builtins.ts)'s table, or fails `MODULE_NOT_FOUND` with a message that says
-there is no `node_modules` resolution: `ws`'s `try { require('bufferutil') }` depends on that
-code. `child_process`, `wasi`, `worker_threads` and `electron` are left out of the table, since
+[`cjs-builtins.ts`](cjs-builtins.ts)'s table, or looked for as Node looks for a package: in the
+`node_modules` folders from the requiring file's folder up to the app's root, through each
+package's `exports`, `main` and `index`, and failing `MODULE_NOT_FOUND` with Node's message and
+`requireStack`: `ws`'s `try { require('bufferutil') }` depends on that code. Nothing outside the
+app's own folder is searched, so a package is found there only when something wrote it at run
+time. `child_process`, `wasi`, `worker_threads` and `electron` are left out of the table, since
 each stands on machinery a loader should not pull into every bundle; `registerBuiltin` adds
 one. Every module's `require` shares one cache, keyed by resolved path. Cycles return the partial
-exports as Node does, and a module that throws is dropped from the cache. Provisional: package
-resolution would settle whether a `node_modules` directory ever appears in an app's own fs.
+exports as Node does, and a module that throws is dropped from the cache.
+
+**Resolution is Node 24's, from its own source, held to Node by comparison**
+([`module-resolution.ts`](module-resolution.ts), [`module-esm-resolve.ts`](module-esm-resolve.ts),
+[`module-package-json.ts`](module-package-json.ts), [`module-resolve-statics.ts`](module-resolve-statics.ts)).
+`_resolveFilename`, `_findPath`, `_resolveLookupPaths`, `_nodeModulePaths`, `_initPaths`, `_pathCache`,
+`globalPaths` and `findPackageJSON` follow `lib/internal/modules/cjs/loader.js` and the `exports` and `imports`
+resolution it shares with `import`, over the app's own fs; every call between them goes through `Module`, so a function
+a library puts on one is the one the others call, and `Module._stat` and `Module._readPackage` are replaceable, with
+Node's one experimental warning. The tests of `tests/module-resolve*.test.ts` build one folder tree twice, in a real
+temporary folder for Node and in a fake app fs for this code, and each lookup of the corpus must give the same answer,
+the same error (class, code, message, `requireStack`, path fields) and the same warnings, and the same
+`Module._pathCache` afterwards. What differs on purpose: only the app's own folder is searched (no install prefix, no
+home folder, no `NODE_PATH` entry outside it), a request for a `.node` file is answered as written, `package.json` is read
+again on each lookup where Node keeps it for the process, the conditions are fixed (`--conditions` has no effect), a file
+that a page can only find by reading is read once and handed to the load that follows, and Node's deprecation
+DEP0151 (an ES-module `main` read as CommonJS) is not emitted.
+
+**`module` is `Module`, the class a `require` is built on** ([`module.ts`](module.ts)): the default export is the constructor
+function itself, as in Node, so `require('module') === require('module').Module`, `new Module(id, parent)` has Node's
+fields and `Module.call(this, id, parent)` works for a library that inherits from it. Its static members are assigned
+in `module.ts`, one name per line, so a function an app replaces there (`Module._load`,
+`Module._resolveFilename`, `Module._extensions['.ts']`) is what every later `require` calls. The class is
+[`module-class.ts`](module-class.ts) (`load`, `require`, `_compile`, `parent`, `wrap`, `wrapper`), the order a request is
+answered in [`module-load.ts`](module-load.ts) (`_load`, the `.js`, `.json` and `.node` handlers, `createRequire`, `_preloadModules`, `runMain`), where a
+request is looked for [`module-resolve.ts`](module-resolve.ts), the evaluation of a file's text
+[`cjs-loader.ts`](cjs-loader.ts), and the two points other code hooks into [`module-hooks.ts`](module-hooks.ts):
+`resolveWithHooks` and `loadWithHooks` are the identity while nothing is registered, and `observeLoad` calls each function
+pushed onto `loadObservers` with a file's name and text just before `_compile` evaluates it. A member Node has and this
+package has not built is the generated stand-in of [`generated/module.ts`](generated/module.ts), which refuses by name
+when called.
+
+**`module.registerHooks` runs Node's own chain over the loader's two seams** ([`module-customization.ts`](module-customization.ts),
+which `resolveWithHooks` and `loadWithHooks` of [`module-hooks.ts`](module-hooks.ts) call). The chain, its context objects, its
+validation and its error codes are those of Node 24.11.1's `lib/internal/modules/customization_hooks.js`: hooks run
+last-registered first, each holds the one before it as `nextResolve` or `nextLoad`, an answer that does not call it must say
+`shortCircuit: true`, and a request keeps the chain it began with when a hook registers or deregisters another while it runs.
+A resolve hook sees the request as written, the importer as a `file:` URL (`parentURL`) and the conditions of a `require`
+(`require`, `node`, `node-addons`, `module-sync`); a load hook sees the module by URL, its format (from its extension and the
+`type` of its package, or what a resolve hook named) and the same conditions, and may answer text or bytes. A builtin is
+`node:<id>` to a resolve hook, as in Node. Different: only a `require` that this package's loader serves meets a hook, so a
+native `import()` and an ES module graph never do; a load hook is not called for a builtin, where Node calls it with the
+format `builtin`; and the loader's resolution takes the request alone, so a hook that passes its own `conditions` on does not
+change which file is found. `module.register`, whose asynchronous hooks customise the engine's ES module loader on a thread of
+its own, refuses by name and says to use `registerHooks`. `syncBuiltinESMExports()` does nothing and returns `undefined`: the
+named exports of a module here are fixed bindings of its own source, so a function patched onto the default object is not what
+a later named import names, where Node updates it (`tests/module-hooks.test.ts` shows both).
+`tests/module-hooks-chain.test.ts` runs the same hooks and files through Node's `require` and this loader and compares what
+each hook was called with and what each mistake throws.
+
+**`module.stripTypeScriptTypes` is Node's wrapper over Node's engine** ([`module-typescript.ts`](module-typescript.ts)):
+`amaro` 1.1.4, the version `process.versions.amaro` names, MIT, with the Apache-2.0 `@swc/wasm-typescript` compiled into it.
+Its options, argument checks, experimental warning, `ERR_INVALID_TYPESCRIPT_SYNTAX` and `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX`
+(with the snippet in the stack) are those of `lib/internal/modules/typescript.js`, and the output is byte for byte Node's
+(`tests/module-typescript.test.ts`). Amaro builds a 2.6 MB WebAssembly module when it is first required, so the first call
+requires it and an import of `module` does not: a bundle holds its 3.5 MB as source (and each Worker's runtime parses it: about
+12 ms in Node 24's V8) but builds the engine only in a program that calls the function. Provisional: that first call compiles the module
+synchronously, which a page limits by size on its main thread and a Worker does not; a main-thread run in a browser would
+settle it.
 
 **`process` is the global, with forwarding named exports** ([`process.ts`](process.ts)): the default
 export is the global itself, so a bundled `require('process') === process`. The named function members
@@ -264,3 +323,25 @@ writes until `commit()` and drops them on `rollback()`, and `createInterface`. `
 `require('readline/promises')`. `Readline` checks its stream with Node's own `isWritable`,
 written there over the symbols `readable-stream` and Node's streams share, so it does not depend on the page's `stream`. [`tests/readline-promises.test.ts`](tests/readline-promises.test.ts)
 runs every case on `node:readline/promises` and on this module and requires equal writes, results and whole errors.
+
+**`module`'s source maps and compile cache.** `SourceMap` ([`module-source-map.ts`](module-source-map.ts)) is Node
+24.11.1's class (`lib/internal/source_map/source_map.js`) with its primordials written as the methods they call: the
+parser, `findEntry`, `findOrigin`, index maps with `sections` and the base64 VLQ decoder are Node's own, so each answer
+and each error of a bad payload is Node's; the V8 and Blink notices of that file stay at its top.
+`setSourceMapsSupport` and `getSourceMapsSupport` ([`module-source-maps.ts`](module-source-maps.ts)) keep Node's one
+flag as a frozen object with no prototype, checked as Node checks it, in a file of its own so that
+`process.sourceMapsEnabled` and `process.setSourceMapsEnabled` can read and write the same flag. `findSourceMap`
+([`module-find-source-map.ts`](module-find-source-map.ts)) sees only a file the shim's loader evaluated while the flag
+was on: the loader hands each file to `observeSourceMap`, which reads its last `//# sourceMappingURL=` (a data URL, or a
+file beside it in the app's own fs; a file under `node_modules` only with `nodeModules`) and its `//# sourceURL=`.
+Node takes both from the engine's own scan of the script, which never reads a string; here they are found by pattern
+with the engine's rules for a value, and a `//#` after code inside a string or a comment on its line is skipped, so
+only one inside a template literal or a block comment that spans lines is taken for a comment. `generatedCode` is kept
+and does nothing, since code a page passes to `eval` is never seen, the page's own bundle and ES modules never reach the
+loader, and `error.stack` is never rewritten. The compile cache ([`module-compile-cache.ts`](module-compile-cache.ts))
+answers as Node does with the cache switched off: a page has no code cache, so `enableCompileCache()` reports
+`DISABLED`, `getCompileCacheDir()` is `undefined` and `flushCompileCache()` has nothing to write, each with Node's
+argument checks. `module.constants` is Node's `{ compileCacheStatus }`.
+`tests/module-source-map.test.ts`, `module-source-maps.test.ts`, `module-find-source-map.test.ts` and
+`module-compile-cache.test.ts` run Node beside each (the flag and the cache in a child process, since turning source
+maps on changes how Node writes its own errors).
