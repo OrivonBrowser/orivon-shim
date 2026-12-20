@@ -7,6 +7,7 @@
 import { Buffer } from 'buffer'
 import { decode } from '../encoding.js'
 import { nodeModule } from './module-proxy.js'
+import { pinNames } from '../pin-names.js'
 
 const TEXT_DECODER_LABELS: Readonly<Record<string, string>> = {
   utf8: 'utf-8', 'utf-8': 'utf-8', utf16le: 'utf-16le', 'utf-16le': 'utf-16le', ucs2: 'utf-16le', 'ucs-2': 'utf-16le'
@@ -71,4 +72,9 @@ StringDecoder.prototype.end = function end (this: StringDecoder, chunk?: Uint8Ar
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/string-decoder.js'
 
-export default nodeModule('string_decoder', { StringDecoder })
+// A bundle renames a binding (`StringDecoder` becomes `StringDecoder2`) and drops a function expression's name when minifying, so each name is pinned as Node has it.
+export default pinNames(nodeModule('string_decoder', { StringDecoder }), {
+  StringDecoder: 'StringDecoder',
+  'StringDecoder#end': 'end',
+  'StringDecoder#write': 'write'
+})
