@@ -243,7 +243,7 @@ describe('cjs-loader', () => {
   it('every ready module-map row is in the require table or named as left out', async () => {
     const { SHIM_MODULE_MAP } = await import('../../module-map.js')
     const { hasBuiltin } = await import('../cjs-builtins.js')
-    const leftOut = new Set(['child_process', 'wasi', 'worker_threads', 'module', 'sqlite', 'domain'])
+    const leftOut = new Set(['child_process', 'wasi', 'worker_threads', 'module', 'sqlite', 'domain', 'repl'])
     // A row the Electron module answers ('electron' and its other names) is left out as well.
     const rows = SHIM_MODULE_MAP.filter((row) => row.implementation?.startsWith('../shim-electron/') !== true)
     const missing = rows.map((row) => row.specifier).filter((name) => !hasBuiltin(name) && !leftOut.has(name))

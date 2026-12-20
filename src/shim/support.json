@@ -2623,6 +2623,29 @@
     },
     {
       "runtime": "node",
+      "name": "repl",
+      "about": "Read-eval-print loop over any pair of streams",
+      "rows": [
+        {
+          "level": "full",
+          "members": [
+            "writer", "Recoverable", "isValidSyntax", "REPL_MODE_SLOPPY", "REPL_MODE_STRICT"
+          ],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["start", "REPLServer"],
+          "note": "Node's lib/repl.js over the page's readline.Interface, so the prompt, the multi-line buffer and what makes an input unfinished, _ and _error, the dot commands (.break, .clear, .exit, .help, .save, .load, .editor), the editor mode, tab completion of commands, globals, properties, require and import paths, the history file, defineCommand, a custom eval and writer and top-level await are measured equal in a scripted session beside Node. What differs: code runs in the page's own realm through vm, and while vm.createContext refuses, useGlobal is true whatever was asked, so _, _error, module, require and the builtin modules are properties of the page's global object and console output of an evaluated line goes to the page's console and not to the REPL's output; a declaration made with let, const or class does not outlive its line (vm runs it by indirect eval), and in strict mode a var does not either; a syntax error is printed without the line and caret Node puts above it; the stack of a runtime error names eval frames, not REPL<n>; the inspector is absent, so there is no preview of an input and no names of the global lexical scope in a completion; breakEvalOnSigint is accepted and cannot interrupt a script; util.types.isProxy cannot tell a proxy, so completion can run a getter behind one; a REPL takes the streams it is given and never process.stdin. The text a value prints as is util.inspect's, whatever the page's util gives.",
+          "report": "runs in the page's realm; let and const do not persist",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
       "name": "readline/promises",
       "about": "Reading lines, with promises",
       "rows": [
@@ -8920,7 +8943,6 @@
       "cluster",
       "inspector",
       "inspector/promises",
-      "repl",
       "node:test",
       "node:test/reporters"
     ],

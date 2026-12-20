@@ -1281,6 +1281,19 @@
       ],
       "data": []
     },
+    "repl": {
+      "functions": [
+        "REPLServer",
+        "Recoverable",
+        "isValidSyntax",
+        "start",
+        "writer"
+      ],
+      "data": [
+        "REPL_MODE_SLOPPY",
+        "REPL_MODE_STRICT"
+      ]
+    },
     "domain": {
       "functions": [
         "Domain",

@@ -26,6 +26,7 @@ import { listenViaRealSocket } from './support/real-tcp-listen.js'
 import { fetchFrom, rawExchange, stopServers } from './support/http-server-harness.js'
 import { pageStream } from './support/page-stream.js'
 import { loadSurface } from './support/support-surface.js'
+import { inNode as replInNode, inShim as replInShim, type Context as ReplContext } from '../repl/tests/repl-support.js'
 import { inNode as domainInNode, inShim as domainInShim, withPage as withDomainPage } from '../polyfills/tests/domain-support.js'
 
 const require = createRequire(import.meta.url)
@@ -445,6 +446,30 @@ describe('domain follows what async_hooks reports, and a page reports less than 
     expect(heard).toEqual([])
     const node = domainInNode("const d = domain.create(); d.on('error', (e) => log('heard', e.message)); d.run(() => { setTimeout(() => { throw new Error('from a timer') }, 1) })")
     expect(node.log).toEqual(['heard from a timer'])
+  })
+})
+
+describe('repl runs in the page\'s realm, and says so', () => {
+  const session = async ({ repl, input, output, send, log }: ReplContext): Promise<void> => {
+    const server = repl.start({ input, output, terminal: false, prompt: '> ' })
+    for (const line of ['var kept = 1', 'let gone = 2', 'kept', 'typeof gone']) await send(line + '\n')
+    log(typeof (server as unknown as { context: object }).context)
+  }
+
+  it('a var outlives its line in Node and in the page, and a let outlives it in Node only', async () => {
+    const node = await replInNode(session)
+    const page = await replInShim(session)
+    expect(node.out).toContain("> 1\n> 'number'\n")
+    expect(page.out).toContain('> 1\n> \'undefined\'\n')
+  })
+
+  it('the strict mode of a page keeps no var either', async () => {
+    const strict = async ({ repl, input, output, send }: ReplContext): Promise<void> => {
+      repl.start({ input, output, terminal: false, prompt: '> ', replMode: repl.REPL_MODE_STRICT })
+      for (const line of ['var strictKept = 1', 'typeof strictKept']) await send(line + '\n')
+    }
+    expect((await replInNode(strict)).out).toContain("'number'")
+    expect((await replInShim(strict)).out).toContain("'undefined'")
   })
 })
 

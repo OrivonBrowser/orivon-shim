@@ -75,6 +75,7 @@ export const SHIM_MODULE_MAP: readonly ShimModuleEntry[] = [
   // missing-b
   // missing-c
   // missing-d
+  { specifier: 'repl', status: 'ready', kind: 'local', implementation: './repl/repl.js', note: 'Node\'s lib/repl.js over the page\'s readline.Interface: start, REPLServer, the dot commands, history, tab completion and top-level await, evaluating through vm in the page\'s own realm. See repl/README.md.' },
   { specifier: 'domain', status: 'ready', kind: 'local', implementation: './polyfills/domain.js', note: 'Node\'s lib/domain.js: run, bind, intercept, add, remove, enter and exit, with an \'error\' event for a throw from a tick, an immediate or an event handler inside a domain. Nothing is installed until the first Domain is made. See polyfills/domain.ts.' },
   // missing-e
   { specifier: 'http2', status: 'ready', kind: 'local', implementation: './polyfills/http2.js', note: 'Loads with Node\'s real constants (polyfills/http2-constants.generated.json), which http2-wrapper and undici read as they evaluate. getDefaultSettings, getPackedSettings and getUnpackedSettings are Node\'s own (polyfills/http2-settings.ts); connect, createServer, createSecureServer, performServerHandshake and the two server classes refuse by name, since orivon.net carries no HTTP/2 session. See polyfills/tests/http2.test.ts and http2-settings.test.ts.' },

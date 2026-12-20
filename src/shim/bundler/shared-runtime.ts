@@ -75,6 +75,7 @@ function carry (runtime: RuntimeApi): void {
   // missing-b
   // missing-c
   // missing-d
+  runtime.define('repl', require('repl'))
   runtime.define('domain', require('domain'))
   // missing-e
 }

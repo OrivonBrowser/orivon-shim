@@ -5,6 +5,9 @@
 // of a classic Worker runs with `importScripts` and that of a module Worker imports (utility.ts).
 
 import '../worker/early-globals.js'
+// Each of these registers itself when it loads: the loader leaves them out of its table for the same reason as the three below.
+import '../polyfills/domain.js'
+import '../repl/repl.js'
 import { registerBuiltin } from '../polyfills/cjs-builtins.js'
 import workerThreads from '../polyfills/worker-threads.js'
 import wasi from '../wasi/node-wasi.js'

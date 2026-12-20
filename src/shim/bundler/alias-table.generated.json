@@ -223,6 +223,11 @@
       "implementation": "./polyfills/readline-promises.js"
     },
     {
+      "specifier": "repl",
+      "kind": "local",
+      "implementation": "./repl/repl.js"
+    },
+    {
       "specifier": "domain",
       "kind": "local",
       "implementation": "./polyfills/domain.js"
