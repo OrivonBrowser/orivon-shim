@@ -2149,7 +2149,7 @@
         {
           "level": "different",
           "members": ["threadId"],
-          "note": "0 on the page and in a forked child. A thread started from the page or a forked child reads 1, 2, 3 in the order started, as in Node. A thread started inside a thread reads an id from a block of its own, so the id never repeats but is not the next number, unless the site is cross-origin isolated, where every thread takes the next number as in Node.",
+          "note": "0 on the page and in a forked child. A thread started from the page or a forked child reads 1, 2, 3 in the order started, as in Node. A thread started inside a thread reads an id from a block of the page's, so the id never repeats but is not the next number, unless the site is cross-origin isolated, where every thread takes the next number as in Node. Where it is not, the ids do not run out while the page answers: a thread numbers the threads it starts from 65536 ids at a time (17 for each) and asks the page for more when half are used, so in Chromium a chain of 200 nested threads and one thread starting 2100 in turn ran (Node ran 200 and 500). One thread can start about 3800 threads in a single turn, before the page can answer, and then `ERR_WORKER_INIT_FAILED`; a page held in a synchronous wait cannot answer, and a thread under it can start 16.",
           "report": "a nested thread's id is unique, not the next number",
           "absent": false
         },

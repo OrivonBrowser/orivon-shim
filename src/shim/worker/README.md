@@ -161,11 +161,14 @@ without importing the runtime.
 **Threads are numbered and registered by the thread hub** (`thread-hub.ts`). The root realm (the page,
 or a forked child's main) holds a `RootHub`: the counter that numbers its threads 1, 2, 3 as Node does,
 and a registry from a thread id to the control port that thread was started with. A thread that starts
-threads holds a `LinkHub` over its own control port instead: it numbers them from a block of ids it was
-given at its start (blocks start at 2**20, 4096 ids each, the upper half handed on to threads of its
-own), or from one `SharedArrayBuffer` counter where the site is cross-origin isolated, which numbers
-every thread in the order started, as Node does. It tells the root of each thread it starts, so an id
-never repeats and the root can reach any thread by id. A nested thread's `orivon.*` calls are served
+threads holds a `LinkHub` over its own control port instead: it numbers them from blocks of ids the
+root hands out (blocks start at 2**32, 65536 ids each: one with a thread's start, one more whenever the
+thread has used half of what it holds, which it asks the root for over the control port), or from one
+`SharedArrayBuffer` counter where the site is cross-origin isolated, which numbers every thread in the
+order started, as Node does. A thread hands each thread it starts 16 ids of its own for the turns before
+the root's block reaches it. It tells the root of each thread it starts, so an id never repeats and the
+root can reach any thread by id. The ids last while the root answers: a root held in a synchronous wait
+(`Atomics.wait` on a thread) cannot, and then a nested thread has only its 16. A nested thread's `orivon.*` calls are served
 through the thread that started it, and it ends when that thread ends, whichever way: the
 `ParentChannel` `runtime-thread.ts` hands `setupChildProcess` stops the threads on its `'exit'`.
 
