@@ -15,7 +15,7 @@ import nodeOs from 'node:os'
 import nodePath from 'node:path'
 import { StringDecoder as NodeStringDecoder } from 'node:string_decoder'
 import { setTimeout as nodeSleep } from 'node:timers/promises'
-import { randomFillSync as nodeRandomFillSync } from 'node:crypto'
+import { createSecretKey as nodeCreateSecretKey, KeyObject as NodeKeyObject, randomFillSync as nodeRandomFillSync } from 'node:crypto'
 import { constants as nodeBufferConstants } from 'node:buffer'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createServerFactory } from '../net/server.js'
@@ -169,6 +169,16 @@ describe('where a member works but not as Node does', () => {
     const createHash = require(join(dirname(packageFile), browser)) as (name: string) => unknown
     expect(shim.getHashes()).toContain('DSA')
     expect(() => createHash('DSA')).toThrow()
+  })
+
+  it('crypto.KeyObject arrives as an empty object through structuredClone, where Node keeps the key', async () => {
+    const shim = await import('../polyfills/crypto.js')
+    const copy = structuredClone(shim.createSecretKey(Buffer.from('abcd')))
+    expect(Object.keys(copy)).toEqual([])
+    expect(copy instanceof shim.KeyObject).toBe(false)
+    const real = structuredClone(nodeCreateSecretKey(Buffer.from('abcd')))
+    expect(real instanceof NodeKeyObject).toBe(true)
+    expect(real.export().toString()).toBe('abcd')
   })
 
   it('util.format and util.inspect print a plain object, an array and a Map differently', async () => {

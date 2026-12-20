@@ -40,11 +40,106 @@ package, the shim's own modules included, has it.
 T26 in [`security-model.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/architecture/security-model.md) (A132). Closing that
 would be a `src/contracts/` change, not one here.
 
+**A key is its material, written byte for byte as Node writes it** ([`crypto-key-object.ts`](crypto-key-object.ts):
+`KeyObject`, `createSecretKey`, `createPublicKey`, `createPrivateKey`). The material of a key sits in a table
+there, not on the object, and `export` is the only way to read it. [`crypto-key-encoding.ts`](crypto-key-encoding.ts)
+holds the encodings of `rsa`, `rsa-pss`, `ec` (P-256, P-384, P-521, secp256k1), `ed25519` and `x25519` (PKCS#1, PKCS#8,
+SEC1, SPKI, JWK), read by the structure of the bytes as OpenSSL's decoders do, so a PKCS#8 given as `pkcs1` still reads
+(only `spki` is held to its own structure); an EC point keeps the form it came in (compressed, hybrid), as OpenSSL keeps it.
+[`crypto-key-encryption.ts`](crypto-key-encryption.ts) holds the passphrase forms (PBES2 and the traditional
+`DEK-Info` PEM) for AES-CBC and 3DES-CBC. [`crypto-asn1.ts`](crypto-asn1.ts) is the small DER and PEM codec and
+[`crypto-curves.ts`](crypto-curves.ts) the `bigint` curve arithmetic that derives a public key from a private one;
+neither depends on `asn1.js` or `elliptic`, which `crypto-browserify` carries (`crypto-ecdh.ts` below is the one file of this package that imports `elliptic`).
+[`crypto-key-args.ts`](crypto-key-args.ts) turns a `KeyObject` in the key position of `createSign`, `createVerify`,
+`publicEncrypt`, `publicDecrypt`, `privateEncrypt`, `privateDecrypt`, `createCipheriv`, `createDecipheriv` and
+`createHmac` into the PEM or bytes `crypto-browserify` reads. What the page cannot do is refused by name: a CryptoKey
+(`KeyObject.from`, `toCryptoKey`, `createPublicKey(cryptoKey)`) needs the platform's asynchronous Web Crypto, and Ed448,
+X448, DSA, DH, other curves and JWK `AKP` are key types this build has no arithmetic for. The key-handling code is JavaScript
+and not constant-time ([`../support.json`](../support.json) files the names at the `security` level).
+
+**Keys are generated in JavaScript, from the platform's random source** ([`crypto-keygen.ts`](crypto-keygen.ts):
+`generateKey`, `generateKeySync`, `generateKeyPair`, `generateKeyPairSync`). [`crypto-keygen-args.ts`](crypto-keygen-args.ts) does
+what Node does before its job starts, in Node's order and words: the type, the options of each key type, the encodings asked
+for the public and the private key, the digest and curve names. What the job itself reports (a modulus under 512 bits, a public
+exponent OpenSSL refuses) is thrown by a synchronous call and handed to the callback of an asynchronous one. The key is made as
+`AsymmetricKey` and written through `KeyObject#export`, so an encoded key is what `export` writes for it. An EC key is a scalar
+drawn uniformly below the curve's order and its point ([`crypto-curves.ts`](crypto-curves.ts)); an X25519 scalar is clamped as
+RFC 7748 says. [`crypto-rsa-generation.ts`](crypto-rsa-generation.ts) searches RSA primes over `bigint`: a sieve of the primes
+below 2^15, then Miller-Rabin with the rounds of FIPS 186-5 (a chance of a composite below 2^-100). The search is a generator, so
+the synchronous forms run it to the end and hold the page (about 0.1 s at 2048 bits, 1 to 4 s at 4096 on a laptop), and the
+callback forms give the page back every 10 ms after asking Web Crypto for the two primes where it takes the size and the
+exponent (3 or 65537). Key types Node generates and the page has no arithmetic for (Ed448, X448, DSA, DH, the post-quantum
+types), other curves, explicit curve parameters, an RSA-PSS digest outside SHA-1 and SHA-2 and an RSA key above 16384 bits are
+refused by name. `generateKeyPair` carries `util.promisify`'s custom form so that a promisified call resolves with both keys,
+as Node's does through a symbol no script can reach.
+
+**`sign`, `verify` and `diffieHellman` are Node's one-shot calls over the keys' arithmetic** ([`crypto-sign-oneshot.ts`](crypto-sign-oneshot.ts),
+[`crypto-key-agreement.ts`](crypto-key-agreement.ts)). Their arguments are read in Node's order and refuse with Node's errors; a key is a
+`KeyObject` or whatever `createPrivateKey` and `createPublicKey` read, alone or in an object with the options. The work is done by
+[`crypto-rsa-signature.ts`](crypto-rsa-signature.ts) (PKCS#1 v1.5 and PSS, with OpenSSL's rules for which padding, digest and salt length a key allows),
+[`crypto-ecdsa.ts`](crypto-ecdsa.ts) (DER and IEEE P1363), [`crypto-eddsa.ts`](crypto-eddsa.ts) and the curve arithmetic of
+[`crypto-curves.ts`](crypto-curves.ts); [`crypto-sign-digest.ts`](crypto-sign-digest.ts) names the digests, md5 to sha512 and ripemd160, and
+refuses by name the ones Node has and the page does not. A failure OpenSSL reports is a `JobFailure`
+([`crypto-sign-failure.ts`](crypto-sign-failure.ts)): thrown with its `code` when the call returns its result, and handed to the callback without one
+when there is a callback, as Node's jobs do; the callback runs after the call has returned, on the page's own thread. RSA PKCS#1 v1.5 and Ed25519
+signatures are Node's bytes; an ECDSA nonce and a PSS salt are drawn from the platform's random source, so those signatures differ from one call to the next.
+`createSign` and `createVerify` stay `crypto-browserify`'s, with the limits [`../support.json`](../support.json) states.
+
+**`Certificate`, `encapsulate` and `decapsulate` are Node's calls over the keys' arithmetic.** [`crypto-certificate.ts`](crypto-certificate.ts)
+reads a SPKAC as OpenSSL's `NETSCAPE_SPKI_b64_decode` does (its base64 reader, then the `SEQUENCE` of key, challenge, signature algorithm and
+signature, with the same strictness about each part), gives the challenge as UTF-8 and the key as a PEM `Buffer`, and checks the signature with
+[`crypto-rsa-signature.ts`](crypto-rsa-signature.ts), [`crypto-ecdsa.ts`](crypto-ecdsa.ts) and [`crypto-eddsa.ts`](crypto-eddsa.ts), as the
+signature algorithm's object identifier names them; what does not read is `''` or `false` and what the page cannot compute is refused by name.
+[`crypto-kem.ts`](crypto-kem.ts) is the key encapsulation of OpenSSL 3.5: RSASVE for RSA keys and the Diffie-Hellman KEM of RFC 9180 for P-256,
+P-384, P-521 and X25519 keys (HMAC over [`crypto-sign-digest.ts`](crypto-sign-digest.ts)'s digests); every other key Node has no KEM for fails the
+operation as Node's does. Both read their key arguments through `createPublicKey` and `createPrivateKey`, so a key type those refuse is refused
+here. [`tests/crypto-certificate.test.ts`](tests/crypto-certificate.test.ts) and [`tests/crypto-kem.test.ts`](tests/crypto-kem.test.ts) run
+Node's own `crypto` beside each call, and [`../bundler/tests/crypto-misc-page-build.test.ts`](../bundler/tests/crypto-misc-page-build.test.ts)
+does so in the build a page gets.
+
+**`X509Certificate` is Node's class over a DER reader of its own** ([`crypto-x509.ts`](crypto-x509.ts): the argument checks, the cached
+getters and the `inspect` form of Node's `lib/internal/crypto/x509.js`). A certificate is read from PEM or DER by
+[`crypto-x509-parse.ts`](crypto-x509-parse.ts), which fails as `d2i_X509` fails, and [`crypto-x509-pem.ts`](crypto-x509-pem.ts) reads the PEM text
+as `PEM_read_bio` does, errors of its header lines included. The text forms are OpenSSL's: names in
+[`crypto-x509-name.ts`](crypto-x509-name.ts) (`X509_NAME_print_ex`, the string types and the escapes, the attribute names of
+[`crypto-x509-oids.ts`](crypto-x509-oids.ts)), alternative names and access descriptions in
+[`crypto-x509-names.ts`](crypto-x509-names.ts), times and the serial number in [`crypto-x509-time.ts`](crypto-x509-time.ts) and in the parser.
+[`crypto-x509-match.ts`](crypto-x509-match.ts) is `checkHost`, `checkEmail` and `checkIP`; [`crypto-x509-extensions.ts`](crypto-x509-extensions.ts)
+decodes the extensions that decide `ca` and `checkIssued`, and a certificate any of them does not decode is invalid, as OpenSSL holds it;
+[`crypto-x509-verify.ts`](crypto-x509-verify.ts) checks a signature over the key arithmetic of `verify` above. `publicKey` is a
+`KeyObject` of [`crypto-key-object.ts`](crypto-key-object.ts). The test reads the certificates of `tls.rootCertificates` and ones made byte by byte
+(`tests/support/x509-maker.ts`) with Node's class and this one, and holds every answer and failure equal.
+
+**`crypto` members that stand on a file of their own.** [`crypto-timing-safe-equal.ts`](crypto-timing-safe-equal.ts)
+compares every byte with no early exit (a page gives no constant-time guarantee, which the table says).
+[`crypto-hash.ts`](crypto-hash.ts) is Node 24's one-shot `hash` over the page's `createHash`, so its algorithms are
+`createHash`'s and any other fails as an unknown digest. [`crypto-ecdh.ts`](crypto-ecdh.ts) is the `ECDH` class over
+`elliptic` for six curves (`createECDH` makes it, `getCurves` lists them): a private key comes from the page's random
+source, a curve OpenSSL has and the page lacks is refused by name, and any other name is Node's `Invalid EC curve name`.
+[`crypto-cipher-info.ts`](crypto-cipher-info.ts) holds Node's answer for each of the 35 names `createCipheriv` takes, read from
+Node 24, and gives `undefined` for the rest. [`crypto-openssl.ts`](crypto-openssl.ts) answers as a Node with no FIPS provider,
+no engine and no secure heap, and refuses `setFips(true)`. [`crypto-bytes.ts`](crypto-bytes.ts) is the byte-and-encoding
+rule they share: a string in an encoding or binary data in, a `Buffer` or a string out. Their tests run the same call on
+Node's own `crypto` and compare what each did (`tests/support/crypto-outcome.ts`), and
+[`../bundler/tests/crypto-one-shot-page-build.test.ts`](../bundler/tests/crypto-one-shot-page-build.test.ts) does so in the
+build a page gets, where `createHash` and `createCipheriv` are the JavaScript ones.
+
 **[`util.ts`](util.ts) stands on the `util` package, and corrects it** (`d-0074`, Orivon's Rule 6, prefer mature components):
 `format`, `inspect` and the `types` predicates are costly to get right by hand. The cost is about
 thirty small pure-JS packages in any bundle importing `util`, which is every bundle using
 `stream`. The package reads `process.env.NODE_DEBUG` at load, so it needs the `process` global
 installed first. What `util.ts` replaces, and why: its header.
+
+**`hkdf`, `scrypt` and `argon2` are Node's checks over `@noble/hashes`.** [`crypto-kdf.ts`](crypto-kdf.ts) takes
+Node's arguments and throws Node's errors before it derives anything, as Node does even for a callback form
+([`crypto-kdf-args.ts`](crypto-kdf-args.ts): the validators and the words of their messages, including the
+`Received ...` tail), and gives the derivation to the package's JavaScript, which returns the keys OpenSSL does.
+The digests `hkdf` takes, under each name OpenSSL answers to, are in [`crypto-kdf-digests.ts`](crypto-kdf-digests.ts);
+`hkdf` with a callback hands `sha1`, `sha256`, `sha384` and `sha512` to SubtleCrypto and computes the rest itself.
+Where Node's own check aborts its process (an `hkdf` length of 2^32 bytes or more) or fails an internal assertion
+(`argon2`'s `secret` that is not bytes), the call fails with the error a caller can act on. The cost limits of `scrypt`
+are OpenSSL's, in its order, since Node words a refusal after what OpenSSL says. The tests in `tests/crypto-hkdf.test.ts`,
+`crypto-scrypt.test.ts` and `crypto-argon2.test.ts` run Node's `node:crypto` beside each call.
 
 **`tty`, `readline` and `http2` load and refuse by name.** An app has no terminal, so
 `tty.isatty()` is false for every descriptor and the stream classes refuse as *not-applicable*;
@@ -113,6 +208,15 @@ a function that `StringDecoder.call(this, encoding)` can extend (`iconv-lite` do
 refusing stand-in would have made it pick one that throws), and `util.types.isProxy` returns false,
 since a Proxy cannot be told from its target in userland (a request timer asks it of every socket).
 
+**`crypto`'s prime functions are JavaScript over BigInt** ([`crypto-prime.ts`](crypto-prime.ts) holds Node's arguments,
+options, results and errors; [`crypto-prime-math.ts`](crypto-prime-math.ts) the arithmetic). A number is tested by trial
+division with the primes below 2000, then by Miller-Rabin: exact below 3.3e24, and above it to base 2 and to
+`checks` random bases (64, or 128 above 2048 bits, for `checks: 0`, as OpenSSL does). A search draws random numbers of
+the size with the top two bits set (the top bit alone when `add` is given), or walks the numbers of the class `p = rem
+(mod add)` from a random member. The callback forms run the same steps in slices of about 8 ms between turns of the
+event loop: a page stays responsive, but nothing runs on another thread. `bits` is always exact, so a request no
+prime of that size fits throws `ERR_OUT_OF_RANGE`, where OpenSSL searches forever or answers a longer prime. Nothing
+here is constant-time.
 **`path.posix` and `path.win32` are Node's own code.** [`path-node.ts`](path-node.ts) holds the `posix` and `win32`
 objects of Node 24.11.1's `lib/path.js`, sharing its `normalizeString`, `_format` and validators, with its primordials
 written as the methods they call and its validators as [`../arg-errors.ts`](../arg-errors.ts)'s errors, so each answer
