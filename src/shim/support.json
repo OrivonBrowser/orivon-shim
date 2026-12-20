@@ -2120,9 +2120,16 @@
       "rows": [
         {
           "level": "full",
-          "members": ["MessageChannel", "MessagePort"],
-          "note": "A port is Node's shape over the platform's, and the two ends of a channel that stay in one realm need no platform channel.",
+          "members": ["MessageChannel"],
+          "note": "The two ends of a channel that stay in one realm need no platform channel, and a message is read the turn it is posted, as Node's is.",
           "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["MessagePort"],
+          "note": "Node's shape over the platform's port. What reaches a port nobody listens to or reads goes with the port when it is handed on, as in Node; a message a started port, or one `receiveMessageOnPort` has read, had taken from the platform and not yet delivered stays behind.",
+          "report": "undelivered messages of a started port stay when handed on",
           "absent": false
         },
         {
@@ -2198,7 +2205,7 @@
         {
           "level": "partial",
           "members": ["receiveMessageOnPort"],
-          "note": "Reads what has reached the port: a message posted from this realm at once, one from another thread only after the caller returns to its event loop, so a thread that waits in `Atomics.wait` and then reads a message another thread posted finds none.",
+          "note": "Reads what has reached the port: a message posted from this realm at once, one from another thread only after the caller returns to its event loop, and from a port that crossed a realm only once a first call has started the reading, so a thread that waits in `Atomics.wait` and then reads a message another thread posted finds none.",
           "report": "a message from another thread arrives after a wait",
           "absent": false
         },
