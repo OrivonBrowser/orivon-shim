@@ -1,8 +1,8 @@
-// `vm.runInThisContext` and `vm.Script` run code the way an indirect `eval` does, in the page's own context, so they
-// need the site's content security policy to allow `'unsafe-eval'`. Under a policy that does not, the engine's own
-// EvalError reaches the caller: the shim neither catches it nor falls back to anything else. `Script` holds only
-// `runInThisContext`; a context of its own is refused by name. A page under such a policy is stood in for by an `eval`
-// that throws what the engine throws there.
+// `vm.runInThisContext` and `vm.Script` run code the way an indirect `eval` does, in the page's own context, and a
+// context runs it as a direct `eval` inside a scope, so each needs the site's content security policy to allow
+// `'unsafe-eval'`. Under a policy that does not, the engine's own EvalError reaches the caller: the shim neither
+// catches it nor falls back to anything else. Making a script or a context runs nothing, so it never raises it. A page
+// under such a policy is stood in for by an `eval` and a `Function` that throw what the engine throws there.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -50,12 +50,45 @@ describe('vm on a page whose policy lacks \'unsafe-eval\'', () => {
   })
 })
 
+describe('vm contexts on a page whose policy lacks \'unsafe-eval\'', () => {
+  /** The module as it loads on such a page: `eval` and `Function` both refuse, as the engine's do. */
+  async function loadRefusing (): Promise<typeof import('../vm.js')> {
+    vi.resetModules()
+    vi.stubGlobal('eval', () => { throw evalRefusedByPolicy() })
+    vi.stubGlobal('Function', function Function () { throw evalRefusedByPolicy() })
+    return await import('../vm.js')
+  }
+
+  it('makes a context and a Script without raising it, and lets the engine\'s EvalError out of every call that runs code in one', async () => {
+    const vm = await loadRefusing()
+    const sandbox = vm.createContext({})
+    const script = new vm.Script('1 + 1')
+    expect(vm.isContext(sandbox)).toBe(true)
+    expect(() => vm.runInContext('1 + 1', sandbox)).toThrow(EvalError)
+    expect(() => vm.runInNewContext('1 + 1')).toThrow(/unsafe-eval/)
+    expect(() => script.runInContext(sandbox)).toThrow(EvalError)
+    expect(() => script.runInNewContext()).toThrow(EvalError)
+    expect(() => vm.default.runInContext('1 + 1', sandbox)).toThrow(/unsafe-eval/)
+  })
+
+  it('runs code in a context where the page allows it, through the same entry points', async () => {
+    vi.resetModules()
+    const vm = await import('../vm.js')
+    const sandbox = vm.createContext({ n: 41 })
+    expect(vm.runInContext('n + 1', sandbox)).toBe(42)
+    expect(new vm.Script('n + 2').runInContext(sandbox)).toBe(43)
+    expect(vm.default.runInNewContext('n * 2', { n: 21 })).toBe(42)
+  })
+})
+
 describe('Script', () => {
-  it('holds only runInThisContext: the others refuse by name, whatever the policy', async () => {
+  it('holds runInThisContext, runInContext, runInNewContext and createCachedData, and a syntax error is raised by the constructor', async () => {
     const vm = await loadWithEval(() => 1)
     const script = new vm.Script('1')
-    expect(() => script.runInContext()).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'vm.Script.runInContext' }))
-    expect(() => script.runInNewContext()).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'vm.Script.runInNewContext' }))
-    expect(() => script.createCachedData()).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'vm.Script.createCachedData' }))
+    expect(script.runInThisContext()).toBe(1)
+    expect(Buffer.from(script.createCachedData()).length).toBeGreaterThan(0)
+    expect(typeof script.runInContext).toBe('function')
+    expect(typeof script.runInNewContext).toBe('function')
+    expect(() => new vm.Script('var ;')).toThrow(SyntaxError)
   })
 })

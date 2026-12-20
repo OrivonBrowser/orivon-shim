@@ -11,7 +11,6 @@ import { nodeModuleRefusal } from '../module-proxy.js'
 
 const classify = (prop: string) => nodeModuleRefusal('vm', prop)
 
-export const createScript = refusingExport('createScript', classify)
 export const measureMemory = refusingExport('measureMemory', classify)
 
 /**

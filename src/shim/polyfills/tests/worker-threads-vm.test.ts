@@ -91,11 +91,13 @@ describe('vm', () => {
     expect(compileFunction('return a * b', ['a', 'b'])(6, 7)).toBe(42)
   })
 
-  it('refuses a context of its own by name, and reports that nothing is one', () => {
+  it('makes contexts: nothing is one until createContext makes it, and code runs on its sandbox; compileFunction with a context still refuses by name', () => {
     expect(isContext({})).toBe(false)
-    expect(() => createContext()).toThrow(refusal('vm.createContext', 'unimplemented'))
-    expect(() => runInNewContext()).toThrow(refusal('vm.runInNewContext', 'unimplemented'))
-    expect(() => new Script('1').runInNewContext()).toThrow(refusal('vm.Script.runInNewContext', 'unimplemented'))
+    const sandbox = createContext({ n: 20 })
+    expect(isContext(sandbox)).toBe(true)
+    expect(vm.runInContext('n + 22', sandbox)).toBe(42)
+    expect(runInNewContext('n * 2', { n: 21 })).toBe(42)
+    expect(new Script('n * 2').runInNewContext({ n: 21 })).toBe(42)
     expect(() => compileFunction('return 1', [], { contextExtensions: [{}] })).toThrow(refusal('vm.compileFunction with a context', 'unimplemented'))
   })
 })
