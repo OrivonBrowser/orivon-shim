@@ -93,6 +93,8 @@ function carry (runtime: RuntimeApi): void {
   runtime.define('_tls_common', require('_tls_common'))
   runtime.define('_tls_wrap', require('_tls_wrap'))
   // missing-b
+  runtime.define('trace_events', require('trace_events'))
+  runtime.define('v8', require('v8'))
   // missing-c
   // missing-d
   // missing-e

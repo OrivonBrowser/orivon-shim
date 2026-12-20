@@ -324,6 +324,16 @@
       "implementation": "./polyfills/legacy/tls-wrap.js"
     },
     {
+      "specifier": "v8",
+      "kind": "local",
+      "implementation": "./v8/v8.js"
+    },
+    {
+      "specifier": "trace_events",
+      "kind": "local",
+      "implementation": "./polyfills/trace-events.js"
+    },
+    {
       "specifier": "http2",
       "kind": "local",
       "implementation": "./polyfills/http2.js"

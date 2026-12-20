@@ -93,6 +93,8 @@ export const SHIM_MODULE_MAP: readonly ShimModuleEntry[] = [
   { specifier: '_tls_common', status: 'ready', kind: 'local', implementation: './polyfills/legacy/tls-common.js', note: 'SecureContext and createSecureContext as tls exports them, with Node\'s own translatePeerCertificate.' },
   { specifier: '_tls_wrap', status: 'ready', kind: 'local', implementation: './polyfills/legacy/tls-wrap.js', note: 'TLSSocket, Server, createServer and connect as tls exports them.' },
   // missing-b
+  { specifier: 'v8', status: 'ready', kind: 'local', implementation: './v8/v8.js', note: 'serialize, deserialize and the Serializer and Deserializer classes over a JavaScript reader and writer of the V8 value serializer format; the heap functions report the page\'s own figures, and getHeapSnapshot, writeHeapSnapshot, queryObjects and promiseHooks refuse by name (v8/README.md).' },
+  { specifier: 'trace_events', status: 'ready', kind: 'local', implementation: './polyfills/trace-events.js', note: 'createTracing and getEnabledCategories over a counted set of enabled categories; nothing is traced, as a page has no trace sink for Node\'s categories.' },
   // missing-c
   // missing-d
   // missing-e

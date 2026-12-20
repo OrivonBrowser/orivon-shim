@@ -355,6 +355,68 @@ describe('sys and punycode, the two modules whose deprecation warning the shim d
 
 // missing-b
 
+describe('where v8 and trace_events work but not as Node\'s do', () => {
+  const hexOf = (bytes: Uint8Array): string => Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+
+  it('v8.serialize writes a few values in another form than V8, which Node reads back as the same value', async () => {
+    const shim = (await import('../v8/v8.js')).default
+    const { default: nodeV8 } = await import('node:v8')
+    const held = [1.5, 2]
+    const sliced = ('\u0100' + 'a'.repeat(14)).slice(1)
+    const accessor = [1, 2]
+    Object.defineProperty(accessor, '0', { get () { return 5 }, enumerable: true, configurable: true })
+    for (const value of [held, sliced, accessor]) {
+      const ours = shim.serialize(value)
+      expect(hexOf(ours)).not.toBe(nodeV8.serialize(value).toString('hex'))
+      expect(nodeV8.deserialize(Buffer.from(ours))).toEqual(nodeV8.deserialize(nodeV8.serialize(value)))
+    }
+  })
+
+  it('v8.serialize writes a Proxy as the object it stands for, where Node refuses it', async () => {
+    const shim = (await import('../v8/v8.js')).default
+    const { default: nodeV8 } = await import('node:v8')
+    expect(() => nodeV8.serialize(new Proxy({ a: 1 }, {}))).toThrow(/could not be cloned/)
+    expect(shim.deserialize(shim.serialize(new Proxy({ a: 1 }, {})))).toEqual({ a: 1 })
+  })
+
+  it('v8 heap statistics are the page\'s figures, or zeros under a 2 GiB limit where it has none', async () => {
+    const shim = (await import('../v8/v8.js')).default
+    const { default: nodeV8 } = await import('node:v8')
+    expect((globalThis.performance as { memory?: unknown }).memory).toBeUndefined()
+    expect(shim.getHeapStatistics()).toMatchObject({ used_heap_size: 0, total_heap_size: 0, heap_size_limit: 2 ** 31 })
+    expect(nodeV8.getHeapStatistics().used_heap_size).toBeGreaterThan(0)
+    expect(shim.getHeapSpaceStatistics().filter((space) => space.space_used_size > 0)).toEqual([])
+    expect(shim.getCppHeapStatistics('brief')).toMatchObject({ committed_size_bytes: 0, resident_size_bytes: 0, used_size_bytes: 0 })
+  })
+
+  it('v8.isStringOneByteRepresentation cannot see a string V8 holds in two bytes', async () => {
+    const shim = (await import('../v8/v8.js')).default
+    const { default: nodeV8 } = await import('node:v8')
+    const sliced = ('\u0100' + 'a'.repeat(14)).slice(1)
+    expect(nodeV8.isStringOneByteRepresentation(sliced)).toBe(false)
+    expect(shim.isStringOneByteRepresentation(sliced)).toBe(true)
+  })
+
+  it('v8.GCProfiler records no collections, and the flag and snapshot-limit setters set nothing', async () => {
+    const shim = (await import('../v8/v8.js')).default
+    const profiler = new shim.GCProfiler()
+    profiler.start()
+    expect(Array.from({ length: 2e4 }, () => ({ filler: new Array(50) }))).toHaveLength(2e4)
+    expect(profiler.stop()).toMatchObject({ version: 1, statistics: [] })
+    expect(shim.setFlagsFromString('--no-such-flag')).toBeUndefined()
+    expect(shim.setHeapSnapshotNearHeapLimit(1)).toBeUndefined()
+  })
+
+  it('trace_events enables categories and traces nothing', async () => {
+    const shim = (await import('../polyfills/trace-events.js')).default
+    const tracing = shim.createTracing({ categories: ['node.perf', 'v8'] })
+    tracing.enable()
+    expect(shim.getEnabledCategories()).toBe('node.perf,v8')
+    tracing.disable()
+    expect(shim.getEnabledCategories()).toBeUndefined()
+  })
+})
+
 // missing-c
 
 // missing-d

@@ -1540,6 +1540,41 @@
       ],
       "data": []
     },
+    "v8": {
+      "functions": [
+        "DefaultDeserializer",
+        "DefaultSerializer",
+        "Deserializer",
+        "GCProfiler",
+        "Serializer",
+        "cachedDataVersionTag",
+        "deserialize",
+        "getCppHeapStatistics",
+        "getHeapCodeStatistics",
+        "getHeapSnapshot",
+        "getHeapSpaceStatistics",
+        "getHeapStatistics",
+        "isStringOneByteRepresentation",
+        "queryObjects",
+        "serialize",
+        "setFlagsFromString",
+        "setHeapSnapshotNearHeapLimit",
+        "stopCoverage",
+        "takeCoverage",
+        "writeHeapSnapshot"
+      ],
+      "data": [
+        "promiseHooks",
+        "startupSnapshot"
+      ]
+    },
+    "trace_events": {
+      "functions": [
+        "createTracing",
+        "getEnabledCategories"
+      ],
+      "data": []
+    },
     "http2": {
       "functions": [
         "Http2ServerRequest",
