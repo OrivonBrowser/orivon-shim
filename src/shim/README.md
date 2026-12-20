@@ -23,7 +23,9 @@
 | [`wasi-p2/`](wasi-p2/) | A WASI 0.2 host over `orivon.fs` and `orivon.net`, for a component `spawn` runs from jco's output |
 | [`worker/`](worker/) | What a child needs to run in a Web Worker, its `orivon.*` calls carried to the page |
 | [`child-process/`](child-process/) | Node's `child_process` over those Workers |
+| [`zstd/`](zstd/) | `zlib`'s Zstd members over the reference zstd library compiled to WebAssembly |
 | [`sqlite/`](sqlite/) | Node's `node:sqlite` over the SQLite WebAssembly build, its database files in the app's files |
+| [`brotli/`](brotli/) | The Brotli engine under `zlib`'s Brotli members: the reference library as WebAssembly, and the binding objects Node's streams drive |
 | [`addon/`](addon/) | Native addons, loaded as their WebAssembly builds through emnapi |
 
 **A bundler must alias each specifier exactly** (`module-map.ts`'s `aliasPattern`). A prefix
@@ -41,7 +43,8 @@ test the page's own classes.
 `path/posix`, never a bare `path`: a page gets the polyfill for both, but the local nodes run the WASI host in a Node process where a bare
 `path` is the platform's own (backslashes on Windows). `tests/guest-paths-posix.test.ts` fails a shim source that imports the bare form.
 
-**`zlib` is gzip/deflate only**: `browserify-zlib` predates brotli. Why each polyfill package was
+**`zlib`'s gzip, deflate and raw families are `browserify-zlib`**, which predates brotli and zstd; Node's Brotli and Zstd members
+are the reference libraries compiled to WebAssembly ([`brotli/`](brotli/), [`zstd/`](zstd/)). Why each polyfill package was
 chosen: [`shim-dependency-review.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/planning/shim-dependency-review.md) section Status.
 
 **Breaking an app.** What a working app relies on is a row of Orivon's
