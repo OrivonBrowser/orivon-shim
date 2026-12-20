@@ -3,11 +3,13 @@
 // order of events, and the error of a bad argument or a failing stream, name, code and message.
 
 import nodeStream from 'node:stream'
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { hostStreamsAsLinux } from '../../tests/support/linux-stream-defaults.js'
 import { pageStream } from '../../tests/support/page-stream.js'
 
 type Kit = typeof nodeStream
 const kits: Array<[string, Kit]> = [['node', nodeStream], ['page', pageStream]]
+beforeAll(hostStreamsAsLinux)
 const sleep = async (ms: number): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, ms)) }
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
 const text = (value: unknown): unknown => value instanceof Uint8Array ? new TextDecoder().decode(value) : value
