@@ -1187,7 +1187,7 @@
       "about": "gzip and deflate",
       "rows": [
         {
-          "level": "full",
+          "level": "different",
           "members": [
             "Deflate", "DeflateRaw", "Gunzip", "Gzip", "Inflate", "InflateRaw", "Unzip", "createDeflate",
             "createDeflateRaw", "createGunzip", "createGzip", "createInflate", "createInflateRaw",
@@ -1195,8 +1195,8 @@
             "deflateSync", "deflateRawSync", "gunzipSync", "gzipSync", "inflateSync", "inflateRawSync",
             "unzipSync"
           ],
-          "note": "",
-          "report": "",
+          "note": "`browserify-zlib` over `pako`, not Node's stream classes, so the family differs from Node in these measured ways. `maxOutputLength` is ignored, in the Sync and the callback forms, so nothing caps decompressed output (Node throws `ERR_BUFFER_TOO_LARGE`). `info: true` returns the compressed bytes alone, with no `buffer` or `engine`, and `bytesWritten` reads `undefined`. `params(level, strategy, cb)` never calls back and throws `deflateParams Not supported` as an uncaught error. An option out of range (`level`, `chunkSize`, `windowBits`, `strategy`) throws a plain `Error` with no `code` and the package's wording (`Invalid compression level: 99`), where Node throws a `RangeError` `ERR_OUT_OF_RANGE`; a number for the buffer is a `TypeError` with no `code`, where Node's is `ERR_INVALID_ARG_TYPE`. Zero bytes after a gzip member throw `incorrect header check`, where Node ignores them (other bytes after a member throw in both). The stream classes have no `ZlibBase` in their prototype chain. A gunzip stream given good input emits `end`, `finish`, `close` and `close` again, where Node emits `finish`, `end` and `close`; given bad input it emits `error` and no `close`, where Node emits `error` and `close`.",
+          "report": "maxOutputLength, info, params, errors and events differ",
           "absent": false
         },
         {
@@ -1207,37 +1207,44 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["constants"],
-          "note": "On the default export it is a function that refuses when called, so `zlib.constants.Z_BEST_COMPRESSION` reads `undefined`.",
-          "report": "zlib.constants is not built",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["crc32"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": [
             "BrotliCompress", "BrotliDecompress", "createBrotliCompress", "createBrotliDecompress",
-            "brotliCompress", "brotliDecompress", "brotliCompressSync", "brotliDecompressSync"
+            "brotliCompress", "brotliDecompress"
           ],
-          "note": "Brotli.",
-          "report": "brotli is not built",
+          "note": "Node's bytes, options, flushes and errors, from the reference Brotli library as WebAssembly. One order of events differs: a decompressor made with `rejectGarbageAfterEnd` that is given bytes after the end of its stream emits `finish`, `error`, `close` and then `end`, where Node emits `error` and `close` only. The order is the page's stream package's (readable-stream 3 in this build, which runs `finish` and pushes the end after a write error), and is read again when that package changes.",
+          "report": "events after refused trailing bytes come in another order",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
+          "members": ["brotliCompressSync", "brotliDecompressSync"],
+          "note": "Node's bytes and errors, from the reference Brotli library as WebAssembly. A page that does not compile a module of that size at once (the main thread of some engines) refuses the call by name until a stream or a callback form has loaded the engine; a Worker, a forked child and Node compile it at once.",
+          "report": "may refuse on a page that cannot compile it at once",
+          "absent": false
+        },
+        {
+          "level": "different",
           "members": [
             "ZstdCompress", "ZstdDecompress", "createZstdCompress", "createZstdDecompress", "zstdCompress",
             "zstdDecompress", "zstdCompressSync", "zstdDecompressSync"
           ],
-          "note": "Zstd.",
-          "report": "zstd is not built",
+          "note": "The zstd 1.5.7 library Node embeds, compiled to WebAssembly: the bytes, the errors and every parameter, flush and pledgedSrcSize are the library's. The engine is 32-bit and has one thread: a windowLog of 31, a chainLog or searchLog of 30, an ldmHashRateLog of 25 and a decoder windowLogMax of 31 are taken and held at the highest value it holds, and nbWorkers, jobSize and overlapLog are taken and left at their defaults, so a frame split over workers is not made. A synchronous call needs a host that compiles WebAssembly synchronously; where it does not, it refuses by name until an asynchronous zstd call has loaded the engine, and a stream made there is built without the engine, so a parameter or a dictionary the library refuses is an `error` event at its first write, where Node throws ERR_ZLIB_INITIALIZATION_FAILED from the constructor. A decompressor made with `rejectGarbageAfterEnd` that is given bytes after the end of its stream emits `finish`, `error`, `close` and then `end`, where Node emits `error` and `close` only (the page's stream package, readable-stream 3 in this build, pushes the end after a write error).",
+          "report": "held limits; late refusals and one event order differ",
           "absent": false
         }
       ]

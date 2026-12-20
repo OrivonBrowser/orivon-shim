@@ -34,7 +34,7 @@ declare module 'crypto-browserify' {
 declare module 'browserify-zlib' {
   import type * as zlib from 'node:zlib'
   const browserifyZlib: Pick<typeof zlib,
-    'constants' | 'createDeflate' | 'createInflate' | 'createDeflateRaw' | 'createInflateRaw' | 'createGzip' |
+    'createDeflate' | 'createInflate' | 'createDeflateRaw' | 'createInflateRaw' | 'createGzip' |
     'createGunzip' | 'createUnzip' | 'deflate' | 'deflateSync' | 'gzip' | 'gzipSync' | 'deflateRaw' | 'deflateRawSync' |
     'unzip' | 'unzipSync' | 'inflate' | 'inflateSync' | 'gunzip' | 'gunzipSync' | 'inflateRaw' | 'inflateRawSync' |
     'Deflate' | 'Inflate' | 'Gzip' | 'Gunzip' | 'DeflateRaw' | 'InflateRaw' | 'Unzip'>

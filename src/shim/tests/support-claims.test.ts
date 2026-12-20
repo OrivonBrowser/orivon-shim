@@ -13,18 +13,20 @@ import { pathToFileURL as nodePathToFileURL } from 'node:url'
 import nodeAssert from 'node:assert'
 import nodeStream from 'node:stream'
 import nodeOs from 'node:os'
+import nodeZlib from 'node:zlib'
 import nodePath from 'node:path'
 import { StringDecoder as NodeStringDecoder } from 'node:string_decoder'
 import { setTimeout as nodeSleep } from 'node:timers/promises'
 import { randomFillSync as nodeRandomFillSync } from 'node:crypto'
 import { constants as nodeBufferConstants } from 'node:buffer'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createServerFactory } from '../net/server.js'
 import { createServer as createHttpServer, kListen } from '../http/server.js'
 import { listenViaRealSocket } from './support/real-tcp-listen.js'
 import { fetchFrom, rawExchange, stopServers } from './support/http-server-harness.js'
 import { pageStream } from './support/page-stream.js'
 import { loadSurface } from './support/support-surface.js'
+import type { SupportTable, SupportTableRow } from '../support-table.js'
 
 const require = createRequire(import.meta.url)
 const sleep = async (ms: number): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, ms)) }
@@ -299,5 +301,180 @@ describe('where a member works but not as Node does', () => {
     ;(def.on as (name: string, listener: (code: number) => void) => void)('exit', (code) => seen.push(code))
     expect(() => (def.exit as (code: number) => void)(3)).toThrow(/cannot end its own process/)
     expect(seen).toEqual([3])
+  })
+})
+
+/** The row of `zlib` in support.json that lists `member`. */
+function zlibRow (member: string): SupportTableRow {
+  const table = JSON.parse(readFileSync(join(dirname(new URL(import.meta.url).pathname), '..', 'support.json'), 'utf8')) as SupportTable
+  const row = table.modules.find((module) => module.runtime === 'node' && module.name === 'zlib')?.rows.find((candidate) => candidate.members.includes(member))
+  if (row === undefined) throw new Error(`support.json has no zlib row for ${member}`)
+  return row
+}
+
+describe('the zlib rows', () => {
+  it('Brotli streams: a decompressor with rejectGarbageAfterEnd emits its events in another order than Node, and the row says so', async () => {
+    const shim = (await import('../polyfills/zlib.js')).default as unknown as typeof nodeZlib
+    const sequence = async (zlib: typeof nodeZlib): Promise<string[]> => {
+      const stream = zlib.createBrotliDecompress({ rejectGarbageAfterEnd: true } as never)
+      const seen: string[] = []
+      stream.resume()
+      for (const event of ['finish', 'end', 'error', 'close'] as const) stream.on(event, () => seen.push(event))
+      stream.end(Buffer.concat([nodeZlib.brotliCompressSync('hello'), Buffer.from('junk')]))
+      await sleep(150)
+      return seen
+    }
+    expect(await sequence(nodeZlib)).toEqual(['error', 'close'])
+    expect(await sequence(shim)).toEqual(['finish', 'error', 'close', 'end'])
+    for (const name of ['BrotliCompress', 'BrotliDecompress', 'createBrotliCompress', 'createBrotliDecompress', 'brotliCompress', 'brotliDecompress']) {
+      const row = zlibRow(name)
+      expect(row.level, name).toBe('different')
+      expect(row.note, name).toContain('rejectGarbageAfterEnd')
+      expect(row.note, name).toContain('`finish`, `error`, `close` and then `end`')
+      expect(row.report, name).toContain('events')
+    }
+  })
+
+  it('Zstd: a decompressor with rejectGarbageAfterEnd emits its events in another order than Node, and a late-compiling host reports a refused option at the first write, and the row says both', async () => {
+    const shim = (await import('../polyfills/zlib.js')).default as unknown as typeof nodeZlib
+    const sequence = async (zlib: typeof nodeZlib): Promise<string[]> => {
+      const stream = zlib.createZstdDecompress({ rejectGarbageAfterEnd: true } as never)
+      const seen: string[] = []
+      stream.resume()
+      for (const event of ['finish', 'end', 'error', 'close'] as const) stream.on(event, () => seen.push(event))
+      stream.end(Buffer.concat([nodeZlib.zstdCompressSync('hello'), Buffer.from('junk')]))
+      await sleep(150)
+      return seen
+    }
+    expect(await sequence(nodeZlib)).toEqual(['error', 'close'])
+    expect(await sequence(shim)).toEqual(['finish', 'error', 'close', 'end'])
+
+    // A parameter the library refuses: Node throws from the constructor; a host that refuses a synchronous compile gives an `error` event at the first write.
+    const refused = { params: { 101: 99 } }
+    let thrown: (Error & { code?: string }) | undefined
+    try { new nodeZlib.ZstdCompress(refused as never) } catch (error) { thrown = error as Error }
+    expect(thrown?.code).toBe('ERR_ZLIB_INITIALIZATION_FAILED')
+    const RealModule = WebAssembly.Module
+    vi.resetModules()
+    ;(WebAssembly as unknown as { Module: unknown }).Module = function (): never { throw new RangeError('WebAssembly.Compile is disallowed on the main thread') }
+    try {
+      const late = (await import('../polyfills/zlib.js')).default as unknown as typeof nodeZlib
+      let constructed: unknown
+      expect(() => { constructed = new late.ZstdCompress(refused as never) }).not.toThrow()
+      const error = await new Promise<Error & { code?: string }>((resolve) => {
+        ;(constructed as nodeZlib.ZstdCompress).on('error', resolve)
+        ;(constructed as nodeZlib.ZstdCompress).write('x')
+      })
+      expect(error.code).toBe('ERR_ZLIB_INITIALIZATION_FAILED')
+    } finally {
+      ;(WebAssembly as unknown as { Module: unknown }).Module = RealModule
+    }
+
+    for (const name of ['ZstdCompress', 'ZstdDecompress', 'createZstdCompress', 'createZstdDecompress', 'zstdCompress', 'zstdDecompress', 'zstdCompressSync', 'zstdDecompressSync']) {
+      const row = zlibRow(name)
+      expect(row.level, name).toBe('different')
+      expect(row.note, name).toContain('`error` event at its first write, where Node throws ERR_ZLIB_INITIALIZATION_FAILED from the constructor')
+      expect(row.note, name).toContain('`finish`, `error`, `close` and then `end`')
+    }
+  })
+
+  it('the 28 names of the gzip, deflate, inflate, raw and unzip families differ from Node in each way their row lists', async () => {
+    const shim = (await import('../polyfills/zlib.js')).default as unknown as typeof nodeZlib
+    const failure = (run: () => unknown): { name: string, code: unknown, message: string } | 'no error' => {
+      try { run(); return 'no error' } catch (error) { const e = error as Error & { code?: unknown }; return { name: e.name, code: e.code, message: e.message } }
+    }
+    const big = nodeZlib.gzipSync(Buffer.alloc(100_000))
+
+    // maxOutputLength is ignored, in the Sync and the callback forms.
+    expect(failure(() => nodeZlib.gunzipSync(big, { maxOutputLength: 100 }))).toMatchObject({ name: 'RangeError', code: 'ERR_BUFFER_TOO_LARGE' })
+    expect(failure(() => shim.gunzipSync(big, { maxOutputLength: 100 }))).toBe('no error')
+    expect(shim.gunzipSync(big, { maxOutputLength: 100 }).length).toBe(100_000)
+    const called = async (zlib: typeof nodeZlib): Promise<string> => await new Promise((resolve) => {
+      zlib.gunzip(big, { maxOutputLength: 100 }, (error, result) => resolve(error === null ? `ok ${String(result.length)}` : String((error as { code?: string }).code)))
+    })
+    expect(await called(nodeZlib)).toBe('ERR_BUFFER_TOO_LARGE')
+    expect(await called(shim)).toBe('ok 100000')
+
+    // `info` returns the bytes alone, and bytesWritten reads undefined.
+    const nodeInfo = nodeZlib.gzipSync('abc', { info: true }) as unknown as { buffer: Buffer, engine: { bytesWritten: number } }
+    expect(Object.keys(nodeInfo)).toEqual(['buffer', 'engine'])
+    expect(nodeInfo.engine.bytesWritten).toBe(3)
+    const shimInfo = shim.gzipSync('abc', { info: true } as never) as unknown as Uint8Array
+    expect(Object.keys(shimInfo).includes('buffer')).toBe(false)
+    expect(shimInfo.length).toBeGreaterThan(0)
+    const written = async (zlib: typeof nodeZlib): Promise<unknown> => await new Promise((resolve) => {
+      const stream = zlib.createGzip()
+      stream.on('data', () => {})
+      stream.on('end', () => resolve(stream.bytesWritten))
+      stream.end('hello world')
+    })
+    expect(await written(nodeZlib)).toBe(11)
+    expect(await written(shim)).toBeUndefined()
+
+    // params(level, strategy, cb) never calls back and throws `deflateParams Not supported` as an uncaught error.
+    const params = async (zlib: typeof nodeZlib): Promise<string> => {
+      const listeners = process.listeners('uncaughtException')
+      process.removeAllListeners('uncaughtException')
+      try {
+        return await new Promise((resolve) => {
+          process.once('uncaughtException', (error) => resolve(`uncaught ${error.message}`))
+          const stream = zlib.createDeflate()
+          stream.on('data', () => {})
+          stream.params(1, 0, () => resolve('called back'))
+          setTimeout(() => resolve('never called back'), 300)
+        })
+      } finally {
+        process.removeAllListeners('uncaughtException')
+        for (const listener of listeners) process.on('uncaughtException', listener)
+      }
+    }
+    expect(await params(nodeZlib)).toBe('called back')
+    expect(await params(shim)).toBe('uncaught deflateParams Not supported')
+
+    // An option out of range is a plain Error with no code and the package's wording; a number for the buffer is a TypeError with no code.
+    for (const [options, wording] of [[{ level: 99 }, 'Invalid compression level: 99'], [{ chunkSize: 10 }, 'Invalid chunk size: 10'], [{ windowBits: 99 }, 'Invalid windowBits: 99'], [{ strategy: 99 }, 'Invalid strategy: 99']] as const) {
+      expect(failure(() => nodeZlib.deflateSync('a', options)), JSON.stringify(options)).toMatchObject({ name: 'RangeError', code: 'ERR_OUT_OF_RANGE' })
+      expect(failure(() => shim.deflateSync('a', options)), JSON.stringify(options)).toEqual({ name: 'Error', code: undefined, message: wording })
+    }
+    expect(failure(() => nodeZlib.deflateSync(42 as never))).toMatchObject({ name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' })
+    expect(failure(() => shim.deflateSync(42 as never))).toEqual({ name: 'TypeError', code: undefined, message: 'Not a string or buffer' })
+
+    // Zero padding after a gzip member is ignored by Node and refused here.
+    const padded = Buffer.concat([nodeZlib.gzipSync('hello gzip'), Buffer.alloc(8)])
+    expect(nodeZlib.gunzipSync(padded).toString()).toBe('hello gzip')
+    expect(failure(() => shim.gunzipSync(padded))).toMatchObject({ code: 'Z_DATA_ERROR', message: 'incorrect header check' })
+
+    // The stream classes have no ZlibBase in the chain.
+    const chain = (value: object): string[] => {
+      const names: string[] = []
+      for (let at = Object.getPrototypeOf(value) as object | null; at !== null; at = Object.getPrototypeOf(at) as object | null) names.push(at.constructor.name)
+      return names
+    }
+    expect(chain(nodeZlib.createGzip()).slice(0, 3)).toEqual(['Gzip', 'Zlib', 'ZlibBase'])
+    expect(chain(shim.createGzip()).includes('ZlibBase')).toBe(false)
+
+    // The events of a gunzip stream, on good input and on garbage.
+    const events = async (zlib: typeof nodeZlib, input: Buffer): Promise<string> => {
+      const stream = zlib.createGunzip()
+      const seen: string[] = []
+      stream.on('data', () => {})
+      for (const event of ['finish', 'end', 'close'] as const) stream.on(event, () => seen.push(event))
+      stream.on('error', () => seen.push('error'))
+      stream.end(input)
+      await sleep(200)
+      return seen.join(',')
+    }
+    expect(await events(nodeZlib, nodeZlib.gzipSync('hello'))).toBe('finish,end,close')
+    expect(await events(shim, nodeZlib.gzipSync('hello'))).toBe('end,finish,close,close')
+    expect(await events(nodeZlib, Buffer.from('garbage garbage'))).toBe('error,close')
+    expect(await events(shim, Buffer.from('garbage garbage'))).toBe('error')
+
+    const names = ['Deflate', 'DeflateRaw', 'Gunzip', 'Gzip', 'Inflate', 'InflateRaw', 'Unzip', 'createDeflate', 'createDeflateRaw', 'createGunzip', 'createGzip', 'createInflate', 'createInflateRaw', 'createUnzip', 'deflate', 'deflateRaw', 'gunzip', 'gzip', 'inflate', 'inflateRaw', 'unzip', 'deflateSync', 'deflateRawSync', 'gunzipSync', 'gzipSync', 'inflateSync', 'inflateRawSync', 'unzipSync']
+    expect(names).toHaveLength(28)
+    for (const name of names) {
+      const row = zlibRow(name)
+      expect(row.level, name).toBe('different')
+      for (const said of ['`maxOutputLength` is ignored', '`bytesWritten` reads `undefined`', '`deflateParams Not supported`', 'no `code`', 'Zero bytes after a gzip member', '`ZlibBase`', 'emits `end`, `finish`, `close` and `close` again']) expect(row.note, `${name}: ${said}`).toContain(said)
+    }
   })
 })

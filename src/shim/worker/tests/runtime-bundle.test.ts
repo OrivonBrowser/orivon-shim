@@ -37,7 +37,8 @@ async function bundle (): Promise<{ source: string, packages: string[] }> {
     format: 'esm',
     target: 'es2022',
     minify: true,
-    legalComments: 'none',
+    // The notices stay: the script is text inside the bundles that hold it, and the licence of each engine whose module it carries (Brotli's, zstd's) goes with it.
+    legalComments: 'eof',
     write: false,
     absWorkingDir: REPO_ROOT,
     plugins: [shimEsbuildPlugin()],

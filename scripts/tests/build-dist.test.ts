@@ -12,6 +12,8 @@ import { runInNewContext, Script } from 'node:vm'
 import { Window as DomWindow } from 'happy-dom'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { aliasesFor, buildDist, outputInOutDir, type DistResult } from '../build-dist.js'
+import { BROTLI_ENGINE_DEFLATED_BASE64 } from '../../src/shim/brotli/engine.generated.js'
+import { ZSTD_ENGINE_DEFLATED_BASE64 } from '../../src/shim/zstd/engine-wasm.generated.js'
 import { fakeEnv, manualTasks } from '../../src/shim-electron/tests/support/seam-fakes.js'
 import { pageOrivon } from '../../src/shim-electron/tests/support/real-page.js'
 import { installFakeOrivon } from './support/fake-orivon.js'
@@ -101,6 +103,19 @@ describe('the Node modules', () => {
       const code = readFileSync(join(out, file), 'utf8')
       // esbuild names each module it bundles in a comment above its code; a `require()` wrapper the plugin writes is not one of the package's files.
       if (/^\/\/ src\/shim(?:-electron)?\/\S+\.ts$/m.test(code)) expect(code, file).toContain('@orivon/shim, MIT License.')
+    }
+  })
+
+  it('keeps the licence of each WebAssembly engine of zlib in every file that holds its module', () => {
+    // The first characters of a module's base64 text are in no other file: a file that has them holds the module.
+    const engines = [
+      { name: 'Brotli', module: BROTLI_ENGINE_DEFLATED_BASE64.slice(0, 64), notice: 'Brotli Authors' },
+      { name: 'Zstandard', module: ZSTD_ENGINE_DEFLATED_BASE64.slice(0, 64), notice: 'Meta Platforms' }
+    ]
+    for (const engine of engines) {
+      const holders = filesUnder(out).filter((file) => /\.c?js$/.test(file) && readFileSync(join(out, file), 'utf8').includes(engine.module))
+      expect(holders.length, `a file holds the ${engine.name} module`).toBeGreaterThan(0)
+      for (const file of holders) expect(readFileSync(join(out, file), 'utf8'), `${file} holds the ${engine.name} module`).toContain(engine.notice)
     }
   })
 
@@ -321,17 +336,19 @@ describe('the Electron files', () => {
 
     // Both scripts hold every built-in, `tls` among them, and with it the list of root certificates `tls.rootCertificates`
     // answers: about 209 KB of base64 no minifier shortens, held twice in each script (once as the `tls` module, once inside
-    // the Worker runtime the script embeds). Each budget is the size with the list in it, with about a tenth of headroom.
+    // the Worker runtime the script embeds). `zlib` adds the two WebAssembly engines of its Brotli and Zstd members, about
+    // 407 KB and 164 KB of base64, each held twice in the same way. Each budget is the size with all of these in it, with
+    // about a tenth of headroom.
     it('writes the shared runtime minified: well under its size as written, a few hundred lines, no module header', () => {
       const code = read('runtime.js')
-      expect(code.length).toBeLessThan(3_900_000)
+      expect(code.length).toBeLessThan(5_350_000)
       expect(code.split('\n').length).toBeLessThan(2000)
       expect(code).not.toMatch(/^\/\/ src\/shim/m)
     })
 
     it('writes the script of a utility process\'s Worker with its names and syntax minified, and its marks kept', () => {
       const code = read('utility-process.js')
-      expect(code.length).toBeLessThan(4_530_000)
+      expect(code.length).toBeLessThan(6_050_000)
       expect(code).toContain('// src/shim/child-process/utility-worker.ts')
       // `const`, `let` and the names of a module's own variables are short: the longest identifier a module declares at its top level is not written out.
       expect(code).not.toContain('function launchUtilityProcess')
