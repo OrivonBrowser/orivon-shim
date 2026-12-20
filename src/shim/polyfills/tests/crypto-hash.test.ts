@@ -32,7 +32,9 @@ const INPUTS: Record<string, () => unknown> = {
 }
 const ENCODINGS: unknown[] = [
   undefined, 'hex', 'HEX', 'base64', 'Base64', 'base64url', 'buffer', 'BUFFER', 'Buffer', 'latin1', 'binary', 'ascii', 'utf8', 'utf-8',
-  'ucs2', 'ucs-2', 'utf16le', '', 'foo', ' hex', 'hex ', 'latin-1', null, 5, true, {}
+  'ucs2', 'ucs-2', 'utf16le', '', 'foo', ' hex', 'hex ', 'latin-1', null, 5, true, {},
+  // Quoted and escaped as `util.inspect` writes them, and cut at 128 characters.
+  'a\\b', "it's", "it's \\", 'a\'b"c', 'a\'b"c`d', 'x\ny\t\x7f\x1b', '\ud800', 'y'.repeat(200)
 ]
 
 describe('crypto.hash', () => {
