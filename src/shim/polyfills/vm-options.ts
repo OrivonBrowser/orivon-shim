@@ -3,15 +3,16 @@
 
 import { invalidArgType, invalidOption, outOfRangeError, receivedText } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
+import { DONT_CONTEXTIFY, USE_MAIN_CONTEXT_DEFAULT_LOADER } from './vm-constants.js'
 
-/** `vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER`, which the constants object of the module holds: read by its description. */
+/** Whether `value` is `vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER`: that symbol itself, as Node compares it, never one that only reads alike. */
 export function isMainContextLoader (value: unknown): boolean {
-  return typeof value === 'symbol' && value.description === 'vm_dynamic_import_main_context_default'
+  return value === USE_MAIN_CONTEXT_DEFAULT_LOADER
 }
 
-/** `vm.constants.DONT_CONTEXTIFY`, read by its description. */
+/** Whether `value` is `vm.constants.DONT_CONTEXTIFY`: that symbol itself, as Node compares it, never one that only reads alike. */
 export function isDontContextify (value: unknown): boolean {
-  return typeof value === 'symbol' && value.description === 'vm_context_no_contextify'
+  return value === DONT_CONTEXTIFY
 }
 
 /** What a dynamic `import()` in a script asks: Node's callback, called with the specifier, the script and the import attributes. */

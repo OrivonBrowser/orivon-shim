@@ -49,16 +49,20 @@ describe('createContext and isContext', () => {
   same('createContext with codeGeneration that is not an object', (vm) => vm.createContext({}, { codeGeneration: 'x' } as never))
   same('createContext with a bad microtaskMode', (vm) => vm.createContext({}, { microtaskMode: 'x' } as never))
   same('this of a context made with DONT_CONTEXTIFY is the object itself', (vm) => {
-    const global = vm.createContext(nodeVm.constants.DONT_CONTEXTIFY as never)
+    const global = vm.createContext(vm.constants.DONT_CONTEXTIFY as never)
     return [vm.runInContext('this', global) === global, vm.runInContext('var q = 1; this.q', global), (global as { q?: number }).q]
   })
   it('createContext(DONT_CONTEXTIFY) makes an ordinary object that is its own global', () => {
-    // The constant is `vm.constants.DONT_CONTEXTIFY`, a Symbol the contexts read by its description.
-    const dontContextify = nodeVm.constants.DONT_CONTEXTIFY
     for (const vm of [shim, nodeVm]) {
-      const global = vm.createContext(dontContextify as never)
+      const global = vm.createContext(vm.constants.DONT_CONTEXTIFY as never)
       expect([typeof global, vm.isContext(global), vm.runInContext('globalThis', global) === global]).toEqual(['object', true, true])
     }
+  })
+  same('a symbol that only reads like DONT_CONTEXTIFY is not it', (vm) => [Symbol('vm_context_no_contextify'), Symbol.for('vm_context_no_contextify')].map((symbol) => show(() => vm.createContext(symbol as never), vm)))
+  same('a symbol that only reads like the main-context loader is not it', (vm) => show(() => new vm.Script('1', { importModuleDynamically: Symbol('vm_dynamic_import_main_context_default') as never }), vm))
+  it('reads the symbols of its own vm.constants, never the host\'s that read alike', () => {
+    expect(() => shim.createContext(nodeVm.constants.DONT_CONTEXTIFY as never)).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }))
+    expect(() => new shim.Script('1', { importModuleDynamically: nodeVm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER as never })).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }))
   })
 })
 
