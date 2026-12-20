@@ -4,11 +4,88 @@
 // the line and column the caller wrote. The one rewrite that adds characters puts them after a `let`, `const` or
 // `class` declaration, where only text later on the same line moves.
 
-import { parse } from 'acorn'
+import { Parser } from 'acorn'
 import type { Program } from 'acorn'
 
 /** The identifiers the engine adds to the text begin with this, so no name a script declares can meet one. */
 export const RESERVED_PREFIX = '$ovm'
+
+/** The three lists of names acorn 8.19.0 keeps for each scope, and the sets this parser keeps beside them. */
+type NameList = 'var' | 'lexical' | 'functions'
+
+interface ParserScope {
+  readonly flags: number
+  readonly var: string[]
+  readonly lexical: string[]
+  readonly functions: string[]
+  index?: Partial<Record<NameList, Set<string>>>
+}
+
+/** acorn's binding kinds and scope flags that `declareName` reads. */
+const BIND_LEXICAL = 2
+const BIND_FUNCTION = 3
+const BIND_SIMPLE_CATCH = 4
+const SCOPE_SIMPLE_CATCH = 32
+const SCOPE_VAR = 1 | 2 | 256
+
+/** A list shorter than this is searched as acorn searches it; a longer one is searched through a set made at the first search. */
+const INDEXED_FROM = 16
+
+function isDeclared (scope: ParserScope, list: NameList, name: string): boolean {
+  const names = scope[list]
+  if (names.length < INDEXED_FROM) return names.includes(name)
+  const index = scope.index ??= {}
+  const set = index[list] ??= new Set(names)
+  return set.has(name)
+}
+
+function declare (scope: ParserScope, list: NameList, name: string): void {
+  scope[list].push(name)
+  scope.index?.[list]?.add(name)
+}
+
+/**
+ * acorn with the redeclaration check of its scopes made linear. acorn looks each `let`, `const`, `class` and function
+ * name up in its scope's arrays with `indexOf`, so a source with tens of thousands of declarations in one scope took
+ * seconds to read, where the engine reads the same text in milliseconds. This parser keeps a set beside each array a
+ * search reaches (still pushing to the arrays the rest of acorn reads) and raises the errors acorn raises, with the same
+ * messages and positions: a test holds the two against each other. Scripts only: acorn's module-only bookkeeping of
+ * exports is left out.
+ */
+export const ScriptParser = Parser.extend((Base) => class extends Base {
+  declare private readonly scopeStack: ParserScope[]
+  declare private readonly treatFunctionsAsVar: boolean
+  declare private currentScope: () => ParserScope
+  declare private treatFunctionsAsVarInScope: (scope: ParserScope) => boolean
+  declare private raiseRecoverable: (pos: number, message: string) => void
+
+  declareName (name: string, bindingType: number, pos: number): void {
+    let redeclared = false
+    if (bindingType === BIND_LEXICAL) {
+      const scope = this.currentScope()
+      redeclared = isDeclared(scope, 'lexical', name) || isDeclared(scope, 'functions', name) || isDeclared(scope, 'var', name)
+      declare(scope, 'lexical', name)
+    } else if (bindingType === BIND_SIMPLE_CATCH) {
+      declare(this.currentScope(), 'lexical', name)
+    } else if (bindingType === BIND_FUNCTION) {
+      const scope = this.currentScope()
+      redeclared = isDeclared(scope, 'lexical', name) || (!this.treatFunctionsAsVar && isDeclared(scope, 'var', name))
+      declare(scope, 'functions', name)
+    } else {
+      for (let depth = this.scopeStack.length - 1; depth >= 0; --depth) {
+        const scope = this.scopeStack[depth] as ParserScope
+        if ((isDeclared(scope, 'lexical', name) && !((scope.flags & SCOPE_SIMPLE_CATCH) !== 0 && scope.lexical[0] === name)) ||
+            (!this.treatFunctionsAsVarInScope(scope) && isDeclared(scope, 'functions', name))) {
+          redeclared = true
+          break
+        }
+        declare(scope, 'var', name)
+        if ((scope.flags & SCOPE_VAR) !== 0) break
+      }
+    }
+    if (redeclared) this.raiseRecoverable(pos, `Identifier '${name}' has already been declared`)
+  }
+})
 
 /** What the engine's evaluator needs to know about one script. */
 export interface ScriptAnalysis {
@@ -141,7 +218,7 @@ function persistCall (names: readonly string[]): string {
 export function analyseScript (source: string): ScriptAnalysis {
   let program: Program
   try {
-    program = parse(source, { ecmaVersion: 'latest', sourceType: 'script', allowHashBang: true })
+    program = ScriptParser.parse(source, { ecmaVersion: 'latest', sourceType: 'script', allowHashBang: true })
   } catch (error) {
     const syntaxError = syntaxErrorFor(source, error)
     if (syntaxError !== undefined) throw syntaxError
@@ -249,7 +326,7 @@ export interface FunctionAnalysis {
 export function analyseFunction (params: readonly string[], body: string): FunctionAnalysis | undefined {
   let program: Program
   try {
-    program = parse(`(function (${params.join(',')}\n) {\n${body}\n})`, { ecmaVersion: 'latest', sourceType: 'script', allowHashBang: false })
+    program = ScriptParser.parse(`(function (${params.join(',')}\n) {\n${body}\n})`, { ecmaVersion: 'latest', sourceType: 'script', allowHashBang: false })
   } catch {
     return undefined
   }
