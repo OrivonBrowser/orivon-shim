@@ -11,7 +11,8 @@ import { Worker } from '../child-process/thread.js'
 import { markAsUncloneable, refuseUncloneable } from '../uncloneable.js'
 import { isMarkedAsUntransferable, markAsUntransferable } from '../untransferable.js'
 import { environmentDataOf } from '../worker/environment-data.js'
-import { NodeMessagePort, createMessageChannel, receiveMessageOnPort } from '../worker/node-port.js'
+import { NodeMessagePort, createMessageChannel, receiveMessageOnPort, wrapPort } from '../worker/node-port.js'
+import { wrapPortsDeep } from '../worker/deep-ports.js'
 import type { ThreadResourceLimits } from '../worker/protocol.js'
 import { createPostMessageToThread, installRootRouter } from '../worker/thread-messages.js'
 import { WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from '../worker/symbols.js'
@@ -19,6 +20,9 @@ import { nodeModule } from './module-proxy.js'
 import { lockManager } from './worker-locks.js'
 
 const registered = (globalThis as unknown as Record<symbol, WorkerThreadsGlobals | undefined>)[WORKER_THREADS_SYMBOL]
+// This copy of the package is the one the thread's code runs on: every port the runtime hands it is wrapped by this
+// copy's node-port.ts, so `parentPort` is this `MessagePort`. The first copy to load decides; a thread has no more.
+if (registered !== undefined) registered.ports ??= { wrapPort, wrapPortsDeep }
 
 export { Worker }
 export const threadId = registered?.threadId ?? 0

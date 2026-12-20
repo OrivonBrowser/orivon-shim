@@ -180,6 +180,16 @@ Node has in a worker: `abort`, `chdir`, the six id setters and `umask(mask)` thr
 `ERR_WORKER_UNSUPPORTED_OPERATION`, four debugger internals are absent, and the report names the thread; a
 forked child keeps every one of them.
 
+**A thread's ports all come from one copy of `node-port.ts`, the one its own `worker_threads` runs on.** The
+runtime's bundle and the app's bundle each hold a copy of the file, so a port the runtime wrapped would not be
+the app's `MessagePort`: `receiveMessageOnPort` would refuse it, `instanceof` would be false, and a transfer list
+holding it would reach the platform as a wrapper. The runtime therefore publishes `parentPort` and `workerData` as
+getters on the registered `WORKER_THREADS_SYMBOL` object that wrap on the first read, through the `ports` the first
+copy of the `worker_threads` polyfill sets there (`ThreadPorts`, `symbols.ts`), and through its own copy only where
+no such code has loaded. A `workerMessage` listener's ports are wrapped the same way. As a safety net for a thread
+that loads more than one copy, the copies share one registry (`node-port.ts`): a web port has one wrapper, and
+`instanceof MessagePort` answers for a port of any copy.
+
 **The stdout sink posts a copy of each chunk**, never the host's own array: transferring it would
 detach it, and the host reads its length afterwards for `fd_write`'s byte count, which a libc
 checks before writing again.

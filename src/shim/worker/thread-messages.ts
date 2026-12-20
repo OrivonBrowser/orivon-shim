@@ -12,7 +12,8 @@ import { codedError } from '../node-errors.js'
 import { invalidArgType, outOfRangeError } from '../arg-errors.js'
 import { refuseUncloneable } from '../uncloneable.js'
 import { refuseUntransferable } from '../untransferable.js'
-import { unwrapPorts, wrapPorts } from './node-port.js'
+import { unwrapPorts } from './node-port.js'
+import { wrapPortsDeep } from './deep-ports.js'
 import { threadHub } from './thread-hub.js'
 import { WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from './symbols.js'
 
@@ -66,10 +67,10 @@ function answer (ack: MessagePort, verdict: Verdict): void {
 }
 
 /** Runs the target's `workerMessage` listeners, as Node does: one that throws is a verdict, not an error here. */
-function deliver (message: WorkerMessage, emit: Emit): void {
+function deliver (message: WorkerMessage, emit: Emit, wrap: (value: unknown) => unknown = wrapPortsDeep): void {
   let verdict: Verdict = 'no-listener'
   try {
-    if (emit('workerMessage', wrapPorts(message.value), message.source)) verdict = 'delivered'
+    if (emit('workerMessage', wrap(message.value), message.source)) verdict = 'delivered'
   } catch {
     verdict = 'listener-error'
   }
@@ -120,9 +121,11 @@ export function installRootRouter (): void {
 export function installThreadMessages (scope: object, control: MessagePort | undefined, emit: Emit): void {
   slotsOf(scope)[THREAD_MESSAGES_SYMBOL] = { control }
   if (control === undefined) return
+  // The ports in the value are wrapped by the copy the thread's own `worker_threads` runs on, once one has loaded.
+  const wrap = (value: unknown): unknown => ((slotsOf(scope)[WORKER_THREADS_SYMBOL] as WorkerThreadsGlobals | undefined)?.ports?.wrapPortsDeep ?? wrapPortsDeep)(value)
   control.addEventListener('message', (event) => {
     const message = (event as MessageEvent).data as unknown
-    if (isWorkerMessage(message)) deliver(message, emit)
+    if (isWorkerMessage(message)) deliver(message, emit, wrap)
   })
   control.start?.()
   // A started port keeps a Node process open; this one is not what a thread is waiting for.

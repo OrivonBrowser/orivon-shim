@@ -19,7 +19,7 @@ import type { ParentChannel } from './parent.js'
 import type { ThreadStart } from './protocol.js'
 import { type ForkScope, setupChildProcess } from './runtime-fork.js'
 import { seedEnvironmentData } from './environment-data.js'
-import { wrapPort } from './node-port.js'
+import { type NodeMessagePort, wrapPort } from './node-port.js'
 import { wrapPortsDeep } from './deep-ports.js'
 import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from './symbols.js'
 import { installLinkHub } from './thread-hub.js'
@@ -71,12 +71,22 @@ export async function runThread (start: ThreadStart, parent: ParentChannel, scop
   })
 
   // A ref'd parentPort listener is what keeps a thread running on its own, as Node's does; unref()/close() release it.
-  const parentPort = wrapPort(start.parentPort, (active) => { if (active) liveness.ref(); else liveness.unref() })
-  // Only a 'message' payload was wrapped before this: workerData needs the same treatment, at any depth as Node
-  // hands a port wherever it sits, or a port inside it reaches the thread as a raw web MessagePort with no `.on`.
-  ;(scope as unknown as Record<symbol, WorkerThreadsGlobals>)[WORKER_THREADS_SYMBOL] = {
-    threadId: start.threadId, workerData: wrapPortsDeep(start.workerData), parentPort, name: start.name, resourceLimits: { ...start.resourceLimits }
+  const onParentPortActive = (active: boolean): void => { if (active) liveness.ref(); else liveness.unref() }
+  // The ports are wrapped when the thread's code first reads them, by the copy of node-port.ts its own `worker_threads`
+  // runs on (this runtime's bundle holds another copy, whose wrappers that code would not recognise as its
+  // `MessagePort`); where no such copy has loaded, by this runtime's own. `workerData` is converted at any depth, as
+  // Node hands a port wherever it sits, or a port inside it reaches the thread as a raw web MessagePort with no `.on`.
+  let parentPort: NodeMessagePort | undefined
+  let workerData: { readonly value: unknown } | undefined
+  const globals: WorkerThreadsGlobals = {
+    threadId: start.threadId,
+    name: start.name,
+    resourceLimits: { ...start.resourceLimits },
+    ports: undefined,
+    get parentPort () { return (parentPort ??= (globals.ports?.wrapPort ?? wrapPort)(start.parentPort, onParentPortActive)) },
+    get workerData () { return (workerData ??= { value: (globals.ports?.wrapPortsDeep ?? wrapPortsDeep)(start.workerData) }).value }
   }
+  ;(scope as unknown as Record<symbol, WorkerThreadsGlobals>)[WORKER_THREADS_SYMBOL] = globals
   // What the creator had set when it started this thread; what the thread sets from here on stays in it and its own threads.
   seedEnvironmentData(scope, start.environmentData)
 

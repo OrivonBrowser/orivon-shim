@@ -15,6 +15,11 @@
 // Never patch MessagePort.prototype: every other module here keeps using
 // the real one, and a wrapped port is a distinct object holding one.
 //
+// A thread's runtime bundle and the app's bundle each hold a copy of this file. The copies share one registry of
+// wrappers (a web port has one wrapper whichever copy asks) and `instanceof` of the class answers for a port of any
+// copy, so `receiveMessageOnPort`, a transfer list and `instanceof MessagePort` agree between them; the ports of a
+// thread are in any case all made by the one copy its own `worker_threads` runs on (symbols.ts's `ThreadPorts`).
+//
 // A wrapper owns the queue of what has reached it and nobody has read: a started port delivers from it, one message
 // to a task, and `receiveMessageOnPort` takes from it synchronously. A web port delivers only by event, so a wrapper
 // reads its own port eagerly into the queue. A pair made by `createMessageChannel` has no web channel while both ends
@@ -28,7 +33,19 @@ import { refuseUntransferable } from '../untransferable.js'
 import { codedError } from '../node-errors.js'
 
 const INTERNAL = Symbol('orivon.node-message-port')
-const wrappers = new WeakMap<MessagePort, NodeMessagePort>()
+
+/**
+ * What every copy of this module in a realm shares: the wrapper of each web port, and the set of wrappers. The runtime's
+ * bundle and an app's bundle each hold a copy of this file, so a port one copy wrapped must be one the other copy reads,
+ * transfers and recognises, and a web port must have one wrapper, not one per copy.
+ */
+interface PortRegistry {
+  readonly wrappers: WeakMap<MessagePort, NodeMessagePort>
+  readonly ports: WeakSet<object>
+}
+const REGISTRY_SYMBOL = Symbol.for('orivon.node-message-port.registry')
+const registry = ((globalThis as Record<symbol, PortRegistry | undefined>)[REGISTRY_SYMBOL] ??= { wrappers: new WeakMap(), ports: new WeakSet() }) as PortRegistry
+const wrappers = registry.wrappers
 type DomListener = (event: Event | MessageEvent) => void
 
 /** A `{}`-literal-shaped object, never a Date, Map, RegExp, port or other class instance: those clone (or transfer) as themselves, not as a record of ports to unwrap or wrap. */
@@ -100,9 +117,15 @@ export class NodeMessagePort extends EventEmitter {
     }
   }
 
+  /** A port of any copy of this module is a `MessagePort` to every copy, as one class would make it. */
+  static override [Symbol.hasInstance] (value: unknown): value is NodeMessagePort {
+    return typeof value === 'object' && value !== null && registry.ports.has(value)
+  }
+
   constructor (port: MessagePort | undefined, internal: symbol, onActive?: (active: boolean) => void) {
     if (internal !== INTERNAL) throw new TypeError('Illegal constructor')
     super()
+    registry.ports.add(this)
     this.#onActive = onActive
     if (port !== undefined) this.#adopt(port)
   }
