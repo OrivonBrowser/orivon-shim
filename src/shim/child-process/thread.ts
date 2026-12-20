@@ -14,7 +14,9 @@ import { EventEmitter } from 'events'
 import type { Readable, Writable } from 'stream'
 import { invalidArgType, invalidOption, outOfRangeError, receivedText } from '../arg-errors.js'
 import { refuseShim } from '../errors.js'
+import type { ProcessResources } from '../globals-types.js'
 import { codedError } from '../node-errors.js'
+import { refuseUncloneable } from '../uncloneable.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { createWarnOnce } from '../warn-once.js'
 import { unwrapPorts, wrapPort } from '../worker/node-port.js'
@@ -101,6 +103,9 @@ function idFields (allocation: ThreadAllocation): { idBlock?: ThreadAllocation['
   }
 }
 
+/** The realm's list of pending resources, which `process` registers when it installs; none where no `process` was installed. */
+const processResources = (): ProcessResources | undefined => (globalThis as Record<symbol, ProcessResources | undefined>)[Symbol.for('orivon.process.resources')]
+
 /** Node's `validateNumber(value, name, 0, Number.MAX_SAFE_INTEGER)` of one field of `worker.cpuUsage(prev)`. */
 function validateCpuField (value: unknown, name: string): void {
   if (typeof value !== 'number') throw codedError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "${name}" property must be of type number. ${receivedText(value)}`)
@@ -123,6 +128,7 @@ export class Worker extends EventEmitter {
   #exited = false
   #exitCode: number | undefined
   #exit: Promise<number | undefined> | undefined
+  #listed: object | undefined
 
   constructor (filename: string | URL, options: WorkerOptions = {}) {
     super()
@@ -192,6 +198,8 @@ export class Worker extends EventEmitter {
 
     // Node reads a truthy `transferList` as a list of what to transfer, and finds a string or an object in it no such thing.
     if (options.transferList && !Array.isArray(options.transferList)) throw new DOMException('Found invalid value in transferList.', 'DataCloneError')
+    // A marked object is refused on the value the program gave: the port unwrapping below copies a container that holds a port, and a copy carries no mark.
+    refuseUncloneable(options.workerData)
     const workerData = unwrapPortsDeep(options.workerData)
     const transferList = (options.transferList ?? []).map(unwrapPorts) as Transferable[]
     assertCloneable(workerData, transferList)
@@ -200,7 +208,7 @@ export class Worker extends EventEmitter {
     const threadArgv = ['node', path, ...argv]
     const label = `worker_threads ${path}`
 
-    const child = new ChildProcess({ spawnfile: 'node', spawnargs: threadArgv, stdio: ['pipe', 'pipe', 'pipe'], ipc: false, serialization: 'json' })
+    const child = new ChildProcess({ spawnfile: 'node', spawnargs: threadArgv, stdio: ['pipe', 'pipe', 'pipe'], ipc: false, serialization: 'json', thread: true })
     this.#child = child
     child.once('spawn', () => {
       // Node reports the limits it was given until the thread is up, and the given ones over its defaults after.
@@ -220,6 +228,7 @@ export class Worker extends EventEmitter {
       this.#exited = true
       this.#releaseOuterRef()
       this.#releaseFromHub()
+      if (this.#listed !== undefined) processResources()?.remove(this.#listed)
       hub.unregister(this.#threadId)
       this.emit('exit', this.#exitCode)
     })
@@ -238,6 +247,15 @@ export class Worker extends EventEmitter {
     this.#port = wrapPort(portChannel.port1)
     this.#port.on('message', (value: unknown) => { this.emit('message', value) })
     this.#port.on('messageerror', (value: unknown) => { this.emit('messageerror', value) })
+    // What `process.getActiveResourcesInfo()` and `_getActiveHandles()` list for a Worker in Node is its public port, held only while the
+    // Worker is ref'd, running and has a 'message' listener; this handle answers that, and ref and unref go to the Worker as the port's do.
+    const listed = {
+      hasRef: (): boolean => !this.#exited && this.#refd && this.listenerCount('message') > 0,
+      ref: (): void => { this.ref() },
+      unref: (): void => { this.unref() }
+    }
+    this.#listed = listed
+    processResources()?.add('MessagePort', listed)
 
     // A ref'd Worker keeps a forked child or a thread alive, as a ref'd thread does in real Node; absent outside a fork, where nothing here ever exits on its own.
     this.#outerLiveness = (globalThis as unknown as Record<symbol, { ref: () => void, unref: () => void } | undefined>)[FORK_LIVENESS_SYMBOL]

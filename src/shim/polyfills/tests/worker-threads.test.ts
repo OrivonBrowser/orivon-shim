@@ -81,11 +81,19 @@ describe('worker_threads', () => {
     ;(globalThis as Record<symbol, unknown>)[WORKER_THREADS_SYMBOL] = { threadId: 1, workerData: null, parentPort: null, name: 'WorkerThread', resourceLimits: {} }
     expect(() => new Worker('foo.js')).toThrow(expect.objectContaining({ code: 'ERR_WORKER_PATH' }))
     delete (globalThis as Record<symbol, unknown>)[WORKER_THREADS_SYMBOL]
-    const { receiveMessageOnPort, moveMessagePortToContext } = workerThreads as unknown as { receiveMessageOnPort: () => unknown, moveMessagePortToContext: () => unknown }
-    expect(() => receiveMessageOnPort()).toThrow(refusal('worker_threads.receiveMessageOnPort', 'not-applicable'))
-    // A bundled CommonJS require() gets the namespace, not the default export: the refusal must be there too.
-    expect(() => namespaceReceive()).toThrow(refusal('worker_threads.receiveMessageOnPort', 'not-applicable'))
+    const { moveMessagePortToContext } = workerThreads as unknown as { moveMessagePortToContext: () => unknown }
     expect(() => moveMessagePortToContext()).toThrow(refusal('worker_threads.moveMessagePortToContext', 'unimplemented'))
+  })
+
+  it('reads a message on a port as Node does, from the default export and from the namespace a bundled require() gets', () => {
+    const { receiveMessageOnPort } = workerThreads as unknown as { receiveMessageOnPort: (port: unknown) => unknown }
+    for (const receive of [receiveMessageOnPort, namespaceReceive]) {
+      const channel = new MessageChannel()
+      channel.port1.postMessage({ hello: 'world' })
+      expect(receive(channel.port2)).toEqual({ message: { hello: 'world' } })
+      expect(receive(channel.port2)).toBeUndefined()
+      expect(() => receive(1)).toThrow(expect.objectContaining({ name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE', message: 'The "port" argument must be a MessagePort instance' }))
+    }
   })
 
   it('gives MessageChannel two Node-shaped ports that round-trip a message as a value, and exports MessagePort and the platform\'s BroadcastChannel', async () => {
@@ -95,6 +103,7 @@ describe('worker_threads', () => {
     const reply = new Promise((resolve) => channel.port2.on('message', resolve))
     channel.port1.postMessage('ping')
     expect(await reply).toBe('ping')
-    expect(BroadcastChannel).toBe(globalThis.BroadcastChannel)
+    // Node's BroadcastChannel is the global one; here it is that class, refusing a value that holds an uncloneable object.
+    expect(new BroadcastChannel('worker-threads-test')).toBeInstanceOf(globalThis.BroadcastChannel)
   })
 })

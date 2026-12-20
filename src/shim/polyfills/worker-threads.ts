@@ -8,9 +8,12 @@
 
 import { refuseShim } from '../errors.js'
 import { Worker } from '../child-process/thread.js'
+import { markAsUncloneable, refuseUncloneable } from '../uncloneable.js'
+import { isMarkedAsUntransferable, markAsUntransferable } from '../untransferable.js'
 import { environmentDataOf } from '../worker/environment-data.js'
-import { NodeMessagePort, createMessageChannel } from '../worker/node-port.js'
+import { NodeMessagePort, createMessageChannel, receiveMessageOnPort } from '../worker/node-port.js'
 import type { ThreadResourceLimits } from '../worker/protocol.js'
+import { createPostMessageToThread, installRootRouter } from '../worker/thread-messages.js'
 import { WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from '../worker/symbols.js'
 import { nodeModule } from './module-proxy.js'
 import { lockManager } from './worker-locks.js'
@@ -43,15 +46,12 @@ export function setEnvironmentData (key: unknown, value: unknown): void {
 }
 
 // workers-c
-const untransferable = new WeakSet<object>()
+export { isMarkedAsUntransferable, markAsUntransferable, markAsUncloneable, receiveMessageOnPort }
 
-export function markAsUntransferable (object: unknown): void {
-  if (typeof object === 'object' && object !== null) untransferable.add(object)
-}
+/** The page, or a forked child's main, answers the messages its threads post up; a thread's own runtime set up its end. */
+if (registered === undefined) installRootRouter()
 
-export function isMarkedAsUntransferable (object: unknown): boolean {
-  return typeof object === 'object' && object !== null && untransferable.has(object)
-}
+export const postMessageToThread = createPostMessageToThread()
 
 export class MessageChannel {
   readonly port1: NodeMessagePort
@@ -65,12 +65,17 @@ export class MessageChannel {
 }
 
 export const MessagePort = NodeMessagePort
-export const BroadcastChannel = globalThis.BroadcastChannel
 
-export function receiveMessageOnPort (): never {
-  throw refuseShim('worker_threads.receiveMessageOnPort', 'not-applicable',
-    'a web MessagePort cannot be read synchronously: read its \'message\' event instead')
-}
+const PlatformBroadcastChannel = globalThis.BroadcastChannel as typeof globalThis.BroadcastChannel | undefined
+/** The platform's, refusing a value that holds an object marked uncloneable before it posts, as Node's does; the platform's own `postMessage` and `structuredClone` never read the mark. */
+export const BroadcastChannel = (PlatformBroadcastChannel === undefined
+  ? undefined
+  : class BroadcastChannel extends PlatformBroadcastChannel {
+    override postMessage (message: unknown): void {
+      refuseUncloneable(message)
+      super.postMessage(message)
+    }
+  }) as typeof globalThis.BroadcastChannel
 
 export function moveMessagePortToContext (): never {
   throw refuseShim('worker_threads.moveMessagePortToContext', 'unimplemented',
@@ -100,6 +105,8 @@ export default nodeModule('worker_threads', {
   // workers-c
   markAsUntransferable,
   isMarkedAsUntransferable,
+  markAsUncloneable,
+  postMessageToThread,
   MessageChannel,
   MessagePort,
   BroadcastChannel,

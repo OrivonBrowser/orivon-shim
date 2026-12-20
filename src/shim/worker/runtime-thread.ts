@@ -23,6 +23,7 @@ import { wrapPort } from './node-port.js'
 import { wrapPortsDeep } from './deep-ports.js'
 import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from './symbols.js'
 import { installLinkHub } from './thread-hub.js'
+import { installThreadMessages } from './thread-messages.js'
 import { restrictThreadProcess } from './thread-process.js'
 import type { Liveness } from './liveness.js'
 
@@ -78,6 +79,9 @@ export async function runThread (start: ThreadStart, parent: ParentChannel, scop
   }
   // What the creator had set when it started this thread; what the thread sets from here on stays in it and its own threads.
   seedEnvironmentData(scope, start.environmentData)
+
+  // What postMessageToThread sends this thread reaches its process.on('workerMessage') listeners.
+  installThreadMessages(scope, start.control, (event, ...args) => proc.emit(event, ...args))
 
   parent.post({ type: 'started' })
   liveness.ref()
