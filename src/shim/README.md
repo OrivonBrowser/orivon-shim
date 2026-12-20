@@ -25,6 +25,9 @@
 | [`child-process/`](child-process/) | Node's `child_process` over those Workers |
 | [`cluster/`](cluster/) | Node's `cluster` over `child_process.fork`: workers are forked Workers, a shared port is relayed by the primary |
 | [`inspector/`](inspector/) | Node's `inspector` and `inspector/promises`: a `Session` on the page itself, no port ever open |
+| [`v8/`](v8/) | Node's `v8`: `serialize` and `deserialize` over a JavaScript reader and writer of the V8 value serializer format, and the page's own heap figures |
+| [`repl/`](repl/) | Node's `repl`, a port of `lib/repl.js` over the page's `readline.Interface` and `vm` |
+| [`test-runner/`](test-runner/) | Node's `node:test` and `node:test/reporters`: the test runner, its mock and snapshot, and the five reporters |
 | [`sqlite/`](sqlite/) | Node's `node:sqlite` over the SQLite WebAssembly build, its database files in the app's files |
 | [`addon/`](addon/) | Native addons, loaded as their WebAssembly builds through emnapi |
 

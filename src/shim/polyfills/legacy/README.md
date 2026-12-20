@@ -11,8 +11,8 @@ public module is made of, and answers its default export and each key by name, s
 sees every key as well. What Node's module holds that the public one does not (`readStart`, `translatePeerCertificate`, the
 header checks of `_http_common`) is Node's own code, copied.
 
-What stays: `HTTPParser`, `parsers` and `freeParser` (a native parser, which `http/` does not use), `_connectionListener`,
-and `_stream_wrap`, which wraps a libuv handle. Each refuses by name.
+What stays: `HTTPParser` and `freeParser` (a native parser, which `http/` does not use), `_connectionListener`,
+and `_stream_wrap`, which wraps a libuv handle. Each refuses by name; `parsers`, Node's pool of those parsers, reads `undefined`.
 
 **What it may depend on.** [`../../http/`](../../http/), [`../../net/`](../../net/), `stream`, [`../../errors.ts`](../../errors.ts),
 [`../../arg-errors.ts`](../../arg-errors.ts) and [`../../unimplemented.ts`](../../unimplemented.ts).
