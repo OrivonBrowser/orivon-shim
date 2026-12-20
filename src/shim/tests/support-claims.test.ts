@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
 import { once } from 'node:events'
 import { connect, createServer as createRealServer, type Server as RealServer } from 'node:net'
 import { format as nodeFormat, inspect as nodeInspect, types as nodeTypes } from 'node:util'
-import { pathToFileURL as nodePathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL as nodePathToFileURL } from 'node:url'
 import nodeAssert from 'node:assert'
 import nodeStream from 'node:stream'
 import nodeOs from 'node:os'
@@ -371,7 +371,7 @@ describe('where a member works but not as Node does', () => {
 
 /** The row of `zlib` in support.json that lists `member`. */
 function zlibRow (member: string): SupportTableRow {
-  const table = JSON.parse(readFileSync(join(dirname(new URL(import.meta.url).pathname), '..', 'support.json'), 'utf8')) as SupportTable
+  const table = JSON.parse(readFileSync(fileURLToPath(new URL('../support.json', import.meta.url)), 'utf8')) as SupportTable
   const row = table.modules.find((module) => module.runtime === 'node' && module.name === 'zlib')?.rows.find((candidate) => candidate.members.includes(member))
   if (row === undefined) throw new Error(`support.json has no zlib row for ${member}`)
   return row
