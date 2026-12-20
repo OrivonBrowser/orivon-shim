@@ -1,0 +1,20 @@
+{
+ "first": "mocked",
+ "afterResetCalls": [
+  0,
+  "mocked"
+ ],
+ "afterRestore": [
+  "original",
+  2
+ ],
+ "afterImplementation": "again",
+ "afterRestoreAll": [
+  "original",
+  2
+ ],
+ "afterReset": [
+  "original",
+  2
+ ]
+}

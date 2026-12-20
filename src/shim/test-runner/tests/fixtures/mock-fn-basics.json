@@ -1,0 +1,45 @@
+{
+ "type": "function",
+ "name": "original",
+ "length": 0,
+ "ctxClass": "MockFunctionContext",
+ "ctxKeys": [],
+ "ctxProto": [
+  "constructor",
+  "calls",
+  "callCount",
+  "mockImplementation",
+  "mockImplementationOnce",
+  "restore",
+  "resetCalls"
+ ],
+ "ctxStable": true,
+ "callsIsGetter": "function",
+ "callsFresh": true,
+ "before": 0,
+ "afterOne": 1,
+ "recorded": [
+  {
+   "keys": [
+    "arguments",
+    "error",
+    "result",
+    "stack",
+    "target",
+    "this"
+   ],
+   "plainObject": true,
+   "arguments": [
+    1,
+    "two",
+    {
+     "three": 3
+    }
+   ],
+   "stackIsError": true,
+   "stackName": "Error",
+   "thisIs": "thisArg"
+  }
+ ],
+ "callsAreCopies": 1
+}

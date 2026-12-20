@@ -1,0 +1,92 @@
+{
+ "replaced": [
+  true,
+  true,
+  true
+ ],
+ "handle": {
+  "className": "Timeout",
+  "keys": [
+   "id",
+   "callback",
+   "runAt",
+   "interval",
+   "args",
+   "priorityQueuePosition"
+  ],
+  "id": 1,
+  "runAt": 100,
+  "args": [
+   "x",
+   2
+  ],
+  "hasRef": true,
+  "ref": true,
+  "unref": true,
+  "refresh": true,
+  "callbackIsFunction": "function"
+ },
+ "at49": [],
+ "at50": [
+  "b"
+ ],
+ "at51": [
+  "b"
+ ],
+ "at70": [
+  "b",
+  "same-time-first",
+  "same-time-second"
+ ],
+ "at100": [
+  "b",
+  "same-time-first",
+  "same-time-second",
+  [
+   "a",
+   [
+    "x",
+    2
+   ]
+  ]
+ ],
+ "chain": [
+  "outer",
+  "inner"
+ ],
+ "own": [
+  "ran"
+ ],
+ "oddAtZero": [
+  "negative",
+  "zero"
+ ],
+ "oddAtOne": [
+  "negative",
+  "zero",
+  "too long",
+  "undefined"
+ ],
+ "throwing": {
+  "threw": {
+   "name": "Error",
+   "message": "in timer"
+  }
+ },
+ "afterThrow": {
+  "threw": {
+   "name": "Error",
+   "message": "in timer"
+  }
+ },
+ "afterClearingIt": {
+  "returned": [
+   "after"
+  ]
+ },
+ "thisInCallback": "undefined",
+ "restored": [
+  true,
+  true
+ ]
+}

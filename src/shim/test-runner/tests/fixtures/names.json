@@ -1,0 +1,271 @@
+[
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "named",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "named",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "declared",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "<anonymous>",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "<anonymous>",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "options without a function",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "inspects",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "named",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "named"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "named",
+  "testNumber": 1,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "declared",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "declared",
+  "testNumber": 2,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "declared"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "declared",
+  "testNumber": 2,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "<anonymous>",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "<anonymous>",
+  "testNumber": 3,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "<anonymous>"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "<anonymous>",
+  "testNumber": 3,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "<anonymous>",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "<anonymous>",
+  "testNumber": 4,
+  "skip": true,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "<anonymous>"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "<anonymous>",
+  "testNumber": 4,
+  "skip": true,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "options without a function",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "options without a function",
+  "testNumber": 5,
+  "todo": true,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "options without a function"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "options without a function",
+  "testNumber": 5,
+  "todo": true,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "inspects",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "inspects",
+  "testNumber": 6,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "inspects"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "inspects",
+  "testNumber": 6,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "inspects|inspects"
+ },
+ {
+  "type": "test:plan",
+  "nesting": 0,
+  "count": 6
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "tests 6"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "suites 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "pass 4"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "fail 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "cancelled 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "skipped 1"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "todo 1"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "duration_ms"
+ },
+ {
+  "type": "test:summary",
+  "success": true,
+  "counts": {
+   "tests": 6,
+   "failed": 0,
+   "passed": 4,
+   "cancelled": 0,
+   "skipped": 1,
+   "todo": 1,
+   "topLevel": 6,
+   "suites": 0
+  }
+ }
+]

@@ -3030,6 +3030,72 @@
     },
     {
       "runtime": "node",
+      "name": "node:test",
+      "about": "Node's test runner, for an app's own tests",
+      "rows": [
+        {
+          "level": "partial",
+          "members": [
+            "test", "it", "describe", "suite", "before", "after", "beforeEach", "afterEach", "skip", "todo",
+            "only", "assert"
+          ],
+          "note": "Subtests, hooks, `skip`, `todo`, `only`, timeouts, `concurrency`, `t.plan`, `t.assert` and `assert.register` run and report Node's events, with `spec` on `process.stdout`. No command-line flag is read and nothing is covered; there is no `exit` event and no exit code beyond `process.exitCode = 1`; a run ends when every declared test has settled, and a test declared after an `await` inside a test or suite body belongs to the root.",
+          "report": "a flag is not read, a run ends when its tests have settled",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["mock"],
+          "note": "`mock.fn`, `method`, `getter`, `setter`, `property`, `reset` and `restoreAll` record calls and restore as Node's do, `t.mock` is reset when its test ends, and `mock.timers` (`enable`, `tick`, `runAll`, `setTime`, `reset`) moves a clock under `setTimeout`, `setInterval`, `setImmediate` and `Date` and the matching members of `timers` and `timers/promises`. `mock.module` refuses by name: it hooks the module loader, and a page has none. A name in `apis` with no member to replace (`scheduler.wait` while `timers/promises` has no `scheduler`) replaces nothing.",
+          "report": "mock.module refuses by name",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["snapshot"],
+          "note": "`t.assert.snapshot`, `t.assert.fileSnapshot`, `snapshot.setDefaultSnapshotSerializers` and `snapshot.setResolveSnapshotPath` compare with and write the files Node's do, byte for byte. The test file is `process.argv[1]`, which a page leaves empty, so name the snapshot file with `setResolveSnapshotPath`. Snapshots are written when `process.execArgv` holds `--test-update-snapshots` as the first test is declared. A snapshot file is read as data, not run: only `exports[<text>] = <text>;` lines and comments are read, and any other code in it is a syntax error.",
+          "report": "snapshot files are read as data, not run",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["run"],
+          "note": "Refuses by name: it starts a process per test file, and a page has none.",
+          "report": "starts a process per file: refused",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "node:test/reporters",
+      "about": "Node's reporters for the events of a test run",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["tap"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["spec", "dot", "junit"],
+          "note": "Write Node's bytes except where an error is printed: `util.inspect` here prints it without its stack frames.",
+          "report": "an error prints without its stack frames",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["lcov"],
+          "note": "The reporter exists; the runner collects no coverage, so no event reaches it.",
+          "report": "no coverage event arrives",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
       "name": "async_hooks",
       "about": "Async context",
       "rows": [
@@ -9572,10 +9638,7 @@
     }
   ],
   "missing": {
-    "node": [
-      "node:test",
-      "node:test/reporters"
-    ],
+    "node": [],
     "electron": [
       "BrowserView", "ClipboardItem", "contentTracing", "ImageView", "inAppPurchase", "IpcMainServiceWorker",
       "netLog", "Notification", "parentPort", "pushNotifications", "sharedTexture", "ShareMenu",

@@ -220,7 +220,7 @@ function ssrStub (names: readonly string[]): string {
  * The `@types/node` modules declared with `export =`, which `export *` cannot re-export: their types re-export the
  * declaration whole. The types test fails when a module changes form.
  */
-const EXPORT_ASSIGNED = new Set(['assert', 'assert/strict', 'console', 'constants', 'events', 'module', 'path', 'path/posix', 'path/win32', 'process', 'stream'])
+const EXPORT_ASSIGNED = new Set(['assert', 'assert/strict', 'console', 'constants', 'events', 'module', 'path', 'path/posix', 'path/win32', 'process', 'stream', 'test'])
 
 /**
  * The types of the Node modules `@types/node` does not declare: `sys`, which is `util`, and the legacy names Node keeps

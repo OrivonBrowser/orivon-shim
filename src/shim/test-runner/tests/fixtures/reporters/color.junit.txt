@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testcase name="passing" time="0.001097" classname="test" file="/fx/suite.test.js"/>
+	<testcase name="failing strictEqual" time="0.002737" classname="test" file="/fx/suite.test.js" failure="Expected values to be strictly equal:1 !== 2">
+		<failure type="testCodeFailure" message="Expected values to be strictly equal:1 !== 2">
+[Error [ERR_TEST_FAILURE]: Expected values to be strictly equal:
+
+1 !== 2
+] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  1 !== 2
+  
+      at TestContext.&lt;anonymous> (/fx/suite.test.js:6:44)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+}
+		</failure>
+	</testcase>
+	<testcase name="skipped" time="0.000096" classname="test" file="/fx/suite.test.js">
+		<skipped type="skipped" message="true"/>
+	</testcase>
+	<testcase name="skip with reason" time="0.000142" classname="test" file="/fx/suite.test.js">
+		<skipped type="skipped" message="not now"/>
+	</testcase>
+	<testcase name="todo" time="0.000163" classname="test" file="/fx/suite.test.js">
+		<skipped type="todo" message="true"/>
+	</testcase>
+	<testcase name="todo with reason that throws" time="0.000157" classname="test" file="/fx/suite.test.js" failure="boom">
+		<skipped type="todo" message="later"/>
+		<failure type="testCodeFailure" message="boom">
+[Error [ERR_TEST_FAILURE]: boom] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: Error: boom
+      at TestContext.&lt;anonymous> (/fx/suite.test.js:10:71)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+}
+		</failure>
+	</testcase>
+	<testsuite name="with subtests" time="0.002187" disabled="0" errors="0" tests="3" failures="1" skipped="0" hostname="fx-host">
+		<testcase name="sub a" time="0.000216" classname="test" file="/fx/suite.test.js"/>
+		<testcase name="sub b" time="0.000426" classname="test" file="/fx/suite.test.js" failure="sub failure">
+			<failure type="testCodeFailure" message="sub failure">
+Error [ERR_TEST_FAILURE]: sub failure
+    at TestContext.&lt;anonymous> (/fx/suite.test.js:13:11) {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: Error: sub failure
+      at TestContext.&lt;anonymous> (/fx/suite.test.js:13:39)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at TestContext.test (node:internal/test_runner/test:378:20)
+      at TestContext.&lt;anonymous> (/fx/suite.test.js:13:11)
+      at async Test.run (node:internal/test_runner/test:1113:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+}
+			</failure>
+		</testcase>
+		<testsuite name="sub c" time="0.000640" disabled="0" errors="0" tests="1" failures="0" skipped="0" hostname="fx-host">
+			<testcase name="deep" time="0.000161" classname="test" file="/fx/suite.test.js"/>
+		</testsuite>
+		<!-- hello diagnostic -->
+	</testsuite>
+	<testsuite name="suite" time="0.014883" disabled="0" errors="0" tests="3" failures="1" skipped="1" hostname="fx-host">
+		<testcase name="first" time="0.000466" classname="test" file="/fx/suite.test.js"/>
+		<testcase name="second" time="0.001663" classname="test" file="/fx/suite.test.js" failure="Expected values to be strictly deep-equal:+ actual - expected  {+   a: 1-   a: 2  }">
+			<failure type="testCodeFailure" message="Expected values to be strictly deep-equal:+ actual - expected  {+   a: 1-   a: 2  }">
+[Error [ERR_TEST_FAILURE]: Expected values to be strictly deep-equal:
++ actual - expected
+
+  {
++   a: 1
+-   a: 2
+  }
+] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+  +   a: 1
+  -   a: 2
+    }
+  
+      at TestContext.&lt;anonymous> (/fx/suite.test.js:25:31)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:788:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { a: 1 },
+    expected: { a: 2 },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+}
+			</failure>
+		</testcase>
+		<testsuite name="inner" time="0.008817" disabled="0" errors="0" tests="2" failures="0" skipped="1" hostname="fx-host">
+			<testcase name="inner test" time="0.000139" classname="test" file="/fx/suite.test.js"/>
+			<testcase name="inner skip" time="0.008478" classname="test" file="/fx/suite.test.js">
+				<skipped type="skipped" message="true"/>
+			</testcase>
+		</testsuite>
+	</testsuite>
+	<testcase name="async rejection" time="0.000151" classname="test" file="/fx/suite.test.js" failure="async boom">
+		<failure type="testCodeFailure" message="async boom">
+[Error [ERR_TEST_FAILURE]: async boom] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: TypeError: async boom
+      at TestContext.&lt;anonymous> (/fx/suite.test.js:31:45)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Suite.postRun (node:internal/test_runner/test:1235:19)
+      at Suite.run (node:internal/test_runner/test:1533:10)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+}
+		</failure>
+	</testcase>
+	<testcase name="callback style" time="0.005016" classname="test" file="/fx/suite.test.js"/>
+	<testcase name="plan" time="0.000806" classname="test" file="/fx/suite.test.js"/>
+	<!-- tests 18 -->
+	<!-- suites 2 -->
+	<!-- pass 8 -->
+	<!-- fail 5 -->
+	<!-- cancelled 0 -->
+	<!-- skipped 3 -->
+	<!-- todo 2 -->
+	<!-- duration_ms 38.866316 -->
+</testsuites>

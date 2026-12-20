@@ -1,0 +1,79 @@
+{
+ "mockDate": {
+  "replaced": true,
+  "name": "Date",
+  "length": 7,
+  "isMock": true,
+  "sameProto": true,
+  "ownKeys": [
+   "Symbol(MockTimers)",
+   "UTC",
+   "isMock",
+   "length",
+   "name",
+   "now",
+   "parse",
+   "prototype",
+   "toString"
+  ],
+  "isMockDescriptor": {
+   "value": true,
+   "writable": false,
+   "enumerable": true,
+   "configurable": false
+  },
+  "printed": true,
+  "parse": true,
+  "utc": true
+ },
+ "now": [
+  1000,
+  1000,
+  "1970-01-01T00:00:01.000Z"
+ ],
+ "instance": [
+  true,
+  true,
+  true
+ ],
+ "asFunction": true,
+ "arguments": [
+  5,
+  "2020",
+  3,
+  4,
+  5,
+  6,
+  7,
+  "2020-01-02T03:04:05.000Z",
+  null
+ ],
+ "afterTick": [
+  1500,
+  1500
+ ],
+ "afterSetTime": [
+  9000,
+  9000
+ ],
+ "setTimeBack": {
+  "returned": 1
+ },
+ "timersUntouched": [
+  true
+ ],
+ "restored": true,
+ "fromDate": [
+  42000,
+  "1970-01-01T00:00:42.000Z"
+ ],
+ "defaultNow": 0,
+ "alreadyMocked": {
+  "threw": {
+   "name": "Error",
+   "code": "ERR_INVALID_STATE",
+   "message": "Invalid state: Date is already being mocked!"
+  }
+ },
+ "restoredAgain": true
+}

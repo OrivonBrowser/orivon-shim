@@ -1,0 +1,418 @@
+[
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "met",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "met",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "too few",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "too many",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "counts subtests",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "plan twice",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "waits for assertions",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "wait times out",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "plan option",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "met",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "met"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "met",
+  "testNumber": 1,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "too few",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "too few",
+  "testNumber": 2,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "plan expected 2 assertions but received 1",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": "plan expected 2 assertions but received 1"
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "too few"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "too few",
+  "testNumber": 2,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "plan expected 2 assertions but received 1",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": "plan expected 2 assertions but received 1"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "too many",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "too many",
+  "testNumber": 3,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "plan expected 1 assertions but received 2",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": "plan expected 1 assertions but received 2"
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "too many"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "too many",
+  "testNumber": 3,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "plan expected 1 assertions but received 2",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": "plan expected 1 assertions but received 2"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "counts subtests",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "sub",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "sub",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "sub",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "counts subtests"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "sub"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 1,
+  "name": "sub",
+  "testNumber": 1,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "counts subtests",
+  "testNumber": 4,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:plan",
+  "nesting": 1,
+  "count": 1
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "counts subtests",
+  "testNumber": 4,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "plan twice",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "plan twice",
+  "testNumber": 5,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "cannot set plan more than once",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": "cannot set plan more than once"
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "plan twice"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "plan twice",
+  "testNumber": 5,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "cannot set plan more than once",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": "cannot set plan more than once"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "waits for assertions",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "waits for assertions",
+  "testNumber": 6,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "waits for assertions"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "waits for assertions",
+  "testNumber": 6,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "wait times out",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "wait times out",
+  "testNumber": 7,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "plan timed out after 20ms with 1 assertions when expecting 2",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testTimeoutFailure",
+   "cause": "plan timed out after 20ms with 1 assertions when expecting 2"
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "wait times out"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "wait times out",
+  "testNumber": 7,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "plan timed out after 20ms with 1 assertions when expecting 2",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testTimeoutFailure",
+   "cause": "plan timed out after 20ms with 1 assertions when expecting 2"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "plan option",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "plan option",
+  "testNumber": 8,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "plan option"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "plan option",
+  "testNumber": 8,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:plan",
+  "nesting": 0,
+  "count": 8
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "tests 9"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "suites 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "pass 5"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "fail 3"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "cancelled 1"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "skipped 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "todo 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "duration_ms"
+ },
+ {
+  "type": "test:summary",
+  "success": false,
+  "counts": {
+   "tests": 9,
+   "failed": 3,
+   "passed": 5,
+   "cancelled": 1,
+   "skipped": 0,
+   "todo": 0,
+   "topLevel": 8,
+   "suites": 0
+  }
+ }
+]

@@ -674,3 +674,42 @@ describe('repl runs in the page\'s realm, and says so', () => {
 })
 
 // missing-e
+describe('node:test and node:test/reporters', () => {
+  it('node:test has all of Node\'s 15 names in Node\'s order', async () => {
+    const { def } = await loadSurface('test')
+    const nodeTest = require('node:test') as Record<string, unknown>
+    const have = Object.keys(def).filter((name) => name !== 'default')
+    expect(have).toEqual(Object.keys(nodeTest))
+    expect(have).toHaveLength(15)
+    expect(typeof def.mock).toBe('object')
+  })
+
+  it('every one of the 15 names has the type Node\'s has, and snapshot its two functions', async () => {
+    const { def } = await loadSurface('test')
+    const nodeTest = require('node:test') as { snapshot: object }
+    for (const name of Object.keys(nodeTest)) expect(typeof def[name], name).toBe(typeof (nodeTest as Record<string, unknown>)[name])
+    const snapshot = def.snapshot as Record<string, unknown>
+    expect(Object.keys(snapshot)).toEqual(Object.keys(nodeTest.snapshot))
+    expect(typeof snapshot.setDefaultSnapshotSerializers).toBe('function')
+    expect(typeof snapshot.setResolveSnapshotPath).toBe('function')
+    expect(() => (snapshot.setResolveSnapshotPath as (fn: unknown) => void)('x')).toThrow('The "fn" argument must be of type function. Received type string (\'x\')')
+  })
+
+  it('mock has fn, method, property and timers, and module refuses by name', async () => {
+    const { def } = await loadSurface('test')
+    const mock = def.mock as { fn: unknown, method: unknown, getter: unknown, setter: unknown, property: unknown, reset: unknown, restoreAll: unknown, timers: { enable: unknown, tick: unknown, runAll: unknown, setTime: unknown, reset: unknown }, module: () => unknown }
+    for (const name of ['fn', 'method', 'getter', 'setter', 'property', 'reset', 'restoreAll'] as const) expect(typeof mock[name]).toBe('function')
+    for (const name of ['enable', 'tick', 'runAll', 'setTime', 'reset'] as const) expect(typeof mock.timers[name]).toBe('function')
+    expect(() => mock.module()).toThrow(/mock\.module\(\) hooks the module loader/)
+  })
+
+  it('run refuses by name: a page starts no process per test file', async () => {
+    const { def } = await loadSurface('test')
+    expect(() => (def.run as () => unknown)()).toThrow(/test\.run\(\) starts a process per test file/)
+  })
+
+  it('node:test/reporters has the five reporters in Node\'s order', async () => {
+    const { def } = await loadSurface('test/reporters')
+    expect(Object.keys(def)).toEqual(Object.keys(require('node:test/reporters') as object))
+  })
+})

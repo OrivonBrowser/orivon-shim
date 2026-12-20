@@ -1,0 +1,83 @@
+{
+ "proxyIsObject": [
+  false,
+  true
+ ],
+ "ctxClass": "MockPropertyContext",
+ "ctxProto": [
+  "constructor",
+  "accesses",
+  "accessCount",
+  "mockImplementation",
+  "mockImplementationOnce",
+  "resetAccesses",
+  "restore"
+ ],
+ "ctxKeys": [],
+ "reads": [
+  42,
+  42,
+  "a"
+ ],
+ "afterSet": [
+  7,
+  4
+ ],
+ "accesses": [
+  {
+   "keys": [
+    "type",
+    "value",
+    "stack"
+   ],
+   "plain": true,
+   "type": "get",
+   "value": 42,
+   "stack": true
+  },
+  {
+   "keys": [
+    "type",
+    "value",
+    "stack"
+   ],
+   "plain": true,
+   "type": "get",
+   "value": 42,
+   "stack": true
+  },
+  {
+   "keys": [
+    "type",
+    "value",
+    "stack"
+   ],
+   "plain": true,
+   "type": "set",
+   "value": 7,
+   "stack": true
+  },
+  {
+   "keys": [
+    "type",
+    "value",
+    "stack"
+   ],
+   "plain": true,
+   "type": "get",
+   "value": 7,
+   "stack": true
+  }
+ ],
+ "accessesAreCopies": 4,
+ "afterResetAccesses": 0,
+ "restored": [
+  1,
+  {
+   "value": 1,
+   "writable": true,
+   "enumerable": true,
+   "configurable": true
+  }
+ ]
+}
