@@ -29,6 +29,12 @@ export interface ReporterOption {
   destination?: 'stdout' | 'stderr' | Destination
 }
 
+/** What a page's `error` and `unhandledrejection` events are heard on: the global object of a page or a Worker, or a stand-in. */
+export interface PageEventTarget {
+  addEventListener: (type: string, listener: (event: any) => void) => void
+  removeEventListener: (type: string, listener: (event: any) => void) => void
+}
+
 export interface TestRunnerOptions {
   /** Run only tests marked `only`: what `--test-only` does. A harness made without it filters by `only` as `node` does for a plain file. */
   only?: boolean
@@ -52,6 +58,12 @@ export interface TestRunnerOptions {
   setExitCode?: (code: number) => void
   /** Whether to listen to `uncaughtException`, `unhandledRejection` and `beforeExit` on `process`. Default true. */
   processEvents?: boolean
+  /**
+   * Where to listen for the page's `error` and `unhandledrejection` events, which carry what a timer throws and what a
+   * promise leaves unhandled (the page's `process` hears neither). `false` listens nowhere. Default: the global object
+   * when it can listen (a page, a Worker), and nowhere when `processEvents` is false.
+   */
+  pageEvents?: false | PageEventTarget
 }
 
 export interface GlobalOptions {
@@ -79,6 +91,7 @@ export interface GlobalOptions {
   entryFile: string | undefined
   setExitCode: (code: number) => void
   processEvents: boolean
+  pageEvents: PageEventTarget | null
 }
 
 const noReporterError = (name: string): TypeError => Object.assign(new TypeError(`The argument 'Reporter' is not a valid reporter. Received '${name}'`), { code: 'ERR_INVALID_ARG_VALUE' })
@@ -105,6 +118,14 @@ function writeTo (readable: NodeJS.ReadableStream, destination: Destination, bui
 function applyReporter (source: NodeJS.ReadableStream, reporter: unknown): NodeJS.ReadableStream {
   if (typeof reporter === 'function') return Readable.from((reporter as ReporterFunction)(source as unknown as AsyncIterable<unknown>)) as unknown as NodeJS.ReadableStream
   return source.pipe(reporter as NodeJS.ReadWriteStream)
+}
+
+/** Where the page's error events are heard: what the options name, else the global object if it can listen, unless process events are off. */
+function pageEventTarget (options: TestRunnerOptions): PageEventTarget | null {
+  if (options.pageEvents !== undefined) return options.pageEvents === false ? null : options.pageEvents
+  if (options.processEvents === false) return null
+  const ambient = globalThis as unknown as Partial<PageEventTarget>
+  return typeof ambient.addEventListener === 'function' && typeof ambient.removeEventListener === 'function' ? ambient as PageEventTarget : null
 }
 
 /** The harness's options with every default Node's `parseCommandLine` would give a run started without flags. */
@@ -155,6 +176,7 @@ export function createGlobalOptions (options: TestRunnerOptions = {}): GlobalOpt
     cwd: options.cwd ?? globalThis.process.cwd(),
     entryFile: options.entryFile,
     setExitCode: options.setExitCode ?? ((code: number): void => { globalThis.process.exitCode = code }),
-    processEvents: options.processEvents ?? true
+    processEvents: options.processEvents ?? true,
+    pageEvents: pageEventTarget(options)
   }
 }

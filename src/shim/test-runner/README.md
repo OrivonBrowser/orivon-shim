@@ -41,8 +41,18 @@ test declared by a timer that fires after that, or by code that awaits something
 async hooks follow every promise. The shim's `async_hooks` carries a context only through the synchronous run of a callback
 (`AsyncResource#runInAsyncScope`), so a `test()`, `it()` or `describe()` called from the synchronous part of a test, suite or hook
 body belongs to it, and one called after an `await` there belongs to the root. `t.test(...)` and `t.before(...)` name their
-test and are not affected. An uncaught exception or unhandled rejection that belongs to a still-running test is reported as a
-diagnostic on the root, since the page cannot say which test caused it.
+test and are not affected.
+
+**An error a running test leaves behind fails the test.** Node finds the test an `uncaughtException` or `unhandledRejection`
+belongs to by the async id it was raised under. A page raises neither on `process`: what a timer throws and what a promise
+leaves unhandled are its `error` and `unhandledrejection` events, so `harness.ts` listens to both from the first test to the end
+of the run (`pageEvents` of `createHarness` names another target, or `false` for none; a throw from `process.nextTick` or
+`setImmediate` reaches the `process` listener the shim calls, and is charged by the same rule). The page reports a timer's throw once
+its callback has returned, so the harness's async hook keeps the test that callback belongs to until the next microtask:
+the error fails that test with `uncaughtException`, or is a diagnostic of the run when the test has ended, as in Node. An error with
+no such callback behind it, and every rejection (a native promise reports no async id), is charged to the test that is running when
+the event comes: the innermost one, and a diagnostic naming none when several run at once. The handlers never cancel or stop an event: the console and the app's own
+handlers still see the error. The listeners come off when the run ends, so an error that comes after it reaches the page alone.
 
 **What the command line decides in Node is an option here.** `--test-only`, `--test-name-pattern`, `--test-skip-pattern`,
 `--test-timeout`, `--test-concurrency` and `--test-reporter` are not read; `createHarness()` takes them as `only`,
