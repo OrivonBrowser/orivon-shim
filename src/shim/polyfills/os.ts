@@ -10,6 +10,7 @@
 
 import browserOs from 'os-browserify/browser.js'
 import { nodeModule } from './module-proxy.js'
+import { pinNames } from '../pin-names.js'
 import { NODE_IDENTITY } from '../node-identity.js'
 import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../virtual-root.js'
 import { invalidArgType, outOfRangeError } from '../arg-errors.js'
@@ -130,4 +131,24 @@ Object.defineProperty(known, 'constants', { value: constants, writable: false, e
 // orivon:locked-global -- `known` is the `os` module object an app imports, never a page global; Node defines `os.devNull` read-only and configurable
 Object.defineProperty(known, 'devNull', { value: devNull, writable: false, enumerable: true, configurable: true })
 
-export default nodeModule('os', known as typeof known & { readonly constants: OsConstants, readonly devNull: string })
+// A bundle renames a binding (`arch` becomes `a`), and os-browserify's functions carry no name of their own, so each name is pinned as Node has it.
+export default pinNames(nodeModule('os', known as typeof known & { readonly constants: OsConstants, readonly devNull: string }), {
+  arch: 'arch',
+  availableParallelism: 'availableParallelism',
+  cpus: 'cpus',
+  endianness: 'endianness',
+  getPriority: 'getPriority',
+  homedir: 'homedir',
+  hostname: 'hostname',
+  loadavg: 'loadavg',
+  machine: 'machine',
+  networkInterfaces: 'networkInterfaces',
+  platform: 'platform',
+  release: 'release',
+  setPriority: 'setPriority',
+  tmpdir: 'tmpdir',
+  type: 'type',
+  uptime: 'uptime',
+  userInfo: 'userInfo',
+  version: 'version'
+})
