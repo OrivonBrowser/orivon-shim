@@ -1802,10 +1802,10 @@
           "absent": false
         },
         {
-          "level": "full",
+          "level": "different",
           "members": ["emitWarning"],
-          "note": "There is no once-per-code deduplication here, and none in Node's own `emitWarning` either: a warning with a code prints each time it is emitted.",
-          "report": "",
+          "note": "The `'warning'` event comes in a microtask, in order with promise continuations, as `nextTick` does here: a continuation queued before the call runs before the listener, where Node, from a CommonJS script's top level, runs the listener first (an ES module runs the continuation first, as here). There is no once-per-code deduplication here, and none in Node's own `emitWarning` either: a warning with a code prints each time it is emitted.",
+          "report": "the event runs as a microtask, in order with promises",
           "absent": false
         },
         {
