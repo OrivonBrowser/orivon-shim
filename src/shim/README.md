@@ -98,6 +98,17 @@ Electron port's own build. Each field and its reason is in `globals-types.ts`; w
 error goes, and why `setImmediate` is a `MessageChannel` task, is in `globals.ts`. A forked child and a thread get the
 same identity from the same function (`worker/early-globals.ts`).
 
+**`process` describes Node's build from a recording, and its user as one who is not root.** `release`, `versions`, `config`,
+`features`, `moduleLoadList` and the flags of `allowedNodeEnvironmentFlags` are what Node 24.11.1 on Linux x64 answers,
+recorded in [`process-identity.generated.json`](process-identity.generated.json) (`tests/process-identity.test.ts` rewrites it
+with `ORIVON_WRITE_PROCESS_IDENTITY=1`) and handed to `installGlobals` through `NODE_IDENTITY`. They name Node's components
+(`v8`, `uv`, `openssl`, `modules`, `napi`), not the engine that runs the page; `features.inspector` is `false`, and `electron`
+and `chrome` are never in `versions`. `getuid` and the ten other user and group functions answer the user `os.userInfo()` gives
+(1000, not root, a test holds the two together): the own id changes nothing, any other id is `EPERM`. `process.report` builds
+Node's document from what the page knows and `writeReport` writes it through the registered slot
+`Symbol.for('orivon.process.fs')`, which `fs/` fills when it loads; `process.sourceMapsEnabled` is the registered slot
+`Symbol.for('orivon.process.sourceMaps')`. `globals.ts` may import neither module, so a member that needs one reads its slot.
+
 **Refusing an unbuilt member by name (A135, A169).** `net/net.ts`, `net/dns.ts`, `fs/fs.ts` and
 `http/http.ts`/`https.ts` wrap their default export with `refusingProxy`; every other module does
 it through [`polyfills/module-proxy.ts`](polyfills/module-proxy.ts)'s `nodeModule`. An unbuilt

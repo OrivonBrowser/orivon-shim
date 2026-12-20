@@ -106,6 +106,52 @@ describe('installGlobals', () => {
       const { target } = install()
       expect(target.process?.cwd()).toBe(VIRTUAL_ROOT)
     })
+
+    // Node's `process.chdir`: the new directory is relative to the current one, `..` climbs, nothing is returned, and a bad
+    // argument is Node's own error. A directory outside the app's files is refused as every path outside them is.
+    it('chdir() moves cwd() to a directory under the root, relative paths resolving from where it is, and returns undefined', () => {
+      const { target } = install()
+      const process = target.process
+      if (process === undefined) throw new Error('setup failed')
+      expect(process.chdir('sub')).toBeUndefined()
+      expect(process.cwd()).toBe(`${VIRTUAL_ROOT}/sub`)
+      process.chdir('./a/../b/')
+      expect(process.cwd()).toBe(`${VIRTUAL_ROOT}/sub/b`)
+      process.chdir('..')
+      process.chdir('..')
+      expect(process.cwd()).toBe(VIRTUAL_ROOT)
+      process.chdir(`${VIRTUAL_ROOT}/other`)
+      expect(process.cwd()).toBe(`${VIRTUAL_ROOT}/other`)
+    })
+
+    it('chdir() refuses a directory outside the app\'s files with EACCES, and keeps the directory it had', () => {
+      const { target } = install()
+      const process = target.process
+      if (process === undefined) throw new Error('setup failed')
+      process.chdir('sub')
+      for (const outside of ['../..', '/', '/etc', `${VIRTUAL_ROOT}/../elsewhere`, `${VIRTUAL_TMPDIR}/../..`]) {
+        expect(() => process.chdir(outside), outside).toThrow(expect.objectContaining({ code: 'EACCES', syscall: 'chdir' }))
+        expect(process.cwd(), outside).toBe(`${VIRTUAL_ROOT}/sub`)
+      }
+    })
+
+    it('chdir() answers a missing or wrong argument as Node does', async () => {
+      const { target } = install()
+      const process = target.process
+      if (process === undefined) throw new Error('setup failed')
+      const { spawnSync } = await import('node:child_process')
+      const shown = (error: unknown, cwd: string): string => `${(error as Error).name} ${String((error as { code?: unknown }).code)}: ${(error as Error).message.replace(cwd, '<cwd>')}`
+      const node = spawnSync(globalThis.process.execPath, ['-e', `const out = []
+        for (const value of [undefined, 5, null, {}, '']) {
+          try { process.chdir(value); out.push('did not throw') } catch (error) { out.push(error.name + ' ' + error.code + ': ' + error.message.replace(process.cwd(), '<cwd>')) }
+        }
+        console.log(JSON.stringify(out))`], { encoding: 'utf8' })
+      const here: string[] = []
+      for (const value of [undefined, 5, null, {}, '']) {
+        try { process.chdir(value as string); here.push('did not throw') } catch (error) { here.push(shown(error, process.cwd())) }
+      }
+      expect(here).toEqual(JSON.parse(node.stdout))
+    })
   })
 
   describe('process.nextTick', () => {
@@ -259,12 +305,13 @@ describe('installGlobals', () => {
   })
 
   describe('process.emitWarning', () => {
-    it('wraps a string warning in an Error and reports it, defaulting the name to Warning', () => {
+    it('wraps a string warning in an Error and reports it, defaulting the name to Warning', async () => {
       const { target, reportError } = install()
 
       target.process?.emitWarning('deprecated thing')
+      expect(reportError).not.toHaveBeenCalled() // Node emits 'warning' on a later tick, never inside the call
+      await vi.waitFor(() => { expect(reportError).toHaveBeenCalledOnce() })
 
-      expect(reportError).toHaveBeenCalledOnce()
       const [reported, origin] = reportError.mock.calls[0] as [Error, string]
       expect(origin).toBe('warning')
       expect(reported).toBeInstanceOf(Error)
@@ -272,10 +319,11 @@ describe('installGlobals', () => {
       expect(reported.name).toBe('Warning')
     })
 
-    it('uses the given type as the reported error name', () => {
+    it('uses the given type as the reported error name', async () => {
       const { target, reportError } = install()
 
       target.process?.emitWarning('old API', 'DeprecationWarning')
+      await vi.waitFor(() => { expect(reportError).toHaveBeenCalledOnce() })
 
       const [reported] = reportError.mock.calls[0] as [Error, string]
       expect(reported.name).toBe('DeprecationWarning')
@@ -288,54 +336,69 @@ describe('installGlobals', () => {
     // whole object to error.name, which stringifies to '[object Object]' --
     // a warning that arrives unreadable rather than not at all, which is
     // the quiet-failure mode this file is supposed to be free of.
-    it('accepts the options-object form and uses its type as the reported name', () => {
+    it('accepts the options-object form and uses its type as the reported name', async () => {
       const { target, reportError } = install()
 
       target.process?.emitWarning('old API', { type: 'DeprecationWarning' })
+      await vi.waitFor(() => { expect(reportError).toHaveBeenCalledOnce() })
 
       const [reported] = reportError.mock.calls[0] as [Error, string]
       expect(reported.name).toBe('DeprecationWarning')
       expect(reported.message).toBe('old API')
     })
 
-    it('carries code and detail from the options object onto the reported error', () => {
+    it('carries code and detail from the options object onto the reported error', async () => {
       const { target, reportError } = install()
 
       target.process?.emitWarning('old API', { type: 'DeprecationWarning', code: 'DEP0001', detail: 'use the new one' })
+      await vi.waitFor(() => { expect(reportError).toHaveBeenCalledOnce() })
 
       const [reported] = reportError.mock.calls[0] as [Error & { code?: string, detail?: string }, string]
       expect(reported.code).toBe('DEP0001')
       expect(reported.detail).toBe('use the new one')
     })
 
-    it('accepts the fully positional form, code included', () => {
+    it('accepts the fully positional form, code included', async () => {
       const { target, reportError } = install()
 
       target.process?.emitWarning('old API', 'DeprecationWarning', 'DEP0001')
+      await vi.waitFor(() => { expect(reportError).toHaveBeenCalledOnce() })
 
       const [reported] = reportError.mock.calls[0] as [Error & { code?: string }, string]
       expect(reported.name).toBe('DeprecationWarning')
       expect(reported.code).toBe('DEP0001')
     })
 
-    it('defaults the name to Warning when the options object omits type', () => {
+    it('defaults the name to Warning when the options object omits type', async () => {
       const { target, reportError } = install()
 
       target.process?.emitWarning('no type given', { code: 'DEP0002' })
+      await vi.waitFor(() => { expect(reportError).toHaveBeenCalledOnce() })
 
       const [reported] = reportError.mock.calls[0] as [Error, string]
       expect(reported.name).toBe('Warning')
     })
 
-    it('passes an Error warning through unchanged, ignoring type', () => {
+    it('passes an Error warning through unchanged, ignoring type', async () => {
       const { target, reportError } = install()
       const warning = new Error('already an error')
       warning.name = 'CustomWarning'
 
       target.process?.emitWarning(warning, 'DeprecationWarning')
+      await vi.waitFor(() => { expect(reportError).toHaveBeenCalledOnce() })
 
       expect(reportError).toHaveBeenCalledExactlyOnceWith(warning, 'warning')
       expect(warning.name).toBe('CustomWarning') // untouched, not overwritten by type
+    })
+
+    it('runs a \'warning\' listener after the calling code, on a later tick, as Node does', async () => {
+      const { target } = install()
+      const seen: string[] = []
+      target.process?.on('warning', () => { seen.push('listener') })
+
+      target.process?.emitWarning('later')
+      seen.push('after the call')
+      await vi.waitFor(() => { expect(seen).toEqual(['after the call', 'listener']) })
     })
   })
 })
