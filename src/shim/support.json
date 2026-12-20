@@ -1790,7 +1790,7 @@
         {
           "level": "full",
           "members": ["cwd", "emit"],
-          "note": "`cwd` returns the working directory: the site's private folder, `/orivon/app`, until `chdir` moves it. A forked child starts in the directory its `cwd` option names.",
+          "note": "`cwd` returns the working directory: the site's private folder, `/orivon/app`, until `chdir` moves it. A forked child starts in the directory its `cwd` option names. A thread starts in the directory of the page (or forked child, or thread) that started it and follows a later `chdir` of the page: the new directory reaches the thread as a message, so a thread reads the old one until that message is handled (a message the page posts after its `chdir` is handled after it, as measured in Chromium), and the thread cannot `chdir` itself, as in Node.",
           "report": "",
           "absent": false
         },
@@ -1916,7 +1916,7 @@
         {
           "level": "different",
           "members": ["abort", "reallyExit"],
-          "note": "A forked child or a thread ends: with the signal `SIGABRT` and no exit code (`abort`), or with the code and no `'exit'` event (`reallyExit`, which `exit` calls last). On a page both throw, as `exit` does. There is no core dump.",
+          "note": "A forked child ends: with the signal `SIGABRT` and no exit code (`abort`), or with the code and no `'exit'` event (`reallyExit`, which `exit` calls last). A thread refuses `abort()` with `ERR_WORKER_UNSUPPORTED_OPERATION`, as a Node worker does, and `reallyExit` ends it with the code and no `'exit'` event. On a page both throw, as `exit` does. There is no core dump.",
           "report": "throws on a page, ends a forked child",
           "absent": false
         },
@@ -2156,14 +2156,14 @@
         {
           "level": "security",
           "members": ["Worker"],
-          "note": "`eval: true` runs the string with the engine's `eval` in the thread, so it needs your site to allow `'unsafe-eval'`, which weakens its own content security policy; where the site does not, the thread ends with the engine's `EvalError`. A thread may start threads of its own, and they end with it. `execArgv` is checked against Node's flag names, but no flag has an effect. `resourceLimits` is reported and never enforced, so a thread over it is not stopped and `ERR_WORKER_OUT_OF_MEMORY` never comes. `getHeapStatistics` and `cpuUsage` are estimates, `getHeapSnapshot`, `startCpuProfile` and `startHeapProfile` refuse by name, and `worker.performance` and `worker[Symbol.asyncDispose]` are absent. A message a thread posts just before it ends can arrive after `'exit'`.",
+          "note": "`eval: true` runs the string with the engine's `eval` in the thread, so it needs your site to allow `'unsafe-eval'`, which weakens its own content security policy; where the site does not, the thread ends with the engine's `EvalError`. A thread may start threads of its own, and they end with it. A string run with `eval: true`, and a dependency's run-time `require` in a thread, can require `worker_threads`, `child_process`, `wasi` and `module`, as Node's can. A `data:` URL as the script is refused by name, where Node runs it as a module: pass a path, or the code as a string with `eval: true`. `execArgv` is checked against Node's flag names, but no flag has an effect. `resourceLimits` is reported and never enforced, so a thread over it is not stopped and `ERR_WORKER_OUT_OF_MEMORY` never comes. `getHeapStatistics` and `cpuUsage` are estimates, `getHeapSnapshot`, `startCpuProfile` and `startHeapProfile` refuse by name, and `worker.performance` and `worker[Symbol.asyncDispose]` are absent. A message a thread posts just before it ends can arrive after `'exit'`.",
           "report": "eval needs 'unsafe-eval', which weakens the site's policy",
           "absent": false
         },
         {
           "level": "different",
           "members": ["threadId"],
-          "note": "0 on the page and in a forked child. A thread started from the page or a forked child reads 1, 2, 3 in the order started, as in Node. A thread started inside a thread reads an id from a block of its own, so the id never repeats but is not the next number, unless the site is cross-origin isolated, where every thread takes the next number as in Node.",
+          "note": "0 on the page and in a forked child. A thread started from the page or a forked child reads 1, 2, 3 in the order started, as in Node. A thread started inside a thread reads an id from a block of the page's, so the id never repeats but is not the next number, unless the site is cross-origin isolated, where every thread takes the next number as in Node. Where it is not, the ids do not run out while the page answers: a thread numbers the threads it starts from 65536 ids at a time (17 for each) and asks the page for more when half are used, so in Chromium a chain of 200 nested threads and one thread starting 2100 in turn ran (Node ran 200 and 500). One thread can start about 3800 threads in a single turn, before the page can answer, and then `ERR_WORKER_INIT_FAILED`; a page held in a synchronous wait cannot answer, and a thread under it can start 16.",
           "report": "a nested thread's id is unique, not the next number",
           "absent": false
         },
@@ -2226,7 +2226,7 @@
         {
           "level": "different",
           "members": ["locks"],
-          "note": "The platform's `navigator.locks`, which every tab and worker of the same origin shares, where Node's covers one process. Where the page has none (an insecure context) it is a small `LockManager` of this realm that answers as Node's does, `request` and `query` only, and coordinates this realm's callers alone.",
+          "note": "The platform's `navigator.locks`, which every tab and worker of the same origin shares, where Node's covers one process, behind a manager that checks the arguments of `request` as Node does (`ERR_INVALID_ARG_TYPE`, `ERR_INVALID_ARG_VALUE`) and keeps a thread or a forked child running until the platform has called back, so a thread whose only work is a free lock still runs its callback. It is a manager of its own, not the object `navigator.locks` is, and a thread waiting for a lock another holder keeps stays running, where Node's ends. Where the page has none (an insecure context) it is a small `LockManager` of this realm that answers as Node's does, `request` and `query` only, and coordinates this realm's callers alone.",
           "report": "locks are shared with every tab of the origin",
           "absent": false
         }

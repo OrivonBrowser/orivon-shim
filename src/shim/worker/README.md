@@ -142,6 +142,13 @@ double-counted. `unref()`, `close()`, or the last listener going away all releas
 Node, a message a thread posts on `parentPort` just before it exits can reach the parent after
 `'exit'`: the two travel on separate channels, and nothing orders one against the other yet.
 
+**A thread's working directory is the process's, as in Node** (`thread-hub.ts`): it starts in the directory
+of the realm that starts it (`process.cwd()` there), and the root, which holds a control port to every thread, posts
+the directory it is in when a thread is filed and each directory `process.chdir` moves it to after
+(`ProcessHost.directoryChanged`, `globals.ts`). A thread has no memory it shares with the root, so the directory
+arrives as a message: a thread that reads before the message is handled reads the old one. A thread's own `chdir`
+refuses, as Node's does.
+
 **A `worker_threads.Worker` nested in a forked child or a thread keeps that child or thread alive while
 it is ref'd** (the default): `runtime-fork.ts` and `runtime-thread.ts` each publish their own `Liveness`
 under `FORK_LIVENESS_SYMBOL`, which `thread.ts`'s `Worker` reads off `globalThis` at construction and
@@ -154,13 +161,24 @@ without importing the runtime.
 **Threads are numbered and registered by the thread hub** (`thread-hub.ts`). The root realm (the page,
 or a forked child's main) holds a `RootHub`: the counter that numbers its threads 1, 2, 3 as Node does,
 and a registry from a thread id to the control port that thread was started with. A thread that starts
-threads holds a `LinkHub` over its own control port instead: it numbers them from a block of ids it was
-given at its start (blocks start at 2**20, 4096 ids each, the upper half handed on to threads of its
-own), or from one `SharedArrayBuffer` counter where the site is cross-origin isolated, which numbers
-every thread in the order started, as Node does. It tells the root of each thread it starts, so an id
-never repeats and the root can reach any thread by id. A nested thread's `orivon.*` calls are served
+threads holds a `LinkHub` over its own control port instead: it numbers them from blocks of ids the
+root hands out (blocks start at 2**32, 65536 ids each: one with a thread's start, one more whenever the
+thread has used half of what it holds, which it asks the root for over the control port), or from one
+`SharedArrayBuffer` counter where the site is cross-origin isolated, which numbers every thread in the
+order started, as Node does. A thread hands each thread it starts 16 ids of its own for the turns before
+the root's block reaches it. It tells the root of each thread it starts, so an id never repeats and the
+root can reach any thread by id. The ids last while the root answers: a root held in a synchronous wait
+(`Atomics.wait` on a thread) cannot, and then a nested thread has only its 16. A nested thread's `orivon.*` calls are served
 through the thread that started it, and it ends when that thread ends, whichever way: the
 `ParentChannel` `runtime-thread.ts` hands `setupChildProcess` stops the threads on its `'exit'`.
+
+**A thread's run-time `require` answers `worker_threads`, `child_process` and `wasi` as well**
+(`runtime.ts`'s `loadThreadBuiltins`, run by `runtime-thread.ts` before the thread's code): the shared registry
+of `../polyfills/cjs-builtins.ts` leaves them out, and a string run with `eval: true` has no bundle to carry
+them. They are imported where the thread starts, not with the runtime, because `worker_threads` reads the
+thread's identity as it evaluates. The runtime cannot hold a copy of its own text (`launch.ts` does), so the
+runtime's bundle resolves `launch.js` to `launch-self.ts` (`tests/runtime-bundle.test.ts`), which starts a thread
+nested in such a thread from the `blob:` URL the runtime was started from.
 
 **`eval: true` runs the string as a script in the thread's own global scope** (`runtime-thread.ts`'s
 `runWorkerScript`): `var` and function declarations are globals, `this` is the global object, and

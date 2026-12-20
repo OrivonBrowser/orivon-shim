@@ -8,7 +8,7 @@ import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk
 import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL } from '../../worker/symbols.js'
 import { THREAD_HUB_SYMBOL } from '../../worker/thread-hub.js'
 import { Worker } from '../thread.js'
-import { threadModules, workers } from './support/in-process-worker.js'
+import { threadBuiltins, threadModules, workers } from './support/in-process-worker.js'
 
 vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker }))
 
@@ -18,10 +18,12 @@ beforeEach(async () => {
   disk = await createRealDiskFs()
   vi.stubGlobal('location', { origin: 'https://thread-eval.test' })
   vi.stubGlobal('orivon', disk.orivon as Orivon)
+  threadBuiltins.on = true
 })
 
 afterEach(async () => {
   vi.unstubAllGlobals()
+  threadBuiltins.on = false
   threadModules.clear()
   workers.length = 0
   delete (globalThis as Record<symbol, unknown>)[WORKER_THREADS_SYMBOL]
@@ -30,8 +32,8 @@ afterEach(async () => {
   await disk.cleanup()
 })
 
-/** The thread's own `parentPort`, the way the polyfill would read it off the registered symbol. */
-const PORT = "const port = globalThis[Symbol.for('orivon.worker_threads')].parentPort;"
+/** The thread's own `parentPort`, as an app's code gets it: from `require('worker_threads')`. */
+const PORT = "const { parentPort: port } = require('worker_threads');"
 
 interface Run { readonly events: unknown[], readonly worker: Worker }
 
@@ -97,8 +99,29 @@ describe('a thread started with eval: true', () => {
   })
 
   it('is given workerData, threadId and the name', async () => {
-    const { events, worker } = await run(`const globals = globalThis[Symbol.for('orivon.worker_threads')]; globals.parentPort.postMessage({ data: globals.workerData, id: globals.threadId })`, { workerData: { a: 1, b: [2] }, name: 'abc' })
-    expect(events[1]).toEqual(['message', { data: { a: 1, b: [2] }, id: 1 }])
+    const { events, worker } = await run(`const { parentPort, workerData, threadId, threadName, isMainThread } = require('worker_threads'); parentPort.postMessage({ data: workerData, id: threadId, name: threadName, isMainThread })`, { workerData: { a: 1, b: [2] }, name: 'abc' })
+    expect(events[1]).toEqual(['message', { data: { a: 1, b: [2] }, id: 1, name: 'abc', isMainThread: false }])
     expect(worker.threadId).toBe(-1)
+  })
+
+  // Node 24.11.1 answered each of these in a worker started with eval: true (`require('module')` is its `Module` function, which this package's is not: the `module` row).
+  it('requires worker_threads, child_process, module and wasi, bare or with node:, as a file thread can', async () => {
+    const { events } = await run(`${PORT} const names = {}; for (const name of ['worker_threads', 'child_process', 'module', 'wasi']) names[name] = require(name) === require('node:' + name)
+      port.postMessage({ names, worker: typeof require('worker_threads').Worker, fork: typeof require('child_process').fork, createRequire: typeof require('module').createRequire, wasi: typeof require('wasi').WASI })`)
+    expect(events[1]).toEqual(['message', {
+      names: { worker_threads: true, child_process: true, module: true, wasi: true },
+      worker: 'function', fork: 'function', createRequire: 'function', wasi: 'function'
+    }])
+  })
+
+  it('finds them in a thread started from a file as well, where a dependency\'s run-time require asks', async () => {
+    const seen: Record<string, unknown> = {}
+    threadModules.set('https://thread-eval.test/dependency.js', (scope) => {
+      const require = scope.require as (name: string) => { isMainThread?: boolean, fork?: unknown }
+      Object.assign(seen, { isMainThread: require('worker_threads').isMainThread, fork: typeof require('child_process').fork })
+    })
+    const worker = new Worker('/dependency.js')
+    await new Promise((resolve) => worker.once('exit', resolve))
+    expect(seen).toEqual({ isMainThread: false, fork: 'function' })
   })
 })
