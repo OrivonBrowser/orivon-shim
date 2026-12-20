@@ -16,6 +16,7 @@ import { connectTls } from '../net/tls.js'
 import { kDial, type NetDialFn } from '../net/socket.js'
 import type { ResolvedRequestOptions } from './options.js'
 import { refusingProxy } from '../unimplemented.js'
+import { pinNames } from '../pin-names.js'
 import { isIP } from '../net/isip.js'
 
 export { ClientRequest } from './client.js'
@@ -59,4 +60,11 @@ export * from './generated/https.js'
 
 // A135: anything else read off this default export names the gap instead of
 // reading `undefined` -- see http/unsupported.ts.
-export default refusingProxy({ request, get, Server, createServer, STATUS_CODES, METHODS, Agent, globalAgent }, otherHttpMember('https'))
+// A bundle renames a binding (`HttpsAgent` is the class Node calls `Agent`), so each name is pinned as Node has it.
+export default pinNames(refusingProxy({ request, get, Server, createServer, STATUS_CODES, METHODS, Agent, globalAgent }, otherHttpMember('https')), {
+  Agent: 'Agent',
+  Server: 'Server',
+  createServer: 'createServer',
+  get: 'get',
+  request: 'request'
+})
