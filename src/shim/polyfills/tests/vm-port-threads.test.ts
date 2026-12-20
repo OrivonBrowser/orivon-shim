@@ -1,8 +1,10 @@
 // `moveMessagePortToContext` where more than one copy of `worker_threads` is in play. A thread's runtime wraps
 // `parentPort` and the ports of `workerData` with the copy it loads itself, and the app's bundle holds a copy of its own
 // (worker/node-port.ts keeps one registry for both), so the port a thread was handed and the port of a context that
-// moves it come from different copies. Each case is what Node 24.11.1 does, measured in a real thread.
+// moves it come from different copies; and a port of a context that travels to a thread (`workerData`, a transfer list)
+// arrives there as an ordinary port. Each case is what Node 24.11.1 does, measured in a real thread.
 
+import * as nodeWorkerThreads from 'node:worker_threads'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
@@ -131,5 +133,51 @@ describe('one copy of worker_threads wraps a port and another moves it', () => {
     expect(typeof again.postMessage).toBe('function')
     again.close()
     port2.close()
+  })
+})
+
+describe('a port of a context that travels to a thread', () => {
+  it('is handed in workerData and a transfer list as an ordinary port, which hears the channel it moved, as in Node', async () => {
+    thread((wt) => {
+      const { port, deep } = wt.workerData as { port: { on: (event: string, listener: (value: unknown) => void) => void, constructor: { name: string } }, deep: { port: unknown } }
+      port.on('message', (value) => { wt.parentPort?.postMessage({ got: value, ctor: port.constructor.name, deepIsPort: deep.port instanceof wt.MessagePort }) })
+    })
+    const { port1, port2 } = new shimWt.MessageChannel()
+    const moved = shimWt.moveMessagePortToContext(port1 as never, shimVm.createContext({}))
+    const worker = new Worker('/app.js', { workerData: { port: moved, deep: { port: moved } }, transferList: [moved as never] })
+    port2.postMessage('x')
+    expect(await messageFrom(worker)).toEqual({ got: 'x', ctor: 'MessagePort', deepIsPort: true })
+    port2.close()
+    await worker.terminate()
+  })
+
+  it('is handed as a port when the same one is in a message to the thread', async () => {
+    thread((wt) => {
+      wt.parentPort?.once('message', (message: { port: { on: (event: string, listener: (value: unknown) => void) => void } }) => {
+        message.port.on('message', (value) => { wt.parentPort?.postMessage({ got: value }) })
+        wt.parentPort?.postMessage('ready')
+      })
+    })
+    const { port1, port2 } = new shimWt.MessageChannel()
+    const moved = shimWt.moveMessagePortToContext(port1 as never, shimVm.createContext({}))
+    const worker = new Worker('/app.js')
+    worker.postMessage({ port: moved }, [moved as never])
+    expect(await messageFrom(worker)).toBe('ready')
+    port2.postMessage('y')
+    expect(await messageFrom(worker)).toEqual({ got: 'y' })
+    port2.close()
+    await worker.terminate()
+  })
+
+  it('reaches a thread of Node\'s own the same way', async () => {
+    // What the thread above does, in Node: the port arrives as a port and hears the other end.
+    const { port1, port2 } = new nodeWorkerThreads.MessageChannel()
+    const moved = nodeWorkerThreads.moveMessagePortToContext(port1, (await import('node:vm')).createContext({}))
+    const worker = new nodeWorkerThreads.Worker(`const { workerData, parentPort } = require('node:worker_threads')
+      workerData.port.on('message', (value) => parentPort.postMessage({ got: value, ctor: workerData.port.constructor.name }))`, { eval: true, workerData: { port: moved }, transferList: [moved as never] })
+    port2.postMessage('x')
+    expect(await new Promise((resolve) => { worker.once('message', resolve) })).toEqual({ got: 'x', ctor: 'MessagePort' })
+    port2.close()
+    await worker.terminate()
   })
 })
