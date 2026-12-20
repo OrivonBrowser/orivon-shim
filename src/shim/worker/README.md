@@ -30,7 +30,7 @@ connection at all.
 
 **What it depends on.** [`../../contracts/`](../../contracts/) (types), [`../wasi/`](../wasi/),
 [`../wasi-p2/`](../wasi-p2/), [`../child-process/program.ts`](../child-process/program.ts) (for
-`host.ts`'s own spawn loading), `../globals.ts`, `../virtual-root.ts`, and the `buffer` and
+`host.ts`'s own spawn loading), `../globals.ts`, `../virtual-root.ts`, `../untransferable.ts` (`node-port.ts`'s refusal of a marked object in a transfer list), and the `buffer` and
 `stream` polyfills. Loading a program reaches a bare `import ... from 'path'`
 (`../fs/paths.ts`, `../wasi/fds.ts`), which `host.ts` bundles into a real preload script, not
 through the app bundler's own aliasing -- the preload build's own resolve plugin
