@@ -66,7 +66,7 @@ describe('the page\'s URL', () => {
 
   it('leaves an inspector the script gave it in charge', () => {
     const url = new PageURL(HREFS[0]!)
-    Object.defineProperty(url, custom, { value: () => 'mine', configurable: true })
+    Object.defineProperty(url, Symbol.for('nodejs.util.inspect.custom'), { value: () => 'mine', configurable: true })
     expect(inspect(url)).toBe('mine')
   })
 })
