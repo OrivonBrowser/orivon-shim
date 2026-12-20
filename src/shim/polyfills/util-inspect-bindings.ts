@@ -63,12 +63,21 @@ export function getPromiseDetails (_promise: unknown): [number, unknown] {
   return [kPending, undefined]
 }
 
+/** The `TypeError` of load time, so an app that replaces the global afterwards changes no answer. */
+const RevokedProxyError = TypeError
+
 /**
- * `null` for a Proxy that has been revoked, which `Array.isArray` alone reports by throwing and which it asks no trap of;
- * `undefined` for every other value, a live Proxy included, since a script cannot tell one from its target.
+ * `null` for a Proxy that has been revoked, which `Array.isArray` alone reports by throwing a TypeError and which it asks no
+ * trap of; `undefined` for every other value, a live Proxy included, since a script cannot tell one from its target. Any
+ * other error is not a Proxy's: a RangeError from a stack that is used up goes on to the inspector that can catch it.
  */
 export function getProxyDetails (value: unknown, _full: boolean): null | undefined {
-  try { ArrayIsArray(value) } catch { return null }
+  try {
+    ArrayIsArray(value)
+  } catch (error) {
+    if (FunctionPrototypeSymbolHasInstance(RevokedProxyError, error)) return null
+    throw error
+  }
   return undefined
 }
 
