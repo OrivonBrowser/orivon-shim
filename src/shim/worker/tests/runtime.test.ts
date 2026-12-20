@@ -15,7 +15,8 @@ import { NODE_IDENTITY } from '../../node-identity.js'
 import { type ForkScope, runFork } from '../runtime-fork.js'
 import { runSpawn } from '../runtime-spawn.js'
 import { runThread } from '../runtime-thread.js'
-import { FORK_LIVENESS_SYMBOL } from '../symbols.js'
+import { environmentDataOf } from '../environment-data.js'
+import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL } from '../symbols.js'
 import { THREAD_HUB_SYMBOL, type ThreadHub } from '../thread-hub.js'
 
 let disk: RealDiskFs | undefined
@@ -673,6 +674,24 @@ describe('runThread', () => {
     const crash = parent.posts.find((post): post is Extract<FromWorker, { type: 'crash' }> => post.type === 'crash')
     expect((crash?.error as { message?: unknown } | undefined)?.message).toBe('uncloneable')
     expect(parent.posts.at(-1)).toEqual({ type: 'exit', code: 1, signal: null })
+  })
+
+  it('publishes what the thread reads about itself before its module loads: its name, its limits as given, its workerData and the environment data it started with, and refuses what Node refuses in a worker', async () => {
+    const scope = fakeScope()
+    const parent = fakeParent()
+    const limits = { maxYoungGenerationSizeMb: 7, maxOldGenerationSizeMb: 64, codeRangeSizeMb: 0, stackSizeMb: 4 }
+    const seen: Record<string, unknown> = {}
+    await runThread({ ...threadStart(await orivonPort()), name: 'abc', resourceLimits: limits, environmentData: new Map([['k', { v: 1 }]]) }, parent, scope, async () => {
+      const globals = (scope as unknown as Record<symbol, Record<string, unknown>>)[WORKER_THREADS_SYMBOL] as Record<string, unknown>
+      const proc = scope.process as unknown as { chdir: (directory: string) => void }
+      Object.assign(seen, {
+        name: globals.name, limits: globals.resourceLimits, workerData: globals.workerData, hasWorkerData: 'workerData' in globals,
+        data: [...(environmentDataOf(scope))], refused: (() => { try { proc.chdir('/'); return 'no' } catch (error) { return (error as { code: string }).code } })()
+      })
+    })
+    expect(seen).toEqual({ name: 'abc', limits, workerData: undefined, hasWorkerData: true, data: [['k', { v: 1 }]], refused: 'ERR_WORKER_UNSUPPORTED_OPERATION' })
+    // What the thread reads is its own copy: changing it leaves the start message's limits alone.
+    expect(seen.limits).not.toBe(limits)
   })
 
   it('runs the string of an eval thread as a script of the scope\'s own global, with module, exports, __filename and __dirname beside require, and loads no module', async () => {
