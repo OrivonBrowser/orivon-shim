@@ -33,6 +33,7 @@
 import { isDeepStrictEqual } from '../deep-equal.js'
 import { inspect, types } from '../util.js'
 import { AssertionError } from './assertion-error.js'
+import { RegExpPrototypeExec } from './equality.js'
 import { ambiguousArgument, invalidArgTypeOf, invalidArgValue, invalidReturnValue, validateFunction } from './argument-errors.js'
 
 type Message = string | Error | undefined
@@ -67,7 +68,7 @@ class Comparison {
   constructor (obj: Record<string, unknown>, keys: readonly string[], actual?: Record<string, unknown>) {
     for (const key of keys) {
       if (key in obj) {
-        if (actual !== undefined && typeof actual[key] === 'string' && isRegExp(obj[key]) && (obj[key] as RegExp).exec(actual[key]) !== null) this[key] = actual[key]
+        if (actual !== undefined && typeof actual[key] === 'string' && isRegExp(obj[key]) && RegExpPrototypeExec(obj[key] as RegExp, actual[key]) !== null) this[key] = actual[key]
         else this[key] = obj[key]
       }
     }
@@ -95,7 +96,7 @@ function expectedException (actual: unknown, expected: unknown, message: Message
   if (typeof expected !== 'function') {
     if (isRegExp(expected)) {
       const str = String(actual)
-      if (expected.exec(str) !== null) return
+      if (RegExpPrototypeExec(expected, str) !== null) return
       if (!message) {
         generatedMessage = true
         message = `The input did not match the regular expression ${inspect(expected)}. Input:\n\n${inspect(str)}\n`
@@ -114,7 +115,7 @@ function expectedException (actual: unknown, expected: unknown, message: Message
       else if (keys.length === 0) throw invalidArgValue('error', expected, 'may not be an empty object')
       for (const key of keys) {
         const value = (actual as Record<string, unknown>)[key]
-        if (typeof value === 'string' && isRegExp(object[key]) && (object[key] as RegExp).exec(value) !== null) continue
+        if (typeof value === 'string' && isRegExp(object[key]) && RegExpPrototypeExec(object[key] as RegExp, value) !== null) continue
         compareExceptionKey(actual as Record<string, unknown>, object, key, message, keys, fn, operator)
       }
       return
@@ -228,7 +229,7 @@ function expectsError (stackStartFn: Function, operator: 'throws' | 'rejects', a
 
 function hasMatchingError (actual: unknown, expected: unknown): boolean {
   if (typeof expected !== 'function') {
-    if (isRegExp(expected)) return expected.exec(String(actual)) !== null
+    if (isRegExp(expected)) return RegExpPrototypeExec(expected, String(actual)) !== null
     throw invalidArgTypeOf('expected', ['Function', 'RegExp'], expected)
   }
   // An arrow function has no prototype to ask `instanceof` about.

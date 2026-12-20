@@ -40,7 +40,7 @@ import type { AssertOptions } from './options.js'
 
 const regExpExec = RegExp.prototype.exec
 /** `RegExp.prototype.exec` as it stood when this module loaded, whatever an app does to the one it has since. */
-function RegExpPrototypeExec (regexp: RegExp, string: string): RegExpExecArray | null {
+export function RegExpPrototypeExec (regexp: RegExp, string: string): RegExpExecArray | null {
   return Reflect.apply(regExpExec, regexp, [string]) as RegExpExecArray | null
 }
 

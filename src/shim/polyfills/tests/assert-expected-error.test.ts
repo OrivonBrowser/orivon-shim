@@ -256,6 +256,60 @@ describe('doesNotReject against Node', () => {
   }
 })
 
+describe('a RegExp the caller has altered, against Node', () => {
+  // Node runs `RegExp.prototype.exec` on the expected value, whatever the value's own `exec` is or whether it has any.
+  const noPrototype = (): RegExp => Object.setPrototypeOf(/x/, null) as RegExp
+  const ownExec = (): RegExp => Object.assign(/zzz/, { exec: (): RegExpExecArray => [] as unknown as RegExpExecArray })
+  const forms: Array<{ label: string, make: () => RegExp, thrown: unknown }> = [
+    { label: 'a RegExp with no prototype that matches', make: noPrototype, thrown: new Error('x') },
+    { label: 'a RegExp with no prototype that does not match', make: noPrototype, thrown: new Error('y') },
+    { label: 'a RegExp with an exec of its own that always matches, which the input does not', make: ownExec, thrown: new Error('abc') },
+    { label: 'a RegExp with an exec of its own that matches the input', make: ownExec, thrown: new Error('zzz') }
+  ]
+  const asObject = (make: () => RegExp): { message: RegExp } => ({ message: make() })
+
+  it('throws and doesNotThrow match the thrown value with the built-in exec, whether the RegExp is given or is the value of a key', () => {
+    const failures: string[] = []
+    for (const form of forms) {
+      const fn = throwing(form.thrown)
+      for (const [shape, expected] of [['a RegExp', form.make], ['an object of RegExps', () => asObject(form.make)]] as const) {
+        for (const name of ['throws', 'doesNotThrow'] as const) {
+          if (name === 'doesNotThrow' && shape === 'an object of RegExps') continue
+          const shimFn = { throws, doesNotThrow }[name]
+          const given = expected()
+          const shim = runSync(() => { shimFn(fn, given) }, form.thrown, given)
+          const real = runSync(() => { node[name](fn, given) }, form.thrown, given)
+          failures.push(mismatch(`${name} / ${form.label} / ${shape}`, shim, real))
+        }
+      }
+    }
+    expect(failures.filter(Boolean).join('\n')).toBe('')
+  })
+
+  it('rejects and doesNotReject match the rejection with the built-in exec as well', async () => {
+    const failures: string[] = []
+    for (const form of forms) {
+      const subject = (): Promise<never> => Promise.reject(form.thrown)
+      for (const name of ['rejects', 'doesNotReject'] as const) {
+        const shimFn = { rejects, doesNotReject }[name]
+        const given = form.make()
+        const shim = await runAsync(() => shimFn(subject, given), form.thrown, given)
+        const real = await runAsync(() => node[name](subject, given), form.thrown, given)
+        failures.push(mismatch(`${name} / ${form.label}`, shim, real))
+      }
+    }
+    expect(failures.filter(Boolean).join('\n')).toBe('')
+  })
+
+  it('answers the two inputs as Node does, by name: the RegExp with no prototype passes throws and fails doesNotThrow, one with an exec of its own is judged by the built-in one', () => {
+    const fn = throwing(new Error('x'))
+    expect(runSync(() => { throws(fn, noPrototype()) }, undefined, undefined).threw).toBe(false)
+    expect(runSync(() => { doesNotThrow(fn, noPrototype()) }, undefined, undefined).error?.message).toBe('Got unwanted exception.\nActual message: "x"')
+    expect(runSync(() => { throws(throwing(new Error('abc')), ownExec()) }, undefined, undefined).error?.message).toMatch(/^The input did not match the regular expression /)
+    expect(runSync(() => { doesNotThrow(throwing(new Error('abc')), ownExec()) }, undefined, undefined).error).toMatchObject({ message: 'abc' })
+  })
+})
+
 describe('the arguments of the four checks, against Node', () => {
   const subjects: Named[] = [
     { label: 'undefined', value: undefined },
