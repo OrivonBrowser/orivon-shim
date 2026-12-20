@@ -1,0 +1,596 @@
+[
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "before throws",
+  "kind": "suite"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "before throws",
+  "kind": "suite"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "beforeEach throws",
+  "kind": "suite"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "afterEach runs after a failure",
+  "kind": "suite"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "after throws",
+  "kind": "suite"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "hook with a timeout",
+  "kind": "suite"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "never runs",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "test did not finish before its parent and was cancelled",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "cancelledByParent",
+   "cause": "test did not finish before its parent and was cancelled"
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "before throws"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "never runs"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 1,
+  "name": "never runs",
+  "testNumber": 1,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "test did not finish before its parent and was cancelled",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "cancelledByParent",
+   "cause": "test did not finish before its parent and was cancelled"
+  }
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "before throws",
+  "testNumber": 1,
+  "detailsType": "suite",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "failed running before hook",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "hookFailed",
+   "cause": {
+    "name": "Error",
+    "message": "before failed"
+   }
+  }
+ },
+ {
+  "type": "test:plan",
+  "nesting": 1,
+  "count": 1
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "before throws",
+  "testNumber": 1,
+  "detailsType": "suite",
+  "error": {
+   "name": "Error",
+   "message": "failed running before hook",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "hookFailed",
+   "cause": {
+    "name": "Error",
+    "message": "before failed"
+   }
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "beforeEach throws",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "never runs either",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "never runs either",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "never runs either",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "failed running beforeEach hook",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "hookFailed",
+   "cause": {
+    "name": "Error",
+    "message": "beforeEach failed"
+   }
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "beforeEach throws"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "never runs either"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 1,
+  "name": "never runs either",
+  "testNumber": 1,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "failed running beforeEach hook",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "hookFailed",
+   "cause": {
+    "name": "Error",
+    "message": "beforeEach failed"
+   }
+  }
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "beforeEach throws",
+  "testNumber": 2,
+  "detailsType": "suite",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "1 subtest failed",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "subtestsFailed",
+   "cause": "1 subtest failed"
+  }
+ },
+ {
+  "type": "test:plan",
+  "nesting": 1,
+  "count": 1
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "beforeEach throws",
+  "testNumber": 2,
+  "detailsType": "suite",
+  "error": {
+   "name": "Error",
+   "message": "1 subtest failed",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "subtestsFailed",
+   "cause": "1 subtest failed"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "afterEach runs after a failure",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "fails",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "fails",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "passes",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "fails",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "test failed",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": {
+    "name": "Error",
+    "message": "test failed"
+   }
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "afterEach runs after a failure"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "fails"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 1,
+  "name": "fails",
+  "testNumber": 1,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "test failed",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": {
+    "name": "Error",
+    "message": "test failed"
+   }
+  }
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 1,
+  "level": "info",
+  "message": "afterEach ran"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "passes",
+  "kind": "suite"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "passes",
+  "testNumber": 2,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "passes"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 1,
+  "name": "passes",
+  "testNumber": 2,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 1,
+  "level": "info",
+  "message": "afterEach ran"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "afterEach runs after a failure",
+  "testNumber": 3,
+  "detailsType": "suite",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "1 subtest failed",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "subtestsFailed",
+   "cause": "1 subtest failed"
+  }
+ },
+ {
+  "type": "test:plan",
+  "nesting": 1,
+  "count": 2
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "afterEach runs after a failure",
+  "testNumber": 3,
+  "detailsType": "suite",
+  "error": {
+   "name": "Error",
+   "message": "1 subtest failed",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "subtestsFailed",
+   "cause": "1 subtest failed"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "after throws",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "passes first",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "passes first",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "passes first",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "after throws"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "passes first"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 1,
+  "name": "passes first",
+  "testNumber": 1,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "after throws",
+  "testNumber": 4,
+  "detailsType": "suite",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "failed running after hook",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "hookFailed",
+   "cause": {
+    "name": "Error",
+    "message": "after failed"
+   }
+  }
+ },
+ {
+  "type": "test:plan",
+  "nesting": 1,
+  "count": 1
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "after throws",
+  "testNumber": 4,
+  "detailsType": "suite",
+  "error": {
+   "name": "Error",
+   "message": "failed running after hook",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "hookFailed",
+   "cause": {
+    "name": "Error",
+    "message": "after failed"
+   }
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "hook with a timeout",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "is cancelled",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "is cancelled",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "is cancelled",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "failed running beforeEach hook",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "hookFailed",
+   "cause": "test timed out after 10ms"
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "hook with a timeout"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "is cancelled"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 1,
+  "name": "is cancelled",
+  "testNumber": 1,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "failed running beforeEach hook",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "hookFailed",
+   "cause": "test timed out after 10ms"
+  }
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "hook with a timeout",
+  "testNumber": 5,
+  "detailsType": "suite",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "1 subtest failed",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "subtestsFailed",
+   "cause": "1 subtest failed"
+  }
+ },
+ {
+  "type": "test:plan",
+  "nesting": 1,
+  "count": 1
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "hook with a timeout",
+  "testNumber": 5,
+  "detailsType": "suite",
+  "error": {
+   "name": "Error",
+   "message": "1 subtest failed",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "subtestsFailed",
+   "cause": "1 subtest failed"
+  }
+ },
+ {
+  "type": "test:plan",
+  "nesting": 0,
+  "count": 5
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "tests 6"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "suites 5"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "pass 2"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "fail 3"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "cancelled 1"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "skipped 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "todo 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "duration_ms"
+ },
+ {
+  "type": "test:summary",
+  "success": false,
+  "counts": {
+   "tests": 6,
+   "failed": 3,
+   "passed": 2,
+   "cancelled": 1,
+   "skipped": 0,
+   "todo": 0,
+   "topLevel": 5,
+   "suites": 5
+  }
+ }
+]

@@ -1,0 +1,52 @@
+# `src/shim/test-runner/`: Node's `node:test`
+
+**What lives here.** The `test` and `test/reporters` module targets ([`../module-map.ts`](../module-map.ts), `prefixOnly`
+rows: only `node:test` and `node:test/reporters` resolve here, the bare names are other npm packages). It is a port of Node
+24.11.1's `lib/internal/test_runner`: the tests, suites and hooks of an app's own test files, run in the page, reporting to
+`process.stdout` through the `spec` reporter. Durable: plain JavaScript over the shim's `async_hooks`, `stream`, `timers`,
+`util` and `assert`, no Electron API.
+
+| File | Holds |
+|---|---|
+| `harness.ts` | The root test, `test`, `suite`, the four hooks, the build phase, and `createHarness()`: a fresh root per call |
+| `test.ts` | `Test`, `Suite`, `TestHook`, `TestContext`, `SuiteContext` and `t.plan` |
+| `tests-stream.ts` | The event stream (`test:start`, `test:pass`, `test:fail`, `test:plan`, `test:diagnostic`, ...) |
+| `options.ts` | What a run is configured with, and how events reach a reporter and its destination |
+| `utils.ts`, `constants.ts`, `errors.ts`, `validators.ts`, `caller-location.ts`, `colors.ts`, `coverage-report.ts` | The helpers Node keeps in `internal/*`: `once`, the failure types, `ERR_TEST_FAILURE`, argument checks worded as Node words them, where a test was declared, colour depth, the coverage text |
+| `assert.ts` | `t.assert` and `assert.register` |
+| `reporters/` | `spec`, `dot`, `tap`, `junit`, `lcov` and the `node:test/reporters` module |
+
+**What it depends on.** [`../polyfills/util.ts`](../polyfills/util.ts), [`../polyfills/assert.ts`](../polyfills/assert.ts),
+[`../polyfills/async-hooks.ts`](../polyfills/async-hooks.ts), [`../polyfills/timers.ts`](../polyfills/timers.ts), `stream`, `os`,
+`url`, `path/posix` and [`../node-errors.ts`](../node-errors.ts), [`../arg-errors.ts`](../arg-errors.ts),
+[`../errors.ts`](../errors.ts). **What it must never import.** `child_process` (Node's `run()` starts a process per file; a page
+has none), `electron`, or Orivon's [`src/broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker).
+
+## Design notes
+
+**The root and every listener are made the first time a test is declared.** The shared runtime evaluates every module of a
+build as the app starts, so evaluating `node:test` only defines functions. `harness.ts`'s `bootstrap` makes the root, the
+reporters and the `process` listeners on the first call of `test()`, `describe()`, `it()` or a hook, as Node's `getGlobalRoot` does.
+`createHarness(options)` builds the same machinery around a root of its own, which is how the unit tests run a suite without
+touching the module's singleton or `process`.
+
+**A run ends when every test has settled.** Node ends a run on `beforeExit`, when its event loop is empty. A page's never is, so the
+root ends the run one timer tick after its last declared test has reported (and on `beforeExit`, where the runtime emits it). A
+test declared by a timer that fires after that, or by code that awaits something slower than a tick, is not part of the run.
+
+**A page cannot follow an `await`.** Node finds the test a call belongs to by the async id of the code that made it, and its
+async hooks follow every promise. The shim's `async_hooks` carries a context only through the synchronous run of a callback
+(`AsyncResource#runInAsyncScope`), so a `test()`, `it()` or `describe()` called from the synchronous part of a test, suite or hook
+body belongs to it, and one called after an `await` there belongs to the root. `t.test(...)` and `t.before(...)` name their
+test and are not affected. An uncaught exception or unhandled rejection that belongs to a still-running test is reported as a
+diagnostic on the root, since the page cannot say which test caused it.
+
+**What the command line decides in Node is an option here.** `--test-only`, `--test-name-pattern`, `--test-skip-pattern`,
+`--test-timeout`, `--test-concurrency` and `--test-reporter` are not read; `createHarness()` takes them as `only`,
+`testNamePatterns`, `testSkipPatterns`, `timeout`, `concurrency` and `reporters`. `node:test` itself always uses the defaults.
+With none of them, `only` filters as it does for a file Node runs by name, not through `node --test`. Coverage, source maps,
+watch mode, `--test-force-exit` and rerunning failures are not built, and no process exit code is set beyond
+`process.exitCode = 1` after a failure.
+
+**`getCallerLocation` reads the stack text.** Node reads the call stack in C++; here the frame text of an `Error` is parsed, so a
+test's `file`, `line` and `column` are those of the engine's own frames (a bundle's URL in a page).

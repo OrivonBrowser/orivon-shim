@@ -1,0 +1,508 @@
+[
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "skip true",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "skip true",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "skip reason",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "todo true",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "todo reason that fails",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "skip in the body",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "todo in the body",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "skip method",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "todo method",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "skipped suite",
+  "kind": "suite"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "todo suite",
+  "kind": "suite"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "skip true",
+  "testNumber": 1,
+  "skip": true,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "skip true"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "skip true",
+  "testNumber": 1,
+  "skip": true,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "skip reason",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "skip reason",
+  "testNumber": 2,
+  "skip": "not now",
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "skip reason"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "skip reason",
+  "testNumber": 2,
+  "skip": "not now",
+  "detailsType": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "todo true",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "todo true",
+  "testNumber": 3,
+  "todo": true,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "todo true"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "todo true",
+  "testNumber": 3,
+  "todo": true,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "todo reason that fails",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "todo reason that fails",
+  "testNumber": 4,
+  "todo": "later",
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "still todo",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": {
+    "name": "Error",
+    "message": "still todo"
+   }
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "todo reason that fails"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "todo reason that fails",
+  "testNumber": 4,
+  "todo": "later",
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "still todo",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": {
+    "name": "Error",
+    "message": "still todo"
+   }
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "skip in the body",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "skip in the body",
+  "testNumber": 5,
+  "skip": "changed my mind",
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "skip in the body"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "skip in the body",
+  "testNumber": 5,
+  "skip": "changed my mind",
+  "detailsType": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "todo in the body",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "todo in the body",
+  "testNumber": 6,
+  "todo": "half done",
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "half done",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": {
+    "name": "Error",
+    "message": "half done"
+   }
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "todo in the body"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "todo in the body",
+  "testNumber": 6,
+  "todo": "half done",
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "half done",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": {
+    "name": "Error",
+    "message": "half done"
+   }
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "skip method",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "skip method",
+  "testNumber": 7,
+  "skip": true,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "skip method"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "skip method",
+  "testNumber": 7,
+  "skip": true,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "todo method",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "todo method",
+  "testNumber": 8,
+  "todo": true,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "todo method"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "todo method",
+  "testNumber": 8,
+  "todo": true,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "skipped suite",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "skipped suite",
+  "testNumber": 9,
+  "skip": true,
+  "detailsType": "suite",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "skipped suite"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "skipped suite",
+  "testNumber": 9,
+  "skip": true,
+  "detailsType": "suite"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "todo suite",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "inside fails",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "inside fails",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "inside fails",
+  "testNumber": 1,
+  "todo": true,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "todo failure",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": {
+    "name": "Error",
+    "message": "todo failure"
+   }
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "todo suite"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "inside fails"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 1,
+  "name": "inside fails",
+  "testNumber": 1,
+  "todo": true,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "todo failure",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": {
+    "name": "Error",
+    "message": "todo failure"
+   }
+  }
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "todo suite",
+  "testNumber": 10,
+  "todo": true,
+  "detailsType": "suite",
+  "passed": true
+ },
+ {
+  "type": "test:plan",
+  "nesting": 1,
+  "count": 1
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "todo suite",
+  "testNumber": 10,
+  "todo": true,
+  "detailsType": "suite"
+ },
+ {
+  "type": "test:plan",
+  "nesting": 0,
+  "count": 10
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "tests 9"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "suites 2"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "pass 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "fail 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "cancelled 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "skipped 4"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "todo 5"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "duration_ms"
+ },
+ {
+  "type": "test:summary",
+  "success": true,
+  "counts": {
+   "tests": 9,
+   "failed": 0,
+   "passed": 0,
+   "cancelled": 0,
+   "skipped": 4,
+   "todo": 5,
+   "topLevel": 10,
+   "suites": 2
+  }
+ }
+]
