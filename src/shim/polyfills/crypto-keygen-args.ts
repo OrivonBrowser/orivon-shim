@@ -8,6 +8,7 @@
 // range errors but not the inspected value of ERR_INVALID_ARG_VALUE.
 
 import { Buffer } from 'buffer'
+import { inspectedString } from '../arg-errors.js'
 import { refuseShim } from '../errors.js'
 import { codedError } from '../node-errors.js'
 import { type Curve, CURVES } from './crypto-curves.js'
@@ -21,7 +22,7 @@ type Failure = Error & { code: string }
 
 /** Node's `inspect` for the values an invalid option can hold: primitives exactly, containers one level at a time. */
 function inspected (value: unknown, depth = 0): string {
-  if (typeof value === 'string') return value.includes("'") && !value.includes('"') ? `"${value}"` : `'${value.replace(/'/g, "\\'")}'`
+  if (typeof value === 'string') return inspectedString(value)
   if (typeof value === 'bigint') return `${value}n`
   if (typeof value === 'number') return Object.is(value, -0) ? '-0' : String(value)
   if (typeof value === 'symbol') return value.toString()
