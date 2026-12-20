@@ -7,6 +7,7 @@
 // Uint8Array it collected from a response (ethers' gunzipSync does) would be refused.
 
 import browserifyZlib from 'browserify-zlib'
+import { pinNames } from '../pin-names.js'
 import { nodeModule } from './module-proxy.js'
 
 /** The Buffer class the package itself checks for, found from what it returns: the page and the package may not share one. */
@@ -49,8 +50,39 @@ export const inflateRawSync = acceptingViews(browserifyZlib.inflateRawSync)
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/zlib.js'
 
-export default nodeModule('zlib', {
+// A bundle renames a binding (`deflate` becomes `deflate2`, minified `a`), so each function and class is pinned as Node
+// names it.
+export default pinNames(nodeModule('zlib', {
   ...browserifyZlib,
   deflate, deflateSync, gzip, gzipSync, deflateRaw, deflateRawSync, unzip, unzipSync, inflate, inflateSync,
   gunzip, gunzipSync, inflateRaw, inflateRawSync
+}), {
+  Deflate: 'Deflate',
+  DeflateRaw: 'DeflateRaw',
+  Gunzip: 'Gunzip',
+  Gzip: 'Gzip',
+  Inflate: 'Inflate',
+  InflateRaw: 'InflateRaw',
+  Unzip: 'Unzip',
+  createDeflate: 'createDeflate',
+  createDeflateRaw: 'createDeflateRaw',
+  createGunzip: 'createGunzip',
+  createGzip: 'createGzip',
+  createInflate: 'createInflate',
+  createInflateRaw: 'createInflateRaw',
+  createUnzip: 'createUnzip',
+  deflate: 'deflate',
+  deflateRaw: 'deflateRaw',
+  deflateRawSync: 'deflateRawSync',
+  deflateSync: 'deflateSync',
+  gunzip: 'gunzip',
+  gunzipSync: 'gunzipSync',
+  gzip: 'gzip',
+  gzipSync: 'gzipSync',
+  inflate: 'inflate',
+  inflateRaw: 'inflateRaw',
+  inflateRawSync: 'inflateRawSync',
+  inflateSync: 'inflateSync',
+  unzip: 'unzip',
+  unzipSync: 'unzipSync'
 })
