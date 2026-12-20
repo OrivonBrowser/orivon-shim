@@ -45,9 +45,9 @@ function consumer (specifier: string, call: string): string {
 }
 
 describe('a bundled CommonJS require() names the gap (A287)', () => {
-  it('perf_hooks (nodeModule-generic bucket): require(\'perf_hooks\').monitorEventLoopDelay() refuses by name', async () => {
-    const result = await runBundledConsumer(consumer('perf_hooks', 'mod.monitorEventLoopDelay()'))
-    expect(result).toMatchObject({ name: 'OrivonShimError', api: 'perf_hooks.monitorEventLoopDelay' })
+  it('module: require(\'module\').register() refuses by name', async () => {
+    const result = await runBundledConsumer(consumer('module', 'mod.register()'))
+    expect(result).toMatchObject({ name: 'OrivonShimError', api: 'module.register' })
   })
 
   it('vm: require(\'vm\') hands out the members vm gained: measureMemory answers with a Promise and constants is the frozen pair of symbols', async () => {
