@@ -2212,7 +2212,7 @@
         {
           "level": "different",
           "members": ["locks"],
-          "note": "The platform's `navigator.locks`, which every tab and worker of the same origin shares, where Node's covers one process. Where the page has none (an insecure context) it is a small `LockManager` of this realm that answers as Node's does, `request` and `query` only, and coordinates this realm's callers alone.",
+          "note": "The platform's `navigator.locks`, which every tab and worker of the same origin shares, where Node's covers one process, behind a manager that checks the arguments of `request` as Node does (`ERR_INVALID_ARG_TYPE`, `ERR_INVALID_ARG_VALUE`) and keeps a thread or a forked child running until the platform has called back, so a thread whose only work is a free lock still runs its callback. It is a manager of its own, not the object `navigator.locks` is, and a thread waiting for a lock another holder keeps stays running, where Node's ends. Where the page has none (an insecure context) it is a small `LockManager` of this realm that answers as Node's does, `request` and `query` only, and coordinates this realm's callers alone.",
           "report": "locks are shared with every tab of the origin",
           "absent": false
         }
