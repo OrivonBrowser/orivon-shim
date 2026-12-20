@@ -10,6 +10,7 @@
 // the package is used despite its dependency tree.
 
 import utilPackage from 'util/util.js'
+import { pinNames } from '../pin-names.js'
 import * as brandChecks from './brand-checks.js'
 import { isDeepEqual } from './deep-equal.js'
 import { nodeModule } from './module-proxy.js'
@@ -79,13 +80,43 @@ export const inspect = utilPackage.inspect
  * request timer asks `isProxy(socket)` for every socket it sees) must get an answer: a Proxy cannot
  * be told from its target in userland, so it is never reported, and no native external exists here.
  * A module namespace object does announce itself through its string tag.
+ * The names are pinned here, once for `util.types` and `util/types`, which share this object: a bundle renames bindings.
  */
-export const types = nodeModule('util.types', {
+export const types = pinNames(nodeModule('util.types', {
   ...utilPackage.types,
   ...brandChecks,
   isProxy: (_value: unknown): boolean => false,
   isExternal: (_value: unknown): boolean => false,
   isModuleNamespaceObject: (value: unknown): boolean => typeof value === 'object' && value !== null && Object.prototype.toString.call(value) === '[object Module]'
+}), {
+  isAnyArrayBuffer: 'isAnyArrayBuffer',
+  isArgumentsObject: 'isArgumentsObject',
+  isArrayBufferView: 'isArrayBufferView',
+  isAsyncFunction: 'isAsyncFunction',
+  isBigInt64Array: 'isBigInt64Array',
+  isBigIntObject: 'isBigIntObject',
+  isBigUint64Array: 'isBigUint64Array',
+  isBooleanObject: 'isBooleanObject',
+  isBoxedPrimitive: 'isBoxedPrimitive',
+  isFloat32Array: 'isFloat32Array',
+  isFloat64Array: 'isFloat64Array',
+  isGeneratorFunction: 'isGeneratorFunction',
+  isGeneratorObject: 'isGeneratorObject',
+  isInt16Array: 'isInt16Array',
+  isInt32Array: 'isInt32Array',
+  isInt8Array: 'isInt8Array',
+  isMapIterator: 'isMapIterator',
+  isNativeError: 'isNativeError',
+  isNumberObject: 'isNumberObject',
+  isPromise: 'isPromise',
+  isSetIterator: 'isSetIterator',
+  isStringObject: 'isStringObject',
+  isSymbolObject: 'isSymbolObject',
+  isTypedArray: 'isTypedArray',
+  isUint16Array: 'isUint16Array',
+  isUint32Array: 'isUint32Array',
+  isUint8Array: 'isUint8Array',
+  isUint8ClampedArray: 'isUint8ClampedArray'
 })
 // Real on the package's default export only: named here too, so a bundled
 // CommonJS require()'s namespace (which never sees the default) carries them.
@@ -95,7 +126,8 @@ export const _extend = utilPackage._extend
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/util.js'
 
-export default nodeModule('util', {
+// The names a bundle would rename, pinned as Node has them (`types` is pinned where it is built).
+export default pinNames(nodeModule('util', {
   ...utilPackage,
   types,
   inherits,
@@ -103,4 +135,15 @@ export default nodeModule('util', {
   isDeepStrictEqual,
   TextEncoder,
   TextDecoder
+}), {
+  _extend: '_extend',
+  callbackify: 'callbackify',
+  debuglog: 'debuglog',
+  deprecate: 'deprecate',
+  format: 'format',
+  inherits: 'inherits',
+  inspect: 'inspect',
+  isArray: 'isArray',
+  isDeepStrictEqual: 'isDeepStrictEqual',
+  promisify: 'promisify'
 })
