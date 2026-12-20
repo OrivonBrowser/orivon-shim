@@ -3,11 +3,13 @@
 // scope layers in front of the parameters. Arguments are checked in Node's order and worded as Node words them.
 //
 // The function is a function expression `(function (a, b) {\ncode\n})`, so it is anonymous and reads in `toString()` as
-// Node's does, which `new Function` cannot give (it names the function `anonymous`). The text is only evaluated after
-// `new Function` has accepted the same parameters and body on their own: that is what stops a body such as
-// `}), evil((function () {` from closing the wrapper, and it gives a syntax error the engine's own wording. Like every
-// `vm` call that runs a string, it needs the site's policy to allow `'unsafe-eval'`, and the engine's EvalError of a
-// site that forbids it reaches the caller.
+// Node's does, which `new Function` cannot give (it names the function `anonymous`). Every parameter must be a plain
+// identifier, which is what Node takes (it aborts the process on anything else): the header is one line, so a parameter
+// holding a comment or a delimiter could otherwise swallow the `) {` and turn the body into the rest of the parameter
+// list. The text is only evaluated after `new Function` has accepted the same parameters and body on their own: that is
+// what stops a body such as `}), evil((function () {` from closing the wrapper, and it gives a syntax error the
+// engine's own wording. Like every `vm` call that runs a string, it needs the site's policy to allow `'unsafe-eval'`,
+// and the engine's EvalError of a site that forbids it reaches the caller.
 //
 // Positions: the header sits on a line of its own, so the code's first line is the second line of the text. A stack frame
 // of the function therefore counts one line more than Node's when `lineOffset` is 0 and the same from 1 on, and a
@@ -97,6 +99,20 @@ function withContextThis (made: (...args: unknown[]) => unknown, record: Context
   })
 }
 
+/** What a parameter name is: an identifier's characters and nothing else (no space, comment, default value, rest marker or comma). */
+const IDENTIFIER_NAME = /^[\p{ID_Start}$_][\p{ID_Continue}$\u200c\u200d]*$/u
+
+/**
+ * Refuses a parameter that is not a plain identifier, before anything is evaluated. Node aborts the process on one; a
+ * SyntaxError is what `new Function` gives for a parameter it cannot read, and a caller can handle it. A reserved word
+ * passes here and is refused by the engine's own check of the parameters and the body.
+ */
+function validateParameterNames (names: readonly string[]): void {
+  for (const name of names) {
+    if (!IDENTIFIER_NAME.test(name)) throw new SyntaxError(`Invalid parameter name ${JSON.stringify(name)}`)
+  }
+}
+
 /** `vm.compileFunction(code, params, options)`. */
 export function compileFunction (code: unknown, params?: unknown, options: unknown = {}): CompiledFunction {
   validateString(code, 'code')
@@ -110,6 +126,7 @@ export function compileFunction (code: unknown, params?: unknown, options: unkno
     }
   }
   const parsed = compileOptions(options)
+  validateParameterNames(names)
   // The engine reads the parameters and the body on their own first: its SyntaxError, and no wrapper to escape.
   new Function(...names, code) // eslint-disable-line no-new, @typescript-eslint/no-implied-eval
   const text = functionText(names, code, parsed.columnOffset, parsed.extensions.length)

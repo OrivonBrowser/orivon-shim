@@ -199,13 +199,11 @@ export function evaluateIn (record: ContextRecord, code: string, options: Evalua
   return run(record, main, declarations, analysis.functions, options)
 }
 
-/** How a function made in a context reads: as `new Function` writes one, or as `vm.compileFunction` does. */
+/** Where a function made in a context reads as made: the file and the line and column offsets its stack frames count. */
 export interface FunctionOptions {
   readonly filename?: string | undefined
   readonly lineOffset?: number | undefined
   readonly columnOffset?: number | undefined
-  /** `'constructor'` (the default) gives `function anonymous(a,b\n) {\nbody\n}`, `'compiled'` gives `function (a, b) {\nbody\n}`. */
-  readonly style?: 'constructor' | 'compiled' | undefined
 }
 
 /**
@@ -218,9 +216,7 @@ export function functionIn (record: ContextRecord, params: readonly string[], co
   // `acorn` refusing the text: the engine says why, and a text it accepts runs as written.
   if (analysis === undefined) new Function(...params, code) // eslint-disable-line no-new, @typescript-eslint/no-implied-eval
   else for (const name of analysis.assigned) record.assigned.add(name)
-  const text = options.style === 'compiled'
-    ? `(function (${params.join(', ')}) {\n${code}\n})`
-    : `(function anonymous(${params.join(',')}\n) {\n${code}\n})`
+  const text = `(function anonymous(${params.join(',')}\n) {\n${code}\n})`
   const made = run(record, frameText(text, options, false), '', [], {}) as (...args: unknown[]) => unknown
   if (analysis === undefined || !analysis.usesThis || analysis.strict) return made
   return new Proxy(made, {

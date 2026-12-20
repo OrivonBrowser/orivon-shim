@@ -286,16 +286,13 @@ describe('the entry points the rest of the module builds on', () => {
     expect((sandbox as { added?: number }).added).toBe(1)
   })
 
-  it('functionIn makes a function over the context, written as Function writes it or as compileFunction does', () => {
+  it('functionIn makes a function over the context, written as Function writes it', () => {
     const sandbox = shimVm.createContext({ c: 100 })
     const record = contextRecordOf(sandbox)!
     const add = functionIn(record, ['a', 'b'], 'return a + b + c')
     expect(add(1, 2)).toBe(103)
     expect(add.toString()).toBe('function anonymous(a,b\n) {\nreturn a + b + c\n}')
     expect(add.name).toBe('anonymous')
-    const compiled = functionIn(record, ['a', 'b'], 'return a + b', { style: 'compiled' })
-    expect(compiled.toString()).toBe(nodeVm.compileFunction('return a + b', ['a', 'b']).toString())
-    expect(compiled.name).toBe('')
     expect(functionIn(record, [], 'return this')()).toBe(scopeOf(record))
     expect(functionIn(record, [], '"use strict"; return this')()).toBeUndefined()
     expect(() => functionIn(record, [], 'return ;;;{')).toThrow(SyntaxError)

@@ -1,6 +1,6 @@
 // `vm.compileFunction`, against Node's own `vm`: every case runs the same function on the local `node:vm` and on the
 // shim's and the two answers must read alike; what a page cannot do as Node does is asserted one case at a time at the end.
-// A parameter that is not a plain name (`'a b'`, `'a=1'`) aborts Node 24.11.1, so no case compares one.
+// A parameter that is not a plain identifier (`'a b'`, `'a=1'`) aborts Node 24.11.1, so no case compares one.
 
 import nodeVm from 'node:vm'
 import { inspect } from 'node:util'
@@ -94,6 +94,26 @@ describe('compileFunction syntax errors', () => {
       expect((globalThis as Record<string, unknown>).escaped).toBe(0)
     } finally {
       delete (globalThis as Record<string, unknown>).escaped
+    }
+  })
+  it('does not let a parameter that ends in a line comment turn the body into the rest of the parameter list', () => {
+    // `new Function` writes `\n) {` after the parameters, so a parameter ending in `//` is harmless there; compileFunction
+    // wrote `) {` on the parameters' own line, and the comment swallowed it. Node 24.11.1 aborts on such a parameter.
+    const page = globalThis as Record<string, unknown>
+    const plain = '/"/; ") {}), globalThis.injected = 1, (function () {//"'
+    const layered = '/"/; ") {}, globalThis.injected = 1, function () {//"'
+    delete page.injected
+    try {
+      for (const parameter of ['a = 0 //', 'a = 0 <!--', 'a = 0\n-->']) {
+        const sandbox = shim.createContext({}) as Record<string, unknown>
+        expect(() => shim.compileFunction(plain, [parameter]), JSON.stringify(parameter)).toThrow(SyntaxError)
+        expect(() => shim.compileFunction(plain, [parameter], { parsingContext: sandbox }), JSON.stringify(parameter)).toThrow(SyntaxError)
+        expect(() => shim.compileFunction(layered, [parameter], { contextExtensions: [{}] }), JSON.stringify(parameter)).toThrow(SyntaxError)
+        expect(sandbox.injected).toBeUndefined()
+      }
+      expect(page.injected).toBeUndefined()
+    } finally {
+      delete page.injected
     }
   })
 })
@@ -377,13 +397,23 @@ describe('what compileFunction cannot do as Node does', () => {
     expect(compile(shim, 'return []', [], { parsingContext: shim.createContext({}) })() instanceof Array).toBe(true)
   })
 
-  it('refuses a parameter that is not a plain name where Node aborts the process, with the engine\'s SyntaxError', () => {
-    expect(() => shim.compileFunction('return 1', ['a b'])).toThrow(SyntaxError)
-    expect(() => shim.compileFunction('return 1', ['1a'])).toThrow(SyntaxError)
-    // What the engine accepts as a parameter list is read as it reads one, where Node's own call aborts.
-    const defaults = shim.compileFunction('return [a, b, rest]', ['a', 'b = 2', '...rest'])
-    expect([defaults.length, defaults.toString(), defaults(1)]).toEqual([1, 'function (a, b = 2, ...rest) {\nreturn [a, b, rest]\n}', [1, 2, []]])
-    expect(shim.compileFunction('return b', ['a,b'])(1, 2)).toBe(2)
+  it('refuses a parameter that is not a plain identifier with a SyntaxError, where Node 24.11.1 aborts the process', () => {
+    const sandbox = shim.createContext({})
+    for (const param of ['a b', '1a', 'b = 2', '...rest', 'a,b', '', ' a', 'a ', '{ a }', '[a]', 'a.b', 'a-b', 'a\\u0062', 'a = 0 //', 'a\n-->', 'a /* x */']) {
+      const label = JSON.stringify(param)
+      expect(() => shim.compileFunction('return 1', [param]), label).toThrow(SyntaxError)
+      expect(() => shim.compileFunction('return 1', ['ok', param], { parsingContext: sandbox }), label).toThrow(SyntaxError)
+      expect(() => shim.compileFunction('return 1', [param], { contextExtensions: [{}] }), label).toThrow(SyntaxError)
+    }
+    expect(() => shim.compileFunction('return 1', ['a b'])).toThrow('Invalid parameter name "a b"')
+  })
+
+  it('takes the identifiers Node takes, letters outside ASCII among them', () => {
+    for (const param of ['a', '_', '$', 'a1', '\u00e4', '\u03c0', '$_\u00e4', 'a\u200d']) {
+      const label = JSON.stringify(param)
+      expect(shim.compileFunction('return 1', [param]).toString(), label).toBe(nodeVm.compileFunction('return 1', [param]).toString())
+    }
+    expect(shim.compileFunction('return \u00e4 + \u03c0', ['\u00e4', '\u03c0'])(1, 2)).toBe(3)
   })
 
   it('refuses a null among the extensions, where Node passes it on and aborts the process', () => {
