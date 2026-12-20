@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { AsyncResource } from '../../polyfills/async-hooks.js'
 import { createHarness } from '../harness.js'
-import { type PageEventTarget, type TestRunnerOptions } from '../options.js'
+import { type TestRunnerOptions } from '../options.js'
+import { fakePage, type FakePage } from './support/fake-page.js'
 import { eventsOf, runSuite, sink, type Outcome } from './support/run-suite.js'
 
 /**
@@ -11,31 +12,6 @@ import { eventsOf, runSuite, sink, type Outcome } from './support/run-suite.js'
  * learns of a timer's throw and of an unhandled rejection through its `error` and `unhandledrejection` events, which these
  * tests send to a stand-in for the page the way the browser does: a throw is reported once the callback has returned.
  */
-
-interface FakePage extends PageEventTarget {
-  /** Listeners now registered, as `type` names. */
-  listening: () => string[]
-  dispatch: (type: 'error' | 'unhandledrejection', props: object) => Event
-}
-
-function fakePage (): FakePage {
-  const target = new EventTarget()
-  const listening: string[] = []
-  return {
-    addEventListener: (type, listener) => { listening.push(type); target.addEventListener(type, listener) },
-    removeEventListener: (type, listener) => {
-      const at = listening.indexOf(type)
-      if (at !== -1) listening.splice(at, 1)
-      target.removeEventListener(type, listener)
-    },
-    listening: () => [...listening],
-    dispatch: (type, props) => {
-      const event = Object.assign(new Event(type, { cancelable: true }), props)
-      target.dispatchEvent(event)
-      return event
-    }
-  }
-}
 
 /** A callback scheduled from the code that runs now, as the page's wrapped `setTimeout` makes one: a resource of the running test. */
 const scheduleTimer = (): AsyncResource => new AsyncResource('Timeout')

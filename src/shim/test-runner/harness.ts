@@ -8,7 +8,6 @@
 // runtime emits it, ends it the same way.
 
 import { createHook, executionAsyncId } from 'async_hooks'
-import { relative } from 'path/posix'
 import { clearTimeout, setTimeout } from './real-timers.js'
 import { kCancelledByParent } from './constants.js'
 import { ERR_TEST_FAILURE } from './errors.js'
@@ -16,7 +15,7 @@ import { getCallerLocation } from './caller-location.js'
 import { createGlobalOptions, type GlobalOptions, type TestRunnerOptions } from './options.js'
 import { Suite, Test, testResources } from './test.js'
 import { type TestsStream } from './tests-stream.js'
-import { pinName, reporterScope, withResolvers } from './utils.js'
+import { pinName, reportedFile, reporterScope, withResolvers } from './utils.js'
 
 const kGenericUserError = 1
 
@@ -182,7 +181,7 @@ export function createProcessEventHandler (eventName: string, rootTest: Test, or
         const name = test.hookType ? `Test hook "${String(test.hookType)}"` : `Test "${String(test.name)}"`
         let locInfo = ''
         if (test.loc) {
-          const relPath = relative(rootTest.config.cwd, test.loc.file)
+          const relPath = reportedFile(rootTest.config.cwd, test.loc.file)
           locInfo = ` at ${relPath}:${String(test.loc.line)}:${String(test.loc.column)}`
         }
 

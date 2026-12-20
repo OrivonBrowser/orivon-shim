@@ -79,7 +79,8 @@ through the plugin and holds every name to Node's.
 
 **`getCallerLocation` reads the stack text.** Node reads the call stack in C++; here the frame text of an `Error` is parsed, so a
 test's `file`, `line` and `column` are those of the engine's own frames (a bundle's URL in a page). A frame of code made by
-`eval` or `new Function` has no file, and the test has no location, as in Node.
+`eval` or `new Function` has no file, and the test has no location, as in Node. A report prints a path relative to the working
+directory and a URL as it stands (`utils.ts`'s `reportedFile`): `path/posix.relative` of a URL loses a slash of its scheme.
 
 **`mock.timers` replaces members of the page and of two modules, and the runner keeps real time.** `enable()` assigns the mock
 functions to `globalThis` (`setTimeout`, `clearTimeout`, `setInterval`, `clearInterval`, `setImmediate`, `clearImmediate`, `Date`)
