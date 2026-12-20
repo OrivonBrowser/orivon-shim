@@ -75,6 +75,7 @@ export const SHIM_MODULE_MAP: readonly ShimModuleEntry[] = [
   // missing-b
   // missing-c
   // missing-d
+  { specifier: 'domain', status: 'ready', kind: 'local', implementation: './polyfills/domain.js', note: 'Node\'s lib/domain.js: run, bind, intercept, add, remove, enter and exit, with an \'error\' event for a throw from a tick, an immediate or an event handler inside a domain. Nothing is installed until the first Domain is made. See polyfills/domain.ts.' },
   // missing-e
   { specifier: 'http2', status: 'ready', kind: 'local', implementation: './polyfills/http2.js', note: 'Loads with Node\'s real constants (polyfills/http2-constants.generated.json), which http2-wrapper and undici read as they evaluate. getDefaultSettings, getPackedSettings and getUnpackedSettings are Node\'s own (polyfills/http2-settings.ts); connect, createServer, createSecureServer, performServerHandshake and the two server classes refuse by name, since orivon.net carries no HTTP/2 session. See polyfills/tests/http2.test.ts and http2-settings.test.ts.' },
   { specifier: 'diagnostics_channel', status: 'ready', kind: 'local', implementation: './polyfills/diagnostics-channel.js', note: 'Real, pure JavaScript: channel/subscribe/unsubscribe/hasSubscribers, Channel#bindStore/runStores, and tracingChannel with traceSync/tracePromise/traceCallback. A throwing subscriber surfaces on the next tick, as in Node. See polyfills/tests/diagnostics-channel.test.ts.' },

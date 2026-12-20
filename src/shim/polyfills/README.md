@@ -345,3 +345,18 @@ argument checks. `module.constants` is Node's `{ compileCacheStatus }`.
 `tests/module-source-map.test.ts`, `module-source-maps.test.ts`, `module-find-source-map.test.ts` and
 `module-compile-cache.test.ts` run Node beside each (the flag and the cache in a child process, since turning source
 maps on changes how Node writes its own errors).
+
+**`domain` is Node's `lib/domain.js`, installed by the first `Domain`.** [`domain.ts`](domain.ts) is the module with its
+primordials written as the methods they call. Evaluating it does nothing, because the shared runtime evaluates every module as
+every app starts: the `async_hooks` hook that follows asynchronous work, the capture callback, the `EventEmitter.usingDomains`
+flag, the replacement of `EventEmitter.init` and `emit`, the `process.domain` accessor and the `newListener` handler on
+`process` all come when the first `Domain` is made, so an app that never makes one pays nothing. Implicit binding is that hook,
+so a domain follows an `AsyncResource`, a timer, an immediate, a tick and a microtask, and never a native promise's
+continuation, an `await` or an I/O callback. Node tells `after` only when a timer's, a tick's or an immediate's callback
+returns, so the domain is still entered when `process._fatalException` takes an error the callback threw; the page's hooks tell
+`after` as the callback unwinds, which would leave the domain first. The `after` that leaves a domain therefore keeps the stack
+it left and the capture callback, and the error, if one comes straight after, puts that stack back before the domain's handler
+runs; the next hook event or the end of the microtask drops it. A timer's callback that throws is the page's own uncaught
+error and never reaches `process._fatalException`, so no domain hears it. [`tests/domain.test.ts`](tests/domain.test.ts) runs
+each scenario in a page and in a Node beside it, and [`tests/domain-inert.test.ts`](tests/domain-inert.test.ts) holds the
+evaluation to changing nothing.

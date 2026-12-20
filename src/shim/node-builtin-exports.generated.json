@@ -1281,6 +1281,17 @@
       ],
       "data": []
     },
+    "domain": {
+      "functions": [
+        "Domain",
+        "create",
+        "createDomain"
+      ],
+      "data": [
+        "_stack",
+        "active"
+      ]
+    },
     "http2": {
       "functions": [
         "Http2ServerRequest",

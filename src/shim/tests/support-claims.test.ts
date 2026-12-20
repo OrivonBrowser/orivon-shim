@@ -26,6 +26,7 @@ import { listenViaRealSocket } from './support/real-tcp-listen.js'
 import { fetchFrom, rawExchange, stopServers } from './support/http-server-harness.js'
 import { pageStream } from './support/page-stream.js'
 import { loadSurface } from './support/support-surface.js'
+import { inNode as domainInNode, inShim as domainInShim, withPage as withDomainPage } from '../polyfills/tests/domain-support.js'
 
 const require = createRequire(import.meta.url)
 const sleep = async (ms: number): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, ms)) }
@@ -410,5 +411,41 @@ describe('where a member works but not as Node does', () => {
 // missing-c
 
 // missing-d
+
+describe('domain follows what async_hooks reports, and a page reports less than Node', () => {
+  const PROMISES = `
+    const d = domain.create()
+    d.run(() => {
+      Promise.resolve().then(() => log('then carried', domain.active === d))
+      ;(async () => { await null; log('await carried', domain.active === d) })()
+    })`
+
+  it('a promise continuation and an await carry the domain in Node, and in a page they do not', async () => {
+    const node = domainInNode(PROMISES)
+    const page = await domainInShim(PROMISES)
+    expect([...node.log].sort()).toEqual(['await carried true', 'then carried true'])
+    expect([...page.log].sort()).toEqual(['await carried false', 'then carried false'])
+  })
+
+  it('an error thrown from a timer\'s callback is thrown at whoever runs the timer, and no domain hears it', async () => {
+    // The page's timers over a function the test runs by hand: what the callback throws leaves it, where Node hands it to process._fatalException.
+    const callbacks: Array<() => void> = []
+    const heard: string[] = []
+    const thrown = await withDomainPage(async (page) => {
+      const domain = (await import('../polyfills/domain.js')).default
+      const d = domain.create()
+      d.on('error', (e: Error) => heard.push(e.message))
+      d.run(() => { globalThis.setTimeout(() => { throw new Error('from a timer') }, 1) })
+      let error: unknown
+      try { callbacks.at(-1)?.() } catch (e) { error = e }
+      expect(page.crashes).toEqual([])
+      return (error as Error | undefined)?.message
+    }, 0, { setTimeout: (callback: () => void) => callbacks.push(callback), clearTimeout: () => {} })
+    expect(thrown).toBe('from a timer')
+    expect(heard).toEqual([])
+    const node = domainInNode("const d = domain.create(); d.on('error', (e) => log('heard', e.message)); d.run(() => { setTimeout(() => { throw new Error('from a timer') }, 1) })")
+    expect(node.log).toEqual(['heard from a timer'])
+  })
+})
 
 // missing-e
