@@ -10,6 +10,7 @@ const bare = (pattern: RegExp): RegExp => Object.setPrototypeOf(pattern, null) a
 
 function cases (): Array<[string, unknown]> {
   const withKeys = Object.assign(bare(/a+b/dgimsuy), { a: 1, [Symbol('s')]: 'x' })
+  // orivon:locked-global -- a pattern built for a comparison test, never a page global
   const ownSourceAndFlags = Object.defineProperties(bare(/real/i), { source: { value: 'fake', enumerable: true }, flags: { value: 'gy', enumerable: true } })
   return [
     ['every flag but v', bare(/a+b/dgimsuy)],
@@ -38,11 +39,15 @@ describe('a regular expression with no prototype', () => {
     const source = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source') as PropertyDescriptor
     const global = Object.getOwnPropertyDescriptor(RegExp.prototype, 'global') as PropertyDescriptor
     try {
+      // orivon:locked-global -- the test realm's RegExp.prototype, patched for this case and put back below
       Object.defineProperty(RegExp.prototype, 'source', { ...source, get: () => 'tampered' })
+      // orivon:locked-global -- the test realm's RegExp.prototype, patched for this case and put back below
       Object.defineProperty(RegExp.prototype, 'global', { ...global, get: () => false })
       expect(inspect(value)).toBe('[RegExp: null prototype] /a+b/gi')
     } finally {
+      // orivon:locked-global -- the test realm's RegExp.prototype, given back its own getter
       Object.defineProperty(RegExp.prototype, 'source', source)
+      // orivon:locked-global -- the test realm's RegExp.prototype, given back its own getter
       Object.defineProperty(RegExp.prototype, 'global', global)
     }
     expect(nodeUtil.inspect(value)).toBe('[RegExp: null prototype] /a+b/gi')
