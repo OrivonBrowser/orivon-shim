@@ -63,6 +63,12 @@ export function validateNumber (value: unknown, name: string, min?: number, max?
   }
 }
 
+/** An array of strings, each element named `name[index]` when it is not one. */
+export function validateStringArray (value: unknown, name: string): asserts value is string[] {
+  if (!Array.isArray(value)) throw invalidArgType(name, 'Array', value)
+  for (let i = 0; i < value.length; i++) validateString(value[i], `${name}[${i}]`)
+}
+
 export function validateBoolean (value: unknown, name: string): asserts value is boolean {
   if (typeof value !== 'boolean') throw invalidArgType(name, 'boolean', value)
 }

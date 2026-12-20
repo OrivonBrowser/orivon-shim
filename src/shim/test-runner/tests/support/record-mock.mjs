@@ -5,7 +5,9 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as nodeTest from 'node:test'
-import { mockScenarios } from './mock-scenarios.ts'
+import timers from 'node:timers'
+import timersPromises from 'node:timers/promises'
+import { mockScenarios, pageTimerState } from './mock-scenarios.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixtures = join(here, '..', 'fixtures')
@@ -16,7 +18,11 @@ if (process.version !== 'v24.11.1') console.warn(`recorded with ${process.versio
 const only = process.argv.slice(2)
 for (const [name, scenario] of Object.entries(mockScenarios)) {
   if (only.length > 0 && !only.includes(name)) continue
-  const log = await scenario(nodeTest.mock, nodeTest.test)
+  const modules = { timers, timersPromises }
+  const before = pageTimerState(modules)
+  const log = await scenario(nodeTest.mock, nodeTest.test, modules)
+  // A scenario that leaves a timer function or Date mocked would change what the next one records.
+  if (pageTimerState(modules).some((value, index) => value !== before[index])) throw new Error(`${name} left a timer function replaced`)
   writeFileSync(join(fixtures, `mock-${name}.json`), `${JSON.stringify(log, null, 1)}\n`)
   console.error(name, 'recorded')
 }

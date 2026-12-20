@@ -14,10 +14,12 @@ rows: only `node:test` and `node:test/reporters` resolve here, the bare names ar
 | `options.ts` | What a run is configured with, and how events reach a reporter and its destination |
 | `utils.ts`, `constants.ts`, `errors.ts`, `validators.ts`, `caller-location.ts`, `colors.ts`, `coverage-report.ts` | The helpers Node keeps in `internal/*`: `once`, the failure types, `ERR_TEST_FAILURE`, argument checks worded as Node words them, where a test was declared, colour depth, the coverage text |
 | `assert.ts` | `t.assert` and `assert.register` |
+| `mock.ts`, `mock-timers.ts`, `priority-queue.ts` | `mock`: the `MockTracker` of `node:test` (`fn`, `method`, `getter`, `setter`, `property`, `reset`, `restoreAll`, `timers`; `module` refuses by name), `MockTimers` and the heap it keeps its timers in |
+| `real-timers.ts` | The page's `setTimeout` and `clearTimeout` as they were when the runner loaded, which the runner's own timers use |
 | `reporters/` | `spec`, `dot`, `tap`, `junit`, `lcov` and the `node:test/reporters` module |
 
 **What it depends on.** [`../polyfills/util.ts`](../polyfills/util.ts), [`../polyfills/assert.ts`](../polyfills/assert.ts),
-[`../polyfills/async-hooks.ts`](../polyfills/async-hooks.ts), [`../polyfills/timers.ts`](../polyfills/timers.ts), `stream`, `os`,
+[`../polyfills/async-hooks.ts`](../polyfills/async-hooks.ts), [`../polyfills/timers.ts`](../polyfills/timers.ts), [`../polyfills/timers-promises.ts`](../polyfills/timers-promises.ts), `stream`, `os`,
 `url`, `path/posix` and [`../node-errors.ts`](../node-errors.ts), [`../arg-errors.ts`](../arg-errors.ts),
 [`../errors.ts`](../errors.ts). **What it must never import.** `child_process` (Node's `run()` starts a process per file; a page
 has none), `electron`, or Orivon's [`src/broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker).
@@ -50,3 +52,10 @@ watch mode, `--test-force-exit` and rerunning failures are not built, and no pro
 
 **`getCallerLocation` reads the stack text.** Node reads the call stack in C++; here the frame text of an `Error` is parsed, so a
 test's `file`, `line` and `column` are those of the engine's own frames (a bundle's URL in a page).
+
+**`mock.timers` replaces members of the page and of two modules, and the runner keeps real time.** `enable()` assigns the mock
+functions to `globalThis` (`setTimeout`, `clearTimeout`, `setInterval`, `clearInterval`, `setImmediate`, `clearImmediate`, `Date`)
+and to the members of `timers` and `timers/promises` that carry the same names, and remembers what each held, so `reset()`
+puts the members back by assignment, and removes one that did not exist before. The runner's own timers (a test's timeout,
+`t.waitFor`, the tick that ends a run) call `real-timers.ts`, never the page's current functions, so a test that mocks time does
+not stop its own timeout. `scheduler.wait` and `timers/promises.setInterval` are replaced only where `timers/promises` has them.

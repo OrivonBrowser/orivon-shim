@@ -9,7 +9,7 @@
 
 import { createHook, executionAsyncId } from 'async_hooks'
 import { relative } from 'path/posix'
-import { clearTimeout, setTimeout } from 'timers'
+import { clearTimeout, setTimeout } from './real-timers.js'
 import { kCancelledByParent } from './constants.js'
 import { ERR_TEST_FAILURE } from './errors.js'
 import { getCallerLocation } from './caller-location.js'

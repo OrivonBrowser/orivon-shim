@@ -5,6 +5,7 @@
 // reads `mock` as its `MockFunctionContext`, the record of its calls.
 
 import { refuseShim } from '../errors.js'
+import { MockTimers } from './mock-timers.js'
 import { kEmptyObject } from './utils.js'
 import { invalidArgType, invalidArgValue, validateBoolean, validateFunction, validateInteger, validateObject } from './validators.js'
 
@@ -249,10 +250,12 @@ function findMethodOnPrototypeChain (instance: object, methodName: string | symb
 
 export class MockTracker {
   #mocks: Restorable[] = []
+  #timers: MockTimers | undefined
 
   /** The mock timers of this tracker, made on first use. */
-  get timers (): never {
-    throw refuseShim('test.mock.timers', 'unimplemented', 'mock.timers is not built yet.')
+  get timers (): MockTimers {
+    this.#timers ??= new MockTimers()
+    return this.#timers
   }
 
   /** A function that records its calls and runs `implementation`, or `original` when there is none. */
@@ -424,6 +427,7 @@ export class MockTracker {
   /** Restores every mock this tracker made, stops its timers and forgets them all. */
   reset (): void {
     this.restoreAll()
+    this.#timers?.reset()
     this.#mocks = []
   }
 

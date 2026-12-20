@@ -314,6 +314,14 @@ describe('node:test and node:test/reporters', () => {
     expect(def.snapshot).toBeUndefined()
   })
 
+  it('mock has fn, method, property and timers, and module refuses by name', async () => {
+    const { def } = await loadSurface('test')
+    const mock = def.mock as { fn: unknown, method: unknown, getter: unknown, setter: unknown, property: unknown, reset: unknown, restoreAll: unknown, timers: { enable: unknown, tick: unknown, runAll: unknown, setTime: unknown, reset: unknown }, module: () => unknown }
+    for (const name of ['fn', 'method', 'getter', 'setter', 'property', 'reset', 'restoreAll'] as const) expect(typeof mock[name]).toBe('function')
+    for (const name of ['enable', 'tick', 'runAll', 'setTime', 'reset'] as const) expect(typeof mock.timers[name]).toBe('function')
+    expect(() => mock.module()).toThrow(/mock\.module\(\) hooks the module loader/)
+  })
+
   it('run refuses by name: a page starts no process per test file', async () => {
     const { def } = await loadSurface('test')
     expect(() => (def.run as () => unknown)()).toThrow(/test\.run\(\) starts a process per test file/)

@@ -1,0 +1,43 @@
+{
+ "className": "MockTimers",
+ "keys": [],
+ "protoNames": [
+  "constructor",
+  "tick",
+  "enable",
+  "setTime",
+  "reset",
+  "runAll"
+ ],
+ "symbols": [
+  "Symbol.dispose"
+ ],
+ "lengths": {
+  "enable": [
+   0,
+   "enable"
+  ],
+  "tick": [
+   0,
+   "tick"
+  ],
+  "runAll": [
+   0,
+   "runAll"
+  ],
+  "setTime": [
+   0,
+   "setTime"
+  ],
+  "reset": [
+   0,
+   "reset"
+  ]
+ },
+ "disposeIsReset": "function",
+ "same": true,
+ "realTimers": [
+  "function",
+  "function"
+ ]
+}

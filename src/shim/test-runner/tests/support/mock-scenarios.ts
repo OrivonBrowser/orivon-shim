@@ -3,7 +3,22 @@
 // hold the shim's log to Node's. Every scenario leaves its tracker clean (`mock.reset()`), so one tracker serves them all.
 // Loadable by Node as it is: type annotations only.
 
-export type MockScenario = (mock: any, test: any) => unknown
+/** The `timers` and `timers/promises` modules the scenario's tracker replaces members of: Node's own, or the shim's. */
+export interface TimerModules {
+  timers: any
+  timersPromises: any
+}
+
+export type MockScenario = (mock: any, test: any, modules: TimerModules) => unknown
+
+/** The page's timer functions and Date, to check that a scenario put every one back. */
+export function pageTimerState (modules: TimerModules): unknown[] {
+  return [
+    globalThis.setTimeout, globalThis.clearTimeout, globalThis.setInterval, globalThis.clearInterval,
+    globalThis.setImmediate, globalThis.clearImmediate, Date,
+    modules.timers.setTimeout, modules.timers.setImmediate, modules.timersPromises.setTimeout, modules.timersPromises.setImmediate
+  ]
+}
 
 /** `{ name, code, message }` of a thrown value; never its stack. */
 export function reduceThrown (error: any): unknown {
@@ -506,4 +521,467 @@ export const mockScenarios: Record<string, MockScenario> = {
     log.afterTest = [object.run === outer.run, object.run(), object.value]
     return log
   }
+  ,
+
+  'timers-shape' (mock, _test, modules) {
+    const timers = mock.timers
+    const proto = Object.getPrototypeOf(timers)
+    const log = {
+      className: proto.constructor.name,
+      keys: Object.keys(timers),
+      protoNames: Object.getOwnPropertyNames(proto),
+      symbols: Object.getOwnPropertySymbols(proto).map((symbol) => symbol.description),
+      lengths: Object.fromEntries(['enable', 'tick', 'runAll', 'setTime', 'reset'].map((name) => [name, [timers[name].length, timers[name].name]])),
+      disposeIsReset: typeof timers[Symbol.dispose],
+      same: mock.timers === mock.timers,
+      realTimers: [typeof modules.timers.setTimeout, typeof globalThis.setTimeout]
+    }
+    mock.reset()
+    return log
+  },
+
+  'timers-enable-errors' (mock) {
+    const timers = mock.timers
+    const log: Record<string, unknown> = {
+      tickBefore: attempt(() => timers.tick()),
+      runAllBefore: attempt(() => timers.runAll()),
+      setTimeBefore: attempt(() => timers.setTime(5)),
+      resetBefore: attempt(() => timers.reset()),
+      nanNow: attempt(() => timers.enable({ now: NaN })),
+      negativeNow: attempt(() => timers.enable({ now: -1 })),
+      stringNow: attempt(() => timers.enable({ now: 'soon' })),
+      objectNow: attempt(() => timers.enable({ now: {} })),
+      appsString: attempt(() => timers.enable({ apis: 'setTimeout' })),
+      appsNumber: attempt(() => timers.enable({ apis: [1] })),
+      appsUnknown: attempt(() => timers.enable({ apis: ['setTimeout', 'queueMicrotask'] })),
+      optionsNull: attempt(() => { timers.enable(null); return 'enabled' }),
+      enabledAfterNull: undefined as unknown
+    }
+    try {
+      log.secondEnable = attempt(() => timers.enable())
+      log.tickNegative = attempt(() => timers.tick(-1))
+      log.setTimeNegative = attempt(() => timers.setTime(-1))
+      log.setTimeString = attempt(() => timers.setTime('x'))
+      log.setTimeNaN = attempt(() => timers.setTime(NaN))
+    } finally {
+      timers.reset()
+    }
+    log.enabledAfterNull = attempt(() => { timers.enable({ now: undefined, apis: undefined }); return 'enabled' })
+    timers.reset()
+    mock.reset()
+    return log
+  },
+
+  'timers-timeout' (mock, _test, modules) {
+    const timers = mock.timers
+    const log: Record<string, unknown> = {}
+    const realSetTimeout = globalThis.setTimeout
+    const realModuleSetTimeout = modules.timers.setTimeout
+    try {
+      timers.enable({ apis: ['setTimeout'] })
+      log.replaced = [
+        globalThis.setTimeout !== realSetTimeout,
+        globalThis.setTimeout === modules.timers.setTimeout,
+        globalThis.clearTimeout === modules.timers.clearTimeout
+      ]
+      const order: unknown[] = []
+      const handle: any = globalThis.setTimeout((...args: unknown[]) => { order.push(['a', args]) }, 100, 'x', 2)
+      log.handle = {
+        className: handle.constructor.name,
+        keys: Object.keys(handle),
+        id: handle.id,
+        runAt: handle.runAt,
+        interval: handle.interval,
+        args: handle.args,
+        hasRef: handle.hasRef(),
+        ref: handle.ref() === handle,
+        unref: handle.unref() === handle,
+        refresh: handle.refresh() === handle,
+        callbackIsFunction: typeof handle.callback
+      }
+      globalThis.setTimeout(() => { order.push('b') }, 50)
+      const cleared = globalThis.setTimeout(() => { order.push('cleared') }, 60)
+      globalThis.setTimeout(() => { order.push('same-time-first') }, 70)
+      globalThis.setTimeout(() => { order.push('same-time-second') }, 70)
+      globalThis.clearTimeout(cleared)
+      globalThis.clearTimeout(cleared)
+      globalThis.clearTimeout(undefined)
+      globalThis.clearTimeout(12345)
+      log.positionAfterClear = (cleared as any).priorityQueuePosition
+      timers.tick(49)
+      log.at49 = [...order]
+      timers.tick(1)
+      log.at50 = [...order]
+      timers.tick()
+      log.at51 = [...order]
+      timers.tick(19)
+      log.at70 = [...order]
+      timers.tick(30)
+      log.at100 = JSON.parse(JSON.stringify(order))
+      // A callback that schedules another runs it within the same tick when it falls due.
+      const chain: string[] = []
+      globalThis.setTimeout(() => { chain.push('outer'); globalThis.setTimeout(() => { chain.push('inner') }, 5) }, 10)
+      timers.tick(20)
+      log.chain = chain
+      // A callback that clears its own timer.
+      const own: string[] = []
+      const self: any = globalThis.setTimeout(() => { own.push('ran'); globalThis.clearTimeout(self) }, 1)
+      timers.tick(5)
+      log.own = own
+      // Delays out of the ordinary.
+      const odd: string[] = []
+      globalThis.setTimeout(() => { odd.push('too long') }, 2 ** 31)
+      globalThis.setTimeout(() => { odd.push('zero') }, 0)
+      globalThis.setTimeout(() => { odd.push('negative') }, -5)
+      globalThis.setTimeout(() => { odd.push('undefined') })
+      timers.tick(0)
+      log.oddAtZero = [...odd]
+      timers.tick(1)
+      log.oddAtOne = [...odd]
+      // A throw in a callback leaves the rest of the queue as it was.
+      const errors: unknown[] = []
+      const thrower = globalThis.setTimeout(() => { throw new Error('in timer') }, 1)
+      globalThis.setTimeout(() => { errors.push('after') }, 2)
+      log.throwing = attempt(() => timers.tick(1))
+      // The timer that threw is still at the head of the queue, so the next tick runs it again.
+      log.afterThrow = attempt(() => { timers.tick(1); return [...errors] })
+      globalThis.clearTimeout(thrower)
+      log.afterClearingIt = attempt(() => { timers.tick(1); return [...errors] })
+      log.thisInCallback = (() => {
+        let seen: unknown = 'unset'
+        globalThis.setTimeout(function (this: unknown) { seen = this }, 1)
+        timers.tick(1)
+        return seen === undefined ? 'undefined' : typeof seen
+      })()
+    } finally {
+      timers.reset()
+      mock.reset()
+    }
+    log.restored = [globalThis.setTimeout === realSetTimeout, modules.timers.setTimeout === realModuleSetTimeout]
+    return log
+  },
+
+  'timers-interval' (mock) {
+    const timers = mock.timers
+    const log: Record<string, unknown> = {}
+    try {
+      timers.enable({ apis: ['setInterval'] })
+      const calls: unknown[] = []
+      const handle: any = globalThis.setInterval((...args: unknown[]) => { calls.push(args) }, 100, 'tick')
+      log.handle = [handle.constructor.name, handle.interval, handle.runAt]
+      timers.tick(99)
+      log.at99 = calls.length
+      timers.tick(1)
+      log.at100 = calls.length
+      timers.tick(250)
+      log.at350 = calls.length
+      log.runAtAfter = handle.runAt
+      globalThis.clearInterval(handle)
+      log.intervalAfterClear = handle.interval
+      timers.tick(1000)
+      log.afterClear = calls.length
+      // Cleared inside its own callback.
+      let count = 0
+      const self: any = globalThis.setInterval(() => { count++; if (count === 3) globalThis.clearInterval(self) }, 10)
+      timers.tick(100)
+      log.selfClearing = count
+      // `runAll` runs up to the last timer that is due, and an interval makes it run again.
+      const ran: string[] = []
+      globalThis.setInterval(() => { ran.push('interval') }, 40)
+      timers.runAll()
+      log.runAllWithInterval = [...ran]
+    } finally {
+      timers.reset()
+      mock.reset()
+    }
+    return log
+  },
+
+  'timers-immediate' (mock, _test, modules) {
+    const timers = mock.timers
+    const log: Record<string, unknown> = {}
+    const realSetImmediate = globalThis.setImmediate
+    const realModuleSetImmediate = modules.timers.setImmediate
+    try {
+      timers.enable({ apis: ['setImmediate'] })
+      log.replaced = [globalThis.setImmediate !== realSetImmediate, globalThis.setImmediate === modules.timers.setImmediate, globalThis.clearImmediate === modules.timers.clearImmediate]
+      const order: string[] = []
+      const handle: any = globalThis.setImmediate((...args: unknown[]) => { order.push(`immediate ${args.join(',')}`) }, 'a', 'b')
+      log.handle = [handle.constructor.name, handle.interval, handle.runAt, handle.args]
+      globalThis.setTimeout(() => { order.push('real timeout') }, 0)
+      const cleared = globalThis.setImmediate(() => { order.push('cleared') })
+      globalThis.clearImmediate(cleared)
+      timers.tick(0)
+      log.afterTick0 = [...order]
+      timers.tick(1)
+      log.afterTick1 = [...order]
+    } finally {
+      timers.reset()
+      mock.reset()
+    }
+    log.restored = [globalThis.setImmediate === realSetImmediate, modules.timers.setImmediate === realModuleSetImmediate]
+    return log
+  },
+
+  'timers-date' (mock) {
+    const timers = mock.timers
+    const log: Record<string, unknown> = {}
+    const NativeDate = Date
+    try {
+      timers.enable({ apis: ['Date'], now: 1000 })
+      const MockDate: any = Date
+      log.mockDate = {
+        replaced: MockDate !== NativeDate,
+        name: MockDate.name,
+        length: MockDate.length,
+        isMock: MockDate.isMock,
+        nativeIsMock: (NativeDate as any).isMock,
+        sameProto: MockDate.prototype === NativeDate.prototype,
+        ownKeys: Reflect.ownKeys(MockDate).map(String).sort(),
+        isMockDescriptor: Object.getOwnPropertyDescriptor(MockDate, 'isMock'),
+        printed: String(MockDate) === String(NativeDate),
+        parse: MockDate.parse === NativeDate.parse,
+        utc: MockDate.UTC === NativeDate.UTC
+      }
+      log.now = [Date.now(), new Date().getTime(), new Date().toISOString()]
+      log.instance = [new Date() instanceof NativeDate, new Date() instanceof MockDate, Object.getPrototypeOf(new Date()) === NativeDate.prototype]
+      log.asFunction = Date() === new NativeDate(1000).toString()
+      log.arguments = [
+        new Date(5).getTime(),
+        new Date(2020, 1).toISOString().slice(0, 4),
+        new Date(2020, 1, 3).getDate(),
+        new Date(2020, 1, 3, 4).getHours(),
+        new Date(2020, 1, 3, 4, 5).getMinutes(),
+        new Date(2020, 1, 3, 4, 5, 6).getSeconds(),
+        new Date(2020, 1, 3, 4, 5, 6, 7).getMilliseconds(),
+        new Date('2020-01-02T03:04:05.000Z').toISOString(),
+        new Date(undefined as unknown as number).getTime()
+      ]
+      timers.tick(500)
+      log.afterTick = [Date.now(), new Date().getTime()]
+      timers.setTime(9000)
+      log.afterSetTime = [Date.now(), new Date().getTime()]
+      log.setTimeBack = attempt(() => { timers.setTime(1); return Date.now() })
+      log.timersUntouched = [setTimeout === globalThis.setTimeout]
+    } finally {
+      timers.reset()
+      mock.reset()
+    }
+    log.restored = Date === NativeDate
+    // The epoch may be given as a Date.
+    try {
+      timers.enable({ apis: ['Date'], now: new Date(42_000) })
+      log.fromDate = [Date.now(), new Date().toISOString()]
+    } finally {
+      timers.reset()
+    }
+    // Enabling with no `now`.
+    try {
+      timers.enable({ apis: ['Date'] })
+      log.defaultNow = Date.now()
+    } finally {
+      timers.reset()
+    }
+    // Another tracker cannot mock a Date that is already mocked.
+    const other = new (Object.getPrototypeOf(mock).constructor)()
+    try {
+      timers.enable({ apis: ['Date'] })
+      log.alreadyMocked = attempt(() => other.timers.enable({ apis: ['Date'] }))
+    } finally {
+      timers.reset()
+      other.reset()
+    }
+    log.restoredAgain = Date === NativeDate
+    return log
+  },
+
+  'timers-all-apis' (mock, _test, modules) {
+    const timers = mock.timers
+    const log: Record<string, unknown> = {}
+    const real = {
+      setTimeout: globalThis.setTimeout, setInterval: globalThis.setInterval, setImmediate: globalThis.setImmediate,
+      clearTimeout: globalThis.clearTimeout, clearInterval: globalThis.clearInterval, clearImmediate: globalThis.clearImmediate, Date
+    }
+    const realModule = { setTimeout: modules.timers.setTimeout, setImmediate: modules.timers.setImmediate }
+    try {
+      timers.enable()
+      log.replaced = Object.fromEntries(Object.entries(real).map(([name, value]) => [name, (globalThis as any)[name] !== value]))
+      log.modules = {
+        setTimeout: modules.timers.setTimeout === globalThis.setTimeout,
+        setInterval: modules.timers.setInterval === globalThis.setInterval,
+        clearInterval: modules.timers.clearInterval === globalThis.clearInterval,
+        promisesSetTimeoutIsFunction: typeof modules.timersPromises.setTimeout
+      }
+      const order: string[] = []
+      setTimeout(() => { order.push('timeout 30') }, 30)
+      setInterval(() => { order.push('interval 20') }, 20)
+      setImmediate(() => { order.push('immediate') })
+      timers.tick(60)
+      log.order = order
+      log.now = Date.now()
+      timers.runAll()
+    } finally {
+      timers.reset()
+      mock.reset()
+    }
+    log.restored = Object.fromEntries(Object.entries(real).map(([name, value]) => [name, (globalThis as any)[name] === value]))
+    log.restoredModules = [modules.timers.setTimeout === realModule.setTimeout, modules.timers.setImmediate === realModule.setImmediate]
+    return log
+  },
+
+  'timers-subset' (mock) {
+    const timers = mock.timers
+    const log: Record<string, unknown> = {}
+    const real = { setTimeout: globalThis.setTimeout, setInterval: globalThis.setInterval, Date }
+    try {
+      timers.enable({ apis: ['setInterval', 'Date'] })
+      log.replaced = [globalThis.setTimeout !== real.setTimeout, globalThis.setInterval !== real.setInterval, Date !== real.Date]
+    } finally {
+      timers.reset()
+    }
+    // An empty list is a list: nothing is replaced.
+    try {
+      timers.enable({ apis: [] })
+      log.emptyList = [globalThis.setTimeout !== real.setTimeout, Date !== real.Date]
+    } finally {
+      timers.reset()
+    }
+    mock.reset()
+    return log
+  },
+
+  'timers-lifecycle' (shared) {
+    // A tracker of its own, so the timer ids start at 1.
+    const mock = new (Object.getPrototypeOf(shared).constructor)()
+    const timers = mock.timers
+    const log: Record<string, unknown> = {}
+    const real = globalThis.setTimeout
+    // reset empties the queue and the clock; ids keep counting.
+    timers.enable({ apis: ['setTimeout'], now: 500 })
+    const first: any = globalThis.setTimeout(() => {}, 10)
+    const ids: number[] = [first.id]
+    log.firstRunAt = first.runAt
+    timers.reset()
+    timers.enable({ apis: ['setTimeout'] })
+    const second: any = globalThis.setTimeout(() => {}, 10)
+    ids.push(second.id)
+    log.secondRunAt = second.runAt
+    log.ids = ids
+    const fired: string[] = []
+    globalThis.setTimeout(() => { fired.push('kept?') }, 5)
+    timers.reset()
+    timers.enable({ apis: ['setTimeout'] })
+    timers.tick(100)
+    log.droppedByReset = fired
+    // The tracker's reset resets its timers.
+    mock.reset()
+    log.restoredByTrackerReset = globalThis.setTimeout === real
+    // A Symbol.dispose call is a reset.
+    timers.enable({ apis: ['setTimeout'] })
+    timers[Symbol.dispose]()
+    log.restoredByDispose = globalThis.setTimeout === real
+    // restoreAll leaves the timers alone.
+    timers.enable({ apis: ['setTimeout'] })
+    mock.restoreAll()
+    log.restoreAllKeepsTimers = globalThis.setTimeout !== real
+    timers.reset()
+    return log
+  },
+
+  async 'timers-promises' (mock, _test, modules) {
+    const timers = mock.timers
+    const log: Record<string, unknown> = {}
+    try {
+      timers.enable({ apis: ['setTimeout', 'setImmediate'] })
+      const order: string[] = []
+      const timeout = modules.timersPromises.setTimeout(100, 'value').then((value: unknown) => { order.push(`timeout ${String(value)}`) })
+      const immediate = modules.timersPromises.setImmediate('now').then((value: unknown) => { order.push(`immediate ${String(value)}`) })
+      timers.tick(0)
+      await immediate
+      log.afterTick0 = [...order]
+      timers.tick(99)
+      await Promise.resolve()
+      log.at99 = [...order]
+      timers.tick(1)
+      await timeout
+      log.at100 = [...order]
+
+      const controller = new AbortController()
+      const aborted = modules.timersPromises.setTimeout(100, undefined, { signal: controller.signal }).then(() => 'resolved', (error: any) => reduceThrown(error))
+      controller.abort()
+      log.abortedWhilePending = await aborted
+      const already = AbortSignal.abort()
+      log.abortedBefore = await modules.timersPromises.setTimeout(100, undefined, { signal: already }).then(() => 'resolved', (error: any) => reduceThrown(error))
+      log.badSignal = await modules.timersPromises.setTimeout(100, undefined, { signal: {} }).then(() => 'resolved', (error: any) => reduceThrown(error))
+      // The aborted timers were cleared: nothing is left to run.
+      timers.tick(1000)
+      log.queueEmptyAfterAbort = 'ok'
+    } finally {
+      timers.reset()
+      mock.reset()
+    }
+    return log
+  },
+
+  async 'timers-promises-extra' (mock, _test, modules) {
+    // `timers/promises.setInterval` and `scheduler.wait` are replaced where `timers/promises` has them.
+    const timers = mock.timers
+    const log: Record<string, unknown> = {}
+    try {
+      timers.enable({ apis: ['setInterval', 'scheduler.wait'] })
+      const iterator = modules.timersPromises.setInterval(100, 'tick')[Symbol.asyncIterator]()
+      const seen: unknown[] = []
+      const first = iterator.next().then((step: any) => { seen.push(step) })
+      timers.tick(100)
+      await first
+      timers.tick(200)
+      const second = await iterator.next()
+      const third = await iterator.next()
+      seen.push(second, third)
+      log.steps = seen
+      const ended = await iterator.return()
+      log.ended = ended
+
+      const controller = new AbortController()
+      const abortable = modules.timersPromises.setInterval(100, 'x', { signal: controller.signal })[Symbol.asyncIterator]()
+      const waiting = abortable.next().then((step: any) => step, (error: any) => reduceThrown(error))
+      controller.abort()
+      log.abortedWhileWaiting = await waiting
+      log.abortedBefore = await modules.timersPromises.setInterval(100, 'x', { signal: AbortSignal.abort() })[Symbol.asyncIterator]().next().then((step: any) => step, (error: any) => reduceThrown(error))
+
+      let waited = false
+      const wait = modules.timersPromises.scheduler.wait(50).then(() => { waited = true })
+      timers.tick(49)
+      await Promise.resolve()
+      log.waitedAt49 = waited
+      timers.tick(1)
+      await wait
+      log.waitedAt50 = waited
+    } finally {
+      timers.reset()
+      mock.reset()
+    }
+    return log
+  },
+
+  async 'timers-test-context' (_mock, test, modules) {
+    // `t.mock.timers` is reset when the test ends, with the tracker.
+    const log: Record<string, unknown> = {}
+    const real = globalThis.setTimeout
+    const realModule = modules.timers.setTimeout
+    await test('timers in a test', async (t: any) => {
+      t.mock.timers.enable({ apis: ['setTimeout'] })
+      log.during = globalThis.setTimeout !== real
+      let fired = false
+      globalThis.setTimeout(() => { fired = true }, 10)
+      t.mock.timers.tick(10)
+      log.fired = fired
+      // The runner's own timers keep real time while the page's are mocked.
+      await t.test('subtest still runs', { timeout: 1000 }, () => {})
+      log.runnerStillRuns = true
+    })
+    log.afterTest = [globalThis.setTimeout === real, modules.timers.setTimeout === realModule]
+    return log
+  }
+
 }

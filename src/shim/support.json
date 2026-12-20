@@ -2151,8 +2151,8 @@
         {
           "level": "partial",
           "members": ["mock"],
-          "note": "`mock.fn`, `method`, `getter`, `setter`, `property`, `reset` and `restoreAll` record calls and restore as Node's do, and `t.mock` is reset when its test ends. `mock.module` refuses by name: it hooks the module loader, and a page has none. `mock.timers` is not built yet and refuses by name.",
-          "report": "mock.module refuses, mock.timers is not built",
+          "note": "`mock.fn`, `method`, `getter`, `setter`, `property`, `reset` and `restoreAll` record calls and restore as Node's do, `t.mock` is reset when its test ends, and `mock.timers` (`enable`, `tick`, `runAll`, `setTime`, `reset`) moves a clock under `setTimeout`, `setInterval`, `setImmediate` and `Date` and the matching members of `timers` and `timers/promises`. `mock.module` refuses by name: it hooks the module loader, and a page has none. A name in `apis` with no member to replace (`scheduler.wait` while `timers/promises` has no `scheduler`) replaces nothing.",
+          "report": "mock.module refuses by name",
           "absent": false
         },
         {

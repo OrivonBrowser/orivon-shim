@@ -6,7 +6,7 @@
 
 import { AsyncResource } from 'async_hooks'
 import { availableParallelism } from 'os'
-import { clearTimeout, setTimeout } from 'timers'
+import { clearTimeout, setTimeout } from './real-timers.js'
 import { fileURLToPath } from 'url'
 import { types } from 'util'
 import assert from 'assert'
