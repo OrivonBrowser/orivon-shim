@@ -317,5 +317,13 @@ export const MALFORMED_RESULTS: Readonly<Record<string, string>> = {
   "utf8 string that starts with a byte-order mark": "value '\ufeffa'",
   "utf8 string of two byte-order marks": "value '\ufeff\ufeff'",
   "utf8 string that ends with a byte-order mark": "value 'a\ufeff'",
-  "object key that is a utf8 byte-order mark": "value { '\ufeff': 1 }"
+  "object key that is a utf8 byte-order mark": "value { '\ufeff': 1 }",
+  "string object with a count tag before its text": "value [String: 'a']",
+  "string object with two count tags before its text": "value [String: 'a']",
+  "string object whose text is a number": "Error: Unable to deserialize cloned data.",
+  "string object whose text is a string object": "Error: Unable to deserialize cloned data.",
+  "regexp source with a count tag before it": "value /a/",
+  "regexp whose source is a string object": "Error: Unable to deserialize cloned data.",
+  "error message with a count tag before it": "value [Error: a]",
+  "error stack with a count tag before it": "value [a]"
 }

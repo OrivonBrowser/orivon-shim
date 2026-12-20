@@ -318,5 +318,13 @@ export const MALFORMED: ReadonlyArray<{ readonly name: string, readonly hex: str
   { name: 'utf8 string that starts with a byte-order mark', hex: 'ff0f5304efbbbf61' },
   { name: 'utf8 string of two byte-order marks', hex: 'ff0f5306efbbbfefbbbf' },
   { name: 'utf8 string that ends with a byte-order mark', hex: 'ff0f530461efbbbf' },
-  { name: 'object key that is a utf8 byte-order mark', hex: 'ff0f6f5303efbbbf49027b01' }
+  { name: 'object key that is a utf8 byte-order mark', hex: 'ff0f6f5303efbbbf49027b01' },
+  { name: 'string object with a count tag before its text', hex: 'ff0f733f00220161' },
+  { name: 'string object with two count tags before its text', hex: 'ff0f733f003f00220161' },
+  { name: 'string object whose text is a number', hex: 'ff0f734902' },
+  { name: 'string object whose text is a string object', hex: 'ff0f7373220161' },
+  { name: 'regexp source with a count tag before it', hex: 'ff0f523f0022016100' },
+  { name: 'regexp whose source is a string object', hex: 'ff0f527322016100' },
+  { name: 'error message with a count tag before it', hex: 'ff0f726d3f002201612e' },
+  { name: 'error stack with a count tag before it', hex: 'ff0f72733f002201612e' }
 ]

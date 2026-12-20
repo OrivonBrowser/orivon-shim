@@ -240,8 +240,11 @@ export class ValueDeserializer {
     }
   }
 
+  /** A string where V8 reads a string: any value is read (a count tag may come first), and it must be a string. */
   #readString (): string {
-    return this.#readStringBody(this.#readTag())
+    const value = this.#readObject()
+    if (typeof value !== 'string') fail()
+    return value
   }
 
   #newId (value: unknown): number {
