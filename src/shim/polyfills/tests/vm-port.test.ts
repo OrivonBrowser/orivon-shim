@@ -492,6 +492,27 @@ describe('the names moveMessagePortToContext keeps', () => {
     return await reached
   }
 
+  it('leave worker_threads without the context engine and its parser, which only vm brings', async () => {
+    const bundle = async (specifier: string): Promise<string> => {
+      const built = await esbuild.build({
+        stdin: { contents: `import * as m from '${specifier}'\nglobalThis.${RESULT}_${specifier} = m`, resolveDir: REPO_ROOT, sourcefile: `${specifier}-entry.js`, loader: 'js' },
+        bundle: true,
+        platform: 'browser',
+        format: 'iife',
+        write: false,
+        plugins: [orivonShimPlugin()],
+        logLevel: 'silent'
+      })
+      return built.outputFiles[0]?.text ?? ''
+    }
+    const threads = await bundle('worker_threads')
+    // The banner esbuild writes above each module; the bare name of a package turns up in data lists of unrelated modules.
+    expect(threads).toContain('// src/shim/polyfills/vm-port.ts')
+    expect(threads).not.toContain('// src/shim/polyfills/vm-context.ts')
+    expect(threads).not.toContain('// node_modules/acorn/')
+    expect(await bundle('vm')).toContain('// node_modules/acorn/')
+  }, 60_000)
+
   it('are Node\'s in the module the shim tests import', () => {
     const { result, peer } = moved(shim)
     const handle = Object.getPrototypeOf(Object.getPrototypeOf(result))
