@@ -17,8 +17,10 @@ import { refuseShim } from '../errors.js'
 import { codedError } from '../node-errors.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { createWarnOnce } from '../warn-once.js'
-import { mapOneLevel, unwrapPorts, wrapPort } from '../worker/node-port.js'
+import { unwrapPorts, wrapPort } from '../worker/node-port.js'
+import { mapDeep, unwrapPortsDeep } from '../worker/deep-ports.js'
 import { FORK_LIVENESS_SYMBOL } from '../worker/symbols.js'
+import { snapshotEnvironmentData } from '../worker/environment-data.js'
 import { threadHub, type ThreadAllocation } from '../worker/thread-hub.js'
 import type { HostStart } from '../worker/host-protocol.js'
 import { ChildProcess } from './child.js'
@@ -38,11 +40,11 @@ const EVAL_FILENAME = '[worker eval]'
  * `transferList` cannot actually carry (a function, a Symbol, ...); this shim's own send happens
  * later, inside `launchChild()`'s async local-Worker path, where the same failure would otherwise
  * only ever surface as an unhandled rejection. A value already named in `transferList` is real and
- * transferable, not something to clone, so it stands in for `null` here, one level deep -- the same
- * depth a port in a message is found at everywhere else in this shim. */
+ * transferable, not something to clone, so it stands in for `null` here, wherever in `workerData` it sits
+ * (../worker/deep-ports.ts). */
 function assertCloneable (workerData: unknown, transferList: readonly unknown[]): void {
   const transferred = new Set(transferList)
-  structuredClone(mapOneLevel(workerData, (item) => transferred.has(item) ? null : item))
+  structuredClone(mapDeep(workerData, (item) => transferred.has(item) ? null : item))
 }
 
 export interface WorkerOptions {
@@ -190,9 +192,10 @@ export class Worker extends EventEmitter {
 
     // Node reads a truthy `transferList` as a list of what to transfer, and finds a string or an object in it no such thing.
     if (options.transferList && !Array.isArray(options.transferList)) throw new DOMException('Found invalid value in transferList.', 'DataCloneError')
-    const workerData = unwrapPorts(options.workerData)
+    const workerData = unwrapPortsDeep(options.workerData)
     const transferList = (options.transferList ?? []).map(unwrapPorts) as Transferable[]
     assertCloneable(workerData, transferList)
+    const environmentData = snapshotEnvironmentData()
 
     const threadArgv = ['node', path, ...argv]
     const label = `worker_threads ${path}`
@@ -249,6 +252,8 @@ export class Worker extends EventEmitter {
       threadId: this.#threadId,
       workerData,
       name,
+      resourceLimits: settledResourceLimits(options.resourceLimits),
+      environmentData,
       parentPort: portChannel.port2,
       stdin: options.stdin === true,
       stdout: options.stdout === true,

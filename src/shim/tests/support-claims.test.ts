@@ -3,6 +3,7 @@
 // answers differently, Node's own `node:` module beside it, so the row is held to a measured difference.
 // support-table.test.ts holds every row to the module's shape; the module's own tests hold the rest.
 
+import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
@@ -18,6 +19,7 @@ import { setTimeout as nodeSleep } from 'node:timers/promises'
 import { randomFillSync as nodeRandomFillSync } from 'node:crypto'
 import { constants as nodeBufferConstants } from 'node:buffer'
 import { afterEach, describe, expect, it } from 'vitest'
+import { installGlobals, NODE_IDENTITY, VIRTUAL_ROOT, VIRTUAL_TMPDIR, type GlobalsTarget } from '../globals.js'
 import { createServerFactory } from '../net/server.js'
 import { createServer as createHttpServer, kListen } from '../http/server.js'
 import { listenViaRealSocket } from './support/real-tcp-listen.js'
@@ -286,11 +288,32 @@ describe('where a member works but not as Node does', () => {
     expect(() => new (def.ChildProcess as new () => unknown)()).toThrow(TypeError)
   })
 
-  it('process.exit emits exit and then throws on a page', async () => {
+  it('process.exit emits exit with the code and then throws on a page, where Node ends with that code; reallyExit and abort throw without the event', async () => {
     const { def } = await loadSurface('process')
     const seen: unknown[] = []
     ;(def.on as (name: string, listener: (code: number) => void) => void)('exit', (code) => seen.push(code))
     expect(() => (def.exit as (code: number) => void)(3)).toThrow(/cannot end its own process/)
     expect(seen).toEqual([3])
+    // Node runs the same sequence, then ends with the code as its status.
+    const node = spawnSync(process.execPath, ['-e', "process.on('exit', (code) => console.log('exit', code)); process.exit(3)"], { encoding: 'utf8' })
+    expect([node.status, node.stdout]).toEqual([3, 'exit 3\n'])
+    // A second exit() on the page throws again and does not emit the event again, as Node's `_exiting` keeps it to one.
+    expect(() => (def.exit as () => void)()).toThrow(/cannot end its own process/)
+    expect(seen).toEqual([3])
+    // reallyExit is exit without the event and abort ends without it too: Node ends at once, with a status or SIGABRT.
+    expect(() => (def.reallyExit as (code: number) => void)(5)).toThrow(expect.objectContaining({ api: 'process.exit', code: 'ERR_ORIVON_PROCESS_EXIT' }))
+    expect(() => (def.abort as () => void)()).toThrow(expect.objectContaining({ api: 'process.abort', code: 'ERR_ORIVON_PROCESS_EXIT' }))
+    expect(seen).toEqual([3])
+  })
+
+  it('process.exitCode takes what Node accepts and refuses what it refuses, in Node\'s words', () => {
+    // The same assignments, as text so both sides run the same lines: the value read back, or the error's code and message.
+    const attempts = ['2', "'4'", '1.5', "'x'", '-1', '2 ** 40', '2 ** 31', 'null', 'true', '({})', "''", "' 7 '", '256', 'NaN', 'Infinity', "'0x10'", 'undefined', '[3]']
+    const body = `const out = []; for (const text of ${JSON.stringify(attempts)}) { try { process.exitCode = eval(text); out.push(process.exitCode) } catch (error) { out.push(error.name + ' [' + error.code + ']: ' + error.message) } } process.exitCode = undefined; return out`
+    const node = spawnSync(process.execPath, ['-e', `console.log(JSON.stringify((() => {${body}})()))`], { encoding: 'utf8' })
+    const target: GlobalsTarget = {}
+    installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }, target)
+    const shim = new Function('process', body)(target.process) as unknown[]
+    expect(JSON.parse(JSON.stringify(shim))).toEqual(JSON.parse(node.stdout))
   })
 })

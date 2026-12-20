@@ -6,18 +6,24 @@
 // event shape (node-port.ts) and published where every bundle's copy of the
 // worker_threads polyfill reads it, under a registered symbol, before the
 // module that reads isMainThread/parentPort/workerData at evaluation time is
-// imported. A thread started with `eval: true` runs its string as a CommonJS
-// script in place of a module. The thread may start threads of its own: it
-// numbers them and files them through the link to the process's thread hub
-// (thread-hub.ts), and they end with it.
+// imported; the thread's name, its resource limits and the environment data it
+// was started with travel the same way. The process is Node's worker process:
+// thread-process.ts removes or refuses what a worker cannot have. A thread
+// started with `eval: true` runs its string as a CommonJS script in place of a
+// module. The thread may start threads of its own: it numbers them and files
+// them through the link to the process's thread hub (thread-hub.ts), and they
+// end with it.
 
 import { Buffer } from 'buffer'
 import type { ParentChannel } from './parent.js'
 import type { ThreadStart } from './protocol.js'
 import { type ForkScope, setupChildProcess } from './runtime-fork.js'
-import { wrapPort, wrapPorts } from './node-port.js'
+import { seedEnvironmentData } from './environment-data.js'
+import { wrapPort } from './node-port.js'
+import { wrapPortsDeep } from './deep-ports.js'
 import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from './symbols.js'
 import { installLinkHub } from './thread-hub.js'
+import { restrictThreadProcess } from './thread-process.js'
 import type { Liveness } from './liveness.js'
 
 const EVAL_FILENAME = '[worker eval]'
@@ -52,6 +58,8 @@ export async function runThread (start: ThreadStart, parent: ParentChannel, scop
     onMessage: (handler) => { parent.onMessage(handler) }
   }
   const { proc, liveness, crash } = setupChildProcess(scope, ending, start)
+  // What Node's process lacks or refuses in a worker (abort, chdir, the id setters, ...), applied after the fork's own.
+  restrictThreadProcess(proc, start.threadId)
   // A ref'd thread started in this one keeps it running, as in Node (../child-process/thread.ts reads this).
   ;(scope as unknown as Record<symbol, Liveness>)[FORK_LIVENESS_SYMBOL] = liveness
   // Node's stdin option: false (the default) never provides data, so a thread reading it sees EOF at once.
@@ -63,11 +71,13 @@ export async function runThread (start: ThreadStart, parent: ParentChannel, scop
 
   // A ref'd parentPort listener is what keeps a thread running on its own, as Node's does; unref()/close() release it.
   const parentPort = wrapPort(start.parentPort, (active) => { if (active) liveness.ref(); else liveness.unref() })
-  // Only a 'message' payload was wrapped one level deep before this: workerData needs the same
-  // treatment, or a port inside it reaches the thread as a raw web MessagePort with no `.on`.
+  // Only a 'message' payload was wrapped before this: workerData needs the same treatment, at any depth as Node
+  // hands a port wherever it sits, or a port inside it reaches the thread as a raw web MessagePort with no `.on`.
   ;(scope as unknown as Record<symbol, WorkerThreadsGlobals>)[WORKER_THREADS_SYMBOL] = {
-    threadId: start.threadId, workerData: wrapPorts(start.workerData), parentPort, resourceLimits: {}
+    threadId: start.threadId, workerData: wrapPortsDeep(start.workerData), parentPort, name: start.name, resourceLimits: { ...start.resourceLimits }
   }
+  // What the creator had set when it started this thread; what the thread sets from here on stays in it and its own threads.
+  seedEnvironmentData(scope, start.environmentData)
 
   parent.post({ type: 'started' })
   liveness.ref()

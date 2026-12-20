@@ -8,7 +8,11 @@ export interface ResourceLimits {
   stackSizeMb: number
 }
 
-/** What Node 24.11.1 reports for a limit nobody set, once the thread is running (recorded on 64-bit Linux). */
+/**
+ * What Node 24.11.1 reports for a limit nobody set, once the thread is running. Recorded on a 64-bit Linux machine with
+ * 23 GB of memory: Node derives the old generation's size from the machine's memory, so another machine reports its
+ * own figure, which a page cannot read.
+ */
 export const DEFAULT_RESOURCE_LIMITS: Readonly<ResourceLimits> = {
   maxYoungGenerationSizeMb: 192,
   maxOldGenerationSizeMb: 4096,
