@@ -1664,27 +1664,45 @@
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["fileURLToPath", "pathToFileURL"],
-          "note": "POSIX forms only: `{ windows: true }` is ignored, and `pathToFileURL` drops a trailing slash.",
-          "report": "only POSIX paths are handled",
+          "level": "different",
+          "members": ["parse", "format", "resolve", "resolveObject"],
+          "note": "Node's own `lib/url.js` rules, including its refusal of a host IDNA turns into something unsafe. A host is made ASCII by the platform's own host parser, as `domainToASCII` does, so the engine's IDNA tables decide it: in Chromium 151, 21 of 459 measured inputs throw `ERR_INVALID_URL` where Node parses them (a host with a right-to-left label beside a digit or a Latin letter, such as `1.` followed by a Hebrew word), and a host that holds a control character may get its stand-in placed differently (3 of 459, in Node as well). The DEP0169 warning is printed once for any caller, where Node stays silent for a caller under `node_modules` and keeps the warning for the next caller: a bundle holds no file paths to tell them apart. An app sees it through `process.on('warning')`.",
+          "report": "prints DEP0169 once, even for a caller in node_modules",
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["parse", "format", "resolve"],
-          "note": "Plain HTTP URLs match Node. `parse` keeps the brackets of an IPv6 host and does not punycode an IDN host, and `format` ignores its options object.",
-          "report": "legacy parsing differs for IPv6 and IDN hosts",
+          "level": "different",
+          "members": ["fileURLToPath", "fileURLToPathBuffer"],
+          "note": "Node 24.11.1's own conversions over the engine's `URL`: a string argument is parsed by the engine, and Chromium parses some strings differently from ada. Measured in Chromium 151 on Linux, 7 of 39 file URLs differ: a `C|` drive letter is kept (`file:///C|/x` gives `/C|/x` where Node gives `/C:/x`, and with `{ windows: true }` it throws `ERR_INVALID_FILE_URL_PATH` where Node gives `C:\\x`); `file:////srv/share` gives `/srv/share` where Node keeps `//srv/share`, and `file://///x` gives `/x` where Node gives `///x`; `..` climbs past a drive letter (`file:///C:/../../x` gives `/x` where Node gives `/C:/x`); and `file://C:/x` throws `ERR_INVALID_URL` where Node reads the drive. A `URL` the app already holds carries the engine's parse. A UNC path whose host the engine's URL parser refuses throws `ERR_INVALID_URL`, where Node aborts the process.",
+          "report": "reads a file URL string as the engine's parser does",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": [
-            "URLPattern", "domainToASCII", "domainToUnicode", "fileURLToPathBuffer", "resolveObject",
-            "urlToHttpOptions"
-          ],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "level": "different",
+          "members": ["domainToASCII", "domainToUnicode"],
+          "note": "The platform's own host parser answers, as it does for `URL`, so the engine's IDNA tables decide which domains it accepts, where Node's are ada's. Each `xn--` label is checked and decoded by the shim: one that does not decode, decodes to ASCII only or does not come back from the parser as the same label is refused, as Node refuses it. Measured in Chromium 151 over 69546 domains (the shim in Node differs for none), 1102 differ: Chromium refuses 1010 that Node accepts, the ones with a right-to-left label beside a digit or a Latin letter, which its stricter bidi rule refuses; it accepts 61 that Node refuses, code points its tables hold and ada's do not (U+0C5C, U+0CDC, U+1ACF to U+1AEB, U+20C1, U+A7F1, U+FBC3 to U+FBD2 and others); a space, typed or made by the mapping, comes back as `%20` in 27 where Node answers an empty string; and `*` comes back as `%2A` in 4 where Node keeps it.",
+          "report": "the engine's IDNA tables decide which domains pass",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["urlToHttpOptions"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["URLPattern"],
+          "note": "The platform's own, as `URL` is: the page engine's pattern parser answers where Node's answers with ada. Measured in Chromium 151 over 60 patterns, each run on 42 inputs, 13 of about 5100 checks differ: a refused pattern throws a `TypeError` with Chromium's message and no `code`, where Node's has the code `ERR_INVALID_URL_PATTERN` and the message `Failed to construct URLPattern` (a hostname of `[::1]` or `a b.com`, a pathname of `(`, a port of `99999`, `/a/:b/c` with the base `not a url`); and a pathname with an escaped backslash between `a` and `b` is read as `/a/b` and matches `https://example.com/a/b`, where Node keeps the backslash and matches neither.",
+          "report": "a refused pattern throws without Node's code and message",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["pathToFileURL"],
+          "note": "Node 24.11.1's own conversion over the engine's `URL`, with `{ windows }` and the trailing slash as Node reads them. Measured in Chromium 151 on Linux, 1 of 60 paths differs: a lone backslash with `{ windows: true }` gives `file:///` where Node gives `file:////`. A UNC path whose host the engine's URL parser refuses throws `ERR_INVALID_URL`, where Node aborts the process.",
+          "report": "a lone backslash path with windows: true differs",
           "absent": false
         }
       ]
@@ -1702,10 +1720,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["unescapeBuffer"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]

@@ -177,6 +177,20 @@ forbids (an `initialWindowSize` above 2^31 - 1), happens here too.
 Node version, Linux's numbering like `node-errors.ts`): the deprecated flat merge of `os`, `fs` and `crypto`
 constants. `graceful-fs` and `random-access-file` read their open flags from it as they evaluate.
 
+**`url`'s file URL conversions are Node's own, over the engine's `URL`** ([`url-file.ts`](url-file.ts)):
+`fileURLToPath`, `fileURLToPathBuffer` and `pathToFileURL` are `lib/internal/url.js` and the path escaping of
+`src/node_url.cc`, with `{ windows }` read as Node reads it, drive letters, UNC hosts (shown as `domainToUnicode` shows them),
+an encoded separator refused, and Node's errors. A call with no `windows` answers
+as Node does on Linux, as the app's `process.platform` says, whatever the host runs. A UNC path whose host the URL
+parser refuses throws `ERR_INVALID_URL`, where Node aborts the process. The parser is the engine's, so what Chromium and
+Node's ada disagree on is a difference these functions carry, as `URL` and `URLPattern` do (both the engine's own): a file URL
+string with a `C|` drive letter, four slashes after `file:`, `..` past a drive letter or `C:` as a host reads differently in
+Chromium, and a `URL` whose host is `localhost` is read as an empty host. The domain conversions in [`url-idna.ts`](url-idna.ts)
+check every `xn--` label themselves, since Chromium's host parser takes an ASCII one as it stands, and the table
+[`support.json`](../support.json) files `domainToASCII`, `domainToUnicode` and `URLPattern` as different for what a run in
+Chromium measures.
+`urlToHttpOptions` is in [`url.ts`](url.ts).
+
 **`os` answers as a Linux x64 machine.** [`os.ts`](os.ts) keeps `platform()`, `type()` and `arch()` equal to
 `process`'s, and `userInfo()`, `version()` and `machine()` answer fixed placeholders that agree with them (a user
 that is not root, with the virtual root as its home). `getPriority()` and `setPriority()` check their arguments as
@@ -246,6 +260,34 @@ pointing back at it. The tests hold each flavour to the calls Node's own `test-p
 (`tests/path-posix-cases.ts`, `tests/path-win32-cases.ts`) and, on Node 24.11.1 on Linux, to Node beside it over generated
 paths and over every kind of value that is no path.
 
+**The legacy `url` API is Node's own code, and its IDNA is the platform's.** [`url-legacy.ts`](url-legacy.ts) holds the
+`Url` function and `parse`, `format`, `resolve` and `resolveObject` of Node 24.11.1's `lib/url.js`, with its primordials
+written as the methods they call, its validators and `ERR_INVALID_URL` as this package's errors, and the host and path
+rules, the auto-escaping, the dot handling of a resolve and the twelve fields of a parsed URL as Node has them (`Url` is a
+plain function with enumerable methods on its prototype, so an inspected result prints as `Url {`). Node's copyright and
+permission notice stay at its top. `url.format` of a WHATWG `URL` with the options object rebuilds the `href` as ada's
+formatter does (no fragment, no search, no credentials, the host as Unicode). `url.parse` prints DEP0169 once and an invalid
+port DEP0170 once, through `process.emitWarning`, unless `process.noDeprecation` is set; Node leaves DEP0169 out for a call
+made from a file under `node_modules`, which a bundle has no path to tell. [`url-idna.ts`](url-idna.ts) is the
+domain conversion: `domainToASCII` and `domainToUnicode` run the host parser of the platform's `URL` on a special scheme, as
+Node's C++ does with ada, so the engine's IDNA tables decide which domains pass; the RFC 3492 decoder that shows an `xn--`
+label as Unicode is the one part written here, and `toASCII` (what `url.parse` calls on a host) lets the same parser judge
+a label that is not plain ASCII or begins with `xn--`, keeping it from reading a host as an IPv4 address or refusing a control
+character that ada lets stand. The tests hold the module to Node beside it over Node's own test inputs and over seeded
+sweeps (`tests/url-legacy-cases.ts`, `tests/url-legacy.test.ts`, `tests/url-legacy-sweep.test.ts`,
+`tests/url-idna.test.ts`); they run on Node's `URL`, which is ada, so Chromium's own tables are not seen by them.
+
+**`querystring` is Node's own code.** [`querystring.ts`](querystring.ts) is `lib/querystring.js` of Node 24.11.1 (`parse`,
+`stringify`, `escape`, `unescape`, `unescapeBuffer`, `decode` and `encode`) with its primordials written as the globals
+they name, and [`internal-querystring.ts`](internal-querystring.ts) its `internal/querystring` (the percent-encoder that
+`escape` and the legacy `url.format` share, and the hex-digit table `parse` reads). `parse` and `stringify` read `escape`
+and `unescape` from the module's object when they run, so an app that replaces either on `require('querystring')` changes
+them as in Node, and the functions keep Node's names (`qsEscape`, `qsUnescape`) and lengths. A malformed escape is decoded
+from the bytes `unescapeBuffer` makes, read as UTF-8 by a `TextDecoder` that keeps a leading U+FEFF, which is what
+`Buffer.prototype.toString` shows, so the answer does not depend on the page's `Buffer` decoder. `tests/querystring-differential.test.ts`
+holds every function to Node beside it over seeded input: separators and assignments of more than a character,
+`maxKeys`, a custom `decodeURIComponent` (and one that throws), a replaced `escape` or `unescape`, a lone surrogate, wide
+characters beside a malformed escape.
 **`util.inspect`, `format`, `formatWithOptions`, `stripVTControlCharacters`, `styleText` and `debuglog` are Node 24.11.1's own
 code.** [`util-inspect.ts`](util-inspect.ts) is `lib/internal/util/inspect.js` and [`util-format.ts`](util-format.ts) its
 `format`; [`util-inspect-width.ts`](util-inspect-width.ts) measures a string's columns by a table read from Node's ICU
