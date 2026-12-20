@@ -3,11 +3,13 @@
 // What stays different is listed in the last case, which fails when a listed difference goes away.
 
 import nodeStream from 'node:stream'
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { hostStreamsAsLinux } from '../../tests/support/linux-stream-defaults.js'
 import { pageStream, type StreamModule } from '../../tests/support/page-stream.js'
 
 type Kit = StreamModule
 const kits: Array<[string, Kit]> = [['node', nodeStream as Kit], ['page', pageStream]]
+beforeAll(hostStreamsAsLinux)
 const sleep = async (ms: number): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, ms)) }
 
 /** The same scenario under both; the page's answer must equal Node's. */
