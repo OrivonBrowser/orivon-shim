@@ -28,12 +28,11 @@
 // OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
 // USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-import { invalidArgType } from '../../arg-errors.js'
 import { isRegExp } from '../brand-checks.js'
 import { isDeepEqual, isDeepStrictEqual } from '../deep-equal.js'
 import { isError } from '../util-inspect-bindings.js'
 import { inspect } from '../util-inspect.js'
-import { missingArgs } from './argument-errors.js'
+import { invalidArgTypeOf, missingArgs } from './argument-errors.js'
 import { AssertionError, innerFail } from './assertion-error.js'
 import { diffOf, kOptions } from './options.js'
 import type { AssertOptions } from './options.js'
@@ -271,7 +270,7 @@ export function ifError (this: unknown, err: unknown): void {
 /** `match` and `doesNotMatch`: `fn` is the method that failed, named for the operator and cut from the stack. */
 function internalMatch (string: unknown, regexp: unknown, message: unknown, fn: Function, operator: 'match' | 'doesNotMatch'): void {
   if (!isRegExp(regexp)) {
-    throw invalidArgType('regexp', 'an instance of RegExp', regexp)
+    throw invalidArgTypeOf('regexp', ['RegExp'], regexp)
   }
   const match = operator === 'match'
   if (typeof string !== 'string' || (RegExpPrototypeExec(regexp as RegExp, string) !== null) !== match) {

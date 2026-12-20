@@ -342,6 +342,26 @@ describe('match and doesNotMatch', () => {
       expect(compare(cases)).toEqual([])
     })
   }
+
+  it('words a `regexp` that is no RegExp as Node does: an object with no prototype, a class instance, a RegExp-like object, a function, a symbol, a bigint', () => {
+    class Pattern { exec (): null { return null } }
+    const bad: ReadonlyArray<readonly [string, () => unknown]> = [
+      ['an object with no prototype', () => Object.create(null)],
+      ['an object with no prototype and a key', () => Object.assign(Object.create(null) as object, { a: 1 })],
+      ['a class instance', () => new Pattern()],
+      ['an object with an exec', () => ({ exec: () => null })],
+      ['a function', () => function pattern () { return /b/ }],
+      ['a symbol', () => Symbol('s')],
+      ['a bigint', () => 10n],
+      ['a Map', () => new Map([[1, 2]])]
+    ]
+    const cases: Array<readonly [string, (api: Api) => unknown]> = []
+    for (const operator of ['match', 'doesNotMatch'] as const) {
+      for (const [label, make] of bad) cases.push([`${operator}('a', ${label})`, (api) => (api[operator] as (a: unknown, b: unknown) => void)('a', make())])
+    }
+    expect(compare(cases)).toEqual([])
+    expect(fingerprint(() => { shim.match('a', Object.create(null)) }, shimInspect).message).toBe('The "regexp" argument must be an instance of RegExp. Received [Object: null prototype] {}')
+  })
 })
 
 describe('ifError', () => {
