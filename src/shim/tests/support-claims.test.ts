@@ -251,7 +251,7 @@ describe('where a member works but not as Node does', () => {
     expect(refusal(pageStream)).toMatch(/Buffer or Uint8Array/)
   })
 
-  it('EventEmitter words the error of an unheard \'error\' event with util.inspect, which writes many values otherwise than Node, and its row names each', async () => {
+  it('EventEmitter words the error of an unheard \'error\' event with util.inspect, which writes a settled Promise otherwise than Node, and its row says so', async () => {
     const { EventEmitter: ShimEmitter } = await import('../polyfills/events.js')
     const { inspect } = await import('../polyfills/util.js')
     const note = eventEmitterRowNote()
@@ -262,27 +262,9 @@ describe('where a member works but not as Node does', () => {
       try { new Emitter().emit('error', value) } catch (error) { return error as { code: string, message: string, context: unknown } }
       throw new Error('an unheard error event did not throw')
     }
-    // Each value, with the words the row uses for it.
+    // The value util.inspect writes otherwise than Node, with the words the row uses for it.
     const differing: Array<[string, unknown]> = [
-      ['a string holding a single quote', 'can\'t connect'],
-      ['a string holding both kinds of quote', 'it\'s "quoted"'],
-      ['`-0`', -0],
-      ['a bigint', 10n],
-      ['a symbol', Symbol('s')],
-      ['a `Date`', new Date(0)],
-      ['a `Map`', new Map([[1, 2]])],
-      ['a `Set`', new Set([1])],
-      ['a typed array', new Uint8Array([1, 2])],
-      ['a boxed primitive', new Number(1)],
-      ['an object with no prototype', Object.assign(Object.create(null) as object, { a: 1 })],
-      ['an object with symbol keys', { [Symbol('k')]: 1 }],
-      ['a cycle', cycle],
-      ['a `Promise`', Promise.resolve(1)],
-      ['a `WeakMap`', new WeakMap()],
-      ['a class instance', new Plain()],
-      ['a class itself', class Itself {}],
-      ['an anonymous function', () => 1],
-      ['an array of more than 6 numbers', [1, 2, 3, 4, 5, 6, 7, 8]]
+      ['a settled `Promise`', Promise.resolve(1)]
     ]
     for (const [words, value] of differing) {
       const shim = emitted(ShimEmitter as never, value)
@@ -293,19 +275,38 @@ describe('where a member works but not as Node does', () => {
       expect([words, shim.message]).not.toEqual([words, node.message])
       expect([words, note.includes(words)]).toEqual([words, true])
     }
+    // Every other value is written as Node writes it, and the row says so.
+    expect(note).toContain('Node\'s for every value but those `util.inspect`\'s row names')
     const equal: Array<[string, unknown]> = [
       ['a string with no single quote', 'say "hi"'],
+      ['a string holding a single quote', 'can\'t connect'],
+      ['a string holding both kinds of quote', 'it\'s "quoted"'],
       ['a number but `-0`', -5],
+      ['`-0`', -0],
+      ['a bigint', 10n],
+      ['a symbol', Symbol('s')],
       ['a boolean', true],
       ['`null`', null],
       ['`undefined`', undefined],
       ['a regular expression', /x/g],
       ['a named function', function named () {}],
-      ['a short plain object or array', { a: [1, 'b', null] }]
+      ['an anonymous function', () => 1],
+      ['a class itself', class Itself {}],
+      ['a short plain object or array', { a: [1, 'b', null] }],
+      ['a `Date`', new Date(0)],
+      ['a `Map`', new Map([[1, 2]])],
+      ['a `Set`', new Set([1])],
+      ['a typed array', new Uint8Array([1, 2])],
+      ['a boxed primitive', new Number(1)],
+      ['an object with no prototype', Object.assign(Object.create(null) as object, { a: 1 })],
+      ['an object with symbol keys', { [Symbol('k')]: 1 }],
+      ['a cycle', cycle],
+      ['a `WeakMap`', new WeakMap()],
+      ['a class instance', new Plain()],
+      ['an array of more than 6 numbers', [1, 2, 3, 4, 5, 6, 7, 8]]
     ]
     for (const [words, value] of equal) {
       expect([words, emitted(ShimEmitter as never, value).message]).toEqual([words, emitted(NodeEmitter as never, value).message])
-      expect([words, note.includes(words)]).toEqual([words, true])
     }
   })
 
