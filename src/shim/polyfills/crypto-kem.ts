@@ -74,7 +74,8 @@ function recipientPoint (key: EcKey): { x: bigint, y: bigint, encoded: Uint8Arra
 const bitLength = (value: bigint): number => value.toString(2).length
 
 function encapsulateRsa (key: RsaKey): Encapsulated {
-  if (key.kind !== 'rsa' || publicKeyFault(key) !== undefined) throw failed('encapsulation')
+  // z runs from 2 to n - 2, which holds no integer for a modulus of 3 or less: OpenSSL fails there, whatever the exponent.
+  if (key.kind !== 'rsa' || publicKeyFault(key) !== undefined || key.n < 4n) throw failed('encapsulation')
   const bits = bitLength(key.n)
   const size = Math.ceil(bits / 8)
   for (;;) {
