@@ -56,6 +56,7 @@ function carry (runtime: RuntimeApi): void {
   runtime.define('process', require('process'))
   runtime.define('querystring', require('querystring'))
   runtime.define('readline', require('readline'))
+  runtime.define('readline/promises', require('readline/promises'))
   runtime.define('stream', require('stream'))
   runtime.define('stream/promises', require('stream/promises'))
   runtime.define('string_decoder', require('string_decoder'))
@@ -100,6 +101,8 @@ function carry (runtime: RuntimeApi): void {
   runtime.define('inspector', require('inspector'))
   runtime.define('inspector/promises', require('inspector/promises'))
   // missing-d
+  runtime.define('repl', require('repl'))
+  runtime.define('domain', require('domain'))
   // missing-e
 }
 

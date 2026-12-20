@@ -83,8 +83,8 @@
     },
     {
       "specifier": "events",
-      "kind": "package",
-      "implementation": "events"
+      "kind": "local",
+      "implementation": "./polyfills/events.js"
     },
     {
       "specifier": "path",
@@ -218,6 +218,11 @@
       "implementation": "./polyfills/readline.js"
     },
     {
+      "specifier": "readline/promises",
+      "kind": "local",
+      "implementation": "./polyfills/readline-promises.js"
+    },
+    {
       "specifier": "assert/strict",
       "kind": "local",
       "implementation": "./polyfills/assert-strict.js"
@@ -347,6 +352,16 @@
       "specifier": "inspector/promises",
       "kind": "local",
       "implementation": "./inspector/promises.js"
+    },
+    {
+      "specifier": "repl",
+      "kind": "local",
+      "implementation": "./repl/repl.js"
+    },
+    {
+      "specifier": "domain",
+      "kind": "local",
+      "implementation": "./polyfills/domain.js"
     },
     {
       "specifier": "http2",

@@ -1273,6 +1273,14 @@
         "promises"
       ]
     },
+    "readline/promises": {
+      "functions": [
+        "Interface",
+        "Readline",
+        "createInterface"
+      ],
+      "data": []
+    },
     "assert/strict": {
       "functions": [
         "Assert",
@@ -1623,6 +1631,30 @@
         "Network",
         "NetworkResources",
         "console"
+      ]
+    },
+    "repl": {
+      "functions": [
+        "REPLServer",
+        "Recoverable",
+        "isValidSyntax",
+        "start",
+        "writer"
+      ],
+      "data": [
+        "REPL_MODE_SLOPPY",
+        "REPL_MODE_STRICT"
+      ]
+    },
+    "domain": {
+      "functions": [
+        "Domain",
+        "create",
+        "createDomain"
+      ],
+      "data": [
+        "_stack",
+        "active"
       ]
     },
     "http2": {

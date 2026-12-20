@@ -33,6 +33,13 @@ host for a host-routed one ([`../worker/host.ts`](../worker/host.ts)) -- since a
 host connection at all: a thread stays local to whatever created it, so a `SharedArrayBuffer` or a
 shared `WebAssembly.Memory`/`Module` in its `workerData` never has to cross into another process.
 
+**A child's pid is the number `process.kill` reaches it by** (`pids.ts`). The page is pid 1 and a child takes the next number from 2,
+given back when it ends; `process.kill(pid, signal)` and `process._kill` look the pid up in the realm that started the child (a
+forked child that starts children of its own sees those, never the page's or a sibling's) through the slot
+`Symbol.for('orivon.process.pids')`, since `globals.ts` may not import this folder. A Worker cannot be told to handle a signal, so
+any signal but `0` ends the child as `ChildProcess.kill` does; with no `child_process` loaded the slot is unset and every other pid
+is `ESRCH`.
+
 **A spawned program's directories.** The app's files are its `/` and also `/orivon/app`, the path
 the app's own code holds them at, so a program given a path in either form finds the same file
 (`spawn.ts`'s `preopensFor`).

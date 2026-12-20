@@ -26,9 +26,11 @@ import tls from '../net/tls.js'
 import os from './os.js'
 import path from './path.js'
 import processModule from './process.js'
+import { installProcessLookups } from './process-lookups.js'
 import perfHooks from './perf-hooks.js'
 import querystring from './querystring.js'
 import readline from './readline.js'
+import readlinePromises from './readline-promises.js'
 import stream from 'stream'
 import streamPromises from './stream-promises.js'
 import stringDecoder from './string-decoder.js'
@@ -118,6 +120,7 @@ const registry = new Map<string, unknown>(Object.entries({
   perf_hooks: perfHooks,
   querystring,
   readline,
+  'readline/promises': readlinePromises,
   stream,
   'stream/promises': streamPromises,
   string_decoder: stringDecoder,
@@ -131,6 +134,8 @@ const registry = new Map<string, unknown>(Object.entries({
   vm,
   zlib
 }))
+// process.getBuiltinModule, process.binding and process.loadEnvFile read their data from this registry.
+installProcessLookups(registry)
 
 /** Makes `require(name)` (bare or `node:`-prefixed) return `exports`. */
 export function registerBuiltin (name: string, exports: unknown): void {

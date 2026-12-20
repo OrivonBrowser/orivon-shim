@@ -9,6 +9,7 @@ import { EventEmitter } from 'events'
 import { Readable, Writable } from 'stream'
 import { codedError } from '../node-errors.js'
 import { lineSink } from '../wasi/stdio.js'
+import { registerChild, releaseChild } from './pids.js'
 import { fromEventLoop, queueFromEventLoop } from '../uncaught.js'
 import type { OrivonServer } from '../worker/orivon-server.js'
 import { isInternalMessage, type FromWorker, type StreamName, type ToWorker, type WorkerLike } from '../worker/protocol.js'
@@ -26,8 +27,6 @@ export interface ChildOptions {
 }
 
 const SIGNALS: Readonly<Record<number, string>> = { 1: 'SIGHUP', 2: 'SIGINT', 3: 'SIGQUIT', 6: 'SIGABRT', 9: 'SIGKILL', 15: 'SIGTERM' }
-
-let nextPid = 2
 
 function signalName (signal: string | number | undefined): string {
   if (signal === undefined) return 'SIGTERM'
@@ -109,7 +108,7 @@ export class ChildProcess extends EventEmitter {
     // host-routed child's own `attach()` now runs at least a microtask (and,
     // on a slow first connection, much longer) after `spawn()`/`fork()`
     // already handed the caller this object with `pid` still unset.
-    this.pid = nextPid++
+    this.pid = registerChild(this)
   }
 
   /** The Worker is running the child: flush what was written before it existed. */
@@ -235,6 +234,7 @@ export class ChildProcess extends EventEmitter {
   #finish (code: number | null, signal: string | null, emitExit = true): void {
     if (this.#ended) return
     this.#ended = true
+    releaseChild(this.pid)
     this.exitCode = code
     this.signalCode = signal
     const wasConnected = this.connected

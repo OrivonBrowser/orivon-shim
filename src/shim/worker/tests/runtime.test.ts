@@ -191,6 +191,58 @@ describe('runFork', () => {
     expect(parent.posts).toContainEqual({ type: 'ipc', message: { echo: { hello: 1 }, argv: ['node', '/child.js', 'a'], mode: 'test' } })
   })
 
+  it('has the IPC members of a Node child process: the public pair over the internal pair, a channel with ref and unref, empty queues', async () => {
+    const scope = fakeScope()
+    const parent = fakeParent()
+    type Descriptors = Record<string, PropertyDescriptor | undefined>
+    const returned: unknown[] = []
+    let seen: { descriptors: Descriptors, lengths: number[], same: boolean, channel: { ref: () => unknown, unref: () => unknown }, queue: unknown, pending: unknown, connected: unknown } | undefined
+    await runFork(forkStart(await orivonPort()), parent, scope, async () => {
+      const proc = scope.process as unknown as Record<string, unknown> & { send: (...args: unknown[]) => unknown, _send: (...args: unknown[]) => unknown, disconnect: () => unknown, _disconnect: () => unknown, channel: { ref: () => unknown, unref: () => unknown } }
+      const names = ['send', 'disconnect', 'connected', '_send', '_disconnect', 'channel', '_handleQueue', '_pendingMessage']
+      seen = {
+        descriptors: Object.fromEntries(names.map((name) => [name, Object.getOwnPropertyDescriptor(proc, name)])),
+        lengths: [proc.send.length, proc._send.length, proc.disconnect.length, proc._disconnect.length],
+        same: proc.send === proc._send,
+        channel: proc.channel,
+        queue: proc._handleQueue,
+        pending: proc._pendingMessage,
+        connected: proc.connected
+      }
+      // Node 24.11.1 measured in a fork(): `unref()` and `ref()` return nothing.
+      returned.push(proc.channel.unref(), proc.channel.ref())
+      proc._send('through the internal pair')
+    })
+    expect(returned).toEqual([undefined, undefined])
+    for (const [name, descriptor] of Object.entries(seen?.descriptors ?? {})) {
+      expect(descriptor, name).toMatchObject({ enumerable: true, writable: true, configurable: true })
+    }
+    // Node's own arities: send and _send take four, disconnect and _disconnect none; the pairs are two functions.
+    expect(seen?.lengths).toEqual([4, 4, 0, 0])
+    expect(seen?.same).toBe(false)
+    expect([seen?.queue, seen?.pending, seen?.connected]).toEqual([null, null, true])
+    expect([typeof seen?.channel.ref, typeof seen?.channel.unref]).toEqual(['function', 'function'])
+    expect(parent.posts).toContainEqual({ type: 'ipc', message: 'through the internal pair' })
+  })
+
+  it('answers a second disconnect() with an \'error\' event of ERR_IPC_DISCONNECTED, and a send() after it with Channel closed, as Node does', async () => {
+    const scope = fakeScope()
+    const parent = fakeParent()
+    const errors: string[] = []
+    const callbacks: unknown[] = []
+    let returned: unknown[] = []
+    await runFork(forkStart(await orivonPort()), parent, scope, async () => {
+      const proc = scope.process as unknown as { disconnect: () => unknown, send: (message: unknown, callback?: (error: Error | null) => void) => boolean, on: (event: string, listener: (error: Error & { code?: string }) => void) => void, connected: boolean }
+      proc.on('error', (error) => { errors.push(`${String(error.code)}: ${error.message}`) })
+      proc.disconnect()
+      returned = [proc.connected, proc.disconnect(), proc.send('x'), proc.send('y', (error) => { callbacks.push(error?.message) })]
+    })
+    await vi.waitFor(() => { expect(callbacks).toEqual(['Channel closed']) })
+    // Node 24.11.1: the second disconnect and the send without a callback each emit an error; the send with one calls it.
+    expect(errors).toEqual(['ERR_IPC_DISCONNECTED: IPC channel is already disconnected', 'ERR_IPC_CHANNEL_CLOSED: Channel closed'])
+    expect(returned).toEqual([false, undefined, false, false])
+  })
+
   it('sends console output to the parent as stdout and stderr, and keeps the Worker\'s own console', async () => {
     const scope = fakeScope()
     const own: string[] = []
@@ -249,6 +301,8 @@ describe('runFork', () => {
   })
 
   it('installs a global require that esbuild\'s __require finds: a builtin by name, MODULE_NOT_FOUND for any other bare name', async () => {
+    // The app's own folder, which a bare name is looked for in and not found.
+    vi.stubGlobal('orivon', { fs: { readFileSync: () => { throw Object.assign(new Error('missing'), { name: 'OrivonError', code: 'notFound', platformCode: 'ENOENT' }) } } })
     const scope = fakeScope()
     const parent = fakeParent()
     let seen: { path: unknown, code: unknown } | undefined
@@ -258,6 +312,7 @@ describe('runFork', () => {
       try { require('bufferutil') } catch (error) { code = (error as { code?: string }).code }
       seen = { path: typeof (require('path') as { join: unknown }).join, code }
     })
+    vi.unstubAllGlobals()
     expect(seen).toEqual({ path: 'function', code: 'MODULE_NOT_FOUND' })
   })
 
@@ -332,6 +387,7 @@ describe('runFork', () => {
     expect(seen?.versions['node']).toBe(NODE_IDENTITY.node)
     expect(seen?.version).toBe(`v${NODE_IDENTITY.node}`)
     expect(seen?.release.name).toBe('node')
+    expect(Object.keys(seen?.versions ?? {})).toEqual(Object.keys(NODE_IDENTITY.versions))
     expect(seen?.platform).toBe('linux')
     expect(seen?.arch).toBe('x64')
     expect('browser' in (seen ?? {})).toBe(false)
@@ -400,6 +456,34 @@ describe('runFork', () => {
     expect(fired).toBe(true)
   })
 
+  it('lets go of the channel at channel.unref() whatever listens, and holds it at channel.ref() whatever listens, as Node does', async () => {
+    type Proc = { on: (event: string, listener: () => void) => void, off: (event: string, listener: () => void) => void, channel: { ref: () => void, unref: () => void } }
+    // Node 24.11.1, each case run in a fork(): [setup, whether the child ends on its own].
+    const cases: Array<[string, (proc: Proc, later: (run: () => void) => void) => void, boolean]> = [
+      ['a listener and unref', (proc) => { proc.on('message', () => {}); proc.channel.unref() }, true],
+      ['ref with no listener', (proc) => { proc.channel.ref() }, false],
+      ['unref, then a listener', (proc, later) => { proc.channel.unref(); later(() => { proc.on('message', () => {}) }) }, true],
+      ['a listener, unref, ref, unref', (proc) => { proc.on('message', () => {}); proc.channel.unref(); proc.channel.ref(); proc.channel.unref() }, true],
+      ['a listener, unref, then it goes and comes back', (proc, later) => { const listener = (): void => {}; proc.on('message', listener); proc.channel.unref(); later(() => { proc.off('message', listener); proc.on('message', listener) }) }, true],
+      ['a listener, ref, then it goes', (proc) => { const listener = (): void => {}; proc.on('message', listener); proc.channel.ref(); proc.off('message', listener) }, false]
+    ]
+    for (const [name, setup, ends] of cases) {
+      const scope = fakeScope()
+      const parent = fakeParent()
+      await runFork(forkStart(await orivonPort()), parent, scope, async () => {
+        setup(scope.process as unknown as Proc, (run) => { scope.setTimeout?.(run, 10) })
+      })
+      if (ends) {
+        await vi.waitFor(() => { expect(parent.posts.at(-1), name).toEqual({ type: 'exit', code: 0, signal: null }) })
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, 60))
+        expect(parent.posts.some((post) => post.type === 'exit'), name).toBe(false)
+        parent.send({ type: 'disconnect' })
+        await vi.waitFor(() => { expect(parent.posts.at(-1), name).toEqual({ type: 'exit', code: 0, signal: null }) })
+      }
+    }
+  })
+
   it('serialises messages as JSON by default, dropping what JSON drops', async () => {
     const scope = fakeScope()
     const parent = fakeParent()
@@ -417,6 +501,85 @@ describe('runFork', () => {
     })
     expect(parent.posts.filter((post) => post.type === 'exit')).toEqual([{ type: 'exit', code: 4, signal: null }])
     expect(scope.closed()).toBe(true)
+  })
+
+  it('runs process.exit as Node does: the code is set, \'exit\' is emitted once with _exiting true, and the child ends with the code the listeners left', async () => {
+    const scope = fakeScope()
+    const parent = fakeParent()
+    const seen: unknown[] = []
+    await runFork(forkStart(await orivonPort()), parent, scope, async () => {
+      const proc = scope.process as unknown as { exit: (code?: number) => never, on: (event: string, listener: (code: number) => void) => void, _exiting: boolean, exitCode: number | undefined }
+      proc.on('exit', (code) => { seen.push([code, proc._exiting]); proc.exitCode = 6 })
+      proc.exit(4)
+    })
+    expect(seen).toEqual([[4, true]])
+    expect(parent.posts.filter((post) => post.type === 'exit')).toEqual([{ type: 'exit', code: 6, signal: null }])
+  })
+
+  it('ends a fork with the exit code Node gives it: the low eight bits, so 256 is 0 and -1 is 255', async () => {
+    // Node 24.11.1, fork(): exit(256) ends with 0, exit(-1) with 255, reallyExit(5) with 5.
+    for (const [call, expected] of [['exit(256)', 0], ['exit(-1)', 255], ['reallyExit(5)', 5], ['reallyExit(257)', 1]] as const) {
+      const scope = fakeScope()
+      const parent = fakeParent()
+      await runFork(forkStart(await orivonPort()), parent, scope, async () => {
+        const proc = scope.process as unknown as Record<string, (code: number) => never>
+        const [method, argument] = call.slice(0, -1).split('(') as [string, string]
+        proc[method]?.(Number(argument))
+      })
+      expect(parent.posts.filter((post) => post.type === 'exit'), call).toEqual([{ type: 'exit', code: expected, signal: null }])
+    }
+  })
+
+  it('ends a fork with no \'exit\' event for reallyExit, and with the signal SIGABRT and no code for abort, as Node does', async () => {
+    for (const [method, expected] of [['reallyExit', { type: 'exit', code: 3, signal: null }], ['abort', { type: 'exit', code: null, signal: 'SIGABRT' }]] as const) {
+      const scope = fakeScope()
+      const parent = fakeParent()
+      const seen: string[] = []
+      await runFork(forkStart(await orivonPort()), parent, scope, async () => {
+        const proc = scope.process as unknown as Record<string, (code?: number) => never> & { on: (event: string, listener: () => void) => void }
+        proc.on('exit', () => seen.push('exit'))
+        proc[method]?.(3)
+      })
+      expect(seen, method).toEqual([])
+      expect(parent.posts.filter((post) => post.type === 'exit'), method).toEqual([expected])
+      expect(scope.closed(), method).toBe(true)
+    }
+  })
+
+  it('ends a fork that signals its own pid, with the signal and no code and no \'exit\' event, and runs the listeners of a signal it holds', async () => {
+    const scope = fakeScope()
+    const parent = fakeParent()
+    const seen: unknown[] = []
+    await runFork(forkStart(await orivonPort()), parent, scope, async () => {
+      const proc = scope.process as unknown as { kill: (pid: number, signal?: string) => true, pid: number, on: (event: string, listener: (...args: unknown[]) => void) => void }
+      proc.on('exit', () => seen.push('exit'))
+      proc.on('SIGUSR2', (...args) => { seen.push(args) })
+      proc.kill(proc.pid, 'SIGUSR2')
+      seen.push('sent')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      proc.kill(proc.pid, 'SIGTERM')
+    })
+    expect(parent.posts.filter((post) => post.type === 'exit')).toEqual([{ type: 'exit', code: null, signal: 'SIGTERM' }])
+    // Node 24.11.1: the listener is called with the name and the number, later, and the signal that ends the child skips 'exit'.
+    expect(seen).toEqual(['sent', ['SIGUSR2', 12]])
+  })
+
+  it('starts in the directory it was given, keeps its own after chdir, and reads it from cwd()', async () => {
+    const scope = fakeScope()
+    const parent = fakeParent()
+    const seen: string[] = []
+    // A Worker with no synchronous channel cannot ask whether the folder is there, and takes it as given.
+    vi.stubGlobal('orivon', {})
+    await runFork({ ...forkStart(await orivonPort()), cwd: '/orivon/app/work' }, parent, scope, async () => {
+      const proc = scope.process as unknown as { cwd: () => string, chdir: (directory: string) => void }
+      seen.push(proc.cwd())
+      proc.chdir('inner')
+      seen.push(proc.cwd())
+      proc.chdir('..')
+      seen.push(proc.cwd())
+    })
+    vi.unstubAllGlobals()
+    expect([seen, output(parent, 'stderr')]).toEqual([['/orivon/app/work', '/orivon/app/work/inner', '/orivon/app/work'], ''])
   })
 
   it('ends with code 1 and the stack on stderr when the module throws, as a Node child does', async () => {
@@ -448,6 +611,36 @@ describe('runFork', () => {
     })
     scope.dispatch(Object.assign(new Event('error', { cancelable: true }), { error: new Error('later') }))
     expect(seen).toHaveLength(1)
+    expect(parent.posts.some((post) => post.type === 'exit')).toBe(false)
+  })
+
+  it('gives an uncaught error to the capture callback and the monitor, and to no uncaughtException listener, as in Node', async () => {
+    const scope = fakeScope()
+    const parent = fakeParent()
+    const heard: Array<[string, unknown]> = []
+    await runFork(forkStart(await orivonPort()), parent, scope, async () => {
+      const proc = scope.process as unknown as { on: (event: string, listener: (error: unknown) => void) => void, setUncaughtExceptionCaptureCallback: (callback: (error: unknown) => void) => void }
+      proc.setUncaughtExceptionCaptureCallback((error) => { heard.push(['capture', error]) })
+      proc.on('uncaughtException', (error) => { heard.push(['listener', error]) })
+      proc.on('uncaughtExceptionMonitor', (error) => { heard.push(['monitor', error]) })
+    })
+    const later = new Error('later')
+    scope.dispatch(Object.assign(new Event('error', { cancelable: true }), { error: later }))
+    expect(heard).toEqual([['monitor', later], ['capture', later]])
+    expect(parent.posts.some((post) => post.type === 'exit')).toBe(false)
+  })
+
+  it('names an unhandled rejection \'unhandledRejection\' to an uncaughtException listener, as Node does', async () => {
+    const scope = fakeScope()
+    const parent = fakeParent()
+    const seen: unknown[][] = []
+    await runFork(forkStart(await orivonPort()), parent, scope, async () => {
+      (scope.process as unknown as { on: (event: string, listener: (...args: unknown[]) => void) => void }).on('uncaughtException', (...args) => { seen.push(args) })
+    })
+    const reason = new Error('rejected')
+    scope.dispatch(Object.assign(new Event('unhandledrejection', { cancelable: true }), { reason }))
+    scope.dispatch(Object.assign(new Event('error', { cancelable: true }), { error: reason }))
+    expect(seen).toEqual([[reason, 'unhandledRejection'], [reason, 'uncaughtException']])
     expect(parent.posts.some((post) => post.type === 'exit')).toBe(false)
   })
 })

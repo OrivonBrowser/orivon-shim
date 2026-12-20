@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
-import { once } from 'node:events'
+import { EventEmitter as NodeEmitter, once } from 'node:events'
 import { connect, createServer as createRealServer, type Server as RealServer } from 'node:net'
 import { format as nodeFormat, inspect as nodeInspect, types as nodeTypes } from 'node:util'
 import { pathToFileURL as nodePathToFileURL } from 'node:url'
@@ -19,12 +19,15 @@ import { setTimeout as nodeSleep } from 'node:timers/promises'
 import { randomFillSync as nodeRandomFillSync } from 'node:crypto'
 import { constants as nodeBufferConstants } from 'node:buffer'
 import { afterEach, describe, expect, it } from 'vitest'
+import { installGlobals, NODE_IDENTITY, VIRTUAL_ROOT, VIRTUAL_TMPDIR, type GlobalsTarget } from '../globals.js'
 import { createServerFactory } from '../net/server.js'
 import { createServer as createHttpServer, kListen } from '../http/server.js'
 import { listenViaRealSocket } from './support/real-tcp-listen.js'
 import { fetchFrom, rawExchange, stopServers } from './support/http-server-harness.js'
 import { pageStream } from './support/page-stream.js'
 import { loadSurface } from './support/support-surface.js'
+import { inNode as replInNode, inShim as replInShim, type Context as ReplContext } from '../repl/tests/repl-support.js'
+import { inNode as domainInNode, inShim as domainInShim, withPage as withDomainPage } from '../polyfills/tests/domain-support.js'
 
 const require = createRequire(import.meta.url)
 const sleep = async (ms: number): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, ms)) }
@@ -41,6 +44,12 @@ async function freePort (): Promise<number> {
 /** What a promise does in the next 60 ms. */
 async function fate (promise: Promise<unknown>): Promise<'resolved' | 'rejected' | 'pending'> {
   return await Promise.race([promise.then(() => 'resolved' as const, () => 'rejected' as const), sleep(60).then(() => 'pending' as const)])
+}
+
+/** The note of the `events` row that holds `EventEmitter` and `once`. */
+function eventEmitterRowNote (): string {
+  const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ runtime: string, name: string, rows: Array<{ members: string[], note: string }> }> }
+  return table.modules.find((module) => module.runtime === 'node' && module.name === 'events')?.rows.find((row) => row.members.includes('once'))?.note ?? ''
 }
 
 const closed: RealServer[] = []
@@ -203,10 +212,89 @@ describe('where a member works but not as Node does', () => {
     expect([readable.map, readable.toArray, readable.closed]).toEqual([undefined, undefined, undefined])
   })
 
-  it('events.once ignores a signal that is already aborted, where Node rejects', async () => {
-    const { EventEmitter, once: shimOnce } = require('events/') as { EventEmitter: new () => object, once: (emitter: object, name: string, options?: object) => Promise<unknown> }
-    expect(await fate(shimOnce(new EventEmitter(), 'x', { signal: AbortSignal.abort() }))).toBe('pending')
-    expect(await fate(once(new (await import('node:events')).EventEmitter(), 'x', { signal: AbortSignal.abort() }))).toBe('rejected')
+  it('EventEmitter words the error of an unheard \'error\' event with util.inspect, which writes many values otherwise than Node, and its row names each', async () => {
+    const { EventEmitter: ShimEmitter } = await import('../polyfills/events.js')
+    const { inspect } = await import('../polyfills/util.js')
+    const note = eventEmitterRowNote()
+    class Plain { a = 1 }
+    const cycle: Record<string, unknown> = { a: 1 }
+    cycle.self = cycle
+    const emitted = (Emitter: new () => { emit: (name: string, value: unknown) => boolean }, value: unknown): { code: string, message: string, context: unknown } => {
+      try { new Emitter().emit('error', value) } catch (error) { return error as { code: string, message: string, context: unknown } }
+      throw new Error('an unheard error event did not throw')
+    }
+    // Each value, with the words the row uses for it.
+    const differing: Array<[string, unknown]> = [
+      ['a string holding a single quote', 'can\'t connect'],
+      ['a string holding both kinds of quote', 'it\'s "quoted"'],
+      ['`-0`', -0],
+      ['a bigint', 10n],
+      ['a symbol', Symbol('s')],
+      ['a `Date`', new Date(0)],
+      ['a `Map`', new Map([[1, 2]])],
+      ['a `Set`', new Set([1])],
+      ['a typed array', new Uint8Array([1, 2])],
+      ['a boxed primitive', new Number(1)],
+      ['an object with no prototype', Object.assign(Object.create(null) as object, { a: 1 })],
+      ['an object with symbol keys', { [Symbol('k')]: 1 }],
+      ['a cycle', cycle],
+      ['a `Promise`', Promise.resolve(1)],
+      ['a `WeakMap`', new WeakMap()],
+      ['a class instance', new Plain()],
+      ['a class itself', class Itself {}],
+      ['an anonymous function', () => 1],
+      ['an array of more than 6 numbers', [1, 2, 3, 4, 5, 6, 7, 8]]
+    ]
+    for (const [words, value] of differing) {
+      const shim = emitted(ShimEmitter as never, value)
+      const node = emitted(NodeEmitter as never, value)
+      expect([words, shim.code, Object.is(shim.context, value)]).toEqual([words, node.code, true])
+      expect(shim.message).toBe(`Unhandled error. (${inspect(value)})`)
+      expect(node.message).toBe(`Unhandled error. (${nodeInspect(value)})`)
+      expect([words, shim.message]).not.toEqual([words, node.message])
+      expect([words, note.includes(words)]).toEqual([words, true])
+    }
+    const equal: Array<[string, unknown]> = [
+      ['a string with no single quote', 'say "hi"'],
+      ['a number but `-0`', -5],
+      ['a boolean', true],
+      ['`null`', null],
+      ['`undefined`', undefined],
+      ['a regular expression', /x/g],
+      ['a named function', function named () {}],
+      ['a short plain object or array', { a: [1, 'b', null] }]
+    ]
+    for (const [words, value] of equal) {
+      expect([words, emitted(ShimEmitter as never, value).message]).toEqual([words, emitted(NodeEmitter as never, value).message])
+      expect([words, note.includes(words)]).toEqual([words, true])
+    }
+  })
+
+  it('events.once does not hear an abort of its signal that an earlier listener stopped with stopImmediatePropagation, on any emitter, nor an event on an EventTarget so stopped, where Node does', async () => {
+    const { once: shimOnce, EventEmitter: ShimEmitter } = await import('../polyfills/events.js')
+    const stopped = async (wait: (target: EventTarget) => Promise<unknown>): Promise<'resolved' | 'rejected' | 'pending'> => {
+      const target = new EventTarget()
+      target.addEventListener('x', (event) => event.stopImmediatePropagation())
+      const outcome = fate(wait(target))
+      target.dispatchEvent(new Event('x'))
+      return await outcome
+    }
+    expect(await stopped(async (target) => await shimOnce(target as never, 'x'))).toBe('pending')
+    expect(await stopped(async (target) => await once(target, 'x'))).toBe('resolved')
+    const signalStopped = async (wait: (emitter: unknown, signal: AbortSignal) => Promise<unknown>, emitter: unknown): Promise<'resolved' | 'rejected' | 'pending'> => {
+      const controller = new AbortController()
+      controller.signal.addEventListener('abort', (event) => event.stopImmediatePropagation())
+      const outcome = fate(wait(emitter, controller.signal))
+      controller.abort()
+      return await outcome
+    }
+    const shimWait = async (emitter: unknown, signal: AbortSignal): Promise<unknown> => await shimOnce(emitter as never, 'y', { signal })
+    const nodeWait = async (emitter: unknown, signal: AbortSignal): Promise<unknown> => await once(emitter as never, 'y', { signal })
+    expect(await signalStopped(shimWait, new EventTarget())).toBe('pending')
+    expect(await signalStopped(nodeWait, new EventTarget())).toBe('rejected')
+    expect(await signalStopped(shimWait, new (ShimEmitter as never as new () => object)())).toBe('pending')
+    expect(await signalStopped(nodeWait, new NodeEmitter())).toBe('rejected')
+    expect(eventEmitterRowNote()).toContain('whatever the emitter')
   })
 
   it('string_decoder strips a byte order mark and keeps the name ucs2', async () => {
@@ -287,12 +375,33 @@ describe('where a member works but not as Node does', () => {
     expect(() => new (def.ChildProcess as new () => unknown)()).toThrow(TypeError)
   })
 
-  it('process.exit emits exit and then throws on a page', async () => {
+  it('process.exit emits exit with the code and then throws on a page, where Node ends with that code; reallyExit and abort throw without the event', async () => {
     const { def } = await loadSurface('process')
     const seen: unknown[] = []
     ;(def.on as (name: string, listener: (code: number) => void) => void)('exit', (code) => seen.push(code))
     expect(() => (def.exit as (code: number) => void)(3)).toThrow(/cannot end its own process/)
     expect(seen).toEqual([3])
+    // Node runs the same sequence, then ends with the code as its status.
+    const node = spawnSync(process.execPath, ['-e', "process.on('exit', (code) => console.log('exit', code)); process.exit(3)"], { encoding: 'utf8' })
+    expect([node.status, node.stdout]).toEqual([3, 'exit 3\n'])
+    // A second exit() on the page throws again and does not emit the event again, as Node's `_exiting` keeps it to one.
+    expect(() => (def.exit as () => void)()).toThrow(/cannot end its own process/)
+    expect(seen).toEqual([3])
+    // reallyExit is exit without the event and abort ends without it too: Node ends at once, with a status or SIGABRT.
+    expect(() => (def.reallyExit as (code: number) => void)(5)).toThrow(expect.objectContaining({ api: 'process.exit', code: 'ERR_ORIVON_PROCESS_EXIT' }))
+    expect(() => (def.abort as () => void)()).toThrow(expect.objectContaining({ api: 'process.abort', code: 'ERR_ORIVON_PROCESS_EXIT' }))
+    expect(seen).toEqual([3])
+  })
+
+  it('process.exitCode takes what Node accepts and refuses what it refuses, in Node\'s words', () => {
+    // The same assignments, as text so both sides run the same lines: the value read back, or the error's code and message.
+    const attempts = ['2', "'4'", '1.5', "'x'", '-1', '2 ** 40', '2 ** 31', 'null', 'true', '({})', "''", "' 7 '", '256', 'NaN', 'Infinity', "'0x10'", 'undefined', '[3]']
+    const body = `const out = []; for (const text of ${JSON.stringify(attempts)}) { try { process.exitCode = eval(text); out.push(process.exitCode) } catch (error) { out.push(error.name + ' [' + error.code + ']: ' + error.message) } } process.exitCode = undefined; return out`
+    const node = spawnSync(process.execPath, ['-e', `console.log(JSON.stringify((() => {${body}})()))`], { encoding: 'utf8' })
+    const target: GlobalsTarget = {}
+    installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }, target)
+    const shim = new Function('process', body)(target.process) as unknown[]
+    expect(JSON.parse(JSON.stringify(shim))).toEqual(JSON.parse(node.stdout))
   })
 })
 
@@ -503,5 +612,65 @@ function evaluateMethod (session: { post (...args: unknown[]): void }, method: s
 }
 
 // missing-d
+
+describe('domain follows what async_hooks reports, and a page reports less than Node', () => {
+  const PROMISES = `
+    const d = domain.create()
+    d.run(() => {
+      Promise.resolve().then(() => log('then carried', domain.active === d))
+      ;(async () => { await null; log('await carried', domain.active === d) })()
+    })`
+
+  it('a promise continuation and an await carry the domain in Node, and in a page they do not', async () => {
+    const node = domainInNode(PROMISES)
+    const page = await domainInShim(PROMISES)
+    expect([...node.log].sort()).toEqual(['await carried true', 'then carried true'])
+    expect([...page.log].sort()).toEqual(['await carried false', 'then carried false'])
+  })
+
+  it('an error thrown from a timer\'s callback is thrown at whoever runs the timer, and no domain hears it', async () => {
+    // The page's timers over a function the test runs by hand: what the callback throws leaves it, where Node hands it to process._fatalException.
+    const callbacks: Array<() => void> = []
+    const heard: string[] = []
+    const thrown = await withDomainPage(async (page) => {
+      const domain = (await import('../polyfills/domain.js')).default
+      const d = domain.create()
+      d.on('error', (e: Error) => heard.push(e.message))
+      d.run(() => { globalThis.setTimeout(() => { throw new Error('from a timer') }, 1) })
+      let error: unknown
+      try { callbacks.at(-1)?.() } catch (e) { error = e }
+      expect(page.crashes).toEqual([])
+      return (error as Error | undefined)?.message
+    }, 0, { setTimeout: (callback: () => void) => callbacks.push(callback), clearTimeout: () => {} })
+    expect(thrown).toBe('from a timer')
+    expect(heard).toEqual([])
+    const node = domainInNode("const d = domain.create(); d.on('error', (e) => log('heard', e.message)); d.run(() => { setTimeout(() => { throw new Error('from a timer') }, 1) })")
+    expect(node.log).toEqual(['heard from a timer'])
+  })
+})
+
+describe('repl runs in the page\'s realm, and says so', () => {
+  const session = async ({ repl, input, output, send, log }: ReplContext): Promise<void> => {
+    const server = repl.start({ input, output, terminal: false, prompt: '> ' })
+    for (const line of ['var kept = 1', 'let gone = 2', 'kept', 'typeof gone']) await send(line + '\n')
+    log(typeof (server as unknown as { context: object }).context)
+  }
+
+  it('a var outlives its line in Node and in the page, and a let outlives it in Node only', async () => {
+    const node = await replInNode(session)
+    const page = await replInShim(session)
+    expect(node.out).toContain("> 1\n> 'number'\n")
+    expect(page.out).toContain('> 1\n> \'undefined\'\n')
+  })
+
+  it('the strict mode of a page keeps no var either', async () => {
+    const strict = async ({ repl, input, output, send }: ReplContext): Promise<void> => {
+      repl.start({ input, output, terminal: false, prompt: '> ', replMode: repl.REPL_MODE_STRICT })
+      for (const line of ['var strictKept = 1', 'typeof strictKept']) await send(line + '\n')
+    }
+    expect((await replInNode(strict)).out).toContain("'number'")
+    expect((await replInShim(strict)).out).toContain("'undefined'")
+  })
+})
 
 // missing-e

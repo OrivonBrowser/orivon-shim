@@ -159,15 +159,15 @@ of a folder a recursive read met, and until it ends they throw `ERR_DIR_CONCURRE
 their turn. Once `close()` has been asked, a read made after it is rejected `ERR_DIR_CLOSED` (Node's queued read throws it from its queue
 and the promise never settles). Node also refuses the synchronous calls while its handle fetches a batch from the folder, which this does not.
 
-**A `FileHandle` is kept open by the calls and streams that use it** (`handle.ts`, `web-stream.ts`, `lines.ts`). As in Node, each call on a
+**A `FileHandle` is kept open by the calls and streams that use it** (`handle.ts`, `web-stream.ts`). As in Node, each call on a
 handle holds a claim on it, and so does a stream made over it; `close()` gives up the handle's own claim and the file closes when the last one
 goes, so a write begun before the close is on disk when it resolves. `fd` is `-1` from then on, and any later call fails `EBADF` with the name of
 the call (`Error('file closed')`, as Node words it). `close` is an own property of the handle, as Node's is, so it works taken off the handle,
 and a second `close` resolves. `createReadStream` and `createWriteStream` make the page's `ReadStream` and `WriteStream` over the handle
 (`fd` is the handle, `autoClose` as the option says), `readableWebStream` is a byte `ReadableStream` that reads the handle's position in
-16 KiB chunks, and `readLines` is the lines of that read stream in a small `readline.Interface` look-alike (`on('line')`, `on('close')`,
-`close`, `pause`, `resume`, `for await`, `input`, `closed`), split at `\n`, `\r\n` and a lone `\r` and ending the last line without a
-newline. It has no prompt, history, `question` or terminal. `readv` is `fs.readv`'s one read split across the views; `chown` and `chmod`
+16 KiB chunks, and `readLines` is `new Interface({ input: this.createReadStream(options), crlfDelay: Infinity })` of the class Node's internal readline module
+names `Interface`, as Node's is: the readline module's own interface over the handle's read stream, with its prompt and events and no
+`question`, which splits at `\n`, `\r\n` and a lone `\r` and ends the last line without a newline. `readv` is `fs.readv`'s one read split across the views; `chown` and `chmod`
 check their arguments and set nothing, `utimes` keeps the times as `futimes` does, `datasync` is `sync`, and `getAsyncId` is a count of
 handles, since there are no async hooks behind it. `tests/handle-members.test.ts`, `handle-closed.test.ts`, `handle-web-stream.test.ts`,
 `handle-streams.test.ts` and `handle-read-lines.test.ts` run each member beside Node's.
@@ -426,3 +426,8 @@ synchronous stream's descriptor lives in the table `fs.close` does not read, so 
 an `fsync` error there. `fsync: true` and a synchronous `flushSync` call `fs.fsyncSync`. What Node 24.11.1 does wrong is kept:
 `contentMode: 'buffer'` loses its first chunk and then stops with a `TypeError`, and `periodicFlush` flushes with a null callback,
 which throws on every beat; both are the version's own, and the tests run Node's class beside this one to hold them equal.
+
+**A relative path is read from the working directory `process.chdir` set** (`paths.ts`'s `againstWorkingDirectory`), made absolute
+and confined as any other path, so `..` after a `chdir('sub')` can never leave the app's files. The directory is `process.cwd()`
+when that names a folder below the root; at the root, or outside it (a `process` that is not the shim's, as under Node's own test
+runner), a relative path is read from the root. `glob.ts` and `cp-options.ts` resolve a relative path from the root themselves, so a `glob` pattern and `cp`'s check of a folder copied into itself do not follow a `chdir`.

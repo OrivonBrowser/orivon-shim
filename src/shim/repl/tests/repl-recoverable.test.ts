@@ -1,0 +1,58 @@
+// What the REPL counts as an unfinished input, held to Node 24.11.1: 80 inputs, each typed alone into Node's REPL and into
+// the page's, and what each left (a continuation prompt for an input that wants more, an error for one that never will)
+// compared. Also `Recoverable` and `isValidSyntax`.
+
+import { describe, expect, it } from 'vitest'
+import nodeReplTyped from 'node:repl'
+import { inNode, inShim, withoutFrames, type Context } from './repl-support.js'
+
+// The members of Node's module that its types leave out.
+const nodeRepl = nodeReplTyped as typeof nodeReplTyped & { isValidSyntax: (code: string) => boolean, builtinModules: string[], _builtinLibs: string[] }
+
+const INPUTS = [
+  '{', '{ a: 1', '({', '(', '[', '[1,', 'function f () {', 'function f (', 'if (x) {', 'if (', 'for (;;) {', 'while (', 'try {', 'try { } catch (e) {', 'class A {', 'class A extends', 'let a =', 'var a =', 'const b', 'a +', 'a ||', '"abc', "'abc", '"abc\\', '`abc', '`abc ${', '`abc ${1}', '/* open', '/* a */ /*', '// line comment', '1 +', '1 *', 'x =>', '(a, b) =>', 'async () => {', 'async function g () {', 'function* h () {', 'switch (x) {', 'switch (x) { case 1:', 'do {', 'do { } while (', 'new', 'new Foo(', 'foo(', 'foo(1,', 'foo(1, 2', 'a.', 'a?.', 'a[', 'a[0', '2e', '0x', 'x = {', '/ab', '/ab/g.', 'return', 'throw', 'throw new', 'var', 'let', 'const', 'import', 'export', 'await', 'yield', 'typeof', 'void', 'delete', 'in', ')', '}', ']', '1 1', 'a b', 'var 1', '"a" "b"', '({ a: 1 })', '[1, 2]', 'function () {}', 'foo = [']
+
+describe('which inputs want more, beside Node 24.11.1', () => {
+  it('has 80 inputs', () => { expect(INPUTS).toHaveLength(80) })
+
+  it('answers each input as Node does', async () => {
+    const mismatches: string[] = []
+    for (const code of INPUTS) {
+      const session = async ({ repl, input, output, send }: Context): Promise<void> => {
+        repl.start({ input, output, terminal: false, prompt: '> ' })
+        await send(code + '\n', 8)
+      }
+      const node = withoutFrames(await inNode(session))
+      const shim = withoutFrames(await inShim(session))
+      if (JSON.stringify(shim) !== JSON.stringify(node)) mismatches.push(`${JSON.stringify(code)}: node ${JSON.stringify(node.out)} shim ${JSON.stringify(shim.out)}`)
+    }
+    expect(mismatches).toEqual([])
+  }, 120000)
+})
+
+describe('Recoverable and isValidSyntax', () => {
+  it('Recoverable is a function that makes a SyntaxError holding the error it stands for', async () => {
+    const shim = (await import('../repl.js')).default as unknown as typeof nodeRepl
+    const inner = new SyntaxError('inner')
+    const r = new shim.Recoverable(inner)
+    const n = new nodeRepl.Recoverable(inner)
+    expect([r instanceof SyntaxError, r instanceof Error, r.err === inner, typeof shim.Recoverable, shim.Recoverable.name, shim.Recoverable.length, Object.keys(r), Object.getPrototypeOf(shim.Recoverable) === SyntaxError])
+      .toEqual([n instanceof SyntaxError, n instanceof Error, n.err === inner, typeof nodeRepl.Recoverable, nodeRepl.Recoverable.name, nodeRepl.Recoverable.length, Object.keys(n), Object.getPrototypeOf(nodeRepl.Recoverable) === SyntaxError])
+  })
+
+  it('isValidSyntax answers as Node does', async () => {
+    const shim = (await import('../repl.js')).default as unknown as typeof nodeRepl
+    const cases = ['1 + 1', '{ a: 1 }', 'var = 1', 'await x', '{', 'a ? b : c', 'x => x', '({', '@', 'let a = 1; let a = 2', '']
+    expect(cases.map((c) => shim.isValidSyntax(c))).toEqual(cases.map((c) => nodeRepl.isValidSyntax(c)))
+  })
+
+  it('the module has the names Node\'s has, with the same modes', async () => {
+    const shim = (await import('../repl.js')).default as unknown as typeof nodeRepl
+    expect(Object.keys(shim)).toEqual(Object.keys(nodeRepl))
+    expect([typeof shim.REPL_MODE_SLOPPY, typeof shim.REPL_MODE_STRICT, String(shim.REPL_MODE_SLOPPY), String(shim.REPL_MODE_STRICT)]).toEqual([typeof nodeRepl.REPL_MODE_SLOPPY, typeof nodeRepl.REPL_MODE_STRICT, String(nodeRepl.REPL_MODE_SLOPPY), String(nodeRepl.REPL_MODE_STRICT)])
+    expect(Object.getOwnPropertyDescriptor(shim, 'builtinModules')?.enumerable).toBe(false)
+    expect(Object.getOwnPropertyDescriptor(shim, '_builtinLibs')?.enumerable).toBe(false)
+    expect(shim.builtinModules).toBe(shim._builtinLibs)
+    expect(shim.builtinModules.every((name) => name[0] !== '_' && !name.startsWith('node:'))).toBe(true)
+  })
+})

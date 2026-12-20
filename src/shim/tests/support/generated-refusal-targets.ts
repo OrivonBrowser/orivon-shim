@@ -63,14 +63,7 @@ export const REFUSAL_TARGETS: readonly RefusalTarget[] = [
     classifyImportName: 'otherTtyMember',
     classifyExpr: 'otherTtyMember'
   },
-  {
-    specifier: 'readline',
-    sourceModule: 'polyfills/readline.js',
-    generatedFile: 'polyfills/generated/readline.ts',
-    classifyModule: 'polyfills/readline.js',
-    classifyImportName: 'otherReadlineMember',
-    classifyExpr: 'otherReadlineMember'
-  },
+  generic('readline', 'polyfills/readline.js', 'polyfills/generated/readline.ts'),
   {
     specifier: 'http2',
     sourceModule: 'polyfills/http2.js',
