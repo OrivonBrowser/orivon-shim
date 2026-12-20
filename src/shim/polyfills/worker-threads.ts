@@ -20,11 +20,8 @@ import { lockManager } from './worker-locks.js'
 
 const registered = (globalThis as unknown as Record<symbol, WorkerThreadsGlobals | undefined>)[WORKER_THREADS_SYMBOL]
 
-// workers-a
 export { Worker }
 export const threadId = registered?.threadId ?? 0
-
-// workers-b
 export const isMainThread = registered === undefined
 export const isInternalThread = false
 // `''` on the page and in a forked child, the thread's `name` option (or `WorkerThread`) in a thread.
@@ -45,7 +42,6 @@ export function setEnvironmentData (key: unknown, value: unknown): void {
   else environmentDataOf().set(key, value)
 }
 
-// workers-c
 export { isMarkedAsUntransferable, markAsUntransferable, markAsUncloneable, receiveMessageOnPort }
 
 /** The page, or a forked child's main, answers the messages its threads post up; a thread's own runtime set up its end. */
@@ -66,6 +62,9 @@ export class MessageChannel {
 
 export const MessagePort = NodeMessagePort
 
+// Kept under Node's names: a bundle renames a class whose name another module of the bundle already holds (`MessageChannel2`, `BroadcastChannel2`).
+Object.defineProperty(MessageChannel, 'name', { value: 'MessageChannel', configurable: true })
+
 const PlatformBroadcastChannel = globalThis.BroadcastChannel as typeof globalThis.BroadcastChannel | undefined
 /** The platform's, refusing a value that holds an object marked uncloneable before it posts, as Node's does; the platform's own `postMessage` and `structuredClone` never read the mark. */
 export const BroadcastChannel = (PlatformBroadcastChannel === undefined
@@ -76,6 +75,7 @@ export const BroadcastChannel = (PlatformBroadcastChannel === undefined
       super.postMessage(message)
     }
   }) as typeof globalThis.BroadcastChannel
+if (BroadcastChannel !== undefined) Object.defineProperty(BroadcastChannel, 'name', { value: 'BroadcastChannel', configurable: true })
 
 export function moveMessagePortToContext (): never {
   throw refuseShim('worker_threads.moveMessagePortToContext', 'unimplemented',
@@ -86,11 +86,8 @@ export function moveMessagePortToContext (): never {
 export * from './generated/worker-threads.js'
 
 export default nodeModule('worker_threads', {
-  // workers-a
   Worker,
   threadId,
-
-  // workers-b
   isMainThread,
   isInternalThread,
   threadName,
@@ -101,8 +98,6 @@ export default nodeModule('worker_threads', {
   SHARE_ENV,
   getEnvironmentData,
   setEnvironmentData,
-
-  // workers-c
   markAsUntransferable,
   isMarkedAsUntransferable,
   markAsUncloneable,

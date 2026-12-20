@@ -44,7 +44,6 @@ export interface ThreadResourceLimits {
 /** Imports an app module as a `worker_threads` thread: Node's `process`, minus IPC, plus `parentPort` and `workerData`. */
 export interface ThreadStart {
   readonly type: 'thread'
-  // workers-a
   /** Absolute URL of the module; a blob Worker has no base URL of the app's. */
   readonly url: string
   readonly argv: readonly string[]
@@ -65,7 +64,6 @@ export interface ThreadStart {
   /** The counter every thread of the process takes ids from, where the site is cross-origin isolated. */
   readonly idCounter?: SharedArrayBuffer
 
-  // workers-b
   readonly workerData: unknown
   /** What `threadName` reads in the thread: the `name` option, trimmed, or `WorkerThread`. */
   readonly name: string
@@ -75,8 +73,6 @@ export interface ThreadStart {
   readonly environmentData: ReadonlyMap<unknown, unknown>
   /** The thread's end of a `MessageChannel` whose other end is the `Worker` instance. */
   readonly parentPort: MessagePort
-
-  // workers-c
 }
 
 export type StreamName = 'stdout' | 'stderr'

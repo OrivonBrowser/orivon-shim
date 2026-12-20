@@ -331,6 +331,9 @@ export class NodeMessagePort extends EventEmitter {
   }
 }
 
+// Node's name for the class, which a bundle would otherwise rename (`NodeMessagePort` here, a collision suffix elsewhere).
+Object.defineProperty(NodeMessagePort, 'name', { value: 'MessagePort', configurable: true })
+
 /** The same wrapper every time for the same web port, so `postMessage`'s receiver sees identity-stable ports. */
 export function wrapPort (port: MessagePort, onActive?: (active: boolean) => void): NodeMessagePort {
   let wrapper = wrappers.get(port)

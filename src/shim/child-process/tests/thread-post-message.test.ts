@@ -142,4 +142,13 @@ describe('Worker#postMessage and the marks', () => {
     expect(() => new Worker('/marked-data.js', { workerData: { container }, transferList: [port2] })).toThrow(refused)
     expect(workers).toHaveLength(0)
   })
+
+  it('refuses a transferList from the constructor that names an untransferable object, and starts no thread', () => {
+    threadModules.set(`${ORIGIN}/marked-transfer.js`, () => {})
+    const untransferable = new ArrayBuffer(8)
+    markAsUntransferable(untransferable)
+    expect(() => new Worker('/marked-transfer.js', { workerData: untransferable, transferList: [untransferable] })).toThrow(expect.objectContaining({ name: 'DataCloneError', code: 25, message: 'Cannot transfer object of unsupported type.' }))
+    expect(untransferable.byteLength).toBe(8)
+    expect(workers).toHaveLength(0)
+  })
 })

@@ -42,7 +42,8 @@ given back when it ends; `process.kill(pid, signal)` and `process._kill` look th
 forked child that starts children of its own sees those, never the page's or a sibling's) through the slot
 `Symbol.for('orivon.process.pids')`, since `globals.ts` may not import this folder. A Worker cannot be told to handle a signal, so
 any signal but `0` ends the child as `ChildProcess.kill` does; with no `child_process` loaded the slot is unset and every other pid
-is `ESRCH`.
+is `ESRCH`. A `worker_threads` thread is no child (`ChildOptions.thread`): it takes no pid, and `process.getActiveResourcesInfo()` and
+`_getActiveHandles()` list the `Worker` as Node does, as one `'MessagePort'` while it is ref'd, running and has a `'message'` listener.
 
 **A spawned program's directories.** The app's files are its `/` and also `/orivon/app`, the path
 the app's own code holds them at, so a program given a path in either form finds the same file

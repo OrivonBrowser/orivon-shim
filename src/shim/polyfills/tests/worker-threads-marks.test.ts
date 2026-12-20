@@ -94,8 +94,8 @@ describe('markAsUncloneable', () => {
   it('makes the exported BroadcastChannel refuse, and posts anything else through the platform\'s own', async () => {
     const marked = {}
     markAsUncloneable(marked)
-    const sender = new BroadcastChannel('workers-c-marks')
-    const receiver = new globalThis.BroadcastChannel('workers-c-marks')
+    const sender = new BroadcastChannel('marks')
+    const receiver = new globalThis.BroadcastChannel('marks')
     expect(sender).toBeInstanceOf(globalThis.BroadcastChannel)
     expect(() => { sender.postMessage({ marked }) }).toThrow(expect.objectContaining({ name: 'DataCloneError', code: 25 }))
     const heard = new Promise((resolve) => { receiver.onmessage = (event) => { resolve(event.data) } })

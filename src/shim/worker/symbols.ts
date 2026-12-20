@@ -17,14 +17,9 @@ export const WORKER_THREADS_SYMBOL = Symbol.for('orivon.worker_threads')
 export const ENVIRONMENT_DATA_SYMBOL = Symbol.for('orivon.worker_threads.environment-data')
 
 export interface WorkerThreadsGlobals {
-  // workers-a
   readonly threadId: number
-
-  // workers-b
   readonly workerData: unknown
   readonly parentPort: NodeMessagePort
   readonly name: string
   readonly resourceLimits: ThreadResourceLimits
-
-  // workers-c
 }

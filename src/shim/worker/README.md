@@ -215,7 +215,8 @@ it when it is transferred: they stay behind.
 **`postMessage` refuses what Node refuses before it posts**: a transfer list naming an object
 marked untransferable (`../untransferable.ts`) and a value holding an object marked uncloneable
 (`../uncloneable.ts`), each with Node's `DataCloneError`. The exported `BroadcastChannel` is a
-subclass whose `postMessage` checks the second. The platform's `structuredClone` and a bare
+subclass whose `postMessage` checks the second, and `new Worker` checks `workerData` the same way before it unwraps
+the ports in it (the unwrapping copies a container, and a copy carries no mark). The platform's `structuredClone` and a bare
 `postMessage` never read either mark: a global is never patched.
 
 **`postMessageToThread` rides the thread hub** (`thread-messages.ts`, `thread-hub.ts`). The root

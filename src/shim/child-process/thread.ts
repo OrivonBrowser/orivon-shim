@@ -18,6 +18,7 @@ import type { ProcessResources } from '../globals-types.js'
 import { codedError } from '../node-errors.js'
 import { refuseUncloneable } from '../uncloneable.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
+import { refuseUntransferable } from '../untransferable.js'
 import { createWarnOnce } from '../warn-once.js'
 import { unwrapPorts, wrapPort } from '../worker/node-port.js'
 import { mapDeep, unwrapPortsDeep } from '../worker/deep-ports.js'
@@ -202,6 +203,7 @@ export class Worker extends EventEmitter {
     refuseUncloneable(options.workerData)
     const workerData = unwrapPortsDeep(options.workerData)
     const transferList = (options.transferList ?? []).map(unwrapPorts) as Transferable[]
+    refuseUntransferable(transferList)
     assertCloneable(workerData, transferList)
     const environmentData = snapshotEnvironmentData()
 
@@ -400,3 +402,6 @@ export class Worker extends EventEmitter {
     this.#outerLiveness?.unref()
   }
 }
+
+// Kept under Node's name: a bundle renames a class whose name another module of the bundle already holds (`Worker2`).
+Object.defineProperty(Worker, 'name', { value: 'Worker', configurable: true })
