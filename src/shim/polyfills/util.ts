@@ -11,7 +11,7 @@
 
 import utilPackage from 'util/util.js'
 import { nodeModule } from './module-proxy.js'
-import { registerFormat } from './process-slots.js'
+import { registerFormat, registerParseEnv, registerPart } from './process-slots.js'
 // util-a
 // util-b
 import { diff } from './util-diff.js'
@@ -89,6 +89,7 @@ export const _extend = utilPackage._extend
 export const debuglog = utilPackage.debuglog
 export const format = utilPackage.format
 registerFormat(format)
+registerParseEnv(parseEnv)
 export const inspect = utilPackage.inspect
 // util-b
 export { diff }
@@ -115,6 +116,8 @@ export const types = nodeModule('util.types', {
   isExternal: (_value: unknown): boolean => false,
   isModuleNamespaceObject: (value: unknown): boolean => typeof value === 'object' && value !== null && Object.prototype.toString.call(value) === '[object Module]'
 })
+
+registerPart('util.types', types)
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/util.js'

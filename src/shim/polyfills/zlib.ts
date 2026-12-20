@@ -8,6 +8,7 @@
 
 import browserifyZlib from 'browserify-zlib'
 import { nodeModule } from './module-proxy.js'
+import { registerPart } from './process-slots.js'
 
 /** The Buffer class the package itself checks for, found from what it returns: the page and the package may not share one. */
 let packageBuffer: { from: (...args: unknown[]) => unknown, isBuffer: (value: unknown) => boolean } | undefined
@@ -49,8 +50,14 @@ export const inflateRawSync = acceptingViews(browserifyZlib.inflateRawSync)
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/zlib.js'
 
-export default nodeModule('zlib', {
+const zlibModule = nodeModule('zlib', {
   ...browserifyZlib,
   deflate, deflateSync, gzip, gzipSync, deflateRaw, deflateRawSync, unzip, unzipSync, inflate, inflateSync,
   gunzip, gunzipSync, inflateRaw, inflateRawSync
 })
+
+// `process.binding('constants').zlib` is what the module's `constants` answers: the package has no table, so it is the
+// member that refuses when called (support.json says so).
+registerPart('constants.zlib', zlibModule.constants)
+
+export default zlibModule

@@ -48,7 +48,7 @@ const registry = new Map<string, unknown>(Object.entries({
   'path/posix': path, process: processModule, perf_hooks: perfHooks, querystring, readline, stream, 'stream/promises': streamPromises,
   string_decoder: stringDecoder, timers, 'timers/promises': timersPromises, tls, tty, url, util, 'util/types': utilTypes, vm, zlib
 }))
-// process.getBuiltinModule, process.binding and process.loadEnvFile read their data from this registry.
+// process.getBuiltinModule reads its data from this registry (process.binding and process.loadEnvFile read what the modules register as they load).
 installProcessLookups(registry)
 
 /** Makes `require(name)` (bare or `node:`-prefixed) return `exports`. */

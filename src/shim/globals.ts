@@ -1785,9 +1785,90 @@ export function installGlobals (
     return liveEntries(true).map((entry) => entry.owner)
   }
 
-  // `config` is answerable here. `constants`, `util` and `os` need the polyfills that hold their data, so a lookup
-  // they set answers them (polyfills/process-lookups.ts); the rest of Node's bindings, `natives` among them, are its
-  // C++ and are refused as Node refuses a name it has not exposed.
+  // `config` is answerable here, as are the tables `constants.trace` and `constants.internal`, which no module of Node
+  // exposes. `constants`, `util` and `os` need the polyfills that hold their data: each hands over the part a binding reads
+  // as it loads (polyfills/process-slots.ts), so a bundle answers from the modules it holds. The rest of Node's bindings,
+  // `natives` among them, are its C++ and are refused as Node refuses a name it has not exposed.
+  // Node 24.11.1's `process.binding('constants').trace` and `.internal`.
+  const TRACE_CONSTANTS = Object.assign(Object.create(null) as Record<string, number>, {
+    TRACE_EVENT_PHASE_BEGIN: 66,
+    TRACE_EVENT_PHASE_END: 69,
+    TRACE_EVENT_PHASE_COMPLETE: 88,
+    TRACE_EVENT_PHASE_INSTANT: 73,
+    TRACE_EVENT_PHASE_ASYNC_BEGIN: 83,
+    TRACE_EVENT_PHASE_ASYNC_STEP_INTO: 84,
+    TRACE_EVENT_PHASE_ASYNC_STEP_PAST: 112,
+    TRACE_EVENT_PHASE_ASYNC_END: 70,
+    TRACE_EVENT_PHASE_NESTABLE_ASYNC_BEGIN: 98,
+    TRACE_EVENT_PHASE_NESTABLE_ASYNC_END: 101,
+    TRACE_EVENT_PHASE_NESTABLE_ASYNC_INSTANT: 110,
+    TRACE_EVENT_PHASE_FLOW_BEGIN: 115,
+    TRACE_EVENT_PHASE_FLOW_STEP: 116,
+    TRACE_EVENT_PHASE_FLOW_END: 102,
+    TRACE_EVENT_PHASE_METADATA: 77,
+    TRACE_EVENT_PHASE_COUNTER: 67,
+    TRACE_EVENT_PHASE_SAMPLE: 80,
+    TRACE_EVENT_PHASE_CREATE_OBJECT: 78,
+    TRACE_EVENT_PHASE_SNAPSHOT_OBJECT: 79,
+    TRACE_EVENT_PHASE_DELETE_OBJECT: 68,
+    TRACE_EVENT_PHASE_MEMORY_DUMP: 118,
+    TRACE_EVENT_PHASE_MARK: 82,
+    TRACE_EVENT_PHASE_CLOCK_SYNC: 99,
+    TRACE_EVENT_PHASE_ENTER_CONTEXT: 40,
+    TRACE_EVENT_PHASE_LEAVE_CONTEXT: 41,
+    TRACE_EVENT_PHASE_LINK_IDS: 61
+  })
+  const INTERNAL_CONSTANTS = Object.assign(Object.create(null) as Record<string, number>, { EXTENSIONLESS_FORMAT_JAVASCRIPT: 0, EXTENSIONLESS_FORMAT_WASM: 1 })
+  // The 16 predicates Node's `util` binding exposes: the names `util.types` has.
+  const UTIL_BINDING_NAMES = [
+    'isArrayBuffer', 'isAsyncFunction', 'isDataView', 'isDate', 'isExternal', 'isMap', 'isMapIterator', 'isNativeError',
+    'isPromise', 'isRegExp', 'isSet', 'isSetIterator', 'isAnyArrayBuffer', 'isArrayBufferView', 'isTypedArray', 'isUint8Array'
+  ]
+
+  interface OsPart {
+    constants: unknown
+    hostname: () => string
+    loadavg: () => number[]
+    uptime: () => number
+    totalmem: () => number
+    homedir: () => string
+    availableParallelism: () => number
+    type: () => string
+    version: () => string
+    release: () => string
+    machine: () => string
+  }
+
+  // The answer for a name that needs a module's data; undefined when no module of the bundle has handed over what it reads.
+  function bindingFromParts (id: string): unknown {
+    const parts = slotOf('parts') as Record<string, unknown> | undefined
+    if (parts === undefined) return undefined
+    if (id === 'constants') {
+      return { os: (parts['os'] as OsPart | undefined)?.constants, fs: parts['constants.fs'], crypto: parts['constants.crypto'], zlib: parts['constants.zlib'], trace: TRACE_CONSTANTS, internal: INTERNAL_CONSTANTS }
+    }
+    if (id === 'util') {
+      const types = parts['util.types'] as Record<string, unknown> | undefined
+      return types === undefined ? undefined : Object.fromEntries(UTIL_BINDING_NAMES.map((member) => [member, types[member]]))
+    }
+    if (id === 'os') {
+      const os = parts['os'] as OsPart | undefined
+      if (os === undefined) return undefined
+      return {
+        getHostname: () => os.hostname(),
+        getLoadAvg: (into: ArrayLike<number> & { [index: number]: number }) => { os.loadavg().forEach((value, at) => { into[at] = value }) },
+        getUptime: () => os.uptime(),
+        getTotalMem: () => os.totalmem(),
+        // os.freemem() answers Number.MAX_VALUE: the engine's free heap is the one memory figure a page has.
+        getFreeMem: () => process.availableMemory(),
+        getHomeDirectory: () => os.homedir(),
+        getAvailableParallelism: () => os.availableParallelism(),
+        getOSInformation: () => [os.type(), os.version(), os.release(), os.machine()],
+        isBigEndian: false
+      }
+    }
+    return undefined
+  }
+
   const bindings = new Map<string, unknown>()
   function binding (name: unknown): unknown {
     const id = String(name)
@@ -1808,8 +1889,7 @@ export function installGlobals (
         getDefaultLocale: () => (globalThis as unknown as { navigator?: { language?: string } }).navigator?.language ?? 'en-US'
       }
     } else {
-      const lookup = slotOf('binding') as ((name: string) => unknown) | undefined
-      answer = lookup?.(id)
+      answer = bindingFromParts(id)
     }
     if (answer === undefined) throw new Error(`No such module: ${id}`)
     bindings.set(id, answer)
@@ -1822,17 +1902,17 @@ export function installGlobals (
     return (slotOf('builtins') as ((id: string) => unknown) | undefined)?.(id)
   }
 
-  // The read goes through the synchronous fs the fs polyfill sets (a page without it throws what that read throws)
-  // and the parser of util.parseEnv; with no fs loaded the file cannot be found, as an unreadable path.
+  // The read goes through the synchronous fs the fs polyfill sets and the parser of util.parseEnv, which the util polyfill
+  // sets: with no fs loaded the file cannot be found, as an unreadable path, and with no util the file is read and the
+  // missing parser is named.
   function loadEnvFile (path: unknown = undefined): void {
     const file = path ?? '.env'
     if (typeof file !== 'string' && !(file instanceof Uint8Array) && !(typeof file === 'object' && typeof (file as { href?: unknown }).href === 'string')) {
       throw invalidArgType('path', 'of type string or an instance of Buffer or URL', file)
     }
     const fs = filesOf()
-    const parse = slotOf('parseEnv') as ((content: string) => Record<string, string>) | undefined
     const named = typeof file === 'string' ? file : file instanceof Uint8Array ? new TextDecoder().decode(file) : (file as { pathname: string }).pathname
-    if (fs?.readFileSync === undefined || parse === undefined) {
+    if (fs?.readFileSync === undefined) {
       throw Object.assign(new Error(`ENOENT: no such file or directory, open '${named}'`), { errno: -2, code: 'ENOENT', syscall: 'open', path: named })
     }
     let content: string
@@ -1843,6 +1923,10 @@ export function installGlobals (
         throw nativeError(TypeError, 'ERR_INVALID_ARG_TYPE', `Contents of '${named}' should be a valid string.`)
       }
       throw error
+    }
+    const parse = slotOf('parseEnv') as ((content: string) => Record<string, string>) | undefined
+    if (parse === undefined) {
+      throw Object.assign(new Error(`process.loadEnvFile read '${named}' but has no parser: util.parseEnv comes with the \`util\` module, which this bundle does not hold. Import util in the app.`), { name: 'OrivonShimError', api: 'process.loadEnvFile', reason: 'unimplemented', code: 'ERR_ORIVON_PROCESS_NO_PARSER' })
     }
     for (const [key, value] of Object.entries(parse(content))) {
       if (!Object.prototype.hasOwnProperty.call(process.env, key)) process.env[key] = value

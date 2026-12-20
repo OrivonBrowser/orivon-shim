@@ -117,13 +117,20 @@ forward to the global at call time, and the data members are what the global hol
 loads.
 
 **`process.getBuiltinModule`, `binding` and `loadEnvFile` read their data from slots, not imports.** `globals.ts`
-installs `process` and may import nothing, so these three look up, at call time, a function set on the realm's
-global under `Symbol.for('orivon.process.builtins')`, `'orivon.process.binding'` and `'orivon.process.parseEnv'`.
-[`process-lookups.ts`](process-lookups.ts) sets them from [`cjs-builtins.ts`](cjs-builtins.ts)'s registry as that
-module loads: a bundle that never loads the registry (nothing in it does a run-time `require`, imports `module`, or
-starts a forked child) answers `undefined` for `getBuiltinModule` and `No such module` for `constants`, `util` and
-`os`. Which ids are Node's, and the four that need the `node:` prefix, is that file's list, held to the running Node by
-`tests/process-builtins.test.ts`. What a module starts and the process should list as pending (`getActiveResourcesInfo`)
+installs `process` and may import nothing, so these three look up, at call time, what a module of the page set on the realm's
+global as it loaded. `getBuiltinModule` reads a function under `Symbol.for('orivon.process.builtins')`, which
+[`process-lookups.ts`](process-lookups.ts) sets from [`cjs-builtins.ts`](cjs-builtins.ts)'s registry: a bundle that never loads
+the registry (nothing in it does a run-time `require`, imports `module`, or starts a forked child) answers `undefined`, and
+the list of Node's ids, with the four that need the `node:` prefix, is that file's, held to the running Node by
+`tests/process-builtins.test.ts`. `binding` and `loadEnvFile` do not need the registry: the module that holds the data hands it
+over from [`process-slots.ts`](process-slots.ts) as it loads. `util.ts` registers the parser of `util.parseEnv`
+(`'orivon.process.parseEnv'`) and `util.types` as a part; `os.ts` registers itself, `crypto.ts` and `zlib.ts` their `constants`,
+and `fs/fs.ts` its own into the same object of parts (`'orivon.process.parts'`). `binding` assembles `util`, `os` and
+`constants` from the parts there are, and `trace` and `internal` are tables of `globals.ts`. A bundle holds the parts of the
+modules it holds and no others, so a bundle that uses none of the three lookups carries a registration call per module and
+nothing else; one with no `util` reads the file in `loadEnvFile` and refuses by naming the parser.
+`tests/process-lookups-page-build.test.ts` in `../bundler` builds such a bundle through the plugin and runs it.
+What a module starts and the process should list as pending (`getActiveResourcesInfo`)
 is registered under `Symbol.for('orivon.process.resources')`; the shim's own timers need no entry.
 
 **Four members that `express` and `got` reach through their dependencies are answered, not

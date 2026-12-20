@@ -9,6 +9,7 @@ import cryptoBrowserify from 'crypto-browserify'
 import { createSign, createVerify, Sign, Verify } from './crypto-signature.js'
 import { nodeModule } from './module-proxy.js'
 import { pbkdf2 } from './pbkdf2-native.js'
+import { registerPart } from './process-slots.js'
 import { randomInt } from './random-int.js'
 
 export const {
@@ -19,6 +20,7 @@ export const {
 } = cryptoBrowserify
 
 export { createSign, createVerify, Sign, Verify, pbkdf2, randomInt }
+registerPart('constants.crypto', constants)
 
 export const webcrypto = globalThis.crypto
 export const subtle = globalThis.crypto.subtle

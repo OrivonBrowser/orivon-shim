@@ -6,6 +6,8 @@
 const STREAM_SLOT = Symbol.for('orivon.process.stream')
 const STREAM_UPGRADE_SLOT = Symbol.for('orivon.process.stream.upgrade')
 const UTIL_SLOT = Symbol.for('orivon.process.util')
+const PARSE_ENV_SLOT = Symbol.for('orivon.process.parseEnv')
+const PARTS_SLOT = Symbol.for('orivon.process.parts')
 
 type Slots = Record<symbol, unknown>
 
@@ -23,6 +25,24 @@ export function registerStreamClasses (classes: { readonly Writable: unknown, re
 /** The `format` that `process._rawDebug` writes its arguments through. */
 export function registerFormat (format: unknown): void {
   ;(globalThis as unknown as Slots)[UTIL_SLOT] = { format }
+}
+
+/** The parser of `util.parseEnv`, which `process.loadEnvFile` parses the file it has read with. */
+export function registerParseEnv (parse: unknown): void {
+  ;(globalThis as unknown as Slots)[PARSE_ENV_SLOT] = parse
+}
+
+/**
+ * What `process.binding` answers from. A module that holds data a binding of Node's has hands it over as it loads, under the
+ * id the binding reads: `util.types` the predicates, `os` its functions and `constants`, `constants.fs`, `constants.crypto` and
+ * `constants.zlib` the tables of those modules. The parts are one object on the global under `Symbol.for('orivon.process.parts')`,
+ * which `fs/fs.ts` also writes, as that folder imports nothing of this one. A bundle holds the parts of the modules it holds and
+ * no others, so a binding answers what the bundle has and adds nothing to a bundle that does not use it.
+ */
+export function registerPart (id: string, part: unknown): void {
+  const slots = globalThis as unknown as Slots
+  const parts = (slots[PARTS_SLOT] ??= Object.create(null)) as Record<string, unknown>
+  parts[id] = part
 }
 
 /** The page's `util.format`, when its `util` module has loaded: what `process._rawDebug` and a message that names a value in Node's own `%s` way read. */
