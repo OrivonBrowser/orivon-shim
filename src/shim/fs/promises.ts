@@ -29,6 +29,7 @@ import { pathText, type PathLike } from './paths.js'
 import { checkedTimes } from './timestamp.js'
 import { refusingProxy } from '../unimplemented.js'
 import { refuseShim } from '../errors.js'
+import { pinNames } from '../pin-names.js'
 import { Buffer } from 'buffer'
 
 
@@ -151,6 +152,11 @@ async function chmod (path: PathLike, mode: unknown): Promise<void> {
   await doChmod(path, mode)
 }
 
+/** Nothing is set either (permissions.ts); a function of its own, so it carries its own name. */
+async function lchmod (path: PathLike, mode: unknown): Promise<void> {
+  await doChmod(path, mode)
+}
+
 /** The arguments are checked and the path must exist; nothing is set (ownership.ts). */
 async function chown (path: PathLike, uid: number, gid: number): Promise<void> {
   await doChown(path, uid, gid, 'chown')
@@ -181,7 +187,8 @@ function otherFsPromisesMember (prop: string) {
   )
 }
 
-export const promises = refusingProxy({
+// Gives each function the name Node has for it: a bundle renames the bindings the names come from.
+export const promises = pinNames(refusingProxy({
   access,
   appendFile,
   chmod,
@@ -192,7 +199,7 @@ export const promises = refusingProxy({
   copyFile,
   cp,
   glob,
-  lchmod: chmod,
+  lchmod,
   lchown,
   link,
   lstat,
@@ -217,7 +224,40 @@ export const promises = refusingProxy({
   utimes,
   watch: watchPromise,
   writeFile
-}, otherFsPromisesMember)
+}, otherFsPromisesMember), {
+  access: 'access',
+  appendFile: 'appendFile',
+  chmod: 'chmod',
+  chown: 'chown',
+  copyFile: 'copyFile',
+  cp: 'cp',
+  glob: 'glob',
+  lchmod: 'lchmod',
+  lchown: 'lchown',
+  link: 'link',
+  lstat: 'lstat',
+  lutimes: 'lutimes',
+  mkdir: 'mkdir',
+  mkdtemp: 'mkdtemp',
+  mkdtempDisposable: 'mkdtempDisposable',
+  open: 'open',
+  opendir: 'opendir',
+  readFile: 'readFile',
+  readdir: 'readdir',
+  readlink: 'readlink',
+  realpath: 'realpath',
+  rename: 'rename',
+  rm: 'rm',
+  rmdir: 'rmdir',
+  stat: 'stat',
+  statfs: 'statfs',
+  symlink: 'symlink',
+  truncate: 'truncate',
+  unlink: 'unlink',
+  utimes: 'utimes',
+  watch: 'watch',
+  writeFile: 'writeFile'
+})
 
 // The `fs/promises` module target (module-map.ts) is this file itself: the
 // same object as fs.promises, as default export and as named members.
@@ -229,7 +269,7 @@ export {
   copyFile,
   cp,
   glob,
-  chmod as lchmod,
+  lchmod,
   lchown,
   link,
   lstat,
