@@ -416,8 +416,6 @@ describe('where a member works but not as Node does', () => {
   })
 })
 
-// missing-a
-
 describe('sys and punycode, the two modules whose deprecation warning the shim does not print', () => {
   interface Row { level: string, members: string[], note?: string, report?: string }
   const rowsOf = (name: string): Row[] => {
@@ -472,8 +470,6 @@ describe('sys and punycode, the two modules whose deprecation warning the shim d
     expect(rows[0]?.note).toContain('DEP0040')
   })
 })
-
-// missing-b
 
 describe('where v8 and trace_events work but not as Node\'s do', () => {
   const hexOf = (bytes: Uint8Array): string => Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
@@ -595,8 +591,6 @@ describe('where v8 and trace_events work but not as Node\'s do', () => {
   })
 })
 
-// missing-c
-
 describe('cluster and inspector', () => {
   type Sess = { connect (): void, disconnect (): void, post (...args: unknown[]): void, on (name: string, listener: (message: { params: { type: string, args: Array<{ value: unknown }> } }) => void): unknown }
   const evaluate = (session: Sess, expression: string): { error?: string | undefined, result?: unknown } => {
@@ -680,8 +674,6 @@ function evaluateMethod (session: { post (...args: unknown[]): void }, method: s
   return answer
 }
 
-// missing-d
-
 describe('domain follows what async_hooks reports, and a page reports less than Node', () => {
   const PROMISES = `
     const d = domain.create()
@@ -742,7 +734,6 @@ describe('repl runs in the page\'s realm, and says so', () => {
   })
 })
 
-// missing-e
 describe('node:test and node:test/reporters', () => {
   it('node:test has all of Node\'s 15 names in Node\'s order', async () => {
     const { def } = await loadSurface('test')

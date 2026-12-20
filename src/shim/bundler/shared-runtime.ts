@@ -71,7 +71,6 @@ function carry (runtime: RuntimeApi): void {
   runtime.define('wasi', require('wasi'))
   runtime.define('worker_threads', require('worker_threads'))
   runtime.define('zlib', require('zlib'))
-  // missing-a
   runtime.define('assert/strict', require('assert/strict'))
   runtime.define('path/win32', require('path/win32'))
   runtime.define('stream/consumers', require('stream/consumers'))
@@ -93,17 +92,13 @@ function carry (runtime: RuntimeApi): void {
   runtime.define('_stream_wrap', require('_stream_wrap'))
   runtime.define('_tls_common', require('_tls_common'))
   runtime.define('_tls_wrap', require('_tls_wrap'))
-  // missing-b
   runtime.define('trace_events', require('trace_events'))
   runtime.define('v8', require('v8'))
-  // missing-c
   runtime.define('cluster', require('cluster'))
   runtime.define('inspector', require('inspector'))
   runtime.define('inspector/promises', require('inspector/promises'))
-  // missing-d
   runtime.define('repl', require('repl'))
   runtime.define('domain', require('domain'))
-  // missing-e
   runtime.define('node:test', require('node:test'))
   runtime.define('node:test/reporters', require('node:test/reporters'))
 }

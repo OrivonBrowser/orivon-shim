@@ -42,7 +42,6 @@ import util from './util.js'
 import utilTypes from './util-types.js'
 import vm from './vm.js'
 import zlib from './zlib.js'
-// missing-a
 import assertStrict from './assert-strict.js'
 import pathWin32 from './path-win32.js'
 import streamConsumers from './stream-consumers.js'
@@ -64,13 +63,8 @@ import streamTransform from './legacy/stream-transform.js'
 import streamWrap from './legacy/stream-wrap.js'
 import tlsCommon from './legacy/tls-common.js'
 import tlsWrap from './legacy/tls-wrap.js'
-// missing-b
-// missing-c
-// missing-d
-// missing-e
 
 const registry = new Map<string, unknown>(Object.entries({
-  // missing-a
   'assert/strict': assertStrict,
   'path/win32': pathWin32,
   'stream/consumers': streamConsumers,
@@ -92,10 +86,6 @@ const registry = new Map<string, unknown>(Object.entries({
   _stream_wrap: streamWrap,
   _tls_common: tlsCommon,
   _tls_wrap: tlsWrap,
-  // missing-b
-  // missing-c
-  // missing-d
-  // missing-e
   assert,
   async_hooks: asyncHooks,
   buffer,

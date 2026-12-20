@@ -6,7 +6,7 @@
 
 import '../worker/early-globals.js'
 // Built-ins that register themselves when evaluated: the page's shared runtime carries each, so this script does.
-import '../cluster/index.js' // missing-c
+import '../cluster/index.js'
 import '../inspector/index.js'
 import '../inspector/promises.js'
 import '../polyfills/domain.js'
