@@ -3,12 +3,18 @@
 // and tmpdir() moved to the virtual root every other Node-shaped path agrees
 // on (virtual-root.ts), and cpus() sized from the browser's own core count
 // rather than os-browserify's empty array, since `os.cpus().length` is how
-// Node code sizes a worker pool.
+// Node code sizes a worker pool. userInfo(), version() and machine() answer
+// fixed Linux x64 placeholders that agree with those; getPriority() and
+// setPriority() check their arguments as Node does and keep no priority;
+// `constants` and `devNull` are Node 24's Linux x64 values (os-constants.ts).
 
 import browserOs from 'os-browserify/browser.js'
 import { nodeModule } from './module-proxy.js'
 import { NODE_IDENTITY } from '../node-identity.js'
 import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../virtual-root.js'
+import { invalidArgType, outOfRangeError } from '../arg-errors.js'
+import { Buffer } from './buffer.js'
+import { constants, devNull, type OsConstants } from './os-constants.js'
 
 export const EOL = browserOs.EOL
 export function arch (): 'x64' { return NODE_IDENTITY.arch }
@@ -35,10 +41,93 @@ export function cpus (): Array<{ model: string, speed: number, times: { user: nu
   return Array.from({ length: availableParallelism() }, () => ({ model: '', speed: 0, times: { user: 0, nice: 0, sys: 0, idle: 0, irq: 0 } }))
 }
 
+export { constants, devNull }
+
+/** What `uname -m` prints for the arch `arch()` reports. */
+const MACHINE = { x64: 'x86_64' } as const
+
+/** `uname -v` of a Linux kernel, as a fixed placeholder: a page has no kernel to read it from. */
+const KERNEL_VERSION = '#1 SMP PREEMPT_DYNAMIC'
+
+export function machine (): 'x86_64' { return MACHINE[NODE_IDENTITY.arch] }
+export function version (): string { return KERNEL_VERSION }
+
+/** The user every app runs as: not root, with the virtual root as its home and the POSIX shell. */
+const USER = { uid: 1000, gid: 1000, username: 'user', shell: '/bin/sh' } as const
+
+/** The Buffer this package hands out, which is not the type of the platform's own. */
+type ShimBuffer = InstanceType<typeof Buffer>
+
+export interface UserInfo<T extends string | ShimBuffer = string> {
+  uid: number
+  gid: number
+  username: T
+  homedir: T
+  shell: T
+}
+
+export function userInfo (options: { encoding: 'buffer' }): UserInfo<ShimBuffer>
+export function userInfo (options?: { encoding?: string | null } | null): UserInfo
+/**
+ * Node reads `options.encoding` only from an object: any other argument is the default, `utf8`. `'buffer'` returns
+ * Buffers, any other encoding Buffer knows encodes the text (names are case-insensitive), and one it does not know
+ * leaves the text as it is, as Node's own parse of an unknown name does.
+ */
+export function userInfo (options?: { encoding?: unknown } | null): UserInfo | UserInfo<ShimBuffer> {
+  const requested = typeof options === 'object' && options !== null && typeof options.encoding === 'string' ? options.encoding.toLowerCase() : 'utf8'
+  const encode = (text: string): string | ShimBuffer => {
+    if (requested === 'buffer') return Buffer.from(text, 'utf8')
+    // base64url is base64 with two letters swapped and no padding.
+    if (requested === 'base64url') return Buffer.from(text, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+    return Buffer.isEncoding(requested) ? Buffer.from(text, 'utf8').toString(requested as BufferEncoding) : text
+  }
+  const info = Object.create(null) as UserInfo<string | ShimBuffer>
+  info.uid = USER.uid
+  info.gid = USER.gid
+  info.username = encode(USER.username)
+  info.homedir = encode(homedir())
+  info.shell = encode(USER.shell)
+  return info as UserInfo
+}
+
+/** Node's validateInt32: a number, an integer, and within the range. */
+function checkInt32 (value: unknown, name: string, min = -2147483648, max = 2147483647): asserts value is number {
+  if (typeof value !== 'number') throw invalidArgType(name, 'of type number', value)
+  if (!Number.isInteger(value)) throw outOfRangeError(name, 'an integer', value)
+  if (value < min || value > max) throw outOfRangeError(name, `>= ${String(min)} && <= ${String(max)}`, value)
+}
+
+/** The scheduling priority of a process: always the normal one, as a page has no process of its own to ask. */
+export function getPriority (pid?: number): number {
+  if (pid !== undefined) checkInt32(pid, 'pid')
+  return constants.priority.PRIORITY_NORMAL
+}
+
+/** Takes `(priority)` for this process or `(pid, priority)`, and checks both as Node does; nothing is kept. */
+export function setPriority (pid: number, priority?: number): void {
+  if (priority === undefined) {
+    priority = pid
+    pid = 0
+  }
+  checkInt32(pid, 'pid')
+  checkInt32(priority, 'priority', -20, 19)
+}
+
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/os.js'
 
-export default nodeModule('os', {
-  EOL, arch, availableParallelism, cpus, endianness, freemem, homedir, hostname, loadavg,
-  networkInterfaces, platform, release, tmpdir, totalmem, type, uptime
-})
+const known = {
+  EOL, arch, availableParallelism, cpus, endianness, freemem, getPriority, homedir, hostname, loadavg, machine,
+  networkInterfaces, platform, release, setPriority, tmpdir, totalmem, type, uptime, userInfo, version
+}
+
+// Node defines these three as read-only, enumerable and configurable, and `constants` as permanent too; `known` is
+// this module's own object, so each is defined with the attributes Node reports for it.
+// orivon:locked-global -- `known` is the `os` module object an app imports, never a page global; Node defines `os.EOL` read-only and configurable
+Object.defineProperty(known, 'EOL', { value: EOL, writable: false, enumerable: true, configurable: true })
+// orivon:locked-global -- `known` is the `os` module object an app imports, never a page global; Node defines `os.constants` read-only and permanent
+Object.defineProperty(known, 'constants', { value: constants, writable: false, enumerable: true, configurable: false })
+// orivon:locked-global -- `known` is the `os` module object an app imports, never a page global; Node defines `os.devNull` read-only and configurable
+Object.defineProperty(known, 'devNull', { value: devNull, writable: false, enumerable: true, configurable: true })
+
+export default nodeModule('os', known as typeof known & { readonly constants: OsConstants, readonly devNull: string })

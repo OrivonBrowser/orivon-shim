@@ -105,6 +105,17 @@ describe('FileHandle#readFile', () => {
     expect(await handle.readFile('utf8')).toBe('abc')
   })
 
+  it('an aborted signal fails the call AbortError between the reads, leaving what was read behind it, as Node\'s does', async () => {
+    const controller = new AbortController()
+    const source = createFakeFileHandle(new Uint8Array(2.5 * MIB))
+    const aborting: FileHandle = { ...source.handle, read: async (request) => { const bytes = await source.handle.read(request); controller.abort(); return bytes } }
+    install(undefined, aborting)
+    const { promises } = await import('../fs.js')
+    const handle = await promises.open('big.bin', 'r')
+    await expect(handle.readFile({ signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError', code: 'ABORT_ERR' })
+    expect(source.readCalls).toEqual([{ position: 0, length: MIB }])
+  })
+
   it('a failure of the broker is a Node-shaped rejection, never a synchronous throw', async () => {
     const failing: FileHandle = {
       ...createFakeFileHandle().handle,
@@ -161,6 +172,27 @@ describe('FileHandle#readFile on a picked path', () => {
     const folder = registerPickedDirectory(directory.handle)
     expect(await (await fs.promises.open(`${folder}/inside.txt`, 'r')).readFile('utf8')).toBe('in the folder')
     await expect(fs.promises.open(`${folder}/missing.txt`, 'r')).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+})
+
+describe('FileHandle#writeFile with a signal', () => {
+  it('looks at the signal after each piece of 512 KiB, so an abort fails the call AbortError with the rest unwritten', async () => {
+    const controller = new AbortController()
+    const source = createFakeFileHandle()
+    const aborting: FileHandle = { ...source.handle, write: async (request) => { const count = await source.handle.write(request); controller.abort(); return count } }
+    install(undefined, aborting)
+    const { promises } = await import('../fs.js')
+    const handle = await promises.open('big.bin', 'w')
+    await expect(handle.writeFile(new Uint8Array(1.5 * MIB), { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError', code: 'ABORT_ERR' })
+    expect(source.writeCalls).toEqual([{ position: 0, length: MIB / 2 }])
+  })
+
+  it('writes the whole of the data in one call to the broker when there is no signal', async () => {
+    const source = install()
+    const { promises } = await import('../fs.js')
+    const handle = await promises.open('big.bin', 'w')
+    await handle.writeFile(new Uint8Array(1.5 * MIB))
+    expect(source.writeCalls).toEqual([{ position: 0, length: 1.5 * MIB }])
   })
 })
 

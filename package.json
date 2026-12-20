@@ -70,6 +70,7 @@
     "check:contracts-copy": "node scripts/sync-contracts.mjs --check",
     "check:support": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning scripts/build-support.ts --check",
     "check:electron-exports": "node scripts/electron-exports.mjs --check",
+    "check:root-certificates": "node scripts/root-certificates.mjs --check",
     "smoke:pack": "node scripts/pack-smoke.mjs",
     "prepack": "npm run build:dist"
   },
@@ -82,12 +83,12 @@
       "browserify-zlib",
       "buffer",
       "crypto-browserify",
+      "dns-packet",
       "elliptic",
       "events",
       "minimatch",
       "os-browserify",
       "pako",
-      "path-browserify",
       "stream-browserify",
       "util"
     ]
@@ -100,12 +101,12 @@
     "browserify-zlib": "^0.2.0",
     "buffer": "^6.0.3",
     "crypto-browserify": "^3.12.1",
+    "dns-packet": "^5.6.1",
     "elliptic": "^6.6.1",
     "events": "^3.3.0",
     "minimatch": "10.0.3",
     "os-browserify": "^0.3.0",
     "pako": "^3.0.1",
-    "path-browserify": "^1.0.1",
     "stream-browserify": "^3.0.0",
     "util": "^0.12.5"
   },

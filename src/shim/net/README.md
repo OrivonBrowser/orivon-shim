@@ -2,7 +2,7 @@
 
 **What lives here.** Everything built on `orivon.net`: `net.Socket`/`net.Server`, `tls`
 (`TLSSocket` over `connectSecure`, `tls.Server` over `listenSecure`), `dgram` over `udpBind`, and
-`dns.lookup` over `lookup`.
+`dns`'s address calls over `lookup` and its DNS client over `dgram` and `net`.
 
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
 [`../node-errors.ts`](../node-errors.ts), [`../unimplemented.ts`](../unimplemented.ts),
@@ -34,8 +34,7 @@ returning an error is, as in Node, the process's uncaught exception (the value a
 socket reports no error and never `'secureConnect'`, with `authorized` false and no
 `authorizationError`. Node leaves that socket open, whatever `rejectUnauthorized` says, and so does
 the shim: a byte written before the check is written. A check that returns an error, or a verification that fails, emits
-`'connect'` and `'ready'` first (Node's connection was made), then `'error'` and `'close'`, and sends no byte. STARTTLS and a prebuilt
-`secureContext` refuse by name: the broker has no in-place upgrade (A226).
+`'connect'` and `'ready'` first (Node's connection was made), then `'error'` and `'close'`, and sends no byte. STARTTLS refuses by name: the broker has no in-place upgrade (A226).
 
 **[`tls.ts`](tls.ts)'s `Server` is a `net.Server` whose listen call is `orivon.net.listenSecure`**, so the
 host, scope, grant fallback and `EADDRINUSE` rules of the next paragraphs hold for it unchanged
@@ -43,7 +42,7 @@ host, scope, grant fallback and `EADDRINUSE` rules of the next paragraphs hold f
 makes the server announce each connection as `'secureConnection'` after `'connection'`).
 The broker serves the one certificate and key it is given, so what would pick or change another
 refuses by name when the server is built (`tls-server-options.ts`: `SNICallback`, `ALPNCallback`,
-`secureContext`, `sessionTimeout`, `ticketKeys`, `pskCallback`, several certificates or keys, and a
+`sessionTimeout`, `ticketKeys`, `pskCallback`, several certificates or keys, and a
 `{ pem, passphrase }` object), and a method that would (`addContext`, `setSecureContext`,
 `setTicketKeys`, `getTicketKeys`) throws when called. The options `tls.connect` drops are dropped
 here. A server-side `TLSSocket` is connected and secure from the start: `'connect'` and
@@ -52,11 +51,87 @@ Node's carries it before. `'tlsClientError'` is never emitted: the broker resets
 and counts it, and the app never sees it. `https.Server` (`../http/https-server.ts`) puts the http
 server over this listener.
 
+**[`tls-context.ts`](tls-context.ts) is `createSecureContext`, `SecureContext`, `convertALPNProtocols`, `getCiphers` and the
+`DEFAULT_*` and `CLIENT_RENEG_*` values.** A context is a holder of options, built as Node builds one (the same options in the
+same order, their types checked with Node's own errors) over a `context` object with the methods that configure it. Nothing is
+configured on an engine. `heldCredentials` hands what a connection can apply, the trust (`ca`, or the built-in roots), the
+certificate, the key and a PKCS#12 bundle, to `planTls` (`tls-options.ts`), which uses them in place of the same options of a
+`tls.connect` or `https` request that names the context as `secureContext`, as Node does. A `ca` replaces the built-in roots
+in the broker, so a context that trusts its own `ca` and also the roots (`addRootCerts` after `addCACert`) refuses by name.
+Versions, ciphers, curves, signature algorithms, revocation lists and session options are kept and never sent: the browser
+negotiates those. A certificate, key or bundle is not parsed when the context is built, so what Node refuses then, the
+broker refuses at the connection, as it does `cert: [a, b], key: [k1, k2]`, Node's RSA plus ECDSA pair: a connection takes one
+certificate and one key. A server refuses a `secureContext` option by name, where Node 24 ignores it (a Node server
+builds its context from `cert`, `key` and the other options): pass `cert` and `key`. The six `DEFAULT_*` and `CLIENT_RENEG_*` values live on the object
+`tls`'s default export wraps, so an assignment by an app reaches `createSecureContext`, and a named import reads the starting value.
+
+**The trust anchors of `tls`: `rootCertificates`, `getCACertificates`, `setDefaultCACertificates`.** The browser verifies a
+connection against its own store, which a page cannot read, so Node's list is data here.
+[`root-certificates.generated.ts`](root-certificates.generated.ts) holds the base64 of the 146 roots `tls.rootCertificates` has in Node
+24.11.1, one per line, written by [`../../../scripts/root-certificates.mjs`](../../../scripts/root-certificates.mjs) (`npm run
+check:root-certificates` compares it with the Node CI runs); [`root-certificates.ts`](root-certificates.ts) lays each out as the PEM Node
+holds, the first time the list is asked for. The file is 209,383 bytes, 122,713 gzipped, and only `root-certificates.ts` imports it; only
+[`tls-ca-certificates.ts`](tls-ca-certificates.ts) and [`tls.ts`](tls.ts) import that. The call that builds the named export `rootCertificates` is
+marked pure, and so is `tls.ts`'s default export, whose `rootCertificates` is a getter that cannot be redefined, as Node's: a bundle that reaches
+`tls` only through a named import of a function that needs no list (`connect`, what `https` does, or `setDefaultCACertificates`) drops it
+(`../bundler/tests/esbuild-plugin.test.ts` holds that). One that imports `tls` as an object, names `getCACertificates` or
+`rootCertificates`, or holds the registry behind `require` (`../polyfills/cjs-builtins.ts`) carries it, and the `module` polyfill, the Worker
+runtime and the shared runtime do: the Worker runtime (`../worker/runtime.generated.json`) is about 210,000 bytes larger for it, and the shared
+runtime and the utility process script of the `electron` package, which embed it, about 420,000 bytes each.
+`getCACertificates('system')` and `('extra')` answer an empty list, and `('default')` the list as it stands: the bundled one until a list is set.
+[`tls-default-ca.ts`](tls-default-ca.ts) keeps the list `setDefaultCACertificates` sets, which `planTls` then sends as the `ca` of every
+connection that names none: one string, because the browser limits a `ca` to 64 entries, an empty array for an empty list. A `secureContext`
+takes the list as it stands when the context trusts the default roots (`addRootCerts`), as Node's does, so `planTls` never reads the live list for a
+call that names a context. The text is read by
+[`tls-pem.ts`](tls-pem.ts) as OpenSSL reads it (the blocks it ignores, the errors it raises, a certificate checked down to its fields and the
+content of the types OpenSSL checks as it reads, not its signature or its dates), and each certificate is kept once, written as OpenSSL writes it.
+
 **`Socket#connect` queues its dial** (`../limit-retry.ts`'s `dialQueue`: at most a quarter of the broker's in-flight
 bound, 64, at a time, in order). A socket destroyed while it is connecting aborts its dial (`orivon.net.connect`'s
 `signal`, `ADR-0071`), so the broker stops the attempt and frees its slot at once, as Node closes a connecting socket.
 The queue stays for the dials nobody abandons: a program that dials hundreds of silent addresses and waits on them
 would otherwise fill the origin's slots and fail its file calls. A socket destroyed while its dial waits is never dialled.
+
+**A connect that names a `lookup`, or a `family` of 4 or 6, resolves its host in the shim**
+([`connect-lookup.ts`](connect-lookup.ts)), in Node's order and with Node's events and errors: the options are checked,
+the lookup is called as `lookup(host, { family, hints, all? }, callback)`, `'lookup'` is emitted for each answer, and the
+addresses are dialled one at a time with `connectionAttempt`, `connectionAttemptFailed` and `connectionAttemptTimeout`,
+each address but the last given `autoSelectFamilyAttemptTimeout` ms (`net.setDefaultAutoSelectFamily*` set the defaults,
+[`auto-select-family.ts`](auto-select-family.ts)). Several failures are one `AggregateError`. Any other connect gives
+the name to the browser, which resolves it, checks every answer against the grants and tries the addresses itself.
+The grants are why the two differ: a grant of a host name authorises the name, never an address it resolved to, so an
+address the connect picks is judged by the grants that cover that address, and one that names only the host refuses it
+as `EACCES`, as it would any connect to that address. Then the connect goes on by the name, and the browser picks the
+address, so the family is kept only under a grant that covers the address (`*`, or the address itself). That holds for a
+`family` with no `lookup`, which asks the shim's own `dns.lookup` (and a refused lookup goes on by the name too), and for an
+app's own `lookup` whose refused address is one of the name's own, found with `orivon.net.lookup`, as a caching or
+forwarding lookup answers; an address the name does not resolve to (a lookup that pins or redirects) stays refused. A refusal
+that goes on by the name is no failed attempt and emits no `connectionAttemptFailed`. The `dns.lookup` of the shim passed as
+`lookup` is the default. A lookup that throws
+ends the socket with its error, where Node throws out of `connect`. `localAddress` and `localPort` are checked as Node
+checks them and not sent: `orivon.net.connect` binds no local end. A TLS socket is always dialled by name, because the
+browser verifies the certificate for the name it is given.
+
+**The `blockList` option screens the addresses this folder can see, and checks the one the browser picks once it is connected**
+([`block-list-option.ts`](block-list-option.ts)). `net.connect`, `new net.Socket`, `net.createServer` and `tls.createServer`
+take a `net.BlockList`, check it as Node does (a falsy value is no option, any other value that is no `BlockList` is
+`ERR_INVALID_ARG_TYPE`) and keep it as the `blockList` property, which is read again at each connect and each accept.
+`tls.connect` takes none, as in Node, where a `TLSSocket` hands `net.Socket` a fixed set of options. A connect checks each
+address it is about to dial before it dials it: an IP address host, the address a `lookup` or a `family` picked, each
+address of a name, in Node's order and with Node's events. A lone listed address ends the connect with `ERR_IP_BLOCKED`
+after its `connectionAttempt`; one of several is a failed attempt that was never made, and the others are tried. A name the
+browser would resolve by itself is looked up by the shim first ([`connect-lookup.ts`](connect-lookup.ts), every address):
+with none listed the browser dials the name as for any connect; with one listed the others are dialled by address, and the
+connect never goes on by the name when a grant refuses an address, because the browser's own pick could be the listed one.
+`localhost` is two addresses to the browser, `127.0.0.1` and `::1`, whichever answers, so a list that holds either one
+refuses the name before any dial. The address the browser picks for a name is one the shim may never have seen (a private
+answer `orivon.net.lookup` hides, a second resolution that differs, a lookup that failed and left the name to the
+browser), so it is checked once connected (`Socket#dialByName`): a handle on a listed address is closed and the socket
+destroyed with `ERR_IP_BLOCKED` before the app sees `connect`, and the connect callback is not called. That address did get
+its TCP handshake, which is the difference from a screen made before the dial. A server checks the remote address of each
+accepted handle after its `maxConnections` check and closes a listed one with no `connection` and no `drop`; a secure
+listener's handle arrives after the broker finished the handshake, so a listed TLS client completes its handshake before it
+is closed. The `http` and `https` modules pass the option on as [`../http/README.md`](../http/README.md) says.
 
 **[`server.ts`](server.ts) and [`dgram-socket.ts`](dgram-socket.ts) map a bind address onto a
 scope, and refuse an address that is neither loopback nor "every interface"**
@@ -116,3 +191,150 @@ port still get Node's `EADDRINUSE`.
 
 **[`dgram-socket.ts`](dgram-socket.ts) validates a send before the broker sees it**, as Node does:
 the broker's write path drops a malformed datagram silently.
+
+**`BlockList`, `SocketAddress` and `_normalizeArgs` are pure computation and ask for no permission.**
+[`ip-address.ts`](ip-address.ts) reads an address text as libuv does (`uv_ip4_addr`, `uv_ip6_addr`: no leading zero in an
+IPv4 part, a `%zone` cut off), writes it as `uv_inet_ntop` does (`::1:2` is `::0.1.0.2`, the longest run of zero groups
+is `::`), and compares and matches as Node's `node_sockaddr.cc` does, rule for rule, including the ones that look odd: a
+prefix that ends on a whole byte ignores the byte after it, and an IPv4 rule holds the IPv4-mapped form of an address.
+[`socket-address.ts`](socket-address.ts) and [`block-list.ts`](block-list.ts) keep Node's shape: their state sits under
+a symbol (`isSocketAddress` and `isBlockList` ask for it), a rule list is read newest first, and the errors are Node's
+(`ERR_INVALID_ARG_TYPE`, `ERR_INVALID_ARG_VALUE`, `ERR_OUT_OF_RANGE`, `ERR_INVALID_ADDRESS`, with their messages).
+Neither survives `postMessage`, `structuredClone` or `workerData`: the browser copies an object's own string-keyed
+properties and drops its prototype and its symbols, so a copy is a plain object. An IPv6 flow label above 20 bits is a
+RangeError, where Node ends the process on an assertion. [`inspect-value.ts`](inspect-value.ts) writes the values an error
+message quotes as `util.inspect` writes them, for the shapes the messages hold, because the page's `util.inspect` runs no
+custom inspector and breaks lines differently; the classes' own `nodejs.util.inspect.custom` methods use the `inspect` the
+caller passes, so Node's `util.inspect` prints them as Node prints its own.
+`normalizeArgs` in [`args.ts`](args.ts) is Node's `net._normalizeArgs`: the `[options, callback]` pair of `connect`,
+`Socket#connect` and `listen`, marked with a symbol so that `Socket#connect` takes a pair it made as it is, as Node's does.
+A string that reads as a negative number names a pipe there, as in Node.
+
+### `dns`: the result order, the address resolvers and the constants
+
+**[`dns-lookup.ts`](dns-lookup.ts) holds `lookup` and `dns.promises.lookup`** over `orivon.net.lookup`, in a file of its own: `dgram` resolves the
+name of a datagram's destination with it, a `net` connect that names a `family` or a `blockList` the name of its host, and the DNS client sends
+over `dgram` and `net`, so a `lookup` that lived in [`dns.ts`](dns.ts) beside the resolver would make them import each other, which a bundle
+evaluates in the wrong order.
+
+**[`dns-order.ts`](dns-order.ts) holds the result order, one setting per realm.** `lookup` arranges the addresses
+`orivon.net.lookup` gave by the call's `order`, else its `verbatim` flag (`false` is `ipv4first`), else the default
+(`verbatim`, Node 24's): `verbatim` is the resolver's own order, the other two put one family first and keep the resolver's
+order inside each. `dns`, `dns.promises` and `dns/promises` share the functions that read and set it. A bad `order`
+or `verbatim` throws Node's error at the call, before anything is asked. The order reaches `lookup` only: a connection the
+browser opens by name picks its own address.
+
+**[`dns-resolve.ts`](dns-resolve.ts) answers `resolve4`, `resolve6` and `resolve` for A and AAAA with the same
+`orivon.net.lookup`**, through [`dns-broker.ts`](dns-broker.ts), which also words a denial, so a refused name reads as it
+does for `lookup`. The browser has no DNS client an app can address, so a query is the lookup of the name with the addresses
+of the other family dropped. The failures are Node's resolver's, not `getaddrinfo`'s: `queryA ENOTFOUND host` and
+`queryAaaa ENOTFOUND host` for a name that does not exist, `ENODATA` for one with no address of the family, `EBADNAME` for
+what c-ares refuses before it asks (an empty label, a label past 63 characters, a space, an IPv6 literal), `ETIMEOUT` and
+`ESERVFAIL` for the browser's own failures, `errno` present and `undefined`, the callback given the error alone. A refusal
+stays `denied`. The answer has no time to live, so `{ ttl: true }` gives `ttl: 0`, the value Node itself gives an answer from
+a hosts file, which tells a cache to ask again. `localhost` and names under it answer loopback without asking the browser,
+as Node does. This path serves a resolver no server was set on; once one was, the query goes to the client below.
+The lookup is the browser's own name resolution, so every name it resolves answers here (the next section).
+
+**[`dns-constants.ts`](dns-constants.ts) holds the 27 values `dns` exports as data**, Node 24's own; `dns/promises` and
+`dns.promises` hold the 24 error codes and not the three hint flags, as Node's do.
+
+### `dns`: names the browser resolves
+
+**While no server is set, an address lookup is the browser's own name resolution.** `lookup`, `dns.promises.lookup`,
+`resolve4`, `resolve6` and `resolve(name[, 'A'])` or `resolve(name, 'AAAA')`, on the module, on `dns.promises` and on a
+`Resolver` that no server was set on, ask `orivon.net.lookup` for the hostname as the app wrote it (a trailing dot is
+dropped, as the browser's name has none) and answer what it answers, in its order. So every name the browser resolves
+answers through Node's ordinary functions, whatever its top-level label: a name under `.eth` does, though no server of the
+root zone holds it. The shim looks at no label's meaning. What it refuses before it asks is what c-ares refuses
+(`EBADNAME`: an empty label, a label past 63 characters, a name past 255, a space, an IPv6 literal), and `localhost` and
+names under it answer loopback without asking. A name the browser cannot resolve fails as one that does not exist
+(`ENOTFOUND`, worded `queryA ENOTFOUND name.eth`).
+
+**A server the app sets takes the call over.** Once `setServers` (the module's, `dns.promises`' for the promise form, or a
+`Resolver`'s own) names a server, `resolve4`, `resolve6` and `resolve` of every type send the question to it, the name as
+the app wrote it, and the browser is not asked; an empty list is no server, so the browser answers again. `lookup` does not
+read the servers, as Node's does not: it asks the browser whether a server is set or not. Every record type other than
+`A` and `AAAA` has no answer from the browser, so it needs servers the app sets.
+[`dns-browser-names.test.ts`](tests/dns-browser-names.test.ts) holds each of these: a stand-in for `orivon.net.lookup` that
+knows `.eth` names and says what it was asked, and a DNS server in the test process for the calls with a server set.
+
+### `dns`: the DNS client, `Resolver` and `lookupService`
+
+**[`dns-client.ts`](dns-client.ts) sends a query the way c-ares sends it for Node 24.11.1.** The message is built by
+`dns-packet` (MIT, a runtime dependency) and sent over this folder's own `dgram` to the servers of the channel, one at a
+time, so the site's UDP permissions decide what is reached, as for any datagram; an answer with the truncation bit set is
+asked again of the same server over this folder's own `net`, with the two-byte length prefix, which may arrive in pieces. A
+query makes `tries` times as many attempts as the channel has servers, each full turn's worth waiting twice as long as the
+one before (`timeout`, capped by `maxTimeout`; never under 250 ms, and 2000 ms when none is given). Each attempt goes to the
+server that has failed the fewest times in a row, the first of the list on a tie: a timeout, a refused connection and an
+answer that is no message count against a server, an answer clears its count, and a new list starts every count at zero, so a
+server that failed stays behind the others for every later query of the channel until another fails (c-ares also asks it now
+and then once about five seconds have passed; this client does not). The waits are not c-ares's: with one silent server,
+Node 24.11.1 sends at 0, 3, 7 and 12 s at the defaults and gives up after about 22 s, and this client after 30 s. Any answer carrying
+the query's id is final whatever its rcode: Node turns off c-ares's retry on `SERVFAIL`, `NOTIMP` and `REFUSED`, so the first
+server that answers decides. A datagram another port sent, one with another id and one that repeats another question are
+ignored; one that is no message fails `EBADRESP`. The UDP socket is bound on the first query and closed when the last one in
+flight is done.
+
+**A refused bind, send or connect is the site's own limit, not the server's**: it fails the call at once as `denied` (`EACCES`
+with `orivonCode: 'denied'`, naming the permission that would cover it), is never retried, and no other server is asked. The
+browser reports a datagram the site may not send on the socket's `refusals`, never as a failed write, so
+[`dgram-socket.ts`](dgram-socket.ts) hands this client a module-internal `refusalsOf(socket)` (a `WeakMap`, not a member an app
+can reach), and a refusal that names the server ends the attempt as a denial naming `net.udp.send` and `host:port`. A socket for
+a server beyond this device is bound on every interface or not at all: when that bind is refused the `Socket`'s narrowing to a
+loopback bind is refused in turn, because a loopback socket reaches no other host, and the denial of the wide bind is the
+call's error.
+
+**The sockets are IPv4**, so a server named by an IPv6 address is never reached: `setServers` accepts it, as Node does, and every
+query to it ends `ETIMEOUT` (`ECONNREFUSED` where the browser reports the failed send), where Node's resolver reaches it.
+
+**[`dns-resolver.ts`](dns-resolver.ts) builds `Resolver` as Node builds it**: a base class holding the channel and the four
+calls every resolver has (`cancel`, `getServers`, `setServers`, `setLocalAddress`), and a subclass whose prototype carries one
+method per record type, named and measured as Node's (`queryMx`, two parameters), for the callback form and the promise
+form. The module's own functions are those methods bound to a default resolver; `dns.setServers` replaces the default of both
+forms and `dns.promises.setServers` the promise form's alone. A name goes on the wire in lower case, without its trailing dot,
+as punycode when it has non-ASCII characters (the engine's host parsing), and a name Node refuses with `EBADNAME` is refused
+before anything is sent. A resolver starts with no server, so nothing is asked of a third party until the app names one;
+`resolve4` and `resolve6` then answer through the lookup (above), `reverse` fails `ENOTFOUND` and every other type fails
+`UNKNOWN_ARES_ERROR`, which is what Node's resolver answers for an empty list. [`dns-servers.ts`](dns-servers.ts) reads a
+server list as Node does (a bare address, `host:port` for IPv4, `[v6]` and `[v6]:port`; duplicates kept once, port 0 as 53)
+and writes it back as the system does. [`dns-errors.ts`](dns-errors.ts) words the errors of a call and checks its arguments.
+
+**[`dns-records.ts`](dns-records.ts) turns a response into the array a call gives**, per record type (its section follows); **[`dns-services.ts`](dns-services.ts)
+holds the port names `lookupService` gives**, a fixed table of the common TCP services, since a page has no services file. The
+host name of `lookupService` is the first `PTR` answer of the servers the app set.
+
+**The tests ask a DNS server in the test process** ([`../tests/support/dns-test-server.ts`](../tests/support/dns-test-server.ts):
+a UDP socket and, when asked, a TCP listener on the same port), point Node's own `dns.Resolver` and the shim's at it, and
+compare what each gives back and what the server saw each of them ask. The shim's sockets are real loopback sockets handed
+over by a fake broker (`real-udp-bridge.ts`, `real-tcp-connect.ts`).
+
+### `dns`: the shape of a record's answer
+
+**[`dns-records.ts`](dns-records.ts) turns a decoded DNS message into what Node's resolver answers**, for every type
+`resolve` takes (`A`, `AAAA`, `ANY`, `CAA`, `CNAME`, `MX`, `NAPTR`, `NS`, `PTR`, `SOA`, `SRV`, `TLSA`, `TXT`), and nothing
+else: it asks no server and holds no state. [`dns-records-node.test.ts`](tests/dns-records-node.test.ts) is its proof: a
+DNS server in the test process, Node's own `dns.Resolver` asking it every call on every message, the same message given to
+`shapeAnswers`, and the two answers (or error codes) deep-equal down to array holes and `undefined` members. Node's shapes
+are not the ones the documentation shows, and the file follows what Node 24.11.1 does:
+
+- `resolveMx`, `resolveSrv` and `resolveCaa` put a `type` on every entry; `resolveSoa` and `resolveNaptr` have a `type`
+  member that is `undefined`; the entries of `ANY` have their own `type`, except the TLSA ones, which never do.
+- `resolveSoa` answers one object, the first SOA; its three intervals are 32-bit signed numbers, as Node's are, so a
+  refresh of 4294967295 reads `-1`.
+- `resolveCaa`'s `critical` is the whole flags byte, and the tag names the member that holds the value.
+- `resolveTlsa` leaves a hole in its array for each record of the answer section that stands before a TLSA record, and
+  `ANY` counts those holes from the entries before them.
+- `resolveCname` is the target of the first CNAME of the answer, or the name that was asked when the answer has addresses
+  and no CNAME.
+- Text is bytes: a TXT string and a CAA value read one character to a byte, so UTF-8 text arrives as its Latin-1 reading,
+  and a name writes the bytes it cannot show as `\DDD`. `dns-packet` has decoded a name and a CAA value as UTF-8 first (it
+  keeps no raw bytes of either), so what is not UTF-8 arrives as U+FFFD (three characters for each such byte of a CAA value),
+  and a dot inside a name's label reads as a separator: a name or a CAA value that holds either is where this differs.
+- The time to live is in the answers of `A` and `AAAA` alone; every other type ignores `{ ttl: true }`.
+- One record the resolver cannot read (an empty TXT, an empty CAA value or tag, an empty TLSA certificate, a NAPTR or HINFO
+  field or a CAA tag outside printable ASCII, a class other than `IN`, `CH` or `HS`, the flush bit) is `EBADRESP` for every
+  call, in whichever section of the message it stands; an answer section with nothing in it is `ENODATA`; an answer with
+  records but none of the type is `ENODATA` for `A`, `AAAA`, `CNAME`, `NS` and `PTR` (an answer of CNAMEs alone is an empty
+  array for `A` and `AAAA`), `EBADRESP` for `SOA`, and an empty array for the rest.

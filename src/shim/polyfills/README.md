@@ -27,7 +27,7 @@ README's "What it must never import".
 **A package-backed module is a local wrapper, except `events`.** A wrapper re-exports
 its package by name and wraps the default export with `module-proxy.ts`'s `nodeModule`, so a
 member the package lacks refuses by name. It imports its package by a name the alias map does not
-match (`'buffer/'`, `'path-browserify'`), never by the specifier it stands for, which would resolve
+match (`'buffer/'`, `'crypto-browserify'`), never by the specifier it stands for, which would resolve
 back to itself. `stream` and `events` keep the package's own object as their default: apps subclass
 them and compare them by identity, and a `Proxy` default would make `EventEmitter` differ from
 `EventEmitter.EventEmitter`. So a member they lack reads `undefined`. `events` is the package itself;
@@ -146,12 +146,26 @@ are OpenSSL's, in its order, since Node words a refusal after what OpenSSL says.
 `readline` has no member yet and each refuses as *unimplemented*. `http2` carries Node's real
 `constants` ([`http2-constants.generated.json`](http2-constants.generated.json), a snapshot of
 one Node version), which `http2-wrapper` and `undici` destructure as they evaluate; every
-function refuses as *not-built*, since `orivon.net` carries no HTTP/2 session, and a client
-falls back to HTTP/1.1 on the error.
+function that needs a session refuses as *not-built*, since `orivon.net` carries no HTTP/2
+session, and a client falls back to HTTP/1.1 on the error.
+
+**`http2`'s SETTINGS functions are Node's own** ([`http2-settings.ts`](http2-settings.ts)):
+`getDefaultSettings`, `getPackedSettings` and `getUnpackedSettings` only read and write the payload of a
+SETTINGS frame, so they need no session. Node keeps the settings in one `Uint32Array` that its HTTP/2 library
+packs; the same array is kept here, so what Node does with it, such as truncating a fractional value, reading a
+`customSettings` id below seven as a position in that array or answering `undefined` for a value the protocol
+forbids (an `initialWindowSize` above 2^31 - 1), happens here too.
+`polyfills/tests/http2-settings.test.ts` runs Node's own `http2` beside them over seeded inputs.
 
 **`constants` is data from real Node** ([`constants.generated.json`](constants.generated.json), a snapshot of one
 Node version, Linux's numbering like `node-errors.ts`): the deprecated flat merge of `os`, `fs` and `crypto`
 constants. `graceful-fs` and `random-access-file` read their open flags from it as they evaluate.
+
+**`os` answers as a Linux x64 machine.** [`os.ts`](os.ts) keeps `platform()`, `type()` and `arch()` equal to
+`process`'s, and `userInfo()`, `version()` and `machine()` answer fixed placeholders that agree with them (a user
+that is not root, with the virtual root as its home). `getPriority()` and `setPriority()` check their arguments as
+Node does and keep no priority. `os.constants` and `os.devNull` are Node 24's Linux x64 values, written out as data in
+[`os-constants.ts`](os-constants.ts) and built with Node's own attributes, never read from the host.
 
 **`async_hooks` cannot follow an `await`.** A page has no per-continuation context, so
 [`async-hooks.ts`](async-hooks.ts) keeps one table of current stores. `AsyncLocalStorage#run`
@@ -203,3 +217,15 @@ the size with the top two bits set (the top bit alone when `add` is given), or w
 event loop: a page stays responsive, but nothing runs on another thread. `bits` is always exact, so a request no
 prime of that size fits throws `ERR_OUT_OF_RANGE`, where OpenSSL searches forever or answers a longer prime. Nothing
 here is constant-time.
+**`path.posix` and `path.win32` are Node's own code.** [`path-node.ts`](path-node.ts) holds the `posix` and `win32`
+objects of Node 24.11.1's `lib/path.js`, sharing its `normalizeString`, `_format` and validators, with its primordials
+written as the methods they call and its validators as [`../arg-errors.ts`](../arg-errors.ts)'s errors, so each answer
+and each error is Node's, and so are the functions' names and lengths; Node's copyright and permission notice stay at its
+top. The guest is POSIX, so `posix.resolve` reads `process.cwd()` as it is, and `win32.resolve` reads it as a POSIX path and
+rewrites its slashes, as Node does on a POSIX host. `matchesGlob` ([`path-glob.ts`](path-glob.ts)) is `minimatch` called
+with the options of Node's `lib/internal/fs/glob.js`, which is case-sensitive here because Node turns case folding on
+only for a macOS or Windows host and the guest is Linux. `_makeLong` is `toNamespacedPath`, which answers the path
+unchanged on POSIX. [`path.ts`](path.ts) wraps `posix` as the module's default export, with `posix` and `win32.posix`
+pointing back at it. The tests hold each flavour to the calls Node's own `test-path-*.js` make
+(`tests/path-posix-cases.ts`, `tests/path-win32-cases.ts`) and, on Node 24.11.1 on Linux, to Node beside it over generated
+paths and over every kind of value that is no path.

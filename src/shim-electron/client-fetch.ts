@@ -140,6 +140,7 @@ function dress (response: Response, fields: Readonly<Record<string, unknown>>): 
   const clone = response.clone.bind(response)
   const own: PropertyDescriptorMap = { clone: { value: () => dress(clone(), fields), configurable: true, writable: true } }
   for (const [name, value] of Object.entries(fields)) own[name] = { value, configurable: true }
+  // orivon:locked-global -- `response` is the `Response` an app is handed, never a page global; each descriptor in `own` is built above, from `fields`, and is configurable
   return Object.defineProperties(response, own)
 }
 

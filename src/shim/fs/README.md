@@ -99,8 +99,8 @@ An fd real only in the other family fails `EBADF`, naming which family actually 
 than reading as though it had never been opened at all.
 `closeSync` is the one call that takes a descriptor of either table. A descriptor from `fs.open` or `fs.promises.open` has no blocking
 close to make, so `closeSync` takes it out of the table at once (any later call on it is `EBADF`) and closes its handle behind every
-call already started on it (`NodeFileHandle#closeBehindPending`), which is how a write begun before the close is on disk when the handle
-goes. It needs no synchronous channel, so it works on the page and in a Worker. A close that fails cannot be thrown by a call that has
+call already started on it (the handle's own `close`, which waits for the claims below), which is how a write begun before the close is on
+disk when the handle goes. It needs no synchronous channel, so it works on the page and in a Worker. A close that fails cannot be thrown by a call that has
 returned, so it is the process's uncaught exception, as `fs.close` with no callback raises it. A descriptor from `openSync` closes over
 the synchronous twin as before, in a Worker only.
 Elsewhere -- the page, or a Worker with no `SharedArrayBuffer` -- every one of these calls throws
@@ -119,7 +119,7 @@ them, through `NodeFileHandle#read`, so a `position` that is a safe integer read
 (missing, `null`, a fraction, a string, a bigint, a number past the safe integers) reads at the cursor and moves it, as Node's does. The
 bytes are then copied into the views in order, a short read filling the first ones and leaving the rest as they were, and the callback
 hears `(error, bytesRead, buffers)` with the array it was given. An empty list is `EINVAL` naming `read` whatever the descriptor, and
-checked before it, as Node does. `fs.readvSync` is the same over `readSync`. There is no `FileHandle#readv` here.
+checked before it, as Node does. `fs.readvSync` is the same over `readSync`, and `FileHandle#readv` is the same call resolving `{ bytesRead, buffers }`.
 
 **`fs.glob`, `fs.globSync` and `fs.promises.glob` are one walk, driven twice** (`glob.ts`). Node's `lib/internal/fs/glob.js` is a
 synchronous walk and an asynchronous walk that repeat each other. Here the walk is a generator that asks for a `stat`, a `readdir` or
@@ -142,14 +142,35 @@ constructor. The same stream has `autoDestroy` off, so each class destroys itsel
 `autoClose` is false. `tests/streams-constructors.test.ts` runs the graceful-fs shape, an ES `class`, and the fields, events and
 argument errors beside Node's.
 
-**A `Dir` holds the one listing made when it opened** (`dir.ts`). `orivon.fs` has no open directory, so `opendir`, `fs.promises.opendir` and
-`opendirSync` list the folder through `doReaddir` and `doReaddirSync` with `withFileTypes` (the syscall they name is `opendir`) and
-hand the `Dirent` objects out in order. A path that is missing, a file, the root, one above the root or a pick therefore fails at open
-as `readdir` fails it, and the synchronous form works where `readdirSync` does. A change made to the folder after the open is not
-seen. `recursive` is ignored, as `readdir` ignores it, `bufferSize` changes nothing, and `encoding` is read as `readdir` reads it with
-`withFileTypes`: the names stay strings. A read or close after a close is `ERR_DIR_CLOSED`: the promise forms reject, the synchronous
-forms throw, and the callback form of `read` throws where the callback form of `close` calls back, as Node's do. The async iterator
-closes the `Dir` when the loop ends or breaks, so closing it inside the loop makes that close fail, as in Node.
+**A `Dir` reads one listing per folder, and a recursive one walks as Node's does** (`dir.ts`). `orivon.fs` has no open directory, so `opendir`,
+`fs.promises.opendir` and `opendirSync` list the folder through `doReaddir` and `doReaddirSync` with `withFileTypes` (the syscall they name is
+`opendir`) and hand the `Dirent` objects out `bufferSize` entries at a time. A path that is missing, a file, the root, one above the root or
+a pick therefore fails at open as `readdir` fails it, and the synchronous form works where `readdirSync` does. A change made to a folder after
+it was listed is not seen. With `recursive`, a folder met while reading is listed when its entry is read, and its batches are taken in turn
+with those of the folders opened before it, behind the entries already read: Node's order, which is not depth first and depends on
+`bufferSize`, and `tests/dir-recursive.test.ts` compares it entry by entry beside Node's `opendir`. A folder that cannot be listed fails that
+read and its entry is lost, as in Node. `encoding` is the one the names are read in (`buffer` gives a `Buffer`). A `bufferSize` that is not an
+integer from 1 up to 2^32 - 1 is refused with Node's error, thrown by `opendirSync`; Node's `fs.promises.opendir` raises it as an uncaught
+exception and its promise never settles, and here the promise rejects. A read or close after a close is `ERR_DIR_CLOSED`: the promise forms reject, the synchronous forms throw, and the
+callback form of `read` throws where the callback form of `close` calls back, as Node's do. The async iterator closes the `Dir` when the loop
+ends or breaks, so closing it inside the loop makes that close fail, as in Node. The listing is in memory, so a read takes its entry when it
+is called, as Node's does from the entries it holds, and `readSync` and `closeSync` answer at once; the one asynchronous step is the listing
+of a folder a recursive read met, and until it ends they throw `ERR_DIR_CONCURRENT_OPERATION` while reads and closes asked meanwhile wait
+their turn. Once `close()` has been asked, a read made after it is rejected `ERR_DIR_CLOSED` (Node's queued read throws it from its queue
+and the promise never settles). Node also refuses the synchronous calls while its handle fetches a batch from the folder, which this does not.
+
+**A `FileHandle` is kept open by the calls and streams that use it** (`handle.ts`, `web-stream.ts`, `lines.ts`). As in Node, each call on a
+handle holds a claim on it, and so does a stream made over it; `close()` gives up the handle's own claim and the file closes when the last one
+goes, so a write begun before the close is on disk when it resolves. `fd` is `-1` from then on, and any later call fails `EBADF` with the name of
+the call (`Error('file closed')`, as Node words it). `close` is an own property of the handle, as Node's is, so it works taken off the handle,
+and a second `close` resolves. `createReadStream` and `createWriteStream` make the page's `ReadStream` and `WriteStream` over the handle
+(`fd` is the handle, `autoClose` as the option says), `readableWebStream` is a byte `ReadableStream` that reads the handle's position in
+16 KiB chunks, and `readLines` is the lines of that read stream in a small `readline.Interface` look-alike (`on('line')`, `on('close')`,
+`close`, `pause`, `resume`, `for await`, `input`, `closed`), split at `\n`, `\r\n` and a lone `\r` and ending the last line without a
+newline. It has no prompt, history, `question` or terminal. `readv` is `fs.readv`'s one read split across the views; `chown` and `chmod`
+check their arguments and set nothing, `utimes` keeps the times as `futimes` does, `datasync` is `sync`, and `getAsyncId` is a count of
+handles, since there are no async hooks behind it. `tests/handle-members.test.ts`, `handle-closed.test.ts`, `handle-web-stream.test.ts`,
+`handle-streams.test.ts` and `handle-read-lines.test.ts` run each member beside Node's.
 
 **`fs.createReadStream`/`fs.createWriteStream` run over the local cursor, not the handle's
 `readable()`/`writable()`.** Provisional, AI recommendation: the page's streams are positional
@@ -217,8 +238,17 @@ folder is `ENOENT`) and is `ENOSYS` for anything deeper in a picked folder, as e
 **`FileHandle#readFile` reads over `read`, and `appendFile` is `writeFile`** (`handle.ts`). `readFile` is the handle's own positional
 `read` in megabyte pieces from the local cursor until a read returns nothing, so it starts where the handle is, moves the position,
 and works for an app file and a picked one alike, with no second read path. A short answer from the broker is not the end of the
-file. The encoding is checked before the first read, as Node's is, so a bad option moves nothing. `signal` is ignored, as the other
-members ignore it. `appendFile` is Node's alias of `writeFile`: the handle's flags already say where a write lands.
+file. The options are checked before the first read, as Node's are, so a bad encoding moves nothing, and an aborted `signal` fails the
+call `AbortError` before the first read and after each one. `appendFile` is Node's alias of `writeFile`: the handle's flags already say
+where a write lands. Both take a string, a view or an iterable of either (an async one too), checked as Node checks them, the strings in
+`encoding`, and look at a `signal` after each piece of 512 KiB, or in one write when there is none.
+
+**`FileHandle#read` and `#write` read their arguments by what each is** (`handle-arguments.ts`, over the checks of `io-arguments.ts`).
+`read()`, `read(options)`, `read(buffer[, offset[, length[, position]]])` and `read(buffer, options)`, and `write(buffer[, offset[,
+length[, position]]])`, `write(buffer, options)` and `write(string[, position[, encoding]])` take the forms Node 24's handle takes, which
+differ from `fs.read` and `fs.write` in places: a handle goes by what an argument is where those go by how many were given, a string
+written with an encoding it does not know is written as UTF-8, and a view of no bytes is answered 0 before anything else is looked at.
+A view is its bytes, so a `Uint16Array` or a `DataView` counts in bytes. The answer has no prototype, as Node's has.
 
 **`fs.access`'s mode.** Provisional, AI recommendation: every mode checks existence only, since
 `orivon.fs` has no permission model (`core.ts`'s `doAccess`). **Open:** what a dependency asking
@@ -259,7 +289,7 @@ cut to whole microseconds as libuv cuts it; `NaN` and an invalid `Date` leave th
 conversion, `timestamp.ts`); a magnitude from 2^63 seconds is `EINVAL`, after the file is found. `lutimes` of a shim link keeps
 the link's own times, and `utimes` follows it. What it cannot do: another realm of the app, a WASI program and the disk never see
 these times, a reload loses them, and the table holds 100000 files (the oldest is forgotten). `futimes` takes a descriptor of
-`open`; `futimesSync` one of `openSync`, in a Worker with `crossOriginIsolated`. `FileHandle#utimes` is not here.
+`open`; `futimesSync` one of `openSync`, in a Worker with `crossOriginIsolated`. `FileHandle#utimes` is `futimes` over its own descriptor.
 
 **The `chmod` family succeeds after an existence check** ([`permissions.ts`](permissions.ts)):
 `chmod`, `chmodSync`, `lchmod`, `lchmodSync`, `fchmod`, `fchmodSync`, `fs.promises.chmod`,

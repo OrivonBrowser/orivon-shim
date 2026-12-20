@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import esbuild from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { buildAliasEntries } from '../../module-map.js'
+import { ROOT_CERTIFICATE_BODIES } from '../../net/root-certificates.generated.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
 import { browserRule, orivonShimPlugin, packageOf, shimAssets, virtualRoot } from '../esbuild-plugin.js'
 import { installShim } from './installed-layout.js'
@@ -271,4 +272,30 @@ describe('a package\'s browser field', () => {
     expect(found.dir).toBe(base)
     expect(browserRule(found, join(base, 'dist', 'cjs', 'rng.js'))).toBe(join(base, 'dist', 'cjs', 'rng-browser.js'))
   })
+})
+
+describe('the list of root certificates tls.rootCertificates answers', () => {
+  // The base64 that starts the first certificate: a bundle holds the list exactly when this text is in its output.
+  const MARK = (ROOT_CERTIFICATE_BODIES[0] ?? '').slice(0, 60)
+
+  it.each([
+    ['a named import of connect', "import { connect } from 'tls'\nglobalThis.x = connect"],
+    ['https.request, through the default export of https', "import https from 'https'\nglobalThis.x = https.request"],
+    ['a named import of request from https', "import { request } from 'https'\nglobalThis.x = request"],
+    ['a named import of setDefaultCACertificates', "import { setDefaultCACertificates } from 'tls'\nglobalThis.x = setDefaultCACertificates"]
+  ])('is left out of a bundle that reaches tls through %s', async (_name, source) => {
+    expect(MARK.length).toBe(60)
+    const { text } = await bundle(source)
+    expect(text).not.toContain(MARK)
+  }, 60_000)
+
+  it.each([
+    ['the default export read as an object', "import tls from 'tls'\nglobalThis.x = tls.rootCertificates"],
+    ['a named import of rootCertificates', "import { rootCertificates } from 'tls'\nglobalThis.x = rootCertificates"],
+    ['a named import of getCACertificates', "import { getCACertificates } from 'tls'\nglobalThis.x = getCACertificates"],
+    ['a require of tls', "globalThis.x = require('tls')"]
+  ])('is in a bundle that reaches tls through %s', async (_name, source) => {
+    const { text } = await bundle(source)
+    expect(text).toContain(MARK)
+  }, 60_000)
 })

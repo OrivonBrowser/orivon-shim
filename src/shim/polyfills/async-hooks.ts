@@ -63,6 +63,7 @@ export class AsyncResource {
     const bound = function (this: unknown, ...args: unknown[]): unknown {
       return resource.runInAsyncScope(fn as unknown as (...rest: unknown[]) => unknown, thisArg === undefined ? this : thisArg, ...args)
     }
+    // orivon:locked-global -- `bound` is the function an app is handed, never a page global; Node gives a bound function its `length` read-only
     Object.defineProperties(bound, {
       length: { configurable: true, enumerable: false, value: fn.length, writable: false },
       asyncResource: { configurable: true, enumerable: true, value: this, writable: true }

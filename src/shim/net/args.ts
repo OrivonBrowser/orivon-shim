@@ -30,25 +30,58 @@ function describeReceived (value: unknown): string {
   return `an instance of ${(value as object).constructor?.name ?? 'Object'}`
 }
 
-/** A string that is not a port number names a local IPC endpoint in Node (`connect('/tmp/app.sock')`). */
-function isPipeName (value: unknown): value is string {
-  return typeof value === 'string' && Number.isNaN(Number(value))
+/** What Node's `normalizeArgs` marks its answer with, so `Socket#connect` takes an array that carries it as already normalised. */
+export const normalizedArgsSymbol = Symbol('normalizedArgs')
+
+/** The `[options, callback]` pair `normalizeArgs` answers: the callback is `null` when there is none. */
+export type NormalizedArgs = [ConnectTarget, (() => void) | null] & { [normalizedArgsSymbol]?: true }
+
+/** Node's `toNumber`: the number a string reads as, or `false` when it is negative or not a number. */
+function toNumber (value: unknown): number | false {
+  const number = Number(value)
+  return number >= 0 ? number : false
+}
+
+/** A string that does not read as a port number (a negative one included) names a local IPC endpoint in Node (`connect('/tmp/app.sock')`). */
+export function isPipeName (value: unknown): value is string {
+  return typeof value === 'string' && toNumber(value) === false
 }
 
 /**
- * Node's normalizeArgs for connect: `(options[, cb])`, `(path[, cb])`,
- * `(port[, host][, cb])`. The listener is found by scanning from the end, so
- * one arm covers `(port, cb)` and `(port, host, cb)` alike.
+ * Node's `net._normalizeArgs`: the arguments of `connect`, `Socket#connect` and `Server#listen` as an
+ * `[options, callback]` pair, where `callback` is `null` when the last argument is no function. The three forms are
+ * `(options[, cb])`, `(path[, cb])` and `([port][, host][, cb])`. The listener is found by scanning from the end, so
+ * one arm covers `(port, cb)` and `(port, host, cb)` alike. `args` is an array or an array-like (`arguments`).
  */
+export function normalizeArgs (args: ArrayLike<unknown>): NormalizedArgs {
+  let normalized: NormalizedArgs
+  if (args.length === 0) {
+    normalized = [{}, null]
+    normalized[normalizedArgsSymbol] = true
+    return normalized
+  }
+  const first = args[0]
+  let options: Record<string, unknown> = {}
+  if (typeof first === 'object' && first !== null) {
+    options = first as Record<string, unknown>
+  } else if (isPipeName(first)) {
+    options.path = first
+  } else {
+    options.port = first
+    if (args.length > 1 && typeof args[1] === 'string') options.host = args[1]
+  }
+  const callback = args[args.length - 1]
+  normalized = typeof callback !== 'function' ? [options, null] : [options, callback as () => void]
+  normalized[normalizedArgsSymbol] = true
+  return normalized
+}
+
+/** `normalizeArgs` for a connect call, with the callback as `undefined` when there is none. An array `normalizeArgs` made, given as the first argument, is taken as it is, as Node's `Socket#connect` takes it. */
 export function normalizeConnectArgs (args: readonly unknown[]): { options: ConnectTarget, callback: (() => void) | undefined } {
-  const last = args[args.length - 1]
-  const callback = typeof last === 'function' ? last as () => void : undefined
-  const [first, second] = args
-  if (typeof first === 'object' && first !== null) return { options: first as ConnectTarget, callback }
-  if (isPipeName(first)) return { options: { path: first }, callback }
-  const options: Record<string, unknown> = { port: first }
-  if (typeof second === 'string') options.host = second
-  return { options, callback }
+  const first = args[0]
+  const made = Array.isArray(first) && Boolean((first as NormalizedArgs)[normalizedArgsSymbol])
+  const [options, callback] = made ? first as NormalizedArgs : normalizeArgs(args)
+  return { options, callback: callback ?? undefined }
 }
 
 /** The port a connect call dials, validated the way Node validates it before any I/O happens. */

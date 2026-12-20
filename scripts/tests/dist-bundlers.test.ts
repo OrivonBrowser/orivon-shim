@@ -19,9 +19,9 @@ const FIXTURE = fileURLToPath(new URL('./fixtures/bundlers/', import.meta.url))
 /** A string of src/shim/orivon-global.ts, which both `fs` and `http` import: a bundle holds it once. */
 const SHARED = 'orivon-node-shim: window.orivon is not present'
 /** A string of src/shim/fs/dir.ts, which `fs` imports: the shim's `fs` is in the bundle, not a stand-in. */
-const FS_CODE = 'Directory handle was closed'
-/** A string of path-browserify, which the page's require('path'), the package's and `http`'s own all reach. */
-const PATH_CODE = 'Path must be a string. Received'
+const FS_CODE = 'Cannot do synchronous work on directory handle with concurrent asynchronous operations'
+/** A string of src/shim/polyfills/path-node.ts, which the page's require('path'), the package's and `http`'s own all reach. */
+const PATH_CODE = 'COM9'
 /** What each bundler writes for a module it replaced with an empty one. */
 const EMPTY_STAND_INS = ['__vite-browser-external', '(ignored)', '(disabled)']
 
