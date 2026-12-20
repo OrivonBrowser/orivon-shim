@@ -1733,6 +1733,8 @@ Interface.prototype.question[kCustomPromisified] = function question (this: any,
 function createInterface (input: any, output?: any, completer?: any, terminal?: any): any {
   return new (Interface as any)(input, output, completer, terminal)
 }
+// Named as Node names it, whatever a bundler calls the binding beside the one in `readline-promises.ts`.
+Object.defineProperty(createInterface, 'name', { __proto__: null, value: 'createInterface', configurable: true } as PropertyDescriptor)
 
 /** The legacy names of the symbol-keyed members: what a subclass written for the old interface overrides and calls. */
 const legacyMethods: ReadonlyArray<readonly [symbol, string]> = [

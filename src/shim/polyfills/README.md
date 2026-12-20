@@ -196,3 +196,7 @@ writes until `commit()` and drops them on `rollback()`, and `createInterface`. `
 `require('readline/promises')`. `Readline` checks its stream with Node's own `isWritable`,
 written there over the symbols `readable-stream` and Node's streams share, so it does not depend on the page's `stream`. [`tests/readline-promises.test.ts`](tests/readline-promises.test.ts)
 runs every case on `node:readline/promises` and on this module and requires equal writes, results and whole errors.
+Its `Interface` and `createInterface` share their names with the two in `readline-interface.ts`, and a bundle built without
+`keepNames` renames one of each pair (`Interface2`), so each file sets `name` outright, and
+[`../bundler/tests/readline-names.test.ts`](../bundler/tests/readline-names.test.ts) bundles both modules through the plugin
+and compares the name of every function and class they export with Node's.
