@@ -1,9 +1,10 @@
 // One connection uses a database file at a time. The VFS keeps no locks and no shared write-ahead log index, so a second
 // connection of the same engine on the file would lose the first one's commits and could corrupt the file
 // (Node's own VFS shares both). vfs.ts therefore refuses the second open as `SQLITE_BUSY`, "database is locked", for the
-// constructor, `ATTACH` and `VACUUM INTO` alike.
+// constructor, `ATTACH` and `VACUUM INTO` alike. `backup` asks the same list which files it must not replace.
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { backup } from '../backup.js'
 import Database from '../better-sqlite3.js'
 import { DatabaseSync } from '../database.js'
 import { loadTestEngine } from './support/engine.js'
@@ -160,5 +161,58 @@ describe('the better-sqlite3 adapter shares the engine, so it shares the rule', 
     } finally {
       first.close()
     }
+  })
+})
+
+// vfs.ts keeps the files its VFS has open (what a second open is refused against), and database.ts the connections open
+// (which backup lists through `sqlite3_db_filename`). Each case below asks both about one file, so a case where they
+// disagree fails here. A database in memory has no file name, in either list, however its `file:` name is spelled.
+describe('backup refuses to replace exactly the files a second open is refused for', () => {
+  const HELD = /over a database this connection has open/
+
+  /** Whether opening `path` is refused as locked, and whether a backup onto it is refused as a database in use. */
+  async function refusals (path: string): Promise<{ open: boolean, backup: boolean }> {
+    let refusedOpen = false
+    try {
+      new DatabaseSync(path).close()
+    } catch (error) {
+      refusedOpen = (error as { errcode?: number }).errcode === 5
+    }
+    const source = open(':memory:')
+    source.exec('create table s (y); insert into s values (1)')
+    const refusedBackup = await backup(source, path).then(() => false, (error: Error) => HELD.test(error.message))
+    return { open: refusedOpen, backup: refusedBackup }
+  }
+
+  it.each([
+    ['the connection\'s own file', DB, true],
+    ['a spelling of it', '/orivon/app/data/../data/two.db', true],
+    ['a relative spelling of it', FILE, true],
+    ['another file', OTHER, false]
+  ])('%s', async (_name, path, held) => {
+    open().exec('create table t (x)')
+    expect(await refusals(path)).toEqual({ open: held, backup: held })
+  })
+
+  it('a database attached to another connection', async () => {
+    const attached = '/orivon/app/data/attached.db'
+    open(attached).close()
+    const holder = open(OTHER)
+    holder.exec(`attach '${attached}' as other`)
+    expect(await refusals(attached)).toEqual({ open: true, backup: true })
+    holder.exec('detach other')
+    expect(await refusals(attached)).toEqual({ open: false, backup: false })
+  })
+
+  it('a file once the connection that had it is closed', async () => {
+    const a = open()
+    a.exec('create table t (x)')
+    a.close()
+    expect(await refusals(DB)).toEqual({ open: false, backup: false })
+  })
+
+  it.each(['file:/orivon/app/data/two.db?mode=memory&cache=shared', 'file:/orivon/app/data/two.db?vfs=memdb'])('a database in memory that a name like the file opens holds no file: %s', async (name) => {
+    open(name).exec('create table t (x)')
+    expect(await refusals(DB)).toEqual({ open: false, backup: false })
   })
 })
