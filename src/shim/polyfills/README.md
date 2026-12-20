@@ -191,5 +191,7 @@ frame. Its `setTraceSigInt` keeps nothing, and reads `isMainThread` from the reg
 returns what Node's native port is: no emitter and no event target, `postMessage`, `start`, `close`, `ref`, `unref` and
 `hasRef` only, delivering by calling its own `onmessage` after `start()` with an event of `data`, `target`, `type` and
 `ports`. It asks whether an object is a context through [`vm-registry.ts`](vm-registry.ts), which `vm.ts` fills as it loads,
-so `worker_threads` (and with it every thread's runtime) does not carry the context engine and its parser. The tests
+so `worker_threads` (and with it every thread's runtime) does not carry the context engine and its parser. A port in a
+message reaches the context's code as a port of the context at any depth a structured clone enters, and `port.constructor`
+refuses every call, as Node's does, so a script cannot make a port out of an object. The tests
 `tests/vm-port.test.ts` run Node's `worker_threads` and `vm` beside the shim's and assert the differences by name.
