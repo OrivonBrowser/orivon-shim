@@ -304,3 +304,23 @@ describe('where a member works but not as Node does', () => {
 // missing-d
 
 // missing-e
+describe('node:test and node:test/reporters', () => {
+  it('node:test has Node\'s 15 names in Node\'s order, mock and snapshot not built yet', async () => {
+    const { def } = await loadSurface('test')
+    const nodeTest = require('node:test') as Record<string, unknown>
+    const have = Object.keys(def).filter((name) => name !== 'default')
+    expect(have).toEqual(Object.keys(nodeTest).filter((name) => name !== 'mock' && name !== 'snapshot'))
+    expect(def.mock).toBeUndefined()
+    expect(def.snapshot).toBeUndefined()
+  })
+
+  it('run refuses by name: a page starts no process per test file', async () => {
+    const { def } = await loadSurface('test')
+    expect(() => (def.run as () => unknown)()).toThrow(/test\.run\(\) starts a process per test file/)
+  })
+
+  it('node:test/reporters has the five reporters in Node\'s order', async () => {
+    const { def } = await loadSurface('test/reporters')
+    expect(Object.keys(def)).toEqual(Object.keys(require('node:test/reporters') as object))
+  })
+})

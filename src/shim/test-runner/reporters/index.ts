@@ -2,6 +2,7 @@
 // functions over the event stream; `spec` and `lcov` are Transform classes that may be called without `new`, as
 // Node's are.
 
+import { registerBuiltin } from '../../polyfills/cjs-builtins.js'
 import dot from './dot.js'
 import junit from './junit.js'
 import LcovReporter from './lcov.js'
@@ -33,5 +34,7 @@ Object.defineProperties(reportersModule, {
   tap: { configurable: true, enumerable: true, get () { return tap } },
   lcov: { configurable: true, enumerable: true, value: lcov }
 })
+
+registerBuiltin('node:test/reporters', reportersModule)
 
 export default reportersModule

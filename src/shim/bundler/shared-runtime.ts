@@ -75,6 +75,8 @@ function carry (runtime: RuntimeApi): void {
   // missing-c
   // missing-d
   // missing-e
+  runtime.define('node:test', require('node:test'))
+  runtime.define('node:test/reporters', require('node:test/reporters'))
 }
 
 // `utilityProcess.fork` starts its Worker through the Node layer, which the Electron runtime cannot import: this script holds both.

@@ -218,6 +218,18 @@
       "implementation": "./polyfills/readline.js"
     },
     {
+      "specifier": "test",
+      "kind": "local",
+      "implementation": "./test-runner/index.js",
+      "prefixOnly": true
+    },
+    {
+      "specifier": "test/reporters",
+      "kind": "local",
+      "implementation": "./test-runner/reporters/index.js",
+      "prefixOnly": true
+    },
+    {
       "specifier": "http2",
       "kind": "local",
       "implementation": "./polyfills/http2.js"

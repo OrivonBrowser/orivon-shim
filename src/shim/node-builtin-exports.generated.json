@@ -1273,6 +1273,37 @@
         "promises"
       ]
     },
+    "test": {
+      "functions": [
+        "after",
+        "afterEach",
+        "before",
+        "beforeEach",
+        "describe",
+        "it",
+        "only",
+        "run",
+        "skip",
+        "suite",
+        "test",
+        "todo"
+      ],
+      "data": [
+        "assert",
+        "mock",
+        "snapshot"
+      ]
+    },
+    "test/reporters": {
+      "functions": [
+        "dot",
+        "junit",
+        "lcov",
+        "spec",
+        "tap"
+      ],
+      "data": []
+    },
     "http2": {
       "functions": [
         "Http2ServerRequest",

@@ -220,7 +220,7 @@ function ssrStub (names: readonly string[]): string {
  * The `@types/node` modules declared with `export =`, which `export *` cannot re-export: their types re-export the
  * declaration whole. The types test fails when a module changes form.
  */
-const EXPORT_ASSIGNED = new Set(['assert', 'console', 'constants', 'events', 'module', 'path', 'path/posix', 'process', 'stream'])
+const EXPORT_ASSIGNED = new Set(['assert', 'console', 'constants', 'events', 'module', 'path', 'path/posix', 'process', 'stream', 'test'])
 
 /**
  * The types of a Node module entry: `@types/node`'s, which a site's own TypeScript already has. They sit in types/, a

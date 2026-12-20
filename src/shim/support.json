@@ -2135,6 +2135,65 @@
     },
     {
       "runtime": "node",
+      "name": "node:test",
+      "about": "Node's test runner, for an app's own tests",
+      "rows": [
+        {
+          "level": "partial",
+          "members": [
+            "test", "it", "describe", "suite", "before", "after", "beforeEach", "afterEach", "skip", "todo",
+            "only", "assert"
+          ],
+          "note": "Subtests, hooks, `skip`, `todo`, `only`, timeouts, `concurrency`, `t.plan`, `t.assert` and `assert.register` run and report Node's events, with `spec` on `process.stdout`. No command-line flag is read and nothing is covered; there is no `exit` event and no exit code beyond `process.exitCode = 1`; a run ends when every declared test has settled, and a test declared after an `await` inside a test or suite body belongs to the root.",
+          "report": "a flag is not read, a run ends when its tests have settled",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["mock", "snapshot"],
+          "note": "Not built yet: the member reads `undefined`.",
+          "report": "not built",
+          "absent": true
+        },
+        {
+          "level": "unsupported",
+          "members": ["run"],
+          "note": "Refuses by name: it starts a process per test file, and a page has none.",
+          "report": "starts a process per file: refused",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "node:test/reporters",
+      "about": "Node's reporters for the events of a test run",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["tap"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["spec", "dot", "junit"],
+          "note": "Write Node's bytes except where an error is printed: `util.inspect` here prints it without its stack frames.",
+          "report": "an error prints without its stack frames",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["lcov"],
+          "note": "The reporter exists; the runner collects no coverage, so no event reaches it.",
+          "report": "no coverage event arrives",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
       "name": "async_hooks",
       "about": "Async context",
       "rows": [
@@ -8562,9 +8621,7 @@
       "inspector",
       "inspector/promises",
       "domain",
-      "repl",
-      "node:test",
-      "node:test/reporters"
+      "repl"
     ],
     "electron": [
       "BrowserView", "ClipboardItem", "contentTracing", "ImageView", "inAppPurchase", "IpcMainServiceWorker",
