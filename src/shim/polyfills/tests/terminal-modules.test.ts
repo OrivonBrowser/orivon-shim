@@ -1,6 +1,8 @@
 // tty, readline, perf_hooks and console: what each answers at load, and what
 // refuses by name.
 
+import { once } from 'node:events'
+import { PassThrough } from 'node:stream'
 import { describe, expect, it, vi } from 'vitest'
 import { OrivonShimError } from '../../errors.js'
 import consoleModule, * as consoleNamespace from '../console.js'
@@ -41,11 +43,23 @@ describe('tty', () => {
 })
 
 describe('readline', () => {
-  it('loads, and every function refuses by name when called', () => {
-    const rl = readline as unknown as Record<string, () => void>
-    expect(() => rl.createInterface).not.toThrow()
-    expect(() => rl.createInterface!()).toThrow(OrivonShimError)
-    expect(() => rl.createInterface!()).toThrow(/readline\.createInterface/)
+  it('loads, and createInterface returns an Interface over a stream with no terminal', () => {
+    const input = new PassThrough()
+    const rl = readline.createInterface({ input, output: new PassThrough() })
+    expect(rl).toBeInstanceOf(readline.Interface)
+    expect(rl.terminal).toBe(false)
+    expect(rl.getPrompt()).toBe('> ')
+    rl.close()
+  })
+
+  it('reads the lines of the stream it is given', async () => {
+    const input = new PassThrough()
+    const rl = readline.createInterface({ input })
+    const lines: string[] = []
+    rl.on('line', (line: string) => lines.push(line))
+    input.end('one\ntwo\r\nthree')
+    await once(rl, 'close')
+    expect(lines).toEqual(['one', 'two', 'three'])
   })
 })
 

@@ -30,6 +30,7 @@ import { installProcessLookups } from './process-lookups.js'
 import perfHooks from './perf-hooks.js'
 import querystring from './querystring.js'
 import readline from './readline.js'
+import readlinePromises from './readline-promises.js'
 import stream from 'stream'
 import streamPromises from './stream-promises.js'
 import stringDecoder from './string-decoder.js'
@@ -77,6 +78,7 @@ const registry = new Map<string, unknown>(Object.entries({
   perf_hooks: perfHooks,
   querystring,
   readline,
+  'readline/promises': readlinePromises,
   stream,
   'stream/promises': streamPromises,
   string_decoder: stringDecoder,

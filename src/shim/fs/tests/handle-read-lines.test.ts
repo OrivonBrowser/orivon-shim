@@ -1,7 +1,7 @@
-// `FileHandle#readLines`, beside Node's: an object shaped as a `readline.Interface` over the handle's read stream, which
-// gives the lines with `on('line')`, `for await` and `close()` and says so with 'close'. Each case runs on the handle
-// Node's `fs/promises.open` gives and on the shim's, over a file with the same content. It is not a `readline.Interface`:
-// no prompt, no history, no terminal.
+// `FileHandle#readLines`, beside Node's: the readline module's own interface class over the handle's read stream
+// (`crlfDelay: Infinity`), which gives the lines with `on('line')`, `for await` and `close()` and says so with 'close'. Each case
+// runs on the handle Node's `fs/promises.open` gives and on the shim's, over a file with the same content. It has the prompt and
+// the events and, as Node's has, no `question`, and it is not an instance of `readline.Interface`.
 
 import { describe, expect, it } from 'vitest'
 import { onBothSides, settle, sleep } from './support/both-sides.js'
@@ -47,8 +47,9 @@ describe('FileHandle#readLines', () => {
   it('is an emitter of line, pause and close, in that order, and closes the handle when the file ends', async () => {
     const { node, shim } = await onBothSides({ 'f.txt': 'a\nb\n' }, async (side) => {
       const handle = await side.promises.open(side.path('f.txt'))
+      const readline = side.name === 'node' ? await import('node:readline') : await import('../../polyfills/readline.js')
       const rl = handle.readLines()
-      const fields = [rl.terminal, rl.closed, rl.line, rl.crlfDelay, rl.input?.constructor?.name, typeof rl.close, typeof rl.pause, typeof rl.resume, typeof rl.on]
+      const fields = [rl.terminal, rl.closed, rl.line, rl.crlfDelay, rl.input?.constructor?.name, typeof rl.close, typeof rl.pause, typeof rl.resume, typeof rl.on, typeof rl.question, typeof rl.prompt, typeof rl.setPrompt, rl.getPrompt(), rl instanceof readline.Interface]
       const events: string[] = []
       for (const name of ['line', 'close', 'pause', 'resume', 'error']) rl.on(name, (...args: unknown[]) => { events.push(args.length > 0 ? `${name}:${String(args[0])}` : name) })
       await sleep(60)
@@ -56,6 +57,7 @@ describe('FileHandle#readLines', () => {
     })
     expect(shim).toEqual(node)
     expect((node as { events: string[] }).events).toEqual(['line:a', 'line:b', 'pause', 'close'])
+    expect((node as { fields: unknown[] }).fields.slice(-5)).toEqual(['undefined', 'function', 'function', '> ', false])
   })
 
   it('closes on close(), once, without closing the file, and a closed one refuses pause and resume', async () => {

@@ -6,6 +6,12 @@
 import { addAbortListener } from './events-abort.js'
 import { AbortError, invalidArgType, validateAbortSignal, validateInteger, validateObject } from './events-validate.js'
 
+/**
+ * The option Node's own callers (`readline.Interface`'s line iterator) set to take the first argument of each emit as the
+ * value, where an app's call gets the array of every argument. It is a symbol, so no option an app spells can set it.
+ */
+export const kFirstEventParam = Symbol('kFirstEventParam')
+
 /** What `on` reads off its options. The two spellings of each watermark are both Node's. */
 export interface OnOptions {
   signal?: AbortSignal | undefined
@@ -14,6 +20,7 @@ export interface OnOptions {
   highWatermark?: number | null | undefined
   lowWaterMark?: number | null | undefined
   lowWatermark?: number | null | undefined
+  [kFirstEventParam]?: boolean | undefined
 }
 
 type Listener = (...args: unknown[]) => void
@@ -28,7 +35,7 @@ interface Listenable {
   resume?: () => void
 }
 
-interface Waiting { resolve: (result: IteratorResult<unknown[], undefined>) => void, reject: (error: unknown) => void }
+interface Waiting { resolve: (result: IteratorResult<unknown, undefined>) => void, reject: (error: unknown) => void }
 
 const AsyncIteratorPrototype = Object.getPrototypeOf(Object.getPrototypeOf(async function * () {}).prototype) as object
 /** Where Node keeps the numbers a stream-like consumer reads off the iterator. */
@@ -77,7 +84,7 @@ export function on (emitter: Listenable, event: string | symbol, options: OnOpti
   const lowWatermark = options.lowWaterMark ?? options.lowWatermark ?? 1
   validateInteger(lowWatermark, 'options.lowWaterMark', 1)
 
-  const unconsumedEvents = new Queue<unknown[]>()
+  const unconsumedEvents = new Queue<unknown>()
   const unconsumedPromises = new Queue<Waiting>()
   let paused = false
   let error: unknown = null
@@ -141,7 +148,7 @@ export function on (emitter: Listenable, event: string | symbol, options: OnOpti
     addListener(emitter, name, listener)
     attached.push([name, listener])
   }
-  attach(event, (...args) => { eventHandler(args) })
+  attach(event, options[kFirstEventParam] === true ? (value) => { eventHandler(value) } : (...args) => { eventHandler(args) })
   if (event !== 'error' && typeof emitter.on === 'function') attach('error', errorHandler)
   const closeEvents = options.close
   if (closeEvents !== undefined && closeEvents !== null && closeEvents.length > 0) {
@@ -156,7 +163,7 @@ export function on (emitter: Listenable, event: string | symbol, options: OnOpti
     errorHandler(new AbortError(undefined, { cause: signal?.reason }))
   }
 
-  function eventHandler (value: unknown[]): void {
+  function eventHandler (value: unknown): void {
     if (unconsumedPromises.isEmpty()) {
       size++
       if (!paused && size > highWatermark) {
@@ -175,14 +182,14 @@ export function on (emitter: Listenable, event: string | symbol, options: OnOpti
     closeHandler()
   }
 
-  function closeHandler (): Promise<IteratorResult<unknown[], undefined>> {
+  function closeHandler (): Promise<IteratorResult<unknown, undefined>> {
     abortListenerDisposable?.[Symbol.dispose]()
     while (attached.length > 0) {
       const [name, listener] = attached.pop() as [string | symbol, Listener]
       removeListener(emitter, name, listener)
     }
     finished = true
-    const doneResult: IteratorResult<unknown[], undefined> = { value: undefined, done: true }
+    const doneResult: IteratorResult<unknown, undefined> = { value: undefined, done: true }
     while (!unconsumedPromises.isEmpty()) unconsumedPromises.shift().resolve(doneResult)
     return Promise.resolve(doneResult)
   }
