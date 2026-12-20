@@ -45,7 +45,7 @@ package, which ignores the constructor's options and has no `captureRejections`,
 `code` on its errors. The module is the function itself, as in Node (`require('events') === require('events').EventEmitter`),
 so an app subclasses it and compares it by identity, and `EventEmitter.call(this)` in a constructor works.
 [`events-once.ts`](events-once.ts) is `events.once` (`signal`, and an `EventTarget` as the emitter);
-[`events-validate.ts`](events-validate.ts) holds the `ERR_*` errors and validators Node's `events` calls, and its `AbortError`.
+[`events-validate.ts`](events-validate.ts) holds the `ERR_*` errors and validators Node's `events` calls, and hands on the `AbortError` of [`abort-error.ts`](abort-error.ts), the one `timers/promises` rejects with.
 The message of the error an `'error'` event with no listener throws quotes the value through
 [`util.ts`](util.ts)'s `inspect`, so it is Node's but for the values that `inspect` cannot see into on a page (a settled
 `Promise` reads `<pending>`). The `events` package stays a dependency for an app that imports it by name (`events/`).
