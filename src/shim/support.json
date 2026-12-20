@@ -2069,8 +2069,15 @@
           "absent": false
         },
         {
+          "level": "different",
+          "members": ["_debug"],
+          "note": "Prints nothing unless `NODE_DEBUG` names `module`, and then `MODULE <pid>: <message>`, as Node does. It is written through `console.error`, not `process.stderr.write`, so an app that captures `process.stderr` sees nothing. The message is formatted by the shim's `util.format`, so `%i`, `%o` and an object under `%s` come out as that function writes them, not as Node's. Node's also warns DEP0077 under `--pending-deprecation`, which a page never has.",
+          "report": "logs through console.error, formatted by util.format",
+          "absent": false
+        },
+        {
           "level": "full",
-          "members": ["_debug", "_preloadModules"],
+          "members": ["_preloadModules"],
           "note": "",
           "report": "",
           "absent": false
