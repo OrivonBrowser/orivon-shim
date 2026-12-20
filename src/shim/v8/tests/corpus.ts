@@ -277,5 +277,16 @@ export const MALFORMED: ReadonlyArray<{ readonly name: string, readonly hex: str
   { name: 'old-style true object', hex: 'ff0f79' },
   { name: 'verify object count tag', hex: 'ff0f3f01' },
   { name: 'the hole outside an array', hex: 'ff0f2d' },
-  { name: 'undefined in a sparse array key', hex: 'ff0f6100' + '5f' + '4900' + '4001' + '00' }
+  { name: 'undefined in a sparse array key', hex: 'ff0f6100' + '5f' + '4900' + '4001' + '00' },
+  { name: 'object key twice', hex: 'ff0f6f220161490222016149047b02' },
+  { name: 'object index key twice', hex: 'ff0f6f49004902490049047b02' },
+  { name: 'object key as text then as a number', hex: 'ff0f6f2201304902490049047b02' },
+  { name: 'object double key twice', hex: 'ff0f6f4e000000000000f83f49024e000000000000f83f49047b02' },
+  { name: 'object __proto__ key twice', hex: 'ff0f6f22095f5f70726f746f5f5f490222095f5f70726f746f5f5f49047b02' },
+  { name: 'object __proto__ key once', hex: 'ff0f6f22095f5f70726f746f5f5f6f7b007b01' },
+  { name: 'dense array element then the same index key', hex: 'ff0f4101490249004904240101' },
+  { name: 'dense array hole then the same index key', hex: 'ff0f41012d49004904240101' },
+  { name: 'sparse array index key twice', hex: 'ff0f61014900490249004904400201' },
+  { name: 'dense array own key length', hex: 'ff0f4101490222066c656e677468490a240101' },
+  { name: 'sparse array own key length', hex: 'ff0f610122066c656e677468490a400101' }
 ]

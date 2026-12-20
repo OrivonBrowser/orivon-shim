@@ -280,7 +280,7 @@ export class ValueDeserializer {
     }
   }
 
-  /** Every key and value up to the closing tag, as own data properties (`__proto__` among them); how many there were. */
+  /** Every key and value up to the closing tag, as own data properties (`__proto__` among them), each key once; how many there were. */
   #readProperties (holder: object, endTag: number): number {
     let count = 0
     for (;;) {
@@ -293,6 +293,9 @@ export class ValueDeserializer {
       const key = this.#readObject()
       if (typeof key !== 'string' && typeof key !== 'number') fail()
       const value = this.#readObject()
+      // V8 defines a property only when an own lookup finds nothing: a repeated key, an index over an element already
+      // read and an array's `length` all refuse the stream.
+      if (Object.hasOwn(holder, key)) fail()
       // orivon:locked-global -- defines an own property of the value being read, never of a page global
       Object.defineProperty(holder, key, { value, ...DESCRIPTOR })
       count++

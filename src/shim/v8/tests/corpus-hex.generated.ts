@@ -276,5 +276,16 @@ export const MALFORMED_RESULTS: Readonly<Record<string, string>> = {
   "old-style true object": "value [Boolean: true]",
   "verify object count tag": "Error: Unable to deserialize cloned data.",
   "the hole outside an array": "Error: Unable to deserialize cloned data.",
-  "undefined in a sparse array key": "Error: Unable to deserialize cloned data."
+  "undefined in a sparse array key": "Error: Unable to deserialize cloned data.",
+  "object key twice": "Error: Unable to deserialize cloned data.",
+  "object index key twice": "Error: Unable to deserialize cloned data.",
+  "object key as text then as a number": "Error: Unable to deserialize cloned data.",
+  "object double key twice": "Error: Unable to deserialize cloned data.",
+  "object __proto__ key twice": "Error: Unable to deserialize cloned data.",
+  "object __proto__ key once": "value { ['__proto__']: {} }",
+  "dense array element then the same index key": "Error: Unable to deserialize cloned data.",
+  "dense array hole then the same index key": "value [ 2 ]",
+  "sparse array index key twice": "Error: Unable to deserialize cloned data.",
+  "dense array own key length": "Error: Unable to deserialize cloned data.",
+  "sparse array own key length": "Error: Unable to deserialize cloned data."
 }
