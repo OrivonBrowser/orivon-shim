@@ -6,6 +6,7 @@
 
 import { finished as finishedCallback, pipeline as pipelineCallback } from 'stream'
 import { refuseShim } from '../errors.js'
+import { pinNames } from '../pin-names.js'
 import { nodeModule } from './module-proxy.js'
 
 type Callback = (error?: Error | null) => void
@@ -57,4 +58,5 @@ export function finished (stream: unknown, options?: object): Promise<void> {
   })
 }
 
-export default nodeModule('stream/promises', { pipeline, finished })
+// A bundle renames bindings (`finished2`, a letter when minified), so Node's names are pinned as strings.
+export default pinNames(nodeModule('stream/promises', { pipeline, finished }), { finished: 'finished', pipeline: 'pipeline' })

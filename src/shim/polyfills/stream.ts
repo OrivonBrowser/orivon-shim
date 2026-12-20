@@ -7,6 +7,7 @@
 // throws), so stream-from.ts gives it one, set on the class itself before any caller reads it.
 
 import streamBrowserify from 'stream-browserify'
+import { pinNames } from '../pin-names.js'
 import { readableFrom, type FromReadableClass } from './stream-from.js'
 
 const { Readable: PackageReadable } = streamBrowserify
@@ -21,4 +22,23 @@ type Untyped = 'compose' | 'destroy' | 'isDestroyed' | 'isDisturbed' | '_isArray
 const untyped = streamBrowserify as unknown as Record<Untyped, undefined>
 export const { compose, destroy, isDestroyed, isDisturbed, _isArrayBufferView, _isUint8Array, _uint8ArrayToBuffer } = untyped
 
-export default streamBrowserify
+// Node's names for the package's classes and functions, pinned as strings because a bundle renames bindings. The object
+// stays the package's own; `Stream.Readable` and the rest are the same functions as these.
+export default pinNames(streamBrowserify, {
+  Duplex: 'Duplex',
+  PassThrough: 'PassThrough',
+  Readable: 'Readable',
+  'Readable#_undestroy': '_undestroy',
+  'Readable#destroy': 'destroy',
+  'Readable.ReadableState': 'ReadableState',
+  'Readable._fromList': '_fromList',
+  Stream: 'Stream',
+  Transform: 'Transform',
+  Writable: 'Writable',
+  'Writable#_undestroy': '_undestroy',
+  'Writable#destroy': 'destroy',
+  'Writable#setDefaultEncoding': 'setDefaultEncoding',
+  'Writable.WritableState': 'WritableState',
+  finished: 'finished',
+  pipeline: 'pipeline'
+})
