@@ -22,7 +22,9 @@
 //
 // A wrapper owns the queue of what has reached it and nobody has read: a started port delivers from it, one message
 // to a task, and `receiveMessageOnPort` takes from it synchronously. A web port delivers only by event, so a wrapper
-// reads its own port eagerly into the queue. A pair made by `createMessageChannel` has no web channel while both ends
+// reads its own port into the queue once it is started or asked for a message, and not before: what reaches a port that
+// nobody listens to stays in the platform's queue, which travels with the port when it is handed on. A pair made by
+// `createMessageChannel` has no web channel while both ends
 // stay in this realm: `postMessage` clones into the other end's queue at once, which is what lets the other end read it
 // the same turn, as Node's does. The first time either end is handed to the platform (`rawPort`, for a transfer) a web
 // channel opens, and the messages the leaving end had not read travel through it first.
@@ -104,6 +106,8 @@ export class NodeMessagePort extends EventEmitter {
   #peerGone = false
   #drainPending = false
   #started = false
+  /** Whether the web port is read into the queue: from the first `start()` or `takeMessage()`, never before. */
+  #reading = false
   #refd = true
   #closed = false
   #active = false
@@ -130,21 +134,38 @@ export class NodeMessagePort extends EventEmitter {
     if (port !== undefined) this.#adopt(port)
   }
 
-  /** Makes `port` this wrapper's own and reads it eagerly into the queue (Node's own port holds a message until someone reads it). */
+  /**
+   * Makes `port` this wrapper's own. It is read only once the wrapper is started or asked for a message: a port nobody
+   * listens to leaves what reaches it in the platform's queue, which travels with the port when it is handed on (Node's own
+   * port holds a message until someone reads it, and hands it on with it).
+   */
   #adopt (port: MessagePort): void {
     this.#port = port
     this.#peer = undefined
     wrappers.set(port, this)
     port.addEventListener('close', () => { this.#onClosed() })
+    if (this.#reading) this.#attach(port)
+    // A started port holds a Node process open as Node's own does; one nobody listens on does not.
+    else (port as { unref?: () => void }).unref?.()
+    if (this.#closed) port.close()
+  }
+
+  /** Starts taking `port`'s messages into the queue. */
+  #attach (port: MessagePort): void {
     port.onmessage = (event: MessageEvent) => {
       this.#queue.push(event.data)
       if (this.#started && !this.#drainPending) this.#deliverOne()
     }
     port.onmessageerror = (event: MessageEvent) => { if (this.#started) this.emit('messageerror', event.data) }
-    // A started port holds a Node process open as Node's own does; one nobody listens on does not.
     if (this.#started) (port as { ref?: () => void }).ref?.()
     else (port as { unref?: () => void }).unref?.()
-    if (this.#closed) port.close()
+  }
+
+  /** From here on the web port is read into the queue (once; a port that is already read is left alone). */
+  #read (): void {
+    if (this.#reading) return
+    this.#reading = true
+    if (this.#port !== undefined) this.#attach(this.#port)
   }
 
   get onmessage (): DomListener | null { return this.#onmessageAttr }
@@ -233,6 +254,7 @@ export class NodeMessagePort extends EventEmitter {
   start (): void {
     if (this.#started) return
     this.#started = true
+    this.#read()
     ;(this.#port as { ref?: () => void } | undefined)?.ref?.()
     this.#syncActive()
     if (this.#queue.length > 0) this.#scheduleDrain()
@@ -258,6 +280,7 @@ export class NodeMessagePort extends EventEmitter {
 
   /** The oldest message no one has read, in Node's `{ message }` shape, or `undefined`: it is not delivered to a listener afterwards. The one reader of the queue. */
   takeMessage (): { message: unknown } | undefined {
+    this.#read()
     if (this.#queue.length === 0) return undefined
     return { message: mapOneLevel(this.#queue.shift(), wrapReceived) }
   }

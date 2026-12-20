@@ -212,15 +212,19 @@ is what both agree on, so that is the only form used here.
 **A `NodeMessagePort` owns the queue of what has reached it and nobody has read** (`node-port.ts`).
 A started port delivers from the queue, one message to a task so what a listener awaits has run
 before the next one is called; `receiveMessageOnPort` takes from it with `takeMessage()`, the one
-reader of the queue. A web port delivers only by event, so the wrapper reads its port eagerly into
-the queue: a port that crossed a realm answers `receiveMessageOnPort` with what it has already
-received, never with a message still on its way (a thread that waits in `Atomics.wait` and then
-reads a message another thread posted finds none until it returns to its event loop). A pair made
+reader of the queue. A web port delivers only by event, so the wrapper reads its port into the
+queue once it is started or `receiveMessageOnPort` asks, and not before: a port that crossed a
+realm answers `receiveMessageOnPort` with what it has already received since the first ask, never
+with a message still on its way (a thread that waits in `Atomics.wait` and then reads a message
+another thread posted finds none until it returns to its event loop, and the first call on a port
+only starts the reading). What reaches a port nobody listens to or asks stays in the platform's
+queue and travels with the port when it is handed on, as Node's own does. A pair made
 by `createMessageChannel` has no web channel while both ends stay in the realm: `postMessage`
 clones into the other end's queue before it returns. A web channel opens when either end is handed
 to the platform (`rawPort()`, for a transfer), and the messages the leaving end had not read travel
-through it first. A port that is not one end of such a pair cannot take its unread messages with
-it when it is transferred: they stay behind.
+through it first. A port that is read (started, or asked for a message) and is not one end of such
+a pair cannot take the messages it has taken but not delivered with it when it is transferred: they
+stay behind.
 
 **`postMessage` refuses what Node refuses before it posts**: a transfer list naming an object
 marked untransferable (`../untransferable.ts`) and a value holding an object marked uncloneable
