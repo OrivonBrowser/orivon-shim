@@ -8,6 +8,7 @@
 // Uint8Array it collected from a response (ethers' gunzipSync does) would be refused.
 
 import browserifyZlib from 'browserify-zlib'
+import { finished } from 'stream'
 import { nodeModule } from './module-proxy.js'
 import { constants, defineFlatConstants, type ZlibConstants, type ZlibFlatConstants } from './zlib-constants.js'
 import { crc32 } from './zlib-crc32.js'
@@ -33,6 +34,38 @@ import {
   zstdDecompress,
   zstdDecompressSync
 } from '../zstd/zstd.js'
+
+type Callback = (error?: Error | null) => void
+interface ZlibEngine {
+  _handle?: { close: () => void } | null
+  destroy: (error?: Error | null) => void
+}
+
+// browserify-zlib's `close` closes the engine and emits 'close' itself, and its constructor calls it when the stream
+// ends; the page's stream (readable-stream 4) destroys a stream that has ended and emits 'close' too, so a stream that
+// ended closed twice, and `destroy()` left the engine open. These three are Node's `ZlibBase`: `close(cb)` is a
+// `destroy()` that calls back once the stream is closed, `_destroy` closes the engine, and `_final` lets the stream
+// finish before the flush at its end pushes the last block, so 'finish' comes before 'end' as it does in Node.
+const zlibPrototype = Object.getPrototypeOf(browserifyZlib.Gzip.prototype) as {
+  close: (this: ZlibEngine, callback?: Callback) => void
+  _destroy: (this: ZlibEngine, error: Error | null, callback: Callback) => void
+  _final: (callback: Callback) => void
+}
+zlibPrototype.close = function close (callback) {
+  if (callback !== undefined) (finished as unknown as (stream: unknown, callback: Callback) => void)(this, callback)
+  this.destroy()
+}
+zlibPrototype._destroy = function _destroy (error, callback) {
+  // The engine is already gone after an error of its own or a synchronous call.
+  if (this._handle != null) {
+    this._handle.close()
+    this._handle = null
+  }
+  callback(error)
+}
+zlibPrototype._final = function _final (callback) {
+  callback()
+}
 
 /** The Buffer class the package itself checks for, found from what it returns: the page and the package may not share one. */
 let packageBuffer: { from: (...args: unknown[]) => unknown, isBuffer: (value: unknown) => boolean } | undefined

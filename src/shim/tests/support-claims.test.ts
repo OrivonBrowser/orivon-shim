@@ -457,7 +457,7 @@ describe('the zlib rows', () => {
     expect(chain(nodeZlib.createGzip()).slice(0, 3)).toEqual(['Gzip', 'Zlib', 'ZlibBase'])
     expect(chain(shim.createGzip()).includes('ZlibBase')).toBe(false)
 
-    // The events of a gunzip stream, on good input and on garbage.
+    // The events of a gunzip stream, on good input (Node's) and on garbage (no 'close' after the 'error').
     const events = async (zlib: typeof nodeZlib, input: Buffer): Promise<string> => {
       const stream = zlib.createGunzip()
       const seen: string[] = []
@@ -469,7 +469,7 @@ describe('the zlib rows', () => {
       return seen.join(',')
     }
     expect(await events(nodeZlib, nodeZlib.gzipSync('hello'))).toBe('finish,end,close')
-    expect(await events(shim, nodeZlib.gzipSync('hello'))).toBe('end,finish,close,close')
+    expect(await events(shim, nodeZlib.gzipSync('hello'))).toBe('finish,end,close')
     expect(await events(nodeZlib, Buffer.from('garbage garbage'))).toBe('error,close')
     expect(await events(shim, Buffer.from('garbage garbage'))).toBe('error')
 
@@ -478,7 +478,7 @@ describe('the zlib rows', () => {
     for (const name of names) {
       const row = zlibRow(name)
       expect(row.level, name).toBe('different')
-      for (const said of ['`maxOutputLength` is ignored', '`bytesWritten` reads `undefined`', '`deflateParams Not supported`', 'no `code`', 'Zero bytes after a gzip member', '`ZlibBase`', 'emits `end`, `finish`, `close` and `close` again']) expect(row.note, `${name}: ${said}`).toContain(said)
+      for (const said of ['`maxOutputLength` is ignored', '`bytesWritten` reads `undefined`', '`deflateParams Not supported`', 'no `code`', 'Zero bytes after a gzip member', '`ZlibBase`', 'emits `error` and no `close`']) expect(row.note, `${name}: ${said}`).toContain(said)
     }
   })
 })
