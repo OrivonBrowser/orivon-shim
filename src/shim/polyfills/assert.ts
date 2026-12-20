@@ -150,8 +150,9 @@ Object.assign(strict, { strict })
 export * from './generated/assert.js'
 
 // Node's names for the functions and the class, pinned as strings because a bundle renames bindings. `strict` holds the
-// same functions, so these cover its members too.
+// same functions, so these cover its members too. The module is a function, which Node names `ok`.
 export default pinNames(nodeModule('assert', assert), {
+  '(default)': 'ok',
   AssertionError: 'AssertionError',
   deepEqual: 'deepEqual',
   deepStrictEqual: 'deepStrictEqual',
