@@ -188,7 +188,10 @@ export const CORPUS_HEX: Readonly<Record<string, string>> = {
   "whole number in an array of doubles": "ff0f41024e000000000000f83f4e0000000000000040240002",
   "whole number in a field held as a double": "ff0f6f22086d656173757265644e00000000000000407b01",
   "two-byte string sliced from a longer one": "ff0f631c61006100610061006100610061006100610061006100610061006100",
-  "accessor element of an array": "ff0f61024900490a49024904400202"
+  "accessor element of an array": "ff0f61024900490a49024904400202",
+  "holey array with every element set": "ff0f61024900490249024904400202",
+  "holey array with its elements set out of order": "ff0f61024900490449024902400202",
+  "array with an element deleted and set back": "ff0f6103490049024902490449044906400303"
 }
 export const REFUSED_MESSAGES: Readonly<Record<string, string>> = {
   "refused function": "Error: function f(a) {\n    return a;\n  } could not be cloned.",

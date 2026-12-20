@@ -2756,7 +2756,7 @@
         {
           "level": "different",
           "members": ["serialize", "Serializer", "DefaultSerializer"],
-          "note": "Writes the bytes `node:v8` writes for every ordinary value, checked byte for byte against it. A few values are written in another form that reads back the same: a whole number V8 holds as a double, a two-byte string V8 sliced from a longer one, and an array with an accessor, read-only or non-configurable element. A `Proxy` is written as the object it stands for, where V8 refuses it.",
+          "note": "Writes the bytes `node:v8` writes for every ordinary value, checked byte for byte against it. A few values are written in another form that reads back the same: a whole number V8 holds as a double, a two-byte string V8 sliced from a longer one, an array with an accessor, read-only or non-configurable element, and an array V8 holds with holes in its element store (one made with `Array(n)` and set by index, or with an element deleted and set back), which V8 writes in the sparse form even once every element is set and the shim in the dense form. Where V8 refuses a value, a `Proxy` is written as the object it stands for, and a platform object of the page (a `MessagePort`, a DOM element) as a plain object of its own enumerable properties, usually `{}`.",
           "report": "a few values are written in other bytes that read the same",
           "absent": false
         },

@@ -21,7 +21,10 @@ const DIFFERENCES: ReadonlyArray<Case & { readonly shimHex: string }> = [
   { name: 'whole number in an array of doubles', make: () => [1.5, 2], shimHex: 'ff0f41024e000000000000f83f4904240002' },
   { name: 'whole number in a field held as a double', make: () => { const object = { measured: 1.5 }; object.measured = 2; return object }, shimHex: 'ff0f6f22086d656173757265644904' + '7b01' },
   { name: 'two-byte string sliced from a longer one', make: () => ('Ā' + 'a'.repeat(14)).slice(1), shimHex: `ff0f220e${'61'.repeat(14)}` },
-  { name: 'accessor element of an array', make: () => { const holder = [1, 2]; Object.defineProperty(holder, '0', { get () { return 5 }, enumerable: true, configurable: true }); return holder }, read: () => [5, 2], shimHex: 'ff0f4102490a4904240002' }
+  { name: 'accessor element of an array', make: () => { const holder = [1, 2]; Object.defineProperty(holder, '0', { get () { return 5 }, enumerable: true, configurable: true }); return holder }, read: () => [5, 2], shimHex: 'ff0f4102490a4904240002' },
+  { name: 'holey array with every element set', make: () => { const holey = Array<number>(2); holey[0] = 1; holey[1] = 2; return holey }, shimHex: 'ff0f410249024904240002' },
+  { name: 'holey array with its elements set out of order', make: () => { const holey: number[] = []; holey[1] = 1; holey[0] = 2; return holey }, shimHex: 'ff0f410249044902240002' },
+  { name: 'array with an element deleted and set back', make: () => { const holder = [1, 2, 3]; delete holder[1]; holder[1] = 2; return holder }, shimHex: 'ff0f4103490249044906240003' }
 ]
 
 const LIVE = ((): boolean => {

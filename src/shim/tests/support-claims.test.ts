@@ -52,6 +52,12 @@ function eventEmitterRowNote (): string {
   return table.modules.find((module) => module.runtime === 'node' && module.name === 'events')?.rows.find((row) => row.members.includes('once'))?.note ?? ''
 }
 
+/** The note of the `v8` row that holds `serialize`. */
+function serializerRowNote (): string {
+  const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ runtime: string, name: string, rows: Array<{ members: string[], note: string }> }> }
+  return table.modules.find((module) => module.runtime === 'node' && module.name === 'v8')?.rows.find((row) => row.members.includes('serialize'))?.note ?? ''
+}
+
 const closed: RealServer[] = []
 afterEach(async () => {
   await stopServers()
@@ -481,11 +487,48 @@ describe('where v8 and trace_events work but not as Node\'s do', () => {
     }
   })
 
+  it('v8.serialize writes an array V8 holds with holes in the dense form, where Node writes it sparse', async () => {
+    const shim = (await import('../v8/v8.js')).default
+    const { default: nodeV8 } = await import('node:v8')
+    const holey = Array<number>(2)
+    holey[0] = 1
+    holey[1] = 2
+    const outOfOrder: number[] = []
+    outOfOrder[1] = 1
+    outOfOrder[0] = 2
+    const deleted = [1, 2, 3]
+    delete deleted[1]
+    deleted[1] = 2
+    for (const array of [holey, outOfOrder, deleted]) {
+      expect(nodeV8.serialize(array).toString('hex').slice(0, 6)).toBe('ff0f61')
+      expect(hexOf(shim.serialize(array)).slice(0, 6)).toBe('ff0f41')
+      expect(nodeV8.deserialize(Buffer.from(shim.serialize(array)))).toEqual(array)
+    }
+    expect(serializerRowNote()).toMatch(/holes in its element store.*sparse form.*dense/)
+  })
+
   it('v8.serialize writes a Proxy as the object it stands for, where Node refuses it', async () => {
     const shim = (await import('../v8/v8.js')).default
     const { default: nodeV8 } = await import('node:v8')
     expect(() => nodeV8.serialize(new Proxy({ a: 1 }, {}))).toThrow(/could not be cloned/)
     expect(shim.deserialize(shim.serialize(new Proxy({ a: 1 }, {})))).toEqual({ a: 1 })
+    expect(serializerRowNote()).toContain('`Proxy`')
+  })
+
+  it('v8.serialize writes a platform object of the page as a plain object, where Node refuses it', async () => {
+    const shim = (await import('../v8/v8.js')).default
+    const { default: nodeV8 } = await import('node:v8')
+    const { port1, port2 } = new MessageChannel()
+    try {
+      expect(() => nodeV8.serialize(port1)).toThrow(/Unserializable host object: MessagePort/)
+      expect(hexOf(shim.serialize(port1))).toBe('ff0f6f7b00')
+      expect(shim.deserialize(shim.serialize({ port: port1 }))).toEqual({ port: {} })
+      expect(serializerRowNote()).toContain('platform object')
+      expect(serializerRowNote()).toContain('`MessagePort`')
+    } finally {
+      port1.close()
+      port2.close()
+    }
   })
 
   it('v8 heap statistics are the page\'s figures, or zeros under a 2 GiB limit where it has none', async () => {

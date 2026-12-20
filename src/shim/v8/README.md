@@ -30,8 +30,11 @@ declares at evaluation: no timer, listener or global is touched until a function
   cannot: a whole number V8 happens to hold as a double is written `N` by V8 and `I` here, a two-byte
   string V8 sliced from a longer one keeps its two-byte tag in V8 and is one-byte here when its characters
   fit, an array with an accessor, read-only or non-configurable element is written sparse by V8 and dense
-  here, and a Proxy, or an element or other host object of the page, is written as the plain object it looks
-  like where V8 refuses it. Bytes that differ still read back to the same value.
+  here, and so is an array V8 holds with holes in its element store (one made with `Array(n)` and set by
+  index, one set out of order, one with an element deleted and set back) even once every element is set;
+  each of these reads back to the same value from either bytes. Where V8 refuses a value, a Proxy is written
+  as the object it stands for, and a platform object of the page (a `MessagePort`, a DOM element) as a plain
+  object of its own enumerable properties, usually `{}`.
 - **Errors carry no V8 stack text.** `stack` is written as the page's engine formats it.
 - **The heap functions report what the page does.** `getHeapStatistics`, `getHeapSpaceStatistics` and
   `getHeapCodeStatistics` return every key Node returns, as integers, from `performance.memory` where the
