@@ -9,6 +9,8 @@ import '../worker/early-globals.js'
 import '../cluster/index.js' // missing-c
 import '../inspector/index.js'
 import '../inspector/promises.js'
+import '../polyfills/trace-events.js'
+import '../v8/v8.js'
 import { registerBuiltin } from '../polyfills/cjs-builtins.js'
 import workerThreads from '../polyfills/worker-threads.js'
 import wasi from '../wasi/node-wasi.js'
