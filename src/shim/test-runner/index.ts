@@ -5,7 +5,7 @@
 
 import { registerBuiltin } from '../polyfills/cjs-builtins.js'
 import { register } from './assert.js'
-import { after, afterEach, before, beforeEach, suite, test } from './harness.js'
+import { after, afterEach, before, beforeEach, onDefaultRunEnd, suite, test } from './harness.js'
 import { MockTracker } from './mock.js'
 import { run } from './runner.js'
 import { setDefaultSnapshotSerializers, setResolveSnapshotPath } from './snapshot.js'
@@ -21,12 +21,20 @@ export const assert = { __proto__: null, register } as { register: typeof regist
 Object.assign(test, { after, afterEach, before, beforeEach, describe: suite, it: test, run, suite, test })
 let lazyMock: MockTracker | undefined
 
-/** `mock`: the module's own tracker, made on first read; a test's `t.mock` is a tracker of its own. */
+/**
+ * `mock`: the module's own tracker, made on first read; a test's `t.mock` is a tracker of its own. Node's process exits where
+ * the run ends, so a mock a test never reset (`mock.timers.reset()` skipped by a failing assertion) dies with it; a page goes on, so
+ * the tracker is reset when the run ends and the page has its own timers and methods back.
+ */
 Object.defineProperty(test, 'mock', {
   configurable: true,
   enumerable: true,
   get () {
-    lazyMock ??= new MockTracker()
+    if (lazyMock === undefined) {
+      const tracker = new MockTracker()
+      lazyMock = tracker
+      onDefaultRunEnd(() => { tracker.reset() })
+    }
     return lazyMock
   }
 })

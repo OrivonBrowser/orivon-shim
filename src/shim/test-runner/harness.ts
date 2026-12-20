@@ -279,16 +279,21 @@ function setupProcessState (root: Test, globalOptions: GlobalOptions, harness: a
         kCancelledByParent
       ))
 
-      hook.disable()
-      if (globalOptions.processEvents) {
-        globalThis.process.removeListener('uncaughtException', exceptionHandler)
-        globalThis.process.removeListener('unhandledRejection', rejectionHandler)
-        globalThis.process.removeListener('beforeExit', exitHandler)
+      try {
+        // Before the hook comes off, so a timer a test mocked is put back under the hook's wrapper and the wrapper then goes too.
+        globalOptions.afterRun?.()
+      } finally {
+        hook.disable()
+        if (globalOptions.processEvents) {
+          globalThis.process.removeListener('uncaughtException', exceptionHandler)
+          globalThis.process.removeListener('unhandledRejection', rejectionHandler)
+          globalThis.process.removeListener('beforeExit', exitHandler)
+        }
+        pageEvents?.removeEventListener('error', onPageError)
+        pageEvents?.removeEventListener('unhandledrejection', onPageRejection)
+        forgetResources(root)
+        harness.ended.resolve()
       }
-      pageEvents?.removeEventListener('error', onPageError)
-      pageEvents?.removeEventListener('unhandledrejection', onPageRejection)
-      forgetResources(root)
-      harness.ended.resolve()
     })()
     return ending
   }
@@ -448,6 +453,15 @@ export function createHarness (options: TestRunnerOptions = {}): Harness {
   }
 }
 
+const afterDefaultRun: Array<() => void> = []
+
+/** Asks the harness `node:test` itself uses to call `callback` once, when its run has ended. */
+export function onDefaultRunEnd (callback: () => void): void {
+  afterDefaultRun.push(callback)
+}
+
 /** The harness `node:test` itself uses: made on first call, reporting with `spec` to `process.stdout`. */
-export const defaultHarness: Harness = createHarness()
+export const defaultHarness: Harness = createHarness({
+  afterRun: () => { for (const callback of afterDefaultRun.splice(0)) callback() }
+})
 export const { test, suite, before, after, beforeEach, afterEach } = defaultHarness

@@ -64,6 +64,8 @@ export interface TestRunnerOptions {
    * when it can listen (a page, a Worker), and nowhere when `processEvents` is false.
    */
   pageEvents?: false | PageEventTarget
+  /** Called once when the run has ended and its summary is reported, before the harness lets go of the page: what a test left behind there is put back by it. */
+  afterRun?: () => void
 }
 
 export interface GlobalOptions {
@@ -92,6 +94,7 @@ export interface GlobalOptions {
   setExitCode: (code: number) => void
   processEvents: boolean
   pageEvents: PageEventTarget | null
+  afterRun: (() => void) | null
 }
 
 const noReporterError = (name: string): TypeError => Object.assign(new TypeError(`The argument 'Reporter' is not a valid reporter. Received '${name}'`), { code: 'ERR_INVALID_ARG_VALUE' })
@@ -177,6 +180,7 @@ export function createGlobalOptions (options: TestRunnerOptions = {}): GlobalOpt
     entryFile: options.entryFile,
     setExitCode: options.setExitCode ?? ((code: number): void => { globalThis.process.exitCode = code }),
     processEvents: options.processEvents ?? true,
-    pageEvents: pageEventTarget(options)
+    pageEvents: pageEventTarget(options),
+    afterRun: options.afterRun ?? null
   }
 }

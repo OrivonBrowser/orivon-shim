@@ -88,3 +88,8 @@ and to the members of `timers` and `timers/promises` that carry the same names, 
 puts the members back by assignment, and removes one that did not exist before. The runner's own timers (a test's timeout,
 `t.waitFor`, the tick that ends a run) call `real-timers.ts`, never the page's current functions, so a test that mocks time does
 not stop its own timeout. `scheduler.wait` and `timers/promises.setInterval` are replaced only where `timers/promises` has them.
+
+**The module's `mock` is reset when the run ends.** A test's `t.mock` is reset when the test ends. `node:test`'s own `mock` is not,
+in Node, since the process exits where the run does; a page keeps running, and a test that throws before its `mock.timers.reset()`
+would leave `setTimeout` mocked for the page's life. `index.ts` registers a reset with the default harness (`onDefaultRunEnd`), which
+calls it from the root's end (`afterRun` of `createHarness`), before the async hook's timer wrappers come off so they go with it.
