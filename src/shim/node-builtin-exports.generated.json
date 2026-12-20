@@ -1575,6 +1575,56 @@
       ],
       "data": []
     },
+    "cluster": {
+      "functions": [
+        "Worker",
+        "disconnect",
+        "fork",
+        "setupMaster",
+        "setupPrimary"
+      ],
+      "data": [
+        "SCHED_NONE",
+        "SCHED_RR",
+        "_events",
+        "_eventsCount",
+        "_maxListeners",
+        "isMaster",
+        "isPrimary",
+        "isWorker",
+        "schedulingPolicy",
+        "settings",
+        "workers"
+      ]
+    },
+    "inspector": {
+      "functions": [
+        "Session",
+        "close",
+        "open",
+        "url",
+        "waitForDebugger"
+      ],
+      "data": [
+        "Network",
+        "NetworkResources",
+        "console"
+      ]
+    },
+    "inspector/promises": {
+      "functions": [
+        "Session",
+        "close",
+        "open",
+        "url",
+        "waitForDebugger"
+      ],
+      "data": [
+        "Network",
+        "NetworkResources",
+        "console"
+      ]
+    },
     "http2": {
       "functions": [
         "Http2ServerRequest",

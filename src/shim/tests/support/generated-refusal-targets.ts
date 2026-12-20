@@ -99,6 +99,9 @@ export const REFUSAL_TARGETS: readonly RefusalTarget[] = [
   },
   // missing-b
   // missing-c
+  generic('cluster', 'cluster/index.js', 'cluster/generated/cluster.ts'),
+  generic('inspector', 'inspector/index.js', 'inspector/generated/inspector.ts'),
+  generic('inspector/promises', 'inspector/promises.js', 'inspector/generated/inspector-promises.ts'),
   // missing-d
   // missing-e
   generic('child_process', 'child-process/index.js', 'child-process/generated/child-process.ts'),

@@ -334,6 +334,21 @@
       "implementation": "./polyfills/trace-events.js"
     },
     {
+      "specifier": "cluster",
+      "kind": "local",
+      "implementation": "./cluster/index.js"
+    },
+    {
+      "specifier": "inspector",
+      "kind": "local",
+      "implementation": "./inspector/index.js"
+    },
+    {
+      "specifier": "inspector/promises",
+      "kind": "local",
+      "implementation": "./inspector/promises.js"
+    },
+    {
       "specifier": "http2",
       "kind": "local",
       "implementation": "./polyfills/http2.js"

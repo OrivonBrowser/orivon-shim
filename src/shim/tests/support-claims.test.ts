@@ -419,6 +419,89 @@ describe('where v8 and trace_events work but not as Node\'s do', () => {
 
 // missing-c
 
+describe('cluster and inspector', () => {
+  type Sess = { connect (): void, disconnect (): void, post (...args: unknown[]): void, on (name: string, listener: (message: { params: { type: string, args: Array<{ value: unknown }> } }) => void): unknown }
+  const evaluate = (session: Sess, expression: string): { error?: string | undefined, result?: unknown } => {
+    let answer: { error?: string | undefined, result?: unknown } | undefined
+    session.post('Runtime.evaluate', { expression }, (error: { code?: string } | null, result?: unknown) => { answer = error === null ? { result } : { error: error.code } })
+    return answer ?? { error: 'not answered' }
+  }
+
+  it('a page is the cluster\'s primary with Node\'s constants, and fork() with no entry module refuses by name', async () => {
+    const nodeCluster = require('node:cluster') as { isPrimary: boolean, isMaster: boolean, isWorker: boolean, SCHED_NONE: number, SCHED_RR: number, _maxListeners: unknown }
+    const { def } = await loadSurface('cluster')
+    expect([def.isPrimary, def.isMaster, def.isWorker, def.SCHED_NONE, def.SCHED_RR, def._maxListeners]).toEqual([nodeCluster.isPrimary, nodeCluster.isMaster, nodeCluster.isWorker, nodeCluster.SCHED_NONE, nodeCluster.SCHED_RR, nodeCluster._maxListeners])
+    // Node's default `exec` is process.argv[1]; a page has none, and the refusal names the way out.
+    const { createPrimary } = await import('../cluster/primary.js')
+    const page = createPrimary({ env: {}, argv: [], execArgv: [], platform: 'linux', nextTick: process.nextTick.bind(process) })
+    expect(() => page.fork()).toThrow(/setupPrimary\(\{ exec: '\/worker\.js' \}\)/)
+    expect(page.settings).toEqual({ args: [], exec: undefined, execArgv: [], silent: false })
+  })
+
+  it('a named import of settings is the object at load, and setupPrimary gives the cluster a new one', async () => {
+    const { def, ns } = await loadSurface('cluster')
+    const before = (ns as { settings: unknown }).settings
+    ;(def.setupPrimary as (options: unknown) => void)({ exec: '/worker.js' })
+    expect((ns as { settings: unknown }).settings).toBe(before)
+    expect(def.settings).not.toBe(before)
+    expect((def.settings as { exec: string }).exec).toBe('/worker.js')
+  })
+
+  it('inspector answers url, close and waitForDebugger as Node does with no inspector open, and open() refuses by name after Node\'s checks', async () => {
+    const nodeInspector = (await import('node:inspector')).default as unknown as Record<string, (...args: unknown[]) => unknown>
+    const { def } = await loadSurface('inspector') as unknown as { def: Record<string, (...args: unknown[]) => unknown> }
+    expect([def.url!(), def.close!()]).toEqual([nodeInspector.url!(), nodeInspector.close!()])
+    const caught = (run: () => unknown): unknown => { try { run(); return 'no throw' } catch (error) { return [(error as { code?: string }).code, (error as Error).message] } }
+    expect(caught(() => def.waitForDebugger!())).toEqual(caught(() => nodeInspector.waitForDebugger!()))
+    expect(caught(() => def.open!(70000))).toEqual(caught(() => nodeInspector.open!(70000)))
+    expect(caught(() => def.open!(9229))).toMatchObject({ length: 2 })
+    expect(() => def.open!(9229)).toThrow(/orivon-node-shim/)
+  })
+
+  it('Runtime.evaluate is an indirect eval: a let does not outlive its expression, where V8 keeps it for the next call', async () => {
+    const nodeInspector = (await import('node:inspector')).default as unknown as { Session: new () => Sess }
+    const { Session } = await import('../inspector/session.js')
+    const [shim, real] = [new Session() as unknown as Sess, new nodeInspector.Session()]
+    for (const session of [shim, real]) session.connect()
+    try {
+      // Two names: V8's session declares its let in the global scope this test's own page shares.
+      evaluate(shim, 'let claimsKeptByShim = 5')
+      evaluate(real, 'let claimsKeptByNode = 5')
+      expect(evaluate(real, 'claimsKeptByNode')).toMatchObject({ result: { result: { type: 'number', value: 5 } } })
+      expect(evaluate(shim, 'claimsKeptByShim')).toMatchObject({ result: { exceptionDetails: { text: 'Uncaught' } } })
+    } finally {
+      shim.disconnect()
+      real.disconnect()
+    }
+  })
+
+  it('an unknown method fails ERR_INSPECTOR_COMMAND as in Node, and the console reaches a session that enabled Runtime only from then on', async () => {
+    const nodeInspector = (await import('node:inspector')).default as unknown as { Session: new () => Sess }
+    const { Session } = await import('../inspector/session.js')
+    const { console: inspectorConsole } = await import('../inspector/index.js')
+    const sessions = [new Session() as unknown as Sess, new nodeInspector.Session()]
+    for (const session of sessions) session.connect()
+    try {
+      const answers = sessions.map((session) => evaluateMethod(session, 'Nothing.here'))
+      expect(answers[0]).toEqual(answers[1])
+      const heard: unknown[] = []
+      sessions[0]!.on('Runtime.consoleAPICalled', (message) => { heard.push([message.params.type, message.params.args.map((arg) => arg.value)]) })
+      inspectorConsole.log('before')
+      sessions[0]!.post('Runtime.enable')
+      inspectorConsole.log('after', 1)
+      expect(heard).toEqual([['log', ['after', 1]]])
+    } finally {
+      for (const session of sessions) session.disconnect()
+    }
+  })
+})
+
+function evaluateMethod (session: { post (...args: unknown[]): void }, method: string): unknown {
+  let answer: unknown
+  session.post(method, (error: { code?: string, message: string } | null) => { answer = error === null ? 'ok' : [error.code, error.message] })
+  return answer
+}
+
 // missing-d
 
 // missing-e
