@@ -18,7 +18,8 @@
 // timer, an immediate, a tick and a microtask. A native promise's continuation, an `await` and any I/O callback never carry
 // one (the engine does not tell a hook of them). A throw from a timer callback never reaches the domain either: the page
 // reports it to its own error handling and not through `process._fatalException`, which is where the domain takes errors
-// from, as it does for one from a tick, an immediate and an event handler. `useDomainTrampoline` and the DEP0097 warning of
+// from, as it does for one from a tick, an immediate and an event handler. What Node's `_errorHandler` ends, the domains a
+// throw left entered, the page's `error` event ends. `useDomainTrampoline` and the DEP0097 warning of
 // `MakeCallback` belong to native code, which a page has none of.
 
 import { EventEmitter } from 'events'
@@ -162,6 +163,23 @@ function domainUncaughtExceptionClear (): void {
   updateExceptionCapture()
 }
 
+/** The part of the page's global object the module listens on: a window, or a worker's scope. */
+interface PageEvents {
+  addEventListener?: (type: 'error', listener: (event: { target?: unknown }) => void, capture: boolean) => void
+}
+
+/**
+ * An error the page reports itself (a timer callback, a DOM or `MessagePort` listener, a script) is not taken through
+ * `process._fatalException`, so no domain's `_errorHandler` ends the domains it left entered. Node clears the stack for
+ * every uncaught error, so here the page's `error` event does. An `error` event of a resource that failed to load is heard
+ * in the capture phase too and is no uncaught error: its target is the element, not the page.
+ */
+function onPageError (event: { target?: unknown }): void {
+  const target = event.target
+  if (target !== undefined && target !== null && target !== globalThis) return
+  domainUncaughtExceptionClear()
+}
+
 /** Everything Node's module does as it loads, done once, at the first `Domain`. */
 function install (): void {
   if (installed) return
@@ -260,6 +278,9 @@ function install (): void {
       if (listeners.length === 1 && listeners[0] === domainUncaughtExceptionClear) host.removeListener(name, domainUncaughtExceptionClear)
     }
   })
+
+  // Capture, so the app's own `error` listeners find no domain left entered by the throw they hear.
+  ;(globalThis as unknown as PageEvents).addEventListener?.('error', onPageError, true)
 
   patchEmitter()
 }
