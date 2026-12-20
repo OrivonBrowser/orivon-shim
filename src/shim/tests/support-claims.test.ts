@@ -3,13 +3,14 @@
 // answers differently, Node's own `node:` module beside it, so the row is held to a measured difference.
 // support-table.test.ts holds every row to the module's shape; the module's own tests hold the rest.
 
-import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { once } from 'node:events'
 import { connect, createServer as createRealServer, type Server as RealServer } from 'node:net'
 import { format as nodeFormat, inspect as nodeInspect, types as nodeTypes } from 'node:util'
-import { pathToFileURL as nodePathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL as nodePathToFileURL } from 'node:url'
 import nodeAssert from 'node:assert'
 import nodeOs from 'node:os'
 import nodePath from 'node:path'
@@ -17,7 +18,9 @@ import { StringDecoder as NodeStringDecoder } from 'node:string_decoder'
 import { setTimeout as nodeSleep } from 'node:timers/promises'
 import { randomFillSync as nodeRandomFillSync } from 'node:crypto'
 import { constants as nodeBufferConstants } from 'node:buffer'
+import esbuild from 'esbuild'
 import { afterEach, describe, expect, it } from 'vitest'
+import { orivonShimPlugin } from '../bundler/esbuild-plugin.js'
 import { createServerFactory } from '../net/server.js'
 import { createServer as createHttpServer, kListen } from '../http/server.js'
 import { listenViaRealSocket } from './support/real-tcp-listen.js'
@@ -299,6 +302,50 @@ describe('where a member works but not as Node does', () => {
   })
 })
 
+/**
+ * The cases of the import() claim, run in a fresh Node: each calls `import()` of a data: module through one entry point of
+ * Node's `vm` and of the shim's (bundled beside it), with and without an `importModuleDynamically` callback, and prints
+ * what each settled to and how often its callback was called.
+ */
+const IMPORT_RUNNER = `
+import nodeVm from 'node:vm'
+import { pathToFileURL } from 'node:url'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+const { vm: shimVm } = await import(pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), 'vm-bundle.mjs')).href)
+const call = 'import(' + JSON.stringify('data:text/javascript,export default "MODULE"') + ')'
+const evalCall = 'eval(' + JSON.stringify(call) + ')'
+const viaFunction = 'Function(' + JSON.stringify('return ' + call) + ')()'
+const settle = async (run) => {
+  try { return 'loaded ' + String((await run()).default) } catch (error) { return 'rejected ' + (error.code ?? String(error)) }
+}
+const cases = [
+  ['runInThisContext', (vm) => vm.runInThisContext(call)],
+  ['runInThisContext with a callback', (vm, callback) => vm.runInThisContext(call, { importModuleDynamically: callback })],
+  ['Script#runInThisContext with a callback', (vm, callback) => new vm.Script(call, { importModuleDynamically: callback }).runInThisContext()],
+  ['compileFunction', (vm) => vm.compileFunction('return ' + call)()],
+  ['compileFunction with a callback', (vm, callback) => vm.compileFunction('return ' + call, [], { importModuleDynamically: callback })()],
+  ['compileFunction with parsingContext', (vm) => vm.compileFunction('return ' + call, [], { parsingContext: vm.createContext({}) })()],
+  ['compileFunction with parsingContext and a callback', (vm, callback) => vm.compileFunction('return ' + call, [], { parsingContext: vm.createContext({}), importModuleDynamically: callback })()],
+  ['a context script', (vm) => vm.runInNewContext(call)],
+  ['a context script with a callback', (vm, callback) => vm.runInNewContext(call, {}, { importModuleDynamically: callback })],
+  ['eval text in a context', (vm) => vm.runInNewContext(evalCall)],
+  ['eval text in a context with a callback', (vm, callback) => vm.runInNewContext(evalCall, {}, { importModuleDynamically: callback })],
+  ['a function the context\\'s Function makes', (vm) => vm.runInNewContext(viaFunction)],
+  ['a function the context\\'s Function makes, with a callback', (vm, callback) => vm.runInNewContext(viaFunction, {}, { importModuleDynamically: callback })],
+  ['the main-context loader', (vm) => vm.runInNewContext(call, {}, { importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER })]
+]
+// Node's cases first: once the page's own loader has loaded a module, Node answers the same call differently.
+const results = cases.map(([label]) => ({ label, node: '', shim: '', nodeCalls: 0, shimCalls: 0 }))
+for (const [index, [, run]] of cases.entries()) {
+  results[index].node = await settle(() => run(nodeVm, () => { results[index].nodeCalls++; return { default: 'CALLBACK' } }))
+}
+for (const [index, [, run]] of cases.entries()) {
+  results[index].shim = await settle(() => run(shimVm, () => { results[index].shimCalls++; return { default: 'CALLBACK' } }))
+}
+console.log(JSON.stringify(results))
+`
+
 /** The note of the row of support.json that holds `member` of `vm`. */
 function vmNote (member: string): string {
   const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ name: string, rows: Array<{ members: string[], note: string }> }> }
@@ -359,5 +406,68 @@ describe('what a vm context reads from the page, and where its import() goes', (
       expect(text, place).toContain('Node throws ReferenceError')
       expect(text, place).toContain('top-level `let`, `const` or `class` of a page script is found by name')
     }
+  })
+
+  it('an import() in code vm runs goes to the page\'s own loader or asks the callback, where Node 24 without the flag rejects', async () => {
+    // The page's own loader is the one of the engine's host that runs the shim, so the cases run in a fresh Node on a bundle
+    // built as an app's is: under this test runner the host loads nothing from a string.
+    const MISSING = 'rejected ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING'
+    const FLAG = 'rejected ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG'
+    const expected: Record<string, [node: string, shim: string]> = {
+      'runInThisContext': [MISSING, 'loaded MODULE'],
+      'runInThisContext with a callback': [FLAG, 'loaded MODULE'],
+      'Script#runInThisContext with a callback': [FLAG, 'loaded MODULE'],
+      'compileFunction': [MISSING, 'loaded MODULE'],
+      'compileFunction with a callback': [FLAG, 'loaded MODULE'],
+      'compileFunction with parsingContext': [MISSING, MISSING],
+      'compileFunction with parsingContext and a callback': [FLAG, 'loaded CALLBACK'],
+      'a context script': [MISSING, MISSING],
+      'a context script with a callback': [FLAG, 'loaded CALLBACK'],
+      'eval text in a context': [MISSING, 'loaded MODULE'],
+      'eval text in a context with a callback': [FLAG, 'loaded MODULE'],
+      'a function the context\'s Function makes': [MISSING, 'loaded MODULE'],
+      'a function the context\'s Function makes, with a callback': [FLAG, 'loaded MODULE'],
+      'the main-context loader': ['loaded MODULE', 'rejected']
+    }
+    const directory = mkdtempSync(join(nodeOs.tmpdir(), 'vm-import-'))
+    let results: Array<{ label: string, node: string, shim: string, nodeCalls: number, shimCalls: number }>
+    try {
+      const built = await esbuild.build({
+        stdin: { contents: "import vm from 'vm'\nexport { vm }", resolveDir: join(dirname(fileURLToPath(import.meta.url)), '../../..'), sourcefile: 'vm-entry.js', loader: 'js' },
+        bundle: true, platform: 'node', format: 'esm', write: false, plugins: [orivonShimPlugin()], logLevel: 'silent'
+      })
+      writeFileSync(join(directory, 'vm-bundle.mjs'), built.outputFiles[0]?.text ?? '')
+      writeFileSync(join(directory, 'run.mjs'), IMPORT_RUNNER)
+      const ran = spawnSync(process.execPath, ['--no-warnings', join(directory, 'run.mjs')], { encoding: 'utf8', timeout: 120_000 })
+      expect(ran.stderr).toBe('')
+      results = JSON.parse(ran.stdout) as typeof results
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+    expect(results.map((result) => result.label)).toEqual(Object.keys(expected))
+    for (const result of results) {
+      const [node, shim] = expected[result.label] as [string, string]
+      expect(result.node, `Node: ${result.label}`).toBe(node)
+      expect(result.shim, `shim: ${result.label}`).toMatch(shim === 'rejected' ? /^rejected / : new RegExp(`^${shim.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`))
+      expect(result.nodeCalls, `Node calls the callback: ${result.label}`).toBe(0)
+      expect(result.shimCalls, `shim calls the callback: ${result.label}`).toBe(shim === 'loaded CALLBACK' ? 1 : 0)
+    }
+    const statements = {
+      'support.json Script row': vmNote('Script'),
+      'support.json compileFunction row': vmNote('compileFunction'),
+      'support.json createContext row': vmNote('createContext'),
+      'table-3g compileFunction row': pageLine('../../../docs/compatibility/table-3g-running-code.md', '| `vm.runInThisContext`'),
+      'table-3g createContext row': pageLine('../../../docs/compatibility/table-3g-running-code.md', '| `vm.createContext`')
+    }
+    for (const [place, text] of Object.entries(statements)) {
+      expect(text, place).toContain('--experimental-vm-modules')
+      expect(text, place).toContain('ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING')
+      expect(text, place).toContain('page\'s own loader')
+    }
+    expect(statements['support.json createContext row']).toContain('ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG')
+    expect(statements['table-3g createContext row']).toContain('ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG')
+    expect(statements['support.json Script row']).toContain('ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG')
+    expect(statements['support.json compileFunction row']).toContain('with `parsingContext` it asks the callback')
+    expect(statements['table-3g compileFunction row']).toContain('with `parsingContext` it asks the callback')
   })
 })
