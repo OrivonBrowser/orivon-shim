@@ -6,6 +6,7 @@ import * as nodeUtil from 'node:util'
 import { describe, expect, it } from 'vitest'
 import { inspect } from '../util-inspect.js'
 import { ALL, OPTIONS, type Case } from './util-inspect-cases.js'
+import { asLinuxHost } from '../../tests/support/linux-host.js'
 
 /** What an engine answers for a value: its text, or the name and message of what it threw. */
 function answer (run: () => string): string {
@@ -26,6 +27,6 @@ function differences (cases: readonly Case[], options: nodeUtil.InspectOptions):
 
 describe('inspect prints the corpus as Node does', () => {
   it.each(OPTIONS)('with %s', (_name, options) => {
-    expect(differences(ALL, options)).toEqual([])
+    expect(asLinuxHost(() => differences(ALL, options))).toEqual([])
   })
 })
