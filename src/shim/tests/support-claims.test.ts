@@ -4,13 +4,13 @@
 // support-table.test.ts holds every row to the module's shape; the module's own tests hold the rest.
 
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { once } from 'node:events'
 import { connect, createServer as createRealServer, type Server as RealServer } from 'node:net'
 import { format as nodeFormat, inspect as nodeInspect, types as nodeTypes } from 'node:util'
-import { pathToFileURL as nodePathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL as nodePathToFileURL } from 'node:url'
 import nodeAssert from 'node:assert'
 import nodeOs from 'node:os'
 import nodePath from 'node:path'
@@ -18,6 +18,7 @@ import { StringDecoder as NodeStringDecoder } from 'node:string_decoder'
 import { setTimeout as nodeSleep } from 'node:timers/promises'
 import { randomFillSync as nodeRandomFillSync } from 'node:crypto'
 import { constants as nodeBufferConstants } from 'node:buffer'
+import esbuild from 'esbuild'
 import { afterEach, describe, expect, it } from 'vitest'
 import { installGlobals, NODE_IDENTITY, VIRTUAL_ROOT, VIRTUAL_TMPDIR, type GlobalsTarget } from '../globals.js'
 import { createServerFactory } from '../net/server.js'
@@ -336,5 +337,38 @@ describe('where a member works but not as Node does', () => {
     const row = table.modules.find((entry) => entry.runtime === 'node' && entry.name === 'process')?.rows.find((entry) => entry.members.includes('emitWarning'))
     expect(row?.level).toBe('different')
     expect(row?.note).toMatch(/microtask/)
+  })
+
+  it('on a page the capture callback takes what a nextTick or setImmediate callback throws, and a timer\'s throw and an unhandled rejection reach the page\'s own handlers', async () => {
+    // A fresh Node holds the page's process on a target of its own, so Node's `uncaughtException` and `unhandledRejection`
+    // stand for the window's `error` and `unhandledrejection`, which the page's own handlers listen to.
+    const folder = mkdtempSync(join(nodeOs.tmpdir(), 'orivon-capture-'))
+    const built = await esbuild.build({ entryPoints: [fileURLToPath(new URL('../globals.ts', import.meta.url))], bundle: true, platform: 'neutral', format: 'esm', write: false, logLevel: 'silent' })
+    writeFileSync(join(folder, 'globals.mjs'), built.outputFiles[0]?.text ?? '')
+    const program = `
+      import { installGlobals, NODE_IDENTITY, VIRTUAL_ROOT, VIRTUAL_TMPDIR } from './globals.mjs'
+      const seen = { callback: [], pageError: [], pageRejection: [] }
+      process.on('uncaughtException', (error) => seen.pageError.push(error.message))
+      process.on('unhandledRejection', (reason) => seen.pageRejection.push(reason.message))
+      const target = {}
+      installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY, reportError: (error) => seen.pageError.push('reported ' + error.message) }, target)
+      target.process.setUncaughtExceptionCaptureCallback((error) => seen.callback.push(error.message))
+      target.process.nextTick(() => { throw new Error('tick') })
+      target.setImmediate(() => { throw new Error('immediate') })
+      target.setTimeout(() => { throw new Error('timeout') }, 1)
+      Promise.reject(new Error('rejection'))
+      setTimeout(() => console.log(JSON.stringify(seen)), 100)
+    `
+    writeFileSync(join(folder, 'program.mjs'), program)
+    const run = spawnSync(process.execPath, ['--no-warnings', join(folder, 'program.mjs')], { encoding: 'utf8' })
+    rmSync(folder, { recursive: true, force: true })
+    expect(JSON.parse(run.stdout)).toEqual({ callback: ['tick', 'immediate'], pageError: ['timeout'], pageRejection: ['rejection'] })
+    // The row says so, and says where a forked child or a thread differs.
+    const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ name: string, runtime: string, rows: Array<{ members: string[], note: string }> }> }
+    const row = table.modules.find((entry) => entry.runtime === 'node' && entry.name === 'process')?.rows.find((entry) => entry.members.includes('setUncaughtExceptionCaptureCallback'))
+    expect(row?.note).toMatch(/`nextTick` or `setImmediate`/)
+    expect(row?.note).toMatch(/timer[^.]*unhandled rejection[^.]*page's own handlers/)
+    expect(row?.note).toMatch(/forked child or a thread/)
+    expect(row?.note).not.toMatch(/\(a tick, an immediate, an unhandled rejection\)/)
   })
 })
