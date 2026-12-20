@@ -19,12 +19,14 @@ import type { ParentChannel } from './parent.js'
 import type { ThreadStart } from './protocol.js'
 import { type ForkScope, setupChildProcess } from './runtime-fork.js'
 import { seedEnvironmentData } from './environment-data.js'
-import { wrapPort } from './node-port.js'
+import { type NodeMessagePort, wrapPort } from './node-port.js'
 import { wrapPortsDeep } from './deep-ports.js'
+import { registerBuiltin } from '../polyfills/cjs-builtins.js'
 import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from './symbols.js'
-import { installLinkHub } from './thread-hub.js'
+import { followDirectory, installLinkHub } from './thread-hub.js'
 import { installThreadMessages } from './thread-messages.js'
 import { restrictThreadProcess } from './thread-process.js'
+import type { ProcessHost } from '../globals-types.js'
 import type { Liveness } from './liveness.js'
 
 const EVAL_FILENAME = '[worker eval]'
@@ -45,7 +47,15 @@ export function runWorkerScript (scope: ForkScope, code: string, cwd: string): v
   global.eval(code)
 }
 
-export async function runThread (start: ThreadStart, parent: ParentChannel, scope: ForkScope, load: (url: string) => Promise<unknown>): Promise<void> {
+/**
+ * The modules a run-time `require` in a thread answers beyond the shared registry's (`../polyfills/cjs-builtins.ts`),
+ * by name: loaded once the thread's own `worker_threads` globals are published, since the module reads them as it
+ * evaluates. Each is the thread's own copy of the module, which shares what it keeps with every other bundle's through
+ * registered symbols.
+ */
+export type LoadThreadBuiltins = () => Promise<Readonly<Record<string, unknown>>>
+
+export async function runThread (start: ThreadStart, parent: ParentChannel, scope: ForkScope, load: (url: string) => Promise<unknown>, loadBuiltins?: LoadThreadBuiltins): Promise<void> {
   const hub = installLinkHub(scope, start.control, start)
   // The threads this one started end with it, whichever way it ends, as Node's do.
   const ending: ParentChannel = {
@@ -61,6 +71,9 @@ export async function runThread (start: ThreadStart, parent: ParentChannel, scop
   const { proc, liveness, crash } = setupChildProcess(scope, ending, start)
   // What Node's process lacks or refuses in a worker (abort, chdir, the id setters, ...), applied after the fork's own.
   restrictThreadProcess(proc, start.threadId)
+  // The thread cannot chdir: its directory is the process's, which the root announces down the control port.
+  const host = (proc.reallyExit as unknown as Record<symbol, ProcessHost>)[Symbol.for('orivon.process.host')] as ProcessHost
+  followDirectory(start.control, (directory) => { host.setDirectory(directory) })
   // A ref'd thread started in this one keeps it running, as in Node (../child-process/thread.ts reads this).
   ;(scope as unknown as Record<symbol, Liveness>)[FORK_LIVENESS_SYMBOL] = liveness
   // Node's stdin option: false (the default) never provides data, so a thread reading it sees EOF at once.
@@ -71,12 +84,23 @@ export async function runThread (start: ThreadStart, parent: ParentChannel, scop
   })
 
   // A ref'd parentPort listener is what keeps a thread running on its own, as Node's does; unref()/close() release it.
-  const parentPort = wrapPort(start.parentPort, (active) => { if (active) liveness.ref(); else liveness.unref() })
-  // Only a 'message' payload was wrapped before this: workerData needs the same treatment, at any depth as Node
-  // hands a port wherever it sits, or a port inside it reaches the thread as a raw web MessagePort with no `.on`.
-  ;(scope as unknown as Record<symbol, WorkerThreadsGlobals>)[WORKER_THREADS_SYMBOL] = {
-    threadId: start.threadId, workerData: wrapPortsDeep(start.workerData), parentPort, name: start.name, resourceLimits: { ...start.resourceLimits }
+  const onParentPortActive = (active: boolean): void => { if (active) liveness.ref(); else liveness.unref() }
+  // The ports are wrapped when the thread's code first reads them, by the copy of node-port.ts its own `worker_threads`
+  // runs on (this runtime's bundle holds another copy, whose wrappers that code would not recognise as its
+  // `MessagePort`); where no such copy has loaded, by this runtime's own, and by the runtime's copy of `worker_threads`
+  // in a thread started with `eval: true`, which has no other. `workerData` is converted at any depth, as Node hands a
+  // port wherever it sits, or a port inside it reaches the thread as a raw web MessagePort with no `.on`.
+  let parentPort: NodeMessagePort | undefined
+  let workerData: { readonly value: unknown } | undefined
+  const globals: WorkerThreadsGlobals = {
+    threadId: start.threadId,
+    name: start.name,
+    resourceLimits: { ...start.resourceLimits },
+    ports: undefined,
+    get parentPort () { return (parentPort ??= (globals.ports?.wrapPort ?? wrapPort)(start.parentPort, onParentPortActive)) },
+    get workerData () { return (workerData ??= { value: (globals.ports?.wrapPortsDeep ?? wrapPortsDeep)(start.workerData) }).value }
   }
+  ;(scope as unknown as Record<symbol, WorkerThreadsGlobals>)[WORKER_THREADS_SYMBOL] = globals
   // What the creator had set when it started this thread; what the thread sets from here on stays in it and its own threads.
   seedEnvironmentData(scope, start.environmentData)
 
@@ -86,6 +110,13 @@ export async function runThread (start: ThreadStart, parent: ParentChannel, scop
   parent.post({ type: 'started' })
   liveness.ref()
   try {
+    // A string run with `eval: true`, or a CommonJS dependency's own `require`, finds these as it would in Node. A
+    // module's own bundle may hold a copy of `worker_threads` that loads after them, and its ports must be that copy's
+    // `MessagePort`: the copy loaded here leaves them to it (a string has no other copy, so it takes them).
+    if (loadBuiltins !== undefined) {
+      globals.deferPorts = start.evalSource === undefined
+      try { for (const [name, exports] of Object.entries(await loadBuiltins())) registerBuiltin(name, exports) } finally { globals.deferPorts = false }
+    }
     if (start.evalSource !== undefined) runWorkerScript(scope, start.evalSource, start.cwd)
     else await load(start.url)
   } catch (error) {

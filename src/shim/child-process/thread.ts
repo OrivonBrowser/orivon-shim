@@ -104,6 +104,12 @@ function idFields (allocation: ThreadAllocation): { idBlock?: ThreadAllocation['
   }
 }
 
+/** The directory this realm's `process` is in, which a thread starts in (and then follows, ../worker/thread-hub.ts); the virtual root where the realm's `process` is not the shim's, whose directory is no path of the app's files. */
+function processDirectory (): string {
+  const directory = (globalThis as { process?: { cwd?: () => string } }).process?.cwd?.()
+  return directory !== undefined && (directory === VIRTUAL_ROOT || directory.startsWith(`${VIRTUAL_ROOT}/`)) ? directory : VIRTUAL_ROOT
+}
+
 /** The realm's list of pending resources, which `process` registers when it installs; none where no `process` was installed. */
 const processResources = (): ProcessResources | undefined => (globalThis as Record<symbol, ProcessResources | undefined>)[Symbol.for('orivon.process.resources')]
 
@@ -268,7 +274,7 @@ export class Worker extends EventEmitter {
       url,
       argv: threadArgv,
       env,
-      cwd: VIRTUAL_ROOT,
+      cwd: processDirectory(),
       threadId: this.#threadId,
       workerData,
       name,

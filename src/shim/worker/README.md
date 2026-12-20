@@ -142,6 +142,13 @@ double-counted. `unref()`, `close()`, or the last listener going away all releas
 Node, a message a thread posts on `parentPort` just before it exits can reach the parent after
 `'exit'`: the two travel on separate channels, and nothing orders one against the other yet.
 
+**A thread's working directory is the process's, as in Node** (`thread-hub.ts`): it starts in the directory
+of the realm that starts it (`process.cwd()` there), and the root, which holds a control port to every thread, posts
+the directory it is in when a thread is filed and each directory `process.chdir` moves it to after
+(`ProcessHost.directoryChanged`, `globals.ts`). A thread has no memory it shares with the root, so the directory
+arrives as a message: a thread that reads before the message is handled reads the old one. A thread's own `chdir`
+refuses, as Node's does.
+
 **A `worker_threads.Worker` nested in a forked child or a thread keeps that child or thread alive while
 it is ref'd** (the default): `runtime-fork.ts` and `runtime-thread.ts` each publish their own `Liveness`
 under `FORK_LIVENESS_SYMBOL`, which `thread.ts`'s `Worker` reads off `globalThis` at construction and
@@ -154,13 +161,24 @@ without importing the runtime.
 **Threads are numbered and registered by the thread hub** (`thread-hub.ts`). The root realm (the page,
 or a forked child's main) holds a `RootHub`: the counter that numbers its threads 1, 2, 3 as Node does,
 and a registry from a thread id to the control port that thread was started with. A thread that starts
-threads holds a `LinkHub` over its own control port instead: it numbers them from a block of ids it was
-given at its start (blocks start at 2**20, 4096 ids each, the upper half handed on to threads of its
-own), or from one `SharedArrayBuffer` counter where the site is cross-origin isolated, which numbers
-every thread in the order started, as Node does. It tells the root of each thread it starts, so an id
-never repeats and the root can reach any thread by id. A nested thread's `orivon.*` calls are served
+threads holds a `LinkHub` over its own control port instead: it numbers them from blocks of ids the
+root hands out (blocks start at 2**32, 65536 ids each: one with a thread's start, one more whenever the
+thread has used half of what it holds, which it asks the root for over the control port), or from one
+`SharedArrayBuffer` counter where the site is cross-origin isolated, which numbers every thread in the
+order started, as Node does. A thread hands each thread it starts 16 ids of its own for the turns before
+the root's block reaches it. It tells the root of each thread it starts, so an id never repeats and the
+root can reach any thread by id. The ids last while the root answers: a root held in a synchronous wait
+(`Atomics.wait` on a thread) cannot, and then a nested thread has only its 16. A nested thread's `orivon.*` calls are served
 through the thread that started it, and it ends when that thread ends, whichever way: the
 `ParentChannel` `runtime-thread.ts` hands `setupChildProcess` stops the threads on its `'exit'`.
+
+**A thread's run-time `require` answers `worker_threads`, `child_process` and `wasi` as well**
+(`runtime.ts`'s `loadThreadBuiltins`, run by `runtime-thread.ts` before the thread's code): the shared registry
+of `../polyfills/cjs-builtins.ts` leaves them out, and a string run with `eval: true` has no bundle to carry
+them. They are imported where the thread starts, not with the runtime, because `worker_threads` reads the
+thread's identity as it evaluates. The runtime cannot hold a copy of its own text (`launch.ts` does), so the
+runtime's bundle resolves `launch.js` to `launch-self.ts` (`tests/runtime-bundle.test.ts`), which starts a thread
+nested in such a thread from the `blob:` URL the runtime was started from.
 
 **`eval: true` runs the string as a script in the thread's own global scope** (`runtime-thread.ts`'s
 `runWorkerScript`): `var` and function declarations are globals, `this` is the global object, and
@@ -173,12 +191,27 @@ limits it was given over Node's defaults and takes a structured clone of its cre
 constructed (`environment-data.ts`, which also makes a value that cannot be cloned throw `DataCloneError` from the
 constructor, as Node does); the thread publishes both, with its `name`, under the registered symbols
 `worker_threads` reads. A thread's `setEnvironmentData` writes to its own realm's map, so it reaches the threads
-that thread starts later and never the one that started it. `workerData` is converted at any depth
-(`deep-ports.ts`: plain objects, arrays, `Map` and `Set` are entered, anything else is a leaf), so a port in a nested
-array reaches the thread in Node's shape, as it does in Node. `thread-process.ts` gives the thread the `process`
+that thread starts later and never the one that started it. `workerData`, a message and a
+`postMessageToThread` value are converted at any depth (`deep-map.ts`: plain objects, arrays, `Map` and `Set` are
+entered, anything else is a leaf), so a port in a nested array reaches the thread in Node's shape, as it does in Node. `thread-process.ts` gives the thread the `process`
 Node has in a worker: `abort`, `chdir`, the six id setters and `umask(mask)` throw
 `ERR_WORKER_UNSUPPORTED_OPERATION`, four debugger internals are absent, and the report names the thread; a
 forked child keeps every one of them.
+
+**A thread's ports all come from one copy of `node-port.ts`, the one its own `worker_threads` runs on.** The
+runtime's bundle and the app's bundle each hold a copy of the file, so a port the runtime wrapped would not be
+the app's `MessagePort`: `receiveMessageOnPort` would refuse it, `instanceof` would be false, and a transfer list
+holding it would reach the platform as a wrapper. The runtime therefore publishes `parentPort` and `workerData` as
+getters on the registered `WORKER_THREADS_SYMBOL` object that wrap on the first read, through the `ports` the first
+copy of the `worker_threads` polyfill sets there (`ThreadPorts`, `symbols.ts`), and through its own copy only where
+no such code has loaded. A `workerMessage` listener's ports are wrapped the same way. As a safety net for a thread
+that loads more than one copy, the copies share one registry (`node-port.ts`): a web port has one wrapper, and
+`instanceof MessagePort` answers for a port of any copy. The copy of `worker_threads` the runtime imports for a
+run-time `require` (above) is not the first copy of a thread started from a module: it is imported with
+`deferPorts` set, claims no `ports` and answers `parentPort` and `workerData` from the thread's globals when
+asked, so the copy the module is bundled with wraps them and `Object.getPrototypeOf(parentPort) ===
+MessagePort.prototype` holds there, as in Node. A string run with `eval: true` has no other copy, so the runtime's
+copy takes the ports and `parentPort` and `workerData` are plain data properties of what its `require` answers.
 
 **The stdout sink posts a copy of each chunk**, never the host's own array: transferring it would
 detach it, and the host reads its length afterwards for `fd_write`'s byte count, which a libc
@@ -201,20 +234,36 @@ is what both agree on, so that is the only form used here.
 
 **A `NodeMessagePort` owns the queue of what has reached it and nobody has read** (`node-port.ts`).
 A started port delivers from the queue, one message to a task so what a listener awaits has run
-before the next one is called; `receiveMessageOnPort` takes from it with `takeMessage()`, the one
-reader of the queue. A web port delivers only by event, so the wrapper reads its port eagerly into
-the queue: a port that crossed a realm answers `receiveMessageOnPort` with what it has already
-received, never with a message still on its way (a thread that waits in `Atomics.wait` and then
-reads a message another thread posted finds none until it returns to its event loop). A pair made
+before the next one is called (every task of a realm rings one platform channel the realm keeps, `nextTask`, and the
+queue takes from its front in constant time, `fifo.ts`: a channel per task cost 30 s for 200k messages in
+Chromium where the platform's own channel takes 1.2 s, and an array's `shift` is quadratic in a backlog); `receiveMessageOnPort` takes from it with `takeMessage()`, the one
+reader of the queue. A web port delivers only by event, so the wrapper reads its port into the
+queue once it is started or `receiveMessageOnPort` asks, and not before: a port that crossed a
+realm answers `receiveMessageOnPort` with what it has already received since the first ask, never
+with a message still on its way (a thread that waits in `Atomics.wait` and then reads a message
+another thread posted finds none until it returns to its event loop, and the first call on a port
+only starts the reading). What reaches a port nobody listens to or asks stays in the platform's
+queue and travels with the port when it is handed on, as Node's own does. A pair made
 by `createMessageChannel` has no web channel while both ends stay in the realm: `postMessage`
 clones into the other end's queue before it returns. A web channel opens when either end is handed
 to the platform (`rawPort()`, for a transfer), and the messages the leaving end had not read travel
-through it first. A port that is not one end of such a pair cannot take its unread messages with
-it when it is transferred: they stay behind. `detach()` hands the whole channel (the queue, the other
-end, the web port) to a new wrapper and leaves the old one sending and delivering nothing and closing
-nothing the other end sees: it is how `moveMessagePortToContext` (`../polyfills/vm-port.ts`) takes a
-port over, and `standInFor` lets `receiveMessageOnPort` and a transfer list treat the port it makes as
-the wrapper it stands for.
+through it first. A port that is read (started, or asked for a message) and is not one end of such
+a pair cannot take the messages it has taken but not delivered with it when it is transferred: they
+stay behind. A port whose other end has closed keeps what reached it and stays open while any of it is
+unread: it closes (and emits `'close'`) once its queue is empty, whether delivered to a listener or read with
+`receiveMessageOnPort`, so a thread that posts three messages and closes leaves all three readable on the
+page's end, started now or later, read with `receiveMessageOnPort` or handed on, as in Node
+(`tests/port-peer-closed.test.ts`). A pair in this realm learns it from the other end's
+`close()`; a web port learns it from the platform's own `close` event, which Chromium fires with its
+MessagePortCloseEvent feature (Electron turns it on) and not otherwise, so without it such a port delivers the
+messages and never emits `'close'`.
+
+**A wrapper's channel can be handed to another wrapper** (`detach()`, `node-port.ts`): the new wrapper has what had
+reached the old one, the end it is paired with and the web port under it (still read when the old wrapper was reading
+it, now into the new queue), and the old one sends and delivers nothing, holds no reference and closes nothing the other
+end can see. A port that is not a wrapper but stands for one (`standInFor`, `wrapperOf`) is read by
+`receiveMessageOnPort` and carried in a transfer list as the channel it stands on. `takeMessage()` is the one reader of
+the queue and `emit('message', ...)` the one delivery.
 
 **`postMessage` refuses what Node refuses before it posts**: a transfer list naming an object
 marked untransferable (`../untransferable.ts`) and a value holding an object marked uncloneable

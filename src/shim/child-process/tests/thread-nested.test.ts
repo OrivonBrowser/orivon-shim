@@ -112,6 +112,41 @@ describe('a thread that starts a thread', () => {
     await second.terminate()
   })
 
+  // Node 24.11.1 ran a chain of 200 nested threads and one thread starting 500 in turn, each with an id of its own.
+  it('numbers a thread that starts thread after thread, each ending before the next starts, without running out', async () => {
+    const ids: number[] = []
+    let finished = false
+    threadModules.set(`${ORIGIN}/inner.js`, () => {})
+    threadModules.set(`${ORIGIN}/outer.js`, async (scope) => {
+      for (let turn = 0; turn < 60; turn++) {
+        const inner = inThreadRealm(scope, () => new Worker('/inner.js'))
+        ids.push(inner.threadId)
+        await exited(inner)
+      }
+      finished = true
+    })
+    const outer = new Worker('/outer.js')
+    await vi.waitFor(() => { expect(finished).toBe(true) }, { timeout: 20_000 })
+    expect(ids).toHaveLength(60)
+    expect(new Set(ids).size).toBe(60)
+    await outer.terminate()
+  }, 30_000)
+
+  it('numbers a chain of threads each starting the next, as deep as the root answers', async () => {
+    const ids: number[] = []
+    threadModules.set(`${ORIGIN}/link.js`, async (scope) => {
+      const { left } = globalsOf(scope).workerData as { left: number }
+      ids.push(globalsOf(scope).threadId)
+      // A real thread takes longer to start than the root takes to hand it the ids of its own.
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      if (left > 0) inThreadRealm(scope, () => new Worker('/link.js', { workerData: { left: left - 1 } })).on('error', () => {})
+    })
+    const first = new Worker('/link.js', { workerData: { left: 40 } })
+    await vi.waitFor(() => { expect(ids).toHaveLength(41) }, { timeout: 20_000 })
+    expect(new Set(ids).size).toBe(41)
+    await first.terminate()
+  }, 30_000)
+
   it('serves the nested thread\'s orivon through the thread that started it', async () => {
     await writeFile(join(disk.root, 'hello.txt'), 'read by a grandchild')
     const read: string[] = []

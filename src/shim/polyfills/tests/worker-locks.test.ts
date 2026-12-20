@@ -1,10 +1,13 @@
-// `worker_threads.locks`: the platform's `navigator.locks` where there is one, else a small manager of the realm that
-// answers as Node 24.11.1's own does. Each scenario runs against Node's `navigator.locks` and against the fallback and the
-// two logs must be equal: ordering of shared and exclusive requests, `ifAvailable`, `steal`, `signal`, the `query()`
-// shape, the callback's arguments and every argument error (their names, codes and messages).
+// `worker_threads.locks`: a manager over the platform's `navigator.locks` where there is one, else a small manager of the
+// realm, that answers as Node 24.11.1's own does. Each scenario runs against Node's `navigator.locks`, against the
+// fallback and against the manager over a stand-in for the browser's, and the logs must be equal: ordering of shared and
+// exclusive requests, `ifAvailable`, `steal`, `signal`, the `query()` shape, the callback's arguments and every argument
+// error (their names, codes and messages). The manager over the platform's also holds the realm's liveness until the
+// platform has called back.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fallbackLockManager, lockManager } from '../worker-locks.js'
+import { FORK_LIVENESS_SYMBOL } from '../../worker/symbols.js'
+import { fallbackLockManager, lockManager, platformLockManager } from '../worker-locks.js'
 
 type Held = { name: string, mode: string } | null
 interface Manager {
@@ -130,6 +133,9 @@ const scenarios: Record<string, Scenario> = {
       ['unknown mode', [n('a'), { mode: 'weird' }, () => 1]],
       ['string options', [n('a'), 'str', () => 1]],
       ['not a signal', [n('a'), { signal: {} }, () => 1]],
+      ['a number as the signal', [n('a'), { signal: 1 }, () => 1]],
+      ['null as the signal', [n('a'), { signal: null }, () => 1]],
+      ['a function as the signal', [n('a'), { signal: () => 1 }, () => 1]],
       ['callback rejects', [n('b'), async () => { throw new Error('boom2') }]],
       ['callback throws and frees the name', [n('c'), () => { throw new Error('boom') }]]
     ]
@@ -155,11 +161,47 @@ async function run (locks: Manager, prefix: string): Promise<Record<string, unkn
 afterEach(() => {
   vi.unstubAllGlobals()
   delete (globalThis as Record<symbol, unknown>)[Symbol.for('orivon.worker_threads.locks')]
+  delete (globalThis as Record<symbol, unknown>)[Symbol.for('orivon.worker_threads.platform-locks')]
+  delete (globalThis as Record<symbol, unknown>)[FORK_LIVENESS_SYMBOL]
 })
 
+/**
+ * A stand-in for the browser's manager: it takes only the calls a browser takes (a string name, an options dictionary
+ * with a valid mode and no excluded pair, a function) and answers anything else with Chromium's own kind of error, which
+ * has no `code`, so a call that reaches it unchecked shows. Granted calls run through a manager of this realm.
+ */
+function browserLike (): { locks: Parameters<typeof platformLockManager>[0], illFormed: unknown[][] } {
+  const inner = asManager(fallbackLockManager())
+  const illFormed: unknown[][] = []
+  const wellFormed = (args: unknown[]): boolean => {
+    const [name, options, callback] = args as [unknown, Record<string, unknown> | undefined, unknown]
+    if (args.length !== 3 || typeof name !== 'string' || name.startsWith('-') || typeof callback !== 'function' || typeof options !== 'object' || options === null) return false
+    if (options.mode !== 'exclusive' && options.mode !== 'shared') return false
+    if (Object.keys(options).some((key) => !['mode', 'ifAvailable', 'steal', 'signal'].includes(key))) return false
+    return !(options.steal === true && (options.ifAvailable === true || options.mode === 'shared' || options.signal !== undefined))
+  }
+  return {
+    illFormed,
+    locks: {
+      async request (name, options, callback) {
+        if (!wellFormed([name, options, callback])) { illFormed.push([name, options, callback]); throw new TypeError("Failed to execute 'request' on 'LockManager': a call the browser refuses") }
+        return await inner.request(name, options as Record<string, unknown>, callback as (lock: Held) => unknown)
+      },
+      query: async () => await inner.query()
+    }
+  }
+}
+
 describe('worker_threads.locks', () => {
-  it('is the platform\'s navigator.locks where the page has one', () => {
-    expect(lockManager()).toBe((globalThis.navigator as unknown as { locks: unknown }).locks)
+  it('is one manager of the realm over the platform\'s navigator.locks where the page has one, named as Node\'s', () => {
+    const manager = lockManager()
+    expect(manager).toBe(lockManager())
+    expect(manager).not.toBe((globalThis.navigator as unknown as { locks: unknown }).locks)
+    expect(Object.prototype.toString.call(manager)).toBe('[object LockManager]')
+    expect(manager.constructor.name).toBe('LockManager')
+    expect(() => new (manager.constructor as new () => unknown)()).toThrow(TypeError)
+    expect(manager.request.length).toBe(2)
+    expect(manager.query.length).toBe(0)
   })
 
   it('is one manager of the realm, the same for every caller, where the page has none', () => {
@@ -168,11 +210,75 @@ describe('worker_threads.locks', () => {
     expect(Object.prototype.toString.call(lockManager())).toBe('[object LockManager]')
   })
 
+  it('is a manager of the realm where the page\'s navigator.locks is null, as a DOM stand-in has it, and does not throw', () => {
+    vi.stubGlobal('navigator', { locks: null })
+    const manager = lockManager()
+    expect(manager).not.toBeNull()
+    expect(manager).toBe(lockManager())
+    expect(Object.prototype.toString.call(manager)).toBe('[object LockManager]')
+  })
+
   it('answers every scenario as Node\'s own LockManager does', async () => {
     const node = await run(asManager((globalThis.navigator as unknown as { locks: unknown }).locks), 'node')
     const fallback = await run(asManager(fallbackLockManager()), 'fallback')
     for (const label of Object.keys(scenarios)) expect(fallback[label], label).toEqual(node[label])
+    const browser = browserLike()
+    const over = await run(asManager(platformLockManager(browser.locks)), 'over')
+    for (const label of Object.keys(scenarios)) expect(over[label], label).toEqual(node[label])
+    expect(browser.illFormed).toEqual([])
   }, 20_000)
+
+  describe('over the platform\'s manager, in a realm that can end on its own', () => {
+    /** The realm's liveness as a thread publishes it, with the order of what it was asked and what happened. */
+    function holdLiveness (): string[] {
+      const log: string[] = []
+      ;(globalThis as Record<symbol, unknown>)[FORK_LIVENESS_SYMBOL] = { ref: () => log.push('ref'), unref: () => log.push('unref') }
+      return log
+    }
+    /** A browser whose grants come a moment after the call, as they come from another process. */
+    const later = (outcome: 'grant' | 'refuse' | 'unavailable'): Parameters<typeof platformLockManager>[0] => ({
+      request: async (name, _options, callback) => await new Promise((resolve, reject) => {
+        setTimeout(() => {
+          if (outcome === 'refuse') { reject(new Error('refused')); return }
+          try { resolve(callback(outcome === 'grant' ? { name } : null)) } catch (error) { reject(error) }
+        }, 15)
+      }),
+      query: async () => ({ held: [], pending: [] })
+    })
+
+    it('holds the liveness from the call until the callback has run, so a thread whose only work is a free lock stays for it', async () => {
+      const log = holdLiveness()
+      const locks = platformLockManager(later('grant'))
+      const done = locks.request('free', () => { log.push('callback'); return 'value' })
+      expect(log).toEqual(['ref'])
+      expect(await done).toBe('value')
+      expect(log).toEqual(['ref', 'callback', 'unref'])
+    })
+
+    it('lets go once the callback has been called with null for an ifAvailable request, and when the platform refuses', async () => {
+      const log = holdLiveness()
+      expect(await platformLockManager(later('unavailable')).request('busy', { ifAvailable: true }, (lock: unknown) => lock)).toBeNull()
+      expect(log).toEqual(['ref', 'unref'])
+      log.length = 0
+      await expect(platformLockManager(later('refuse')).request('refused', () => 'never')).rejects.toThrow('refused')
+      expect(log).toEqual(['ref', 'unref'])
+    })
+
+    it('lets go when the callback throws, and takes nothing for a call it refuses itself', async () => {
+      const log = holdLiveness()
+      const locks = platformLockManager(later('grant'))
+      await expect(locks.request('t', () => { throw new Error('boom') })).rejects.toThrow('boom')
+      expect(log).toEqual(['ref', 'unref'])
+      log.length = 0
+      await expect((locks.request as (...args: unknown[]) => Promise<unknown>).call(locks, 't')).rejects.toMatchObject({ code: 'ERR_INVALID_ARG_TYPE' })
+      await expect(locks.request('-t', () => 1)).rejects.toMatchObject({ name: 'NotSupportedError' })
+      expect(log).toEqual([])
+    })
+
+    it('needs no liveness where the realm publishes none', async () => {
+      expect(await platformLockManager(later('grant')).request('page', () => 'ok')).toBe('ok')
+    })
+  })
 
   it('releases a lock whose callback throws at once, and tells a manager built by hand from the platform\'s', async () => {
     const locks = fallbackLockManager()

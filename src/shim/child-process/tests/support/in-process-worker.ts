@@ -10,6 +10,7 @@ import type { ParentChannel } from '../../../worker/parent.js'
 import type { FromWorker, ToWorker } from '../../../worker/protocol.js'
 import { type ForkScope, runFork } from '../../../worker/runtime-fork.js'
 import { runThread } from '../../../worker/runtime-thread.js'
+import { WORKER_THREADS_SYMBOL } from '../../../worker/symbols.js'
 import { runSpawn } from '../../../worker/runtime-spawn.js'
 
 /** What a forked module or a thread does, keyed by its URL; given the Worker's global scope. */
@@ -17,6 +18,24 @@ export const forkModules = new Map<string, (scope: ForkScope) => void | Promise<
 export const threadModules = new Map<string, (scope: ForkScope) => void | Promise<void>>()
 
 export const workers: InProcessWorker[] = []
+
+/**
+ * Set by a test that has each thread register the modules a run-time `require` answers there, as the runtime does
+ * (worker/runtime.ts `loadThreadBuiltins`). The polyfill reads the thread's identity off the realm's global as it
+ * evaluates, and a thread's scope here is an object of its own, so the scope's globals are put on the global for the
+ * evaluation, and the polyfill is imported afresh (a query on its URL) for each thread.
+ */
+export const threadBuiltins = { on: false }
+let freshImports = 0
+
+async function loadThreadBuiltins (scope: ForkScope): Promise<Record<string, unknown>> {
+  ;(globalThis as Record<symbol, unknown>)[WORKER_THREADS_SYMBOL] = (scope as unknown as Record<symbol, unknown>)[WORKER_THREADS_SYMBOL]
+  const [workerThreads, childProcess, wasi] = await Promise.all([
+    import(/* @vite-ignore */ `../../../polyfills/worker-threads.js?thread=${String(++freshImports)}`) as Promise<{ default: unknown }>,
+    import('../../index.js'), import('../../../wasi/node-wasi.js')
+  ])
+  return { worker_threads: workerThreads.default, child_process: childProcess.default, wasi: wasi.default }
+}
 
 /** Set to make the next Worker fail to construct, as a page whose CSP refuses one does; or the
  * next real `postMessage` to it throw, as a non-cloneable value would from `launchChild()`'s own
@@ -49,7 +68,7 @@ export class InProcessWorker {
       else if (message.type === 'thread') {
         // A thread started with `eval: true` runs its string as a script of its own global, so its scope is a real realm: `this`, `var` and `eval` mean what they do in a Worker.
         if (message.evalSource !== undefined) Object.assign(createContext(this.#scope), { eval: runInContext('eval', this.#scope) })
-        void runThread(message, this.#parent(), this.#scope, async (url) => { await threadModules.get(url)?.(this.#scope) })
+        void runThread(message, this.#parent(), this.#scope, async (url) => { await threadModules.get(url)?.(this.#scope) }, threadBuiltins.on ? async () => await loadThreadBuiltins(this.#scope) : undefined)
       } else for (const handler of this.#handlers) handler(message)
     })
   }

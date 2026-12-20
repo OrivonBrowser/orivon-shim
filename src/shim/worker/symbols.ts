@@ -16,10 +16,30 @@ export const WORKER_THREADS_SYMBOL = Symbol.for('orivon.worker_threads')
 /** Where a realm keeps its `worker_threads` environment data, a `Map` every bundle's copy of the polyfill reads (./environment-data.ts). */
 export const ENVIRONMENT_DATA_SYMBOL = Symbol.for('orivon.worker_threads.environment-data')
 
+/**
+ * What wraps a web port the runtime hands to a thread's code: the functions of the one copy of `worker/node-port.ts`
+ * the thread's own `worker_threads` runs on. The runtime's bundle holds a copy of its own, and a port it wrapped would
+ * not be the app's `MessagePort`.
+ */
+export interface ThreadPorts {
+  readonly wrapPort: (port: MessagePort, onActive?: (active: boolean) => void) => NodeMessagePort
+  readonly wrapPortsDeep: (value: unknown) => unknown
+}
+
 export interface WorkerThreadsGlobals {
   readonly threadId: number
+  /** What the creator sent, its ports in Node's shape at any depth: wrapped on the first read, by `ports`. */
   readonly workerData: unknown
+  /** The thread's end of its channel to the creator, wrapped on the first read, by `ports`. */
   readonly parentPort: NodeMessagePort
   readonly name: string
   readonly resourceLimits: ThreadResourceLimits
+  /** Set by the first copy of the `worker_threads` polyfill that loads in the thread and does not defer (`deferPorts`), before it reads `parentPort` or `workerData`. */
+  ports?: ThreadPorts | undefined
+  /**
+   * Set while the runtime imports the modules a run-time `require` answers, ahead of the module the thread runs: a copy
+   * of the polyfill that loads then claims no `ports` and reads neither `parentPort` nor `workerData` until asked, so the
+   * copy the thread's own code is bundled with, which loads next, is the one that wraps them.
+   */
+  deferPorts?: boolean | undefined
 }
