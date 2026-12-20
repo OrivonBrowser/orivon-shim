@@ -7,9 +7,8 @@
 import nodeTimers from 'timers'
 import nodeTimersPromises from 'timers/promises'
 import { PriorityQueue } from './priority-queue.js'
-import { codedError } from '../node-errors.js'
 import { addAbortListener, SymbolDispose, withResolvers } from './utils.js'
-import { AbortError } from './errors.js'
+import { AbortError, invalidState } from './errors.js'
 import {
   invalidArgValue,
   TIMEOUT_MAX,
@@ -25,11 +24,6 @@ const DatePrototypeToString = Date.prototype.toString
 let kMock: symbol | undefined
 // The epoch the clock starts at.
 const kInitialEpoch = 0
-
-/** Node's ERR_INVALID_STATE. */
-function invalidState (message: string): Error & { code: string } {
-  return codedError(Error, 'ERR_INVALID_STATE', `Invalid state: ${message}`)
-}
 
 interface TimerOptions {
   id: number

@@ -23,5 +23,9 @@ export function getCallerLocation (depth = 2): Location | undefined {
   if (frame === undefined) return undefined
   const match = FRAME.exec(frame)
   if (match === null) return undefined
-  return [Number(match[2]), Number(match[3]), match[1] as string]
+  // Code made by `eval` or `new Function` has no file of its own: V8 names the place that made it ("eval at ..."), and Node
+  // reports no location for a test declared there.
+  const file = match[1] as string
+  if (file === '<anonymous>' || file.startsWith('eval at ') || frame.includes(' (eval at ')) return undefined
+  return [Number(match[2]), Number(match[3]), file]
 }

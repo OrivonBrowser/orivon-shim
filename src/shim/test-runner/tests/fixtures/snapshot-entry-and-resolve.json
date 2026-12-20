@@ -1,0 +1,86 @@
+[
+ {
+  "outcomes": [
+   {"nesting":0,"name":"one","ok":true}
+  ],
+  "log": [
+   ["read",{"threw":{"name":"Error","code":"ERR_INVALID_STATE","message":"Invalid state: Invalid snapshot filename.","keys":["code","filename"]}}]
+  ],
+  "files": {}
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"one","ok":true}
+  ],
+  "log": [
+   ["first",{"ok":true}],
+   ["second",{"ok":true}],
+   ["resolver arguments",["undefined"]],
+   ["file path","undefined"]
+  ],
+  "files": {
+   "chosen.snap": "exports[`one 1`] = `\n\"value\"\n`;\n\nexports[`one 2`] = `\n\"value\"\n`;\n"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"one","ok":true}
+  ],
+  "log": [
+   ["read",{"ok":true}],
+   ["resolver arguments",["<dir>/suite.mjs"]]
+  ],
+  "files": {
+   "chosen.snap": "exports[`one 1`] = `\n\"value\"\n`;\n\nexports[`one 2`] = `\n\"value\"\n`;\n"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"one","ok":true}
+  ],
+  "log": [
+   ["number",{"threw":{"name":"Error","code":"ERR_INVALID_STATE","message":"Invalid state: Invalid snapshot filename.","keys":["code","filename"],"filename":42}}],
+   ["undefined",{"threw":{"name":"Error","code":"ERR_INVALID_STATE","message":"Invalid state: Invalid snapshot filename.","keys":["code","filename"]}}]
+  ],
+  "files": {
+   "chosen.snap": "exports[`one 1`] = `\n\"value\"\n`;\n\nexports[`one 2`] = `\n\"value\"\n`;\n"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"one","ok":true}
+  ],
+  "log": [
+   ["relative",{"ok":true}]
+  ],
+  "files": {
+   "chosen.snap": "exports[`one 1`] = `\n\"value\"\n`;\n\nexports[`one 2`] = `\n\"value\"\n`;\n",
+   "nested/relative.snap": "exports[`one 1`] = `\n\"value\"\n`;\n"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"one","ok":true}
+  ],
+  "log": [
+   ["relative",{"ok":true}]
+  ],
+  "files": {
+   "chosen.snap": "exports[`one 1`] = `\n\"value\"\n`;\n\nexports[`one 2`] = `\n\"value\"\n`;\n",
+   "nested/relative.snap": "exports[`one 1`] = `\n\"value\"\n`;\n"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"arguments","ok":true}
+  ],
+  "log": [
+   ["resolver is a string",{"threw":{"name":"TypeError","code":"ERR_INVALID_ARG_TYPE","message":"The \"fn\" argument must be of type function. Received type string ('x')","keys":["code"]}}],
+   ["resolver is missing",{"threw":{"name":"TypeError","code":"ERR_INVALID_ARG_TYPE","message":"The \"fn\" argument must be of type function. Received undefined","keys":["code"]}}]
+  ],
+  "files": {
+   "chosen.snap": "exports[`one 1`] = `\n\"value\"\n`;\n\nexports[`one 2`] = `\n\"value\"\n`;\n",
+   "nested/relative.snap": "exports[`one 1`] = `\n\"value\"\n`;\n"
+  }
+ }
+]

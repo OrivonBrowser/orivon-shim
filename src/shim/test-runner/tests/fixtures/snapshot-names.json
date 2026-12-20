@@ -1,0 +1,50 @@
+[
+ {
+  "outcomes": [
+   {"nesting":2,"name":"deep","ok":true},
+   {"nesting":1,"name":"nested","ok":true},
+   {"nesting":3,"name":"grandchild","ok":true},
+   {"nesting":2,"name":"first","ok":true},
+   {"nesting":1,"name":"with children","ok":true},
+   {"nesting":0,"name":"suite","ok":true},
+   {"nesting":0,"name":"same","ok":true},
+   {"nesting":0,"name":"same","ok":true},
+   {"nesting":0,"name":"<anonymous>","ok":true}
+  ],
+  "log": [
+   ["deep",{"ok":true}],
+   ["grandchild",{"ok":true}],
+   ["one",{"ok":true}],
+   ["two",{"ok":true}],
+   ["three",{"ok":true}],
+   ["empty name",{"ok":true}]
+  ],
+  "files": {
+   "suite.mjs.snapshot": "exports[`<anonymous> 1`] = `\n\"empty\"\n`;\n\nexports[`same 1`] = `\n1\n`;\n\nexports[`same 2`] = `\n2\n`;\n\nexports[`same 3`] = `\n3\n`;\n\nexports[`suite > nested > deep 1`] = `\n1\n`;\n\nexports[`suite > with children > first > grandchild 1`] = `\n2\n`;\n"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":2,"name":"deep","ok":true},
+   {"nesting":1,"name":"nested","ok":true},
+   {"nesting":3,"name":"grandchild","ok":true},
+   {"nesting":2,"name":"first","ok":true},
+   {"nesting":1,"name":"with children","ok":true},
+   {"nesting":0,"name":"suite","ok":true},
+   {"nesting":0,"name":"same","ok":true},
+   {"nesting":0,"name":"same","ok":true},
+   {"nesting":0,"name":"<anonymous>","ok":true}
+  ],
+  "log": [
+   ["deep",{"ok":true}],
+   ["grandchild",{"ok":true}],
+   ["one",{"ok":true}],
+   ["two",{"ok":true}],
+   ["three",{"ok":true}],
+   ["empty name",{"ok":true}]
+  ],
+  "files": {
+   "suite.mjs.snapshot": "exports[`<anonymous> 1`] = `\n\"empty\"\n`;\n\nexports[`same 1`] = `\n1\n`;\n\nexports[`same 2`] = `\n2\n`;\n\nexports[`same 3`] = `\n3\n`;\n\nexports[`suite > nested > deep 1`] = `\n1\n`;\n\nexports[`suite > with children > first > grandchild 1`] = `\n2\n`;\n"
+  }
+ }
+]

@@ -305,13 +305,24 @@ describe('where a member works but not as Node does', () => {
 
 // missing-e
 describe('node:test and node:test/reporters', () => {
-  it('node:test has Node\'s names in Node\'s order, snapshot not built yet', async () => {
+  it('node:test has all of Node\'s 15 names in Node\'s order', async () => {
     const { def } = await loadSurface('test')
     const nodeTest = require('node:test') as Record<string, unknown>
     const have = Object.keys(def).filter((name) => name !== 'default')
-    expect(have).toEqual(Object.keys(nodeTest).filter((name) => name !== 'snapshot'))
+    expect(have).toEqual(Object.keys(nodeTest))
+    expect(have).toHaveLength(15)
     expect(typeof def.mock).toBe('object')
-    expect(def.snapshot).toBeUndefined()
+  })
+
+  it('every one of the 15 names has the type Node\'s has, and snapshot its two functions', async () => {
+    const { def } = await loadSurface('test')
+    const nodeTest = require('node:test') as { snapshot: object }
+    for (const name of Object.keys(nodeTest)) expect(typeof def[name], name).toBe(typeof (nodeTest as Record<string, unknown>)[name])
+    const snapshot = def.snapshot as Record<string, unknown>
+    expect(Object.keys(snapshot)).toEqual(Object.keys(nodeTest.snapshot))
+    expect(typeof snapshot.setDefaultSnapshotSerializers).toBe('function')
+    expect(typeof snapshot.setResolveSnapshotPath).toBe('function')
+    expect(() => (snapshot.setResolveSnapshotPath as (fn: unknown) => void)('x')).toThrow('The "fn" argument must be of type function. Received type string (\'x\')')
   })
 
   it('mock has fn, method, property and timers, and module refuses by name', async () => {

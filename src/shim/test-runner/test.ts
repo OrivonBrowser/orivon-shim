@@ -10,9 +10,9 @@ import { clearTimeout, setTimeout } from './real-timers.js'
 import { fileURLToPath } from 'url'
 import { types } from 'util'
 import assert from 'assert'
-import { getAssertionMap } from './assert.js'
 import { getCallerLocation } from './caller-location.js'
 import { MockTracker } from './mock.js'
+import { lazyAssertObject } from './snapshot.js'
 import {
   kAborted,
   kCallbackAndPromisePresent,
@@ -250,7 +250,7 @@ export class TestContext {
   get assert (): any {
     if (this.#assert === undefined) {
       const { plan } = this.#test
-      const map = getAssertionMap()
+      const map = lazyAssertObject(this.#test.root.harness, this)
       const assertions: Record<string, (...args: unknown[]) => unknown> = { __proto__: null } as never
 
       this.#assert = assertions

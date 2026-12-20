@@ -14,6 +14,7 @@ rows: only `node:test` and `node:test/reporters` resolve here, the bare names ar
 | `options.ts` | What a run is configured with, and how events reach a reporter and its destination |
 | `utils.ts`, `constants.ts`, `errors.ts`, `validators.ts`, `caller-location.ts`, `colors.ts`, `coverage-report.ts` | The helpers Node keeps in `internal/*`: `once`, the failure types, `ERR_TEST_FAILURE`, argument checks worded as Node words them, where a test was declared, colour depth, the coverage text |
 | `assert.ts` | `t.assert` and `assert.register` |
+| `snapshot.ts`, `snapshot-file.ts` | `snapshot`: `t.assert.snapshot`, `t.assert.fileSnapshot`, `setDefaultSnapshotSerializers`, `setResolveSnapshotPath`, and the reader of a snapshot file |
 | `mock.ts`, `mock-timers.ts`, `priority-queue.ts` | `mock`: the `MockTracker` of `node:test` (`fn`, `method`, `getter`, `setter`, `property`, `reset`, `restoreAll`, `timers`; `module` refuses by name), `MockTimers` and the heap it keeps its timers in |
 | `real-timers.ts` | The page's `setTimeout` and `clearTimeout` as they were when the runner loaded, which the runner's own timers use |
 | `reporters/` | `spec`, `dot`, `tap`, `junit`, `lcov` and the `node:test/reporters` module |
@@ -50,8 +51,19 @@ With none of them, `only` filters as it does for a file Node runs by name, not t
 watch mode, `--test-force-exit` and rerunning failures are not built, and no process exit code is set beyond
 `process.exitCode = 1` after a failure.
 
+**A snapshot file is read as data, over the shim's `fs`.** Node runs the file as a script in a second realm and takes what it
+assigned to `exports`. A page has no second realm, and running a file from disk in the page itself would need `'unsafe-eval'` and
+give the file the page's authority, so `snapshot-file.ts` reads the file as text: assignments of text to `exports[<text>]`
+with every JavaScript escape and comment, and `exports = <value>` (which Node calls malformed). Another statement is a
+`SyntaxError`, the `cause` of the read error. `snapshot.ts` keeps one map of assertions for every run, as Node does
+(`assert.register` adds to it), so the two snapshot assertions find their run's manager by the test context they are called
+on, and a harness made by `createHarness` has a manager of its own. `process.argv[1]` names the test file, so with the page's
+empty `argv` a snapshot file needs `setResolveSnapshotPath`; a run writes snapshots when `updateSnapshots` is set or
+`process.execArgv` holds `--test-update-snapshots` as the run starts.
+
 **`getCallerLocation` reads the stack text.** Node reads the call stack in C++; here the frame text of an `Error` is parsed, so a
-test's `file`, `line` and `column` are those of the engine's own frames (a bundle's URL in a page).
+test's `file`, `line` and `column` are those of the engine's own frames (a bundle's URL in a page). A frame of code made by
+`eval` or `new Function` has no file, and the test has no location, as in Node.
 
 **`mock.timers` replaces members of the page and of two modules, and the runner keeps real time.** `enable()` assigns the mock
 functions to `globalThis` (`setTimeout`, `clearTimeout`, `setInterval`, `clearInterval`, `setImmediate`, `clearImmediate`, `Date`)

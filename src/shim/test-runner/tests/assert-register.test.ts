@@ -6,10 +6,10 @@ describe('t.assert', () => {
   it('carries the assert module\'s own assertions under the names Node copies, and ok', async () => {
     let names: string[] = []
     await runSuite((h) => { void h.test('names', (t) => { names = Object.keys(t.assert) }) })
-    // Node 24.11.1 gives a test context these seventeen, then `snapshot` and `fileSnapshot` (snapshot.ts adds them), then `ok`, which it builds itself.
+    // Node 24.11.1 gives a test context these seventeen, then `snapshot` and `fileSnapshot` (lazyAssertObject in snapshot.ts adds them), then `ok`, which it builds itself.
     expect(names).toEqual([
       'deepEqual', 'deepStrictEqual', 'doesNotMatch', 'doesNotReject', 'doesNotThrow', 'equal', 'fail', 'ifError', 'match',
-      'notDeepEqual', 'notDeepStrictEqual', 'notEqual', 'notStrictEqual', 'partialDeepStrictEqual', 'rejects', 'strictEqual', 'throws', 'ok'
+      'notDeepEqual', 'notDeepStrictEqual', 'notEqual', 'notStrictEqual', 'partialDeepStrictEqual', 'rejects', 'strictEqual', 'throws', 'snapshot', 'fileSnapshot', 'ok'
     ])
   })
 

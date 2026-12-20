@@ -63,6 +63,11 @@ export function validateNumber (value: unknown, name: string, min?: number, max?
   }
 }
 
+/** Node's `validateArray`: any array, whatever it holds. */
+export function validateArray (value: unknown, name: string): asserts value is unknown[] {
+  if (!Array.isArray(value)) throw invalidArgType(name, 'Array', value)
+}
+
 /** An array of strings, each element named `name[index]` when it is not one. */
 export function validateStringArray (value: unknown, name: string): asserts value is string[] {
   if (!Array.isArray(value)) throw invalidArgType(name, 'Array', value)

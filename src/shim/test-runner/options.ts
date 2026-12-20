@@ -46,6 +46,8 @@ export interface TestRunnerOptions {
   cwd?: string
   /** The file the run started from, shown as the root's location. */
   entryFile?: string
+  /** Write the snapshots the run takes instead of comparing them with the files: what `--test-update-snapshots` does. Default: whether `process.execArgv` holds that flag. */
+  updateSnapshots?: boolean
   /** Called with the exit code Node would set (1 after a failure). Default: sets `process.exitCode`. */
   setExitCode?: (code: number) => void
   /** Whether to listen to `uncaughtException`, `unhandledRejection` and `beforeExit` on `process`. Default true. */
@@ -147,7 +149,7 @@ export function createGlobalOptions (options: TestRunnerOptions = {}): GlobalOpt
     testNamePatterns: options.testNamePatterns ?? null,
     testSkipPatterns: options.testSkipPatterns ?? null,
     timeout: options.timeout ?? Infinity,
-    updateSnapshots: false,
+    updateSnapshots: options.updateSnapshots ?? (globalThis.process.execArgv ?? []).includes('--test-update-snapshots'),
     watch: false,
     rerunFailuresFilePath: undefined,
     cwd: options.cwd ?? globalThis.process.cwd(),

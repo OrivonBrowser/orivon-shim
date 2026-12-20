@@ -3,6 +3,7 @@
 // `cause` are own enumerable properties, and the NodeError mark sits on its prototype, which is how a reporter tells
 // the runner's own failure from an error a test threw.
 
+import { codedError } from '../node-errors.js'
 import { inspect } from '../polyfills/util.js'
 
 /** Node's `kIsNodeError`: present on every error the runtime itself builds. */
@@ -48,4 +49,9 @@ export class AbortError extends Error {
     this.code = 'ABORT_ERR'
     this.name = 'AbortError'
   }
+}
+
+/** Node's `ERR_INVALID_STATE`: a call the state of the runner does not allow, or a file it cannot use. */
+export function invalidState (message: string): Error & { code: string } {
+  return codedError(Error, 'ERR_INVALID_STATE', `Invalid state: ${message}`)
 }

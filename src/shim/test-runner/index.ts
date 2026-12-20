@@ -8,6 +8,7 @@ import { register } from './assert.js'
 import { after, afterEach, before, beforeEach, suite, test } from './harness.js'
 import { MockTracker } from './mock.js'
 import { run } from './runner.js'
+import { setDefaultSnapshotSerializers, setResolveSnapshotPath } from './snapshot.js'
 
 export { after, afterEach, before, beforeEach, run, suite, test }
 export const describe = suite
@@ -27,6 +28,18 @@ Object.defineProperty(test, 'mock', {
   get () {
     lazyMock ??= new MockTracker()
     return lazyMock
+  }
+})
+
+let lazySnapshot: object | undefined
+
+/** `snapshot`: the two functions that configure snapshot assertions, made on first read. */
+Object.defineProperty(test, 'snapshot', {
+  configurable: true,
+  enumerable: true,
+  get () {
+    lazySnapshot ??= { __proto__: null, setDefaultSnapshotSerializers, setResolveSnapshotPath }
+    return lazySnapshot
   }
 })
 

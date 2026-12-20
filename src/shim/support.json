@@ -2156,11 +2156,11 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["snapshot"],
-          "note": "Not built yet: the member reads `undefined`.",
-          "report": "not built",
-          "absent": true
+          "note": "`t.assert.snapshot`, `t.assert.fileSnapshot`, `snapshot.setDefaultSnapshotSerializers` and `snapshot.setResolveSnapshotPath` compare with and write the files Node's do, byte for byte. The test file is `process.argv[1]`, which a page leaves empty, so name the snapshot file with `setResolveSnapshotPath`. Snapshots are written when `process.execArgv` holds `--test-update-snapshots` as the first test is declared. A snapshot file is read as data, not run: only `exports[<text>] = <text>;` lines and comments are read, and any other code in it is a syntax error.",
+          "report": "snapshot files are read as data, not run",
+          "absent": false
         },
         {
           "level": "unsupported",
