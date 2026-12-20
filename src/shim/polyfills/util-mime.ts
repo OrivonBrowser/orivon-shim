@@ -152,10 +152,11 @@ export class MIMEParams {
 
   /**
    * Used to instantiate a MIMEParams object within the MIMEType class and
-   * to allow it to be parsed lazily.
+   * to allow it to be parsed lazily. It makes the instance with `new this()`, called on `MIMEParams`: a class that names
+   * itself in its body is renamed by a bundler that keeps no names (`_MIMEParams`).
    */
-  static instantiateMimeParams (str: string): MIMEParams {
-    const instance = new MIMEParams()
+  static instantiateMimeParams (this: new () => MIMEParams, str: string): MIMEParams {
+    const instance = new this()
     instance.#string = str
     instance.#processed = false
     return instance
@@ -311,8 +312,9 @@ Object.defineProperty(MIMEParams.prototype, 'toJSON', {
   writable: true
 })
 
-const { instantiateMimeParams } = MIMEParams
+const { instantiateMimeParams: instantiateOnMimeParams } = MIMEParams
 Reflect.deleteProperty(MIMEParams, 'instantiateMimeParams')
+const instantiateMimeParams = (str: string): MIMEParams => Reflect.apply(instantiateOnMimeParams, MIMEParams, [str]) as MIMEParams
 
 /** A MIME type: `type/subtype` and its parameters, normalised the way the WHATWG MIME Sniffing standard says. */
 export class MIMEType {
