@@ -24,14 +24,13 @@ README's "What it must never import".
 
 ## Design notes
 
-**A package-backed module is a local wrapper, except `events`.** A wrapper re-exports
+**A package-backed module is a local wrapper, except `stream`.** A wrapper re-exports
 its package by name and wraps the default export with `module-proxy.ts`'s `nodeModule`, so a
 member the package lacks refuses by name. It imports its package by a name the alias map does not
 match (`'buffer/'`, `'crypto-browserify'`), never by the specifier it stands for, which would resolve
-back to itself. `stream` and `events` keep the package's own object as their default: apps subclass
-them and compare them by identity, and a `Proxy` default would make `EventEmitter` differ from
-`EventEmitter.EventEmitter`. So a member they lack reads `undefined`. `events` is the package itself.
-[`stream.ts`](stream.ts) is readable-stream 4 (Node 18's streams), corrected on the package's own objects to what Node
+back to itself. `stream` keeps the package's own object as its default: apps subclass it and compare
+it by identity, and a `Proxy` default would make `Readable` differ from the one every stream class
+extends. So a member it lacks reads `undefined`. [`stream.ts`](stream.ts) is readable-stream 4 (Node 18's streams), corrected on the package's own objects to what Node
 24.11.1 has, so every caller of the package, the shim's own modules included, sees it: the page's `process` for the
 package's callbacks and its `pipe`, and the shim's `string_decoder` for `setEncoding` (the bundler plugin resolves the
 `process/` and `string_decoder/` the package asks for to the shim's own modules; the npm `process` package waits for a
@@ -40,6 +39,18 @@ timer and the npm `string_decoder` refuses `base64url`), a 64 KiB default buffer
 `toWeb` over the platform's web streams ([`stream-web.ts`](stream-web.ts)), the `Symbol.asyncDispose` methods,
 `_isArrayBufferView`, and `_isUint8Array` and `_uint8ArrayToBuffer` as Node's (the typed array's tag decides, so another
 realm's array is one). `stream/promises` is the package's `promises` object, the same object as `stream.promises`.
+
+**`events` is Node's own `EventEmitter`, written out** ([`events-emitter.ts`](events-emitter.ts)), not the `events`
+package, which ignores the constructor's options and has no `captureRejections`, no `errorMonitor` hook and no
+`code` on its errors. The module is the function itself, as in Node (`require('events') === require('events').EventEmitter`),
+so an app subclasses it and compares it by identity, and `EventEmitter.call(this)` in a constructor works.
+[`events-once.ts`](events-once.ts) is `events.once` (`signal`, and an `EventTarget` as the emitter);
+[`events-validate.ts`](events-validate.ts) holds the `ERR_*` errors and validators Node's `events` calls, and its `AbortError`.
+The message of the error an `'error'` event with no listener throws quotes the value through
+[`util.ts`](util.ts)'s `inspect`, which is Node's only for a string with no single quote, a number but `-0`, a boolean, `null`,
+`undefined`, a regular expression, a named function and a short plain object or array; a string holding a single quote, a
+`Date`, a `Map` or `Set`, a typed array, a boxed primitive, a symbol, a bigint, a class instance and a cycle are among the
+values it writes otherwise. The `events` package stays a dependency for an app that imports it by name (`events/`).
 
 **`crypto` is polyfill-grade, not Orivon-grade**, and an app cannot tell which it is using:
 T26 in [`security-model.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/architecture/security-model.md) (A132). Closing that
@@ -235,6 +246,20 @@ pointing back at it. The tests hold each flavour to the calls Node's own `test-p
 (`tests/path-posix-cases.ts`, `tests/path-win32-cases.ts`) and, on Node 24.11.1 on Linux, to Node beside it over generated
 paths and over every kind of value that is no path.
 
+**`events`' statics are Node's, over the emitter of [`events-emitter.ts`](events-emitter.ts).** [`events.ts`](events.ts)
+assembles the module, which is `EventEmitter` itself: `on` ([`events-on.ts`](events-on.ts), the async iterator with its
+queue, watermarks, close events and `signal`), `addAbortListener` ([`events-abort.ts`](events-abort.ts)),
+`getEventListeners`, `getMaxListeners` and `setMaxListeners` ([`events-listeners.ts`](events-listeners.ts)),
+`EventEmitterAsyncResource` ([`events-async-resource.ts`](events-async-resource.ts), built on first read over the shim's
+`AsyncResource`), and the statics the emitter reads as it runs: `errorMonitor`, the `captureRejections` accessor on the
+function (Node's, over the prototype's `kCapture`), `captureRejectionSymbol` and `usingDomains`. The argument errors are
+Node's, from [`events-validate.ts`](events-validate.ts). Three things a page cannot do, and what is done instead: a
+platform `EventTarget` keeps its listeners out of reach, so `getEventListeners` answers `[]` for one and `setMaxListeners`
+keeps the count under Node's own symbol without ever warning; the listener of `addAbortListener`, of `on`'s `signal`
+and of `once`'s `signal` (on any emitter) is an ordinary `abort` listener, and `once`'s on an `EventTarget` an ordinary event listener,
+which an earlier listener's `stopImmediatePropagation()` can stop, and a `once` so stopped never settles; and
+`EventEmitterAsyncResource` has the shim's async ids. [`tests/events-statics.test.ts`](tests/events-statics.test.ts) runs
+each beside `node:events`.
 **`zlib`'s Brotli and Zstd members are Node's classes over the reference libraries.** [`zlib-base.ts`](zlib-base.ts) is Node's
 `ZlibBase`, ported as a function constructor over the page's `stream`: it validates the options and the flush levels, runs
 the write loop against a handle with the binding's surface, and has `flush`, `close`, `reset` and the one-shot helpers. It knows no codec.

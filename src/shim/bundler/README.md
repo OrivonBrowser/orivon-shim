@@ -318,8 +318,8 @@ Another build tool applies `shimTsconfigRaw`, the object esbuild takes as `tscon
 gives such a file the directive and define-semantics class fields; Vite's own call, with no tsconfig below
 `node_modules`, gives it neither.
 
-**A package row named like a builtin is asked for with a trailing slash** (`events/`). Under
-`platform: 'node'`, esbuild otherwise answers `events` with the builtin.
+**A package row named like a builtin is asked for with a trailing slash** (`name/`). Under
+`platform: 'node'`, esbuild otherwise answers the name with the builtin.
 
 **A CommonJS `require()` of a local module gets its default export.**
 `require('assert')` is the function in Node, `require('process')` is the global, and `require('fs').x = y`
