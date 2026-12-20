@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { Worker as NodeWorker } from 'node:worker_threads'
 import { describe, expect, it } from 'vitest'
+import { Worker } from '../child-process/thread.js'
 import type { SupportTable } from '../support-table.js'
 import { restrictThreadProcess } from '../worker/thread-process.js'
 
@@ -41,5 +42,14 @@ describe('process.abort in a thread', () => {
     expect(note).toMatch(/A forked child ends[^.]*SIGABRT/)
     expect(note).toMatch(/A thread refuses `abort\(\)` with `ERR_WORKER_UNSUPPORTED_OPERATION`/)
     expect(note).not.toMatch(/forked child or a thread ends/)
+  })
+})
+
+describe('new Worker(new URL(data:))', () => {
+  it('is refused by name where Node runs it as a module, and the row says so', async () => {
+    const source = new URL('data:text/javascript,import { parentPort } from "node:worker_threads"; parentPort.postMessage("from data")')
+    expect(await nodeWorker(source)).toBe('from data')
+    expect(() => new Worker(source)).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'worker_threads.Worker', reason: 'unimplemented' }))
+    expect(noteOf('worker_threads', 'Worker')).toMatch(/A `data:` URL as the script is refused by name, where Node runs it as a module/)
   })
 })
