@@ -23,6 +23,7 @@ export interface SqliteCapi {
   readonly SQLITE_IOERR_SHORT_READ: number
   readonly SQLITE_IOERR_TRUNCATE: number
   readonly SQLITE_IOERR_WRITE: number
+  readonly SQLITE_NOTADB: number
   readonly SQLITE_NOTFOUND: number
   readonly SQLITE_OPEN_CREATE: number
   readonly SQLITE_OPEN_DELETEONCLOSE: number
@@ -49,6 +50,8 @@ export interface SqliteCapi {
   sqlite3_busy_timeout (db: Pointer, milliseconds: number): number
   sqlite3_get_autocommit (db: Pointer): number
   sqlite3_db_filename (db: Pointer, name: string): string | null
+  /** The name of the `index`th database of `db` (`main`, `temp`, then the attached ones), or `null` past the last. */
+  sqlite3_db_name (db: Pointer, index: number): string | null
   sqlite3_changes64 (db: Pointer): number | bigint
   sqlite3_last_insert_rowid (db: Pointer): number | bigint
   sqlite3_prepare_v2 (db: Pointer, sql: string, length: number, out: Pointer, tail: number): number

@@ -2,7 +2,7 @@
 // node:sqlite (a real temporary folder) and this module (the memory twin of the app's files), and must agree; what
 // Node does differently by nature (it copies page by page) is held to this module's own rules below.
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync as NodeDatabaseSync, backup as nodeBackup } from 'node:sqlite'
@@ -33,10 +33,18 @@ const mine: Side = {
   backup: backup as Side['backup'],
   path: (name) => `/orivon/app/backups/${name}`
 }
+// Node copies on a pool thread and does not hold its source: a source collected while the copy runs ends the process,
+// so each Node-side source is kept until its copy has settled.
+const copying = new Set<unknown>()
+const nodeCopy = ((...args: [unknown, ...unknown[]]) => {
+  const done = (nodeBackup as unknown as (...call: unknown[]) => Promise<number>)(...args)
+  copying.add(args[0])
+  return done.finally(() => { copying.delete(args[0]) })
+}) as unknown as Side['backup']
 const node: Side = {
   name: 'node:sqlite',
   Database: NodeDatabaseSync as Side['Database'],
-  backup: nodeBackup as unknown as Side['backup'],
+  backup: nodeCopy,
   path: (name) => join(folder, name)
 }
 
@@ -120,7 +128,7 @@ describe('what it returns', () => {
   })
 
   it('a database with no table is one page written, where Node copies none', async () => {
-    expect(await nodeBackup(new NodeDatabaseSync(':memory:'), node.path('none.db'))).toBe(0)
+    expect(await nodeCopy(new NodeDatabaseSync(':memory:'), node.path('none.db'))).toBe(0)
     expect(await backup(new DatabaseSync(':memory:'), mine.path('none.db'))).toBe(1)
     expect(count(mine, mine.path('none.db'), 'select count(*) as n from sqlite_master')).toBe(0)
   })
@@ -320,44 +328,246 @@ describe('a copy that cannot be made rejects, as Node\'s does', () => {
   })
 })
 
+/** A source's path on `side`: Node's lives in the temporary folder, this module's among the app's files. */
+const sourcePath = (side: Side, name: string): string => side === node ? join(folder, name) : `/orivon/app/data/${name}`
+
+/** Puts `bytes` at `name` among the files `backup` writes to. */
+function plant (side: Side, name: string, bytes: Uint8Array): void {
+  if (side === node) writeFileSync(node.path(name), bytes)
+  else fs.files.set(`backups/${name}`, { bytes, length: bytes.length })
+}
+
+/** What is at `name` among the files `backup` writes to, as plain numbers. */
+function bytesAt (side: Side, name: string): number[] | undefined {
+  const bytes = side === node ? readdirSync(folder).includes(name) ? readFileSync(node.path(name)) : undefined : fs.contents(`backups/${name}`)
+  return bytes === undefined ? undefined : [...bytes]
+}
+
+/** The files among those `backup` writes to whose names begin with `prefix`, sorted. */
+function filesNamed (side: Side, prefix: string): string[] {
+  const names = side === node ? readdirSync(folder) : [...fs.files.keys()].filter((key) => key.startsWith('backups/')).map((key) => key.slice('backups/'.length))
+  return names.filter((name) => name.startsWith(prefix)).sort()
+}
+
+describe('a destination that is a file already', () => {
+  const SOURCE = '/orivon/app/data/source.db'
+  const OTHER = '/orivon/app/data/other.db'
+  const tables = (path: string): unknown => {
+    const db = new DatabaseSync(path)
+    try { return db.prepare("select name from sqlite_schema where type = 'table' order by name").all().map((row) => (row as { name: string }).name) } finally { db.close() }
+  }
+
+  both('that is not a database rejects with "file is not a database" and is left as it was', async (side) => {
+    plant(side, 'junk.db', new TextEncoder().encode('this is not a database, only text. '.repeat(30)))
+    const outcome = await settled(() => side.backup(filled(side, 3), side.path('junk.db')))
+    return { outcome, junk: bytesAt(side, 'junk.db'), files: filesNamed(side, 'junk.db') }
+  })
+  both('that is a few bytes of text rejects the same way', async (side) => {
+    plant(side, 'short.db', new TextEncoder().encode('abc'))
+    const outcome = await settled(() => side.backup(filled(side, 3), side.path('short.db')))
+    return { outcome, short: bytesAt(side, 'short.db'), files: filesNamed(side, 'short.db') }
+  })
+  both('that is empty is replaced', async (side) => {
+    plant(side, 'empty.db', new Uint8Array(0))
+    await side.backup(filled(side, 3), side.path('empty.db'))
+    return count(side, side.path('empty.db'))
+  })
+
+  both('that is the source\'s -wal or -shm is refused with "file is not a database", and the source keeps its commits', async (side) => {
+    const path = sourcePath(side, 'wal-source.db')
+    const db = filled(side, 20, path)
+    db.exec('pragma journal_mode = wal; pragma wal_autocheckpoint = 0')
+    db.exec("insert into t (body) values ('only in the log')")
+    const outcomes = [await settled(() => side.backup(db, `${path}-wal`)), await settled(() => side.backup(db, `${path}-shm`))]
+    const rows = (db.prepare('select count(*) as n from t').get() as { n: number }).n
+    db.close()
+    return { outcomes, rows, reopened: count(side, path) }
+  })
+
+  it('that is the source\'s -wal leaves the commits only the log holds recoverable after a crash', async () => {
+    const db = filled(mine, 20, SOURCE)
+    db.exec('pragma journal_mode = wal; pragma wal_autocheckpoint = 0')
+    db.exec("insert into t (body) values ('only in the log')")
+    await expect(backup(db, `${SOURCE}-wal`)).rejects.toMatchObject({ code: 'ERR_SQLITE_ERROR', errcode: 26, message: 'file is not a database' })
+    const crashed = fs.snapshot()
+    db.close()
+    fs.restore(crashed)
+    expect(count(mine, SOURCE)).toBe(21)
+  })
+
+  it('that is the -wal or -shm of a source in rollback mode is refused too, where Node writes the copy there', async () => {
+    const db = filled(mine, 5, SOURCE)
+    for (const suffix of ['-wal', '-shm']) await expect(backup(db, `${SOURCE}${suffix}`), suffix).rejects.toMatchObject({ errcode: 26 })
+    expect([...fs.files.keys()].filter((key) => key.startsWith('data/source.db')).sort()).toEqual(['data/source.db'])
+  })
+
+  it('that another connection has open, or its journal or log, is refused, and that connection is left whole', async () => {
+    const other = filled(mine, 5, OTHER)
+    filled(mine, 1, '/orivon/app/data/attached.db').close()
+    other.exec("attach '/orivon/app/data/attached.db' as extra")
+    const before = [fs.contents('data/other.db'), fs.contents('data/attached.db')]
+    for (const destination of [OTHER, `${OTHER}-journal`, '/orivon/app/data/attached.db']) {
+      await expect(backup(filled(mine, 8), destination), destination).rejects.toMatchObject({ code: 'ERR_SQLITE_ERROR', message: 'cannot back up over a database this connection has open' })
+    }
+    for (const destination of [`${OTHER}-wal`, `${OTHER}-shm`, '/orivon/app/data/attached.db-wal']) {
+      await expect(backup(filled(mine, 8), destination), destination).rejects.toMatchObject({ code: 'ERR_SQLITE_ERROR', errcode: 26, message: 'file is not a database' })
+    }
+    expect([fs.contents('data/other.db'), fs.contents('data/attached.db')]).toEqual(before)
+    other.exec("insert into t (body) values ('still works')")
+    expect((other.prepare('select count(*) as n from t').get() as { n: number }).n).toBe(6)
+    other.close()
+    expect(count(mine, OTHER)).toBe(6)
+  })
+
+  it('that was a database with a log a crash left beside it is recovered first, so the result is the copy and nothing of the old database', async () => {
+    const old = new DatabaseSync('/orivon/app/backups/stale.db')
+    old.exec("pragma journal_mode = wal; pragma wal_autocheckpoint = 0; create table old (x); insert into old values ('o1'), ('o2')")
+    const crashed = fs.snapshot()
+    old.close()
+    fs.restore(crashed)
+    expect(filesNamed(mine, 'stale.db')).toEqual(['stale.db', 'stale.db-wal'])
+    await backup(filled(mine, 3), mine.path('stale.db'))
+    expect(filesNamed(mine, 'stale.db')).toEqual(['stale.db'])
+    expect(tables(mine.path('stale.db'))).toEqual(['t'])
+    expect(count(mine, mine.path('stale.db'))).toBe(3)
+  })
+
+  it('that was a database with a hot journal a crash left beside it is rolled back first, and no journal is left to play onto the copy', async () => {
+    const old = new DatabaseSync('/orivon/app/backups/hot.db')
+    old.exec('create table old (x)')
+    old.exec("insert into old select 'old' || i from (with recursive c(i) as (select 1 union all select i+1 from c where i < 300) select i from c)")
+    old.exec('pragma cache_size = 2')
+    let crashed: ReturnType<typeof fs.snapshot> | undefined
+    fs.hook = (call) => {
+      if (crashed !== undefined || call !== 'write' || !fs.files.has('backups/hot.db-journal')) return
+      const taken = fs.snapshot()
+      if ((taken.get('backups/hot.db-journal')?.length ?? 0) > 1000) crashed = taken
+    }
+    old.exec("update old set x = x || 'changed'")
+    fs.hook = () => {}
+    old.close()
+    fs.restore(crashed!)
+    expect(filesNamed(mine, 'hot.db')).toEqual(['hot.db', 'hot.db-journal'])
+    await backup(filled(mine, 3), mine.path('hot.db'))
+    expect(filesNamed(mine, 'hot.db')).toEqual(['hot.db'])
+    expect(tables(mine.path('hot.db'))).toEqual(['t'])
+    expect(count(mine, mine.path('hot.db'))).toBe(3)
+  })
+
+  it('that does not exist but has a log beside it leaves no log to play onto the copy', async () => {
+    fs.files.set('backups/gone.db-wal', { bytes: new Uint8Array(4096).fill(7), length: 4096 })
+    await backup(filled(mine, 3), mine.path('gone.db'))
+    expect(filesNamed(mine, 'gone.db')).toEqual(['gone.db'])
+    expect(count(mine, mine.path('gone.db'))).toBe(3)
+  })
+})
+
+describe('when it copies, and when it reports, as Node does', () => {
+  both('progress is not called before backup() has returned, and is called afterwards when the source has more pages than the rate', async (side) => {
+    const db = filled(side, 400)
+    let calls = 0
+    const done = side.backup(db, side.path('late.db'), { rate: 1, progress () { calls++ } })
+    const atReturn = calls
+    await done
+    return { atReturn, called: calls > 0 }
+  })
+  both('progress is not called for a source with no more pages than the rate, which is 100 when none is given', async (side) => {
+    let calls = 0
+    await side.backup(filled(side, 20), side.path('few.db'), { progress () { calls++ } })
+    await side.backup(filled(side, 400), side.path('rate.db'), { rate: 5000, progress () { calls++ } })
+    return calls
+  })
+  both('progress is not called with a rate below 1, which copies everything at once', async (side) => {
+    let calls = 0
+    await side.backup(filled(side, 400), side.path('all.db'), { rate: -1, progress () { calls++ } })
+    return calls
+  })
+  both('progress is called when the destination vanishes, too', async (side) => {
+    let calls = 0
+    await side.backup(filled(side, 400), ':memory:', { rate: 1, progress () { calls++ } })
+    return calls > 0
+  })
+  both('progress is called with the source\'s total and the pages left after a step, and never with none left', async (side) => {
+    const db = filled(side, 400)
+    const seen: Array<{ totalPages: number, remainingPages: number }> = []
+    await side.backup(db, side.path('shape.db'), { rate: 2, progress (info: { totalPages: number, remainingPages: number }) { seen.push(info) } })
+    const total = pageCount(db)
+    return { first: seen[0]?.totalPages === total && seen[0].remainingPages === total - 2, noneEmpty: seen.every((info) => info.remainingPages > 0) }
+  })
+
+  both('a write made right after the call is in the copy', async (side) => {
+    // A rate of 1 makes Node's copy many steps, so the write cannot lose a race with a copy that ends in the first.
+    const db = filled(side, 400)
+    const done = side.backup(db, side.path('later.db'), { rate: 1 })
+    db.exec("insert into t (body) values ('later')")
+    await done
+    return count(side, side.path('later.db'))
+  })
+  both('a source closed right after the call is copied as it was', async (side) => {
+    const db = filled(side, 1000)
+    const done = side.backup(db, side.path('closed.db'))
+    db.close()
+    return { outcome: await done.then(() => 'resolved', (error: Error) => error.message), rows: count(side, side.path('closed.db')) }
+  })
+
+  it('replaces the destination in a task after the one that made the copy, and calls progress before it', async () => {
+    filled(mine, 2, '/orivon/app/backups/old.db').close()
+    const order: string[] = []
+    const done = backup(filled(mine, 300), mine.path('old.db'), { rate: 1, progress: () => { order.push(`progress, destination has ${String(count(mine, mine.path('old.db')))}`) } })
+    await Promise.resolve()
+    order.push(`a microtask later, destination has ${String(count(mine, mine.path('old.db')))}, ${String([...fs.files.keys()].filter((key) => key.includes('backup-')).length)} copy beside it`)
+    await done
+    order.push(`resolved, destination has ${String(count(mine, mine.path('old.db')))}`)
+    expect(order).toEqual([
+      'a microtask later, destination has 2, 1 copy beside it',
+      'progress, destination has 2',
+      'resolved, destination has 300'
+    ])
+  })
+  it('is not in the destination\'s place when backup() returns, whatever the destination was', async () => {
+    const done = backup(filled(mine, 30), mine.path('fresh.db'))
+    expect(fs.files.has('backups/fresh.db')).toBe(false)
+    await done
+    expect(fs.files.has('backups/fresh.db')).toBe(true)
+  })
+})
+
 describe('where it differs from Node, as the table says', () => {
   const SOURCE = '/orivon/app/data/source.db'
 
-  it('calls progress once, after the copy is made and before it replaces the destination, with the pages written and none remaining', async () => {
+  it('calls progress at most once, from a later task, after the copy is made and before it replaces the destination, with the first step\'s counts', async () => {
     const db = filled(mine, 300)
+    const sourcePages = pageCount(db)
     const seen: unknown[] = []
     let atTheCall: number | undefined
-    const pages = await backup(db, mine.path('p.db'), {
+    let returned = false
+    const done = backup(db, mine.path('p.db'), {
       rate: 1,
       progress: function (this: unknown, ...args: unknown[]) {
-        seen.push([this, args])
+        seen.push([this, args, returned])
         atTheCall = fs.files.has('backups/p.db') ? 1 : 0
       }
     })
-    expect(seen).toEqual([[null, [{ totalPages: pages, remainingPages: 0 }]]])
+    returned = true
+    expect(seen).toEqual([])
+    const pages = await done
+    expect(pages).toBeGreaterThan(1)
+    expect(seen).toEqual([[null, [{ totalPages: sourcePages, remainingPages: sourcePages - 1 }], true]])
     expect(atTheCall).toBe(0)
     expect(count(mine, mine.path('p.db'))).toBe(300)
   })
 
   it('does not wait for a progress callback that returns a promise', async () => {
-    await expect(backup(filled(mine, 3), mine.path('p.db'), { progress: () => new Promise(() => undefined) })).resolves.toBeGreaterThan(0)
+    await expect(backup(filled(mine, 3), mine.path('p.db'), { rate: 1, progress: () => new Promise(() => undefined) })).resolves.toBeGreaterThan(0)
   })
 
   it('leaves the destination as it was when progress throws, and writes no other file', async () => {
     filled(mine, 2, '/orivon/app/backups/old.db').close()
     const before = fs.contents('backups/old.db')
     const stop = new Error('stop')
-    await expect(backup(filled(mine, 40), mine.path('old.db'), { progress: () => { throw stop } })).rejects.toBe(stop)
+    await expect(backup(filled(mine, 40), mine.path('old.db'), { rate: 1, progress: () => { throw stop } })).rejects.toBe(stop)
     expect(fs.contents('backups/old.db')).toEqual(before)
     expect([...fs.files.keys()].some((key) => key.includes('backup-'))).toBe(false)
-  })
-
-  it('replaces a destination that is not a database, where Node rejects with "file is not a database"', async () => {
-    writeFileSync(node.path('junk.db'), 'not a database at all')
-    await expect(nodeBackup(filled(node, 3) as NodeDatabaseSync, node.path('junk.db'))).rejects.toMatchObject({ message: 'file is not a database', errcode: 26 })
-    fs.files.set('backups/junk.db', { bytes: new TextEncoder().encode('not a database at all'), length: 21 })
-    await backup(filled(mine, 3), mine.path('junk.db'))
-    expect(count(mine, mine.path('junk.db'))).toBe(3)
   })
 
   it('accepts a rate of 0, where Node never finishes', async () => {
@@ -402,14 +612,6 @@ describe('where it differs from Node, as the table says', () => {
     expect(fs.contents('data/source.db')).toEqual(before)
     db.exec("insert into t (body) values ('later')")
     expect((db.prepare('select count(*) as n from t').get() as { n: number }).n).toBe(11)
-  })
-
-  it('is a snapshot of what was committed when it was asked for', async () => {
-    const db = filled(mine, 10)
-    const done = backup(db, mine.path('s.db'))
-    db.exec("insert into t (body) values ('later')")
-    await done
-    expect(count(mine, mine.path('s.db'))).toBe(10)
   })
 
   it('refuses a destination outside the app\'s files', async () => {

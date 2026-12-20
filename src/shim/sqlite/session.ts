@@ -3,8 +3,8 @@
 // it, so this file calls the WebAssembly exports (engine-types.ts) with the allocation helpers the rest of
 // the module uses.
 
-import { codedError } from '../node-errors.js'
 import { invalidArgType, invalidState, sqliteError } from './errors.js'
+import { illegalConstructor, nativeConstructor } from './shape.js'
 import { checkCStack } from './stack.js'
 import type { DatabaseState } from './statement.js'
 
@@ -92,9 +92,9 @@ function recorded (session: unknown, patchset: boolean): Uint8Array {
 }
 
 /** A recording of the changes made to a connection's tables, made by `DatabaseSync#createSession()`. */
-export class Session {
+class SessionClass {
   constructor (...args: [token?: symbol]) {
-    if (args[0] !== CONSTRUCT) throw codedError(Error, 'ERR_ILLEGAL_CONSTRUCTOR', 'Illegal constructor')
+    if (args[0] !== CONSTRUCT) throw illegalConstructor()
   }
 
   changeset (): Uint8Array {
@@ -114,6 +114,16 @@ export class Session {
     deleteSession(stateOf(this))
   }
 }
+
+export type Session = SessionClass
+
+export interface SessionConstructor {
+  new (): Session
+  readonly prototype: Session
+}
+
+/** `Session` as Node's constructor is: a session is made by `createSession` alone, so a call or a construction of this is `ERR_ILLEGAL_CONSTRUCTOR`. */
+export const Session = nativeConstructor<SessionConstructor>('Session', SessionClass.prototype, () => { throw illegalConstructor() })
 
 /** The text of an `options` field of the object itself that must be a string: Node checks one that is there even when it is `undefined`, and ignores an inherited one. */
 function ownString (options: Record<string, unknown>, name: string): string | undefined {
@@ -166,7 +176,7 @@ export function createSessionOn (database: DatabaseState, args: readonly unknown
   } finally {
     wasm.scopedAllocPop(attachScope)
   }
-  const session = new Session(CONSTRUCT)
+  const session = new SessionClass(CONSTRUCT)
   states.set(session, state)
   collected.register(session, state)
   return session

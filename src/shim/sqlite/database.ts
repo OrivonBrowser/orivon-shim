@@ -10,7 +10,7 @@ import { defineScalarFunction, type ScalarFunction } from './functions.js'
 import { defineAggregate, readAggregate } from './aggregate.js'
 import { setAuthorizer, type AuthorizerCallback } from './authorizer.js'
 import { applyChangesetTo, createSessionOn, deleteSessionsOf, type Session } from './session.js'
-import { exposeMethods, illegalInvocation } from './shape.js'
+import { constructCallRequired, exposeMethods, illegalInvocation, nativeConstructor } from './shape.js'
 import { createTagStore, type SQLTagStore } from './tagstore.js'
 import { codedError } from '../node-errors.js'
 import { checkCStack } from './stack.js'
@@ -45,6 +45,10 @@ const SQLITE_NOMEM = 7
 
 const states = new WeakMap<object, DatabaseState>()
 const forgotten = new FinalizationRegistry<DatabaseState>((state) => { closeState(state) })
+/** The state of every connection open now. It holds no `DatabaseSync`, so a connection nobody references is still collected and closed. */
+const openStates = new Set<DatabaseState>()
+/** What must still be done with a connection before it closes, kept apart from the object so it does not keep the connection reachable. */
+const beforeClosing = new WeakMap<object, Set<() => void>>()
 
 const SQLITE_TYPE = Symbol.for('sqlite-type')
 const INT32_MIN = -(2 ** 31)
@@ -73,6 +77,7 @@ function closeState (state: DatabaseState): void {
   if (state.pointer === 0) return
   for (const statement of [...state.statements]) finalizeStatement(statement)
   deleteSessionsOf(state)
+  openStates.delete(state)
   state.sqlite3.capi.sqlite3_close_v2(state.pointer)
   state.pointer = 0
   if (state.authorizer !== undefined) state.sqlite3.wasm.uninstallFunction(state.authorizer)
@@ -98,6 +103,31 @@ function configure (sqlite3: Sqlite3, db: number, setting: number, enabled: bool
 /** Registers a scalar function on an open `database` under `definition`'s rules: the route the `better-sqlite3` adapter takes, since its options and value rules are not Node's. */
 export function registerScalarFunction (database: DatabaseSync, definition: ScalarFunction): void {
   defineScalarFunction(live(stateOf(database)), definition)
+}
+
+/**
+ * Runs `callback` once, when `database` is about to close if that comes first, and answers a function that withdraws it.
+ * A copy begun on a connection that is closed before the copy is made is made by then.
+ */
+export function beforeClose (database: DatabaseSync, callback: () => void): () => void {
+  const callbacks = beforeClosing.get(database) ?? new Set<() => void>()
+  beforeClosing.set(database, callbacks)
+  callbacks.add(callback)
+  return () => { callbacks.delete(callback) }
+}
+
+/** The file of every database held open now by any connection of this engine, the main one and each attached one, as the connection was given it: a file in use, which a copy must not replace. */
+export function heldDatabaseFiles (): string[] {
+  const files: string[] = []
+  for (const { sqlite3, pointer } of openStates) {
+    for (let index = 0; ; index++) {
+      const name = sqlite3.capi.sqlite3_db_name(pointer, index)
+      if (name === null) break
+      const file = sqlite3.capi.sqlite3_db_filename(pointer, name)
+      if (file !== null && file !== '') files.push(file)
+    }
+  }
+  return files
 }
 
 /** The bytes of the database `schema` of an open `database`, as SQLite would write its file: the route for a database in memory, which no VFS serves. */
@@ -131,7 +161,7 @@ export function importDatabase (database: DatabaseSync, bytes: Uint8Array, readO
   if (rc !== 0) throw sqliteError(sqlite3, pointer)
 }
 
-export class DatabaseSync {
+class DatabaseSyncClass {
   readonly #location: string
   readonly #readOnly: boolean
   readonly #foreignKeys: boolean
@@ -174,10 +204,15 @@ export class DatabaseSync {
       return state.sqlite3.capi.sqlite3_get_autocommit(state.pointer) === 0
     }, enumerable: true })
     ;(this as unknown as Record<symbol, string>)[SQLITE_TYPE] = 'node:sqlite'
-    if (shouldOpen) this.open()
+    if (shouldOpen) this.#open()
   }
 
   open (): void {
+    stateOf(this) // a stranger is `Illegal invocation` before the private method can refuse it in its own words
+    this.#open()
+  }
+
+  #open (): void {
     const state = stateOf(this)
     if (state.pointer !== 0) throw invalidState('database is already open')
     const sqlite3 = sqliteEngine()
@@ -212,12 +247,14 @@ export class DatabaseSync {
       throw error
     }
     Object.assign(state, { sqlite3, pointer: db })
+    openStates.add(state)
     forgotten.register(this, state, state)
   }
 
   close (): void {
     const state = live(stateOf(this))
     if (state.running > 0) throw invalidState('database is busy: a user-defined function is running on it')
+    for (const callback of [...beforeClosing.get(this) ?? []]) callback()
     forgotten.unregister(state)
     closeState(state)
   }
@@ -312,4 +349,17 @@ export class DatabaseSync {
   }
 }
 
-exposeMethods(DatabaseSync.prototype, ['open', 'close', 'prepare', 'exec', 'function', 'createTagStore', 'location', 'aggregate', 'createSession', 'applyChangeset', 'enableLoadExtension', 'loadExtension', 'setAuthorizer', 'enableDefensive', Symbol.dispose])
+exposeMethods(DatabaseSyncClass.prototype, ['open', 'close', 'prepare', 'exec', 'function', 'createTagStore', 'location', 'aggregate', 'createSession', 'applyChangeset', 'enableLoadExtension', 'loadExtension', 'setAuthorizer', 'enableDefensive', Symbol.dispose])
+
+export type DatabaseSync = DatabaseSyncClass
+
+export interface DatabaseSyncConstructor {
+  new (path: string | Uint8Array | URL, options?: DatabaseSyncOptions): DatabaseSync
+  readonly prototype: DatabaseSync
+}
+
+/** `DatabaseSync` as Node's constructor is: a call without `new` is `ERR_CONSTRUCT_CALL_REQUIRED`, and a subclass is made through `new.target`. */
+export const DatabaseSync = nativeConstructor<DatabaseSyncConstructor>('DatabaseSync', DatabaseSyncClass.prototype, (args, newTarget) => {
+  if (newTarget === undefined) throw constructCallRequired()
+  return Reflect.construct(DatabaseSyncClass, args, newTarget as new () => DatabaseSyncClass)
+})

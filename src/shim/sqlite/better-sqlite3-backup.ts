@@ -1,10 +1,11 @@
 // `better-sqlite3`'s `Database#backup`, as a copy written to a file beside the
 // destination and renamed over it (README.md, Design notes says why).
 
-import { directoryOf, holdsFile, replaceWithCopy, schemaIdentifier, writeCopy } from './backup-copy.js'
+import { directoryOf, heldAs, notADatabase, replaceWithCopy, schemaIdentifier, writeCopy } from './backup-copy.js'
 import type { DatabaseSync } from './database.js'
+import { sqliteEngine } from './engine.js'
 import { orivonSqliteFiles } from './files.js'
-import { guarded, notOpen, SqliteError } from './better-sqlite3-errors.js'
+import { guarded, notOpen, SqliteError, translate } from './better-sqlite3-errors.js'
 
 export interface BackupInfo {
   readonly totalPages: number
@@ -45,11 +46,15 @@ export async function backupDatabase (source: DatabaseSync, destination: unknown
   const directory = directoryOf(request.destination)
   if (directory !== '' && !files.exists(directory)) throw new TypeError('Cannot save backup because the directory does not exist')
   if (!source.isOpen) throw notOpen()
-  if (guarded(() => holdsFile(files, source, request.destination))) throw new TypeError('Cannot save backup over a database this connection has open')
+  const held = heldAs(files, request.destination)
+  if (held === 'log') throw translate(notADatabase(sqliteEngine()))
+  if (held === 'database') throw new TypeError('Cannot save backup over a database this connection has open')
   if (source.isTransaction) throw new SqliteError('cannot back up a database from within a transaction', 'SQLITE_ERROR')
   // Asked first, so an attached database that does not exist is reported by the engine before anything is written.
   const totalPages = guarded(() => Number((source.prepare(`PRAGMA ${schemaIdentifier(request.attached)}.page_count`).get() as { page_count: number }).page_count))
   const info = { totalPages, remainingPages: 0 }
-  replaceWithCopy(files, request.destination, (copy) => { guarded(() => { writeCopy(files, source, request.attached, copy) }) }, () => request.progress?.(info))
+  guarded(() => {
+    replaceWithCopy(files, request.destination, (copy) => { writeCopy(files, source, request.attached, copy) }, () => request.progress?.(info))
+  })
   return info
 }

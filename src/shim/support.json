@@ -2127,8 +2127,8 @@
         {
           "level": "different",
           "members": ["backup"],
-          "note": "The copy is made in one compacted step and renamed over the destination, so `progress` runs once, with no pages remaining, and the pages written can be fewer than Node's. A file destination needs a forked child or an isolated Worker.",
-          "report": "the copy is one compacted step; progress runs once",
+          "note": "The copy is one compacted step of 8 KiB pages, made when the code that called `backup` has run to its end, so the pages written can be fewer than Node's and a write made while Node's copy runs is not carried into it. `progress` runs at most once, from a later task, with Node's first-step counts and only when the source has more pages than `rate`; a `rate` of 0 finishes, where Node never does. A source inside a transaction, or a destination that is a database the source or any other connection of the app has open, or the journal of one, is refused with a message that begins `cannot back up`, where Node says `not an error` (and copies over another connection's file); the `-wal` or `-shm` of an open database is `file is not a database` as Node's, even when no such file exists, where Node writes the copy there. A file destination needs a forked child or an isolated Worker.",
+          "report": "the copy is one compacted step; progress runs at most once",
           "absent": false
         }
       ]
