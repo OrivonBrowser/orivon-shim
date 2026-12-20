@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
 import { once } from 'node:events'
 import { connect, createServer as createRealServer, type Server as RealServer } from 'node:net'
 import { format as nodeFormat, inspect as nodeInspect, types as nodeTypes } from 'node:util'
-import { pathToFileURL as nodePathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL as nodePathToFileURL } from 'node:url'
 import nodeAssert from 'node:assert'
 import nodeOs from 'node:os'
 import nodePath from 'node:path'
@@ -252,6 +252,38 @@ describe('where a member works but not as Node does', () => {
     }
     expect(await asynchronous(nodeAssert)).toEqual({ code: undefined, operator: undefined, thrown: true })
     expect(await asynchronous(shim)).toEqual(await asynchronous(nodeAssert))
+  })
+
+  it('assert names an argument with no prototype `[Object: null prototype]` in an error, where Node names its kind', async () => {
+    const shim = (await import('../polyfills/assert.js')).default as unknown as typeof nodeAssert
+    class Made { x = 1 }
+    const bare = (value: object): object => Object.setPrototypeOf(value, null) as object
+    const kinds: Array<[string, () => object]> = [
+      ['Map', () => bare(new Map([[1, 2]]))], ['Set', () => bare(new Set([1]))], ['Uint8Array', () => bare(new Uint8Array(2))],
+      ['ArrayBuffer', () => bare(new ArrayBuffer(2))], ['WeakMap', () => bare(new WeakMap())], ['Made', () => bare(new Made())]
+    ]
+    const errorOf = async (run: () => unknown): Promise<string> => {
+      try { await run() } catch (error) { return (error as Error).message } return 'did not fail'
+    }
+    for (const [kind, make] of kinds) {
+      const sync = (api: typeof nodeAssert): Promise<string> => errorOf(() => api.doesNotThrow(() => { throw new Error('x') }, make() as never))
+      expect((await sync(shim)).endsWith('Received [Object: null prototype]'), kind).toBe(true)
+      expect((await sync(nodeAssert)).endsWith(`Received [${kind}: null prototype]`), kind).toBe(true)
+      const asynchronous = (api: typeof nodeAssert): Promise<string> => errorOf(() => api.doesNotReject(make() as never))
+      expect((await asynchronous(shim)).endsWith('Received [Object: null prototype]'), kind).toBe(true)
+      expect((await asynchronous(nodeAssert)).endsWith(`Received [${kind}: null prototype]`), kind).toBe(true)
+    }
+    // A Promise with no prototype cannot be told from an empty object by any script that does not attach a handler to it, so it prints as one.
+    const promise = (api: typeof nodeAssert): Promise<string> => errorOf(() => api.doesNotThrow(() => { throw new Error('x') }, bare(Promise.resolve(1)) as never))
+    expect((await promise(shim)).endsWith('Received [Object: null prototype] {}')).toBe(true)
+    expect((await promise(nodeAssert)).endsWith('Received [Promise: null prototype]')).toBe(true)
+    // The rows say so: none of the module's names is filed as matching Node, and the four that print an argument name why.
+    const table = JSON.parse(readFileSync(fileURLToPath(new URL('../support.json', import.meta.url)), 'utf8')) as { modules: Array<{ runtime: string, name: string, rows: Array<{ level: string, members: string[], note: string }> }> }
+    const rows = table.modules.find((module) => module.runtime === 'node' && module.name === 'assert')?.rows ?? []
+    expect(rows.filter((row) => row.level === 'full')).toEqual([])
+    for (const [member, claim] of [['Assert', 'Promise { <pending> }'], ['doesNotThrow', '[Object: null prototype]'], ['CallTracker', 'Promise { <pending> }'], ['doesNotReject', '[Object: null prototype]']]) {
+      expect(rows.find((row) => row.members.includes(member as string))?.note, member).toContain(claim as string)
+    }
   })
 
   it('url.pathToFileURL drops a trailing slash, and fileURLToPath ignores { windows: true }', async () => {

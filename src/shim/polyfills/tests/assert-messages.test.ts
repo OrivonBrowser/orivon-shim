@@ -235,6 +235,39 @@ describe('what no script can read of a value', () => {
   })
 })
 
+describe('what no script can read of a value named by an argument error', () => {
+  /** The message of the error a call raises, whichever side raises it; the call may be asynchronous. */
+  async function errorOf (run: () => unknown): Promise<string> {
+    try { await run() } catch (error) { return (error as Error).message }
+    return 'did not fail'
+  }
+  const bare = (value: object): object => Object.setPrototypeOf(value, null) as object
+
+  it('prints a Promise the constructor of Assert refuses as pending, where Node prints its result', async () => {
+    const assertOf = (api: Api): unknown => new api.Assert({ diff: Promise.resolve(1) as never })
+    expect(await errorOf(() => assertOf(shim))).toBe("The property 'options.diff' must be one of: 'simple', 'full'. Received Promise { <pending> }")
+    expect(await errorOf(() => assertOf(node))).toBe("The property 'options.diff' must be one of: 'simple', 'full'. Received Promise { 1 }")
+  })
+
+  it('prints a Promise a CallTracker refuses as pending, where Node prints its result', async () => {
+    const calls = (api: Api): unknown => new api.CallTracker().getCalls(Promise.resolve(1) as never)
+    expect(await errorOf(() => calls(shim))).toBe("The argument 'tracked' is not a tracked function. Received Promise { <pending> }")
+    expect(await errorOf(() => calls(node))).toBe("The argument 'tracked' is not a tracked function. Received Promise { 1 }")
+  })
+
+  it('names a Map with no prototype and entries `[Object: null prototype]` in the argument error of doesNotThrow, where Node names its kind', async () => {
+    const check = (api: Api): unknown => api.doesNotThrow(() => { throw new Error('x') }, bare(new Map([[1, 2]])) as never)
+    expect(await errorOf(() => check(shim))).toBe('The "expected" argument must be of type function or an instance of RegExp. Received [Object: null prototype]')
+    expect(await errorOf(() => check(node))).toBe('The "expected" argument must be of type function or an instance of RegExp. Received [Map: null prototype]')
+  })
+
+  it('names a Map with no prototype and entries `[Object: null prototype]` in the error of doesNotReject, where Node names its kind', async () => {
+    const check = (api: Api): unknown => api.doesNotReject((() => bare(new Map([[1, 2]]))) as never)
+    expect(await errorOf(() => check(shim))).toBe('Expected instance of Promise to be returned from the "promiseFn" function but got [Object: null prototype].')
+    expect(await errorOf(() => check(node))).toBe('Expected instance of Promise to be returned from the "promiseFn" function but got [Map: null prototype].')
+  })
+})
+
 describe('a message the caller gives', () => {
   const messages: ReadonlyArray<readonly [string, unknown]> = [
     ['a string', 'mine'], ['an empty string', ''], ['undefined', undefined], ['null', null], ['a number', 5], ['zero', 0], ['an object', { x: 1 }], ['an Error', new RangeError('own')], ['a multi-line string', 'first\nsecond']
