@@ -125,3 +125,22 @@ unchanged on POSIX. [`path.ts`](path.ts) wraps `posix` as the module's default e
 pointing back at it. The tests hold each flavour to the calls Node's own `test-path-*.js` make
 (`tests/path-posix-cases.ts`, `tests/path-win32-cases.ts`) and, on Node 24.11.1 on Linux, to Node beside it over generated
 paths and over every kind of value that is no path.
+
+**The names Node gives to a module it already has are the same object.** [`assert-strict.ts`](assert-strict.ts) is
+`assert.strict` itself, [`path-win32.ts`](path-win32.ts) is `path.win32`, and [`sys.ts`](sys.ts) is `util`, each with
+its members as named exports, so `require('assert/strict') === require('assert').strict` holds as in Node. `assert.strict`
+lacks five members Node has (`Assert`, `CallTracker`, `doesNotMatch`, `ifError`, `partialDeepStrictEqual`): the module
+sets each on the function as the refusal the generated stand-in is, unless the function has it, so a bundle that asks
+the runtime for the module reads what a bundle that carries it reads. Node prints a deprecation warning when a file
+outside `node_modules` requires `sys` (DEP0025) or `punycode` (DEP0040); these modules are evaluated as an app loads,
+whoever asks, so they print nothing, and their rows in `support.json` say so.
+
+**`punycode`, `stream/consumers` and `node:sea` are Node's own code.** [`punycode.ts`](punycode.ts) is `lib/punycode.js`
+(punycode.js 2.1.0, with its MIT notice) with types added; [`stream-consumers.ts`](stream-consumers.ts) is
+`lib/stream/consumers.js` over the engine's `Blob` and a streaming `TextDecoder`, which headless Chromium answers as Node
+does for every case measured, and whose `buffer` is the shim's `Buffer`; [`sea.ts`](sea.ts) answers outside a single
+executable application, where `isSea()` is false and the four asset functions check their arguments and then throw
+`ERR_NOT_IN_SINGLE_EXECUTABLE_APPLICATION`. `sea` has no bare name: it is `node:sea` only. [`stream-web.ts`](stream-web.ts)
+holds the 17 classes of `stream/web` as the engine's own globals, so a stream built from the module is an instance of the
+global class; a class the engine lacks refuses by name when used. The modules called by their legacy names
+(`_http_*`, `_stream_*`, `_tls_*`) are in [`legacy/`](legacy/README.md).

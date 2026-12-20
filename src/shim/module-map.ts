@@ -71,6 +71,27 @@ export const SHIM_MODULE_MAP: readonly ShimModuleEntry[] = [
   { specifier: 'tty', status: 'ready', kind: 'local', implementation: './polyfills/tty.js', note: 'isatty() is false for every descriptor, which is what libraries read to skip colour and prompts (supports-color, debug); ReadStream and WriteStream refuse by name, since an app has no terminal. See polyfills/tests/terminal-modules.test.ts.' },
   { specifier: 'readline', status: 'ready', kind: 'local', implementation: './polyfills/readline.js', note: 'Loads, so a library that only requires it at the top evaluates; every function (createInterface, Interface, cursorTo, ...) refuses by name. See polyfills/tests/terminal-modules.test.ts.' },
   // missing-a
+  { specifier: 'assert/strict', status: 'ready', kind: 'local', implementation: './polyfills/assert-strict.js', note: 'The same function as assert.strict, with its members as named exports.' },
+  { specifier: 'path/win32', status: 'ready', kind: 'local', implementation: './polyfills/path-win32.js', note: 'The same object as path.win32, Node\'s own Windows flavour of path.' },
+  { specifier: 'stream/consumers', status: 'ready', kind: 'local', implementation: './polyfills/stream-consumers.js', note: 'Node\'s own arrayBuffer, blob, buffer, json and text over any async iterable, a Web ReadableStream or a Readable.' },
+  { specifier: 'sea', status: 'ready', kind: 'local', implementation: './polyfills/sea.js', prefixOnly: true, note: 'isSea() is false and the four asset functions throw what Node\'s do outside a single executable application.' },
+  { specifier: 'sys', status: 'ready', kind: 'local', implementation: './polyfills/sys.js', note: 'The same object as util, as Node\'s deprecated name for it is; no deprecation warning is printed.' },
+  { specifier: 'punycode', status: 'ready', kind: 'local', implementation: './polyfills/punycode.js', note: 'Node\'s own punycode 2.1.0, without the deprecation warning.' },
+  { specifier: 'stream/web', status: 'ready', kind: 'local', implementation: './polyfills/stream-web.js', note: 'The page\'s own WHATWG stream classes under Node\'s 17 names, not Node\'s classes.' },
+  { specifier: '_http_agent', status: 'ready', kind: 'local', implementation: './polyfills/legacy/http-agent.js', note: 'Agent and globalAgent, the objects http exports.' },
+  { specifier: '_http_client', status: 'ready', kind: 'local', implementation: './polyfills/legacy/http-client.js', note: 'ClientRequest, the class http exports.' },
+  { specifier: '_http_incoming', status: 'ready', kind: 'local', implementation: './polyfills/legacy/http-incoming.js', note: 'IncomingMessage as http exports it, with Node\'s own readStart and readStop.' },
+  { specifier: '_http_outgoing', status: 'ready', kind: 'local', implementation: './polyfills/legacy/http-outgoing.js', note: 'OutgoingMessage, validateHeaderName and validateHeaderValue as http exports them, with the symbols the message keeps its options under and Node\'s own parseUniqueHeadersOption.' },
+  { specifier: '_http_server', status: 'ready', kind: 'local', implementation: './polyfills/legacy/http-server.js', note: 'STATUS_CODES, Server and ServerResponse as http exports them, and the helpers Node\'s server calls on itself built over the shim\'s server; _connectionListener refuses by name.' },
+  { specifier: '_http_common', status: 'ready', kind: 'local', implementation: './polyfills/legacy/http-common.js', note: 'Node\'s own constants and header checks; HTTPParser, parsers and freeParser refuse by name, since http/ has no llhttp parser.' },
+  { specifier: '_stream_duplex', status: 'ready', kind: 'local', implementation: './polyfills/legacy/stream-duplex.js', note: 'The same class as stream.Duplex.' },
+  { specifier: '_stream_readable', status: 'ready', kind: 'local', implementation: './polyfills/legacy/stream-readable.js', note: 'The same class as stream.Readable.' },
+  { specifier: '_stream_writable', status: 'ready', kind: 'local', implementation: './polyfills/legacy/stream-writable.js', note: 'The same class as stream.Writable.' },
+  { specifier: '_stream_passthrough', status: 'ready', kind: 'local', implementation: './polyfills/legacy/stream-passthrough.js', note: 'The same class as stream.PassThrough.' },
+  { specifier: '_stream_transform', status: 'ready', kind: 'local', implementation: './polyfills/legacy/stream-transform.js', note: 'The same class as stream.Transform.' },
+  { specifier: '_stream_wrap', status: 'ready', kind: 'local', implementation: './polyfills/legacy/stream-wrap.js', note: 'A function that refuses by name: Node\'s module wraps the handle of a libuv socket.' },
+  { specifier: '_tls_common', status: 'ready', kind: 'local', implementation: './polyfills/legacy/tls-common.js', note: 'SecureContext and createSecureContext as tls exports them, with Node\'s own translatePeerCertificate.' },
+  { specifier: '_tls_wrap', status: 'ready', kind: 'local', implementation: './polyfills/legacy/tls-wrap.js', note: 'TLSSocket, Server, createServer and connect as tls exports them.' },
   // missing-b
   // missing-c
   // missing-d

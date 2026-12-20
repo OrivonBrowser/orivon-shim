@@ -1,5 +1,7 @@
 {
   "read": {
+    "_http_common": ["HTTPParser","freeParser"],
+    "_http_server": ["_connectionListener"],
     "assert": ["Assert","CallTracker","doesNotMatch","ifError","partialDeepStrictEqual"],
     "buffer": ["resolveObjectURL","transcode"],
     "child_process": ["_forkChild"],
@@ -12,6 +14,7 @@
     "perf_hooks": ["Performance","PerformanceObserverEntryList","PerformanceResourceTiming","createHistogram","monitorEventLoopDelay"],
     "querystring": ["unescapeBuffer"],
     "readline": ["Interface","clearLine","clearScreenDown","createInterface","cursorTo","emitKeypressEvents","moveCursor"],
+    "sys": ["MIMEParams","MIMEType","_errnoException","_exceptionWithHostPort","aborted","debug","diff","formatWithOptions","getCallSites","getSystemErrorMap","getSystemErrorMessage","getSystemErrorName","parseArgs","parseEnv","setTraceSigInt","stripVTControlCharacters","styleText","toUSVString","transferableAbortController","transferableAbortSignal"],
     "url": ["URLPattern","domainToASCII","domainToUnicode","fileURLToPathBuffer","resolveObject","urlToHttpOptions"],
     "util": ["MIMEParams","MIMEType","_errnoException","_exceptionWithHostPort","aborted","debug","diff","formatWithOptions","getCallSites","getSystemErrorMap","getSystemErrorMessage","getSystemErrorName","parseArgs","parseEnv","setTraceSigInt","stripVTControlCharacters","styleText","toUSVString","transferableAbortController","transferableAbortSignal"],
     "vm": ["createScript","measureMemory"],
@@ -19,6 +22,9 @@
     "zlib": ["BrotliCompress","BrotliDecompress","ZstdCompress","ZstdDecompress","brotliCompress","brotliCompressSync","brotliDecompress","brotliDecompressSync","crc32","createBrotliCompress","createBrotliDecompress","createZstdCompress","createZstdDecompress","zstdCompress","zstdCompressSync","zstdDecompress","zstdDecompressSync"]
   },
   "none": {
+    "_stream_duplex": ["from","fromWeb","toWeb"],
+    "_stream_readable": ["fromWeb","toWeb","wrap"],
+    "_stream_writable": ["fromWeb","toWeb"],
     "stream": ["_isArrayBufferView","_isUint8Array","_uint8ArrayToBuffer","addAbortSignal","compose","destroy","duplexPair","getDefaultHighWaterMark","isDestroyed","isDisturbed","isErrored","isReadable","isWritable","promises","setDefaultHighWaterMark"],
     "zlib": ["constants"]
   }

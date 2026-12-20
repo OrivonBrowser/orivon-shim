@@ -71,6 +71,27 @@ function carry (runtime: RuntimeApi): void {
   runtime.define('worker_threads', require('worker_threads'))
   runtime.define('zlib', require('zlib'))
   // missing-a
+  runtime.define('assert/strict', require('assert/strict'))
+  runtime.define('path/win32', require('path/win32'))
+  runtime.define('stream/consumers', require('stream/consumers'))
+  runtime.define('node:sea', require('node:sea'))
+  runtime.define('sys', require('sys'))
+  runtime.define('punycode', require('punycode'))
+  runtime.define('stream/web', require('stream/web'))
+  runtime.define('_http_agent', require('_http_agent'))
+  runtime.define('_http_client', require('_http_client'))
+  runtime.define('_http_incoming', require('_http_incoming'))
+  runtime.define('_http_outgoing', require('_http_outgoing'))
+  runtime.define('_http_server', require('_http_server'))
+  runtime.define('_http_common', require('_http_common'))
+  runtime.define('_stream_duplex', require('_stream_duplex'))
+  runtime.define('_stream_readable', require('_stream_readable'))
+  runtime.define('_stream_writable', require('_stream_writable'))
+  runtime.define('_stream_passthrough', require('_stream_passthrough'))
+  runtime.define('_stream_transform', require('_stream_transform'))
+  runtime.define('_stream_wrap', require('_stream_wrap'))
+  runtime.define('_tls_common', require('_tls_common'))
+  runtime.define('_tls_wrap', require('_tls_wrap'))
   // missing-b
   // missing-c
   // missing-d
