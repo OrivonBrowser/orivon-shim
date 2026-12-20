@@ -523,7 +523,7 @@ describe('the class as a program sees it', () => {
     // The text of each value is the `util` in use's (the page's own differs from Node's for a Date): the keys are the class's.
     const keys = (X509: typeof nodeX509, options?: object): string[] => [...inspect(new X509(certificate.der), options).matchAll(/(?:^|\n|\{ )\s*(\w+): /g)].map((found) => found[1]!)
     for (const options of [undefined, { depth: 0 }, { compact: false }, { breakLength: 40 }]) expect(keys(pageX509, options)).toEqual(keys(nodeX509, options))
-    expect(inspect(new pageX509(certificate.der), { depth: -1 })).toBe(inspect(new nodeX509(certificate.der), { depth: -1 }).replace('[X509Certificate]', '[X509Certificate]'))
+    expect(inspect(new pageX509(certificate.der), { depth: -1 })).toBe(inspect(new nodeX509(certificate.der), { depth: -1 }))
   })
   it('prints the legacy object, the JSON and the string as Node does', () => {
     for (const read of [new pageX509(certificate.der), new nodeX509(certificate.der)]) expect(typeof read.toJSON).toBe('function')

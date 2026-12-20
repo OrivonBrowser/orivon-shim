@@ -4,7 +4,7 @@
 
 import { Buffer } from 'buffer'
 import cryptoBrowserify from 'crypto-browserify'
-import { invalidArgType, outOfRangeError } from '../arg-errors.js'
+import { inspectedString, invalidArgType, outOfRangeError } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
 import { encodeKnown, isEncodingName } from './crypto-bytes.js'
 
@@ -12,9 +12,10 @@ const OUTPUT_LENGTH_MAX = 0xFFFF_FFFF
 
 interface HashOptions { outputEncoding?: string | null, outputLength?: number }
 
-/** `The argument 'outputEncoding' is invalid. Received 'x'`: the way Node words a string of a wrong value. */
+/** `The argument 'outputEncoding' is invalid. Received 'x'`: the way Node words a string of a wrong value, cut at 128 characters. */
 function invalidEncodingValue (value: string): TypeError & { code: string } {
-  const shown = value.includes("'") && !value.includes('"') ? `"${value}"` : `'${value.replace(/'/g, "\\'")}'`
+  let shown = inspectedString(value)
+  if (shown.length > 128) shown = `${shown.slice(0, 128)}...`
   return codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'outputEncoding' is invalid. Received ${shown}`)
 }
 

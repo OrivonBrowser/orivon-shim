@@ -348,6 +348,10 @@ describe('generateKeyPairSync: its arguments', () => {
     ['a parameter encoding that is an object', 'ec', { namedCurve: 'P-256', paramEncoding: { a: 1, b: [1, 2, { c: 3 }] } }],
     ['a long parameter encoding', 'ec', { namedCurve: 'P-256', paramEncoding: 'a'.repeat(200) }],
     ['a bad parameter encoding and an unknown curve', 'ec', { namedCurve: 'foo', paramEncoding: 'x' }],
+    ['a parameter encoding with a backslash', 'ec', { namedCurve: 'P-256', paramEncoding: 'a\\b' }],
+    ['a parameter encoding with both quote marks', 'ec', { namedCurve: 'P-256', paramEncoding: 'a\'b"c' }],
+    ['a parameter encoding with all three quote marks and a control character', 'ec', { namedCurve: 'P-256', paramEncoding: 'a\'b"c`\n\x7f' }],
+    ['a public encoding type with a quote and a backslash', 'rsa', { modulusLength: 512, publicKeyEncoding: { format: 'pem', type: "it's \\" } }],
     ['an unknown curve and a bad cipher', 'ec', { namedCurve: 'foo', privateKeyEncoding: { format: 'pem', type: 'pkcs8', cipher: 'foo', passphrase: 'x' } }]
   ]
   it.each(cases)('%s', (_label, type, options) => {
