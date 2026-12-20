@@ -10,7 +10,7 @@ import { defineScalarFunction, type ScalarFunction } from './functions.js'
 import { defineAggregate, readAggregate } from './aggregate.js'
 import { setAuthorizer, type AuthorizerCallback } from './authorizer.js'
 import { applyChangesetTo, createSessionOn, deleteSessionsOf, type Session } from './session.js'
-import { exposeMethods, illegalInvocation } from './shape.js'
+import { constructCallRequired, exposeMethods, illegalInvocation, nativeConstructor } from './shape.js'
 import { createTagStore, type SQLTagStore } from './tagstore.js'
 import { codedError } from '../node-errors.js'
 import { failureOf, finalizeStatement, prepareStatement, type DatabaseState, type StatementSync } from './statement.js'
@@ -160,7 +160,7 @@ export function importDatabase (database: DatabaseSync, bytes: Uint8Array, readO
   if (rc !== 0) throw sqliteError(sqlite3, pointer)
 }
 
-export class DatabaseSync {
+class DatabaseSyncClass {
   readonly #location: string
   readonly #readOnly: boolean
   readonly #foreignKeys: boolean
@@ -203,10 +203,15 @@ export class DatabaseSync {
       return state.sqlite3.capi.sqlite3_get_autocommit(state.pointer) === 0
     }, enumerable: true })
     ;(this as unknown as Record<symbol, string>)[SQLITE_TYPE] = 'node:sqlite'
-    if (shouldOpen) this.open()
+    if (shouldOpen) this.#open()
   }
 
   open (): void {
+    stateOf(this) // a stranger is `Illegal invocation` before the private method can refuse it in its own words
+    this.#open()
+  }
+
+  #open (): void {
     const state = stateOf(this)
     if (state.pointer !== 0) throw invalidState('database is already open')
     const sqlite3 = sqliteEngine()
@@ -342,4 +347,17 @@ export class DatabaseSync {
   }
 }
 
-exposeMethods(DatabaseSync.prototype, ['open', 'close', 'prepare', 'exec', 'function', 'createTagStore', 'location', 'aggregate', 'createSession', 'applyChangeset', 'enableLoadExtension', 'loadExtension', 'setAuthorizer', 'enableDefensive', Symbol.dispose])
+exposeMethods(DatabaseSyncClass.prototype, ['open', 'close', 'prepare', 'exec', 'function', 'createTagStore', 'location', 'aggregate', 'createSession', 'applyChangeset', 'enableLoadExtension', 'loadExtension', 'setAuthorizer', 'enableDefensive', Symbol.dispose])
+
+export type DatabaseSync = DatabaseSyncClass
+
+export interface DatabaseSyncConstructor {
+  new (path: string | Uint8Array | URL, options?: DatabaseSyncOptions): DatabaseSync
+  readonly prototype: DatabaseSync
+}
+
+/** `DatabaseSync` as Node's constructor is: a call without `new` is `ERR_CONSTRUCT_CALL_REQUIRED`, and a subclass is made through `new.target`. */
+export const DatabaseSync = nativeConstructor<DatabaseSyncConstructor>('DatabaseSync', DatabaseSyncClass.prototype, (args, newTarget) => {
+  if (newTarget === undefined) throw constructCallRequired()
+  return Reflect.construct(DatabaseSyncClass, args, newTarget as new () => DatabaseSyncClass)
+})

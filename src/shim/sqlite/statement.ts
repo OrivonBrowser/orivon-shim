@@ -6,7 +6,7 @@
 import { codedError } from '../node-errors.js'
 import type { Sqlite3 } from './engine.js'
 import { invalidArgType, invalidArgValue, invalidState, outOfRange, sqliteError } from './errors.js'
-import { exposeMethods, illegalInvocation } from './shape.js'
+import { exposeMethods, illegalConstructor, illegalInvocation, nativeConstructor } from './shape.js'
 
 export type SQLInputValue = null | number | bigint | string | ArrayBufferView
 /** An anonymous parameter, or an object naming parameters. */
@@ -131,7 +131,7 @@ export function prepareStatement (owner: object, database: DatabaseState, sql: s
     allowUnknownNamedParameters: database.allowUnknownNamedParameters
   }
   database.statements.add(state)
-  const statement = new StatementSync(CONSTRUCT)
+  const statement = new StatementSyncClass(CONSTRUCT)
   states.set(statement, state)
   databases.set(statement, owner)
   collected.register(statement, state)
@@ -260,14 +260,14 @@ function step (state: StatementState): number {
   throw error
 }
 
-export class StatementSync {
+class StatementSyncClass {
   /** The SQL as it was given to `prepare`. */
   declare readonly sourceSQL: string
   /** The SQL with the bound values written in. */
   declare readonly expandedSQL: string
 
   constructor (token?: symbol) {
-    if (token !== CONSTRUCT) throw codedError(Error, 'ERR_ILLEGAL_CONSTRUCTOR', 'Illegal constructor')
+    if (token !== CONSTRUCT) throw illegalConstructor()
     // Own accessors, as the native class has them, so a statement lists and serializes with its two texts.
     Object.defineProperty(this, 'sourceSQL', { get: () => {
       const state = live(stateOf(this))
@@ -317,7 +317,17 @@ export class StatementSync {
   }
 }
 
-exposeMethods(StatementSync.prototype, ['run', 'get', 'all', 'iterate', 'setReadBigInts', 'setReturnArrays', 'setAllowBareNamedParameters', 'setAllowUnknownNamedParameters', 'columns'])
+exposeMethods(StatementSyncClass.prototype, ['run', 'get', 'all', 'iterate', 'setReadBigInts', 'setReturnArrays', 'setAllowBareNamedParameters', 'setAllowUnknownNamedParameters', 'columns'])
+
+export type StatementSync = StatementSyncClass
+
+export interface StatementSyncConstructor {
+  new (): StatementSync
+  readonly prototype: StatementSync
+}
+
+/** `StatementSync` as Node's constructor is: a statement is made by `prepare` alone, so a call or a construction of this is `ERR_ILLEGAL_CONSTRUCTOR`. */
+export const StatementSync = nativeConstructor<StatementSyncConstructor>('StatementSync', StatementSyncClass.prototype, () => { throw illegalConstructor() })
 
 /**
  * What a statement's four ways of running do, with `named` saying whether a first object names parameters: a tag

@@ -144,9 +144,10 @@ the engine's heap and no `-shm` file is made, and SQLite pads each commit in the
 last frame, as it does where a file system does not promise powersafe overwrite, so a log is a little larger than
 Node's; `location()` returns the path as given, not resolved against a
 directory; a name is never a `file:` URI; the engine's defaults are its own (8 KiB pages, a 16 MiB page cache, and
-temporary tables and sorts in memory unless `pragma temp_store = file`); the classes are `class` declarations, so
-calling one without `new` is the engine's `TypeError` and not `ERR_CONSTRUCT_CALL_REQUIRED`, and a constructor has no
-own `arguments` or `caller`; a database has `enableDefensive` and the `defensive` option, which Node 24.11.1 lacks and
+temporary tables and sorts in memory unless `pragma temp_store = file`); the three constructors are functions
+shaped as Node's are (own keys `length`, `name`, `arguments`, `caller`, `prototype`, `length` 0, Node's error for a call
+or a construction, a subclass through `new.target`), but one prints as `function () { [native code] }` without its name, and
+`instanceof` reads the `prototype` the constructor had when the module loaded; a database has `enableDefensive` and the `defensive` option, which Node 24.11.1 lacks and
 later Nodes have; `setAuthorizer` and `enableLoadExtension(false)` on a closed database are `ERR_INVALID_STATE`, where
 Node 24.11.1 crashes.
 

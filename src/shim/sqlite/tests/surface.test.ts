@@ -5,6 +5,7 @@
 import * as nodeSqlite from 'node:sqlite'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { DatabaseSync } from '../database.js'
+import { Session } from '../session.js'
 import { StatementSync } from '../statement.js'
 import { outcome, same } from './support/compare.js'
 import { loadTestEngine } from './support/engine.js'
@@ -12,6 +13,7 @@ import { loadTestEngine } from './support/engine.js'
 beforeAll(loadTestEngine)
 
 const { DatabaseSync: NodeDatabaseSync, StatementSync: NodeStatementSync } = nodeSqlite
+const NodeSession = (nodeSqlite as unknown as { Session: typeof Session }).Session
 type Loose = Record<string, (...args: unknown[]) => unknown>
 
 /** What kind of property each own key is, sorted: a getter, a method, or a value. */
@@ -24,6 +26,14 @@ function kinds (target: object): Record<string, string> {
     if (descriptor.enumerable) out[name] += ':enumerable'
   }
   return Object.fromEntries(Object.entries(out).sort(([a], [b]) => a.localeCompare(b)))
+}
+
+/** Every own key of `target` with its attributes and, for a value that is not an object, the value: what `Object.getOwnPropertyDescriptors` shows of a constructor. */
+function attributes (target: object): unknown {
+  return Reflect.ownKeys(target).map((key) => {
+    const { value, writable, enumerable, configurable } = Object.getOwnPropertyDescriptor(target, key)!
+    return [String(key), { writable, enumerable, configurable, value: typeof value === 'object' && value !== null ? 'an object' : value as unknown }]
+  })
 }
 
 // Node 24.11.1 has no `enableDefensive`; this module adds it, as later Nodes do.
@@ -47,13 +57,19 @@ describe('the shape of the classes', () => {
   it('a statement carries its own sourceSQL and expandedSQL', () => {
     expect(kinds(new DatabaseSync(':memory:').prepare('select 1'))).toEqual(kinds(new NodeDatabaseSync(':memory:').prepare('select 1')))
   })
-  it('the constructors are the same kind of function', () => {
-    // A class in strict code has no own `arguments` or `caller`, which a native constructor carries.
-    const withoutLegacy = (table: Record<string, string>): Record<string, string> => Object.fromEntries(Object.entries(table).filter(([name]) => name !== 'arguments' && name !== 'caller'))
-    expect(kinds(DatabaseSync)).toEqual(withoutLegacy(kinds(NodeDatabaseSync)))
-    expect(kinds(StatementSync)).toEqual(withoutLegacy(kinds(NodeStatementSync)))
-    expect(DatabaseSync.name).toBe('DatabaseSync')
-    expect(StatementSync.name).toBe('StatementSync')
+  it('the constructors are the same kind of function, with the same own keys in the same order', () => {
+    expect(kinds(DatabaseSync)).toEqual(kinds(NodeDatabaseSync))
+    expect(kinds(StatementSync)).toEqual(kinds(NodeStatementSync))
+    expect(kinds(Session)).toEqual(kinds(NodeSession))
+    for (const [mine, theirs] of [[DatabaseSync, NodeDatabaseSync], [StatementSync, NodeStatementSync], [Session, NodeSession]] as const) {
+      expect(Reflect.ownKeys(mine)).toEqual(Reflect.ownKeys(theirs))
+      expect(attributes(mine)).toEqual(attributes(theirs))
+      expect(Object.getPrototypeOf(mine)).toBe(Function.prototype)
+      expect(mine.prototype.constructor).toBe(mine)
+      expect(Object.getOwnPropertyDescriptor(mine.prototype, 'constructor')).toEqual({ ...Object.getOwnPropertyDescriptor(theirs.prototype, 'constructor'), value: mine })
+    }
+    expect([DatabaseSync.name, StatementSync.name, Session.name]).toEqual(['DatabaseSync', 'StatementSync', 'Session'])
+    expect([DatabaseSync.length, StatementSync.length, Session.length]).toEqual([0, 0, 0])
   })
   it('the module exports the same names as Node, bar the two classes it adds', async () => {
     const mine = await import('../index.js')
@@ -89,9 +105,48 @@ describe('a call on something that is not a database or a statement', () => {
     const call = (prototype: object) => () => (prototype as Record<symbol, (this: unknown) => unknown>)[Symbol.dispose]!.call({}) ?? null
     expect(outcome(call(DatabaseSync.prototype))).toEqual(outcome(call(NodeDatabaseSync.prototype)))
   })
-  it('calling a class without new is a TypeError, though not with Node\'s code and text', () => {
-    expect(() => (DatabaseSync as unknown as (path: string) => unknown)(':memory:')).toThrow(TypeError)
-    expect(() => (NodeDatabaseSync as unknown as (path: string) => unknown)(':memory:')).toThrow(expect.objectContaining({ code: 'ERR_CONSTRUCT_CALL_REQUIRED' }))
+  it('calling a class without new is Node\'s error, however it is called', () => {
+    const calls: Array<[string, (constructor: new () => unknown) => unknown]> = [
+      ['called', (C) => (C as unknown as () => unknown)()],
+      ['called with a string', (C) => (C as unknown as (path: string) => unknown)(':memory:')],
+      ['called on an object', (C) => Reflect.apply(C, {}, [':memory:'])],
+      ['constructed', (C) => new C()],
+      ['constructed through Reflect.construct', (C) => Reflect.construct(C, [])],
+      ['constructed with another new.target', (C) => Reflect.construct(C, [], Object)]
+    ]
+    const classes: Array<[string, new () => unknown, new () => unknown]> = [
+      ['DatabaseSync', DatabaseSync as never, NodeDatabaseSync as never],
+      ['StatementSync', StatementSync as never, NodeStatementSync as never],
+      ['Session', Session as never, NodeSession as never]
+    ]
+    for (const [label, mine, theirs] of classes) {
+      for (const [how, call] of calls) expect(outcome(() => call(mine)), `${label} ${how}`).toEqual(outcome(() => call(theirs)))
+    }
+    expect(outcome(() => (DatabaseSync as unknown as () => unknown)())).toEqual({ error: expect.objectContaining({ name: 'TypeError', code: 'ERR_CONSTRUCT_CALL_REQUIRED', message: 'Cannot call constructor without `new`' }) as unknown })
+    expect(outcome(() => (StatementSync as unknown as () => unknown)())).toEqual({ error: expect.objectContaining({ name: 'Error', code: 'ERR_ILLEGAL_CONSTRUCTOR', message: 'Illegal constructor' }) as unknown })
+  })
+  it('a statement and a session cannot be made by a subclass either', () => {
+    class MineStatement extends (StatementSync as never as new () => object) {}
+    class TheirStatement extends (NodeStatementSync as never as new () => object) {}
+    class MineSession extends (Session as never as new () => object) {}
+    class TheirSession extends (NodeSession as never as new () => object) {}
+    expect(outcome(() => new MineStatement())).toEqual(outcome(() => new TheirStatement()))
+    expect(outcome(() => new MineSession())).toEqual(outcome(() => new TheirSession()))
+  })
+  it('a subclass of DatabaseSync keeps its own prototype and new.target, through super and through Reflect.construct', () => {
+    function Other (): void { /* a constructor of another prototype */ }
+    Other.prototype = { marker: true }
+    for (const [Database, label] of [[DatabaseSync, 'this module'], [NodeDatabaseSync, 'node:sqlite']] as const) {
+      const made = Reflect.construct(Database as never, [':memory:'], Other) as { isOpen: boolean }
+      expect([Object.getPrototypeOf(made) === Other.prototype, made.isOpen], label).toEqual([true, true])
+      class Mine extends (Database as never as new (path: string) => { isOpen: boolean }) {
+        constructor () { super(':memory:') }
+        extra (): number { return 1 }
+      }
+      const mine = new Mine()
+      expect([mine instanceof Mine, mine instanceof (Database as never), mine.isOpen, mine.extra()], label).toEqual([true, true, true, 1])
+      expect(mine.constructor, label).toBe(Mine)
+    }
   })
 })
 
