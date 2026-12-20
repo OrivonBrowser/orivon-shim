@@ -53,6 +53,7 @@ function create (): InspectorConsole {
       else if (name !== 'profile' && name !== 'profileEnd' && name !== 'timeStamp') emit(name, args)
       return undefined
     }
+    // orivon:locked-global -- `methods[name]` is a function of the inspector's own console object, never a page global; only its `name` is set, and a function's `name` keeps its own attributes
     Object.defineProperty(methods[name], 'name', { value: name })
   }
   return methods

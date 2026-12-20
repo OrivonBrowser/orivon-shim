@@ -12,6 +12,7 @@ export * from './generated/assert-strict.js'
 // the member, as the function that refuses by name: a bundle that asks the runtime for this module then reads what a bundle
 // that carries it reads, and a member `assert.strict` is later given is never covered.
 for (const [name, standIn] of Object.entries(standIns)) {
+  // orivon:locked-global -- `strict` is the assert module's own function, never a page global; each member is written, enumerable and configurable, as `assert`'s others are
   if (name !== 'DATA_GAPS' && !(name in strict)) Object.defineProperty(strict, name, { value: standIn, writable: true, enumerable: true, configurable: true })
 }
 
