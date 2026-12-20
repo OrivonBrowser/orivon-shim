@@ -113,6 +113,7 @@ function ContextMessagePortConstructor (): never {
   throw codedError(TypeError, 'ERR_CONSTRUCT_CALL_INVALID', 'Constructor cannot be called')
 }
 ContextMessagePortConstructor.prototype = ContextMessagePort.prototype
+// orivon:locked-global -- the prototype of a port of a context, which keeps the attributes its `constructor` already has; no page global
 Object.defineProperty(ContextMessagePort.prototype, 'constructor', { value: ContextMessagePortConstructor })
 // Kept under Node's name: a bundle renames a function whose name another module of the bundle already holds.
 Object.defineProperty(ContextMessagePortConstructor, 'name', { value: 'MessagePort', configurable: true })
