@@ -6,6 +6,7 @@
 // or a timer that nothing bound sees none. README.md's Design notes say more.
 // createHook returns a hook that never fires: no resource is ever reported.
 
+import { pinNames } from '../pin-names.js'
 import { nodeModule } from './module-proxy.js'
 
 type Stores = ReadonlyMap<AsyncLocalStorage<unknown>, unknown>
@@ -135,4 +136,12 @@ export function createHook (_callbacks: object): AsyncHook {
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/async-hooks.js'
 
-export default nodeModule('async_hooks', { AsyncResource, AsyncLocalStorage, executionAsyncId, triggerAsyncId, executionAsyncResource, createHook })
+// A bundle renames bindings, so the exports carry Node's names as strings.
+export default pinNames(nodeModule('async_hooks', { AsyncResource, AsyncLocalStorage, executionAsyncId, triggerAsyncId, executionAsyncResource, createHook }), {
+  AsyncLocalStorage: 'AsyncLocalStorage',
+  AsyncResource: 'AsyncResource',
+  createHook: 'createHook',
+  executionAsyncId: 'executionAsyncId',
+  executionAsyncResource: 'executionAsyncResource',
+  triggerAsyncId: 'triggerAsyncId'
+})
