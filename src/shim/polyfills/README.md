@@ -88,7 +88,8 @@ one channel per name held by a `WeakRef`, `bindStore`/`runStores` over `AsyncLoc
 **The run-time `require` resolves as Node 24 does, in the app's own folder**
 ([`cjs-loader.ts`](cjs-loader.ts), behind `createRequire` and a forked child's global
 `require`). A file is read with the shim's `readFileSync` (so it works on a page as well as in a Worker)
-and evaluated by `vm.compileFunction` with `(exports, require, module, __filename, __dirname)`.
+and evaluated as a function expression in `Module.wrapper`'s text, with `(exports, require, module, __filename, __dirname)`,
+the head on the file's first line so that a stack frame names the file's own line.
 That evaluation needs the served CSP's `'unsafe-eval'`, which a page's document and the child
 host's document both carry, and a Worker started from a `blob:` URL inherits; where a CSP refuses
 it the call fails with a named error, never silently. A bare name is answered from

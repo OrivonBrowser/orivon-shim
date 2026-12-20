@@ -1,5 +1,5 @@
 // The run-time require: files in the app's own fs, over the shim's
-// readFileSync, evaluated by vm.compileFunction.
+// readFileSync, evaluated as a function expression by vm.runInThisContext (a CSP that refuses eval: cjs-loader-csp.test.ts).
 
 import NodeModule from 'node:module'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -183,18 +183,6 @@ describe('cjs-loader', () => {
   it('passes a denial through rather than reading it as a missing file', () => {
     ;(globalThis as GlobalWithOrivon).orivon = { fs: { readFileSync: () => { throw fail('EACCES') } } } as unknown as Orivon
     expect(() => require()('./anything')).toThrowError(expect.objectContaining({ code: 'denied' }) as Error)
-  })
-
-  it('names the CSP when eval is refused', () => {
-    files.set('e.js', 'module.exports = 1')
-    const original = globalThis.Function
-    vi.stubGlobal('Function', function () { throw new EvalError("Refused to evaluate a string as JavaScript because 'unsafe-eval' is not an allowed source") })
-    try {
-      expect(() => require()('./e')).toThrow(/unsafe-eval/)
-      expect(() => require()('./e')).toThrow(OrivonShimError)
-    } finally {
-      vi.stubGlobal('Function', original)
-    }
   })
 
   it('createRequire takes Node\'s arguments: a file URL, a file URL string, an absolute path, a folder, and refuses the rest as Node does', () => {

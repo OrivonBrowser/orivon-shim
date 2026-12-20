@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import type { SupportTable, SupportTableRow } from '../support-table.js'
-import { moduleSides, thrown } from './support/module-sides.js'
+import { moduleSides, thrown, type Side } from './support/module-sides.js'
 
 const { both } = moduleSides()
 
@@ -62,5 +62,25 @@ describe('module._preloadModules beside Node\'s', () => {
     expect(row?.members).toEqual(['_preloadModules'])
     expect(row?.level).toBe('different')
     for (const word of ['inspector', 'node:test', 'node:sea', 'ERR_UNKNOWN_BUILTIN_MODULE', '"type": "module"', 'SyntaxError']) expect(row?.note, word).toContain(word)
+  })
+})
+
+describe('the stack frames of a loaded file beside Node\'s', () => {
+  const frame = (side: Side): string => ((side.require('./f.js') as { stack: string }).stack.split('\n')[1] as string).trim()
+
+  it('name the file by its file: URL and the function eval where Node names the path and <anonymous>, and count the wrapper head on line 1', () => {
+    const [shim, node] = both({ 'f.js': 'exports.stack = new Error("e").stack\n' })
+    expect(frame(node)).toBe(`at Object.<anonymous> (${node.root}/f.js:1:17)`)
+    expect(shim.Module.wrapper[0]).toHaveLength(62)
+    expect(frame(shim)).toBe(`at Object.eval (file://${shim.root}/f.js:1:${17 + 62})`)
+  })
+
+  it('have rows that say so: Module for the frame, findSourceMap for the column of a map lookup', () => {
+    const module = rowOf('Module')
+    expect(module?.level).toBe('different')
+    for (const word of ['Module.wrapper', 'first line', '62 characters', '`file:` URL', '`eval`', '`<anonymous>`']) expect(module?.note, word).toContain(word)
+    const maps = rowOf('findSourceMap')
+    expect(maps?.level).toBe('different')
+    for (const word of ['first line', '62 characters', '`file:` URL', 'findOrigin']) expect(maps?.note, word).toContain(word)
   })
 })
