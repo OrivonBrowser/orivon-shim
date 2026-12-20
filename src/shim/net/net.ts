@@ -19,6 +19,7 @@ import {
 } from './auto-select-family.js'
 import { refusingProxy } from '../unimplemented.js'
 import { refuseShim } from '../errors.js'
+import { pinNames } from '../pin-names.js'
 
 export { Socket } from './socket.js'
 export { Server } from './server.js'
@@ -55,12 +56,33 @@ export * from './generated/net.js'
 
 // A135: anything else read off this default export (a bundled CJS
 // `require('net')`'s own shape) names the gap instead of reading `undefined`.
-export default refusingProxy(
+// A bundle renames a binding (`connect` becomes `connect2`, or `a`), so each name is pinned as Node has it.
+export default pinNames(
+  refusingProxy(
+    {
+      connect, createConnection: connect, Socket, Stream: Socket, createServer, Server, isIP, isIPv4, isIPv6,
+      BlockList, SocketAddress, _normalizeArgs: normalizeArgs,
+      getDefaultAutoSelectFamily, setDefaultAutoSelectFamily,
+      getDefaultAutoSelectFamilyAttemptTimeout, setDefaultAutoSelectFamilyAttemptTimeout
+    },
+    otherNetMember
+  ),
   {
-    connect, createConnection: connect, Socket, Stream: Socket, createServer, Server, isIP, isIPv4, isIPv6,
-    BlockList, SocketAddress, _normalizeArgs: normalizeArgs,
-    getDefaultAutoSelectFamily, setDefaultAutoSelectFamily,
-    getDefaultAutoSelectFamilyAttemptTimeout, setDefaultAutoSelectFamilyAttemptTimeout
-  },
-  otherNetMember
+    BlockList: 'BlockList',
+    Server: 'Server',
+    Socket: 'Socket',
+    SocketAddress: 'SocketAddress',
+    Stream: 'Socket',
+    _normalizeArgs: '_normalizeArgs',
+    connect: 'connect',
+    createConnection: 'connect',
+    createServer: 'createServer',
+    getDefaultAutoSelectFamily: 'getDefaultAutoSelectFamily',
+    getDefaultAutoSelectFamilyAttemptTimeout: 'getDefaultAutoSelectFamilyAttemptTimeout',
+    isIP: 'isIP',
+    isIPv4: 'isIPv4',
+    isIPv6: 'isIPv6',
+    setDefaultAutoSelectFamily: 'setDefaultAutoSelectFamily',
+    setDefaultAutoSelectFamilyAttemptTimeout: 'setDefaultAutoSelectFamilyAttemptTimeout'
+  }
 )
