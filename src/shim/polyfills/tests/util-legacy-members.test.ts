@@ -6,6 +6,9 @@ import * as nodeUtil from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import util, { _extend, inherits, isArray, promisify } from '../util.js'
 
+/** Node's `util._extend`, which @types/node leaves out. */
+const nodeExtend = (nodeUtil as unknown as { _extend: typeof _extend })._extend
+
 const emitted = vi.spyOn(process, 'emitWarning')
 
 /** The first three arguments of each `emitWarning` call since the last reset. */
@@ -36,8 +39,8 @@ describe('isArray and _extend', () => {
     emitted.mockClear()
     expect(nodeUtil.isArray([])).toBe(true)
     nodeUtil.isArray([])
-    expect(nodeUtil._extend({ a: 1 }, { b: 2 })).toEqual({ a: 1, b: 2 })
-    nodeUtil._extend({}, {})
+    expect(nodeExtend({ a: 1 }, { b: 2 })).toEqual({ a: 1, b: 2 })
+    nodeExtend({}, {})
     const node = warnings()
     expect(node).toEqual([
       ['The `util.isArray` API is deprecated. Please use `Array.isArray()` instead.', 'DeprecationWarning', 'DEP0044'],
@@ -55,7 +58,7 @@ describe('isArray and _extend', () => {
   it('are the same functions on the module and the default export, named and sized as Node\'s', () => {
     expect(util.isArray).toBe(isArray)
     expect(util._extend).toBe(_extend)
-    expect([isArray.name, isArray.length, _extend.name, _extend.length]).toEqual([nodeUtil.isArray.name, nodeUtil.isArray.length, nodeUtil._extend.name, nodeUtil._extend.length])
+    expect([isArray.name, isArray.length, _extend.name, _extend.length]).toEqual([nodeUtil.isArray.name, nodeUtil.isArray.length, nodeExtend.name, nodeExtend.length])
     expect(isArray.name).toBe('deprecated')
   })
 
@@ -69,8 +72,8 @@ describe('isArray and _extend', () => {
 
   it('answer as the functions they wrap', () => {
     for (const value of [[], [1], 'x', {}, null, undefined, new Uint8Array(1), { length: 0 }]) expect(isArray(value)).toBe(nodeUtil.isArray(value))
-    expect(_extend({ a: 1 }, null as never)).toEqual(nodeUtil._extend({ a: 1 }, null as never))
-    expect(_extend({ a: 1 }, { a: 2, b: 3 })).toEqual(nodeUtil._extend({ a: 1 }, { a: 2, b: 3 }))
+    expect(_extend({ a: 1 }, null as never)).toEqual(nodeExtend({ a: 1 }, null as never))
+    expect(_extend({ a: 1 }, { a: 2, b: 3 })).toEqual(nodeExtend({ a: 1 }, { a: 2, b: 3 }))
   })
 })
 
