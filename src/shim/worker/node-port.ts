@@ -6,12 +6,9 @@
 // The underlying port's own native 'close' -- which fires for either twin
 // when the other one closes, not only the one `.close()` was called on
 // (measured) -- becomes this wrapper's 'close'. A port arriving in a
-// message, or passed in a transfer list, is wrapped or unwrapped one level
-// into the value: its own top-level fields if it is a plain object or an
-// array, never deeper, matching worker_threads.MessagePort's own shape (a
-// port nested any deeper is carried as an opaque, unwrapped web MessagePort;
-// worker/README.md's Design notes says why that stays a documented limit
-// rather than a fix).
+// message, or passed in a transfer list, is wrapped or unwrapped wherever a
+// structured clone finds it (deep-map.ts: plain objects, arrays, Maps and Sets
+// are entered), as Node hands a MessagePort at any depth.
 // Never patch MessagePort.prototype: every other module here keeps using
 // the real one, and a wrapped port is a distinct object holding one.
 //
@@ -33,6 +30,7 @@ import { EventEmitter } from 'events'
 import { refuseUncloneable } from '../uncloneable.js'
 import { refuseUntransferable } from '../untransferable.js'
 import { codedError } from '../node-errors.js'
+import { mapDeep } from './deep-map.js'
 
 const INTERNAL = Symbol('orivon.node-message-port')
 
@@ -55,7 +53,7 @@ function isPlainObject (value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype
 }
 
-/** Applies `convert` to `value` itself, then (only if unchanged) to an array or plain object's own top-level values. */
+/** Applies `convert` to `value` itself, then (only if unchanged) to an array or plain object's own top-level values: one level, for a caller that needs exactly that (a message's ports are converted at any depth, by `mapDeep`). */
 export function mapOneLevel (value: unknown, convert: (item: unknown) => unknown): unknown {
   const converted = convert(value)
   if (converted !== value) return converted
@@ -266,7 +264,7 @@ export class NodeMessagePort extends EventEmitter {
     refuseUntransferable(list)
     // Before the one-level unwrapping below, which copies a plain object and with it forgets its mark.
     refuseUncloneable(value)
-    const rawValue = mapOneLevel(value, toRaw)
+    const rawValue = mapDeep(value, toRaw)
     const rawTransfer = list.map(toRaw) as Transferable[]
     const peer = this.#peer
     // Both ends still in this realm: the other end has the clone before this returns.
@@ -282,7 +280,7 @@ export class NodeMessagePort extends EventEmitter {
   takeMessage (): { message: unknown } | undefined {
     this.#read()
     if (this.#queue.length === 0) return undefined
-    return { message: mapOneLevel(this.#queue.shift(), wrapReceived) }
+    return { message: mapDeep(this.#queue.shift(), wrapReceived) }
   }
 
   ref (): this { this.#refd = true; this.#syncActive(); return this }
@@ -346,7 +344,7 @@ export class NodeMessagePort extends EventEmitter {
   }
 
   #deliverOne (): void {
-    this.emit('message', mapOneLevel(this.#queue.shift(), wrapReceived))
+    this.emit('message', mapDeep(this.#queue.shift(), wrapReceived))
   }
 
   /** One message to a task, the rest after it, so what a listener awaits has run before the next one is called, as in Node. */
@@ -405,13 +403,12 @@ export function receiveMessageOnPort (port: unknown): { message: unknown } | und
   return port.takeMessage()
 }
 
-/** What a raw `postMessage` needs instead of a wrapped port found in a value: `workerData` and a `Worker`'s own transferList each cross this way. */
+/** What a raw `postMessage` needs instead of a wrapped port found in a value, at any depth: a message, `workerData`, a `Worker`'s own transferList and a `postMessageToThread` each cross this way. */
 export function unwrapPorts (value: unknown): unknown {
-  return mapOneLevel(value, toRaw)
+  return mapDeep(value, toRaw)
 }
 
-/** The other direction: a raw web `MessagePort` found in `value` one level deep, in Node's shape --
- * what `workerData` needs on the thread side, since only a `'message'` payload was wrapped before this. */
+/** The other direction: every raw web `MessagePort` found in `value`, at any depth, in Node's shape. */
 export function wrapPorts (value: unknown): unknown {
-  return mapOneLevel(value, (item) => item instanceof MessagePort ? wrapPort(item) : item)
+  return mapDeep(value, wrapReceived)
 }

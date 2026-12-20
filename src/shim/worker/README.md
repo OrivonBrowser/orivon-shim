@@ -173,9 +173,9 @@ limits it was given over Node's defaults and takes a structured clone of its cre
 constructed (`environment-data.ts`, which also makes a value that cannot be cloned throw `DataCloneError` from the
 constructor, as Node does); the thread publishes both, with its `name`, under the registered symbols
 `worker_threads` reads. A thread's `setEnvironmentData` writes to its own realm's map, so it reaches the threads
-that thread starts later and never the one that started it. `workerData` is converted at any depth
-(`deep-ports.ts`: plain objects, arrays, `Map` and `Set` are entered, anything else is a leaf), so a port in a nested
-array reaches the thread in Node's shape, as it does in Node. `thread-process.ts` gives the thread the `process`
+that thread starts later and never the one that started it. `workerData`, a message and a
+`postMessageToThread` value are converted at any depth (`deep-map.ts`: plain objects, arrays, `Map` and `Set` are
+entered, anything else is a leaf), so a port in a nested array reaches the thread in Node's shape, as it does in Node. `thread-process.ts` gives the thread the `process`
 Node has in a worker: `abort`, `chdir`, the six id setters and `umask(mask)` throw
 `ERR_WORKER_UNSUPPORTED_OPERATION`, four debugger internals are absent, and the report names the thread; a
 forked child keeps every one of them.
