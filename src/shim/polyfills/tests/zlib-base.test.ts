@@ -379,7 +379,8 @@ describe('ZlibBase options, compared with Node', () => {
 
   it('a chunkSize no allocation can give is refused with the engine\'s own RangeError, as Node refuses it', () => {
     for (const family of FAMILIES) {
-      for (const chunkSize of [2 ** 40, 2 ** 52]) {
+      // Past any address space: a host that hands out memory lazily (macOS) gives 2 ** 40 bytes, and Node accepts it.
+      for (const chunkSize of [2 ** 50, 2 ** 52]) {
         const options = { chunkSize }
         const theirs = outcome(() => family.node(options) as never)
         const ours = outcome(() => makeCopyStream(options, family.mode, family.defaults, family.finish) as never)
