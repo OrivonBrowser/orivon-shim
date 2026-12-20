@@ -12,7 +12,7 @@ loads: `tty`, `readline`, `http2`, `diagnostics_channel`, `async_hooks`, `perf_h
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
 [`../unimplemented.ts`](../unimplemented.ts), [`../uncaught.ts`](../uncaught.ts) (the callbacks of `pbkdf2` and
 `randomInt`) and [`../virtual-root.ts`](../virtual-root.ts)
-(`os.ts`'s `homedir()`/`tmpdir()`); `module.ts` also on [`../addon/`](../addon/), which installs
+(`os.ts`'s `homedir()`/`tmpdir()`) and [`../untransferable.ts`](../untransferable.ts) (the pool of `buffer-node.ts`, and the marks of `worker-threads.ts`); `module.ts` also on [`../addon/`](../addon/), which installs
 `process.dlopen` when it loads, and on [`../module-map.ts`](../module-map.ts) for
 `builtinModules`; `worker-threads.ts` also on [`../child-process/`](../child-process/)'s
 `thread.ts` for `Worker` and [`../worker/`](../worker/)'s `node-port.ts` (the Node-shaped
@@ -138,3 +138,36 @@ the write loop against a handle with the binding's surface, and has `flush`, `cl
 exports, over the engine of [`../brotli/`](../brotli/README.md); [`../zstd/zstd.ts`](../zstd/zstd.ts) does the same for the
 eight Zstd exports, over the engine of [`../zstd/`](../zstd/README.md). [`zlib-constants.ts`](zlib-constants.ts) holds
 `zlib.constants` and the flat names beside it, and [`zlib-crc32.ts`](zlib-crc32.ts) `crc32`. The other members of `zlib` stay on browserify-zlib.
+
+**`Buffer` is the `buffer` package's class with Node's members put on it.** [`buffer-node.ts`](buffer-node.ts)'s
+`installNodeBuffer` replaces, on the class and its prototype, every static and prototype method of Node 24's
+`lib/buffer.js` (the pool of 8 KiB that `from(string)`, `from(array)` and `allocUnsafe` cut slices from, `fill`, `indexOf`,
+`compare`, `copy`, `toString` with its clamping of `start` and `end`, the `<encoding>Slice` and `<encoding>Write`
+methods, `Symbol.species` answering a `Buffer`). The native binding Node calls is plain JavaScript here: the search, the
+compare, the fill and the copy are written to Node's own rules, down to a UTF-16 search for a buffer that answers the
+unit boundary below an odd length where it should answer -1. The seven encodings, `base64url` among them, are
+[`buffer-encodings.ts`](buffer-encodings.ts); the integer and float accessors are [`buffer-numbers.ts`](buffer-numbers.ts), built
+from the steps of Node's `lib/internal/buffer.js` so an out-of-range value, a non-integer offset and a missing `byteLength`
+fail with the same error; the argument errors and validators are [`buffer-errors.ts`](buffer-errors.ts). It runs once per
+class, so the page's own `Buffer` global (a separate evaluation of the package) and the frame's get it as the shim's
+`require('buffer').Buffer` does, and a buffer made before keeps working. What the class keeps of the package is what an
+app already reaches: `_isBuffer`, `TYPED_ARRAY_SUPPORT`, an `isBuffer` that reads `_isBuffer` (so it holds across the page's
+realms), `parent` and `offset`, and the call form `Buffer(...)`. `util.inspect` of a buffer with extra properties shows them in
+full only when the inspector passes itself as the third argument, as Node's does. `buffer.constants`, `kMaxLength` and
+`kStringMaxLength` are Node's numbers (2^53 - 1, and V8's 536870888); an allocation larger than the engine can
+make fails with the engine's own error. A lone surrogate inside a string searched for makes Node 24.11.1 abort, so the tests never
+search for one.
+
+**`buffer.transcode` is Node's function over the platform's decoders** ([`buffer-transcode.ts`](buffer-transcode.ts)):
+the four encodings Node's ICU converts between (`utf8`, `ucs2`/`utf16le`, `latin1`/`binary`, `ascii`), with each pair
+answering as Node 24.11.1 does: `utf8` to `ucs2` and `ucs2` to `utf8` refuse a malformed input (`U_INVALID_CHAR_FOUND`),
+`latin1` and `ascii` to `ucs2` widen each byte, and every other pair substitutes U+FFFD for what the source cannot decode
+and `?` for what a single-byte target cannot hold, or nothing for a default-ignorable code point. An encoding Node has no
+converter for (`hex`, `base64`) is `U_ILLEGAL_ARGUMENT_ERROR`. The tests hold it to Node beside it over random byte
+strings and every one-byte and two-byte input.
+
+**`buffer.resolveObjectURL` reads the page's `blob:` URLs through a synchronous request**
+([`buffer-object-url.ts`](buffer-object-url.ts)): a page has no table of its object URLs, and `fetch` answers later, so
+the one call that answers within the call is a synchronous `XMLHttpRequest`. A Window reads the bytes as
+`x-user-defined` text, since it refuses a binary response type to a synchronous request; a Worker asks for an
+`ArrayBuffer`. A URL the platform cannot read answers `undefined`, as Node does for a URL it does not know.
