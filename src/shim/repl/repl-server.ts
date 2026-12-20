@@ -980,6 +980,23 @@ REPLServer.prototype.complete = function (this: Any, ...args: unknown[]): void {
 
 REPLServer.prototype.completeOnEditorMode = completeOnEditorMode
 
+/**
+ * Gives a function the `.name` Node has for it. A bundler renames a binding that collides with another module's (`start2`)
+ * and a minifier renames every one and drops the name of a function expression nothing reads, but neither touches the
+ * value of a property.
+ */
+function pinName (named: object, name: string): void {
+  Object.defineProperty(named, 'name', { value: name, configurable: true })
+}
+
+pinName(writer, 'writer')
+pinName(REPLServer, 'REPLServer')
+pinName(start, 'start')
+pinName(REPLServer.prototype.setupHistory, 'setupHistory')
+pinName(REPLServer.prototype.clearBufferedCommand, 'clearBufferedCommand')
+pinName(REPLServer.prototype.close, 'close')
+pinName(REPLServer.prototype.setPrompt, 'setPrompt')
+
 REPLServer.prototype.defineCommand = function (this: Any, keyword: string, cmd: Any): void {
   if (typeof cmd === 'function') {
     cmd = { action: cmd }

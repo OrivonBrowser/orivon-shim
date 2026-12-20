@@ -41,6 +41,13 @@ export function waitForDebugger (): never {
   throw codedError(Error, 'ERR_INSPECTOR_NOT_ACTIVE', 'Inspector is not active')
 }
 
+// The names Node's functions have: a bundler renames a binding that collides with another module's (`open4`) and a minifier
+// renames every one, but neither touches the value of a property.
+Object.defineProperty(open, 'name', { value: 'inspectorOpen', configurable: true })
+Object.defineProperty(close, 'name', { value: '_debugEnd', configurable: true })
+Object.defineProperty(url, 'name', { value: 'url', configurable: true })
+Object.defineProperty(waitForDebugger, 'name', { value: 'inspectorWaitForDebugger', configurable: true })
+
 function broadcastToFrontend (eventName: string, params: unknown = {}): void {
   if (typeof params !== 'object' || params === null || Array.isArray(params)) throw invalidArgType('params', 'of type object', params)
   broadcast('network', eventName, params)
