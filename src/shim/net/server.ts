@@ -157,7 +157,7 @@ export class Server extends EventEmitter {
     if (shared === undefined && !exclusive && globalThis.process?.env?.NODE_UNIQUE_ID !== undefined) {
       throw refuseShim('net.Server#listen', 'not-applicable',
         'this process is a cluster worker, and its server shares the primary\'s port only once the cluster module is loaded in it: ' +
-        'require(\'cluster\') in the worker\'s module before it listens, or listen with { exclusive: true } for a port of its own.')
+        'load the \'cluster\' module in the worker\'s module before it listens, or listen with { exclusive: true } for a port of its own.')
     }
     if (callback !== undefined) this.once('listening', callback)
     const before = portReleased('tcp', port)

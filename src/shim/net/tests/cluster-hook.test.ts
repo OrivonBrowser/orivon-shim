@@ -65,7 +65,7 @@ describe('net.Server#listen in a process that is a cluster worker with no cluste
     let thrown: unknown
     try { server.listen(9000) } catch (error) { thrown = error }
     expect(thrown).toBeInstanceOf(OrivonShimError)
-    expect((thrown as Error).message).toContain("require('cluster')")
+    expect((thrown as Error).message).toContain("load the 'cluster' module")
     expect((thrown as Error).message).toContain('exclusive: true')
   })
 
