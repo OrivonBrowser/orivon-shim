@@ -20,9 +20,12 @@ import { nodeModule } from './module-proxy.js'
 import { lockManager } from './worker-locks.js'
 
 const registered = (globalThis as unknown as Record<symbol, WorkerThreadsGlobals | undefined>)[WORKER_THREADS_SYMBOL]
+// The copy the runtime imports for a run-time `require`, ahead of the thread's own module, leaves the thread's ports to
+// the copy that module is bundled with: it claims nothing and reads them only when `require`'s answer is asked for one.
+const deferred = registered?.deferPorts === true
 // This copy of the package is the one the thread's code runs on: every port the runtime hands it is wrapped by this
 // copy's node-port.ts, so `parentPort` is this `MessagePort`. The first copy to load decides; a thread has no more.
-if (registered !== undefined) registered.ports ??= { wrapPort, wrapPortsDeep }
+if (registered !== undefined && !deferred) registered.ports ??= { wrapPort, wrapPortsDeep }
 
 export { Worker }
 export const threadId = registered?.threadId ?? 0
@@ -30,9 +33,9 @@ export const isMainThread = registered === undefined
 export const isInternalThread = false
 // `''` on the page and in a forked child, the thread's `name` option (or `WorkerThread`) in a thread.
 export const threadName = registered?.name ?? ''
-export const parentPort = registered?.parentPort ?? null
+export const parentPort = deferred ? null : registered?.parentPort ?? null
 // `null` on the main thread; in a thread what the parent sent, `undefined` when it sent none, as Node's.
-export const workerData = registered === undefined ? null : registered.workerData
+export const workerData = registered === undefined || deferred ? null : registered.workerData
 export const resourceLimits: Partial<ThreadResourceLimits> = registered === undefined ? {} : { ...registered.resourceLimits }
 export const locks = lockManager()
 export const SHARE_ENV = Symbol.for('nodejs.worker_threads.SHARE_ENV')
@@ -89,7 +92,7 @@ export function moveMessagePortToContext (): never {
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/worker-threads.js'
 
-export default nodeModule('worker_threads', {
+const members = {
   Worker,
   threadId,
   isMainThread,
@@ -111,4 +114,13 @@ export default nodeModule('worker_threads', {
   BroadcastChannel,
   receiveMessageOnPort,
   moveMessagePortToContext
-})
+}
+// The deferring copy answers the two ports from the thread's globals when asked, wrapped by the copy that claimed them by then.
+if (deferred) {
+  Object.defineProperties(members, {
+    parentPort: { get: () => (registered as WorkerThreadsGlobals).parentPort, enumerable: true, configurable: true },
+    workerData: { get: () => (registered as WorkerThreadsGlobals).workerData, enumerable: true, configurable: true }
+  })
+}
+
+export default nodeModule('worker_threads', members)

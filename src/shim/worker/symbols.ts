@@ -34,6 +34,12 @@ export interface WorkerThreadsGlobals {
   readonly parentPort: NodeMessagePort
   readonly name: string
   readonly resourceLimits: ThreadResourceLimits
-  /** Set by the first copy of the `worker_threads` polyfill that loads in the thread, before it reads `parentPort` or `workerData`. */
+  /** Set by the first copy of the `worker_threads` polyfill that loads in the thread and does not defer (`deferPorts`), before it reads `parentPort` or `workerData`. */
   ports?: ThreadPorts | undefined
+  /**
+   * Set while the runtime imports the modules a run-time `require` answers, ahead of the module the thread runs: a copy
+   * of the polyfill that loads then claims no `ports` and reads neither `parentPort` nor `workerData` until asked, so the
+   * copy the thread's own code is bundled with, which loads next, is the one that wraps them.
+   */
+  deferPorts?: boolean | undefined
 }

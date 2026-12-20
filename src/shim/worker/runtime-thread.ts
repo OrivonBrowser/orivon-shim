@@ -87,8 +87,9 @@ export async function runThread (start: ThreadStart, parent: ParentChannel, scop
   const onParentPortActive = (active: boolean): void => { if (active) liveness.ref(); else liveness.unref() }
   // The ports are wrapped when the thread's code first reads them, by the copy of node-port.ts its own `worker_threads`
   // runs on (this runtime's bundle holds another copy, whose wrappers that code would not recognise as its
-  // `MessagePort`); where no such copy has loaded, by this runtime's own. `workerData` is converted at any depth, as
-  // Node hands a port wherever it sits, or a port inside it reaches the thread as a raw web MessagePort with no `.on`.
+  // `MessagePort`); where no such copy has loaded, by this runtime's own, and by the runtime's copy of `worker_threads`
+  // in a thread started with `eval: true`, which has no other. `workerData` is converted at any depth, as Node hands a
+  // port wherever it sits, or a port inside it reaches the thread as a raw web MessagePort with no `.on`.
   let parentPort: NodeMessagePort | undefined
   let workerData: { readonly value: unknown } | undefined
   const globals: WorkerThreadsGlobals = {
@@ -109,8 +110,13 @@ export async function runThread (start: ThreadStart, parent: ParentChannel, scop
   parent.post({ type: 'started' })
   liveness.ref()
   try {
-    // A string run with `eval: true`, or a CommonJS dependency's own `require`, finds these as it would in Node.
-    if (loadBuiltins !== undefined) for (const [name, exports] of Object.entries(await loadBuiltins())) registerBuiltin(name, exports)
+    // A string run with `eval: true`, or a CommonJS dependency's own `require`, finds these as it would in Node. A
+    // module's own bundle may hold a copy of `worker_threads` that loads after them, and its ports must be that copy's
+    // `MessagePort`: the copy loaded here leaves them to it (a string has no other copy, so it takes them).
+    if (loadBuiltins !== undefined) {
+      globals.deferPorts = start.evalSource === undefined
+      try { for (const [name, exports] of Object.entries(await loadBuiltins())) registerBuiltin(name, exports) } finally { globals.deferPorts = false }
+    }
     if (start.evalSource !== undefined) runWorkerScript(scope, start.evalSource, start.cwd)
     else await load(start.url)
   } catch (error) {

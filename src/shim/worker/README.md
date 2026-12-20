@@ -206,7 +206,12 @@ getters on the registered `WORKER_THREADS_SYMBOL` object that wrap on the first 
 copy of the `worker_threads` polyfill sets there (`ThreadPorts`, `symbols.ts`), and through its own copy only where
 no such code has loaded. A `workerMessage` listener's ports are wrapped the same way. As a safety net for a thread
 that loads more than one copy, the copies share one registry (`node-port.ts`): a web port has one wrapper, and
-`instanceof MessagePort` answers for a port of any copy.
+`instanceof MessagePort` answers for a port of any copy. The copy of `worker_threads` the runtime imports for a
+run-time `require` (above) is not the first copy of a thread started from a module: it is imported with
+`deferPorts` set, claims no `ports` and answers `parentPort` and `workerData` from the thread's globals when
+asked, so the copy the module is bundled with wraps them and `Object.getPrototypeOf(parentPort) ===
+MessagePort.prototype` holds there, as in Node. A string run with `eval: true` has no other copy, so the runtime's
+copy takes the ports and `parentPort` and `workerData` are plain data properties of what its `require` answers.
 
 **The stdout sink posts a copy of each chunk**, never the host's own array: transferring it would
 detach it, and the host reads its length afterwards for `fd_write`'s byte count, which a libc
