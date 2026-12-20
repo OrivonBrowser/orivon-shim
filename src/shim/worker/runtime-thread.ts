@@ -22,9 +22,10 @@ import { seedEnvironmentData } from './environment-data.js'
 import { wrapPort } from './node-port.js'
 import { wrapPortsDeep } from './deep-ports.js'
 import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from './symbols.js'
-import { installLinkHub } from './thread-hub.js'
+import { followDirectory, installLinkHub } from './thread-hub.js'
 import { installThreadMessages } from './thread-messages.js'
 import { restrictThreadProcess } from './thread-process.js'
+import type { ProcessHost } from '../globals-types.js'
 import type { Liveness } from './liveness.js'
 
 const EVAL_FILENAME = '[worker eval]'
@@ -61,6 +62,9 @@ export async function runThread (start: ThreadStart, parent: ParentChannel, scop
   const { proc, liveness, crash } = setupChildProcess(scope, ending, start)
   // What Node's process lacks or refuses in a worker (abort, chdir, the id setters, ...), applied after the fork's own.
   restrictThreadProcess(proc, start.threadId)
+  // The thread cannot chdir: its directory is the process's, which the root announces down the control port.
+  const host = (proc.reallyExit as unknown as Record<symbol, ProcessHost>)[Symbol.for('orivon.process.host')] as ProcessHost
+  followDirectory(start.control, (directory) => { host.setDirectory(directory) })
   // A ref'd thread started in this one keeps it running, as in Node (../child-process/thread.ts reads this).
   ;(scope as unknown as Record<symbol, Liveness>)[FORK_LIVENESS_SYMBOL] = liveness
   // Node's stdin option: false (the default) never provides data, so a thread reading it sees EOF at once.

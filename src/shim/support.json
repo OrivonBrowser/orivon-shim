@@ -1790,7 +1790,7 @@
         {
           "level": "full",
           "members": ["cwd", "emit"],
-          "note": "`cwd` returns the working directory: the site's private folder, `/orivon/app`, until `chdir` moves it. A forked child starts in the directory its `cwd` option names.",
+          "note": "`cwd` returns the working directory: the site's private folder, `/orivon/app`, until `chdir` moves it. A forked child starts in the directory its `cwd` option names. A thread starts in the directory of the page (or forked child, or thread) that started it and follows a later `chdir` of the page: the new directory reaches the thread as a message, so a thread reads the old one until that message is handled (a message the page posts after its `chdir` is handled after it, as measured in Chromium), and the thread cannot `chdir` itself, as in Node.",
           "report": "",
           "absent": false
         },

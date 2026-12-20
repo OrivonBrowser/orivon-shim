@@ -1,7 +1,7 @@
 // The thread hub: where thread ids come from, the registry from id to control port, and a thread's link to the root's.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { NESTED_ID_BASE, NESTED_ID_BLOCK, THREAD_HUB_SYMBOL, installLinkHub, threadHub } from '../thread-hub.js'
+import { NESTED_ID_BASE, NESTED_ID_BLOCK, THREAD_HUB_SYMBOL, followDirectory, installLinkHub, threadHub } from '../thread-hub.js'
 
 const holder = globalThis as unknown as Record<symbol, unknown>
 
@@ -124,5 +124,76 @@ describe('a thread\'s link to the hub', () => {
     release()
     link.stopChildren()
     expect(stopped).toEqual(['a'])
+  })
+})
+
+describe('the working directory', () => {
+  /** A realm whose `process` is the shim's: its `reallyExit` holds the host the hub hooks. */
+  function shimProcess (directory: { value: string }): { directoryChanged?: (directory: string) => void } {
+    const host: { directoryChanged?: (directory: string) => void } = {}
+    const reallyExit = Object.assign(() => {}, { [Symbol.for('orivon.process.host')]: host })
+    vi.stubGlobal('process', Object.assign(Object.create(process) as object, { reallyExit, cwd: () => directory.value }))
+    return host
+  }
+
+  async function received (port: MessagePort, count: number): Promise<unknown[]> {
+    const seen: unknown[] = []
+    port.addEventListener('message', (event) => { seen.push((event as MessageEvent).data) })
+    port.start()
+    await vi.waitFor(() => { expect(seen.length).toBeGreaterThanOrEqual(count) })
+    return seen
+  }
+
+  it('tells a thread it files the directory the process is in, and each directory the process moves to after', async () => {
+    const directory = { value: '/orivon/app/sub' }
+    const host = shimProcess(directory)
+    const hub = threadHub()
+    const first = new MessageChannel()
+    hub.register(1, first.port1)
+    const seen = received(first.port2, 2)
+    directory.value = '/orivon/app/other'
+    host.directoryChanged?.('/orivon/app/other')
+    expect(await seen).toEqual([{ type: 'chdir', cwd: '/orivon/app/sub' }, { type: 'chdir', cwd: '/orivon/app/other' }])
+    hub.unregister(1)
+  })
+
+  it('tells every thread it holds, and none it no longer holds', async () => {
+    const directory = { value: '/orivon/app' }
+    const host = shimProcess(directory)
+    const hub = threadHub()
+    const a = new MessageChannel()
+    const b = new MessageChannel()
+    hub.register(1, a.port1)
+    hub.register(2, b.port1)
+    const forA = received(a.port2, 2)
+    const forB = received(b.port2, 1)
+    hub.unregister(2)
+    host.directoryChanged?.('/orivon/app/x')
+    expect((await forA).at(-1)).toEqual({ type: 'chdir', cwd: '/orivon/app/x' })
+    expect(await forB).toEqual([{ type: 'chdir', cwd: '/orivon/app' }])
+    hub.unregister(1)
+  })
+
+  it('says nothing where the realm\'s process is not the shim\'s', async () => {
+    const hub = threadHub()
+    const { port1, port2 } = new MessageChannel()
+    const seen: unknown[] = []
+    port2.addEventListener('message', (event) => { seen.push((event as MessageEvent).data) })
+    port2.start()
+    hub.register(1, port1)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(seen).toEqual([])
+    hub.unregister(1)
+  })
+
+  it('hands a thread only the directories a chdir message names, and ignores every other message', async () => {
+    const { port1, port2 } = new MessageChannel()
+    const directories: string[] = []
+    followDirectory(port2, (directory) => { directories.push(directory) })
+    port1.postMessage({ type: 'worker-message' })
+    port1.postMessage({ type: 'chdir', cwd: 5 })
+    port1.postMessage({ type: 'chdir', cwd: '/orivon/app/y' })
+    await vi.waitFor(() => { expect(directories).toEqual(['/orivon/app/y']) })
+    port1.close()
   })
 })

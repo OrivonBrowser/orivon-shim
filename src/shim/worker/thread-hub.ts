@@ -12,7 +12,13 @@
 // block of ids at its start, hands the upper half of what is left to each thread it starts in turn, and its own
 // nested ids are unique but start at `NESTED_ID_BASE`, so the ids of the threads the root starts stay 1, 2, 3.
 // A registered symbol holds the hub, so every bundle's copy of the shim in one realm finds the same one.
+//
+// The working directory is the process's, as in Node: a thread starts in its creator's directory, and the root tells
+// every thread it holds a port to each directory `process.chdir` moves it to (and the directory it is in when a thread
+// is filed), so a thread's `process.cwd()` follows the root's. The directory arrives as a message, a turn of the
+// thread's event loop after the `chdir`, since a thread has no memory it shares with the root.
 
+import type { ProcessHost } from '../globals-types.js'
 import { codedError } from '../node-errors.js'
 
 /** `[next, end)`: the ids a thread may give the threads it starts. */
@@ -52,7 +58,32 @@ export interface ThreadHub {
   adopt (stop: () => void): () => void
 }
 
+/** What the root posts down a thread's control port: the directory the process is in now. */
+export interface DirectoryMessage {
+  readonly type: 'chdir'
+  readonly cwd: string
+}
+
 export const THREAD_HUB_SYMBOL = Symbol.for('orivon.worker.thread-hub')
+
+/** Where `globals.ts` keeps what a realm's `process` lets the realm hold (`reallyExit` carries it). */
+const PROCESS_HOST_SYMBOL = Symbol.for('orivon.process.host')
+
+/** The host of this realm's shim `process`; none where `process` is not the shim's. */
+function processHost (): ProcessHost | undefined {
+  const reallyExit = (globalThis as { process?: { reallyExit?: unknown } }).process?.reallyExit as Record<symbol, ProcessHost | undefined> | undefined
+  return reallyExit?.[PROCESS_HOST_SYMBOL]
+}
+
+/** Keeps a thread's working directory level with the process's: `setDirectory` is told each directory the root announces down `control`. */
+export function followDirectory (control: MessagePort | undefined, setDirectory: (directory: string) => void): void {
+  if (control === undefined) return
+  control.addEventListener('message', (event) => {
+    const message = (event as MessageEvent).data as Partial<DirectoryMessage> | null
+    if (message?.type === 'chdir' && typeof message.cwd === 'string') setDirectory(message.cwd)
+  })
+  control.start?.()
+}
 
 /** The first id a thread's nested threads get where ids are not one counter: far above any a root will start. */
 export const NESTED_ID_BASE = 2 ** 20
@@ -77,6 +108,14 @@ class RootHub implements ThreadHub {
 
   constructor (counter: Int32Array | undefined = sharedCounter()) {
     this.#counter = counter
+    const host = processHost()
+    if (host !== undefined) {
+      const before = host.directoryChanged
+      host.directoryChanged = (directory) => {
+        before?.(directory)
+        for (const port of this.#ports.values()) this.#tell(port, directory)
+      }
+    }
   }
 
   allocate (): ThreadAllocation {
@@ -94,6 +133,8 @@ class RootHub implements ThreadHub {
     this.unregister(id)
     this.#ports.set(id, port)
     port.addEventListener('message', (event) => { this.#received(id, (event as MessageEvent).data) })
+    // Where the process is now: a nested thread is filed some turns after it was started, and the process may have moved since.
+    if (processHost() !== undefined) this.#tell(port, (globalThis as { process: { cwd: () => string } }).process.cwd())
     // Either end closing, or the thread's realm going, ends the entry: a nested thread whose creator died is never told of.
     port.addEventListener('close', () => { if (this.#ports.get(id) === port) this.#ports.delete(id) })
     // A started port keeps a Node process alive: nothing here should.
@@ -118,6 +159,14 @@ class RootHub implements ThreadHub {
 
   adopt (): () => void {
     return () => {}
+  }
+
+  #tell (port: MessagePort, cwd: string): void {
+    try {
+      port.postMessage({ type: 'chdir', cwd } satisfies DirectoryMessage)
+    } catch {
+      // A port that closed since: its thread is gone.
+    }
   }
 
   #received (id: number, message: unknown): void {

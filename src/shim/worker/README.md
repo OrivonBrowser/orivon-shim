@@ -142,6 +142,13 @@ double-counted. `unref()`, `close()`, or the last listener going away all releas
 Node, a message a thread posts on `parentPort` just before it exits can reach the parent after
 `'exit'`: the two travel on separate channels, and nothing orders one against the other yet.
 
+**A thread's working directory is the process's, as in Node** (`thread-hub.ts`): it starts in the directory
+of the realm that starts it (`process.cwd()` there), and the root, which holds a control port to every thread, posts
+the directory it is in when a thread is filed and each directory `process.chdir` moves it to after
+(`ProcessHost.directoryChanged`, `globals.ts`). A thread has no memory it shares with the root, so the directory
+arrives as a message: a thread that reads before the message is handled reads the old one. A thread's own `chdir`
+refuses, as Node's does.
+
 **A `worker_threads.Worker` nested in a forked child or a thread keeps that child or thread alive while
 it is ref'd** (the default): `runtime-fork.ts` and `runtime-thread.ts` each publish their own `Liveness`
 under `FORK_LIVENESS_SYMBOL`, which `thread.ts`'s `Worker` reads off `globalThis` at construction and
