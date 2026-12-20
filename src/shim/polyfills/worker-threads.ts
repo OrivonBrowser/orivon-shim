@@ -7,6 +7,7 @@
 // with the thread it is actually running in.
 
 import { refuseShim } from '../errors.js'
+import { pinNames } from '../pin-names.js'
 import { Worker } from '../child-process/thread.js'
 import { NodeMessagePort, createMessageChannel } from '../worker/node-port.js'
 import { WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from '../worker/symbols.js'
@@ -71,8 +72,19 @@ export function moveMessagePortToContext (): never {
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/worker-threads.js'
 
-export default nodeModule('worker_threads', {
+// A bundle renames bindings, so the exports carry Node's names as strings.
+export default pinNames(nodeModule('worker_threads', {
   isMainThread, threadId, parentPort, workerData, resourceLimits, SHARE_ENV,
   getEnvironmentData, setEnvironmentData, markAsUntransferable, isMarkedAsUntransferable,
   Worker, MessageChannel, MessagePort, BroadcastChannel, receiveMessageOnPort, moveMessagePortToContext
+}), {
+  MessageChannel: 'MessageChannel',
+  MessagePort: 'MessagePort',
+  Worker: 'Worker',
+  getEnvironmentData: 'getEnvironmentData',
+  isMarkedAsUntransferable: 'isMarkedAsUntransferable',
+  markAsUntransferable: 'markAsUntransferable',
+  moveMessagePortToContext: 'moveMessagePortToContext',
+  receiveMessageOnPort: 'receiveMessageOnPort',
+  setEnvironmentData: 'setEnvironmentData'
 })
