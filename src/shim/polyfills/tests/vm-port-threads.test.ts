@@ -174,6 +174,20 @@ describe('one copy of worker_threads wraps a port and another moves it', () => {
   })
 })
 
+describe('a port of a context moved on by another copy of worker_threads', () => {
+  it('still holds the process for the first copy, as Node\'s own does after it was moved', async () => {
+    const { port2, port1 } = new shimWt.MessageChannel()
+    const first = shimWt.moveMessagePortToContext(port1 as never, shimVm.createContext({}))
+    vi.resetModules()
+    const another = await import('../worker-threads.js')
+    const anotherVm = await import('../vm.js')
+    const second = another.moveMessagePortToContext(first as never, anotherVm.createContext({}))
+    expect([first.hasRef(), second.hasRef()]).toEqual([true, true])
+    second.close()
+    port2.close()
+  })
+})
+
 describe('a port of a context that travels to a thread', () => {
   it('is handed in workerData and a transfer list as an ordinary port, which hears the channel it moved, as in Node', async () => {
     thread((wt) => {

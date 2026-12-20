@@ -43,8 +43,12 @@ function channelOf (port: object): NodeMessagePort {
   return channel
 }
 
-/** The ports of a context that were moved on: Node's native port still answers `hasRef()` with `true` there, whatever it was. */
-const movedOn = new WeakSet<object>()
+/**
+ * The ports of a context that were moved on: Node's native port still answers `hasRef()` with `true` there, whatever it
+ * was. One set for every copy of this module in a realm, since the copy that moves a port is not always the one that made it.
+ */
+const MOVED_ON_SYMBOL = Symbol.for('orivon.vm-port.moved-on')
+const movedOn = ((globalThis as Record<symbol, WeakSet<object> | undefined>)[MOVED_ON_SYMBOL] ??= new WeakSet()) as WeakSet<object>
 
 /** What Node's port inherits from its handle: closing and the reference that keeps a process alive. */
 class HandleWrap {
@@ -124,7 +128,8 @@ export function moveMessagePortToContext (...args: unknown[]): ContextMessagePor
   if (!isRegisteredContext(contextifiedObject)) throw codedError(TypeError, 'ERR_INVALID_ARG_TYPE', 'Invalid context argument')
   const moved = channel.detach()
   if (moved === undefined) throw codedError(Error, 'ERR_CLOSED_MESSAGE_PORT', 'Cannot send data on closed MessagePort')
-  if (port instanceof ContextMessagePort) movedOn.add(port)
+  // A port of a context is not itself a wrapper: it stands for one (a port of any copy of this module).
+  if (!(port instanceof NodeMessagePort)) movedOn.add(port as object)
   return new ContextMessagePort(moved)
 }
 
