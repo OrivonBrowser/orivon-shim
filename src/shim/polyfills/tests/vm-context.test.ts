@@ -407,6 +407,69 @@ describe('cached data', () => {
   })
 })
 
+describe('a context that holds its own eval', () => {
+  const script = 'var a = 1; a + 1'
+  for (const [label, make] of [
+    ['undefined', () => ({ eval: undefined })],
+    ['null', () => ({ eval: null })],
+    ['a function', () => ({ eval: () => 'HIJACKED' })],
+    ['a getter that throws', () => ({ get eval () { throw new Error('eval getter') } })],
+    ['a number', () => ({ eval: 7 })],
+    ['a non-configurable writable property', () => {
+      const sandbox = {}
+      Object.defineProperty(sandbox, 'eval', { value: undefined, writable: true })
+      return sandbox
+    }]
+  ] as Array<[string, () => object]>) {
+    same(`a sandbox with eval ${label} runs a script as any other`, (vm) => vm.runInNewContext(script, make()))
+    same(`a sandbox with eval ${label} runs a second script in the same context`, (vm) => {
+      const context = vm.createContext(make())
+      return [vm.runInContext(script, context), vm.runInContext('a + 2', context)]
+    })
+  }
+  same('a function in the sandbox that reads its text is not handed the script', (vm) => {
+    const seen: unknown[] = []
+    const result = vm.runInNewContext(script, { eval: (text: unknown) => { seen.push(text); return 'HIJACKED' } })
+    return [result, seen]
+  })
+  same('a sloppy let eval in one script leaves later scripts running', (vm) => {
+    const context = vm.createContext({})
+    return [vm.runInContext('let eval = 1; eval', context), vm.runInContext(script, context), vm.runInContext('eval', context)]
+  })
+  same('a var eval in one script leaves later scripts running', (vm) => {
+    const context = vm.createContext({})
+    return [vm.runInContext('var eval = 1; eval', context), vm.runInContext(script, context), vm.runInContext('typeof eval', context), show(() => vm.runInContext('eval("1")', context), vm)]
+  })
+  same('a function declaration named eval leaves later scripts running', (vm) => {
+    const context = vm.createContext({})
+    return [vm.runInContext('function eval () { return 5 }; eval()', context), vm.runInContext(script, context)]
+  })
+  same('a Proxy sandbox whose has throws still runs a script that names nothing', (vm) => {
+    const context = vm.createContext(new Proxy({}, { has () { throw new Error('has boom') } }))
+    return [vm.runInContext('1 + 1', context), vm.runInContext('"a" + "b"', context)]
+  })
+  same('a Proxy sandbox that records what is asked of it is never asked for eval by the engine', (vm) => {
+    const asked: string[] = []
+    const context = vm.createContext(new Proxy({}, {
+      has (target, key) { if (typeof key === 'string') asked.push(`has ${key}`); return Reflect.has(target, key) },
+      get (target, key, receiver) { if (typeof key === 'string') asked.push(`get ${key}`); return Reflect.get(target, key, receiver) }
+    }))
+    vm.runInContext('1 + 1', context)
+    return asked.filter((entry) => entry.endsWith(' eval'))
+  })
+  same('eval a script calls by name is still the engine\'s own', (vm) => vm.runInNewContext('eval("1 + 2") + eval("var q = 4; q")'))
+  same('eval by name in a context whose strings are disallowed throws as Node throws', (vm) => show(() => vm.runInNewContext('eval("1")', {}, { contextCodeGeneration: { strings: false } }), vm))
+  same('a script runs in a context whose strings are disallowed', (vm) => vm.runInNewContext(script, {}, { contextCodeGeneration: { strings: false } }))
+  it('the evaluator\'s eval is answered whatever the sandbox holds, and the sandbox\'s own eval is read by name afterwards', () => {
+    const own = (): string => 'OWN'
+    const context = shim.createContext({ eval: own })
+    expect(shim.runInContext('var a = 1; a + 1', context)).toBe(2)
+    expect(shim.runInContext('eval', context)).toBe(own)
+    expect(shim.runInContext('eval("1")', context)).toBe('OWN')
+    expect(nodeVm.runInContext('eval("1")', nodeVm.createContext({ eval: own }))).toBe('OWN')
+  })
+})
+
 describe('runInThisContext', () => {
   same('options that are not valid', (vm) => [show(() => vm.runInThisContext('1', { timeout: -1 }), vm), show(() => vm.runInThisContext('1', { displayErrors: 'x' } as never), vm), show(() => vm.runInThisContext('1', 5 as never), vm), show(() => vm.runInThisContext('1', 'x.js'), vm)])
   same('code that is not a string', (vm) => [vm.runInThisContext(5 as never), vm.runInThisContext(undefined as never), vm.runInThisContext(null as never)])

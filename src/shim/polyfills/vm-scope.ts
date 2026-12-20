@@ -24,7 +24,10 @@ export interface ScopeState {
   readonly held: Map<string, unknown>
   /** The function names whose declarations are being instantiated: they resolve to the evaluation's own bindings. */
   hoisting: ReadonlySet<string> | undefined
-  /** Set just before the evaluator names `eval`, so that lookup alone finds the engine's own `eval` (a direct eval). */
+  /**
+   * Set just before the evaluator names `eval`, so that lookup alone finds the engine's own `eval` (a direct eval): the
+   * context's global answers it before the lexical record and the sandbox are asked, whatever they hold under that name.
+   */
   entering: boolean
   readonly codeGeneration: { readonly strings: boolean }
   /** What `this` and `globalThis` are at the top level: the context's global (or the sandbox itself, for a context with no global of its own). */
@@ -62,9 +65,7 @@ function intrinsicValue (state: ScopeState, name: string, pageEval: unknown): un
     case 'globalThis': return state.thisValue
     case 'console': return state.contextConsole()
     case 'Function': return state.contextFunction()
-    case 'eval':
-      if (state.entering) { state.entering = false; return pageEval }
-      return state.codeGeneration.strings ? pageEval : disallowedEval
+    case 'eval': return state.codeGeneration.strings ? pageEval : disallowedEval
     default: return (globalThis as unknown as Record<string, unknown>)[name]
   }
 }
@@ -114,12 +115,14 @@ export function createGlobal (state: ScopeState, pageEval: unknown): object {
   return new Proxy(sandbox, {
     has (_target, key) {
       if (typeof key !== 'string') return Reflect.has(sandbox, key)
+      if (state.entering && key === 'eval') return true
       if (isReserved(key) || state.hoisting?.has(key) === true) return false
       return state.lexical.has(key) || Reflect.has(sandbox, key) || state.held.has(key) || isIntrinsic(key)
     },
     get (_target, key) {
       if (key === Symbol.unscopables) return undefined
       if (typeof key !== 'string') return Reflect.get(sandbox, key, sandbox)
+      if (state.entering && key === 'eval') { state.entering = false; return pageEval }
       return readName(state, key, pageEval)
     },
     set (_target, key, value) {
