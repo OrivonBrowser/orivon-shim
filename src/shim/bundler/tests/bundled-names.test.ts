@@ -76,9 +76,10 @@ const visitExports = (table, holder, skipDefault) => {
 const walk = (moduleObject) => {
   const table = {}
   visitExports(table, moduleObject, true)
-  const main = moduleObject.default
+  // A module that is a function (assert, events) is its own default.
+  const main = isFn(moduleObject) ? moduleObject : moduleObject.default
   if (isFn(main)) add(table, '(default)', main)
-  if (isFn(main) || isObject(main)) visitExports(table, main, false)
+  if (isObject(main) || (isFn(main) && main !== moduleObject)) visitExports(table, main, false)
   return table
 }
 `
