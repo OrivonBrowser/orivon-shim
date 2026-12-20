@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { ElectronModule } from '../runtime.js'
 import { grantedHttp, serve, type Served } from './support/granted-http.js'
+import { until } from './support/held-page.js'
 import { realPage } from './support/real-page.js'
 
 const SITE = 'http://site.test'
@@ -60,7 +61,8 @@ describe('session.closeAllConnections', () => {
     const body = settle(streaming.text())
     // A request of another session is left as it is.
     const other = electron.net.fetch(`${remote.origin}/slow`) as Promise<Response>
-    await new Promise<void>((resolve) => { setTimeout(resolve, 20) })
+    // Each request is on its connection before the close: the server has read all three.
+    await until('the server reads /never, and /slow of both sessions', () => remote.seen.length === 3)
 
     await worker.closeAllConnections()
     const failed = await waiting as TypeError & { cause?: { netError?: string } }

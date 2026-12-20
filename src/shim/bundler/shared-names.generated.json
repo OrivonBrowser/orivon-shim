@@ -1,9 +1,7 @@
 {
   "read": {
     "assert": ["Assert","CallTracker","doesNotMatch","ifError","partialDeepStrictEqual"],
-    "buffer": ["resolveObjectURL","transcode"],
     "child_process": ["_forkChild"],
-    "crypto": ["Certificate","ECDH","KeyObject","X509Certificate","argon2","argon2Sync","checkPrime","checkPrimeSync","createPrivateKey","createPublicKey","createSecretKey","decapsulate","diffieHellman","encapsulate","generateKey","generateKeyPair","generateKeyPairSync","generateKeySync","generatePrime","generatePrimeSync","getCipherInfo","getCurves","getFips","hash","hkdf","hkdfSync","scrypt","scryptSync","secureHeapUsed","setEngine","setFips","sign","timingSafeEqual","verify"],
     "dgram": ["_createSocketHandle"],
     "http": ["_connectionListener"],
     "http2": ["Http2ServerRequest","Http2ServerResponse","connect","createSecureServer","createServer","performServerHandshake"],
@@ -15,11 +13,9 @@
     "url": ["URLPattern","domainToASCII","domainToUnicode","fileURLToPathBuffer","resolveObject","urlToHttpOptions"],
     "util": ["MIMEParams","MIMEType","_errnoException","_exceptionWithHostPort","aborted","debug","diff","formatWithOptions","getCallSites","getSystemErrorMap","getSystemErrorMessage","getSystemErrorName","parseArgs","parseEnv","setTraceSigInt","stripVTControlCharacters","styleText","toUSVString","transferableAbortController","transferableAbortSignal"],
     "vm": ["createScript","measureMemory"],
-    "worker_threads": ["markAsUncloneable","postMessageToThread"],
-    "zlib": ["BrotliCompress","BrotliDecompress","ZstdCompress","ZstdDecompress","brotliCompress","brotliCompressSync","brotliDecompress","brotliDecompressSync","crc32","createBrotliCompress","createBrotliDecompress","createZstdCompress","createZstdDecompress","zstdCompress","zstdCompressSync","zstdDecompress","zstdDecompressSync"]
+    "worker_threads": ["markAsUncloneable","postMessageToThread"]
   },
   "none": {
-    "stream": ["_isArrayBufferView","_isUint8Array","_uint8ArrayToBuffer","addAbortSignal","compose","destroy","duplexPair","getDefaultHighWaterMark","isDestroyed","isDisturbed","isErrored","isReadable","isWritable","promises","setDefaultHighWaterMark"],
-    "zlib": ["constants"]
+
   }
 }

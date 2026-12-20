@@ -1,7 +1,6 @@
-// ClientRequest/IncomingMessage lifecycle checks, defined once and run
-// under node:stream (http/tests/client-features.test.ts) and readable-stream
-// 3 (http/tests/client-rs3.test.ts), for the same reason as
-// socket-lifecycle-suite.ts: the renderer's stream defaults differ.
+// ClientRequest/IncomingMessage lifecycle checks, defined once and run under the page's own `stream`
+// (http/tests/client-features.test.ts) and under Node's (http/tests/client-node-stream.test.ts), for the same reason as
+// socket-lifecycle-suite.ts.
 
 import { describe, expect, it, vi } from 'vitest'
 import { createHttpModule, type ClientRequest } from '../../http/client.js'

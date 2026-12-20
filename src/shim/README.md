@@ -13,7 +13,7 @@
 
 | Folder | Holds |
 |---|---|
-| (top level) | `globals.ts`, `virtual-root.ts`, `module-map.ts` (the alias table), `node-errors.ts`, `errors.ts`, `uncaught.ts`, `unimplemented.ts`, `orivon-global.ts`, `bind-scope.ts`, `port-releases.ts`, `stream-bytes.ts`, `encoding.ts`, `warn-once.ts`, `support.json` (the table of what works, member by member, served as `@orivon/shim/support.json`; `support-table.ts` is its type) |
+| (top level) | `globals.ts`, `virtual-root.ts`, `module-map.ts` (the alias table), `node-errors.ts`, `errors.ts`, `uncaught.ts`, `unimplemented.ts`, `orivon-global.ts`, `bind-scope.ts`, `port-releases.ts`, `stream-bytes.ts`, `encoding.ts`, `warn-once.ts`, `untransferable.ts` (what `markAsUntransferable` marks, and the `DataCloneError` a transfer list naming it gets), `support.json` (the table of what works, member by member, served as `@orivon/shim/support.json`; `support-table.ts` is its type) |
 | [`fs/`](fs/) | Node's `fs` over `orivon.fs` |
 | [`net/`](net/) | `net`, `tls`, `dgram` and `dns` over `orivon.net` |
 | [`http/`](http/) | `http` and `https`: the client, and `http.createServer` and `https.createServer`, over `net/`'s real socket and listeners |
@@ -23,7 +23,9 @@
 | [`wasi-p2/`](wasi-p2/) | A WASI 0.2 host over `orivon.fs` and `orivon.net`, for a component `spawn` runs from jco's output |
 | [`worker/`](worker/) | What a child needs to run in a Web Worker, its `orivon.*` calls carried to the page |
 | [`child-process/`](child-process/) | Node's `child_process` over those Workers |
+| [`zstd/`](zstd/) | `zlib`'s Zstd members over the reference zstd library compiled to WebAssembly |
 | [`sqlite/`](sqlite/) | Node's `node:sqlite` over the SQLite WebAssembly build, its database files in the app's files |
+| [`brotli/`](brotli/) | The Brotli engine under `zlib`'s Brotli members: the reference library as WebAssembly, and the binding objects Node's streams drive |
 | [`addon/`](addon/) | Native addons, loaded as their WebAssembly builds through emnapi |
 
 **A bundler must alias each specifier exactly** (`module-map.ts`'s `aliasPattern`). A prefix
@@ -41,7 +43,8 @@ test the page's own classes.
 `path/posix`, never a bare `path`: a page gets the polyfill for both, but the local nodes run the WASI host in a Node process where a bare
 `path` is the platform's own (backslashes on Windows). `tests/guest-paths-posix.test.ts` fails a shim source that imports the bare form.
 
-**`zlib` is gzip/deflate only**: `browserify-zlib` predates brotli. Why each polyfill package was
+**`zlib`'s gzip, deflate and raw families are `browserify-zlib`**, which predates brotli and zstd; Node's Brotli and Zstd members
+are the reference libraries compiled to WebAssembly ([`brotli/`](brotli/), [`zstd/`](zstd/)). Why each polyfill package was
 chosen: [`shim-dependency-review.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/planning/shim-dependency-review.md) section Status.
 
 **Breaking an app.** What a working app relies on is a row of Orivon's
@@ -131,11 +134,11 @@ situations for a porting developer ([Orivon's code guidelines](https://github.co
 `OrivonShimError`; `errors.ts` documents its four reasons.
 
 **Every stream here passes `autoDestroy` and `emitClose` explicitly.** The page's `stream` is
-readable-stream 3, which defaults `autoDestroy` off: a `net.Socket` whose sides have both ended
-would never emit `'close'` or release its broker handle, and vitest on `node:stream` would not
-show it. `ClientRequest` is the exception (`http/client.ts` says why). Every `destroy()` override
-is idempotent: readable-stream 3 re-emits `'error'` on a second destroy, an uncaught exception for
-an app that handled the first. `tests/support/`'s lifecycle suites run under both streams.
+readable-stream 4 with Node 24's additions ([`polyfills/stream.ts`](polyfills/stream.ts)), and the lifecycle
+holds under whichever `stream` a module is built on: a `net.Socket` whose sides have both ended emits `'close'`
+and releases its broker handle. `ClientRequest` is the exception (`http/client.ts` says why). Every `destroy()`
+override is idempotent: a second destroy, with an error or not, does nothing, as in Node. `tests/support/`'s
+lifecycle suites run under the page's stream and under Node's.
 
 **What the app's code throws in a callback of the shim is the process's uncaught exception**
 ([`uncaught.ts`](uncaught.ts)), as a throw from a callback of Node's event loop is. The shim hears the browser through
