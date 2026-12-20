@@ -132,6 +132,7 @@ import {
   RegExpPrototypeExec,
   RegExpPrototypeSymbolReplace,
   RegExpPrototypeToString,
+  regExpPatternText,
   SafeMap,
   SafeSet,
   SetPrototype,
@@ -1195,9 +1196,8 @@ function formatRaw (ctx: any, value: any, recurseTimes: any, typedArray?: any): 
       }
     } else if (isRegExp(value)) {
       // Make RegExps say that they are RegExps
-      base = RegExpPrototypeToString(
-        constructor !== null ? value : new RegExp(value),
-      );
+      // Node prints `new RegExp(value)` for a pattern with no constructor: the same text, read without making a pattern.
+      base = constructor !== null ? RegExpPrototypeToString(value) : regExpPatternText(value);
       const prefix = getPrefix(constructor, tag, 'RegExp');
       if (prefix !== 'RegExp ')
         base = `${prefix}${base}`;

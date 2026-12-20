@@ -279,7 +279,10 @@ const consoleMethods = {
   clear (this: any) {
     // It only makes sense to clear if _stdout is a TTY.
     // Otherwise, do nothing.
-    if (this._stdout.isTTY === true && globalThis.process?.env?.TERM !== 'dumb') {
+    // The process through a local: a bundler's define of `globalThis.process.env` would match one optional chain from
+    // `globalThis` and drop its `?.` (util-debuglog.ts).
+    const current = globalThis.process as { env?: Record<string, string | undefined> } | undefined
+    if (this._stdout.isTTY === true && current?.env?.TERM !== 'dumb') {
       // Move the cursor to the top left and clear everything below it, as readline's cursorTo and clearScreenDown do.
       this._stdout.write('\x1b[1;1H')
       this._stdout.write('\x1b[0J')
