@@ -3,6 +3,7 @@
 // (code ERR_ASSERTION, actual/expected/operator). Deep equality is
 // polyfills/deep-equal.ts's, shared with util.isDeepStrictEqual.
 
+import { pinNames } from '../pin-names.js'
 import { isDeepEqual } from './deep-equal.js'
 import { nodeModule } from './module-proxy.js'
 import { inspect } from './util.js'
@@ -148,5 +149,25 @@ Object.assign(strict, { strict })
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/assert.js'
 
-export default nodeModule('assert', assert)
+// Node's names for the functions and the class, pinned as strings because a bundle renames bindings. `strict` holds the
+// same functions, so these cover its members too.
+export default pinNames(nodeModule('assert', assert), {
+  AssertionError: 'AssertionError',
+  deepEqual: 'deepEqual',
+  deepStrictEqual: 'deepStrictEqual',
+  doesNotReject: 'doesNotReject',
+  doesNotThrow: 'doesNotThrow',
+  equal: 'equal',
+  fail: 'fail',
+  match: 'match',
+  notDeepEqual: 'notDeepEqual',
+  notDeepStrictEqual: 'notDeepStrictEqual',
+  notEqual: 'notEqual',
+  notStrictEqual: 'notStrictEqual',
+  ok: 'ok',
+  rejects: 'rejects',
+  strict: 'strict',
+  strictEqual: 'strictEqual',
+  throws: 'throws'
+})
 export { strict }
