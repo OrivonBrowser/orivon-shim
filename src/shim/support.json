@@ -1132,51 +1132,122 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "security",
           "members": ["timingSafeEqual"],
-          "note": "Bring your own constant-time comparison.",
-          "report": "bring your own constant-time compare",
+          "note": "Node's argument checks and errors. It reads every byte of both buffers with no early exit, in JavaScript, and a page gives no constant-time guarantee: do not rely on it against a timing attack.",
+          "report": "not guaranteed constant-time: runs as JavaScript",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": [
-            "KeyObject", "createPrivateKey", "createPublicKey", "createSecretKey", "generateKey",
-            "generateKeySync", "generateKeyPair", "generateKeyPairSync"
-          ],
-          "note": "Keys.",
-          "report": "key objects and key generation are not built",
+          "level": "security",
+          "members": ["generateKey", "generateKeySync", "generateKeyPair", "generateKeyPairSync"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL: keys are made in page memory and nothing is constant-time. Makes HMAC and AES keys and RSA, RSA-PSS, EC (P-256, P-384, P-521, secp256k1), Ed25519 and X25519 key pairs, with Node's options, encodings (PEM, DER, JWK, a passphrase) and errors, and `util.promisify(generateKeyPair)` resolves with both keys as in Node. Ed448, X448, DSA, DH, the post-quantum key types, other curves and explicit curve parameters, an RSA-PSS digest other than SHA-1 and SHA-2, and an RSA key above 16384 bits are refused by name. RSA takes about 0.1 s at 2048 bits and 1 to 4 s at 4096 bits (a laptop), and the synchronous forms hold the page while they search; the callback forms give the page back between steps and ask the platform's Web Crypto for the primes where it takes the key.",
+          "report": "not constant-time: keys are generated as JavaScript",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["scrypt", "scryptSync", "hkdf", "hkdfSync", "argon2", "argon2Sync"],
-          "note": "Key derivation.",
-          "report": "this key derivation is not built",
+          "level": "security",
+          "members": ["KeyObject", "createSecretKey", "createPublicKey", "createPrivateKey"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL: keys sit in page memory and nothing is constant-time. Secret, RSA, RSA-PSS, EC (P-256, P-384, P-521, secp256k1), Ed25519 and X25519 keys are read and written as PEM, DER (PKCS#1, PKCS#8, SEC1, SPKI) and JWK, byte for byte as Node writes them, and a public key can come from an X.509 certificate. Other key types and curves (Ed448, X448, DSA, DH, P-224, Brainpool, JWK `AKP`) and a CryptoKey are refused by name, as are `KeyObject.from` and `toCryptoKey`, which the platform's asynchronous Web Crypto cannot serve. A protected private key is read with a PBES2 or traditional PEM passphrase under AES-CBC or 3DES-CBC and written under those ciphers only. The error of a key that fails to decode has Node's code and message but not OpenSSL's full error stack. A `KeyObject` is accepted wherever Node takes one in `createSign`, `createVerify`, `publicEncrypt`, `publicDecrypt`, `privateEncrypt`, `privateDecrypt`, `createCipheriv`, `createDecipheriv` and `createHmac`. A `KeyObject` does not survive `structuredClone` or `postMessage`: it arrives as an empty object, where Node's arrives as a working key of the same type. Send `key.export()` and read it back with `createSecretKey`, `createPublicKey` or `createPrivateKey`.",
+          "report": "not constant-time: keys are handled as JavaScript",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "security",
+          "members": ["scrypt", "scryptSync", "argon2", "argon2Sync"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL (`@noble/hashes`). Do not assume constant-time behaviour with a secret key. The key is Node's, byte for byte, and takes about 1.1 to 2 times as long. The Sync forms block the page for the whole derivation; the callback forms give it back to its event loop every 10 ms. A key of 512 MiB or more, or a derivation that needs more memory than the page can allocate, fails with `Deriving bits failed`, where Node makes it.",
+          "report": "not constant-time: {0} runs as JavaScript",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["hkdfSync"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL (`@noble/hashes`). Do not assume constant-time behaviour with a secret key. Takes md5, sha1, the sha2 and sha3 digests, ripemd160 and the blake2 digests, by every name Node knows them by; `sm3` and `md5-sha1` refuse by name. A length of 2^32 bytes or more is an error here, where Node's process aborts.",
+          "report": "not constant-time: runs as JavaScript",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["hkdf"],
+          "note": "SubtleCrypto derives with sha1, sha256, sha384 and sha512. Every other digest (md5, sha224, sha512-224, sha512-256, the sha3 digests, ripemd160 and the blake2 digests) runs as JavaScript (`@noble/hashes`), which is not constant-time with a secret key; `sm3` and `md5-sha1` refuse by name. A length of 2^32 bytes or more is an error here, where Node's process aborts.",
+          "report": "refuses sm3 and md5-sha1; sha224 and sha3 run as JavaScript",
+          "absent": false
+        },
+        {
+          "level": "security",
           "members": ["generatePrime", "generatePrimeSync", "checkPrime", "checkPrimeSync"],
-          "note": "Primes.",
-          "report": "prime generation is not built",
+          "note": "Runs as JavaScript over BigInt in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret. A search or a test takes a time that grows quickly with the size: about 3 to 10 times Node's for sizes up to 2048 bits (a 2048-bit prime takes about a second). The callback forms compute in slices of the event loop, not on another thread. `bits` is exact: a request no prime of that size fits (`add` 4 with `rem` 2, or a class whose only members are composite), where Node searches forever or answers a prime of another size, throws `ERR_OUT_OF_RANGE`.",
+          "report": "not constant-time: prime search runs as JavaScript",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["hash", "sign", "verify", "diffieHellman"],
-          "note": "One-shot calls.",
-          "report": "the one-shot call is not built",
+          "level": "security",
+          "members": ["sign", "verify", "diffieHellman"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key: a scalar multiplication takes the same number of steps whatever the scalar, so a signature's time does not grow with the bit length of its nonce, but BigInt arithmetic still takes a time that depends on its values. `sign` and `verify` take RSA keys (PKCS#1 v1.5 and, with `padding` and `saltLength`, PSS), ECDSA keys (P-256, P-384, P-521, secp256k1, with `dsaEncoding` `der` or `ieee-p1363`) and Ed25519 keys, as a `KeyObject`, a PEM, a DER or a JWK, with or without the callback; `diffieHellman` takes EC keys of one curve and X25519 keys. Their arguments and errors are Node's, and an RSA PKCS#1 v1.5 or Ed25519 signature has Node's bytes; an ECDSA or PSS signature differs from Node's by its random nonce or salt, as one of Node's does from the next. The digests are md5, sha1, sha224, sha256, sha384, sha512 and ripemd160: another digest Node has (SHA-3, SHA-512/t, SM3, BLAKE2, SHAKE), X9.31 padding and a CryptoKey are refused by name. The callback runs after the call has returned, on the page's own thread, not a pool's.",
+          "report": "not constant-time: signing runs as JavaScript",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": [
-            "ECDH", "X509Certificate", "Certificate", "encapsulate", "decapsulate", "getCipherInfo",
-            "getCurves", "getFips", "setFips", "setEngine", "secureHeapUsed"
-          ],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "level": "security",
+          "members": ["Certificate"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour. `exportChallenge`, `exportPublicKey` and `verifySpkac`, as static members and as members of an instance (`Certificate` is called with or without `new`), read a SPKAC as OpenSSL reads one: the base64 text, then a SEQUENCE of the public key and challenge, the signature algorithm and the signature. A text that is no SPKAC gives `''` from the two exports and `false` from `verifySpkac`, as in Node. `verifySpkac` checks RSA PKCS#1 v1.5 (md5, sha1, sha224, sha256, sha384, sha512, ripemd160), RSA-PSS with its parameters, ECDSA (sha1 to sha512) and Ed25519 signatures, and answers `false` for an algorithm OpenSSL does not verify. A signature with a SHA-3 or SHA-512/t digest, and a public key of a type the page does not hold (Ed448, X448, DSA, a curve other than P-256, P-384, P-521 and secp256k1, an EC key written with explicit parameters), are refused by name. A SPKAC written in BER with indefinite lengths, or with a challenge made of several pieces, is read as no SPKAC.",
+          "report": "not constant-time: SPKAC checks run as JavaScript",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["encapsulate", "decapsulate"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. RSA keys use RSASVE (the shared key is a random value below the modulus, the ciphertext its power by the public exponent); P-256, P-384, P-521 and X25519 keys use the Diffie-Hellman KEM of RFC 9180 with HKDF over SHA-256, SHA-384, SHA-512 and SHA-256. A ciphertext and shared key made by one side is decapsulated by the other. The key is a `KeyObject`, a PEM, a DER or a JWK, as in Node, and the arguments, results and errors are Node's: secp256k1, Ed25519 and RSA-PSS keys fail with `ERR_CRYPTO_OPERATION_FAILED`, as they do there. So does `encapsulate` with an RSA public key OpenSSL runs no operation with (a modulus above 16384 bits, an exponent not below the modulus, or above 3072 bits of modulus an exponent of more than 64 bits): Node 24.11.1 gives such a key a random shared key and a ciphertext of zeros with no error, which this build does not copy. The callback runs after the call has returned, on the page's own thread, not a pool's. A key the page cannot read (X448, ML-KEM, and the other types `createPublicKey` refuses) cannot be used, and a CryptoKey is refused by name.",
+          "report": "not constant-time: key encapsulation runs as JavaScript",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["X509Certificate"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL: the certificate is read by this package's own DER reader and its signature checked by its own RSA, ECDSA and Ed25519 code, which is not constant-time. Node's class, over PEM or DER, with every property (subject, issuer, subjectAltName, infoAccess, the dates, the three fingerprints, keyUsage, serialNumber, raw, publicKey as a KeyObject, ca) and every method (checkHost, checkEmail, checkIP, checkIssued, checkPrivateKey, verify, toJSON, toString, toLegacyObject), its text forms byte for byte and its errors the OpenSSL ones, held to Node's own on the certificates `tls.rootCertificates` holds and on made ones. Left out, each refused by name: an attribute value that is a BIT STRING or a SEQUENCE (Node itself aborts on it), a certificate whose PEM is encrypted with a passphrase, `verify` of a signature by RSA with sha3 or sha512-224/256, DSA, Ed448 or SM2, of RSA-PSS whose mask digest is not its digest, `publicKey` and `toLegacyObject` of a key on a curve the page does not build (it has P-256, P-384, P-521 and secp256k1), a directory name written in BER (an indefinite length or a constructed string) inside the subjectAltName or the authority key identifier, which OpenSSL reads and the page cannot judge, so `subjectAltName`, `infoAccess`, `ca`, `checkHost`, `checkEmail`, `checkIP` and `checkIssued` of that certificate refuse, and `checkIssued` against an issuer whose key is Ed448, DSA, SM2, ML-DSA or SLH-DSA, or on a curve the page lacks, where the signature algorithm could suit it. An attribute value of a universal type that is no string (a REAL, an ObjectDescriptor, a RELATIVE-OID) is read by Node and refused by the page as no certificate. A name, algorithm or access method that OpenSSL has and the table of 276 this package carries lacks is printed by its dotted number. A KeyObject's text in an error message is the page's. A certificate is not structured-cloned or transferred.",
+          "report": "not constant-time: certificate checks run as JavaScript",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["hash"],
+          "note": "Node 24's one-shot digest over `createHash`, with its output encodings, `outputLength` option and errors, and the algorithms and speed of `createHash`: md5, sha1, sha224, sha256, sha384, sha512 and ripemd160. Any other algorithm, sha3-256 and shake128 among them, throws `Digest method <name> is not supported`.",
+          "report": "{0} is computed in JavaScript, with fewer algorithms",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["ECDH"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. The class `createECDH` makes, with Node's point formats, encodings, errors and `ECDH.convertKey`, for 6 of OpenSSL's 82 curves (prime192v1, prime256v1, secp224r1, secp256k1, secp384r1, secp521r1). A curve OpenSSL has and the page lacks is refused by name.",
+          "report": "not constant-time: key exchange runs as JavaScript",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["getCurves"],
+          "note": "Lists the 6 curves `createECDH` has, sorted as Node sorts its own list of 82.",
+          "report": "lists 6 curves, where Node lists 82",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["getCipherInfo"],
+          "note": "Node's answer, by name or number and with the `keyLength` and `ivLength` options, for the 35 cipher names `createCipheriv` takes: AES in ECB, CBC, CFB, OFB, CTR and GCM, and DES. Any other cipher gives `undefined`, where Node answers for about 130.",
+          "report": "undefined for ciphers createCipheriv does not take",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["getFips", "secureHeapUsed"],
+          "note": "Answer as a Node started with no FIPS provider and no secure heap, which is what a page is: `getFips()` is 0 and the heap is empty.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["setFips", "setEngine"],
+          "note": "`setFips(false)` and `setFips()` do nothing, as in a Node with FIPS off, and `setFips(true)` is refused by name, since a page has no FIPS-validated module. `setEngine` throws `ERR_CRYPTO_ENGINE_UNKNOWN` for every id: a page has no engine, not even the ones OpenSSL has built in.",
+          "report": "turning FIPS on and loading an engine are refused",
           "absent": false
         }
       ]
@@ -1187,7 +1258,7 @@
       "about": "gzip and deflate",
       "rows": [
         {
-          "level": "full",
+          "level": "different",
           "members": [
             "Deflate", "DeflateRaw", "Gunzip", "Gzip", "Inflate", "InflateRaw", "Unzip", "createDeflate",
             "createDeflateRaw", "createGunzip", "createGzip", "createInflate", "createInflateRaw",
@@ -1195,8 +1266,8 @@
             "deflateSync", "deflateRawSync", "gunzipSync", "gzipSync", "inflateSync", "inflateRawSync",
             "unzipSync"
           ],
-          "note": "",
-          "report": "",
+          "note": "`browserify-zlib` over `pako`, not Node's stream classes, so the family differs from Node in these measured ways. `maxOutputLength` is ignored, in the Sync and the callback forms, so nothing caps decompressed output (Node throws `ERR_BUFFER_TOO_LARGE`). `info: true` returns the compressed bytes alone, with no `buffer` or `engine`, and `bytesWritten` reads `undefined`. `params(level, strategy, cb)` never calls back and throws `deflateParams Not supported` as an uncaught error. An option out of range (`level`, `chunkSize`, `windowBits`, `strategy`) throws a plain `Error` with no `code` and the package's wording (`Invalid compression level: 99`), where Node throws a `RangeError` `ERR_OUT_OF_RANGE`; a number for the buffer is a `TypeError` with no `code`, where Node's is `ERR_INVALID_ARG_TYPE`. Zero bytes after a gzip member throw `incorrect header check`, where Node ignores them (other bytes after a member throw in both). The stream classes have no `ZlibBase` in their prototype chain. A gunzip stream given good input emits `end`, `finish`, `close` and `close` again, where Node emits `finish`, `end` and `close`; given bad input it emits `error` and no `close`, where Node emits `error` and `close`.",
+          "report": "maxOutputLength, info, params, errors and events differ",
           "absent": false
         },
         {
@@ -1207,37 +1278,44 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["constants"],
-          "note": "On the default export it is a function that refuses when called, so `zlib.constants.Z_BEST_COMPRESSION` reads `undefined`.",
-          "report": "zlib.constants is not built",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["crc32"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": [
             "BrotliCompress", "BrotliDecompress", "createBrotliCompress", "createBrotliDecompress",
-            "brotliCompress", "brotliDecompress", "brotliCompressSync", "brotliDecompressSync"
+            "brotliCompress", "brotliDecompress"
           ],
-          "note": "Brotli.",
-          "report": "brotli is not built",
+          "note": "Node's bytes, options, flushes and errors, from the reference Brotli library as WebAssembly. One order of events differs: a decompressor made with `rejectGarbageAfterEnd` that is given bytes after the end of its stream emits `finish`, `error`, `close` and then `end`, where Node emits `error` and `close` only. The order is the page's stream package's (readable-stream 3 in this build, which runs `finish` and pushes the end after a write error), and is read again when that package changes.",
+          "report": "events after refused trailing bytes come in another order",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
+          "members": ["brotliCompressSync", "brotliDecompressSync"],
+          "note": "Node's bytes and errors, from the reference Brotli library as WebAssembly. A page that does not compile a module of that size at once (the main thread of some engines) refuses the call by name until a stream or a callback form has loaded the engine; a Worker, a forked child and Node compile it at once.",
+          "report": "may refuse on a page that cannot compile it at once",
+          "absent": false
+        },
+        {
+          "level": "different",
           "members": [
             "ZstdCompress", "ZstdDecompress", "createZstdCompress", "createZstdDecompress", "zstdCompress",
             "zstdDecompress", "zstdCompressSync", "zstdDecompressSync"
           ],
-          "note": "Zstd.",
-          "report": "zstd is not built",
+          "note": "The zstd 1.5.7 library Node embeds, compiled to WebAssembly: the bytes, the errors and every parameter, flush and pledgedSrcSize are the library's. The engine is 32-bit and has one thread: a windowLog of 31, a chainLog or searchLog of 30, an ldmHashRateLog of 25 and a decoder windowLogMax of 31 are taken and held at the highest value it holds, and nbWorkers, jobSize and overlapLog are taken and left at their defaults, so a frame split over workers is not made. A synchronous call needs a host that compiles WebAssembly synchronously; where it does not, it refuses by name until an asynchronous zstd call has loaded the engine, and a stream made there is built without the engine, so a parameter or a dictionary the library refuses is an `error` event at its first write, where Node throws ERR_ZLIB_INITIALIZATION_FAILED from the constructor. A decompressor made with `rejectGarbageAfterEnd` that is given bytes after the end of its stream emits `finish`, `error`, `close` and then `end`, where Node emits `error` and `close` only (the page's stream package, readable-stream 3 in this build, pushes the end after a write error).",
+          "report": "held limits; late refusals and one event order differ",
           "absent": false
         }
       ]

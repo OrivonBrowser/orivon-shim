@@ -3,9 +3,13 @@
 // (r and s side by side, the one JWT ES256 and WebCrypto use), which that package ignores on a signature it makes and
 // misreads on one it is given. Each call that asks for it is refused by name, before the package sees the key. The
 // option is read from the key argument of the call, whatever the key is: Node ignores it for an RSA key and this does not.
+// A key given as a `KeyObject` is turned into the PEM the package reads (crypto-key-args.ts) after that check. A public key
+// OpenSSL runs no operation with (a crafted RSA key) makes `verify` answer false at once, as Node's does, instead of
+// letting the package exponentiate by it.
 
 import cryptoBrowserify from 'crypto-browserify'
 import { refuseShim } from '../errors.js'
+import { asymmetricKeyArgument, publicKeyFailure, requireData } from './crypto-key-args.js'
 
 interface Signature { sign?: (key: unknown, encoding?: string) => unknown, verify?: (key: unknown, signature: unknown, encoding?: string) => unknown }
 
@@ -25,7 +29,13 @@ function guarded<T extends object> (make: (algorithm: string) => T, name: 'sign'
     const own = (instance as Signature)[name] as (this: unknown, ...args: unknown[]) => unknown
     ;(instance as Record<string, unknown>)[name] = function (this: unknown, key: unknown, ...rest: unknown[]) {
       refuseP1363(api, key)
-      return Reflect.apply(own, this, [key, ...rest])
+      // A KeyObject, or an options object holding one, is read as the PEM the package reads.
+      const argument = asymmetricKeyArgument(key, name === 'sign' ? 'private' : 'public')
+      if (name === 'verify' && publicKeyFailure(key, ['rsa', 'rsa-pss'], []) !== undefined) {
+        requireData(rest[0], 'signature')
+        return false
+      }
+      return Reflect.apply(own, this, [argument, ...rest])
     }
     return instance
   }

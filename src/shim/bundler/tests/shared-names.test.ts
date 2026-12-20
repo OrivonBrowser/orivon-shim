@@ -80,7 +80,7 @@ async function sharedOut (name: string, source: string, entry = 'main.js'): Prom
 
 describe('a name the shim refuses, imported by name in a shared bundle', () => {
   it('is a function as the importing module starts, as in a bundle that carries the module', async () => {
-    const source = "import { brotliDecompress, gunzip } from 'zlib'\nglobalThis.out = [typeof brotliDecompress, typeof gunzip]\n"
+    const source = "import { connect, getDefaultSettings } from 'http2'\nglobalThis.out = [typeof connect, typeof getDefaultSettings]\n"
     for (const out of await sharedOut('refused', source)) expect(out).toEqual(['function', 'function'])
     const carried = run([[await bundle('refused-carried', { 'main.js': source }, 'main.js', undefined), 'iife']])
     expect(carried.out).toEqual(['function', 'function'])
@@ -88,36 +88,36 @@ describe('a name the shim refuses, imported by name in a shared bundle', () => {
 
   it('lets a main that promisifies one at its top load, and the call rejects by name', async () => {
     const source = [
-      "import { brotliDecompress } from 'zlib'",
+      "import { connect } from 'http2'",
       "import { promisify } from 'util'",
-      'const brotliDecompressAsync = promisify(brotliDecompress)',
-      'globalThis.out = { loaded: typeof brotliDecompressAsync }',
-      'brotliDecompressAsync(new Uint8Array(1)).then(() => { globalThis.out.called = "resolved" }, (error) => { globalThis.out.called = [error.name, error.api, error.reason] })'
+      'const connectAsync = promisify(connect)',
+      'globalThis.out = { loaded: typeof connectAsync }',
+      'connectAsync("https://example.org").then(() => { globalThis.out.called = "resolved" }, (error) => { globalThis.out.called = [error.name, error.api, error.reason] })'
     ].join('\n')
     for (const out of await sharedOut('promisified', source)) {
-      expect(out).toEqual({ loaded: 'function', called: ['OrivonShimError', 'zlib.brotliDecompress', 'unimplemented'] })
+      expect(out).toEqual({ loaded: 'function', called: ['OrivonShimError', 'http2.connect', 'not-built'] })
     }
   }, 60_000)
 
   it('throws by name where it is called, and is the function the module object answers', async () => {
     const source = [
-      "import { brotliDecompressSync, createBrotliCompress as create } from 'node:zlib'",
-      "import zlib from 'zlib'",
+      "import { connect, createServer as create } from 'node:http2'",
+      "import http2 from 'http2'",
       'const caught = (run) => { try { run(); return "no throw" } catch (error) { return [error.name, error.api] } }',
-      'globalThis.out = { sync: caught(() => brotliDecompressSync(new Uint8Array(1))), create: caught(() => create()), made: caught(() => new create()), name: brotliDecompressSync.name, same: brotliDecompressSync === zlib.brotliDecompressSync }'
+      'globalThis.out = { sync: caught(() => connect("https://example.org")), create: caught(() => create()), made: caught(() => new create()), name: connect.name, same: connect === http2.connect }'
     ].join('\n')
     for (const out of await sharedOut('refused-called', source)) {
       expect(out).toEqual({
-        sync: ['OrivonShimError', 'zlib.brotliDecompressSync'], create: ['OrivonShimError', 'zlib.createBrotliCompress'], made: ['OrivonShimError', 'zlib.createBrotliCompress'],
-        name: 'brotliDecompressSync', same: true
+        sync: ['OrivonShimError', 'http2.connect'], create: ['OrivonShimError', 'http2.createServer'], made: ['OrivonShimError', 'http2.createServer'],
+        name: 'connect', same: true
       })
     }
   }, 60_000)
 
   it('is read from a module of ECMAScript and of CommonJS alike, and from a file Node would load as a module', async () => {
     const files = {
-      'main.mjs': "import { brotliDecompress } from 'zlib'\nimport zlib from 'zlib'\nimport { viaRequire } from './lib/cjs.cjs'\nglobalThis.out = { named: typeof brotliDecompress, whole: zlib === globalThis.__orivonElectron.runtime.require('zlib'), viaRequire }\n",
-      'lib/cjs.cjs': "const { brotliDecompress } = require('zlib')\nexports.viaRequire = typeof brotliDecompress\n"
+      'main.mjs': "import { connect } from 'http2'\nimport http2 from 'http2'\nimport { viaRequire } from './lib/cjs.cjs'\nglobalThis.out = { named: typeof connect, whole: http2 === globalThis.__orivonElectron.runtime.require('http2'), viaRequire }\n",
+      'lib/cjs.cjs': "const { connect } = require('http2')\nexports.viaRequire = typeof connect\n"
     }
     for (const format of ['iife', 'esm'] as const) {
       const ran = run([[await bundle(`module-kinds-${format}`, files, 'main.mjs', SHARED, format), format]])
@@ -172,7 +172,10 @@ describe('shared-names.generated.json', () => {
     const fresh = `{\n  "read": ${table(read)},\n  "none": ${table(none)}\n}\n`
     if (process.env.ORIVON_WRITE_SHARED_NAMES === '1') writeFileSync(GENERATED, fresh)
     expect(readFileSync(GENERATED, 'utf8'), 'stale: rerun with ORIVON_WRITE_SHARED_NAMES=1').toBe(fresh)
-    expect(JSON.parse(fresh)).toMatchObject({ read: { zlib: expect.arrayContaining(['brotliDecompress']) }, none: { zlib: ['constants'], stream: expect.arrayContaining(['compose']) } })
+    expect(JSON.parse(fresh)).toMatchObject({ read: { http2: expect.arrayContaining(['connect']) }, none: { stream: expect.arrayContaining(['compose']) } })
+    // Every `zlib` member is Node's: the module object owns each (`constants` and `crc32` among them), so none is listed as a name to read or one with no value.
+    expect(JSON.parse(fresh).read).not.toHaveProperty('zlib')
+    expect(JSON.parse(fresh).none).not.toHaveProperty('zlib')
   }, 60_000)
 
   it('lists names to read that each refuse by name when called, as the named import of a bundle that carries the module does', async () => {
@@ -257,7 +260,7 @@ describe('every name a module\'s namespace exports', () => {
     const names = listed.out as Record<string, string[]>
     expect(Object.keys(names)).toEqual(SPECIFIERS)
     // Every module has names to read, the refused ones among them.
-    expect(names.zlib).toContain('brotliDecompress')
+    expect(names.http2).toContain('connect')
     expect(names.electron).toContain('BrowserWindow')
     for (const specifier of SPECIFIERS) expect(names[specifier]?.length, specifier).toBeGreaterThan(0)
 
@@ -304,7 +307,7 @@ describe('every name a module\'s namespace exports', () => {
     mkdirSync(root, { recursive: true })
     writeFileSync(join(root, 'main.js'), [
       'globalThis.out = {}',
-      "import('zlib').then((zlib) => { globalThis.out.zlib = [typeof zlib.brotliDecompress, typeof zlib.gunzip, zlib.default === require('zlib'), 'brotliDecompress' in zlib] })",
+      "import('http2').then((http2) => { globalThis.out.http2 = [typeof http2.connect, typeof http2.getDefaultSettings, http2.default === require('http2'), 'connect' in http2] })",
       "import('node:events').then((events) => { globalThis.out.events = [typeof events.once, events.default === require('events')] })"
     ].join('\n'))
     const built = await esbuild.build({
@@ -313,7 +316,7 @@ describe('every name a module\'s namespace exports', () => {
     })
     const ran = run([[built.outputFiles[0]?.text ?? '', format]])
     expect(ran.status, ran.stderr).toBe(0)
-    expect(ran.out).toEqual({ zlib: ['function', 'function', true, true], events: ['function', true] })
+    expect(ran.out).toEqual({ http2: ['function', 'function', true, true], events: ['function', true] })
   }, 60_000)
 })
 
@@ -348,7 +351,7 @@ describe('a module of the runtime, in a shared bundle', () => {
   it('is asked for at the first require() or as the importing module starts, never as the bundle loads', async () => {
     const files = {
       'main.js': "globalThis.out = { viaRequire: () => typeof require('fs').readFileSync, viaImport: () => require('./later.js').read }\n",
-      'later.js': "import { brotliDecompress } from 'zlib'\nimport path from 'path'\nexport const read = [typeof brotliDecompress, typeof path.join]\n"
+      'later.js': "import { connect } from 'http2'\nimport path from 'path'\nexport const read = [typeof connect, typeof path.join]\n"
     }
     const probe = (step: string): string => `globalThis.steps = [...(globalThis.steps ?? []), [${step}, [...globalThis.__orivonElectron.runtime.asked]]]\nglobalThis.out.steps = globalThis.steps\n`
     const text = await bundle('lazy', files, 'main.js', SHARED)
@@ -357,7 +360,7 @@ describe('a module of the runtime, in a shared bundle', () => {
     expect((ran.out as { steps: unknown }).steps).toEqual([
       ['loaded', []],
       ['function', ['fs']],
-      [['function', 'function'], ['fs', 'zlib', 'path']]
+      [['function', 'function'], ['fs', 'http2', 'path']]
     ])
   }, 60_000)
 
@@ -390,14 +393,14 @@ describe('a module of the runtime, in a shared bundle', () => {
   }, 60_000)
 
   it('loads where the runtime answers no object for a module, each of its names undefined', async () => {
-    const text = await bundle('no-object', { 'main.js': "import zlib, { brotliDecompress, gunzip } from 'zlib'\nglobalThis.out = [typeof zlib, typeof brotliDecompress, typeof gunzip]\n" }, 'main.js', SHARED)
-    const ran = runBundles(dir, [{ text: "globalThis.__orivonElectron.runtime.define('zlib', undefined)", format: 'iife' }, { text, format: 'iife' }], 'empty')
+    const text = await bundle('no-object', { 'main.js': "import http2, { connect, getDefaultSettings } from 'http2'\nglobalThis.out = [typeof http2, typeof connect, typeof getDefaultSettings]\n" }, 'main.js', SHARED)
+    const ran = runBundles(dir, [{ text: "globalThis.__orivonElectron.runtime.define('http2', undefined)", format: 'iife' }, { text, format: 'iife' }], 'empty')
     expect(ran.status, ran.stderr).toBe(0)
     expect(ran.out).toEqual(['undefined', 'undefined', 'undefined'])
   }, 60_000)
 
   it('gives a name its module exports with no value as such a name, whatever the module object answers for it', async () => {
-    // `stream`'s object has no `compose`; `zlib`'s answers `constants` with a function that refuses by name.
+    // `stream`'s object has no `compose`; `zlib`'s `constants` is the object Node has, whichever way it is read.
     const source = [
       "import * as stream from 'stream'",
       "import { compose, Readable } from 'stream'",
@@ -410,7 +413,7 @@ describe('a module of the runtime, in a shared bundle', () => {
     ].join('\n')
     const carried = run([[await bundle('valueless-carried', { 'main.js': source }, 'main.js', undefined), 'iife']])
     expect(carried.status, carried.stderr).toBe(0)
-    expect(carried.out).toEqual({ stream: [true, true, 'undefined', 'undefined', 'function'], zlib: [true, true, 'undefined', 'undefined', 'function'] })
+    expect(carried.out).toEqual({ stream: [true, true, 'undefined', 'undefined', 'function'], zlib: [true, true, 'object', 'object', 'object'] })
     for (const out of await sharedOut('valueless', source)) expect(out).toEqual(carried.out)
   }, 60_000)
 
