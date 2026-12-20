@@ -10,7 +10,7 @@ import type { Program } from 'acorn'
 /** The identifiers the engine adds to the text begin with this, so no name a script declares can meet one. */
 export const RESERVED_PREFIX = '$ovm'
 
-/** The three lists of names acorn 8.19.0 keeps for each scope, and the sets this parser keeps beside them. */
+/** The three lists of names acorn 8.15.0 keeps for each scope, and the sets this parser keeps beside them. */
 type NameList = 'var' | 'lexical' | 'functions'
 
 interface ParserScope {
