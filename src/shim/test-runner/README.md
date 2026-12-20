@@ -37,6 +37,13 @@ touching the module's singleton or `process`.
 root ends the run one timer tick after its last declared test has reported (and on `beforeExit`, where the runtime emits it). A
 test declared by a timer that fires after that, or by code that awaits something slower than a tick, is not part of the run.
 
+**What a page's `process` is, for a run.** `process.argv` and `process.execArgv` are empty, so the root has no location and no entry
+file, `spec` lists the failed tests with the summary, and a snapshot file needs `setResolveSnapshotPath`. `process.stdout` is a stream
+over the console: every write is one console line (the `dot` reporter's dots arrive one per line), it has no `columns` or
+`getColorDepth`, and a reporter colours its output only when `FORCE_COLOR` is set in `process.env`. The page's `process` emits neither
+`exit` nor `beforeExit`, and `os.hostname()` answers the page's host, which `junit` writes as `hostname`. These are what a page is,
+not gaps the runner waits on to close.
+
 **A page cannot follow an `await`.** Node finds the test a call belongs to by the async id of the code that made it, and its
 async hooks follow every promise. The shim's `async_hooks` carries a context only through the synchronous run of a callback
 (`AsyncResource#runInAsyncScope`), so a `test()`, `it()` or `describe()` called from the synchronous part of a test, suite or hook
