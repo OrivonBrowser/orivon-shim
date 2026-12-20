@@ -3,6 +3,7 @@
 // Electron launch. Messages keep their order, and each hops a microtask, as
 // they would cross a thread.
 
+import { createContext, runInContext } from 'node:vm'
 import { hasJspi, jspiWebAssembly } from '../../../wasi/tests/support/jspi.js'
 import { instantiateFrom } from '../../../wasi-p2/tests/support/component-fixture.js'
 import type { ParentChannel } from '../../../worker/parent.js'
@@ -26,6 +27,7 @@ export class InProcessWorker {
   onmessage: ((event: { data: FromWorker }) => void) | null = null
   onerror: ((event: { preventDefault: () => void }) => void) | null = null
   terminated = false
+  #killed = false
   readonly #handlers: Array<(message: ToWorker) => void> = []
   readonly #scope: ForkScope
 
@@ -44,17 +46,20 @@ export class InProcessWorker {
       if (this.terminated) return
       if (message.type === 'spawn') void runSpawn(message, this.#parent(), jspiWebAssembly, async (glue) => instantiateFrom(await (await fetch(glue)).text(), jspiWebAssembly))
       else if (message.type === 'fork') void runFork(message, this.#parent(), this.#scope, async (url) => { await forkModules.get(url)?.(this.#scope) })
-      else if (message.type === 'thread') void runThread(message, this.#parent(), this.#scope, async (url) => { await threadModules.get(url)?.(this.#scope) })
-      else for (const handler of this.#handlers) handler(message)
+      else if (message.type === 'thread') {
+        // A thread started with `eval: true` runs its string as a script of its own global, so its scope is a real realm: `this`, `var` and `eval` mean what they do in a Worker.
+        if (message.evalSource !== undefined) Object.assign(createContext(this.#scope), { eval: runInContext('eval', this.#scope) })
+        void runThread(message, this.#parent(), this.#scope, async (url) => { await threadModules.get(url)?.(this.#scope) })
+      } else for (const handler of this.#handlers) handler(message)
     })
   }
 
-  terminate (): void { this.terminated = true }
+  terminate (): void { this.terminated = true; this.#killed = true }
 
   #parent (): ParentChannel {
     return {
-      // 'crash' and 'exit' still arrive even once terminated: an uncaught error posts 'crash' then closes the scope (setting terminated) in the same turn, just before 'exit'.
-      post: (message) => { queueMicrotask(() => { if (!this.terminated || message.type === 'exit' || message.type === 'crash') this.onmessage?.({ data: message }) }) },
+      // What the Worker posted before it closed its own scope still arrives, as a real Worker's does: an uncaught error posts 'crash' and then closes (setting terminated) in the same turn, just before 'exit'. Only a Worker its parent terminated says nothing more, but 'exit' and 'crash'.
+      post: (message) => { queueMicrotask(() => { if (!this.#killed || message.type === 'exit' || message.type === 'crash') this.onmessage?.({ data: message }) }) },
       onMessage: (handler) => { this.#handlers.push(handler) }
     }
   }
