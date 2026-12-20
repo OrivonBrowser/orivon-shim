@@ -33,5 +33,6 @@ function guarded<T extends object> (make: (algorithm: string) => T, name: 'sign'
 
 export const createSign = guarded(cryptoBrowserify.createSign, 'sign', 'crypto.Sign#sign')
 export const createVerify = guarded(cryptoBrowserify.createVerify, 'verify', 'crypto.Verify#verify')
-export const Sign = createSign
-export const Verify = createVerify
+// A function of its own each, so that `Sign` and `createSign` can carry different names.
+export const Sign = guarded(cryptoBrowserify.createSign, 'sign', 'crypto.Sign#sign')
+export const Verify = guarded(cryptoBrowserify.createVerify, 'verify', 'crypto.Verify#verify')
