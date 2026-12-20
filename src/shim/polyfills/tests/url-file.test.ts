@@ -6,12 +6,39 @@
 // machine whatever the host, where Node's own default follows the host's platform.
 
 import nodePath from 'node:path'
-import * as nodeUrl from 'node:url'
+import * as hostNodeUrl from 'node:url'
 import { parse as legacyParse } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Buffer as ShimBuffer } from '../buffer.js'
-import { fileURLToPath, fileURLToPathBuffer, pathToFileURL, URLPattern, urlToHttpOptions } from '../url.js'
+import { fileURLToPath, fileURLToPathBuffer, pathToFileURL as pagePathToFileURL, URLPattern, urlToHttpOptions } from '../url.js'
 import url from '../url.js'
+import { asLinuxHost } from '../../tests/support/linux-host.js'
+
+/**
+ * Node's own function, answering as Node on Linux: the file URL host error names the platform Node started on, which
+ * it reads once at start, so a macOS or Windows host's Node says `darwin` or `win32` where Node on Linux says `linux`.
+ * Every other answer, and every other word, is the host Node's.
+ */
+function asNodeOnLinux<F extends (...args: any[]) => unknown> (call: F): F {
+  return ((...args: Parameters<F>) => {
+    try {
+      return call(...args)
+    } catch (error) {
+      const caught = error as Error & { code?: string }
+      if (caught.code === 'ERR_INVALID_FILE_URL_HOST' && process.platform !== 'linux') caught.message = caught.message.replace(` on ${process.platform}`, ' on linux')
+      throw error
+    }
+  }) as F
+}
+const nodeUrl = {
+  ...hostNodeUrl,
+  fileURLToPath: asNodeOnLinux(hostNodeUrl.fileURLToPath),
+  fileURLToPathBuffer: asNodeOnLinux(hostNodeUrl.fileURLToPathBuffer),
+  // A relative or drive-relative path resolves against the working directory, read at each call: both sides read it as
+  // a Linux machine has it (tests/support/linux-host.ts).
+  pathToFileURL: ((path, options) => asLinuxHost(() => hostNodeUrl.pathToFileURL(path, options))) as typeof hostNodeUrl.pathToFileURL
+}
+const pathToFileURL: typeof pagePathToFileURL = (path, options) => asLinuxHost(() => pagePathToFileURL(path, options))
 
 type Windows = boolean | undefined
 const WINDOWS_VALUES: Windows[] = [undefined, true, false]
@@ -101,7 +128,7 @@ describe('url.fileURLToPath', () => {
   it('is the function url.default carries', () => {
     expect(url.fileURLToPath).toBe(fileURLToPath)
     expect(url.fileURLToPathBuffer).toBe(fileURLToPathBuffer)
-    expect(url.pathToFileURL).toBe(pathToFileURL)
+    expect(url.pathToFileURL).toBe(pagePathToFileURL)
     expect(url.urlToHttpOptions).toBe(urlToHttpOptions)
     expect(url.URLPattern).toBe(URLPattern)
   })
