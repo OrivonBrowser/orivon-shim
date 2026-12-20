@@ -23,3 +23,15 @@ export { dot, junit, tap }
 
 /** Node's builtin reporters by the name `--test-reporter` takes, which is how the runner finds the one it was asked for. */
 export const builtinReporters: Readonly<Record<string, unknown>> = Object.freeze({ spec: SpecReporter, dot, tap, junit, lcov: LcovReporter })
+
+/** The `node:test/reporters` module object: `dot`, `junit` and `tap` read as getters and `spec` and `lcov` are plain function values, in Node's order. */
+const reportersModule: { dot: typeof dot, junit: typeof junit, spec: typeof spec, tap: typeof tap, lcov: typeof lcov } = {} as never
+Object.defineProperties(reportersModule, {
+  dot: { configurable: true, enumerable: true, get () { return dot } },
+  junit: { configurable: true, enumerable: true, get () { return junit } },
+  spec: { configurable: true, enumerable: true, value: spec },
+  tap: { configurable: true, enumerable: true, get () { return tap } },
+  lcov: { configurable: true, enumerable: true, value: lcov }
+})
+
+export default reportersModule

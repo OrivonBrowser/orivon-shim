@@ -31,6 +31,7 @@ export class TestFailureError extends Error {
     if (typeof this.stack === 'string') this.stack = this.stack.replace(/^[^\n]*/, `Error [ERR_TEST_FAILURE]: ${this.message}`)
   }
 }
+// orivon:locked-global -- the target is the prototype of the runner's own error class, never a page global; the mark is a symbol, so it needs a computed name
 Object.defineProperty(TestFailureError.prototype, kIsNodeError, { value: true, configurable: true })
 // The class is `Error` to anything that reads its name, as Node's NodeError is.
 Object.defineProperty(TestFailureError, 'name', { value: 'Error', configurable: true })

@@ -88,6 +88,7 @@ function stopTest (timeout: number | null, signal: AbortSignal): Promise<void> &
     }
   }
 
+  // orivon:locked-global -- the target is a promise the runner made, never a page global; the key is the dispose symbol, so it needs a computed name
   Object.defineProperty(promise, SymbolDispose, { value: disposeFunction, configurable: true, writable: true })
   return promise
 }

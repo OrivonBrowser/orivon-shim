@@ -1,0 +1,1647 @@
+[
+ {
+  "type": "test:enqueue",
+  "data": {
+   "nesting": 0,
+   "name": "passing",
+   "type": "test",
+   "line": 5,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "data": {
+   "nesting": 0,
+   "name": "passing",
+   "type": "test",
+   "line": 5,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:enqueue",
+  "data": {
+   "nesting": 0,
+   "name": "failing strictEqual",
+   "type": "test",
+   "line": 6,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:enqueue",
+  "data": {
+   "nesting": 0,
+   "name": "skipped",
+   "type": "test",
+   "line": 7,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:enqueue",
+  "data": {
+   "nesting": 0,
+   "name": "skip with reason",
+   "type": "test",
+   "line": 8,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:enqueue",
+  "data": {
+   "nesting": 0,
+   "name": "todo",
+   "type": "test",
+   "line": 9,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:enqueue",
+  "data": {
+   "nesting": 0,
+   "name": "todo with reason that throws",
+   "type": "test",
+   "line": 10,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:enqueue",
+  "data": {
+   "nesting": 0,
+   "name": "with subtests",
+   "type": "test",
+   "line": 11,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:enqueue",
+  "data": {
+   "nesting": 0,
+   "name": "suite",
+   "type": "suite",
+   "line": 19,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:enqueue",
+  "data": {
+   "nesting": 0,
+   "name": "async rejection",
+   "type": "test",
+   "line": 31,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:enqueue",
+  "data": {
+   "nesting": 0,
+   "name": "callback style",
+   "type": "test",
+   "line": 32,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:enqueue",
+  "data": {
+   "nesting": 0,
+   "name": "plan",
+   "type": "test",
+   "line": 33,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:complete",
+  "data": {
+   "name": "passing",
+   "nesting": 0,
+   "testNumber": 1,
+   "details": {
+    "duration_ms": 1.096695,
+    "type": "test",
+    "passed": true
+   },
+   "line": 5,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:start",
+  "data": {
+   "nesting": 0,
+   "name": "passing",
+   "line": 5,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:pass",
+  "data": {
+   "name": "passing",
+   "nesting": 0,
+   "testNumber": 1,
+   "details": {
+    "duration_ms": 1.096695,
+    "type": "test"
+   },
+   "line": 5,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "data": {
+   "nesting": 0,
+   "name": "failing strictEqual",
+   "type": "test",
+   "line": 6,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:complete",
+  "data": {
+   "name": "failing strictEqual",
+   "nesting": 0,
+   "testNumber": 2,
+   "details": {
+    "duration_ms": 2.736849,
+    "type": "test",
+    "error": {
+     "$error": true,
+     "name": "Error",
+     "message": "Expected values to be strictly equal:\n\n1 !== 2\n",
+     "stack": "Error [ERR_TEST_FAILURE]: Expected values to be strictly equal:\n\n1 !== 2\n",
+     "code": "ERR_TEST_FAILURE",
+     "failureType": "testCodeFailure",
+     "cause": {
+      "$error": true,
+      "name": "AssertionError",
+      "message": "Expected values to be strictly equal:\n\n1 !== 2\n",
+      "stack": "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n\n1 !== 2\n\n    at TestContext.<anonymous> (/fx/suite.test.js:6:44)\n    at Test.runInAsyncScope (node:async_hooks:214:14)\n    at Test.run (node:internal/test_runner/test:1106:25)\n    at Test.processPendingSubtests (node:internal/test_runner/test:788:18)\n    at Test.postRun (node:internal/test_runner/test:1235:19)\n    at Test.run (node:internal/test_runner/test:1163:12)\n    at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)",
+      "generatedMessage": true,
+      "code": "ERR_ASSERTION",
+      "actual": 1,
+      "expected": 2,
+      "operator": "strictEqual",
+      "diff": "simple"
+     }
+    },
+    "passed": false
+   },
+   "line": 6,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:start",
+  "data": {
+   "nesting": 0,
+   "name": "failing strictEqual",
+   "line": 6,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:fail",
+  "data": {
+   "name": "failing strictEqual",
+   "nesting": 0,
+   "testNumber": 2,
+   "details": {
+    "duration_ms": 2.736849,
+    "type": "test",
+    "error": {
+     "$error": true,
+     "name": "Error",
+     "message": "Expected values to be strictly equal:\n\n1 !== 2\n",
+     "stack": "Error [ERR_TEST_FAILURE]: Expected values to be strictly equal:\n\n1 !== 2\n",
+     "code": "ERR_TEST_FAILURE",
+     "failureType": "testCodeFailure",
+     "cause": {
+      "$error": true,
+      "name": "AssertionError",
+      "message": "Expected values to be strictly equal:\n\n1 !== 2\n",
+      "stack": "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n\n1 !== 2\n\n    at TestContext.<anonymous> (/fx/suite.test.js:6:44)\n    at Test.runInAsyncScope (node:async_hooks:214:14)\n    at Test.run (node:internal/test_runner/test:1106:25)\n    at Test.processPendingSubtests (node:internal/test_runner/test:788:18)\n    at Test.postRun (node:internal/test_runner/test:1235:19)\n    at Test.run (node:internal/test_runner/test:1163:12)\n    at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)",
+      "generatedMessage": true,
+      "code": "ERR_ASSERTION",
+      "actual": 1,
+      "expected": 2,
+      "operator": "strictEqual",
+      "diff": "simple"
+     }
+    }
+   },
+   "line": 6,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "data": {
+   "nesting": 0,
+   "name": "skipped",
+   "type": "test",
+   "line": 7,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:complete",
+  "data": {
+   "name": "skipped",
+   "nesting": 0,
+   "testNumber": 3,
+   "details": {
+    "duration_ms": 0.096416,
+    "type": "test",
+    "passed": true
+   },
+   "line": 7,
+   "column": 1,
+   "file": "/fx/suite.test.js",
+   "skip": true
+  }
+ },
+ {
+  "type": "test:start",
+  "data": {
+   "nesting": 0,
+   "name": "skipped",
+   "line": 7,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:pass",
+  "data": {
+   "name": "skipped",
+   "nesting": 0,
+   "testNumber": 3,
+   "details": {
+    "duration_ms": 0.096416,
+    "type": "test"
+   },
+   "line": 7,
+   "column": 1,
+   "file": "/fx/suite.test.js",
+   "skip": true
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "data": {
+   "nesting": 0,
+   "name": "skip with reason",
+   "type": "test",
+   "line": 8,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:complete",
+  "data": {
+   "name": "skip with reason",
+   "nesting": 0,
+   "testNumber": 4,
+   "details": {
+    "duration_ms": 0.141995,
+    "type": "test",
+    "passed": true
+   },
+   "line": 8,
+   "column": 1,
+   "file": "/fx/suite.test.js",
+   "skip": "not now"
+  }
+ },
+ {
+  "type": "test:start",
+  "data": {
+   "nesting": 0,
+   "name": "skip with reason",
+   "line": 8,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:pass",
+  "data": {
+   "name": "skip with reason",
+   "nesting": 0,
+   "testNumber": 4,
+   "details": {
+    "duration_ms": 0.141995,
+    "type": "test"
+   },
+   "line": 8,
+   "column": 1,
+   "file": "/fx/suite.test.js",
+   "skip": "not now"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "data": {
+   "nesting": 0,
+   "name": "todo",
+   "type": "test",
+   "line": 9,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:complete",
+  "data": {
+   "name": "todo",
+   "nesting": 0,
+   "testNumber": 5,
+   "details": {
+    "duration_ms": 0.162975,
+    "type": "test",
+    "passed": true
+   },
+   "line": 9,
+   "column": 1,
+   "file": "/fx/suite.test.js",
+   "todo": true
+  }
+ },
+ {
+  "type": "test:start",
+  "data": {
+   "nesting": 0,
+   "name": "todo",
+   "line": 9,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:pass",
+  "data": {
+   "name": "todo",
+   "nesting": 0,
+   "testNumber": 5,
+   "details": {
+    "duration_ms": 0.162975,
+    "type": "test"
+   },
+   "line": 9,
+   "column": 1,
+   "file": "/fx/suite.test.js",
+   "todo": true
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "data": {
+   "nesting": 0,
+   "name": "todo with reason that throws",
+   "type": "test",
+   "line": 10,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:complete",
+  "data": {
+   "name": "todo with reason that throws",
+   "nesting": 0,
+   "testNumber": 6,
+   "details": {
+    "duration_ms": 0.157404,
+    "type": "test",
+    "error": {
+     "$error": true,
+     "name": "Error",
+     "message": "boom",
+     "stack": "Error [ERR_TEST_FAILURE]: boom",
+     "code": "ERR_TEST_FAILURE",
+     "failureType": "testCodeFailure",
+     "cause": {
+      "$error": true,
+      "name": "Error",
+      "message": "boom",
+      "stack": "Error: boom\n    at TestContext.<anonymous> (/fx/suite.test.js:10:71)\n    at Test.runInAsyncScope (node:async_hooks:214:14)\n    at Test.run (node:internal/test_runner/test:1106:25)\n    at Test.processPendingSubtests (node:internal/test_runner/test:788:18)\n    at Test.postRun (node:internal/test_runner/test:1235:19)\n    at Test.run (node:internal/test_runner/test:1163:12)\n    at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)"
+     }
+    },
+    "passed": false
+   },
+   "line": 10,
+   "column": 1,
+   "file": "/fx/suite.test.js",
+   "todo": "later"
+  }
+ },
+ {
+  "type": "test:start",
+  "data": {
+   "nesting": 0,
+   "name": "todo with reason that throws",
+   "line": 10,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:fail",
+  "data": {
+   "name": "todo with reason that throws",
+   "nesting": 0,
+   "testNumber": 6,
+   "details": {
+    "duration_ms": 0.157404,
+    "type": "test",
+    "error": {
+     "$error": true,
+     "name": "Error",
+     "message": "boom",
+     "stack": "Error [ERR_TEST_FAILURE]: boom",
+     "code": "ERR_TEST_FAILURE",
+     "failureType": "testCodeFailure",
+     "cause": {
+      "$error": true,
+      "name": "Error",
+      "message": "boom",
+      "stack": "Error: boom\n    at TestContext.<anonymous> (/fx/suite.test.js:10:71)\n    at Test.runInAsyncScope (node:async_hooks:214:14)\n    at Test.run (node:internal/test_runner/test:1106:25)\n    at Test.processPendingSubtests (node:internal/test_runner/test:788:18)\n    at Test.postRun (node:internal/test_runner/test:1235:19)\n    at Test.run (node:internal/test_runner/test:1163:12)\n    at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)"
+     }
+    }
+   },
+   "line": 10,
+   "column": 1,
+   "file": "/fx/suite.test.js",
+   "todo": "later"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "data": {
+   "nesting": 0,
+   "name": "with subtests",
+   "type": "test",
+   "line": 11,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:enqueue",
+  "data": {
+   "nesting": 1,
+   "name": "sub a",
+   "type": "test",
+   "line": 12,
+   "column": 11,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "data": {
+   "nesting": 1,
+   "name": "sub a",
+   "type": "test",
+   "line": 12,
+   "column": 11,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:complete",
+  "data": {
+   "name": "sub a",
+   "nesting": 1,
+   "testNumber": 1,
+   "details": {
+    "duration_ms": 0.2162,
+    "type": "test",
+    "passed": true
+   },
+   "line": 12,
+   "column": 11,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:start",
+  "data": {
+   "nesting": 0,
+   "name": "with subtests",
+   "line": 11,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:start",
+  "data": {
+   "nesting": 1,
+   "name": "sub a",
+   "line": 12,
+   "column": 11,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:pass",
+  "data": {
+   "name": "sub a",
+   "nesting": 1,
+   "testNumber": 1,
+   "details": {
+    "duration_ms": 0.2162,
+    "type": "test"
+   },
+   "line": 12,
+   "column": 11,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:enqueue",
+  "data": {
+   "nesting": 1,
+   "name": "sub b",
+   "type": "test",
+   "line": 13,
+   "column": 11,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "data": {
+   "nesting": 1,
+   "name": "sub b",
+   "type": "test",
+   "line": 13,
+   "column": 11,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:complete",
+  "data": {
+   "name": "sub b",
+   "nesting": 1,
+   "testNumber": 2,
+   "details": {
+    "duration_ms": 0.425672,
+    "type": "test",
+    "error": {
+     "$error": true,
+     "name": "Error",
+     "message": "sub failure",
+     "stack": "Error [ERR_TEST_FAILURE]: sub failure\n    at TestContext.<anonymous> (/fx/suite.test.js:13:11)",
+     "code": "ERR_TEST_FAILURE",
+     "failureType": "testCodeFailure",
+     "cause": {
+      "$error": true,
+      "name": "Error",
+      "message": "sub failure",
+      "stack": "Error: sub failure\n    at TestContext.<anonymous> (/fx/suite.test.js:13:39)\n    at Test.runInAsyncScope (node:async_hooks:214:14)\n    at Test.run (node:internal/test_runner/test:1106:25)\n    at Test.start (node:internal/test_runner/test:1003:17)\n    at TestContext.test (node:internal/test_runner/test:378:20)\n    at TestContext.<anonymous> (/fx/suite.test.js:13:11)\n    at async Test.run (node:internal/test_runner/test:1113:7)\n    at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)"
+     }
+    },
+    "passed": false
+   },
+   "line": 13,
+   "column": 11,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:start",
+  "data": {
+   "nesting": 1,
+   "name": "sub b",
+   "line": 13,
+   "column": 11,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:fail",
+  "data": {
+   "name": "sub b",
+   "nesting": 1,
+   "testNumber": 2,
+   "details": {
+    "duration_ms": 0.425672,
+    "type": "test",
+    "error": {
+     "$error": true,
+     "name": "Error",
+     "message": "sub failure",
+     "stack": "Error [ERR_TEST_FAILURE]: sub failure\n    at TestContext.<anonymous> (/fx/suite.test.js:13:11)",
+     "code": "ERR_TEST_FAILURE",
+     "failureType": "testCodeFailure",
+     "cause": {
+      "$error": true,
+      "name": "Error",
+      "message": "sub failure",
+      "stack": "Error: sub failure\n    at TestContext.<anonymous> (/fx/suite.test.js:13:39)\n    at Test.runInAsyncScope (node:async_hooks:214:14)\n    at Test.run (node:internal/test_runner/test:1106:25)\n    at Test.start (node:internal/test_runner/test:1003:17)\n    at TestContext.test (node:internal/test_runner/test:378:20)\n    at TestContext.<anonymous> (/fx/suite.test.js:13:11)\n    at async Test.run (node:internal/test_runner/test:1113:7)\n    at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)"
+     }
+    }
+   },
+   "line": 13,
+   "column": 11,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:enqueue",
+  "data": {
+   "nesting": 1,
+   "name": "sub c",
+   "type": "test",
+   "line": 14,
+   "column": 11,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "data": {
+   "nesting": 1,
+   "name": "sub c",
+   "type": "test",
+   "line": 14,
+   "column": 11,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:enqueue",
+  "data": {
+   "nesting": 2,
+   "name": "deep",
+   "type": "test",
+   "line": 15,
+   "column": 13,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "data": {
+   "nesting": 2,
+   "name": "deep",
+   "type": "test",
+   "line": 15,
+   "column": 13,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:complete",
+  "data": {
+   "name": "deep",
+   "nesting": 2,
+   "testNumber": 1,
+   "details": {
+    "duration_ms": 0.161352,
+    "type": "test",
+    "passed": true
+   },
+   "line": 15,
+   "column": 13,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:start",
+  "data": {
+   "nesting": 1,
+   "name": "sub c",
+   "line": 14,
+   "column": 11,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:start",
+  "data": {
+   "nesting": 2,
+   "name": "deep",
+   "line": 15,
+   "column": 13,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:pass",
+  "data": {
+   "name": "deep",
+   "nesting": 2,
+   "testNumber": 1,
+   "details": {
+    "duration_ms": 0.161352,
+    "type": "test"
+   },
+   "line": 15,
+   "column": 13,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:complete",
+  "data": {
+   "name": "sub c",
+   "nesting": 1,
+   "testNumber": 3,
+   "details": {
+    "duration_ms": 0.639984,
+    "type": "test",
+    "passed": true
+   },
+   "line": 14,
+   "column": 11,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:plan",
+  "data": {
+   "nesting": 2,
+   "count": 1,
+   "line": 14,
+   "column": 11,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:pass",
+  "data": {
+   "name": "sub c",
+   "nesting": 1,
+   "testNumber": 3,
+   "details": {
+    "duration_ms": 0.639984,
+    "type": "test"
+   },
+   "line": 14,
+   "column": 11,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:diagnostic",
+  "data": {
+   "nesting": 1,
+   "message": "hello diagnostic",
+   "level": "info",
+   "line": 14,
+   "column": 11,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:complete",
+  "data": {
+   "name": "with subtests",
+   "nesting": 0,
+   "testNumber": 7,
+   "details": {
+    "duration_ms": 2.186948,
+    "type": "test",
+    "error": {
+     "$error": true,
+     "name": "Error",
+     "message": "1 subtest failed",
+     "stack": "Error [ERR_TEST_FAILURE]: 1 subtest failed",
+     "code": "ERR_TEST_FAILURE",
+     "failureType": "subtestsFailed",
+     "cause": "1 subtest failed"
+    },
+    "passed": false
+   },
+   "line": 11,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:plan",
+  "data": {
+   "nesting": 1,
+   "count": 3,
+   "line": 11,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:fail",
+  "data": {
+   "name": "with subtests",
+   "nesting": 0,
+   "testNumber": 7,
+   "details": {
+    "duration_ms": 2.186948,
+    "type": "test",
+    "error": {
+     "$error": true,
+     "name": "Error",
+     "message": "1 subtest failed",
+     "stack": "Error [ERR_TEST_FAILURE]: 1 subtest failed",
+     "code": "ERR_TEST_FAILURE",
+     "failureType": "subtestsFailed",
+     "cause": "1 subtest failed"
+    }
+   },
+   "line": 11,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "data": {
+   "nesting": 0,
+   "name": "suite",
+   "type": "test",
+   "line": 19,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:enqueue",
+  "data": {
+   "nesting": 1,
+   "name": "first",
+   "type": "test",
+   "line": 24,
+   "column": 3,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "data": {
+   "nesting": 1,
+   "name": "first",
+   "type": "test",
+   "line": 24,
+   "column": 3,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:enqueue",
+  "data": {
+   "nesting": 1,
+   "name": "second",
+   "type": "test",
+   "line": 25,
+   "column": 3,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:enqueue",
+  "data": {
+   "nesting": 1,
+   "name": "inner",
+   "type": "suite",
+   "line": 26,
+   "column": 3,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:complete",
+  "data": {
+   "name": "first",
+   "nesting": 1,
+   "testNumber": 1,
+   "details": {
+    "duration_ms": 0.465767,
+    "type": "test",
+    "passed": true
+   },
+   "line": 24,
+   "column": 3,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:start",
+  "data": {
+   "nesting": 0,
+   "name": "suite",
+   "line": 19,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:start",
+  "data": {
+   "nesting": 1,
+   "name": "first",
+   "line": 24,
+   "column": 3,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:pass",
+  "data": {
+   "name": "first",
+   "nesting": 1,
+   "testNumber": 1,
+   "details": {
+    "duration_ms": 0.465767,
+    "type": "test"
+   },
+   "line": 24,
+   "column": 3,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "data": {
+   "nesting": 1,
+   "name": "second",
+   "type": "suite",
+   "line": 25,
+   "column": 3,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:complete",
+  "data": {
+   "name": "second",
+   "nesting": 1,
+   "testNumber": 2,
+   "details": {
+    "duration_ms": 1.663108,
+    "type": "test",
+    "error": {
+     "$error": true,
+     "name": "Error",
+     "message": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  {\n+   a: 1\n-   a: 2\n  }\n",
+     "stack": "Error [ERR_TEST_FAILURE]: Expected values to be strictly deep-equal:\n+ actual - expected\n\n  {\n+   a: 1\n-   a: 2\n  }\n",
+     "code": "ERR_TEST_FAILURE",
+     "failureType": "testCodeFailure",
+     "cause": {
+      "$error": true,
+      "name": "AssertionError",
+      "message": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  {\n+   a: 1\n-   a: 2\n  }\n",
+      "stack": "AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:\n+ actual - expected\n\n  {\n+   a: 1\n-   a: 2\n  }\n\n    at TestContext.<anonymous> (/fx/suite.test.js:25:31)\n    at Test.runInAsyncScope (node:async_hooks:214:14)\n    at Test.run (node:internal/test_runner/test:1106:25)\n    at async Suite.processPendingSubtests (node:internal/test_runner/test:788:7)",
+      "generatedMessage": true,
+      "code": "ERR_ASSERTION",
+      "actual": {
+       "a": 1
+      },
+      "expected": {
+       "a": 2
+      },
+      "operator": "deepStrictEqual",
+      "diff": "simple"
+     }
+    },
+    "passed": false
+   },
+   "line": 25,
+   "column": 3,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:start",
+  "data": {
+   "nesting": 1,
+   "name": "second",
+   "line": 25,
+   "column": 3,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:fail",
+  "data": {
+   "name": "second",
+   "nesting": 1,
+   "testNumber": 2,
+   "details": {
+    "duration_ms": 1.663108,
+    "type": "test",
+    "error": {
+     "$error": true,
+     "name": "Error",
+     "message": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  {\n+   a: 1\n-   a: 2\n  }\n",
+     "stack": "Error [ERR_TEST_FAILURE]: Expected values to be strictly deep-equal:\n+ actual - expected\n\n  {\n+   a: 1\n-   a: 2\n  }\n",
+     "code": "ERR_TEST_FAILURE",
+     "failureType": "testCodeFailure",
+     "cause": {
+      "$error": true,
+      "name": "AssertionError",
+      "message": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  {\n+   a: 1\n-   a: 2\n  }\n",
+      "stack": "AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:\n+ actual - expected\n\n  {\n+   a: 1\n-   a: 2\n  }\n\n    at TestContext.<anonymous> (/fx/suite.test.js:25:31)\n    at Test.runInAsyncScope (node:async_hooks:214:14)\n    at Test.run (node:internal/test_runner/test:1106:25)\n    at async Suite.processPendingSubtests (node:internal/test_runner/test:788:7)",
+      "generatedMessage": true,
+      "code": "ERR_ASSERTION",
+      "actual": {
+       "a": 1
+      },
+      "expected": {
+       "a": 2
+      },
+      "operator": "deepStrictEqual",
+      "diff": "simple"
+     }
+    }
+   },
+   "line": 25,
+   "column": 3,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "data": {
+   "nesting": 1,
+   "name": "inner",
+   "type": "suite",
+   "line": 26,
+   "column": 3,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:enqueue",
+  "data": {
+   "nesting": 2,
+   "name": "inner test",
+   "type": "test",
+   "line": 27,
+   "column": 5,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "data": {
+   "nesting": 2,
+   "name": "inner test",
+   "type": "test",
+   "line": 27,
+   "column": 5,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:enqueue",
+  "data": {
+   "nesting": 2,
+   "name": "inner skip",
+   "type": "test",
+   "line": 28,
+   "column": 8,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:complete",
+  "data": {
+   "name": "inner test",
+   "nesting": 2,
+   "testNumber": 1,
+   "details": {
+    "duration_ms": 0.138614,
+    "type": "test",
+    "passed": true
+   },
+   "line": 27,
+   "column": 5,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:start",
+  "data": {
+   "nesting": 1,
+   "name": "inner",
+   "line": 26,
+   "column": 3,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:start",
+  "data": {
+   "nesting": 2,
+   "name": "inner test",
+   "line": 27,
+   "column": 5,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:pass",
+  "data": {
+   "name": "inner test",
+   "nesting": 2,
+   "testNumber": 1,
+   "details": {
+    "duration_ms": 0.138614,
+    "type": "test"
+   },
+   "line": 27,
+   "column": 5,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "data": {
+   "nesting": 2,
+   "name": "inner skip",
+   "type": "suite",
+   "line": 28,
+   "column": 8,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:complete",
+  "data": {
+   "name": "inner skip",
+   "nesting": 2,
+   "testNumber": 2,
+   "details": {
+    "duration_ms": 8.477725,
+    "type": "test",
+    "passed": true
+   },
+   "line": 28,
+   "column": 8,
+   "file": "/fx/suite.test.js",
+   "skip": true
+  }
+ },
+ {
+  "type": "test:start",
+  "data": {
+   "nesting": 2,
+   "name": "inner skip",
+   "line": 28,
+   "column": 8,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:pass",
+  "data": {
+   "name": "inner skip",
+   "nesting": 2,
+   "testNumber": 2,
+   "details": {
+    "duration_ms": 8.477725,
+    "type": "test"
+   },
+   "line": 28,
+   "column": 8,
+   "file": "/fx/suite.test.js",
+   "skip": true
+  }
+ },
+ {
+  "type": "test:complete",
+  "data": {
+   "name": "inner",
+   "nesting": 1,
+   "testNumber": 3,
+   "details": {
+    "duration_ms": 8.816961,
+    "type": "suite",
+    "passed": true
+   },
+   "line": 26,
+   "column": 3,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:plan",
+  "data": {
+   "nesting": 2,
+   "count": 2,
+   "line": 26,
+   "column": 3,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:pass",
+  "data": {
+   "name": "inner",
+   "nesting": 1,
+   "testNumber": 3,
+   "details": {
+    "duration_ms": 8.816961,
+    "type": "suite"
+   },
+   "line": 26,
+   "column": 3,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:complete",
+  "data": {
+   "name": "suite",
+   "nesting": 0,
+   "testNumber": 8,
+   "details": {
+    "duration_ms": 14.88255,
+    "type": "suite",
+    "error": {
+     "$error": true,
+     "name": "Error",
+     "message": "1 subtest failed",
+     "stack": "Error [ERR_TEST_FAILURE]: 1 subtest failed",
+     "code": "ERR_TEST_FAILURE",
+     "failureType": "subtestsFailed",
+     "cause": "1 subtest failed"
+    },
+    "passed": false
+   },
+   "line": 19,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:plan",
+  "data": {
+   "nesting": 1,
+   "count": 3,
+   "line": 19,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:fail",
+  "data": {
+   "name": "suite",
+   "nesting": 0,
+   "testNumber": 8,
+   "details": {
+    "duration_ms": 14.88255,
+    "type": "suite",
+    "error": {
+     "$error": true,
+     "name": "Error",
+     "message": "1 subtest failed",
+     "stack": "Error [ERR_TEST_FAILURE]: 1 subtest failed",
+     "code": "ERR_TEST_FAILURE",
+     "failureType": "subtestsFailed",
+     "cause": "1 subtest failed"
+    }
+   },
+   "line": 19,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "data": {
+   "nesting": 0,
+   "name": "async rejection",
+   "type": "test",
+   "line": 31,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:complete",
+  "data": {
+   "name": "async rejection",
+   "nesting": 0,
+   "testNumber": 9,
+   "details": {
+    "duration_ms": 0.151097,
+    "type": "test",
+    "error": {
+     "$error": true,
+     "name": "Error",
+     "message": "async boom",
+     "stack": "Error [ERR_TEST_FAILURE]: async boom",
+     "code": "ERR_TEST_FAILURE",
+     "failureType": "testCodeFailure",
+     "cause": {
+      "$error": true,
+      "name": "TypeError",
+      "message": "async boom",
+      "stack": "TypeError: async boom\n    at TestContext.<anonymous> (/fx/suite.test.js:31:45)\n    at Test.runInAsyncScope (node:async_hooks:214:14)\n    at Test.run (node:internal/test_runner/test:1106:25)\n    at Test.processPendingSubtests (node:internal/test_runner/test:788:18)\n    at Suite.postRun (node:internal/test_runner/test:1235:19)\n    at Suite.run (node:internal/test_runner/test:1533:10)\n    at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)"
+     }
+    },
+    "passed": false
+   },
+   "line": 31,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:start",
+  "data": {
+   "nesting": 0,
+   "name": "async rejection",
+   "line": 31,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:fail",
+  "data": {
+   "name": "async rejection",
+   "nesting": 0,
+   "testNumber": 9,
+   "details": {
+    "duration_ms": 0.151097,
+    "type": "test",
+    "error": {
+     "$error": true,
+     "name": "Error",
+     "message": "async boom",
+     "stack": "Error [ERR_TEST_FAILURE]: async boom",
+     "code": "ERR_TEST_FAILURE",
+     "failureType": "testCodeFailure",
+     "cause": {
+      "$error": true,
+      "name": "TypeError",
+      "message": "async boom",
+      "stack": "TypeError: async boom\n    at TestContext.<anonymous> (/fx/suite.test.js:31:45)\n    at Test.runInAsyncScope (node:async_hooks:214:14)\n    at Test.run (node:internal/test_runner/test:1106:25)\n    at Test.processPendingSubtests (node:internal/test_runner/test:788:18)\n    at Suite.postRun (node:internal/test_runner/test:1235:19)\n    at Suite.run (node:internal/test_runner/test:1533:10)\n    at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)"
+     }
+    }
+   },
+   "line": 31,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "data": {
+   "nesting": 0,
+   "name": "callback style",
+   "type": "test",
+   "line": 32,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:complete",
+  "data": {
+   "name": "callback style",
+   "nesting": 0,
+   "testNumber": 10,
+   "details": {
+    "duration_ms": 5.01571,
+    "type": "test",
+    "passed": true
+   },
+   "line": 32,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:start",
+  "data": {
+   "nesting": 0,
+   "name": "callback style",
+   "line": 32,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:pass",
+  "data": {
+   "name": "callback style",
+   "nesting": 0,
+   "testNumber": 10,
+   "details": {
+    "duration_ms": 5.01571,
+    "type": "test"
+   },
+   "line": 32,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "data": {
+   "nesting": 0,
+   "name": "plan",
+   "type": "test",
+   "line": 33,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:complete",
+  "data": {
+   "name": "plan",
+   "nesting": 0,
+   "testNumber": 11,
+   "details": {
+    "duration_ms": 0.806235,
+    "type": "test",
+    "passed": true
+   },
+   "line": 33,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:start",
+  "data": {
+   "nesting": 0,
+   "name": "plan",
+   "line": 33,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:pass",
+  "data": {
+   "name": "plan",
+   "nesting": 0,
+   "testNumber": 11,
+   "details": {
+    "duration_ms": 0.806235,
+    "type": "test"
+   },
+   "line": 33,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:plan",
+  "data": {
+   "nesting": 0,
+   "count": 11,
+   "line": 1,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:diagnostic",
+  "data": {
+   "nesting": 0,
+   "message": "tests 18",
+   "level": "info",
+   "line": 1,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:diagnostic",
+  "data": {
+   "nesting": 0,
+   "message": "suites 2",
+   "level": "info",
+   "line": 1,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:diagnostic",
+  "data": {
+   "nesting": 0,
+   "message": "pass 8",
+   "level": "info",
+   "line": 1,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:diagnostic",
+  "data": {
+   "nesting": 0,
+   "message": "fail 5",
+   "level": "info",
+   "line": 1,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:diagnostic",
+  "data": {
+   "nesting": 0,
+   "message": "cancelled 0",
+   "level": "info",
+   "line": 1,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:diagnostic",
+  "data": {
+   "nesting": 0,
+   "message": "skipped 3",
+   "level": "info",
+   "line": 1,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:diagnostic",
+  "data": {
+   "nesting": 0,
+   "message": "todo 2",
+   "level": "info",
+   "line": 1,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:diagnostic",
+  "data": {
+   "nesting": 0,
+   "message": "duration_ms 38.866316",
+   "level": "info",
+   "line": 1,
+   "column": 1,
+   "file": "/fx/suite.test.js"
+  }
+ },
+ {
+  "type": "test:summary",
+  "data": {
+   "success": false,
+   "counts": {
+    "tests": 18,
+    "failed": 5,
+    "passed": 8,
+    "cancelled": 0,
+    "skipped": 3,
+    "todo": 2,
+    "topLevel": 11,
+    "suites": 2
+   },
+   "duration_ms": 38.866316,
+   "file": "/fx/suite.test.js"
+  }
+ }
+]
