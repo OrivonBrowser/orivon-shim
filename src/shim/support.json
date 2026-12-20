@@ -1385,9 +1385,23 @@
         },
         {
           "level": "partial",
-          "members": ["callbackify", "deprecate", "debuglog", "isDeepStrictEqual"],
-          "note": "`callbackify` passes a falsy rejection as `null`. `deprecate` warns once through `console.error`, never `process.emitWarning`. `debuglog` is active only if `NODE_DEBUG` matched when the module loaded. `isDeepStrictEqual` returns `true` for two different `URL`s and two `WeakSet`s.",
-          "report": "small differences in warnings and deep equality",
+          "members": ["debuglog"],
+          "note": "`debuglog` is active only if `NODE_DEBUG` matched when the module loaded.",
+          "report": "active only if NODE_DEBUG matched at load",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["isDeepStrictEqual"],
+          "note": "`isDeepStrictEqual` returns `true` for two different `URL`s and two `WeakSet`s.",
+          "report": "equal for two different URLs or two WeakSets",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["callbackify", "deprecate"],
+          "note": "`callbackify` passes a falsy rejection as `null`. `deprecate` warns once through `console.error`, never `process.emitWarning`.",
+          "report": "a falsy rejection is null, the warning is console.error",
           "absent": false
         },
         {
@@ -1413,11 +1427,45 @@
         },
         {
           "level": "unsupported",
+          "members": ["formatWithOptions", "stripVTControlCharacters", "styleText", "debug"],
+          "note": "Each reads as a function that refuses when called, so a test such as `if (util.styleText)` is true and the call then refuses.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["MIMEType", "MIMEParams", "diff", "parseEnv"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["getCallSites"],
+          "note": "`getCallSites` reads the stack text the page's engine writes, so a position is the line and column of the script the page loaded (a bundle), `scriptId` is a number this build gives each script, and no more frames come back than the page's `Error.stackTraceLimit` allows, which this build never changes. A function V8 named from an assignment to a capitalised object (`Foo.run = function () {}`) reads as `run`. `options.sourceMap` is checked and has no effect: the page has no source map to read.",
+          "report": "positions are the bundle's, no script ids",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["setTraceSigInt"],
+          "note": "`setTraceSigInt` checks where it is called (a thread refuses, as in Node) and keeps nothing: no SIGINT reaches a page.",
+          "report": "does nothing: no SIGINT reaches a page",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["parseArgs"],
+          "note": "Each reads as a function that refuses when called, so a test such as `if (util.styleText)` is true and the call then refuses.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
           "members": [
-            "formatWithOptions", "stripVTControlCharacters", "styleText", "toUSVString", "parseArgs",
-            "parseEnv", "getSystemErrorName", "getSystemErrorMap", "getSystemErrorMessage", "getCallSites",
-            "diff", "setTraceSigInt", "MIMEType", "MIMEParams", "aborted", "transferableAbortController",
-            "transferableAbortSignal", "debug", "_errnoException", "_exceptionWithHostPort"
+            "toUSVString", "getSystemErrorName", "getSystemErrorMap", "getSystemErrorMessage", "aborted",
+            "transferableAbortController", "transferableAbortSignal", "_errnoException",
+            "_exceptionWithHostPort"
           ],
           "note": "Each reads as a function that refuses when called, so a test such as `if (util.styleText)` is true and the call then refuses.",
           "report": "not built: a call throws by name",
@@ -1474,8 +1522,15 @@
         },
         {
           "level": "unsupported",
-          "members": ["isCryptoKey", "isFloat16Array", "isKeyObject"],
+          "members": ["isCryptoKey", "isFloat16Array"],
           "note": "Refuse by name.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["isKeyObject"],
+          "note": "Refuses by name.",
           "report": "not built: a call throws by name",
           "absent": false
         }
@@ -1735,7 +1790,7 @@
         {
           "level": "full",
           "members": ["cwd", "emit"],
-          "note": "`cwd` returns the site's private folder, `/orivon/app`.",
+          "note": "`cwd` returns the working directory: the site's private folder, `/orivon/app`, until `chdir` moves it. A forked child starts in the directory its `cwd` option names.",
           "report": "",
           "absent": false
         },
@@ -1747,23 +1802,23 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["emitWarning"],
-          "note": "Emits `'warning'`, else `console.warn`: not Node's `(node:PID) Warning:` line, and with no once-per-code deduplication.",
-          "report": "warnings print through console.warn",
+          "note": "There is no once-per-code deduplication here, and none in Node's own `emitWarning` either: a warning with a code prints each time it is emitted.",
+          "report": "",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["hrtime", "uptime"],
-          "note": "Read `performance.now()`: the origin is the page's navigation start, and `uptime()` counts from document start.",
-          "report": "timing counts from page load",
+          "note": "Counted from `performance.timeOrigin` plus `performance.now()` in whole microseconds, so a reading is epoch-based and equal across a page and its workers, where Node's starts at an arbitrary point; nanoseconds are a multiple of 1000 and the resolution is the platform's, which a browser may coarsen. `uptime()` counts seconds from the page's time origin.",
+          "report": "readings are epoch-based, at the platform's resolution",
           "absent": false
         },
         {
           "level": "different",
           "members": ["exit"],
-          "note": "Ends a forked child. On a page it emits `'exit'` and then throws.",
+          "note": "Ends a forked child or a thread, with the exit code Node gives. On a page it emits `'exit'` once and then throws: an app tab cannot end its own process.",
           "report": "throws after emitting exit",
           "absent": false
         },
@@ -1796,10 +1851,10 @@
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["release", "versions"],
-          "note": "`release` is `{ name: 'node' }` and `versions` holds `node` alone.",
-          "report": "only the node entry is filled",
+          "level": "different",
+          "members": ["versions", "config", "features", "moduleLoadList"],
+          "note": "Node 24.11.1's own values, recorded from Node: they describe Node's build (`v8`, `uv`, `openssl`, `modules` and `napi` among its 27 `versions`), not the engine that runs the page. `versions` has no `electron` or `chrome`, `features.inspector` is `false` because the page has no inspector, `config` is frozen at every depth as Node freezes it, and `moduleLoadList` is the list a fresh CommonJS program has. Node's four are read-only properties; here they are plain properties an app may replace, as every other global the page gets is.",
+          "report": "describes Node's build, not the page's engine",
           "absent": false
         },
         {
@@ -1810,84 +1865,209 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["stdout", "stderr"],
-          "note": "An object with `fd`, `isTTY: false` and `write` only. Each `write` is one console call.",
-          "report": "writes go to the page console",
+          "note": "Writable streams of the page's `stream` module (`write` with a callback, `end`, `cork`, a `pipe` target, `writableLength`, `destroy`, `_isStdio`, `fd`), or small stand-ins with the same members until that module loads, which then become the streams in place. Each chunk is one console line, stdout through `console.log` and stderr through `console.error`, with its trailing newline dropped. They are no file descriptors and no terminal: `isTTY` is `undefined`, as for a file.",
+          "report": "writes become console lines, not descriptors",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["exitCode"],
-          "note": "A plain data property, initially `undefined`, read back by `process.exit()`.",
-          "report": "a plain property that nothing enforces",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["send", "disconnect", "connected", "stdin"],
-          "note": "Only in a forked child. On a page they read `undefined`.",
-          "report": "only in a forked child",
+          "level": "full",
+          "members": ["send", "disconnect", "connected"],
+          "note": "Present where Node has an IPC channel: in a forked child. On a page they read `undefined`, as in a Node process started with no channel.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["stdin"],
+          "note": "A `Readable` of the page's `stream` module (a small stand-in until that module loads) that is already at its end, as Node's is on `/dev/null`: the first read ends it and no data comes. A forked child has an input of its own.",
+          "report": "an input that is already at its end",
           "absent": false
         },
         {
           "level": "unsupported",
-          "members": ["abort", "chdir", "kill", "execve", "reallyExit", "ref", "unref"],
-          "note": "Ending or moving the process. Each reads `undefined`.",
+          "members": ["execve"],
+          "note": "A Node process replaces itself with another program image; a page has none to replace. It reads `undefined`, as `execve` does in Node on Windows.",
           "report": "reads undefined, so a call is a TypeError",
           "absent": true
         },
         {
-          "level": "unsupported",
+          "level": "different",
+          "members": ["chdir"],
+          "note": "Keeps a working directory for the realm, which `cwd()` answers and a relative fs path follows, and a `..` never leaves the site's folder. A directory outside it fails `EACCES`, as every fs path there does. Where the synchronous fs is there it checks the directory (`ENOENT`, `ENOTDIR`, worded as Node words them); where it is not, the directory is taken as given. `fs.glob` and `fs.cp` still read a relative path from the site's folder.",
+          "report": "a folder outside the site fails EACCES",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["kill", "_kill"],
+          "note": "Node's checks and errors (`ERR_INVALID_ARG_TYPE`, `ERR_UNKNOWN_SIGNAL`, `ESRCH`, `EINVAL`), signal 0 only asking whether the pid exists. Pid 1, the page itself, runs the signal's listeners later, as Node does; with none, a signal that ends a Node process ends the program: on a page that throws, in a forked child or a thread it ends the child with that signal and no `'exit'` event. A pid `child_process` handed out ends that child, whatever the signal (a Worker cannot handle one), and only in the realm that started it. No other pid exists, so `ESRCH`.",
+          "report": "signals reach only this page's own children",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["abort", "reallyExit"],
+          "note": "A forked child or a thread ends: with the signal `SIGABRT` and no exit code (`abort`), or with the code and no `'exit'` event (`reallyExit`, which `exit` calls last). On a page both throw, as `exit` does. There is no core dump.",
+          "report": "throws on a page, ends a forked child",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["ref", "unref"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
           "members": [
             "cpuUsage", "threadCpuUsage", "resourceUsage", "availableMemory", "constrainedMemory"
           ],
-          "note": "Usage and memory. Each reads `undefined`.",
-          "report": "reads undefined, so a call is a TypeError",
-          "absent": true
+          "note": "A page cannot read its CPU time: `cpuUsage` and `threadCpuUsage` answer the microseconds since the realm started as `user`, with `system` 0, so they never decrease and say nothing of what ran. `resourceUsage` adds Node's other fourteen keys: `maxRSS` from the engine's heap reading where it has one, the rest 0. `availableMemory` is the heap the engine may still grow into, else the browser's rounded device memory, else a large finite number; `constrainedMemory` is what Node answers with no limit, 2 ** 64. The argument checks and their messages are Node's.",
+          "report": "the page cannot read its CPU time or free memory",
+          "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": [
             "getuid", "geteuid", "getgid", "getegid", "getgroups", "setuid", "seteuid", "setgid", "setegid",
             "setgroups", "initgroups"
           ],
-          "note": "Users and groups. Each reads `undefined`.",
-          "report": "reads undefined, so a call is a TypeError",
-          "absent": true
+          "note": "The page is a user who is not root: `getuid`, `geteuid`, `getgid` and `getegid` answer 1000 and `getgroups` `[1000]`, the ids `os.userInfo()` gives. The setters answer as Node does for such a user: the own id or name changes nothing, any other id throws `EPERM, Operation not permitted`, `setgroups` and `initgroups` always end in `EPERM`, and an argument that is not an id throws Node's `ERR_INVALID_ARG_TYPE` or `ERR_OUT_OF_RANGE`. The shim knows two names, `root` and `user`, so any other name throws `ERR_UNKNOWN_CREDENTIAL`, and a number is taken to be an existing id except 4294967295, where Node asks the system.",
+          "report": "answers as a user who is not root",
+          "absent": false
         },
         {
-          "level": "unsupported",
-          "members": [
-            "binding", "getBuiltinModule", "loadEnvFile", "openStdin", "getActiveResourcesInfo",
-            "setUncaughtExceptionCaptureCallback", "hasUncaughtExceptionCaptureCallback",
-            "setSourceMapsEnabled"
-          ],
-          "note": "Each reads `undefined`.",
-          "report": "reads undefined, so a call is a TypeError",
-          "absent": true
+          "level": "different",
+          "members": ["setSourceMapsEnabled", "sourceMapsEnabled"],
+          "note": "A validated flag, kept where the `module` source-map functions keep it. Nothing maps a stack, so `error.stack` is never rewritten.",
+          "report": "a flag is kept, nothing maps a stack",
+          "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": [
-            "_debugEnd", "_debugProcess", "_disconnect", "_fatalException", "_getActiveHandles",
-            "_getActiveRequests", "_kill", "_linkedBinding", "_rawDebug", "_send",
-            "_startProfilerIdleNotifier", "_stopProfilerIdleNotifier", "_tickCallback"
+            "openStdin", "setUncaughtExceptionCaptureCallback", "hasUncaughtExceptionCaptureCallback"
           ],
-          "note": "Node internals. Each reads `undefined`.",
-          "report": "reads undefined, so a call is a TypeError",
-          "absent": true
+          "note": "`openStdin` resumes `process.stdin`, which ends at once on a page. The capture callback takes every error the page's process reports (a tick, an immediate, an unhandled rejection) after the `'uncaughtExceptionMonitor'` event and in place of the `'uncaughtException'` listeners, as in Node; an error the callback throws is reported to the page, where Node exits with code 7.",
+          "report": "an unhandled error is reported to the page, not fatal",
+          "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "partial",
+          "members": ["binding", "getBuiltinModule", "loadEnvFile"],
+          "note": "`binding` answers `config` and, where the polyfills holding them are in the bundle, `constants` (its `crypto` and `zlib` groups are the tables of those two modules), `util` and the `os` functions a page can give; every other name, `natives` and `fs` among them, throws Node's `Error: No such module`. `getBuiltinModule` returns the module for an id Node has, with or without `node:` (`sqlite`, `test`, `sea` and `test/reporters` only with it), from the registry a run-time `require` answers from: it holds nothing the bundle did not load, so `child_process`, `wasi`, `worker_threads` and the modules that are missing answer `undefined` until imported, and so does a page whose bundle never loads that registry. `loadEnvFile` reads the file with the synchronous `fs` and parses it as `util.parseEnv` does; a page without the synchronous twin, or whose bundle holds no `fs`, cannot read the file.",
+          "report": "only what the bundle's modules can answer",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["getActiveResourcesInfo"],
+          "note": "Lists `'Timeout'` and `'Immediate'` for each of the shim's own that is still ref'd, and the kind a module registered for what it started (a child process is `'ProcessWrap'`, a `worker_threads` Worker `'MessagePort'` while it is ref'd and has a `'message'` listener, as Node lists its port), requests first and then handles, as Node orders them. It knows only what the shim started: an unref'd timer of a forked child, which has its own timer functions, is still listed.",
+          "report": "lists only what the shim started",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["_disconnect", "_send"],
+          "note": "The functions `send` and `disconnect` call, present where Node has an IPC channel: in a forked child. On a page they read `undefined`.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["_fatalException", "_rawDebug"],
+          "note": "`_fatalException(error, fromPromise)` runs the monitor event, then the capture callback or the `'uncaughtException'` listeners, and answers whether one took the error; when none did it does not end the page, where Node exits. `_rawDebug` writes its arguments to `console.error` at once, never through `process.stderr`, formatted by the page's `util.format` when the `util` module is loaded and joined with spaces when it is not.",
+          "report": "does not end the page; writes to the console",
+          "absent": false
+        },
+        {
+          "level": "different",
           "members": [
-            "_events", "_eventsCount", "_exiting", "_handleQueue", "_maxListeners", "_pendingMessage",
-            "_preload_modules", "allowedNodeEnvironmentFlags", "argv0", "channel", "config", "debugPort",
-            "domain", "features", "finalization", "moduleLoadList", "report", "sourceMapsEnabled"
+            "_debugEnd", "_debugProcess", "_getActiveHandles", "_getActiveRequests", "_tickCallback"
           ],
-          "note": "Each reads `undefined`.",
-          "report": "reads undefined",
-          "absent": true
+          "note": "`_debugProcess` checks that it was given a pid and signals nothing, and `_debugEnd` does nothing: there is no inspector. `_getActiveHandles` and `_getActiveRequests` return the owners of what a module registered, as `getActiveResourcesInfo` does, and no timer. `_tickCallback` does nothing: the tick queue is the microtask queue, which a script cannot drain by hand.",
+          "report": "no inspector, and only what the shim started",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["_linkedBinding", "_startProfilerIdleNotifier", "_stopProfilerIdleNotifier"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["_events", "_eventsCount", "_exiting"],
+          "note": "The emitter keeps Node's layout, with the `newListener`, `removeListener` and `warning` listeners Node registers. `prependListener`, `prependOnceListener`, `eventNames`, `rawListeners` and `setMaxListeners` are Node's, over it.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["_maxListeners"],
+          "note": "Holds what `setMaxListeners` set, `undefined` until then, as in Node. `getMaxListeners()` answers 10 for `undefined` and does not follow a change to `EventEmitter.defaultMaxListeners`.",
+          "report": "getMaxListeners ignores EventEmitter.defaultMaxListeners",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["_handleQueue", "_pendingMessage"],
+          "note": "`null`, where Node has an IPC channel: in a forked child. On a page they read `undefined`.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["channel"],
+          "note": "In a forked child an object with `ref()` and `unref()`, which hold or release the child's channel as Node's do; it has none of Node's other members. On a page it reads `undefined`.",
+          "report": "only ref and unref, in a forked child",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["allowedNodeEnvironmentFlags", "domain"],
+          "note": "`domain` is `null` and `allowedNodeEnvironmentFlags` is Node's set of 268 flags, which `has` finds with or without their dashes, with `_` for `-` and with a `=value` dropped, and which `add`, `delete` and `clear` leave as it is, as Node's do.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["_preload_modules", "argv0", "release"],
+          "note": "`argv0` is `'node'`, `_preload_modules` is `[]` and `release` is Node 24.11.1's own four keys. Node's three are read-only properties; here they are plain properties an app may replace, as every other global the page gets is.",
+          "report": "a plain property where Node's is read-only",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["debugPort"],
+          "note": "`9229`, validated as Node validates a write (0 or a port from 1024 to 65535). Nothing listens.",
+          "report": "validated, and nothing listens",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["finalization"],
+          "note": "`register`, `registerBeforeExit` and `unregister` over `FinalizationRegistry` and the process's `'exit'` and `'beforeExit'` events. A tab that is closing fires neither, so nothing runs then.",
+          "report": "a closing tab runs none of the callbacks",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["report"],
+          "note": "Node's settings, validated as Node validates them, and `getReport()` answers a document with Node's keys whose values are the page's: ids and versions from `process`, the heap from `performance.memory` where Chromium has it, and no native stack, libuv handles or limits. `writeReport()` writes the JSON into the site's folder where the page has `fs`, and throws the `ENOENT` a missing folder throws where it has not. `reportOnFatalError` and `reportOnUncaughtException` are kept and write nothing.",
+          "report": "a report of the page, written to the site's folder",
+          "absent": false
         }
       ]
     },
@@ -1941,36 +2121,57 @@
         {
           "level": "full",
           "members": ["MessageChannel", "MessagePort", "BroadcastChannel"],
-          "note": "The platform's own.",
+          "note": "A port is Node's shape over the platform's, and a `BroadcastChannel` is the platform's with a refusal of a value that holds an uncloneable object.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["getEnvironmentData", "setEnvironmentData"],
+          "note": "",
           "report": "",
           "absent": false
         },
         {
           "level": "different",
-          "members": ["getEnvironmentData", "setEnvironmentData"],
-          "note": "The data is a per-realm `Map`: a value set on the page is not delivered to threads started later.",
-          "report": "environment data is not passed to later threads",
+          "members": ["markAsUntransferable", "isMarkedAsUntransferable"],
+          "note": "A port and a `Worker` of this package refuse a marked object in a `transferList` as Node does. The platform's `structuredClone` and a bare `postMessage` never read the mark.",
+          "report": "the platform's own postMessage ignores the mark",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["Worker"],
+          "note": "`eval: true` runs the string with the engine's `eval` in the thread, so it needs your site to allow `'unsafe-eval'`, which weakens its own content security policy; where the site does not, the thread ends with the engine's `EvalError`. A thread may start threads of its own, and they end with it. `execArgv` is checked against Node's flag names, but no flag has an effect. `resourceLimits` is reported and never enforced, so a thread over it is not stopped and `ERR_WORKER_OUT_OF_MEMORY` never comes. `getHeapStatistics` and `cpuUsage` are estimates, `getHeapSnapshot`, `startCpuProfile` and `startHeapProfile` refuse by name, and `worker.performance` and `worker[Symbol.asyncDispose]` are absent. A message a thread posts just before it ends can arrive after `'exit'`.",
+          "report": "eval needs 'unsafe-eval', which weakens the site's policy",
           "absent": false
         },
         {
           "level": "different",
-          "members": ["markAsUntransferable", "isMarkedAsUntransferable"],
-          "note": "The mark is recorded and `postMessage` never consults it, so a marked `ArrayBuffer` in a `transferList` is transferred anyway.",
-          "report": "a marked buffer is still transferred",
+          "members": ["threadId"],
+          "note": "0 on the page and in a forked child. A thread started from the page or a forked child reads 1, 2, 3 in the order started, as in Node. A thread started inside a thread reads an id from a block of its own, so the id never repeats but is not the next number, unless the site is cross-origin isolated, where every thread takes the next number as in Node.",
+          "report": "a nested thread's id is unique, not the next number",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["isMainThread", "parentPort", "isInternalThread", "threadName"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
           "level": "partial",
-          "members": ["Worker"],
-          "note": "No `eval: true` and no nested threads.",
-          "report": "no eval and no nested threads",
+          "members": ["workerData"],
+          "note": "`null` on the page and in a forked child; in a thread what the parent sent, `undefined` when it sent none, with a port in it in Node's shape at any depth. A `SharedArrayBuffer` or a shared `WebAssembly.Memory` in it is posted as the platform allows, which on the web is only from a cross-origin isolated site.",
+          "report": "a shared buffer needs a cross-origin isolated site",
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["isMainThread", "parentPort", "threadId", "workerData", "resourceLimits"],
-          "note": "On the page or in a forked child they read `true`, `null`, `0`, `null` and `{}`. In a thread they read what the runtime set, and `resourceLimits` stays `{}`.",
-          "report": "resourceLimits is never filled in",
+          "level": "different",
+          "members": ["resourceLimits"],
+          "note": "`{}` on the page and in a forked child. A thread reads Node's four limits: the defaults Node 24.11.1 reports on a 64-bit Linux machine (they follow the machine's memory in Node) under the ones its `Worker` was given. They are reported and never enforced, so a thread over them is not stopped and `ERR_WORKER_OUT_OF_MEMORY` never comes.",
+          "report": "resource limits are reported, never enforced",
           "absent": false
         },
         {
@@ -1981,19 +2182,38 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": [
-            "receiveMessageOnPort", "moveMessagePortToContext", "markAsUncloneable", "postMessageToThread"
-          ],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "level": "full",
+          "members": ["postMessageToThread"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["isInternalThread", "locks", "threadName"],
-          "note": "Data in Node, but each reads as a function that refuses when called.",
-          "report": "reads a function, not the value",
+          "level": "partial",
+          "members": ["receiveMessageOnPort"],
+          "note": "Reads what has reached the port: a message posted from this realm at once, one from another thread only after the caller returns to its event loop, so a thread that waits in `Atomics.wait` and then reads a message another thread posted finds none.",
+          "report": "a message from another thread arrives after a wait",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["markAsUncloneable"],
+          "note": "A port, a `Worker` and a `BroadcastChannel` of this package refuse a value that holds a marked object with a `DataCloneError`, as Node's do. The platform's `structuredClone` and a bare `postMessage` never read the mark.",
+          "report": "the platform's own postMessage ignores the mark",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["moveMessagePortToContext"],
+          "note": "Checks the port and the context and returns a bare port as Node's is (`postMessage`, `start`, `close`, `ref`, `unref`, `hasRef`, no `on`), which delivers by calling its own `onmessage` after `start()` with an event of `data`, `target`, `type` and `ports`; the port it was made from goes quiet. A context is a scope in the page's own realm, so a message is the page's structured clone with the page's prototypes, where Node re-creates it in the context's realm. A port named only in the transfer list, with no place in the data, is not in `ports`.",
+          "report": "messages are the page's own clones, not a context's",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["locks"],
+          "note": "The platform's `navigator.locks`, which every tab and worker of the same origin shares, where Node's covers one process. Where the page has none (an insecure context) it is a small `LockManager` of this realm that answers as Node's does, `request` and `query` only, and coordinates this realm's callers alone.",
+          "report": "locks are shared with every tab of the origin",
           "absent": false
         }
       ]
@@ -2244,10 +2464,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["ReadStream", "WriteStream"],
-          "note": "An app has no terminal.",
-          "report": "an app has no terminal",
+          "note": "Node's shape (function constructors that answer a call without `new`, `WriteStream`'s `isTTY`, `getColorDepth`, `hasColors`, `getWindowSize`, `cursorTo`, `moveCursor`, `clearLine`, `clearScreenDown`, `_refreshSize`, and `ReadStream`'s `setRawMode`), over the page's `stream.Duplex` where Node's extend `net.Socket`. Every constructor throws what Node throws for a descriptor that is no terminal, which a page has none of: `SystemError` `ERR_TTY_INIT_FAILED` for an integer, `RangeError` `ERR_INVALID_FD` for anything else.",
+          "report": "no instance can be made: an app has no terminal",
           "absent": false
         }
       ]

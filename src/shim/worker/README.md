@@ -4,6 +4,7 @@
 (`runtime.ts`, with `runtime-spawn.ts` for a WASI program or a WASI 0.2 component,
 `runtime-fork.ts` for an app module, and `runtime-thread.ts` for one run as a `worker_threads`
 thread, sharing `runtime-fork.ts`'s `setupChildProcess` for the Node process a child gets), the
+thread hub that numbers and registers the threads of one process (`thread-hub.ts`), the
 page-side server and Worker-side client that carry the Worker's `orivon.*` calls to the page
 (`orivon-server.ts`, `orivon-client.ts`), the shared-memory channel for its synchronous calls
 (`sync-channel.ts`), `node-port.ts` (a web `MessagePort` in Node's shape: `worker_threads`'
@@ -141,13 +142,43 @@ double-counted. `unref()`, `close()`, or the last listener going away all releas
 Node, a message a thread posts on `parentPort` just before it exits can reach the parent after
 `'exit'`: the two travel on separate channels, and nothing orders one against the other yet.
 
-**A `worker_threads.Worker` nested in a forked child keeps that child alive while it is ref'd**
-(the default): `runtime-fork.ts` publishes its own `Liveness` under `FORK_LIVENESS_SYMBOL`, which
-`thread.ts`'s `Worker` reads off `globalThis` at construction and refs; nothing does outside a
-fork, where nothing here ever exits on its own. Both this and `WORKER_THREADS_SYMBOL` (what a
-thread's own `isMainThread`/`parentPort`/`workerData` and a nested-thread refusal read) are
-registered symbols in `symbols.ts`, a leaf module, so every bundle's copy of the shim agrees on
-the same one and the page's `worker_threads` names them without importing the runtime.
+**A `worker_threads.Worker` nested in a forked child or a thread keeps that child or thread alive while
+it is ref'd** (the default): `runtime-fork.ts` and `runtime-thread.ts` each publish their own `Liveness`
+under `FORK_LIVENESS_SYMBOL`, which `thread.ts`'s `Worker` reads off `globalThis` at construction and
+refs; nothing does on the page, where nothing here ever exits on its own. This,
+`WORKER_THREADS_SYMBOL` (what a thread's own `isMainThread`/`parentPort`/`workerData` read) and
+`THREAD_HUB_SYMBOL` (below) are registered symbols in `symbols.ts` and `thread-hub.ts`, leaf modules, so
+every bundle's copy of the shim agrees on the same one and the page's `worker_threads` names them
+without importing the runtime.
+
+**Threads are numbered and registered by the thread hub** (`thread-hub.ts`). The root realm (the page,
+or a forked child's main) holds a `RootHub`: the counter that numbers its threads 1, 2, 3 as Node does,
+and a registry from a thread id to the control port that thread was started with. A thread that starts
+threads holds a `LinkHub` over its own control port instead: it numbers them from a block of ids it was
+given at its start (blocks start at 2**20, 4096 ids each, the upper half handed on to threads of its
+own), or from one `SharedArrayBuffer` counter where the site is cross-origin isolated, which numbers
+every thread in the order started, as Node does. It tells the root of each thread it starts, so an id
+never repeats and the root can reach any thread by id. A nested thread's `orivon.*` calls are served
+through the thread that started it, and it ends when that thread ends, whichever way: the
+`ParentChannel` `runtime-thread.ts` hands `setupChildProcess` stops the threads on its `'exit'`.
+
+**`eval: true` runs the string as a script in the thread's own global scope** (`runtime-thread.ts`'s
+`runWorkerScript`): `var` and function declarations are globals, `this` is the global object, and
+`module`, `exports`, `__filename` (`[worker eval]`) and `__dirname` (`.`) are globals beside `require`.
+It is the engine's `eval`, so it needs the site's policy to allow `'unsafe-eval'`; where it does not,
+the `EvalError` reaches the parent's `'error'` and the thread ends with exit code 1.
+
+**What a thread reads about itself comes with its start** (`runtime-thread.ts`). The `Worker` settles the
+limits it was given over Node's defaults and takes a structured clone of its creator's environment data when it is
+constructed (`environment-data.ts`, which also makes a value that cannot be cloned throw `DataCloneError` from the
+constructor, as Node does); the thread publishes both, with its `name`, under the registered symbols
+`worker_threads` reads. A thread's `setEnvironmentData` writes to its own realm's map, so it reaches the threads
+that thread starts later and never the one that started it. `workerData` is converted at any depth
+(`deep-ports.ts`: plain objects, arrays, `Map` and `Set` are entered, anything else is a leaf), so a port in a nested
+array reaches the thread in Node's shape, as it does in Node. `thread-process.ts` gives the thread the `process`
+Node has in a worker: `abort`, `chdir`, the six id setters and `umask(mask)` throw
+`ERR_WORKER_UNSUPPORTED_OPERATION`, four debugger internals are absent, and the report names the thread; a
+forked child keeps every one of them.
 
 **The stdout sink posts a copy of each chunk**, never the host's own array: transferring it would
 detach it, and the host reads its length afterwards for `fd_write`'s byte count, which a libc
@@ -167,3 +198,36 @@ dispatches `'close'` to a listener added either way, but under plain Node -- whi
 file's own unit tests (`tests/host.test.ts`) run a `MessagePort` pair under -- only
 `addEventListener` ever fires it; `.onclose = ...` is silently never called. `addEventListener`
 is what both agree on, so that is the only form used here.
+
+**A `NodeMessagePort` owns the queue of what has reached it and nobody has read** (`node-port.ts`).
+A started port delivers from the queue, one message to a task so what a listener awaits has run
+before the next one is called; `receiveMessageOnPort` takes from it with `takeMessage()`, the one
+reader of the queue. A web port delivers only by event, so the wrapper reads its port eagerly into
+the queue: a port that crossed a realm answers `receiveMessageOnPort` with what it has already
+received, never with a message still on its way (a thread that waits in `Atomics.wait` and then
+reads a message another thread posted finds none until it returns to its event loop). A pair made
+by `createMessageChannel` has no web channel while both ends stay in the realm: `postMessage`
+clones into the other end's queue before it returns. A web channel opens when either end is handed
+to the platform (`rawPort()`, for a transfer), and the messages the leaving end had not read travel
+through it first. A port that is not one end of such a pair cannot take its unread messages with
+it when it is transferred: they stay behind. `detach()` hands the whole channel (the queue, the other
+end, the web port) to a new wrapper and leaves the old one sending and delivering nothing and closing
+nothing the other end sees: it is how `moveMessagePortToContext` (`../polyfills/vm-port.ts`) takes a
+port over, and `standInFor` lets `receiveMessageOnPort` and a transfer list treat the port it makes as
+the wrapper it stands for.
+
+**`postMessage` refuses what Node refuses before it posts**: a transfer list naming an object
+marked untransferable (`../untransferable.ts`) and a value holding an object marked uncloneable
+(`../uncloneable.ts`), each with Node's `DataCloneError`. The exported `BroadcastChannel` is a
+subclass whose `postMessage` checks the second, and `new Worker` checks `workerData` the same way before it unwraps
+the ports in it (the unwrapping copies a container, and a copy carries no mark). The platform's `structuredClone` and a bare
+`postMessage` never read either mark: a global is never patched.
+
+**`postMessageToThread` rides the thread hub** (`thread-messages.ts`, `thread-hub.ts`). The root
+realm holds every thread's control port; a thread posts up the one it was started with and the root
+forwards to the target's port, so a message between two threads takes two hops, as Node's takes
+them through the main thread. A verdict port travels with the message, the buffers and ports of the
+transfer list ride along, and whoever runs the target's `process.on('workerMessage')` listeners
+answers on the verdict port. The thread runtime sets its end up (`installThreadMessages`) and the
+root answers once per realm (`installRootRouter`, called when the `worker_threads` module loads
+there). A listener on `workerMessage` does not keep a thread alive, as in Node.

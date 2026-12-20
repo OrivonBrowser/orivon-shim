@@ -47,12 +47,22 @@ thirty small pure-JS packages in any bundle importing `util`, which is every bun
 installed first. What `util.ts` replaces, and why: its header.
 
 **`tty`, `readline` and `http2` load and refuse by name.** An app has no terminal, so
-`tty.isatty()` is false for every descriptor and the stream classes refuse as *not-applicable*;
-`readline` has no member yet and each refuses as *unimplemented*. `http2` carries Node's real
+`tty.isatty()` is false for every descriptor and the stream classes throw what Node throws for a descriptor that is
+no terminal (the next paragraph); `readline` has no member yet and each refuses as *unimplemented*. `http2` carries Node's real
 `constants` ([`http2-constants.generated.json`](http2-constants.generated.json), a snapshot of
 one Node version), which `http2-wrapper` and `undici` destructure as they evaluate; every
 function that needs a session refuses as *not-built*, since `orivon.net` carries no HTTP/2
 session, and a client falls back to HTTP/1.1 on the error.
+
+**`tty` has Node's classes, and `process.stdout`, `stderr` and `stdin` become the page's own streams when `stream` loads.**
+[`tty.ts`](tty.ts)'s `ReadStream` and `WriteStream` are function constructors over `stream.Duplex`, with the prototype
+members Node's have, working on any stream-like object (`getColorDepth` and `hasColors` are Node's own, read against the page's
+`process.env`); every constructor throws `ERR_TTY_INIT_FAILED` or `ERR_INVALID_FD`, since a page has no descriptor that is a
+terminal. They extend `Duplex`, not Node's `net.Socket`: importing `tty` alone then adds the `stream` module to a bundle, where
+`net.Socket` would add the `net` module as well. `globals.ts` may import nothing, so the streams of `process` reach it through
+[`process-slots.ts`](process-slots.ts): `stream.ts` registers its `Writable` and `Readable` under `Symbol.for('orivon.process.stream')`
+and `util.ts` its `format` under `Symbol.for('orivon.process.util')`. A page that never loads `stream` keeps small stand-in objects, and
+one that loads it later gets the same objects turned into streams in place.
 
 **`http2`'s SETTINGS functions are Node's own** ([`http2-settings.ts`](http2-settings.ts)):
 `getDefaultSettings`, `getPackedSettings` and `getUnpackedSettings` only read and write the payload of a
@@ -106,6 +116,16 @@ export is the global itself, so a bundled `require('process') === process`. The 
 forward to the global at call time, and the data members are what the global holds when the module
 loads.
 
+**`process.getBuiltinModule`, `binding` and `loadEnvFile` read their data from slots, not imports.** `globals.ts`
+installs `process` and may import nothing, so these three look up, at call time, a function set on the realm's
+global under `Symbol.for('orivon.process.builtins')`, `'orivon.process.binding'` and `'orivon.process.parseEnv'`.
+[`process-lookups.ts`](process-lookups.ts) sets them from [`cjs-builtins.ts`](cjs-builtins.ts)'s registry as that
+module loads: a bundle that never loads the registry (nothing in it does a run-time `require`, imports `module`, or
+starts a forked child) answers `undefined` for `getBuiltinModule` and `No such module` for `constants`, `util` and
+`os`. Which ids are Node's, and the four that need the `node:` prefix, is that file's list, held to the running Node by
+`tests/process-builtins.test.ts`. What a module starts and the process should list as pending (`getActiveResourcesInfo`)
+is registered under `Symbol.for('orivon.process.resources')`; the shim's own timers need no entry.
+
 **Four members that `express` and `got` reach through their dependencies are answered, not
 refused.** `url.Url` is the legacy class (`parseurl` builds one with `new Url()`), `StringDecoder` is
 a function that `StringDecoder.call(this, encoding)` can extend (`iconv-lite` does, for every body
@@ -153,3 +173,23 @@ layer each, the last innermost, in front of the parameters. [`vm-memory.ts`](vm-
 `performance.measureUserAgentSpecificMemory()` or Chromium's `performance.memory`, the page's numbers and never a context's.
 [`vm-constants.ts`](vm-constants.ts) holds the two symbols and the frozen object that `vm.constants` is. The tests
 `tests/vm-function.test.ts`, `tests/vm-memory.test.ts` and `tests/vm-constants.test.ts` run Node's `vm` beside the shim's.
+
+**`util`'s MIME types, diff, dotenv parser and call sites are Node's code or Node's grammar, held to Node.**
+[`util-mime.ts`](util-mime.ts) is `MIMEType` and `MIMEParams` of `lib/internal/mime.js` (the WHATWG MIME Sniffing parser, with
+the parameters parsed on first use), [`myers-diff.ts`](myers-diff.ts) is `lib/internal/assert/myers_diff.js` (`myersDiff`,
+`printMyersDiff`, `printSimpleMyersDiff`: `util.diff` in [`util-diff.ts`](util-diff.ts) and `assert`'s messages share it),
+and [`dotenv.ts`](dotenv.ts) is Node's C++ dotenv grammar (`util.parseEnv`, and what `process.loadEnvFile` reads) written as
+the same steps over one string, quirks included. Each is tested against `node:util` beside it over hand-written and seeded
+inputs. [`util-call-sites.ts`](util-call-sites.ts) is the one that cannot match: `getCallSites` parses the text of the page's
+own V8 stack, so positions are the bundle's and no more frames come back than the page's `Error.stackTraceLimit`, which it
+never changes; the test parses the real stack text of a child `node` and compares it with Node's own answer for each kind of
+frame. Its `setTraceSigInt` keeps nothing, and reads `isMainThread` from the registered symbol of
+[`../worker/symbols.ts`](../worker/symbols.ts), a leaf module, rather than importing `worker-threads.ts`.
+
+**`worker_threads.moveMessagePortToContext` is a port of a context over the channel of another.**
+[`vm-port.ts`](vm-port.ts) takes the channel of the port with `detach()` ([`../worker/node-port.ts`](../worker/node-port.ts)) and
+returns what Node's native port is: no emitter and no event target, `postMessage`, `start`, `close`, `ref`, `unref` and
+`hasRef` only, delivering by calling its own `onmessage` after `start()` with an event of `data`, `target`, `type` and
+`ports`. It asks whether an object is a context through [`vm-registry.ts`](vm-registry.ts), which `vm.ts` fills as it loads,
+so `worker_threads` (and with it every thread's runtime) does not carry the context engine and its parser. The tests
+`tests/vm-port.test.ts` run Node's `worker_threads` and `vm` beside the shim's and assert the differences by name.

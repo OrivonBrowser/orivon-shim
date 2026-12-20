@@ -9,6 +9,7 @@ import { EventEmitter } from 'events'
 import { Readable, Writable } from 'stream'
 import { codedError } from '../node-errors.js'
 import { lineSink } from '../wasi/stdio.js'
+import { registerChild, releaseChild } from './pids.js'
 import { queueFromEventLoop } from '../uncaught.js'
 import type { OrivonServer } from '../worker/orivon-server.js'
 import type { FromWorker, StreamName, ToWorker, WorkerLike } from '../worker/protocol.js'
@@ -23,11 +24,11 @@ export interface ChildOptions {
   readonly serialization: 'json' | 'advanced'
   /** The address of a script of the site the child's Worker loads, where it loads one: a start the browser refuses with no reason names it. */
   readonly script?: string
+  /** A `worker_threads` thread: part of the process that started it, so it takes no pid and `process.kill` and the pending-resource list never see it as a child. */
+  readonly thread?: boolean
 }
 
 const SIGNALS: Readonly<Record<number, string>> = { 1: 'SIGHUP', 2: 'SIGINT', 3: 'SIGQUIT', 6: 'SIGABRT', 9: 'SIGKILL', 15: 'SIGTERM' }
-
-let nextPid = 2
 
 function signalName (signal: string | number | undefined): string {
   if (signal === undefined) return 'SIGTERM'
@@ -109,7 +110,7 @@ export class ChildProcess extends EventEmitter {
     // host-routed child's own `attach()` now runs at least a microtask (and,
     // on a slow first connection, much longer) after `spawn()`/`fork()`
     // already handed the caller this object with `pid` still unset.
-    this.pid = nextPid++
+    this.pid = options.thread === true ? undefined : registerChild(this)
   }
 
   /** The Worker is running the child: flush what was written before it existed. */
@@ -235,6 +236,7 @@ export class ChildProcess extends EventEmitter {
   #finish (code: number | null, signal: string | null, emitExit = true): void {
     if (this.#ended) return
     this.#ended = true
+    releaseChild(this.pid)
     this.exitCode = code
     this.signalCode = signal
     if (this.connected) { this.connected = false; queueFromEventLoop(() => { this.emit('disconnect') }) }

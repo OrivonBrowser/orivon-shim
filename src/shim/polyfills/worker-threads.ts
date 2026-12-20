@@ -1,48 +1,53 @@
 // `worker_threads` module target (module-map.ts): a thread is a child
 // Worker from the same blob runtime child_process.fork uses (Worker,
 // ../child-process/thread.ts), started over its own MessageChannel.
-// isMainThread/threadId/parentPort/workerData/resourceLimits read the
+// isMainThread/threadId/threadName/parentPort/workerData/resourceLimits read the
 // registered symbol runtime-thread.ts sets before importing the app module
 // that evaluates this file, so every bundle's copy of this polyfill agrees
 // with the thread it is actually running in.
 
-import { refuseShim } from '../errors.js'
 import { Worker } from '../child-process/thread.js'
-import { NodeMessagePort, createMessageChannel } from '../worker/node-port.js'
+import { markAsUncloneable, refuseUncloneable } from '../uncloneable.js'
+import { isMarkedAsUntransferable, markAsUntransferable } from '../untransferable.js'
+import { environmentDataOf } from '../worker/environment-data.js'
+import { NodeMessagePort, createMessageChannel, receiveMessageOnPort } from '../worker/node-port.js'
+import type { ThreadResourceLimits } from '../worker/protocol.js'
+import { createPostMessageToThread, installRootRouter } from '../worker/thread-messages.js'
 import { WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from '../worker/symbols.js'
 import { nodeModule } from './module-proxy.js'
-
-export { Worker }
+import { moveMessagePortToContext } from './vm-port.js'
+import { lockManager } from './worker-locks.js'
 
 const registered = (globalThis as unknown as Record<symbol, WorkerThreadsGlobals | undefined>)[WORKER_THREADS_SYMBOL]
 
-export const isMainThread = registered === undefined
+export { Worker }
 export const threadId = registered?.threadId ?? 0
+export const isMainThread = registered === undefined
+export const isInternalThread = false
+// `''` on the page and in a forked child, the thread's `name` option (or `WorkerThread`) in a thread.
+export const threadName = registered?.name ?? ''
 export const parentPort = registered?.parentPort ?? null
-export const workerData = registered?.workerData ?? null
-export const resourceLimits = registered?.resourceLimits ?? {}
+// `null` on the main thread; in a thread what the parent sent, `undefined` when it sent none, as Node's.
+export const workerData = registered === undefined ? null : registered.workerData
+export const resourceLimits: Partial<ThreadResourceLimits> = registered === undefined ? {} : { ...registered.resourceLimits }
+export const locks = lockManager()
 export const SHARE_ENV = Symbol.for('nodejs.worker_threads.SHARE_ENV')
 
-const environmentData = new Map<unknown, unknown>()
-
 export function getEnvironmentData (key: unknown): unknown {
-  return environmentData.get(key)
+  return environmentDataOf().get(key)
 }
 
 export function setEnvironmentData (key: unknown, value: unknown): void {
-  if (value === undefined) environmentData.delete(key)
-  else environmentData.set(key, value)
+  if (value === undefined) environmentDataOf().delete(key)
+  else environmentDataOf().set(key, value)
 }
 
-const untransferable = new WeakSet<object>()
+export { isMarkedAsUntransferable, markAsUntransferable, markAsUncloneable, receiveMessageOnPort }
 
-export function markAsUntransferable (object: unknown): void {
-  if (typeof object === 'object' && object !== null) untransferable.add(object)
-}
+/** The page, or a forked child's main, answers the messages its threads post up; a thread's own runtime set up its end. */
+if (registered === undefined) installRootRouter()
 
-export function isMarkedAsUntransferable (object: unknown): boolean {
-  return typeof object === 'object' && object !== null && untransferable.has(object)
-}
+export const postMessageToThread = createPostMessageToThread()
 
 export class MessageChannel {
   readonly port1: NodeMessagePort
@@ -56,23 +61,48 @@ export class MessageChannel {
 }
 
 export const MessagePort = NodeMessagePort
-export const BroadcastChannel = globalThis.BroadcastChannel
 
-export function receiveMessageOnPort (): never {
-  throw refuseShim('worker_threads.receiveMessageOnPort', 'not-applicable',
-    'a web MessagePort cannot be read synchronously: read its \'message\' event instead')
-}
+// Kept under Node's names: a bundle renames a class whose name another module of the bundle already holds (`MessageChannel2`, `BroadcastChannel2`).
+Object.defineProperty(MessageChannel, 'name', { value: 'MessageChannel', configurable: true })
 
-export function moveMessagePortToContext (): never {
-  throw refuseShim('worker_threads.moveMessagePortToContext', 'unimplemented',
-    'moving a port to another vm context needs a vm context of its own, which this shim does not build (vm.createContext)')
-}
+const PlatformBroadcastChannel = globalThis.BroadcastChannel as typeof globalThis.BroadcastChannel | undefined
+/** The platform's, refusing a value that holds an object marked uncloneable before it posts, as Node's does; the platform's own `postMessage` and `structuredClone` never read the mark. */
+export const BroadcastChannel = (PlatformBroadcastChannel === undefined
+  ? undefined
+  : class BroadcastChannel extends PlatformBroadcastChannel {
+    override postMessage (message: unknown): void {
+      refuseUncloneable(message)
+      super.postMessage(message)
+    }
+  }) as typeof globalThis.BroadcastChannel
+if (BroadcastChannel !== undefined) Object.defineProperty(BroadcastChannel, 'name', { value: 'BroadcastChannel', configurable: true })
+
+// A port of a `vm` context over the channel of a port (vm-port.ts); the one name of this module that belongs to `vm`.
+export { moveMessagePortToContext }
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/worker-threads.js'
 
 export default nodeModule('worker_threads', {
-  isMainThread, threadId, parentPort, workerData, resourceLimits, SHARE_ENV,
-  getEnvironmentData, setEnvironmentData, markAsUntransferable, isMarkedAsUntransferable,
-  Worker, MessageChannel, MessagePort, BroadcastChannel, receiveMessageOnPort, moveMessagePortToContext
+  Worker,
+  threadId,
+  isMainThread,
+  isInternalThread,
+  threadName,
+  parentPort,
+  workerData,
+  resourceLimits,
+  locks,
+  SHARE_ENV,
+  getEnvironmentData,
+  setEnvironmentData,
+  markAsUntransferable,
+  isMarkedAsUntransferable,
+  markAsUncloneable,
+  postMessageToThread,
+  MessageChannel,
+  MessagePort,
+  BroadcastChannel,
+  receiveMessageOnPort,
+  moveMessagePortToContext
 })

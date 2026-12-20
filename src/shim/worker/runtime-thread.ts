@@ -6,17 +6,63 @@
 // event shape (node-port.ts) and published where every bundle's copy of the
 // worker_threads polyfill reads it, under a registered symbol, before the
 // module that reads isMainThread/parentPort/workerData at evaluation time is
-// imported.
+// imported; the thread's name, its resource limits and the environment data it
+// was started with travel the same way. The process is Node's worker process:
+// thread-process.ts removes or refuses what a worker cannot have. A thread
+// started with `eval: true` runs its string as a CommonJS script in place of a
+// module. The thread may start threads of its own: it numbers them and files
+// them through the link to the process's thread hub (thread-hub.ts), and they
+// end with it.
 
 import { Buffer } from 'buffer'
 import type { ParentChannel } from './parent.js'
 import type { ThreadStart } from './protocol.js'
 import { type ForkScope, setupChildProcess } from './runtime-fork.js'
-import { wrapPort, wrapPorts } from './node-port.js'
-import { WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from './symbols.js'
+import { seedEnvironmentData } from './environment-data.js'
+import { wrapPort } from './node-port.js'
+import { wrapPortsDeep } from './deep-ports.js'
+import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from './symbols.js'
+import { installLinkHub } from './thread-hub.js'
+import { installThreadMessages } from './thread-messages.js'
+import { restrictThreadProcess } from './thread-process.js'
+import type { Liveness } from './liveness.js'
+
+const EVAL_FILENAME = '[worker eval]'
+
+/**
+ * Runs `code` as Node runs a worker's string: a script in the thread's global scope (so `var` and function
+ * declarations are globals and `this` is the global object), with `require`, `module`, `exports`, `__filename` and
+ * `__dirname` globals beside it. Needs the site's policy to allow `'unsafe-eval'`; under one that does not, the
+ * engine's `EvalError` reaches the caller and nothing else runs.
+ */
+export function runWorkerScript (scope: ForkScope, code: string, cwd: string): void {
+  const global = scope as unknown as Record<string, unknown> & { eval: (code: string) => unknown }
+  const module = { id: EVAL_FILENAME, path: '.', exports: {}, filename: `${cwd}/${EVAL_FILENAME}`, loaded: false, children: [], paths: [] }
+  global.module = module
+  global.exports = module.exports
+  global.__filename = EVAL_FILENAME
+  global.__dirname = '.'
+  global.eval(code)
+}
 
 export async function runThread (start: ThreadStart, parent: ParentChannel, scope: ForkScope, load: (url: string) => Promise<unknown>): Promise<void> {
-  const { proc, liveness, crash } = setupChildProcess(scope, parent, start)
+  const hub = installLinkHub(scope, start.control, start)
+  // The threads this one started end with it, whichever way it ends, as Node's do.
+  const ending: ParentChannel = {
+    post: (message, transfer) => {
+      if (message.type === 'exit') {
+        hub.stopChildren()
+        start.control?.close()
+      }
+      parent.post(message, transfer)
+    },
+    onMessage: (handler) => { parent.onMessage(handler) }
+  }
+  const { proc, liveness, crash } = setupChildProcess(scope, ending, start)
+  // What Node's process lacks or refuses in a worker (abort, chdir, the id setters, ...), applied after the fork's own.
+  restrictThreadProcess(proc, start.threadId)
+  // A ref'd thread started in this one keeps it running, as in Node (../child-process/thread.ts reads this).
+  ;(scope as unknown as Record<symbol, Liveness>)[FORK_LIVENESS_SYMBOL] = liveness
   // Node's stdin option: false (the default) never provides data, so a thread reading it sees EOF at once.
   if (!start.stdin) proc.stdin.push(null)
   parent.onMessage((message) => {
@@ -26,16 +72,22 @@ export async function runThread (start: ThreadStart, parent: ParentChannel, scop
 
   // A ref'd parentPort listener is what keeps a thread running on its own, as Node's does; unref()/close() release it.
   const parentPort = wrapPort(start.parentPort, (active) => { if (active) liveness.ref(); else liveness.unref() })
-  // Only a 'message' payload was wrapped one level deep before this: workerData needs the same
-  // treatment, or a port inside it reaches the thread as a raw web MessagePort with no `.on`.
+  // Only a 'message' payload was wrapped before this: workerData needs the same treatment, at any depth as Node
+  // hands a port wherever it sits, or a port inside it reaches the thread as a raw web MessagePort with no `.on`.
   ;(scope as unknown as Record<symbol, WorkerThreadsGlobals>)[WORKER_THREADS_SYMBOL] = {
-    threadId: start.threadId, workerData: wrapPorts(start.workerData), parentPort, resourceLimits: {}
+    threadId: start.threadId, workerData: wrapPortsDeep(start.workerData), parentPort, name: start.name, resourceLimits: { ...start.resourceLimits }
   }
+  // What the creator had set when it started this thread; what the thread sets from here on stays in it and its own threads.
+  seedEnvironmentData(scope, start.environmentData)
+
+  // What postMessageToThread sends this thread reaches its process.on('workerMessage') listeners.
+  installThreadMessages(scope, start.control, (event, ...args) => proc.emit(event, ...args))
 
   parent.post({ type: 'started' })
   liveness.ref()
   try {
-    await load(start.url)
+    if (start.evalSource !== undefined) runWorkerScript(scope, start.evalSource, start.cwd)
+    else await load(start.url)
   } catch (error) {
     crash(error)
   }
