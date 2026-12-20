@@ -5,6 +5,7 @@
 
 import { resolve as resolvePath } from 'path/posix'
 import { nodeModule } from './module-proxy.js'
+import { pinNames } from '../pin-names.js'
 import { parse as parseQuery, stringify as stringifyQuery, type ParsedUrlQuery } from './querystring.js'
 
 export const URL = globalThis.URL
@@ -169,4 +170,12 @@ export function resolve (from: string, to: string): string {
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/url.js'
 
-export default nodeModule('url', { URL, URLSearchParams, Url, fileURLToPath, format, parse, pathToFileURL, resolve })
+// A bundle renames a binding (`parse` becomes `parse3`, or `a`), so each name is pinned as Node has it.
+export default pinNames(nodeModule('url', { URL, URLSearchParams, Url, fileURLToPath, format, parse, pathToFileURL, resolve }), {
+  Url: 'Url',
+  fileURLToPath: 'fileURLToPath',
+  format: 'format',
+  parse: 'parse',
+  pathToFileURL: 'pathToFileURL',
+  resolve: 'resolve'
+})
