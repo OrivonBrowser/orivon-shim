@@ -2135,14 +2135,14 @@
         {
           "level": "different",
           "members": ["markAsUntransferable", "isMarkedAsUntransferable"],
-          "note": "A port, a `Worker` and a `BroadcastChannel` of this package refuse a marked object in a `transferList` as Node does. The platform's `structuredClone` and a bare `postMessage` never read the mark.",
+          "note": "A port and a `Worker` of this package refuse a marked object in a `transferList` as Node does. The platform's `structuredClone` and a bare `postMessage` never read the mark.",
           "report": "the platform's own postMessage ignores the mark",
           "absent": false
         },
         {
           "level": "security",
           "members": ["Worker"],
-          "note": "`eval: true` runs the string with the engine's `eval` in the thread, so it needs your site to allow `'unsafe-eval'`, which weakens its own content security policy; where the site does not, the thread ends with the engine's `EvalError`. A thread may start threads of its own, and they end with it. `execArgv` is checked against Node's flag names, but no flag has an effect. `resourceLimits` is reported and never enforced, so a thread over it is not stopped and `ERR_WORKER_OUT_OF_MEMORY` never comes. `getHeapStatistics` and `cpuUsage` are estimates, and `getHeapSnapshot`, `startCpuProfile` and `startHeapProfile` refuse by name. A message a thread posts just before it ends can arrive after `'exit'`.",
+          "note": "`eval: true` runs the string with the engine's `eval` in the thread, so it needs your site to allow `'unsafe-eval'`, which weakens its own content security policy; where the site does not, the thread ends with the engine's `EvalError`. A thread may start threads of its own, and they end with it. `execArgv` is checked against Node's flag names, but no flag has an effect. `resourceLimits` is reported and never enforced, so a thread over it is not stopped and `ERR_WORKER_OUT_OF_MEMORY` never comes. `getHeapStatistics` and `cpuUsage` are estimates, `getHeapSnapshot`, `startCpuProfile` and `startHeapProfile` refuse by name, and `worker.performance` and `worker[Symbol.asyncDispose]` are absent. A message a thread posts just before it ends can arrive after `'exit'`.",
           "report": "eval needs 'unsafe-eval', which weakens the site's policy",
           "absent": false
         },
