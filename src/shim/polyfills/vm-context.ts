@@ -32,6 +32,7 @@ export class ContextRecord implements ScopeState {
   readonly declared = new Set<string>()
   readonly assigned = new Set<string>()
   readonly held = new Map<string, unknown>()
+  /** `strings` stops `eval` and `Function` by name; `wasm` is kept and nothing reads it, since one context cannot refuse the page's WebAssembly compiler. */
   readonly codeGeneration: { readonly strings: boolean, readonly wasm: boolean }
   readonly name: string | undefined
   readonly origin: string | undefined

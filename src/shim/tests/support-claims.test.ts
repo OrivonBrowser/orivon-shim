@@ -470,4 +470,23 @@ describe('what a vm context reads from the page, and where its import() goes', (
     expect(statements['support.json compileFunction row']).toContain('with `parsingContext` it asks the callback')
     expect(statements['table-3g compileFunction row']).toContain('with `parsingContext` it asks the callback')
   })
+
+  it('codeGeneration { wasm: false } is accepted and stops nothing, where Node refuses to compile WebAssembly in the context', async () => {
+    const shim = await import('../polyfills/vm.js')
+    const nodeVm = await import('node:vm')
+    const compile = 'new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])) instanceof WebAssembly.Module'
+    const options = { contextCodeGeneration: { wasm: false } }
+    expect(() => nodeVm.runInNewContext(compile, {}, options)).toThrow(expect.objectContaining({ name: 'CompileError', message: expect.stringContaining('Wasm code generation disallowed by embedder') }))
+    expect(() => nodeVm.runInContext(compile, nodeVm.createContext({}, { codeGeneration: { wasm: false } }))).toThrow(expect.objectContaining({ name: 'CompileError' }))
+    expect(shim.runInNewContext(compile, {}, options)).toBe(true)
+    expect(shim.runInContext(compile, shim.createContext({}, { codeGeneration: { wasm: false } }))).toBe(true)
+    // Strings are stopped, by name, in the same option.
+    expect(() => shim.runInNewContext('eval("1")', {}, { contextCodeGeneration: { strings: false } })).toThrow(/Code generation from strings disallowed/)
+    for (const [place, text] of Object.entries(vmContextStatements())) {
+      if (place === 'polyfills/README') continue
+      expect(text, place).toContain('`{ wasm: false }` is accepted and stops nothing')
+      expect(text, place).toContain('`new WebAssembly.Module` still compiles')
+      expect(text, place).toContain('Node throws a `CompileError`')
+    }
+  })
 })
