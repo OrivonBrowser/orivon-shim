@@ -2120,9 +2120,16 @@
       "rows": [
         {
           "level": "full",
-          "members": ["MessageChannel", "MessagePort", "BroadcastChannel"],
-          "note": "A port is Node's shape over the platform's, and a `BroadcastChannel` is the platform's with a refusal of a value that holds an uncloneable object.",
+          "members": ["MessageChannel", "MessagePort"],
+          "note": "A port is Node's shape over the platform's, and the two ends of a channel that stay in one realm need no platform channel.",
           "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["BroadcastChannel"],
+          "note": "The platform's, with a refusal of a value that holds an uncloneable object as Node's does. A message reaches every tab and worker of the same origin that opened the name, where Node's reaches the threads of one process (the reason `locks` is different), and it has no `ref()` or `unref()`, which Node's has to let a process end while it is open.",
+          "report": "reaches every tab of the origin, has no ref or unref",
           "absent": false
         },
         {
