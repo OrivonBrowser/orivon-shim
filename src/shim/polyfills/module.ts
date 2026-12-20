@@ -3,6 +3,7 @@
 
 import { dirname, resolve } from 'path/posix'
 import { loadAddon } from '../addon/index.js'
+import { pinNames } from '../pin-names.js'
 import { SHIM_MODULE_MAP } from '../module-map.js'
 import { registerBuiltin } from './cjs-builtins.js'
 import { createCjsRequire } from './cjs-loader.js'
@@ -34,7 +35,11 @@ export function createRequire (filename: string | URL): ShimRequire {
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/module.js'
 
-const moduleExports = nodeModule('module', { createRequire, builtinModules, isBuiltin })
+// A bundle renames bindings, so the exports carry Node's names as strings.
+const moduleExports = pinNames(nodeModule('module', { createRequire, builtinModules, isBuiltin }), {
+  createRequire: 'createRequire',
+  isBuiltin: 'isBuiltin'
+})
 registerBuiltin('module', moduleExports)
 
 export default moduleExports
