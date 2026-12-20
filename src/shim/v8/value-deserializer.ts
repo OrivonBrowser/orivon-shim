@@ -418,12 +418,13 @@ export class ValueDeserializer {
     return object as object
   }
 
-  /** The prototype first, then message, stack and cause in any order, then the end; the error exists from its first field on, so a cause may be the error itself. */
+  /** The prototype, message, stack and cause, each at most once and in that order, then the end; the error exists from its first field on, so a cause may be the error itself. */
   #readError (): Error {
     const id = this.#nextId++
     let make: ErrorConstructor = Error
     let error: Error | undefined
     let stack: string | undefined
+    let last = 0
     const create = (): Error => {
       if (error === undefined) {
         error = new make()
@@ -431,20 +432,28 @@ export class ValueDeserializer {
       }
       return error
     }
+    /** Takes the field of this rank: one that is not past the last field read refuses the stream. */
+    const field = (rank: number): void => {
+      if (rank <= last) fail()
+      last = rank
+    }
     for (;;) {
       const tag = this.#readVarint32()
       if (tag === ErrorTag.end) break
       const prototype = ERROR_CONSTRUCTORS[tag]
       if (prototype !== undefined) {
-        if (error !== undefined) fail()
+        field(1)
         make = prototype
       } else if (tag === ErrorTag.message) {
+        field(2)
         const holder = create()
         Object.defineProperty(holder, 'message', { value: this.#readString(), ...HIDDEN })
       } else if (tag === ErrorTag.stack) {
+        field(3)
         stack = this.#readString()
         create().stack = stack
       } else if (tag === ErrorTag.cause) {
+        field(4)
         const holder = create()
         Object.defineProperty(holder, 'cause', { value: this.#readObject(), ...HIDDEN })
       } else {

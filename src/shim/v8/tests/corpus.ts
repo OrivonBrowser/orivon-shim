@@ -288,5 +288,18 @@ export const MALFORMED: ReadonlyArray<{ readonly name: string, readonly hex: str
   { name: 'dense array hole then the same index key', hex: 'ff0f41012d49004904240101' },
   { name: 'sparse array index key twice', hex: 'ff0f61014900490249004904400201' },
   { name: 'dense array own key length', hex: 'ff0f4101490222066c656e677468490a240101' },
-  { name: 'sparse array own key length', hex: 'ff0f610122066c656e677468490a400101' }
+  { name: 'sparse array own key length', hex: 'ff0f610122066c656e677468490a400101' },
+  { name: 'error message twice', hex: 'ff0f726d2201616d2201622e' },
+  { name: 'error stack twice', hex: 'ff0f7273220161732201622e' },
+  { name: 'error cause twice', hex: 'ff0f726349026349042e' },
+  { name: 'error prototype twice', hex: 'ff0f7254522e' },
+  { name: 'error cause then stack', hex: 'ff0f72634902732201612e' },
+  { name: 'error cause then message', hex: 'ff0f726349026d2201612e' },
+  { name: 'error stack then message', hex: 'ff0f72732201616d2201622e' },
+  { name: 'error message then prototype', hex: 'ff0f726d220161542e' },
+  { name: 'error message then cause', hex: 'ff0f726d2201616349022e' },
+  { name: 'error stack then cause', hex: 'ff0f72732201616349022e' },
+  { name: 'error prototype then stack', hex: 'ff0f7254732201612e' },
+  { name: 'error prototype, message, stack and cause in order', hex: 'ff0f72546d220161732201626349022e' },
+  { name: 'error cause is the error itself', hex: 'ff0f72635e002e' }
 ]

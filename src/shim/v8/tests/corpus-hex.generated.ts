@@ -287,5 +287,18 @@ export const MALFORMED_RESULTS: Readonly<Record<string, string>> = {
   "dense array hole then the same index key": "value [ 2 ]",
   "sparse array index key twice": "Error: Unable to deserialize cloned data.",
   "dense array own key length": "Error: Unable to deserialize cloned data.",
-  "sparse array own key length": "Error: Unable to deserialize cloned data."
+  "sparse array own key length": "Error: Unable to deserialize cloned data.",
+  "error message twice": "Error: Unable to deserialize cloned data.",
+  "error stack twice": "Error: Unable to deserialize cloned data.",
+  "error cause twice": "Error: Unable to deserialize cloned data.",
+  "error prototype twice": "Error: Unable to deserialize cloned data.",
+  "error cause then stack": "Error: Unable to deserialize cloned data.",
+  "error cause then message": "Error: Unable to deserialize cloned data.",
+  "error stack then message": "Error: Unable to deserialize cloned data.",
+  "error message then prototype": "Error: Unable to deserialize cloned data.",
+  "error message then cause": "value [Error: a] { [cause]: 1 }",
+  "error stack then cause": "value [a] { [cause]: 1 }",
+  "error prototype then stack": "value [a]",
+  "error prototype, message, stack and cause in order": "value [b] { [cause]: 1 }",
+  "error cause is the error itself": "value <ref *1> [Error] { [cause]: [Circular *1] }"
 }
