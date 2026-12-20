@@ -1892,9 +1892,23 @@
         },
         {
           "level": "partial",
-          "members": ["callbackify", "deprecate", "debuglog", "isDeepStrictEqual"],
-          "note": "`callbackify` passes a falsy rejection as `null`. `deprecate` warns once through `console.error`, never `process.emitWarning`. `debuglog` is active only if `NODE_DEBUG` matched when the module loaded. `isDeepStrictEqual` returns `true` for two different `URL`s and two `WeakSet`s.",
-          "report": "small differences in warnings and deep equality",
+          "members": ["debuglog"],
+          "note": "`debuglog` is active only if `NODE_DEBUG` matched when the module loaded.",
+          "report": "active only if NODE_DEBUG matched at load",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["isDeepStrictEqual"],
+          "note": "`isDeepStrictEqual` returns `true` for two different `URL`s and two `WeakSet`s.",
+          "report": "equal for two different URLs or two WeakSets",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["callbackify", "deprecate"],
+          "note": "`callbackify` passes a falsy rejection as `null`. `deprecate` warns once through `console.error`, never `process.emitWarning`.",
+          "report": "a falsy rejection is null, the warning is console.error",
           "absent": false
         },
         {
@@ -1920,11 +1934,45 @@
         },
         {
           "level": "unsupported",
+          "members": ["formatWithOptions", "stripVTControlCharacters", "styleText", "debug"],
+          "note": "Each reads as a function that refuses when called, so a test such as `if (util.styleText)` is true and the call then refuses.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["MIMEType", "MIMEParams", "diff", "parseEnv"],
+          "note": "Node prints DEP0025 as the module loads and `process.on('warning')` hears it; this module prints nothing, because it is evaluated as an app loads and cannot tell who required it.",
+          "report": "no deprecation warning is printed",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["getCallSites"],
+          "note": "`getCallSites` reads the stack text the page's engine writes, so a position is the line and column of the script the page loaded (a bundle), `scriptId` is a number this build gives each script, and no more frames come back than the page's `Error.stackTraceLimit` allows, which this build never changes. A function V8 named from an assignment to a capitalised object (`Foo.run = function () {}`) reads as `run`. `options.sourceMap` is checked and has no effect: the page has no source map to read.",
+          "report": "positions are the bundle's, no script ids",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["setTraceSigInt"],
+          "note": "`setTraceSigInt` checks where it is called (a thread refuses, as in Node) and keeps nothing: no SIGINT reaches a page.",
+          "report": "does nothing: no SIGINT reaches a page",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
+          "members": ["parseArgs"],
+          "note": "Each reads as a function that refuses when called, so a test such as `if (util.styleText)` is true and the call then refuses.",
+          "report": "not built: a call throws by name",
+          "absent": false
+        },
+        {
+          "level": "unsupported",
           "members": [
-            "formatWithOptions", "stripVTControlCharacters", "styleText", "toUSVString", "parseArgs",
-            "parseEnv", "getSystemErrorName", "getSystemErrorMap", "getSystemErrorMessage", "getCallSites",
-            "diff", "setTraceSigInt", "MIMEType", "MIMEParams", "aborted", "transferableAbortController",
-            "transferableAbortSignal", "debug", "_errnoException", "_exceptionWithHostPort"
+            "toUSVString", "getSystemErrorName", "getSystemErrorMap", "getSystemErrorMessage", "aborted",
+            "transferableAbortController", "transferableAbortSignal", "_errnoException",
+            "_exceptionWithHostPort"
           ],
           "note": "Each reads as a function that refuses when called, so a test such as `if (util.styleText)` is true and the call then refuses.",
           "report": "not built: a call throws by name",
