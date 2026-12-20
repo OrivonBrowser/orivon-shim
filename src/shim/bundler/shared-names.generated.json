@@ -16,6 +16,6 @@
     "worker_threads": ["markAsUncloneable","postMessageToThread"]
   },
   "none": {
-    "stream": ["_isArrayBufferView","_isUint8Array","_uint8ArrayToBuffer","addAbortSignal","compose","destroy","duplexPair","getDefaultHighWaterMark","isDestroyed","isDisturbed","isErrored","isReadable","isWritable","promises","setDefaultHighWaterMark"]
+
   }
 }

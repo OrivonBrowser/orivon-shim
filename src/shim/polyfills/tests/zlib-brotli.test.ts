@@ -298,7 +298,7 @@ describe('streams', () => {
     }
   })
 
-  it('rejectGarbageAfterEnd: Node\'s error, and the events around it in the order the page\'s stream package gives them', async () => {
+  it('rejectGarbageAfterEnd: Node\'s error, and the events around it in Node\'s order', async () => {
     const good = nodeZlib.brotliCompressSync(Buffer.from('hello'))
     const input = Buffer.concat([good, Buffer.from('junk')])
     const run = async (make: () => nodeZlib.BrotliDecompress): Promise<string[]> => {
@@ -308,7 +308,7 @@ describe('streams', () => {
       for (const event of ['finish', 'end', 'close'] as const) stream.on(event, () => seen.push(event))
       stream.on('error', (error: Error & { code: string }) => seen.push(`error ${error.code}: ${error.message}`))
       await new Promise<void>((resolve) => { stream.on('close', resolve); stream.end(input) })
-      // `end` can come after `close`, so the stream is given time to say everything it will.
+      // The stream is given time to say everything it will, so an event after `close` would show.
       await new Promise((resolve) => setTimeout(resolve, 50))
       return seen
     }
@@ -318,9 +318,7 @@ describe('streams', () => {
     expect(error).toMatch(/^error ERR_TRAILING_JUNK_AFTER_STREAM_END/)
     expect(ours.find((event) => event.startsWith('error'))).toBe(error)
     expect(theirs.map((event) => event.split(' ')[0])).toEqual(['error', 'close'])
-    // The difference the support table names for the Brotli streams: readable-stream 3 runs `finish` before the error and
-    // pushes `end` after it. When the two sequences are equal this test fails, and the six names go back to `full`.
-    expect(ours.map((event) => event.split(' ')[0])).toEqual(['finish', 'error', 'close', 'end'])
+    expect(ours.map((event) => event.split(' ')[0])).toEqual(['error', 'close'])
   })
 
   it('params(level, strategy) does nothing to the stream and calls back, as Node\'s Brotli binding does', async () => {

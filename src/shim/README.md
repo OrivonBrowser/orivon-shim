@@ -134,11 +134,11 @@ situations for a porting developer ([Orivon's code guidelines](https://github.co
 `OrivonShimError`; `errors.ts` documents its four reasons.
 
 **Every stream here passes `autoDestroy` and `emitClose` explicitly.** The page's `stream` is
-readable-stream 3, which defaults `autoDestroy` off: a `net.Socket` whose sides have both ended
-would never emit `'close'` or release its broker handle, and vitest on `node:stream` would not
-show it. `ClientRequest` is the exception (`http/client.ts` says why). Every `destroy()` override
-is idempotent: readable-stream 3 re-emits `'error'` on a second destroy, an uncaught exception for
-an app that handled the first. `tests/support/`'s lifecycle suites run under both streams.
+readable-stream 4 with Node 24's additions ([`polyfills/stream.ts`](polyfills/stream.ts)), and the lifecycle
+holds under whichever `stream` a module is built on: a `net.Socket` whose sides have both ended emits `'close'`
+and releases its broker handle. `ClientRequest` is the exception (`http/client.ts` says why). Every `destroy()`
+override is idempotent: a second destroy, with an error or not, does nothing, as in Node. `tests/support/`'s
+lifecycle suites run under the page's stream and under Node's.
 
 **What the app's code throws in a callback of the shim is the process's uncaught exception**
 ([`uncaught.ts`](uncaught.ts)), as a throw from a callback of Node's event loop is. The shim hears the browser through

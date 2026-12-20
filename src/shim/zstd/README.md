@@ -71,6 +71,5 @@ the engine once, not once per output block. `reset()` resets the session and giv
 Node's does.
 
 A decompressor made with `rejectGarbageAfterEnd` that is given bytes after the end of its stream fails the write from the
-completion callback, as Node's does, and the events come in the order of the page's stream package (readable-stream 3 in
-this build): `finish`, `error`, `close` and then `end`, where Node emits `error` and `close`. `tests/zstd-streams.test.ts`
-leaves `finish` and `end` out of that one scenario, and `../tests/support-claims.test.ts` holds both orders.
+completion callback, as Node's does, and the events are Node's: `error` and `close`. `tests/zstd-streams.test.ts` compares
+that scenario with Node's like every other, and `../tests/support-claims.test.ts` holds the order.

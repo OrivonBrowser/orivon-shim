@@ -89,7 +89,7 @@
       "minimatch",
       "os-browserify",
       "pako",
-      "stream-browserify",
+      "readable-stream",
       "util"
     ]
   },
@@ -107,7 +107,7 @@
     "minimatch": "10.0.3",
     "os-browserify": "^0.3.0",
     "pako": "^3.0.1",
-    "stream-browserify": "^3.0.0",
+    "readable-stream": "^4.8.0",
     "util": "^0.12.5"
   },
   "peerDependencies": {

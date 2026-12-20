@@ -86,6 +86,16 @@ it is the `Database` function itself, as the package's `module.exports = Databas
   the shim), whatever directory the port builds from.
 - The package `better-sqlite3` resolves to the adapter in `sqlite/`, apart from the table: a row of
   `module-map.ts` is a Node builtin, or a name of `electron`.
+- A package of the shim's own tree that asks for a second implementation of what a row already answers gets the row's
+  module instead, so a bundle carries one of each. `process/`, the trailing-slash escape readable-stream uses for the
+  npm package, is the `process` row, the page's global (the package's `process/browser.js` is a stand-in whose
+  `nextTick` waits for a timer and whose `stdout` is not the page's). `string_decoder/`, which the same package asks for
+  to decode `setEncoding`, is the `string_decoder` row, so every name Node decodes (`base64url` among them) decodes and
+  an unknown one is `ERR_UNKNOWN_ENCODING`. `readable-stream`, which browserify-sign
+  (`createSign`, `createVerify`) and hash-base (`createHash('ripemd160')`) extend, is the `stream` row, so their
+  streams are the page's `Writable` and `Transform` and not those of a second copy of the package (npm nests a
+  readable-stream 2 below each). Only an importer in the shim's own tree is answered: an app that writes one of these names asked
+  for that package and gets it.
 - `electron` has seven names, each a row that names one file: `electron`, `electron/main`, `electron/renderer`,
   `electron/common`, `electron/utility`, `@electron/remote` and `@electron/remote/renderer`. A bundle holds the
   Electron module once, however many of them it imports. `@electron/remote/main` is not that module and is no row: it

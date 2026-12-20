@@ -30,11 +30,16 @@ member the package lacks refuses by name. It imports its package by a name the a
 match (`'buffer/'`, `'crypto-browserify'`), never by the specifier it stands for, which would resolve
 back to itself. `stream` and `events` keep the package's own object as their default: apps subclass
 them and compare them by identity, and a `Proxy` default would make `EventEmitter` differ from
-`EventEmitter.EventEmitter`. So a member they lack reads `undefined`. `events` is the package itself;
-[`stream.ts`](stream.ts) is a wrapper only to give `Readable.from` a body
-([`stream-from.ts`](stream-from.ts), to Node 24's measured behaviour), since readable-stream's browser
-build has a stub there that throws. It sets it on the package's own class, so every caller of the
-package, the shim's own modules included, has it.
+`EventEmitter.EventEmitter`. So a member they lack reads `undefined`. `events` is the package itself.
+[`stream.ts`](stream.ts) is readable-stream 4 (Node 18's streams), corrected on the package's own objects to what Node
+24.11.1 has, so every caller of the package, the shim's own modules included, sees it: the page's `process` for the
+package's callbacks and its `pipe`, and the shim's `string_decoder` for `setEncoding` (the bundler plugin resolves the
+`process/` and `string_decoder/` the package asks for to the shim's own modules; the npm `process` package waits for a
+timer and the npm `string_decoder` refuses `base64url`), a 64 KiB default buffer, `Readable.from`
+([`stream-from.ts`](stream-from.ts)), `duplexPair` ([`stream-duplex-pair.ts`](stream-duplex-pair.ts)), `fromWeb` and
+`toWeb` over the platform's web streams ([`stream-web.ts`](stream-web.ts)), the `Symbol.asyncDispose` methods,
+`_isArrayBufferView`, and `_isUint8Array` and `_uint8ArrayToBuffer` as Node's (the typed array's tag decides, so another
+realm's array is one). `stream/promises` is the package's `promises` object, the same object as `stream.promises`.
 
 **`crypto` is polyfill-grade, not Orivon-grade**, and an app cannot tell which it is using:
 T26 in [`security-model.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/architecture/security-model.md) (A132). Closing that
@@ -230,6 +235,14 @@ pointing back at it. The tests hold each flavour to the calls Node's own `test-p
 (`tests/path-posix-cases.ts`, `tests/path-win32-cases.ts`) and, on Node 24.11.1 on Linux, to Node beside it over generated
 paths and over every kind of value that is no path.
 
+**`zlib`'s Brotli and Zstd members are Node's classes over the reference libraries.** [`zlib-base.ts`](zlib-base.ts) is Node's
+`ZlibBase`, ported as a function constructor over the page's `stream`: it validates the options and the flush levels, runs
+the write loop against a handle with the binding's surface, and has `flush`, `close`, `reset` and the one-shot helpers. It knows no codec.
+[`brotli.ts`](brotli.ts) adds `Brotli`, `BrotliCompress` and `BrotliDecompress` with Node's parameter checks and the eight
+exports, over the engine of [`../brotli/`](../brotli/README.md); [`../zstd/zstd.ts`](../zstd/zstd.ts) does the same for the
+eight Zstd exports, over the engine of [`../zstd/`](../zstd/README.md). [`zlib-constants.ts`](zlib-constants.ts) holds
+`zlib.constants` and the flat names beside it, and [`zlib-crc32.ts`](zlib-crc32.ts) `crc32`. The other members of `zlib` stay on browserify-zlib.
+
 **`Buffer` is the `buffer` package's class with Node's members put on it.** [`buffer-node.ts`](buffer-node.ts)'s
 `installNodeBuffer` replaces, on the class and its prototype, every static and prototype method of Node 24's
 `lib/buffer.js` (the pool of 8 KiB that `from(string)`, `from(array)` and `allocUnsafe` cut slices from, `fill`, `indexOf`,
@@ -262,10 +275,3 @@ strings and every one-byte and two-byte input.
 the one call that answers within the call is a synchronous `XMLHttpRequest`. A Window reads the bytes as
 `x-user-defined` text, since it refuses a binary response type to a synchronous request; a Worker asks for an
 `ArrayBuffer`. A URL the platform cannot read answers `undefined`, as Node does for a URL it does not know.
-**`zlib`'s Brotli and Zstd members are Node's classes over the reference libraries.** [`zlib-base.ts`](zlib-base.ts) is Node's
-`ZlibBase`, ported as a function constructor over the page's `stream`: it validates the options and the flush levels, runs
-the write loop against a handle with the binding's surface, and has `flush`, `close`, `reset` and the one-shot helpers. It knows no codec.
-[`brotli.ts`](brotli.ts) adds `Brotli`, `BrotliCompress` and `BrotliDecompress` with Node's parameter checks and the eight
-exports, over the engine of [`../brotli/`](../brotli/README.md); [`../zstd/zstd.ts`](../zstd/zstd.ts) does the same for the
-eight Zstd exports, over the engine of [`../zstd/`](../zstd/README.md). [`zlib-constants.ts`](zlib-constants.ts) holds
-`zlib.constants` and the flat names beside it, and [`zlib-crc32.ts`](zlib-crc32.ts) `crc32`. The other members of `zlib` stay on browserify-zlib.

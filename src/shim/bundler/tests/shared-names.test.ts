@@ -172,10 +172,12 @@ describe('shared-names.generated.json', () => {
     const fresh = `{\n  "read": ${table(read)},\n  "none": ${table(none)}\n}\n`
     if (process.env.ORIVON_WRITE_SHARED_NAMES === '1') writeFileSync(GENERATED, fresh)
     expect(readFileSync(GENERATED, 'utf8'), 'stale: rerun with ORIVON_WRITE_SHARED_NAMES=1').toBe(fresh)
-    expect(JSON.parse(fresh)).toMatchObject({ read: { http2: expect.arrayContaining(['connect']) }, none: { stream: expect.arrayContaining(['compose']) } })
+    expect(JSON.parse(fresh)).toMatchObject({ read: { http2: expect.arrayContaining(['connect']) } })
     // Every `zlib` member is Node's: the module object owns each (`constants` and `crc32` among them), so none is listed as a name to read or one with no value.
     expect(JSON.parse(fresh).read).not.toHaveProperty('zlib')
     expect(JSON.parse(fresh).none).not.toHaveProperty('zlib')
+    // The same holds for `stream`: its object owns `compose`, `promises` and the rest, as Node's does.
+    expect(JSON.parse(fresh).none).not.toHaveProperty('stream')
   }, 60_000)
 
   it('lists names to read that each refuse by name when called, as the named import of a bundle that carries the module does', async () => {
@@ -400,7 +402,7 @@ describe('a module of the runtime, in a shared bundle', () => {
   }, 60_000)
 
   it('gives a name its module exports with no value as such a name, whatever the module object answers for it', async () => {
-    // `stream`'s object has no `compose`; `zlib`'s `constants` is the object Node has, whichever way it is read.
+    // `stream`'s object owns `compose` as a value and `zlib`'s `constants` is the object Node has: each is read as any member is, whichever way it is imported.
     const source = [
       "import * as stream from 'stream'",
       "import { compose, Readable } from 'stream'",
@@ -413,7 +415,7 @@ describe('a module of the runtime, in a shared bundle', () => {
     ].join('\n')
     const carried = run([[await bundle('valueless-carried', { 'main.js': source }, 'main.js', undefined), 'iife']])
     expect(carried.status, carried.stderr).toBe(0)
-    expect(carried.out).toEqual({ stream: [true, true, 'undefined', 'undefined', 'function'], zlib: [true, true, 'object', 'object', 'object'] })
+    expect(carried.out).toEqual({ stream: [true, true, 'function', 'function', 'function'], zlib: [true, true, 'object', 'object', 'object'] })
     for (const out of await sharedOut('valueless', source)) expect(out).toEqual(carried.out)
   }, 60_000)
 
