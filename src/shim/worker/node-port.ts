@@ -16,6 +16,7 @@
 // the real one, and a wrapped port is a distinct object holding one.
 
 import { EventEmitter } from 'events'
+import { refuseUntransferable } from '../untransferable.js'
 
 const INTERNAL = Symbol('orivon.node-message-port')
 const wrappers = new WeakMap<MessagePort, NodeMessagePort>()
@@ -155,6 +156,7 @@ export class NodeMessagePort extends EventEmitter {
   /** `transferList` also takes Node's `{ transfer: [...] }` form (measured), not only a bare array. */
   postMessage (value: unknown, transferListOrOptions: readonly unknown[] | { readonly transfer?: readonly unknown[] } = []): void {
     const list = (Array.isArray(transferListOrOptions) ? transferListOrOptions : (transferListOrOptions as { readonly transfer?: readonly unknown[] }).transfer) ?? []
+    refuseUntransferable(list)
     const rawValue = mapOneLevel(value, toRaw)
     const rawTransfer = list.map(toRaw) as Transferable[]
     this.#port.postMessage(rawValue, rawTransfer)
