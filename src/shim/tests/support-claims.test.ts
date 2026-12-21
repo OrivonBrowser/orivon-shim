@@ -3,7 +3,8 @@
 // answers differently, Node's own `node:` module beside it, so the row is held to a measured difference.
 // support-table.test.ts holds every row to the module's shape; the module's own tests hold the rest.
 
-import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { EventEmitter as NodeEmitter, once } from 'node:events'
@@ -21,6 +22,7 @@ import { createSecretKey as nodeCreateSecretKey, KeyObject as NodeKeyObject, ran
 import { constants as nodeBufferConstants, kStringMaxLength as nodeBufferKStringMaxLength } from 'node:buffer'
 import esbuild from 'esbuild'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { installGlobals, NODE_IDENTITY, VIRTUAL_ROOT, VIRTUAL_TMPDIR, type GlobalsTarget } from '../globals.js'
 import { createServerFactory } from '../net/server.js'
 import { createServer as createHttpServer, kListen } from '../http/server.js'
 import { listenViaRealSocket } from './support/real-tcp-listen.js'
@@ -525,12 +527,86 @@ describe('where a member works but not as Node does', () => {
     expect(() => new (def.ChildProcess as new () => unknown)()).toThrow(TypeError)
   })
 
-  it('process.exit emits exit and then throws on a page', async () => {
+  it('process.exit emits exit with the code and then throws on a page, where Node ends with that code; reallyExit and abort throw without the event', async () => {
     const { def } = await loadSurface('process')
     const seen: unknown[] = []
     ;(def.on as (name: string, listener: (code: number) => void) => void)('exit', (code) => seen.push(code))
     expect(() => (def.exit as (code: number) => void)(3)).toThrow(/cannot end its own process/)
     expect(seen).toEqual([3])
+    // Node runs the same sequence, then ends with the code as its status.
+    const node = spawnSync(process.execPath, ['-e', "process.on('exit', (code) => console.log('exit', code)); process.exit(3)"], { encoding: 'utf8' })
+    expect([node.status, node.stdout]).toEqual([3, 'exit 3\n'])
+    // A second exit() on the page throws again and does not emit the event again, as Node's `_exiting` keeps it to one.
+    expect(() => (def.exit as () => void)()).toThrow(/cannot end its own process/)
+    expect(seen).toEqual([3])
+    // reallyExit is exit without the event and abort ends without it too: Node ends at once, with a status or SIGABRT.
+    expect(() => (def.reallyExit as (code: number) => void)(5)).toThrow(expect.objectContaining({ api: 'process.exit', code: 'ERR_ORIVON_PROCESS_EXIT' }))
+    expect(() => (def.abort as () => void)()).toThrow(expect.objectContaining({ api: 'process.abort', code: 'ERR_ORIVON_PROCESS_EXIT' }))
+    expect(seen).toEqual([3])
+  })
+
+  it('process.exitCode takes what Node accepts and refuses what it refuses, in Node\'s words', () => {
+    // The same assignments, as a case both sides run (process-cases.cjs): the value read back, or the error's code and message.
+    const node = spawnSync(process.execPath, [fileURLToPath(new URL('./process-cases-node.cjs', import.meta.url)), 'exit-code-assignments'], { encoding: 'utf8' })
+    const target: GlobalsTarget = {}
+    installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }, target)
+    const processCases = require('./process-cases.cjs') as Record<string, (process: unknown) => unknown>
+    const shim = processCases['exit-code-assignments']?.(target.process)
+    expect(JSON.parse(JSON.stringify(shim))).toEqual(JSON.parse(node.stdout))
+  })
+
+  it('process.emitWarning emits its event in a microtask, in order with promise continuations, where a CommonJS script of Node runs it first', async () => {
+    // The same lines on both sides: a promise continuation, the warning, a nextTick, as text so both run them. The log is
+    // read once every task has had its turn. The default listener is removed so nothing is printed.
+    const body = "const log = []; process.removeAllListeners('warning'); process.on('warning', () => log.push('warning')); Promise.resolve().then(() => log.push('promise')); process.emitWarning('w'); process.nextTick(() => log.push('tick')); return new Promise((resolve) => setTimeout(() => resolve(log), 30))"
+    const target: GlobalsTarget = {}
+    installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }, target)
+    const shim = await (new Function('process', 'setTimeout', body)(target.process, target.setTimeout) as Promise<string[]>)
+    // Node's CommonJS script drains its tick queue before any promise continuation: the listener comes first. Node's ES
+    // module runs the continuation first, as the page does. The page's order is Chromium's too: nextTick is a microtask there.
+    const commonjs = spawnSync(process.execPath, ['-e', `(() => {${body}})().then((log) => console.log(JSON.stringify(log)))`], { encoding: 'utf8' })
+    const module = spawnSync(process.execPath, ['--input-type=module', '-e', `console.log(JSON.stringify(await (() => {${body}})()))`], { encoding: 'utf8' })
+    expect(JSON.parse(commonjs.stdout)).toEqual(['warning', 'tick', 'promise'])
+    expect(JSON.parse(module.stdout)).toEqual(['promise', 'warning', 'tick'])
+    expect(shim).toEqual(['promise', 'warning', 'tick'])
+    // The row says so: `different`, with the microtask named.
+    const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ name: string, runtime: string, rows: Array<{ level: string, members: string[], note: string }> }> }
+    const row = table.modules.find((entry) => entry.runtime === 'node' && entry.name === 'process')?.rows.find((entry) => entry.members.includes('emitWarning'))
+    expect(row?.level).toBe('different')
+    expect(row?.note).toMatch(/microtask/)
+  })
+
+  it('on a page the capture callback takes what a nextTick or setImmediate callback throws, and a timer\'s throw and an unhandled rejection reach the page\'s own handlers', async () => {
+    // A fresh Node holds the page's process on a target of its own, so Node's `uncaughtException` and `unhandledRejection`
+    // stand for the window's `error` and `unhandledrejection`, which the page's own handlers listen to.
+    const folder = mkdtempSync(join(nodeOs.tmpdir(), 'orivon-capture-'))
+    const built = await esbuild.build({ entryPoints: [fileURLToPath(new URL('../globals.ts', import.meta.url))], bundle: true, platform: 'neutral', format: 'esm', write: false, logLevel: 'silent' })
+    writeFileSync(join(folder, 'globals.mjs'), built.outputFiles[0]?.text ?? '')
+    const program = `
+      import { installGlobals, NODE_IDENTITY, VIRTUAL_ROOT, VIRTUAL_TMPDIR } from './globals.mjs'
+      const seen = { callback: [], pageError: [], pageRejection: [] }
+      process.on('uncaughtException', (error) => seen.pageError.push(error.message))
+      process.on('unhandledRejection', (reason) => seen.pageRejection.push(reason.message))
+      const target = {}
+      installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY, reportError: (error) => seen.pageError.push('reported ' + error.message) }, target)
+      target.process.setUncaughtExceptionCaptureCallback((error) => seen.callback.push(error.message))
+      target.process.nextTick(() => { throw new Error('tick') })
+      target.setImmediate(() => { throw new Error('immediate') })
+      target.setTimeout(() => { throw new Error('timeout') }, 1)
+      Promise.reject(new Error('rejection'))
+      setTimeout(() => console.log(JSON.stringify(seen)), 100)
+    `
+    writeFileSync(join(folder, 'program.mjs'), program)
+    const run = spawnSync(process.execPath, ['--no-warnings', join(folder, 'program.mjs')], { encoding: 'utf8' })
+    rmSync(folder, { recursive: true, force: true })
+    expect(JSON.parse(run.stdout)).toEqual({ callback: ['tick', 'immediate'], pageError: ['timeout'], pageRejection: ['rejection'] })
+    // The row says so, and says where a forked child or a thread differs.
+    const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ name: string, runtime: string, rows: Array<{ members: string[], note: string }> }> }
+    const row = table.modules.find((entry) => entry.runtime === 'node' && entry.name === 'process')?.rows.find((entry) => entry.members.includes('setUncaughtExceptionCaptureCallback'))
+    expect(row?.note).toMatch(/`nextTick` or `setImmediate`/)
+    expect(row?.note).toMatch(/timer[^.]*unhandled rejection[^.]*page's own handlers/)
+    expect(row?.note).toMatch(/forked child or a thread/)
+    expect(row?.note).not.toMatch(/\(a tick, an immediate, an unhandled rejection\)/)
   })
 })
 

@@ -10,6 +10,7 @@
 import browserifyZlib from 'browserify-zlib'
 import { finished } from 'stream'
 import { nodeModule } from './module-proxy.js'
+import { registerPart } from './process-slots.js'
 import { constants, defineFlatConstants, type ZlibConstants, type ZlibFlatConstants } from './zlib-constants.js'
 import { crc32 } from './zlib-crc32.js'
 import {
@@ -155,4 +156,9 @@ defineZstdFactories(known)
 // orivon:locked-global -- `known` is the `zlib` module object an app imports, never a page global; Node defines `zlib.constants` read-only, enumerable and permanent
 Object.defineProperty(known, 'constants', { value: constants, writable: false, enumerable: true, configurable: false })
 
-export default nodeModule('zlib', known as typeof known & { readonly constants: ZlibConstants } & ZlibFlatConstants)
+const zlibModule = nodeModule('zlib', known as typeof known & { readonly constants: ZlibConstants } & ZlibFlatConstants)
+
+// `process.binding('constants').zlib` is what the module's `constants` answers: Node's table of zlib-constants.ts.
+registerPart('constants.zlib', zlibModule.constants)
+
+export default zlibModule

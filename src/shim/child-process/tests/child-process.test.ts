@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { OrivonShimError } from '../../errors.js'
+import { installGlobals, NODE_IDENTITY, VIRTUAL_ROOT, VIRTUAL_TMPDIR, type GlobalsTarget, type ShimProcess } from '../../globals.js'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
 import { hasJspi } from '../../wasi/tests/support/jspi.js'
 import { echoProgram, failingProgram } from '../../wasi/tests/support/programs.js'
@@ -115,6 +116,57 @@ describe.skipIf(!hasJspi)('spawn', () => {
     const exit = new Promise((resolve) => child.once('exit', (_code, signal) => resolve(signal)))
     expect(await exit).toBe('SIGTERM')
     expect(child.kill(0)).toBe(false)
+  })
+
+  describe('reached through process.kill by its pid', () => {
+    function pagesProcess (): ShimProcess {
+      const target: GlobalsTarget = {}
+      installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }, target)
+      return target.process as ShimProcess
+    }
+    const absent = expect.objectContaining({ code: 'ESRCH', errno: -3, syscall: 'kill', message: 'kill ESRCH' }) as unknown
+
+    it('answers signal 0 while the child runs, ends it with any other signal, and ESRCH once it has ended', async () => {
+      const page = pagesProcess()
+      const child = spawn('/bin/echo')
+      const order = events(child)
+      await new Promise((resolve) => child.once('spawn', resolve))
+      const pid = child.pid as number
+      // The page is pid 1; a child takes the next number from 2.
+      expect(pid).toBeGreaterThanOrEqual(2)
+      expect(page.kill(pid, 0)).toBe(true)
+      expect(page._kill(pid, 0)).toBe(0)
+      expect(page.kill(pid, 'SIGKILL')).toBe(true)
+      child.stdout?.resume()
+      expect(await order).toEqual(['spawn', 'exit null SIGKILL', 'close null SIGKILL'])
+      expect(() => page.kill(pid, 0)).toThrow(absent)
+      expect(() => page.kill(pid)).toThrow(absent)
+      expect(page._kill(pid, 15)).toBe(-3)
+    })
+
+    it('gives the signal as a number or by name, SIGTERM for none, and refuses an unknown name and a signal out of range', async () => {
+      const page = pagesProcess()
+      const first = spawn('/bin/echo')
+      const second = spawn('/bin/echo')
+      const orders = [events(first), events(second)]
+      await Promise.all([first, second].map(async (child) => await new Promise((resolve) => child.once('spawn', resolve))))
+      expect(first.pid).not.toBe(second.pid)
+      expect(page.kill(first.pid as number)).toBe(true)
+      expect(page.kill(second.pid as number, 2)).toBe(true)
+      first.stdout?.resume()
+      second.stdout?.resume()
+      expect(await orders[0]).toEqual(['spawn', 'exit null SIGTERM', 'close null SIGTERM'])
+      expect(await orders[1]).toEqual(['spawn', 'exit null SIGINT', 'close null SIGINT'])
+      const third = spawn('/bin/echo')
+      const last = events(third)
+      await new Promise((resolve) => third.once('spawn', resolve))
+      expect(() => page.kill(third.pid as number, 'SIGFOO')).toThrow(expect.objectContaining({ code: 'ERR_UNKNOWN_SIGNAL', message: 'Unknown signal: SIGFOO' }))
+      expect(() => page.kill(third.pid as number, 999)).toThrow(expect.objectContaining({ code: 'EINVAL', errno: -22, message: 'kill EINVAL' }))
+      expect(page.kill(third.pid as number, 0)).toBe(true)
+      third.kill()
+      third.stdout?.resume()
+      await last
+    })
   })
 
   it('reports a Worker that cannot be created as a spawn failure: error, then close', async () => {

@@ -6,11 +6,11 @@
 
 import { EventEmitter } from 'events'
 import { resolve } from 'path/posix'
-import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { invalidArgType } from '../arg-errors.js'
 import { fromEventLoop, queueFromEventLoop } from '../uncaught.js'
 import { doStat } from './core.js'
 import { pathText, type PathLike } from './errors.js'
+import { workingDirectory } from './paths.js'
 import { statsFor, zeroedStats, type NodeBigIntStats, type NodeStats } from './stats.js'
 import { validateFunction, validateUint32, validatedPath } from './validators.js'
 
@@ -176,10 +176,10 @@ export class StatWatcher extends EventEmitter {
 /** The watcher of each path, as Node keeps `statWatchers`: one per resolved path, shared by every listener. */
 const statWatchers = new Map<string, StatWatcher>()
 
-/** `path.resolve(filename)` against the app's root, which is this realm's working directory. A Buffer path is Node's own refusal there. */
+/** `path.resolve(filename)` against this realm's working directory: the one `process.chdir` set, else the app's root. A Buffer path is Node's own refusal there. */
 function resolvedPath (path: PathLike): string {
   if (typeof path !== 'string' && !(path instanceof URL)) throw invalidArgType('paths[0]', 'of type string', path)
-  return resolve(VIRTUAL_ROOT, pathText(path))
+  return resolve(workingDirectory(), pathText(path))
 }
 
 /**
