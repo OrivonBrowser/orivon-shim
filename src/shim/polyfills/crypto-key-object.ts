@@ -10,6 +10,7 @@ import { receivedText } from '../arg-errors.js'
 import { refuseShim } from '../errors.js'
 import { type AsymmetricKey, UnrecognisedKeyError, UnsupportedKeyError, decodeAsymmetricDer, decodeJwk, encodeJwk, encodePkcs8, encodeRsaPrivate, encodeRsaPublic, encodeSec1, encodeSpki, hasPrivatePart, keyDetails, publicPart, samePublicKey } from './crypto-key-encoding.js'
 import { BadDecryptError, UnknownCipherError, decryptPem, decryptPkcs8, encryptPem, encryptPkcs8 } from './crypto-key-encryption.js'
+import { PqKeyError } from './crypto-pq-encoding.js'
 import { readPemBlocks, toBase64Url, writePem } from './crypto-asn1.js'
 
 type Material = { type: 'secret', bytes: Uint8Array } | { type: 'public' | 'private', key: AsymmetricKey }
@@ -60,6 +61,8 @@ function openssl (code: string, hex: string, library: string, reason: string, st
 
 const unsupportedDecoder = (): Error => openssl('ERR_OSSL_UNSUPPORTED', '1E08010C', 'DECODER routines', 'unsupported')
 const badDecrypt = (): Error => openssl('ERR_OSSL_BAD_DECRYPT', '1C800064', 'Provider routines', 'bad decrypt')
+/** An ML key whose two forms disagree, or a private key that is none. */
+const invalidKey = (): Error => openssl('ERR_OSSL_INVALID_KEY', '1C80009E', 'Provider routines', 'invalid key')
 const noPassphrase = (): Error => openssl('ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED', '07880109', 'common libcrypto routines', 'interrupted or cancelled')
 
 const WRONG_TAG = ['error:0688010A:asn1 encoding routines::nested asn1 error', 'error:0688010A:asn1 encoding routines::nested asn1 error', 'error:068000A8:asn1 encoding routines::wrong tag']
@@ -324,7 +327,7 @@ const JWK_FAILURES = {
   missing: (name: string, value: unknown): Error => wrongType(`key.${name}`, 'of type string', value),
   invalid: (text: string): Error => codedError(TypeError, 'ERR_CRYPTO_INVALID_JWK', text),
   unsupportedValue: (name: string, value: unknown): Error => oneOf(
-    `key.${name}`, name === 'kty' ? "'RSA', 'EC', 'OKP', 'AKP'" : "'P-256', 'secp256k1', 'P-384', 'P-521'", value
+    `key.${name}`, name === 'kty' ? "'RSA', 'EC', 'OKP', 'AKP'" : name === 'alg' ? "'ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87'" : "'P-256', 'secp256k1', 'P-384', 'P-521'", value
   )
 }
 
@@ -333,7 +336,6 @@ function decodeInput (input: KeyInput, forPublic: boolean): AsymmetricKey {
   const { data, format, type, passphrase } = input
   if (format === 'jwk') {
     const jwk = data as Options
-    if (jwk.kty === 'AKP') throw new UnsupportedKeyError('AKP keys')
     return decodeJwk(jwk, !forPublic, JWK_FAILURES)
   }
   if (format === 'pem') return decodeBytes(readPem(data as string | ArrayBuffer | ArrayBufferView, passphrase), passphrase, 'openssl')
@@ -341,6 +343,7 @@ function decodeInput (input: KeyInput, forPublic: boolean): AsymmetricKey {
     // The decoders keep slices of what they read (a seed, a point), so a copy goes in: the key must not follow the caller's buffer.
     return decodeBytes(copyOf(data as ArrayBuffer | ArrayBufferView), passphrase, 'throw', type === 'spki')
   } catch (error) {
+    if (error instanceof PqKeyError && error.failure === 'form') throw unsupportedDecoder()
     if (error instanceof UnrecognisedKeyError) throw failedToRead(error.message === 'ec point' ? ['error:03000072:digital envelope routines::decode error'] : WRONG_TAG)
     throw error
   }
@@ -358,6 +361,7 @@ function readKey (key: unknown, api: string, forPublic: boolean): AsymmetricKey 
     if (error instanceof UnsupportedKeyError) throw refuse(api, error.message)
     if (error instanceof BadDecryptError) throw badDecrypt()
     if (error instanceof UnrecognisedKeyError) throw unsupportedDecoder()
+    if (error instanceof PqKeyError) throw error.failure === 'invalid' ? invalidKey() : unsupportedDecoder()
     throw error
   }
 }

@@ -5,6 +5,7 @@ import './sha3.js'
 import './ciphers.js'
 import './mac.js'
 import './key-objects.js'
+import './curves-pq.js'
 
 export { webcrypto, Crypto } from './crypto.js'
 export { subtle, SubtleCrypto } from './subtle.js'
