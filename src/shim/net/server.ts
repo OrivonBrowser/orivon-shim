@@ -232,7 +232,9 @@ export class Server extends EventEmitter implements ListenerOwner {
     const before = portReleased('tcp', port)
     if (before !== undefined) await before
     if (attempt.abandoned) return null
-    return new Listener(await openAtScope((scope) => this.doListen({ port, scope }), wanted), key)
+    const handle = await openAtScope((scope) => this.doListen({ port, scope }), wanted)
+    // Kept under the port it has, which a listen on port 0 learns only here.
+    return new Listener(handle, `${kindOf(this.doListen)}:${wanted}:${String(handle.localPort)}`)
   }
 
   ended (): void {

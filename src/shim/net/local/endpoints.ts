@@ -12,7 +12,10 @@ import { localPath, tooLong, type LocalPath } from './paths.js'
 
 /** Node's error for a listen on a path: `port` is -1 there. */
 function listenFailure (code: string, path: string): Error {
-  return Object.assign(systemError(code, 'listen', { address: path }), { port: -1 })
+  const error = Object.assign(systemError(code, 'listen', { address: path }), { port: -1 })
+  // Node words a failed listen with the system's text, this one included.
+  if (code === 'EINVAL') error.message = `listen EINVAL: invalid argument ${path}`
+  return error
 }
 
 const connectFailure = (code: string, path: string): Error => systemError(code, 'connect', { address: path })

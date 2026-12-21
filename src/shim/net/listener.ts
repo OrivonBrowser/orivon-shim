@@ -38,6 +38,8 @@ export class Listener {
   private readonly live = new Set<AcceptedSocket>()
   private released: Promise<void> | undefined
   private reading = false
+  /** Taken over by a listen that has not adopted it yet: the last socket ending meanwhile must not let the port go. */
+  private claimed = false
   /** Ends the wait of a listen on this port in another way, once the port is taken over or let go. */
   private handOver: (() => void) | undefined
 
@@ -48,6 +50,7 @@ export class Listener {
     const found = kept.get(key)
     if (found === undefined) return undefined
     kept.delete(key)
+    found.claimed = true
     found.handOver?.()
     found.handOver = undefined
     return found
@@ -55,6 +58,7 @@ export class Listener {
 
   adopt (owner: ListenerOwner): void {
     this.owner = owner
+    this.claimed = false
     if (this.reading) return
     this.reading = true
     this.pump(this.handle.connections.getReader())
@@ -70,12 +74,13 @@ export class Listener {
   /** The release of the port, when this was the last socket a closed listener held it for. */
   untrack (socket: AcceptedSocket): Promise<void> | undefined {
     this.live.delete(socket)
-    return this.owner === null ? this.release() : undefined
+    return this.owner === null && !this.claimed ? this.release() : undefined
   }
 
   /** The server closed. Answers once the port is let go, or at once when sockets still hold it open. */
   leave (): Promise<void> {
     this.owner = null
+    this.claimed = false
     const released = this.release()
     if (released !== undefined) return released
     kept.set(this.key, this)
@@ -89,7 +94,9 @@ export class Listener {
     if (kept.get(this.key) === this) kept.delete(this.key)
     this.released = this.handle.close().catch(() => {})
     if (!this.independent) releasingPort('tcp', this.handle.localPort, this.released)
-    this.handOver?.()
+    const { handOver } = this
+    // A listen that already waits for this port goes on once the browser has let it go.
+    void this.released.then(() => { handOver?.() })
     this.handOver = undefined
     return this.released
   }

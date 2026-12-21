@@ -11,6 +11,7 @@ import { codedError } from '../../node-errors.js'
 const REGISTRY = 'orivon.net.local'
 /** What a writer may have sent and not yet read before its write waits, as a pipe's kernel buffer does. */
 const WINDOW = 256 * 1024
+const PIECE = 64 * 1024
 /** Without Web Locks, how long a connect waits for a server to answer before it finds none. */
 const ANSWER_WAIT_MS = 1000
 /** With Web Locks, how often a connect still unanswered asks whether the server is still there. */
@@ -157,11 +158,13 @@ function endpoint (id: string, wire: BroadcastChannel, side: 'a' | 'b', release:
   const writable = new WritableStream<Uint8Array>({
     async write (chunk) {
       if (closed || peerGone) throw brokenPipe()
-      const bytes = chunk.slice()
-      outstanding += bytes.byteLength
-      send({ t: 'data', b: bytes })
-      if (outstanding <= WINDOW) return
-      await new Promise<void>((resolve, reject) => { drain.push({ resolve, reject }) })
+      // In pieces, so a reader that stops holds the writer at the window whatever size it wrote.
+      for (let at = 0; at < chunk.byteLength; at += PIECE) {
+        const piece = chunk.slice(at, at + PIECE)
+        outstanding += piece.byteLength
+        send({ t: 'data', b: piece })
+        if (outstanding > WINDOW) await new Promise<void>((resolve, reject) => { drain.push({ resolve, reject }) })
+      }
     },
     close () { ended = true; send({ t: 'end' }) },
     abort () { finish() }
