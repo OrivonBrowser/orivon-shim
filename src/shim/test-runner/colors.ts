@@ -47,8 +47,14 @@ type Env = Record<string, string | undefined>
 
 const has = (env: Env, key: string): boolean => Object.prototype.hasOwnProperty.call(env, key)
 
+/** The environment of the page's `process`. It is read through a local: a bundler's define of `globalThis.process.env` would match one optional chain from `globalThis` and drop its `?.` (util-debuglog.ts). */
+function processEnv (): Env {
+  const current = globalThis.process as { env?: Env } | undefined
+  return current?.env ?? {}
+}
+
 /** The number of colours a terminal with this environment shows: 1 (none), 4, 8 or 24 bits, as Node's `getColorDepth`. */
-export function getColorDepth (env: Env = (globalThis.process?.env ?? {}) as Env): number {
+export function getColorDepth (env: Env = processEnv()): number {
   if (env.FORCE_COLOR !== undefined) {
     switch (env.FORCE_COLOR) {
       case '':
@@ -134,7 +140,7 @@ export interface Colors {
 
 /** Whether output to `stream` is coloured: `FORCE_COLOR` decides when it is set, else a TTY that shows more than two colours. */
 function shouldColorize (stream: ColorStream | undefined): boolean {
-  if (globalThis.process?.env?.FORCE_COLOR !== undefined) return getColorDepth() > 2
+  if (processEnv().FORCE_COLOR !== undefined) return getColorDepth() > 2
   return stream?.isTTY === true && (typeof stream.getColorDepth === 'function' ? stream.getColorDepth() > 2 : true)
 }
 

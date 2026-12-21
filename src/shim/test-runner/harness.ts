@@ -48,7 +48,10 @@ type HookFunction = (fn: TestBody, options?: TestOptions) => void
 function createTestTree (rootTestOptions: object, globalOptions: GlobalOptions): { root: Test, harness: any } {
   const buildPhaseDeferred = withResolvers()
   const isFilteringByName = globalOptions.testNamePatterns || globalOptions.testSkipPatterns
-  const isFilteringByOnly = (globalOptions.isolation === 'process' || globalThis.process?.env?.NODE_TEST_CONTEXT)
+  // The process through a local: a bundler's define of `globalThis.process.env` would match one optional chain from
+  // `globalThis` and drop its `?.` (util-debuglog.ts).
+  const current = globalThis.process as { env?: Record<string, string | undefined> } | undefined
+  const isFilteringByOnly = (globalOptions.isolation === 'process' || current?.env?.NODE_TEST_CONTEXT)
     ? globalOptions.only
     : true
   const harness: any = {

@@ -154,7 +154,10 @@ export class Server extends EventEmitter {
       throw codedError(Error, 'ERR_SERVER_ALREADY_LISTEN', 'Listen method has been called more than once without closing.')
     }
     const shared = exclusive ? undefined : clusterListen()
-    if (shared === undefined && !exclusive && globalThis.process?.env?.NODE_UNIQUE_ID !== undefined) {
+    // The process through a local: a bundler's define of `globalThis.process.env` would match one optional chain from
+    // `globalThis` and drop its `?.` (util-debuglog.ts).
+    const current = globalThis.process as { env?: Record<string, string | undefined> } | undefined
+    if (shared === undefined && !exclusive && current?.env?.NODE_UNIQUE_ID !== undefined) {
       throw refuseShim('net.Server#listen', 'not-applicable',
         'this process is a cluster worker, and its server shares the primary\'s port only once the cluster module is loaded in it: ' +
         'load the \'cluster\' module in the worker\'s module before it listens, or listen with { exclusive: true } for a port of its own.')
