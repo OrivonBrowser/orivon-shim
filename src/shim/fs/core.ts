@@ -21,7 +21,7 @@
 // never reaches orivon.fs either.
 
 import { getOrivon } from '../orivon-global.js'
-import { direntOf, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
+import { direntNamed, direntOf, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
 import { dropTimesUnder, keepTimes, moveTimes } from './times.js'
 import type { FileStat } from '../../contracts/handles.js'
 import { asyncHandleOf, NodeFileHandle, openHandle } from './handle.js'
@@ -32,6 +32,7 @@ import {
 import { asReadlinkError, confine, fsError, guarded, notALinkError, pathText, toConfinedPath, type FsCall, type PathLike } from './paths.js'
 import { ancestorOf, ancestorStat, assertAncestorMkdirAllowed } from './ancestors.js'
 import { createListing } from './entry-kinds.js'
+import { nameIn } from './entry-name.js'
 import {
   dropLink, dropLinksUnder, flushTable, forgetMissing, keyOf, linkAt, linkTargetOf, makeLink, meetsNewLink, moveLinks, touchesLinks
 } from './links.js'
@@ -56,7 +57,7 @@ export interface WriteFileOptions { encoding?: string | null, flag?: string | nu
 export interface MkdirOptions { recursive?: boolean, mode?: string | number }
 export interface RmOptions { recursive?: boolean, force?: boolean, maxRetries?: number, retryDelay?: number }
 export interface RmdirOptions { recursive?: boolean, maxRetries?: number, retryDelay?: number }
-export interface ReaddirOptions { encoding?: string | null, withFileTypes?: boolean }
+export interface ReaddirOptions { encoding?: string | null, withFileTypes?: boolean, recursive?: boolean }
 
 /** What a file read honours beside the encoding: the open flag (and the name Node calls it by in its errors) and the signal. */
 export interface ReadFileExtras { readonly flag?: unknown, readonly signal?: AbortSignal | undefined }
@@ -349,10 +350,10 @@ export async function doReaddir (path: PathLike, options: ReaddirOptions | strin
     // A bounded number of entries at a time (entry-kinds.ts): a large folder never meets the origin's call budget in one burst.
     return await listing.each(names, async (name) => {
       const stat = await statOf(name)
-      return direntOf(name, parentPath, stat, await isLink(name, stat))
+      return direntNamed(direntOf(name, parentPath, stat, await isLink(name, stat)), nameIn(name, encodingOf(options)), parentPath)
     })
   }
-  return encodingOf(options) === 'buffer' ? names.map((name) => Buffer.from(name)) : [...names]
+  return names.map((name) => nameIn(name, encodingOf(options)))
 }
 
 /** What a stat found: the host's answer, the path it is the answer of (what `ino` and the kept times are keyed by) and, for a link the shim keeps, its target. */

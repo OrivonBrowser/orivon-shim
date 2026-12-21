@@ -12,7 +12,7 @@
 // so each function below is core.ts's matching do*() with `await` and
 // `confine`'s tmpdir Promise both replaced by their synchronous equivalents.
 
-import { direntOf, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
+import { direntNamed, direntOf, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
 import { dropTimesUnder, keepTimes, moveTimes } from './times.js'
 import {
   assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootReaddirError, rootStat
@@ -24,6 +24,7 @@ import {
 } from './links.js'
 import { ancestorOf, ancestorStat, assertAncestorMkdirAllowed } from './ancestors.js'
 import { entryStatSync } from './entry-kinds.js'
+import { nameIn } from './entry-name.js'
 import { pickedExistsSync, pickedPresenceSync } from './picked.js'
 import { openHandleSync } from './handle.js'
 import { announce, announceWrite, watchersExist } from './notices.js'
@@ -168,10 +169,11 @@ export function doReaddirSync (path: PathLike, options: ReaddirOptions | string 
     const parentPath = typeof path === 'string' ? path : confined
     return names.map((name) => {
       const stat = entryStatSync(() => fs.stat(join(confined, name)), { syscall: 'lstat', path: join(parentPath, name) })
-      return direntOf(name, parentPath, stat, stat !== undefined && linkTargetOfSync(keyOf(join(confined, name)), stat) !== undefined)
+      const entry = direntOf(name, parentPath, stat, stat !== undefined && linkTargetOfSync(keyOf(join(confined, name)), stat) !== undefined)
+      return direntNamed(entry, nameIn(name, encodingOf(options)), parentPath)
     })
   }
-  return encodingOf(options) === 'buffer' ? names.map((name) => Buffer.from(name)) : names
+  return names.map((name) => nameIn(name, encodingOf(options)))
 }
 
 export function doRmSync (path: PathLike, opts: unknown): void {
