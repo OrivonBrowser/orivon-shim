@@ -203,9 +203,9 @@ a symbol (`isSocketAddress` and `isBlockList` ask for it), a rule list is read n
 Neither survives `postMessage`, `structuredClone` or `workerData`: the browser copies an object's own string-keyed
 properties and drops its prototype and its symbols, so a copy is a plain object. An IPv6 flow label above 20 bits is a
 RangeError, where Node ends the process on an assertion. [`inspect-value.ts`](inspect-value.ts) writes the values an error
-message quotes as `util.inspect` writes them, for the shapes the messages hold, because the page's `util.inspect` runs no
-custom inspector and breaks lines differently; the classes' own `nodejs.util.inspect.custom` methods use the `inspect` the
-caller passes, so Node's `util.inspect` prints them as Node prints its own.
+message quotes as `util.inspect` writes them, for the shapes the messages hold; the classes' own `nodejs.util.inspect.custom`
+methods use the `inspect` the caller passes, so the page's `util.inspect`, which is Node's own engine, prints them as Node
+prints its own.
 `normalizeArgs` in [`args.ts`](args.ts) is Node's `net._normalizeArgs`: the `[options, callback]` pair of `connect`,
 `Socket#connect` and `listen`, marked with a symbol so that `Socket#connect` takes a pair it made as it is, as Node's does.
 A string that reads as a negative number names a pipe there, as in Node.

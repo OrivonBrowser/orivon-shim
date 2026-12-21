@@ -256,7 +256,7 @@
     {
       "specifier": "stream/web",
       "kind": "local",
-      "implementation": "./polyfills/stream-web.js"
+      "implementation": "./polyfills/stream-web-classes.js"
     },
     {
       "specifier": "_http_agent",

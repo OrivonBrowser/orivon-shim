@@ -186,8 +186,9 @@ function parseContent (input: string): Map<string, string> {
       const lineEnd = newline !== -1 ? newline : end
       let valueEnd = lineEnd
       // A comment after the value: KEY=value # comment
-      const hash = lines.indexOf('#', start)
-      if (hash !== -1 && hash < lineEnd) valueEnd = hash
+      // Searched inside this line only: a search to the end of the file would read the rest of it for every value.
+      const hash = lines.slice(start, lineEnd).indexOf('#')
+      if (hash !== -1) valueEnd = start + hash
       const [valueStart, trimmedEnd] = trim(start, valueEnd)
       store.set(key, lines.slice(valueStart, trimmedEnd))
       start = newline !== -1 ? newline + 1 : end
