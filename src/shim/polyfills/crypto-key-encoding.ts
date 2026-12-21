@@ -382,6 +382,13 @@ export function decodeJwk (jwk: Record<string, unknown>, wantPrivate: boolean, f
       const kind = crv === 'Ed25519' ? 'ed25519' : crv === 'X25519' ? 'x25519' : undefined
       const x = fromBase64Url(text('x'))
       const d = wantPrivate ? fromBase64Url(text('d')) : undefined
+      // Curves OpenSSL has and this build does not hold, refused by name as the other forms of such a key are: a key of the
+      // length the curve gives. Another length is no key of it, which OpenSSL says as it does for any other curve.
+      if (crv === 'Ed448' || crv === 'X448') {
+        const length = crv === 'Ed448' ? 57 : 56
+        if (x.length !== length || (d !== undefined && d.length !== length)) throw fail.invalid('Invalid JWK data')
+        throw new UnsupportedKeyError(`${crv.toLowerCase()} keys`, crv.toLowerCase())
+      }
       if (kind === undefined) throw fail.invalid('Invalid JWK data')
       try { return okpFrom(kind, d === undefined ? x : undefined, d) } catch { throw fail.invalid('Invalid JWK data') }
     }

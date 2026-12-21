@@ -31,6 +31,10 @@ const calls = (api, kind, keys) => {
   const pub = pem(keys.publicKey)
   const signature = PageBuffer.alloc(64)
   const protectedPem = keys.privateKey.export({ format: 'pem', type: 'pkcs8', cipher: 'aes-256-cbc', passphrase: 'secret' })
+  const privateJwk = keys.privateKey.export({ format: 'jwk' })
+  const publicJwk = keys.publicKey.export({ format: 'jwk' })
+  const privateDer = keys.privateKey.export({ format: 'der', type: 'pkcs8' })
+  const publicDer = keys.publicKey.export({ format: 'der', type: 'spki' })
   const table = {
     'sign(private PEM)': () => api.createSign('sha256').update('data').sign(priv),
     'sign({ key: private PEM })': () => api.createSign('sha512').update('data').sign({ key: priv }),
@@ -38,6 +42,12 @@ const calls = (api, kind, keys) => {
     'verify(public PEM)': () => api.createVerify('sha256').update('data').verify(pub, signature),
     'verify({ key: public PEM })': () => api.createVerify('RSA-SHA1').update('data').verify({ key: pub }, signature),
     'sign({ key: passphrase-protected PEM, passphrase })': () => api.createSign('sha256').update('data').sign({ key: protectedPem, passphrase: 'secret' }),
+    'sign({ key: private JWK })': () => api.createSign('sha256').update('data').sign({ key: privateJwk, format: 'jwk' }),
+    'sign({ key: PKCS#8 DER })': () => api.createSign('sha256').update('data').sign({ key: privateDer, format: 'der', type: 'pkcs8' }),
+    'verify({ key: public JWK })': () => api.createVerify('sha256').update('data').verify({ key: publicJwk, format: 'jwk' }, signature),
+    'verify({ key: private JWK })': () => api.createVerify('sha256').update('data').verify({ key: privateJwk, format: 'jwk' }, signature),
+    'verify({ key: SPKI DER })': () => api.createVerify('sha256').update('data').verify({ key: publicDer, format: 'der', type: 'spki' }, signature),
+    'verify({ key: public JWK }, signature of no type)': () => api.createVerify('sha256').update('data').verify({ key: publicJwk, format: 'jwk' }, 5),
     'verify(private PEM)': () => api.createVerify('sha256').update('data').verify(priv, signature),
     'verify(public PEM, signature of no type)': () => api.createVerify('sha256').update('data').verify(pub, 5),
     'verify(public PEM, string signature)': () => api.createVerify('sha256').update('data').verify(pub, 'AAAA', 'base64')
@@ -88,6 +98,12 @@ beforeAll(async () => {
 afterAll(() => { rmSync(dir, { recursive: true, force: true }) })
 
 describe('createSign and createVerify with a key of an Edwards or Montgomery curve, in a page build', () => {
+  it.each(['ed25519', 'ed448', 'x25519', 'x448'])('take %s keys in PEM, DER and JWK form alike: every call has an outcome, and none is a failure of the package', (kind) => {
+    for (const [call, outcome] of Object.entries(out[kind]?.shim ?? {})) {
+      expect(JSON.stringify(outcome), `${kind} ${call}`).not.toMatch(/unknown key id|Cannot read properties|Invalid JWK/)
+    }
+  })
+
   it.each(['ed25519', 'ed448', 'x25519', 'x448'])('fail with %s as Node\'s do, call for call: the class, the code, the message and the members of the error', (kind) => {
     expect(Object.keys(out[kind]?.shim ?? {})).toEqual(Object.keys(out[kind]?.real ?? {}))
     expect(out[kind]?.shim).toEqual(out[kind]?.real)

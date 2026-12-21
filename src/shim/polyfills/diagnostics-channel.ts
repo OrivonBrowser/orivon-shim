@@ -108,6 +108,9 @@ export class Channel {
   }
 }
 
+// Node's class is called by this name; a minified bundle renames it.
+Object.defineProperty(Channel, 'name', { value: 'Channel', configurable: true })
+
 export function channel (name: string | symbol): Channel {
   assertName(name)
   let found = channels.get(name)?.deref()
@@ -253,7 +256,7 @@ class TracingChannel {
   }
 }
 
-// Node's class is called by this name; a minified bundle renames it.
+// Likewise.
 Object.defineProperty(TracingChannel, 'name', { value: 'TracingChannel', configurable: true })
 
 export function tracingChannel (nameOrChannels: string | Record<TraceEvent, Channel>): TracingChannel {

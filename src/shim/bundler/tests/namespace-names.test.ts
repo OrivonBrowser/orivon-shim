@@ -26,7 +26,8 @@ const SPECIFIERS = [...new Set(buildAliasEntries().filter((entry) => entry.prefi
  * are what `https` and `https.Server` dial and listen through, and they sit in tls.ts beside the `TLSSocket` they make,
  * so a module of the shim imports them from it. The members of `process` are the named forwards to the global's
  * EventEmitter methods, which Node's `process` has by inheritance only: `import { on } from 'process'` is a syntax
- * error there, and works here.
+ * error there, and works here. They stay for an app's `import { on } from 'process'` and `import * as p from 'process'`,
+ * which an ES module of a bundle reads off the namespace; a `require('process')` is the global itself and needs none.
  */
 const KNOWN: Readonly<Record<string, readonly string[]>> = {
   tls: ['connectTls', 'secureListener'],
