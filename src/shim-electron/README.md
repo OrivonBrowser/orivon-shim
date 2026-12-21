@@ -132,8 +132,8 @@ takes a view's frame away and destroys its `webContents`. Of the DevTools protoc
 every other command by name (`web-contents-debugger.ts`).
 
 **`support-rows.ts` holds, as rows, what a member of `electron` does here** where that is not simply the real thing,
-with `support-rows-modules.ts` (the rows of the modules beside the app, its windows and IPC) and `support-row.ts` (the
-shape of a row). The rows are the source of the `electron.*` modules of [`support.json`](../shim/support.json).
+one file for each export in `support-rows/<export>.ts`, joined in the order of `support.json` by `support-rows.ts`,
+with `support-row.ts` for the shape of a row and `support-rows/shared.ts` for sentences two exports share. The rows are the source of the `electron.*` modules of [`support.json`](../shim/support.json).
 
 **Tests.** `tests/support/seam-fakes.ts` holds a fake of each part; a part's own test passes its neighbours' fakes where
 the real ones would go. `tests/seams.test.ts` composes the fakes and runs one app start through them, so the order
