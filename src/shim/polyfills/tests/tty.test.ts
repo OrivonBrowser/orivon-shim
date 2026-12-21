@@ -14,6 +14,7 @@ import { Duplex } from '../stream.js'
 import tty, * as ttyNamespace from '../tty.js'
 import { format } from '../util.js'
 import { getSystemErrorMessage, getSystemErrorName } from '../util-system-errors.js'
+import { asLinuxHost } from '../../tests/support/linux-host.js'
 
 interface Outcome {
   readonly log: string[]
@@ -74,7 +75,8 @@ async function inPage (bodies: Record<string, string>): Promise<Record<string, O
     const log: string[] = []
     let thrown: Record<string, unknown> | null = null
     try {
-      new Function('tty', 'log', body)(tty, (...args: unknown[]) => { log.push(args.map(show).join(' ')) })
+      // The page's process says linux; the test's own process is the host's, so a case reads it as Linux's (support/linux-host.ts).
+      asLinuxHost(() => new Function('tty', 'log', body)(tty, (...args: unknown[]) => { log.push(args.map(show).join(' ')) }))
     } catch (error) {
       thrown = describeError(error as Error & Record<string, unknown>)
     }
