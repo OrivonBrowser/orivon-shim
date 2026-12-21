@@ -20,6 +20,7 @@
 import { Buffer } from 'buffer'
 import stream from 'readable-stream/lib/stream.js'
 import { abortError } from '../node-errors.js'
+import { registerStreamClasses } from './process-slots.js'
 import { duplexPair } from './stream-duplex-pair.js'
 import { readableFrom, type FromReadableClass } from './stream-from.js'
 import { installWebAdapters } from './stream-web.js'
@@ -31,6 +32,9 @@ stream.setDefaultHighWaterMark(false, 64 * 1024)
 Readable.from = function (iterable: unknown, options?: object) {
   return readableFrom(Readable as unknown as FromReadableClass, iterable, options) as unknown as InstanceType<typeof Readable>
 } as typeof Readable.from
+
+// process.stdout, stderr and stdin are streams of these two classes (globals.ts's stdio).
+registerStreamClasses({ Writable, Readable })
 
 delete (Readable.prototype as { asIndexedPairs?: unknown }).asIndexedPairs
 Duplex.prototype.destroy = Writable.prototype.destroy as typeof Duplex.prototype.destroy

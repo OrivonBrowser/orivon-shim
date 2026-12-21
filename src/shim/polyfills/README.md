@@ -45,7 +45,7 @@ package, which ignores the constructor's options and has no `captureRejections`,
 `code` on its errors. The module is the function itself, as in Node (`require('events') === require('events').EventEmitter`),
 so an app subclasses it and compares it by identity, and `EventEmitter.call(this)` in a constructor works.
 [`events-once.ts`](events-once.ts) is `events.once` (`signal`, and an `EventTarget` as the emitter);
-[`events-validate.ts`](events-validate.ts) holds the `ERR_*` errors and validators Node's `events` calls, and its `AbortError`.
+[`events-validate.ts`](events-validate.ts) holds the `ERR_*` errors and validators Node's `events` calls, and hands on the `AbortError` of [`abort-error.ts`](abort-error.ts), the one `timers/promises` rejects with.
 The message of the error an `'error'` event with no listener throws quotes the value through
 [`util.ts`](util.ts)'s `inspect`, so it is Node's but for the values that `inspect` cannot see into on a page (a settled
 `Promise` reads `<pending>`). The `events` package stays a dependency for an app that imports it by name (`events/`).
@@ -158,12 +158,22 @@ are OpenSSL's, in its order, since Node words a refusal after what OpenSSL says.
 `crypto-scrypt.test.ts` and `crypto-argon2.test.ts` run Node's `node:crypto` beside each call.
 
 **`tty`, `readline` and `http2` load and refuse by name.** An app has no terminal, so
-`tty.isatty()` is false for every descriptor and the stream classes refuse as *not-applicable*;
-`readline` has no member yet and each refuses as *unimplemented*. `http2` carries Node's real
+`tty.isatty()` is false for every descriptor and the stream classes throw what Node throws for a descriptor that is
+no terminal (the next paragraph); `readline` has no member yet and each refuses as *unimplemented*. `http2` carries Node's real
 `constants` ([`http2-constants.generated.json`](http2-constants.generated.json), a snapshot of
 one Node version), which `http2-wrapper` and `undici` destructure as they evaluate; every
 function that needs a session refuses as *not-built*, since `orivon.net` carries no HTTP/2
 session, and a client falls back to HTTP/1.1 on the error.
+
+**`tty` has Node's classes, and `process.stdout`, `stderr` and `stdin` become the page's own streams when `stream` loads.**
+[`tty.ts`](tty.ts)'s `ReadStream` and `WriteStream` are function constructors over `stream.Duplex`, with the prototype
+members Node's have, working on any stream-like object (`getColorDepth` and `hasColors` are Node's own, read against the page's
+`process.env`); every constructor throws `ERR_TTY_INIT_FAILED` or `ERR_INVALID_FD`, since a page has no descriptor that is a
+terminal. They extend `Duplex`, not Node's `net.Socket`: importing `tty` alone then adds the `stream` module to a bundle, where
+`net.Socket` would add the `net` module as well. `globals.ts` may import nothing, so the streams of `process` reach it through
+[`process-slots.ts`](process-slots.ts): `stream.ts` registers its `Writable` and `Readable` under `Symbol.for('orivon.process.stream')`
+and `util.ts` its `format` under `Symbol.for('orivon.process.util')`. A page that never loads `stream` keeps small stand-in objects, and
+one that loads it later gets the same objects turned into streams in place.
 
 **`http2`'s SETTINGS functions are Node's own** ([`http2-settings.ts`](http2-settings.ts)):
 `getDefaultSettings`, `getPackedSettings` and `getUnpackedSettings` only read and write the payload of a
@@ -175,7 +185,23 @@ forbids (an `initialWindowSize` above 2^31 - 1), happens here too.
 
 **`constants` is data from real Node** ([`constants.generated.json`](constants.generated.json), a snapshot of one
 Node version, Linux's numbering like `node-errors.ts`): the deprecated flat merge of `os`, `fs` and `crypto`
-constants. `graceful-fs` and `random-access-file` read their open flags from it as they evaluate.
+constants. `graceful-fs` and `random-access-file` read their open flags from it as they evaluate. The file has no
+regeneration switch, so `tests/constants.test.ts` holds its names and values to Node's, among them the two cipher-list strings
+(`defaultCoreCipherList` and `defaultCipherList`) to those of Node's own `crypto.constants`.
+
+**`url`'s file URL conversions are Node's own, over the engine's `URL`** ([`url-file.ts`](url-file.ts)):
+`fileURLToPath`, `fileURLToPathBuffer` and `pathToFileURL` are `lib/internal/url.js` and the path escaping of
+`src/node_url.cc`, with `{ windows }` read as Node reads it, drive letters, UNC hosts (shown as `domainToUnicode` shows them),
+an encoded separator refused, and Node's errors. A call with no `windows` answers
+as Node does on Linux, as the app's `process.platform` says, whatever the host runs. A UNC path whose host the URL
+parser refuses throws `ERR_INVALID_URL`, where Node aborts the process. The parser is the engine's, so what Chromium and
+Node's ada disagree on is a difference these functions carry, as `URL` and `URLPattern` do (both the engine's own): a file URL
+string with a `C|` drive letter, four slashes after `file:`, `..` past a drive letter or `C:` as a host reads differently in
+Chromium, and a `URL` whose host is `localhost` is read as an empty host. The domain conversions in [`url-idna.ts`](url-idna.ts)
+check every `xn--` label themselves, since Chromium's host parser takes an ASCII one as it stands, and the table
+[`support.json`](../support.json) files `domainToASCII`, `domainToUnicode` and `URLPattern` as different for what a run in
+Chromium measures.
+`urlToHttpOptions` is in [`url.ts`](url.ts).
 
 **`os` answers as a Linux x64 machine.** [`os.ts`](os.ts) keeps `platform()`, `type()` and `arch()` equal to
 `process`'s, and `userInfo()`, `version()` and `machine()` answer fixed placeholders that agree with them (a user
@@ -217,6 +243,23 @@ export is the global itself, so a bundled `require('process') === process`. The 
 forward to the global at call time, and the data members are what the global holds when the module
 loads.
 
+**`process.getBuiltinModule`, `binding` and `loadEnvFile` read their data from slots, not imports.** `globals.ts`
+installs `process` and may import nothing, so these three look up, at call time, what a module of the page set on the realm's
+global as it loaded. `getBuiltinModule` reads a function under `Symbol.for('orivon.process.builtins')`, which
+[`process-lookups.ts`](process-lookups.ts) sets from [`cjs-builtins.ts`](cjs-builtins.ts)'s registry: a bundle that never loads
+the registry (nothing in it does a run-time `require`, imports `module`, or starts a forked child) answers `undefined`, and
+the list of Node's ids, with the four that need the `node:` prefix, is that file's, held to the running Node by
+`tests/process-builtins.test.ts`. `binding` and `loadEnvFile` do not need the registry: the module that holds the data hands it
+over from [`process-slots.ts`](process-slots.ts) as it loads. `util.ts` registers the parser of `util.parseEnv`
+(`'orivon.process.parseEnv'`) and `util.types` as a part; `os.ts` registers itself, `crypto.ts` and `zlib.ts` their `constants`,
+and `fs/fs.ts` its own into the same object of parts (`'orivon.process.parts'`). `binding` assembles `util`, `os` and
+`constants` from the parts there are, and `trace` and `internal` are tables of `globals.ts`. A bundle holds the parts of the
+modules it holds and no others, so a bundle that uses none of the three lookups carries a registration call per module and
+nothing else; one with no `util` reads the file in `loadEnvFile` and refuses by naming the parser.
+`tests/process-lookups-page-build.test.ts` in `../bundler` builds such a bundle through the plugin and runs it.
+What a module starts and the process should list as pending (`getActiveResourcesInfo`)
+is registered under `Symbol.for('orivon.process.resources')`; the shim's own timers need no entry.
+
 **Four members that `express` and `got` reach through their dependencies are answered, not
 refused.** `url.Url` is the legacy class (`parseurl` builds one with `new Url()`), `StringDecoder` is
 a function that `StringDecoder.call(this, encoding)` can extend (`iconv-lite` does, for every body
@@ -246,6 +289,34 @@ pointing back at it. The tests hold each flavour to the calls Node's own `test-p
 (`tests/path-posix-cases.ts`, `tests/path-win32-cases.ts`) and, on Node 24.11.1 on Linux, to Node beside it over generated
 paths and over every kind of value that is no path.
 
+**The legacy `url` API is Node's own code, and its IDNA is the platform's.** [`url-legacy.ts`](url-legacy.ts) holds the
+`Url` function and `parse`, `format`, `resolve` and `resolveObject` of Node 24.11.1's `lib/url.js`, with its primordials
+written as the methods they call, its validators and `ERR_INVALID_URL` as this package's errors, and the host and path
+rules, the auto-escaping, the dot handling of a resolve and the twelve fields of a parsed URL as Node has them (`Url` is a
+plain function with enumerable methods on its prototype, so an inspected result prints as `Url {`). Node's copyright and
+permission notice stay at its top. `url.format` of a WHATWG `URL` with the options object rebuilds the `href` as ada's
+formatter does (no fragment, no search, no credentials, the host as Unicode). `url.parse` prints DEP0169 once and an invalid
+port DEP0170 once, through `process.emitWarning`, unless `process.noDeprecation` is set; Node leaves DEP0169 out for a call
+made from a file under `node_modules`, which a bundle has no path to tell. [`url-idna.ts`](url-idna.ts) is the
+domain conversion: `domainToASCII` and `domainToUnicode` run the host parser of the platform's `URL` on a special scheme, as
+Node's C++ does with ada, so the engine's IDNA tables decide which domains pass; the RFC 3492 decoder that shows an `xn--`
+label as Unicode is the one part written here, and `toASCII` (what `url.parse` calls on a host) lets the same parser judge
+a label that is not plain ASCII or begins with `xn--`, keeping it from reading a host as an IPv4 address or refusing a control
+character that ada lets stand. The tests hold the module to Node beside it over Node's own test inputs and over seeded
+sweeps (`tests/url-legacy-cases.ts`, `tests/url-legacy.test.ts`, `tests/url-legacy-sweep.test.ts`,
+`tests/url-idna.test.ts`); they run on Node's `URL`, which is ada, so Chromium's own tables are not seen by them.
+
+**`querystring` is Node's own code.** [`querystring.ts`](querystring.ts) is `lib/querystring.js` of Node 24.11.1 (`parse`,
+`stringify`, `escape`, `unescape`, `unescapeBuffer`, `decode` and `encode`) with its primordials written as the globals
+they name, and [`internal-querystring.ts`](internal-querystring.ts) its `internal/querystring` (the percent-encoder that
+`escape` and the legacy `url.format` share, and the hex-digit table `parse` reads). `parse` and `stringify` read `escape`
+and `unescape` from the module's object when they run, so an app that replaces either on `require('querystring')` changes
+them as in Node, and the functions keep Node's names (`qsEscape`, `qsUnescape`) and lengths. A malformed escape is decoded
+from the bytes `unescapeBuffer` makes, read as UTF-8 by a `TextDecoder` that keeps a leading U+FEFF, which is what
+`Buffer.prototype.toString` shows, so the answer does not depend on the page's `Buffer` decoder. `tests/querystring-differential.test.ts`
+holds every function to Node beside it over seeded input: separators and assignments of more than a character,
+`maxKeys`, a custom `decodeURIComponent` (and one that throws), a replaced `escape` or `unescape`, a lone surrogate, wide
+characters beside a malformed escape.
 **`util.inspect`, `format`, `formatWithOptions`, `stripVTControlCharacters`, `styleText` and `debuglog` are Node 24.11.1's own
 code.** [`util-inspect.ts`](util-inspect.ts) is `lib/internal/util/inspect.js` and [`util-format.ts`](util-format.ts) its
 `format`; [`util-inspect-width.ts`](util-inspect-width.ts) measures a string's columns by a table read from Node's ICU
@@ -298,6 +369,61 @@ every `ERR_PARSE_ARGS_*`, `ERR_INVALID_ARG_TYPE` and `ERR_INVALID_ARG_VALUE` mes
 `process.argv` where Node does (after the script, or after the executable when `process.execArgv` holds `-e`, `--eval`, `-p`
 or `--print`), and the shim's `process.argv` is empty, so an app passes its arguments. `tests/util-parse-args.test.ts`
 holds it to Node's own `parseArgs` over a corpus of usage and of every configuration error and over seeded argument lists.
+
+**`console.Console` and `timers/promises` are Node 24.11.1's own code.** [`console-class.ts`](console-class.ts) is
+`lib/internal/console/constructor.js`: `new Console(stream)` and `new Console({ stdout, stderr, colorMode, inspectOptions,
+groupIndentation, ignoreErrors })`, the per-instance bound methods, `Symbol.hasInstance` (so the page's console is an instance
+of it, as Node's global is), `log`, `table`, `group`, `count`, `assert` and `dir` over [`util-format.ts`](util-format.ts) and
+[`util-inspect.ts`](util-inspect.ts), the grid of [`console-table.ts`](console-table.ts) (`internal/cli_table`) and the timers of
+[`console-time.ts`](console-time.ts) (`time`, `timeEnd`, `timeLog`, reading `process.hrtime` at call time). Its differences from
+Node are the ones the `console` rows of [`../support.json`](../support.json) state: a stream with no `once`, `listenerCount` or
+`removeListener` is written to directly where Node throws, a Map or Set iterator prints a `table` with no rows, and no trace
+event is written for `count` and `time`. [`console.ts`](console.ts) sets `Console` on the page's console when it loads.
+[`timers-promises.ts`](timers-promises.ts) is `lib/timers/promises.js` over the page's timer functions, which it reads from
+`globalThis` at call time so a wrapper installed on `setTimeout`, `setInterval` or `setImmediate` after load still sees every
+call; [`abort-error.ts`](abort-error.ts) is Node's `AbortError`. Its differences from Node are the two its rows state: an earlier
+listener of the signal's `abort` event that calls `stopImmediatePropagation()` stops the abort, because a script cannot register
+the listener as Node does, and `ref: false` unrefs a handle that holds nothing open on a page. `setInterval` is an async
+generator, which gives Node's queueing and its count of missed ticks without code of its own. The tests run Node's own `Console`
+and `timers/promises` beside the shim (`tests/console-class.test.ts`, `tests/timers-promises.test.ts`) and compare output, errors
+and call order.
+**`assert` has Node's structure and writes Node's messages** ([`assert.ts`](assert.ts) and [`assert/`](assert/)): an `Assert`
+class whose prototype carries every method, a module whose own functions are those methods (`assert.equal` is
+`Assert.prototype.equal`, `assert.strict.equal` is `strictEqual`, `assert.ok` and `assert.strict.ok` are `assert`), and
+`assert.strict`, in the property order Node sets them. [`assert/assertion-error.ts`](assert/assertion-error.ts) is
+`lib/internal/assert/assertion_error.js`: the layout of every operator's message (one line, the stacked `+` and `-`
+pair, the line diff over [`myers-diff.ts`](myers-diff.ts), the `simple` and `full` modes, the cuts at 50, 512 and 1,024),
+the fields, a stack whose first line reads `AssertionError [ERR_ASSERTION]: message`, and an inspection that prints a long
+`actual` or `expected` short; its values print through [`util-inspect.ts`](util-inspect.ts) with the options Node passes.
+[`assert/equality.ts`](assert/equality.ts) holds `fail`, `ok`, the eight comparisons, `match`, `doesNotMatch` and
+`ifError`, over the comparisons of [`deep-equal.ts`](deep-equal.ts); each reads its instance's `diff` and
+`skipPrototype` through an optional chain, so a method taken off an `Assert` instance answers with the defaults, as Node's.
+`assert.CallTracker` is the wrapper that warns once with `DEP0173`, through [`util-deprecate.ts`](util-deprecate.ts). A
+page has no terminal, so no message carries a colour escape, and it cannot read the script that called `ok`: a falsy value
+with no message fails with `false == true`, the text Node uses when it cannot read the source of the call. A value that
+`util.inspect` cannot read as Node does (a Promise, a Proxy, a Map or Set iterator) prints as `inspect` prints it here, so a
+message that shows one differs from Node's, and the table files the names whose messages print values as `different`.
+`tests/assert-messages.test.ts` runs every comparison over every pair of about ninety values, and `fail`, `ok`, `match`,
+`ifError`, `AssertionError` built by hand and the `diff` and `skipPrototype` options, through `node:assert` and the
+shim, and requires the same class, message, fields, first line of the stack and printed form; `tests/assert-class.test.ts`
+holds the members, their order, their identities and the options of `Assert` to Node's.
+
+**`assert`'s checks of thrown values, `CallTracker` and `partialDeepStrictEqual` are Node 24.11.1's own code** (the files of
+[`assert/`](assert/) that [`assert.ts`](assert.ts) assembles). [`expected-error.ts`](assert/expected-error.ts) is `throws`,
+`rejects`, `doesNotThrow` and `doesNotReject` with Node's `expectedException`, `compareExceptionKey`, `expectsError`,
+`expectsNoError`, `getActual` and `waitForActual`, so a class, a RegExp, a validation function, an object of values and an Error
+are compared as Node compares them and the messages are Node's; [`call-tracker.ts`](assert/call-tracker.ts) is
+`internal/assert/calltracker.js`; [`partial.ts`](assert/partial.ts) is `partialDeepStrictEqual` over `isPartialStrictEqual`;
+[`argument-errors.ts`](assert/argument-errors.ts) words the argument errors every `assert` method and the `Assert` class raise
+(`ERR_INVALID_ARG_TYPE` over a list of types, `ERR_AMBIGUOUS_ARGUMENT`, `ERR_INVALID_RETURN_VALUE`, `ERR_MISSING_ARGS`,
+`ERR_CONSTRUCT_CALL_REQUIRED`, `ERR_UNAVAILABLE_DURING_EXIT`). Node calls the
+checks of a thrown value as plain functions, so the `diff` option of an `Assert` instance never reaches them, and here it does
+not either; `partialDeepStrictEqual` reads it from the instance it was taken from, through [`options.ts`](assert/options.ts).
+`CallTracker` refuses `calls` while `process._exiting` is true, read when it is called. `rejects` and `doesNotReject` accept what
+`util.types.isPromise` accepts (and an object with a `then` and a `catch`), so a promise whose prototype was removed is refused.
+The tests (`tests/assert-expected-error.test.ts`, `assert-call-tracker.test.ts`, `assert-partial.test.ts`) run each call on
+Node's `assert` beside it, over every kind of thrown value against every kind of `expected` and message, so the errors they raise
+are held to Node's with this build's `AssertionError`.
 **`events`' statics are Node's, over the emitter of [`events-emitter.ts`](events-emitter.ts).** [`events.ts`](events.ts)
 assembles the module, which is `EventEmitter` itself: `on` ([`events-on.ts`](events-on.ts), the async iterator with its
 queue, watermarks, close events and `signal`), `addAbortListener` ([`events-abort.ts`](events-abort.ts)),

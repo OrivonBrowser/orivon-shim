@@ -449,3 +449,8 @@ synchronous stream's descriptor lives in the table `fs.close` does not read, so 
 an `fsync` error there. `fsync: true` and a synchronous `flushSync` call `fs.fsyncSync`. What Node 24.11.1 does wrong is kept:
 `contentMode: 'buffer'` loses its first chunk and then stops with a `TypeError`, and `periodicFlush` flushes with a null callback,
 which throws on every beat; both are the version's own, and the tests run Node's class beside this one to hold them equal.
+
+**A relative path is read from the working directory `process.chdir` set** (`paths.ts`'s `againstWorkingDirectory`), made absolute
+and confined as any other path, so `..` after a `chdir('sub')` can never leave the app's files. The directory is `process.cwd()`
+when that names a folder below the root; at the root, or outside it (a `process` that is not the shim's, as under Node's own test
+runner), a relative path is read from the root. `watch-file.ts` takes the directory from `paths.ts`'s `workingDirectory`, so `watchFile` and `unwatchFile` follow a `chdir` as `path.resolve` does in Node. `glob.ts` and `cp-options.ts` resolve a relative path from the root themselves, so a `glob` pattern and `cp`'s check of a folder copied into itself do not follow a `chdir`.

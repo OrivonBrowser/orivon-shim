@@ -80,11 +80,28 @@ function outsideError (syscall: string, text: string): NodeFsError {
   return fsError('EACCES', `permission denied (outside this app's files, which live under ${VIRTUAL_ROOT})`, syscall, text)
 }
 
-/** The path orivon.fs takes for `path`: `.` for the root itself. Throws EACCES, naming `syscall`, for one outside the root, and ENOSYS for a picked path, which has no synchronous wire. Links are not followed: `confine` and `confineSync` do that. */
+/**
+ * The working directory `process.chdir` set, when it names a folder below the root: what a relative path is relative to.
+ * A `process` that is not the shim's (a test run on Node's own, whose cwd is a real folder) or a directory outside the
+ * root answers the root itself, where a relative path means what it says.
+ */
+export function workingDirectory (): string {
+  const cwd = (globalThis as { process?: { cwd?: () => unknown } }).process?.cwd?.()
+  return typeof cwd === 'string' && cwd.startsWith(`${VIRTUAL_ROOT}/`) ? normalized(cwd) : VIRTUAL_ROOT
+}
+
+/** `text` made absolute against the working directory when it is relative and the directory is not the root; every other path as written. Links and the tmpdir are judged on this, as the confined path is. */
+function againstWorkingDirectory (text: string): string {
+  if (isAbsolute(text)) return text
+  const directory = workingDirectory()
+  return directory === VIRTUAL_ROOT ? text : `${directory}/${text}`
+}
+
+/** The path orivon.fs takes for `path`: `.` for the root itself. Throws EACCES, naming `syscall`, for one outside the root (a relative path is read from the working directory `process.chdir` set, so a `..` can never leave the root), and ENOSYS for a picked path, which has no synchronous wire. Links are not followed: `confine` and `confineSync` do that. */
 export function toConfinedPath (path: PathLike, syscall: string): string {
   const text = pathText(path)
   if (resolvePickedPath(text) !== undefined) throw pickedSyncError(syscall, text)
-  const resolved = normalized(text)
+  const resolved = normalized(againstWorkingDirectory(text))
   if (isAbsolute(resolved)) {
     if (resolved === VIRTUAL_ROOT) return '.'
     if (resolved.startsWith(`${VIRTUAL_ROOT}/`)) return resolved.slice(VIRTUAL_ROOT.length + 1)
@@ -104,7 +121,7 @@ interface Confined { readonly confined: string, readonly inTmpdir: boolean }
  * The table must be loaded; with no link in it this answers `lexical`, as before links existed.
  */
 function follow (path: PathLike, syscall: string, followLast: boolean, lexical: string): Confined {
-  const text = pathText(path)
+  const text = againstWorkingDirectory(pathText(path))
   const followed = hasLinks() ? followLinks(text, followLast, syscall) : undefined
   if (followed === undefined) return { confined: lexical, inTmpdir: isInTmpdir(path) }
   if ('outside' in followed) {
@@ -122,7 +139,7 @@ function pickedLinkError (syscall: string, path: string): NodeFsError {
 /** `toConfinedPath` after the links in `path` are followed (links.ts), the entries listed and read by the synchronous twin (with none, the links this realm already holds). */
 function linkedSync (path: PathLike, syscall: string, followLast: boolean): Confined {
   const lexical = toConfinedPath(path, syscall)
-  if (namesAnything(pathText(path))) loadTableSync()
+  if (namesAnything(againstWorkingDirectory(pathText(path)))) loadTableSync()
   return follow(path, syscall, followLast, lexical)
 }
 
@@ -135,7 +152,7 @@ let tmpdirReady: Promise<void> | undefined
 let tmpdirReadySync = false
 
 export function isInTmpdir (path: PathLike): boolean {
-  const resolved = normalized(pathText(path))
+  const resolved = normalized(againstWorkingDirectory(pathText(path)))
   return resolved === VIRTUAL_TMPDIR || resolved.startsWith(`${VIRTUAL_TMPDIR}/`)
 }
 
@@ -148,7 +165,7 @@ export function isInTmpdir (path: PathLike): boolean {
  */
 export async function confine (path: PathLike, syscall: string, followLast = true): Promise<string> {
   const lexical = toConfinedPath(path, syscall)
-  if (namesAnything(pathText(path))) await loadTable()
+  if (namesAnything(againstWorkingDirectory(pathText(path)))) await loadTable()
   const { confined, inTmpdir } = follow(path, syscall, followLast, lexical)
   if (inTmpdir) {
     tmpdirReady ??= getOrivon().fs.mkdir(TMPDIR_CONFINED, { recursive: true }).catch(() => { tmpdirReady = undefined })

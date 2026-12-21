@@ -1,152 +1,232 @@
-// `assert` module target (module-map.ts), hand-written: the assertions test
-// helpers and defensive library code call, with Node's AssertionError shape
-// (code ERR_ASSERTION, actual/expected/operator). Deep equality is
-// polyfills/deep-equal.ts's, shared with util.isDeepStrictEqual.
+// `assert` module target (module-map.ts), hand-written to the structure of Node 24.11.1's `lib/assert.js`: an `Assert`
+// class whose prototype carries every method, and a module whose own functions are those methods
+// (`assert.equal === Assert.prototype.equal`), with `assert` itself the `ok` function and `assert.strict` its strict
+// variant. The error is assert/assertion-error.ts, the comparisons and `match` are assert/equality.ts, what checks a
+// thrown or rejected value is assert/expected-error.ts. Deep equality is polyfills/deep-equal.ts's, shared with
+// util.isDeepStrictEqual.
+//
+// Copyright Joyent, Inc. and other Node contributors, and Thomas Robinson (narwhal.js).
+//
+// Permission is hereby granted, free of charge, to any person obtaining a
+// copy of this software and associated documentation files (the
+// "Software"), to deal in the Software without restriction, including
+// without limitation the rights to use, copy, modify, merge, publish,
+// distribute, sublicense, and/or sell copies of the Software, and to permit
+// persons to whom the Software is furnished to do so, subject to the
+// following conditions:
+//
+// The above copyright notice and this permission notice shall be included
+// in all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+// OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+// MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+// NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+// OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+// USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-import { isDeepEqual } from './deep-equal.js'
 import { nodeModule } from './module-proxy.js'
-import { inspect } from './util.js'
+import { deprecate } from './util-deprecate.js'
+import { constructCallRequired, validateOneOf } from './assert/argument-errors.js'
+import { AssertionError } from './assert/assertion-error.js'
+import {
+  deepEqual,
+  deepStrictEqual,
+  doesNotMatch,
+  equal,
+  fail,
+  ifError,
+  match,
+  notDeepEqual,
+  notDeepStrictEqual,
+  notEqual,
+  notStrictEqual,
+  ok,
+  strict as strictFunction,
+  strictEqual
+} from './assert/equality.js'
+import { okMethod } from './assert/ok-method.js'
+import { kOptions, nullPrototype } from './assert/options.js'
+import type { AssertOptions } from './assert/options.js'
+import { CallTracker as UndeprecatedCallTracker } from './assert/call-tracker.js'
+import {
+  doesNotReject,
+  doesNotThrow,
+  rejects,
+  throws
+} from './assert/expected-error.js'
+import { partialDeepStrictEqual } from './assert/partial.js'
 
-interface AssertionErrorOptions { message?: string | undefined, actual?: unknown, expected?: unknown, operator?: string }
+/** What `new Assert(options)` makes: the methods, with `equal` and its kin the strict forms unless `strict` is false. */
+export interface AssertInstance {
+  readonly AssertionError: typeof AssertionError
+  fail: typeof fail
+  ok: typeof okMethod
+  equal: typeof equal
+  notEqual: typeof notEqual
+  deepEqual: typeof deepEqual
+  notDeepEqual: typeof notDeepEqual
+  deepStrictEqual: typeof deepStrictEqual
+  notDeepStrictEqual: typeof notDeepStrictEqual
+  strictEqual: typeof strictEqual
+  notStrictEqual: typeof notStrictEqual
+  partialDeepStrictEqual: typeof partialDeepStrictEqual
+  throws: typeof throws
+  rejects: typeof rejects
+  doesNotThrow: typeof doesNotThrow
+  doesNotReject: typeof doesNotReject
+  ifError: typeof ifError
+  match: typeof match
+  doesNotMatch: typeof doesNotMatch
+}
 
-export class AssertionError extends Error {
-  readonly code = 'ERR_ASSERTION'
-  readonly actual: unknown
-  readonly expected: unknown
-  readonly operator: string | undefined
-  readonly generatedMessage: boolean
+export interface AssertConstructor {
+  new (options?: AssertOptions): AssertInstance
+  readonly prototype: AssertInstance
+}
 
-  constructor (options: AssertionErrorOptions) {
-    super(options.message ?? `${inspect(options.actual)} ${options.operator ?? '=='} ${inspect(options.expected)}`)
-    this.name = 'AssertionError'
-    this.actual = options.actual
-    this.expected = options.expected
-    this.operator = options.operator
-    this.generatedMessage = options.message === undefined
+/**
+ * The class of the assertions: `new` is required, `options.strict` (default true) makes `equal`, `deepEqual`,
+ * `notEqual` and `notDeepEqual` the strict forms, `options.diff` is `'simple'` or `'full'`, and `options.skipPrototype`
+ * leaves prototypes out of the deep comparisons. The options sit under a symbol, out of sight and out of reach.
+ */
+function Assert (this: Record<PropertyKey, unknown>, options?: AssertOptions): void {
+  if (!new.target) {
+    throw constructCallRequired('Assert')
+  }
+
+  const resolved = Object.assign({ __proto__: null, strict: true, skipPrototype: false }, options) as AssertOptions
+
+  const allowedDiffs = ['simple', 'full']
+  if (resolved.diff !== undefined) {
+    validateOneOf(resolved.diff, 'options.diff', allowedDiffs)
+  }
+
+  this.AssertionError = AssertionError
+  // orivon:locked-global -- `this` is the `Assert` an app constructs, never a page global; Node keeps its options out of sight, read-only and permanent
+  Object.defineProperty(this, kOptions, nullPrototype({
+    value: resolved,
+    enumerable: false,
+    configurable: false,
+    writable: false
+  }))
+
+  if (resolved.strict) {
+    this.equal = this.strictEqual
+    this.deepEqual = this.deepStrictEqual
+    this.notEqual = this.notStrictEqual
+    this.notDeepEqual = this.notDeepStrictEqual
   }
 }
+const AssertClass = Assert as unknown as AssertConstructor
 
-type Message = string | Error | undefined
+// Every method is on the prototype, in the order Node defines them.
+const methods = AssertClass.prototype as unknown as Record<string, unknown>
+methods.fail = fail
+methods.ok = okMethod
+methods.equal = equal
+methods.notEqual = notEqual
+methods.deepEqual = deepEqual
+methods.notDeepEqual = notDeepEqual
+methods.deepStrictEqual = deepStrictEqual
+methods.notDeepStrictEqual = notDeepStrictEqual
+methods.strictEqual = strictEqual
+methods.notStrictEqual = notStrictEqual
+methods.partialDeepStrictEqual = partialDeepStrictEqual
+methods.throws = throws
+methods.rejects = rejects
+methods.doesNotThrow = doesNotThrow
+methods.doesNotReject = doesNotReject
+methods.ifError = ifError
+methods.match = match
+methods.doesNotMatch = doesNotMatch
 
-/** A caller's own Error is thrown as is; a string replaces the generated message, as in Node. */
-function fail (message: Message, generated: string, fields: Omit<AssertionErrorOptions, 'message'>): never {
-  if (message instanceof Error) throw message
-  const error = new AssertionError({ ...fields, message: message ?? generated })
-  if (message === undefined) Object.assign(error, { generatedMessage: true })
-  throw error
+/** The members `assert` carries. */
+interface Members {
+  AssertionError: typeof AssertionError
+  CallTracker: typeof UndeprecatedCallTracker
+  ok: AssertModule
+  fail: typeof fail
+  equal: typeof equal
+  notEqual: typeof notEqual
+  deepEqual: typeof deepEqual
+  notDeepEqual: typeof notDeepEqual
+  deepStrictEqual: typeof deepStrictEqual
+  notDeepStrictEqual: typeof notDeepStrictEqual
+  strictEqual: typeof strictEqual
+  notStrictEqual: typeof notStrictEqual
+  partialDeepStrictEqual: typeof partialDeepStrictEqual
+  match: typeof match
+  doesNotMatch: typeof doesNotMatch
+  throws: typeof throws
+  rejects: typeof rejects
+  doesNotThrow: typeof doesNotThrow
+  doesNotReject: typeof doesNotReject
+  ifError: typeof ifError
+  Assert: AssertConstructor
 }
+type AssertModule = typeof ok & Members & { strict: StrictModule }
+type StrictModule = typeof strictFunction & Members & { strict: StrictModule }
 
-export function ok (value: unknown, message?: Message): asserts value {
-  if (!value) fail(message, 'The expression evaluated to a falsy value', { actual: value, expected: true, operator: '==' })
-}
-
-function looseEqual (a: unknown, b: unknown): boolean {
-  // Node's `==`, with NaN equal to itself.
-  return a == b || (Number.isNaN(a) && Number.isNaN(b))
-}
-
-function compare (pass: boolean, operator: string, text: string, actual: unknown, expected: unknown, message: Message): void {
-  if (!pass) fail(message, `${text}:\n\n${inspect(actual)} ${operator} ${inspect(expected)}\n`, { actual, expected, operator })
-}
-
-export function equal (actual: unknown, expected: unknown, message?: Message): void { compare(looseEqual(actual, expected), '==', 'Expected values to be loosely equal', actual, expected, message) }
-export function notEqual (actual: unknown, expected: unknown, message?: Message): void { compare(!looseEqual(actual, expected), '!=', 'Expected values to be loosely unequal', actual, expected, message) }
-export function strictEqual (actual: unknown, expected: unknown, message?: Message): void { compare(Object.is(actual, expected), 'strictEqual', 'Expected values to be strictly equal', actual, expected, message) }
-export function notStrictEqual (actual: unknown, expected: unknown, message?: Message): void { compare(!Object.is(actual, expected), 'notStrictEqual', 'Expected values to be strictly unequal', actual, expected, message) }
-export function deepEqual (actual: unknown, expected: unknown, message?: Message): void { compare(isDeepEqual(actual, expected, false), 'deepEqual', 'Expected values to be loosely deep-equal', actual, expected, message) }
-export function notDeepEqual (actual: unknown, expected: unknown, message?: Message): void { compare(!isDeepEqual(actual, expected, false), 'notDeepEqual', 'Expected values not to be loosely deep-equal', actual, expected, message) }
-export function deepStrictEqual (actual: unknown, expected: unknown, message?: Message): void { compare(isDeepEqual(actual, expected, true), 'deepStrictEqual', 'Expected values to be strictly deep-equal', actual, expected, message) }
-export function notDeepStrictEqual (actual: unknown, expected: unknown, message?: Message): void { compare(!isDeepEqual(actual, expected, true), 'notDeepStrictEqual', 'Expected values not to be strictly deep-equal', actual, expected, message) }
-
-type Expected = RegExp | Function | Record<string, unknown>
-
-/** Node's check of a thrown value against throws'/rejects' `expected`: an Error class, a RegExp, a validation function, or an object of properties. */
-function checkThrown (actual: unknown, expected: Expected | undefined, operator: string, message: Message): void {
-  if (expected === undefined) return
-  const mismatch = (text: string): never => fail(message, text, { actual, expected, operator })
-  if (expected instanceof RegExp) {
-    if (!expected.test(String(actual))) mismatch(`The input did not match the regular expression ${String(expected)}. Input:\n\n${inspect(String(actual))}\n`)
-    return
-  }
-  if (typeof expected === 'function') {
-    if (expected.prototype !== undefined && actual instanceof expected) return
-    if (expected === Error || expected.prototype instanceof Error) mismatch(`The error is expected to be an instance of "${String(expected.name)}"`)
-    if (Reflect.apply(expected, {}, [actual]) !== true) mismatch(`The ${String(expected.name) || 'validation function'} is expected to return "true"`)
-    return
-  }
-  for (const [key, value] of Object.entries(expected)) {
-    const got = (actual as Record<string, unknown> | null)?.[key]
-    const pass = value instanceof RegExp && typeof got === 'string' ? value.test(got) : isDeepEqual(got, value, true)
-    if (!pass) mismatch(`Expected values to be strictly deep-equal on "${key}"`)
-  }
-}
-
-function splitExpected (expected: Expected | Message, message: Message): [Expected | undefined, Message] {
-  return typeof expected === 'string' ? [undefined, expected] : [expected as Expected | undefined, message]
-}
-
-export function throws (fn: () => unknown, expected?: Expected | string, message?: Message): void {
-  const [check, text] = splitExpected(expected, message)
-  try {
-    fn()
-  } catch (actual) {
-    checkThrown(actual, check, 'throws', text)
-    return
-  }
-  fail(text, 'Missing expected exception.', { operator: 'throws' })
-}
-
-export function doesNotThrow (fn: () => unknown, message?: Message): void {
-  try {
-    fn()
-  } catch (actual) {
-    fail(message, `Got unwanted exception.\nActual message: "${String((actual as Error | null)?.message ?? actual)}"`, { actual, operator: 'doesNotThrow' })
-  }
-}
-
-export async function rejects (promiseOrFn: Promise<unknown> | (() => Promise<unknown>), expected?: Expected | string, message?: Message): Promise<void> {
-  const [check, text] = splitExpected(expected, message)
-  try {
-    await (typeof promiseOrFn === 'function' ? promiseOrFn() : promiseOrFn)
-  } catch (actual) {
-    checkThrown(actual, check, 'rejects', text)
-    return
-  }
-  fail(text, 'Missing expected rejection.', { operator: 'rejects' })
-}
-
-export async function doesNotReject (promiseOrFn: Promise<unknown> | (() => Promise<unknown>), message?: Message): Promise<void> {
-  try {
-    await (typeof promiseOrFn === 'function' ? promiseOrFn() : promiseOrFn)
-  } catch (actual) {
-    fail(message, 'Got unwanted rejection.', { actual, operator: 'doesNotReject' })
-  }
-}
-
-export function match (actual: string, expected: RegExp, message?: Message): void {
-  compare(expected.test(actual), 'match', 'The input did not match the regular expression', actual, expected, message)
-}
-
-export function failAssertion (message: Message = 'Failed'): never { return fail(message, 'Failed', { operator: 'fail' }) }
-// Node's real name for this one is `fail` -- taken here by the internal
-// helper above, so the public name is exported under an alias instead.
-export { failAssertion as fail }
-
-const members = {
-  AssertionError, ok, equal, notEqual, strictEqual, notStrictEqual, deepEqual, notDeepEqual, deepStrictEqual,
-  notDeepStrictEqual, throws, doesNotThrow, rejects, doesNotReject, match, fail: failAssertion
+// `assert` is `ok`, as `require('assert')` is in Node, and each member is set on it in Node's order.
+const assert = ok as AssertModule
+assert.AssertionError = AssertionError
+// The class reads and constructs as the wrapper that warns once, as Node's does, under `assert.CallTracker` and as a named export.
+const CallTracker = deprecate(UndeprecatedCallTracker as unknown as (...args: unknown[]) => unknown, 'assert.CallTracker is deprecated.', 'DEP0173') as unknown as typeof UndeprecatedCallTracker
+assert.CallTracker = CallTracker
+// `assert.ok` is the module itself, and the module is the wrapper that names a member it lacks, so `assert.ok === assert`
+// holds of what an app imports.
+const assertModule = nodeModule('assert', assert)
+assert.ok = assertModule
+for (const name of [
+  'fail', 'equal', 'notEqual', 'deepEqual', 'notDeepEqual', 'deepStrictEqual', 'notDeepStrictEqual', 'strictEqual',
+  'notStrictEqual', 'partialDeepStrictEqual', 'match', 'doesNotMatch', 'throws', 'rejects', 'doesNotThrow',
+  'doesNotReject', 'ifError'
+]) {
+  Object.assign(assert, { [name]: methods[name] })
 }
 
 /** Node's assert.strict: the same module with equal/deepEqual and their negations meaning the strict forms. */
-const strict = Object.assign((value: unknown, message?: Message) => { ok(value, message) }, members, {
-  equal: strictEqual, notEqual: notStrictEqual, deepEqual: deepStrictEqual, notDeepEqual: notDeepStrictEqual
-})
+const strict = Object.assign(strictFunction, assert, {
+  equal: assert.strictEqual,
+  deepEqual: assert.deepStrictEqual,
+  notEqual: assert.notStrictEqual,
+  notDeepEqual: assert.notDeepStrictEqual
+}) as unknown as StrictModule
+assert.strict = strict
 
-const assert = Object.assign((value: unknown, message?: Message) => { ok(value, message) }, members, { strict })
-Object.assign(strict, { strict })
+strict.Assert = AssertClass
+strict.strict = strict
+
+assert.Assert = AssertClass
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/assert.js'
 
-export default nodeModule('assert', assert)
-export { strict }
+export {
+  AssertClass as Assert,
+  AssertionError,
+  assertModule as ok,
+  CallTracker,
+  deepEqual,
+  deepStrictEqual,
+  doesNotMatch,
+  doesNotReject,
+  doesNotThrow,
+  equal,
+  fail,
+  ifError,
+  match,
+  notDeepEqual,
+  notDeepStrictEqual,
+  notEqual,
+  notStrictEqual,
+  partialDeepStrictEqual,
+  rejects,
+  strict,
+  strictEqual,
+  throws
+}
+
+export default assertModule

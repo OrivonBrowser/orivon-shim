@@ -11,6 +11,7 @@
 
 import utilPackage from 'util/util.js'
 import { invalidArgType, invalidProperty } from '../arg-errors.js'
+import { registerFormat, registerParseEnv, registerPart } from './process-slots.js'
 import * as brandChecks from './brand-checks.js'
 import { isDeepStrictEqual } from './deep-equal.js'
 import { parseEnv } from './dotenv.js'
@@ -116,6 +117,10 @@ export {
 export function toUSVString (input: unknown): string {
   return (`${input as string}` as string & { toWellFormed: () => string }).toWellFormed()
 }
+
+// What `process` reads of util as it runs: `format` for its warnings and `parseEnv` for `loadEnvFile`.
+registerFormat(format)
+registerParseEnv(parseEnv)
 /**
  * The `util` package throws for these three, which need engine internals. A library that asks (a
  * request timer asks `isProxy(socket)` for every socket it sees) must get an answer: a Proxy cannot
@@ -129,6 +134,8 @@ export const types = nodeModule('util.types', {
   isExternal: (_value: unknown): boolean => false,
   isModuleNamespaceObject: (value: unknown): boolean => typeof value === 'object' && value !== null && Object.prototype.toString.call(value) === '[object Module]'
 })
+
+registerPart('util.types', types)
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/util.js'
