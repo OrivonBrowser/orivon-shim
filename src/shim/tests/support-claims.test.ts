@@ -31,7 +31,6 @@ import { createServer as createHttpServer, kListen } from '../http/server.js'
 import { listenViaRealSocket } from './support/real-tcp-listen.js'
 import { fetchFrom, rawExchange, stopServers } from './support/http-server-harness.js'
 import { pageStream } from './support/page-stream.js'
-import { loadTestEngine } from '../sqlite/tests/support/engine.js'
 import { shimEsbuildPlugin } from './support/shim-esbuild-plugin.js'
 import { loadSurface } from './support/support-surface.js'
 import type { SupportTable, SupportTableRow } from '../support-table.js'
@@ -1017,7 +1016,10 @@ describe('node:sqlite constructors', () => {
   // `instanceof` from its target, so both differ from Node's native constructors, which the rows of the three name.
   type Constructor = (new (...args: never[]) => object) & { prototype: object }
   type Side = { DatabaseSync: Constructor & (new (path: string) => { prepare (sql: string): object, createSession (): object }), StatementSync: Constructor, Session: Constructor }
+  // Both come from the module registry as it stands: an earlier case of this file resets it, and an engine loaded
+  // into the registry before the reset is not the one a module imported after it reads.
   const sides = async (): Promise<Array<[string, Side]>> => {
+    const { loadTestEngine } = await import('../sqlite/tests/support/engine.js')
     await loadTestEngine()
     return [['this module', await import('../sqlite/index.js') as unknown as Side], ['node:sqlite', nodeSqlite as unknown as Side]]
   }
