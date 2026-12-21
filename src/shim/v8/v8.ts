@@ -102,7 +102,7 @@ export class DefaultDeserializer extends Deserializer {
     const bytesPerElement = constructor.BYTES_PER_ELEMENT ?? 1
     const offset = this.buffer.byteOffset + byteOffset
     if (offset % bytesPerElement === 0) return new constructor(this.buffer.buffer, offset, byteLength / bytesPerElement)
-    const copy = new Uint8Array(byteLength)
+    const copy = Buffer.allocUnsafe(byteLength)
     copy.set(new Uint8Array(this.buffer.buffer, offset, byteLength))
     return new constructor(copy.buffer, copy.byteOffset, byteLength / bytesPerElement)
   }

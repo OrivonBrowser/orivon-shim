@@ -518,12 +518,9 @@ are held to Node's with this build's `AssertionError`.
 
 **The names Node gives to a module it already has are the same object.** [`assert-strict.ts`](assert-strict.ts) is
 `assert.strict` itself, [`path-win32.ts`](path-win32.ts) is `path.win32`, and [`sys.ts`](sys.ts) is `util`, each with
-its members as named exports, so `require('assert/strict') === require('assert').strict` holds as in Node. `assert.strict`
-lacks five members Node has (`Assert`, `CallTracker`, `doesNotMatch`, `ifError`, `partialDeepStrictEqual`): the module
-sets each on the function as the refusal the generated stand-in is, unless the function has it, so a bundle that asks
-the runtime for the module reads what a bundle that carries it reads. Node prints a deprecation warning when a file
-outside `node_modules` requires `sys` (DEP0025) or `punycode` (DEP0040); these modules are evaluated as an app loads,
-whoever asks, so they print nothing, and their rows in `support.json` say so.
+its members as named exports, so `require('assert/strict') === require('assert').strict` holds as in Node. Node prints
+a deprecation warning when a file outside `node_modules` requires `sys` (DEP0025) or `punycode` (DEP0040); these modules
+are evaluated as an app loads, whoever asks, so they print nothing, and their rows in `support.json` say so.
 
 **`punycode`, `stream/consumers` and `node:sea` are Node's own code.** [`punycode.ts`](punycode.ts) is `lib/punycode.js`
 (punycode.js 2.1.0, with its MIT notice) with types added; [`stream-consumers.ts`](stream-consumers.ts) is

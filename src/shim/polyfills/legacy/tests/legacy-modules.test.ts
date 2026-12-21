@@ -181,7 +181,7 @@ describe('_stream_duplex, _stream_readable, _stream_writable, _stream_passthroug
     }
   })
 
-  it('takes each static from the class, so a static the page\'s stream lacks reads undefined as it does there', () => {
+  it('takes each static from the class, and every one is a function there as in Node', () => {
     const statics = (namespace: object, name: string): unknown => (namespace as Record<string, unknown>)[name]
     for (const name of ['from', 'ReadableState', '_fromList', 'wrap', 'fromWeb', 'toWeb']) {
       expect([name, statics(streamReadableNs, name)]).toEqual([name, (pageStream.Readable as unknown as Record<string, unknown>)[name]])
@@ -191,6 +191,9 @@ describe('_stream_duplex, _stream_readable, _stream_writable, _stream_passthroug
     }
     for (const name of ['from', 'fromWeb', 'toWeb']) {
       expect([name, statics(streamDuplexNs, name)]).toEqual([name, (pageStream.Duplex as unknown as Record<string, unknown>)[name]])
+    }
+    for (const [namespace, nodeName] of [[streamDuplexNs, '_stream_duplex'], [streamReadableNs, '_stream_readable'], [streamWritableNs, '_stream_writable']] as const) {
+      for (const name of names(namespace)) expect([nodeName, name, typeof statics(namespace, name)]).toEqual([nodeName, name, typeof (node(nodeName) as Record<string, unknown>)[name]])
     }
   })
 })

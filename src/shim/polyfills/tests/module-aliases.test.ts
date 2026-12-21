@@ -23,7 +23,7 @@ const names = (namespace: object): string[] => Object.keys(namespace).filter((na
 
 describe('assert/strict is assert.strict', () => {
   const strict = assertStrict as unknown as Record<string, unknown>
-  const GAPS = ['Assert', 'CallTracker', 'doesNotMatch', 'ifError', 'partialDeepStrictEqual']
+  const members = Object.keys(nodeAssertStrict)
 
   it('is the function the assert module holds as `strict`, as Node\'s is', () => {
     expect(assertStrict).toBe((assert as unknown as { strict: unknown }).strict)
@@ -33,28 +33,26 @@ describe('assert/strict is assert.strict', () => {
     expect(typeof nodeAssertStrict).toBe('function')
   })
 
-  it('has as named exports every member of it that Node has and the page\'s assert holds', () => {
-    const present = Object.keys(nodeAssertStrict).filter((name) => !GAPS.includes(name))
-    for (const name of present) expect([name, assertStrictNamespace[name as keyof typeof assertStrictNamespace]]).toEqual([name, strict[name]])
-    expect(present.length).toBeGreaterThan(10)
+  it('has every one of Node\'s 22 members as a named export that is the function\'s own', () => {
+    expect(members).toHaveLength(22)
+    for (const name of members) expect([name, assertStrictNamespace[name as keyof typeof assertStrictNamespace]]).toEqual([name, strict[name]])
+    expect(names(assertStrictNamespace)).toEqual(expect.arrayContaining([...members].sort()))
   })
 
-  it('gives the five members the page\'s assert lacks to the function as refusals by name, and as named exports that refuse the same', () => {
-    for (const name of GAPS) {
-      expect([name, name in nodeAssertStrict]).toEqual([name, true])
-      expect(typeof strict[name]).toBe('function')
-      const stand = assertStrictNamespace[name as keyof typeof assertStrictNamespace] as unknown as () => unknown
-      expect(typeof stand).toBe('function')
-      for (const refuse of [strict[name] as () => unknown, stand]) {
-        expect(() => refuse()).toThrowError(expect.objectContaining({ name: 'OrivonShimError', api: `assert/strict.${name}` }))
-      }
+  it('lists the keys Node lists, and holds the five members that were once refusals as the module\'s own', () => {
+    expect(Object.keys(assertStrict).sort()).toEqual([...members].sort())
+    for (const name of ['Assert', 'CallTracker', 'doesNotMatch', 'ifError', 'partialDeepStrictEqual']) {
+      expect([name, typeof strict[name]]).toEqual([name, 'function'])
+      expect([name, strict[name]]).toEqual([name, (assert as unknown as Record<string, unknown>)[name]])
     }
   })
 
-  it('lists those members among the function\'s keys, as Node lists them, and lets a later definition replace them', () => {
-    for (const name of GAPS) expect(Object.keys(assertStrict)).toContain(name)
-    expect(Object.getOwnPropertyDescriptor(assertStrict, 'Assert')).toMatchObject({ enumerable: true, writable: true, configurable: true })
-    expect(Object.keys(assertStrict).sort()).toEqual(Object.keys(nodeAssertStrict).sort())
+  it('answers the five members as Node\'s do', () => {
+    const run = (target: Record<string, unknown>): unknown[] => {
+      const call = (name: string, ...args: unknown[]): unknown => { try { return (target[name] as (...a: unknown[]) => unknown)(...args) } catch (error) { return `${(error as Error).name} ${(error as { code?: string }).code}` } }
+      return [call('ifError', null), call('ifError', new Error('x')), call('doesNotMatch', 'abc', /x/), call('doesNotMatch', 'abc', /b/), call('partialDeepStrictEqual', { a: 1, b: 2 }, { a: 1 }), call('partialDeepStrictEqual', { a: 1 }, { a: 2 }), typeof target.CallTracker, typeof target.Assert]
+    }
+    expect(run(strict)).toEqual(run(nodeAssertStrict))
   })
 
   it('is strict: equal compares as strictEqual, and a failure is an AssertionError', () => {

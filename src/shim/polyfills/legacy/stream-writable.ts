@@ -1,5 +1,5 @@
 // `_stream_writable` module target (module-map.ts): Node's legacy name for `stream.Writable`, the class itself, with the
-// statics of it Node lists as named exports. A static the page's `stream` lacks reads `undefined`, as it does there.
+// statics of it Node lists as named exports.
 
 import { Writable } from 'stream'
 

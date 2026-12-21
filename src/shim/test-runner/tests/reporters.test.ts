@@ -35,7 +35,7 @@ async function collect (reporters: Reporters, name: 'spec' | 'dot' | 'tap' | 'ju
 beforeEach(() => { vi.spyOn(process, 'cwd').mockReturnValue('/fx') })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.doUnmock('../../polyfills/util.js'); vi.doUnmock('../../polyfills/os.js'); vi.resetModules() })
 
-/** The reporters over a fresh module graph; `nodeInspect` swaps in Node's own `util.inspect`, which the page's does not yet match for an Error. */
+/** The reporters over a fresh module graph; `nodeInspect` swaps in Node's own `util.inspect` for the page's. */
 async function load (options: { color?: boolean, nodeInspect?: boolean } = {}): Promise<Reporters> {
   vi.resetModules()
   if (options.color === true) vi.stubEnv('FORCE_COLOR', '1')
@@ -76,12 +76,8 @@ describe('the reporters, with the page\'s inspect', () => {
     expect(await collect(await load(), 'tap', events('events.fx.json'))).toBe(read('plain.tap.txt'))
   })
 
-  // The page's `util.inspect` is the `util` package's: it prints an Error without its stack frames, in the old
-  // `{ [Error: message] code: ... }` form, where Node's prints the stack and a braced property list. Until util's
-  // inspect does what Node's does (category 15), the spec, dot and junit reporters differ in those blocks, and only there.
-  // `it.fails` turns red the day they agree, which is the day to turn it into a plain `it`.
   for (const name of ['spec', 'dot', 'junit'] as const) {
-    it.fails(`${name} writes what Node's ${name} writes`, async () => {
+    it(`${name} writes what Node's ${name} writes`, async () => {
       expect(await collect(await load(), name, events('events.fx.json'))).toBe(read(`plain.${name}.txt`))
     })
   }

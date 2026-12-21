@@ -8,30 +8,14 @@ import { nodeLog, scenarioNames, shimLog } from './support/mock-fixtures.js'
 /**
  * `mock.timers` held to Node 24.11.1: each scenario of support/mock-scenarios.ts logs what a clock does (the order timers run
  * in, what `tick`, `runAll`, `setTime` and `reset` leave behind, the `Date` that stands in, every argument error), and the
- * shim's log is Node's. `timers/promises` of this base has neither `scheduler` nor `setInterval`, so the scenario that
- * replaces them runs with stand-ins for what that module will hold.
+ * shim's log is Node's, the one that replaces `timers/promises`' `scheduler.wait` and `setInterval` among them.
  */
 describe('mock.timers held to Node', () => {
   for (const name of scenarioNames('timers-')) {
-    if (name === 'timers-promises-extra') continue
     it(name, async () => {
       expect(await shimLog(name)).toEqual(nodeLog(name))
     })
   }
-
-  it('timers-promises-extra, over timers/promises members the module does not have yet', async () => {
-    const promises = timersPromises as unknown as Record<string, unknown>
-    promises.scheduler = { wait: async () => {} }
-    promises.setInterval = async function * () {}
-    try {
-      expect(await shimLog('timers-promises-extra')).toEqual(nodeLog('timers-promises-extra'))
-    } finally {
-      delete promises.scheduler
-      delete promises.setInterval
-    }
-    expect(Object.hasOwn(promises, 'scheduler')).toBe(false)
-    expect(Object.hasOwn(promises, 'setInterval')).toBe(false)
-  })
 
   it('tracker-shape: Node\'s members, and mock.module besides', async () => {
     const log = await shimLog('tracker-shape') as { protoNames: string[] }
@@ -42,22 +26,34 @@ describe('mock.timers held to Node', () => {
 })
 
 describe('MockTimers beyond the scenarios', () => {
-  it('scheduler.wait is accepted, and replaces nothing when timers/promises has no scheduler', () => {
+  it('replaces scheduler.wait of timers/promises, and puts the same function back', () => {
+    const promises = timersPromises as unknown as { scheduler: { wait: unknown } }
+    const wait = promises.scheduler.wait
     const timers = new MockTimers()
-    const before = globalThis.setTimeout
     timers.enable({ apis: ['scheduler.wait'] })
-    expect(globalThis.setTimeout).toBe(before)
+    expect(promises.scheduler.wait).not.toBe(wait)
     timers.reset()
+    expect(promises.scheduler.wait).toBe(wait)
   })
 
-  it('puts back a member that did not exist before, by removing it', () => {
+  it('puts back a member that did not exist before, by removing it, and one that did, as it was', () => {
     const promises = timersPromises as unknown as Record<string, unknown>
-    expect(Object.hasOwn(promises, 'setInterval')).toBe(false)
+    const setInterval = promises.setInterval
+    delete promises.setInterval
+    try {
+      const timers = new MockTimers()
+      timers.enable({ apis: ['setInterval'] })
+      expect(typeof promises.setInterval).toBe('function')
+      timers.reset()
+      expect(Object.hasOwn(promises, 'setInterval')).toBe(false)
+    } finally {
+      promises.setInterval = setInterval
+    }
     const timers = new MockTimers()
     timers.enable({ apis: ['setInterval'] })
-    expect(typeof promises.setInterval).toBe('function')
+    expect(promises.setInterval).not.toBe(setInterval)
     timers.reset()
-    expect(Object.hasOwn(promises, 'setInterval')).toBe(false)
+    expect(promises.setInterval).toBe(setInterval)
   })
 
   it('belongs to its tracker: a tracker resets its own timers only', () => {

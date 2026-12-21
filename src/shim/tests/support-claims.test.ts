@@ -686,19 +686,24 @@ describe('where v8 and trace_events work but not as Node\'s do', () => {
     }
   })
 
-  it('v8.deserialize copies a view it cannot align into an exact-size buffer, where Node copies into a slice of its pool', async () => {
+  it('v8.deserialize copies a view it cannot align into a slice of the buffer pool, as Node does, and holds the three deserializer names `full`', async () => {
     const shim = (await import('../v8/v8.js')).default
     const { default: nodeV8 } = await import('node:v8')
-    // The view's four bytes start at offset 5 of the stream, which two does not divide.
-    const written = nodeV8.serialize(new Uint16Array([97, 98]))
-    const own = Buffer.from(new Uint8Array(written).buffer, 0, written.length)
-    const theirs = nodeV8.deserialize(own) as Uint16Array
-    const ours = shim.deserialize(own) as Uint16Array
-    expect(Array.from(ours)).toEqual(Array.from(theirs))
-    expect(theirs.buffer.byteLength).toBe(8192)
-    expect(ours.buffer.byteLength).toBe(ours.byteLength)
-    expect(ours.byteOffset).toBe(0)
-    expect(v8RowNote('deserialize')).toMatch(/does not divide.*exact-size buffer.*8 KiB buffer pool.*`buffer\.byteLength` and `byteOffset` differ/)
+    // The bytes of a view start at offset 5 of the stream when their length is a one-byte varint and at 7 when it is a
+    // three-byte one (16 KiB or more), which two does not divide; at 6, between, it does.
+    const sizes = [2, 9000]
+    for (const length of sizes) {
+      const written = nodeV8.serialize(new Uint16Array(Array.from({ length }, (_, index) => index)))
+      const own = Buffer.from(new Uint8Array(written).buffer, 0, written.length)
+      const theirs = nodeV8.deserialize(own) as Uint16Array
+      const ours = shim.deserialize(own) as Uint16Array
+      expect(Array.from(ours)).toEqual(Array.from(theirs))
+      // A small copy is a slice of the 8 KiB pool, a copy of 4 KiB or more is a buffer of its own size, in both.
+      expect([ours.buffer.byteLength, ours.byteOffset + ours.byteLength <= ours.buffer.byteLength]).toEqual([theirs.buffer.byteLength, true])
+      expect(ours.buffer.byteLength).toBe(length === 2 ? 8192 : ours.byteLength)
+      expect(ours.buffer.byteLength).toBe(theirs.buffer.byteLength)
+    }
+    for (const member of ['Deserializer', 'DefaultDeserializer', 'deserialize']) expect([member, v8RowNote(member)]).toEqual([member, ''])
     // A view the stream holds aligned is read in place by both, so nothing differs there.
     const aligned = nodeV8.serialize(new Uint16Array(100))
     const alignedOwn = Buffer.from(new Uint8Array(aligned).buffer, 0, aligned.length)
