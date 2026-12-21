@@ -84,7 +84,7 @@
             "accessSync", "copyFileSync", "existsSync", "mkdirSync", "mkdtempSync", "readdirSync",
             "readlinkSync", "realpathSync", "renameSync", "rmSync", "rmdirSync", "unlinkSync"
           ],
-          "note": "Works on the page, where a single read or write over 2 MiB is refused. In a Worker it needs `crossOriginIsolated`. `writeFileSync` with a `flag` other than `w` needs a Worker. The limits of the callback form apply too.",
+          "note": "Works on the page, where a single read or write over 2 MiB is refused. In a Worker it needs `crossOriginIsolated`. `writeFileSync` with a `flag` other than `w` needs a Worker. The limits of the callback form apply too. `readdirSync` with `withFileTypes` takes a `stat` per entry: in a Worker each one the origin's call budget refuses is asked again, but on the page's main thread, which cannot wait, the first one refused is thrown as `limit`, so a folder of more than about 200 entries fails there.",
           "report": "a read or write over 2 MiB is refused",
           "absent": false
         },
@@ -121,7 +121,7 @@
         {
           "level": "different",
           "members": ["opendir", "opendirSync", "Dir"],
-          "note": "The folder is listed whole when it opens, and each folder inside it when its entry is read, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive`, `bufferSize` and `encoding` work as Node's do, a link is listed and never opened, and the entries are `fs.Dirent` objects. A `bufferSize` Node refuses raises an error there that nothing can catch and leaves the promise pending; here the promise is rejected. A read takes its entry when it is called, and `readSync` and `closeSync` answer at once, where Node refuses them while its handle is fetching the next batch from the folder; here they are refused only while a folder met by a recursive read is being listed. A read asked after a `close()` that is waiting is rejected `ERR_DIR_CLOSED`, where Node throws it from its queue and the promise never settles. `opendirSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does.",
+          "note": "The folder is listed whole when it opens, and each folder inside it when its entry is read, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive`, `bufferSize` and `encoding` work as Node's do, a link is listed and never opened, and the entries are `fs.Dirent` objects. `opendirSync` takes a `stat` per entry as `readdirSync` does: on the page's main thread the first one the origin's call budget refuses is thrown as `limit`, so a folder of more than about 200 entries fails there, where `opendir` waits for the budget. A `bufferSize` Node refuses raises an error there that nothing can catch and leaves the promise pending; here the promise is rejected. A read takes its entry when it is called, and `readSync` and `closeSync` answer at once, where Node refuses them while its handle is fetching the next batch from the folder; here they are refused only while a folder met by a recursive read is being listed. A read asked after a `close()` that is waiting is rejected `ERR_DIR_CLOSED`, where Node throws it from its queue and the promise never settles. `opendirSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does.",
           "report": "the folder is listed whole when it opens",
           "absent": false
         },
@@ -156,7 +156,7 @@
         {
           "level": "different",
           "members": ["readdir"],
-          "note": "Ignores `recursive`, and `withFileTypes` can report the wrong kind under heavy use.",
+          "note": "Ignores `recursive`. `withFileTypes` stats each entry, a few at a time, and waits while the origin's call budget refills, so a folder of thousands of entries takes seconds; it answers the real kinds, or fails with `limit` if the browser stops admitting calls for several seconds.",
           "report": "recursive is ignored: only one level is listed",
           "absent": false
         },
@@ -436,7 +436,7 @@
         {
           "level": "different",
           "members": ["readdir"],
-          "note": "Ignores `recursive`, and `withFileTypes` can report the wrong kind under heavy use.",
+          "note": "Ignores `recursive`. `withFileTypes` stats each entry, a few at a time, and waits while the origin's call budget refills, so a folder of thousands of entries takes seconds; it answers the real kinds, or fails with `limit` if the browser stops admitting calls for several seconds.",
           "report": "recursive is ignored: only one level is listed",
           "absent": false
         },

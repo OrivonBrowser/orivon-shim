@@ -13,6 +13,11 @@
 // client) waits where Node would wait instead of meeting a refusal its code never expects. Socket dials queue under
 // a quarter of it (dialQueue): a dial holds its place until it connects or the broker's dial timeout passes, and a
 // peer-to-peer program starts many. One the program destroys is abandoned at once (ADR-0071) and frees its place.
+//
+// The asynchronous fs calls that the limiter refuses ask again through one line for the whole realm (retryLimitedInLine),
+// not each on its own pauses: with many refused at once, the ones that have waited longest ask least often and the ones
+// just refused take every call the budget admits, so a call could outlast its retries while the budget kept admitting
+// others. In the line they ask in the order they were refused, one at a time.
 
 import { LIMITS } from '../contracts/limits.js'
 
@@ -50,6 +55,92 @@ export async function retryLimited<T> (run: () => Promise<T>, pause: (ms: number
 /** A listen, asked again while the limiter refuses it. A taken port is thrown at once: it is the answer, not a busy limiter. */
 export async function retryLimitedListen<T> (run: () => Promise<T>, pause: (ms: number) => Promise<void> = delay): Promise<T> {
   return await retryWhile(run, (error) => isLimit(error) && !isTakenPort(error), pause)
+}
+
+/**
+ * How long a call started in the line may stay unanswered before it counts as admitted. The limiter refuses before anything
+ * runs, so a refusal comes back as fast as any answer does; a call still running after this has been let in (a large read
+ * is one), and the line goes on to the next call instead of waiting for it.
+ */
+export const ADMITTED_AFTER_MS = 25
+
+/** The refused fs calls of this realm, one asking at a time in the order they were refused. */
+const refusedLine = createCallQueue(1)
+
+/** When a call last went through every pause and was still refused: the limiter is stuck, not busy. */
+let lastGaveUp = 0
+
+/** What starting a call in the line came to: the limiter refused it, it answered, or it is still running (admitted). */
+type Started<T> = { readonly refusal: unknown } | { readonly value: T } | { readonly running: Promise<T> }
+
+async function started<T> (run: () => Promise<T>): Promise<Started<T>> {
+  let call: Promise<T>
+  try {
+    call = run()
+  } catch (error) {
+    call = Promise.reject(error)
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const admitted = new Promise<'running'>((resolve) => { timer = setTimeout(() => { resolve('running') }, ADMITTED_AFTER_MS) })
+  try {
+    const verdict = await Promise.race([call.then((value) => ({ value }), (error: unknown) => ({ error })), admitted])
+    if (verdict === 'running') return { running: call }
+    if (!('error' in verdict)) return verdict
+    if (isLimit(verdict.error)) return { refusal: verdict.error }
+    throw verdict.error
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * `run`, asked again while the limiter refuses it, through the realm's one line. The first ask is made at once; a call
+ * refused takes its place in the line, and in its turn pauses as `retryLimited` does (10 ms growing to 800 ms, thirteen
+ * retries) and asks. A turn ends when its ask is refused for good, answered, or has run past `ADMITTED_AFTER_MS` (it is let
+ * in: it finishes outside the line, and is asked again, back in the line, if it comes back refused after all). When a call
+ * has been refused through every pause the limiter is stuck, and the calls that were refused before it ask once more, with no
+ * pause, and fail with their refusal: the last of many does not wait out thirteen pauses of its own after the others.
+ * `wanted` runs at the start of a turn and before each ask; throwing from it gives the turn back and fails the call with
+ * what it threw. `run` must not call back into the line (`guarded`): the call it makes would wait for the turn that waits for it.
+ */
+export async function retryLimitedInLine<T> (run: () => Promise<T>, pause: (ms: number) => Promise<void> = delay, wanted?: () => void): Promise<T> {
+  let refusal: unknown
+  try {
+    return await run()
+  } catch (error) {
+    if (!isLimit(error)) throw error
+    refusal = error
+  }
+  const refusedAt = Date.now()
+  let retries = 0
+  for (;;) {
+    const turn = await refusedLine(async (): Promise<Started<T>> => {
+      wanted?.()
+      for (;;) {
+        const wait = LIMIT_RETRY_DELAYS_MS[retries]
+        if (wait === undefined) {
+          lastGaveUp = Date.now()
+          throw refusal
+        }
+        const hurried = lastGaveUp >= refusedAt
+        if (!hurried) await pause(wait)
+        wanted?.()
+        retries += 1
+        const attempt = await started(run)
+        if (!('refusal' in attempt)) return attempt
+        refusal = attempt.refusal
+        if (hurried) throw refusal
+      }
+    })
+    if ('value' in turn) return turn.value
+    if (!('running' in turn)) throw refusal
+    try {
+      return await turn.running
+    } catch (error) {
+      if (!isLimit(error)) throw error
+      refusal = error
+    }
+  }
 }
 
 /** Runs each call once fewer than `max` are running, in the order they were asked; the rest wait without limit. */
