@@ -10,7 +10,7 @@
 import { isAbsolute, normalize } from 'path/posix'
 import { getOrivon } from '../orivon-global.js'
 import { codedError } from '../node-errors.js'
-import { fsQueue, retryLimited } from '../limit-retry.js'
+import { fsQueue, retryLimitedInLine } from '../limit-retry.js'
 import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../virtual-root.js'
 import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
 import { syncFs } from './sync-orivon.js'
@@ -35,16 +35,30 @@ export function asReadlinkError (error: unknown, path: string): unknown {
   return failure?.code === 'ENOENT' && failure.syscall !== 'readlink' ? noSuchLinkError(path) : error
 }
 
+/** Whether `run` of a `guarded` call is starting: a `guarded` called then is nested in one, which can never be answered. */
+let asking = false
+
 /**
  * Runs one orivon.fs call, rethrowing its OrivonError as a Node-shaped one:
  * Node's own error for `call` (the syscall, and the paths as the app passed
  * them) where Node has words for it (errors.ts's toFsError). Wrap the
  * orivon.fs call only: an error already Node-shaped (from this file, or
- * fs/root.ts) would come out of toNodeError as 'internal'.
+ * fs/root.ts) would come out of toNodeError as 'internal'. A call the limiter
+ * refuses asks again through the realm's one line (limit-retry.ts's
+ * retryLimitedInLine, which says what `wanted` does).
  */
-export async function guarded<T> (run: () => Promise<T>, call?: FsCall, pause?: (ms: number) => Promise<void>): Promise<T> {
+export async function guarded<T> (run: () => Promise<T>, call?: FsCall, pause?: (ms: number) => Promise<void>, wanted?: () => void): Promise<T> {
+  if (asking) throw new Error('guarded() was called from inside a guarded call: the inner call would wait in the line for the turn that waits for it')
   try {
-    return await fsQueue(async () => await retryLimited(run, pause))
+    return await fsQueue(async () => await retryLimitedInLine(() => {
+      // Only the first moment of `run` is watched: a call made after its first await is not seen.
+      asking = true
+      try {
+        return run()
+      } finally {
+        asking = false
+      }
+    }, pause, wanted))
   } catch (error) {
     throw toFsError(error, call)
   }
