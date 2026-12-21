@@ -13,6 +13,13 @@ const nodeHttp = createRequire(import.meta.url)('node:http') as typeof shimHttp
 
 afterEach(stopServers)
 
+// Node's listener needs the two classes on the emitter, as `mitm` sets them; this package's defaults to `http`'s.
+const nodeRequire = createRequire(import.meta.url)
+const nodeClasses = {
+  [(nodeRequire('node:_http_server') as { kServerResponse: symbol }).kServerResponse]: (nodeHttp as any).ServerResponse,
+  [(nodeRequire('node:_http_common') as { kIncomingMessage: symbol }).kIncomingMessage]: (nodeHttp as any).IncomingMessage
+}
+
 type Listener = (this: unknown, socket: unknown) => void
 
 /** What a plain emitter and the peer of its socket see of a request. */
@@ -54,7 +61,7 @@ describe('_connectionListener', () => {
     ]
     for (const request of requests) {
       expect(await exchange(shimHttp._connectionListener as unknown as Listener, {}, request))
-        .toEqual(await exchange((nodeHttp as any)._connectionListener, {}, request))
+        .toEqual(await exchange((nodeHttp as any)._connectionListener, nodeClasses, request))
     }
   })
 

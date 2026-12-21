@@ -121,8 +121,17 @@ function parsersCb (): Parser {
 
 /** Node's internal free list: what `parsers` is. */
 class FreeList<T> {
-  readonly list: T[] = []
-  constructor (public name: string, public max: number, public ctor: (this: FreeList<T>, ...args: unknown[]) => T) {}
+  readonly name: string
+  readonly ctor: (this: FreeList<T>, ...args: unknown[]) => T
+  max: number
+  readonly list: T[]
+
+  constructor (name: string, max: number, ctor: (this: FreeList<T>, ...args: unknown[]) => T) {
+    this.name = name
+    this.ctor = ctor
+    this.max = max
+    this.list = []
+  }
 
   alloc (...args: unknown[]): T {
     return this.list.length > 0 ? this.list.pop()! : this.ctor.apply(this, args)

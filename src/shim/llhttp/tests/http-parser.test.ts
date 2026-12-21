@@ -21,24 +21,27 @@ function trace (Parser: typeof HTTPParser, type: 'REQUEST' | 'RESPONSE', chunks:
   }
   parser[Parser.kOnMessageBegin] = function (this: unknown) { log.push(['begin', this === parser]) }
   parser[Parser.kOnHeaders] = function (headers: string[], url: string) { log.push(['headers', headers, url]) }
-  parser[Parser.kOnHeadersComplete] = function (...args: unknown[]) { log.push(['complete-headers', args]); hook('headersComplete'); return options.onHeadersComplete?.() }
+  parser[Parser.kOnHeadersComplete] = function (...args: unknown[]) { log.push(['complete-headers', args]); upgraded ||= args[7] === true; hook('headersComplete'); return options.onHeadersComplete?.() }
   parser[Parser.kOnBody] = function (chunk: Uint8Array) { log.push(['body', Array.from(chunk).join(',')]); hook('body') }
   parser[Parser.kOnMessageComplete] = function () { log.push(['message-complete']); hook('complete') }
   // Once a parser has stopped, the positions it answers point into an input it no longer holds: Node's are whatever
   // the addresses make, so they are not compared.
   let stopped = false
+  // After an upgrade a parser stops too, though no error says so.
+  let upgraded = false
   const show = (step: () => unknown, finishing = false): void => {
     try {
       const result = step()
       if (result instanceof Error) {
         const { message, code, reason, bytesParsed } = result as Error & Record<string, unknown>
-        log.push(['error', message, code, reason, stopped || finishing ? 'unread' : bytesParsed])
+        log.push(['error', message, code, reason, stopped || finishing ? 'unread' : Math.max(bytesParsed as number, 0)])
         stopped = true
       // After an upgrade, too, Node answers the distance to an earlier input: a negative number, read as 0.
       } else log.push(['result', typeof result !== 'number' ? result : stopped ? 'unread' : Math.max(result, 0)])
     } catch (error) {
       log.push(['thrown', (error as Error).message])
     }
+    stopped ||= upgraded
   }
   for (const chunk of chunks) show(() => parser.execute(Buffer.from(chunk, 'latin1')))
   if (options.pauseIn !== undefined) parser.resume()
