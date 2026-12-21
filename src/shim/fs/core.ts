@@ -31,6 +31,7 @@ import {
 } from './root.js'
 import { asReadlinkError, confine, fsError, guarded, notALinkError, pathText, toConfinedPath, type FsCall, type PathLike } from './paths.js'
 import { ancestorOf, ancestorStat, assertAncestorMkdirAllowed } from './ancestors.js'
+import { createListing } from './entry-kinds.js'
 import {
   dropLink, dropLinksUnder, flushTable, forgetMissing, keyOf, linkAt, linkTargetOf, makeLink, meetsNewLink, moveLinks, touchesLinks
 } from './links.js'
@@ -317,6 +318,7 @@ export async function doReaddir (path: PathLike, options: ReaddirOptions & { wit
 export async function doReaddir (path: PathLike, options: ReaddirOptions | string | null | undefined, syscall?: string): Promise<ReadonlyArray<string | Uint8Array | NodeDirent>>
 export async function doReaddir (path: PathLike, options: ReaddirOptions | string | null | undefined, syscall = 'scandir'): Promise<ReadonlyArray<string | Uint8Array | NodeDirent>> {
   const picked = pickedTarget(path, syscall)
+  const listing = createListing()
   let confined = ''
   let names: readonly string[]
   let statOf: (name: string) => Promise<FileStat | undefined>
@@ -329,21 +331,26 @@ export async function doReaddir (path: PathLike, options: ReaddirOptions | strin
     statOf = async () => ancestorStat()
   } else if (picked !== undefined) {
     names = await pickedReaddir(picked, syscall)
-    statOf = async (name) => await picked.ops.stat(join(picked.rel, name)).catch(() => undefined)
+    statOf = async (name) => await listing.stat(
+      async () => await picked.ops.entryStat(join(picked.rel, name)), { syscall: 'lstat', path: join(picked.text, name) }
+    )
   } else {
     confined = await confine(path, syscall)
     if (isRootPath(confined)) rootReaddirError(syscall)
     const inApp = confined
     names = await guarded(async () => await getOrivon().fs.readdir(inApp), { syscall, path })
-    statOf = async (name) => await getOrivon().fs.stat(join(inApp, name)).catch(() => undefined)
+    statOf = async (name) => await listing.stat(
+      async () => await getOrivon().fs.stat(join(inApp, name)), { syscall: 'lstat', path: join(typeof path === 'string' ? path : inApp, name) }
+    )
     isLink = async (name, stat) => stat !== undefined && await linkTargetOf(keyOf(join(inApp, name)), stat) !== undefined
   }
   if (typeof options === 'object' && options?.withFileTypes === true) {
     const parentPath = typeof path === 'string' ? path : confined
-    return await Promise.all(names.map(async (name) => {
+    // A bounded number of entries at a time (entry-kinds.ts): a large folder never meets the origin's call budget in one burst.
+    return await listing.each(names, async (name) => {
       const stat = await statOf(name)
       return direntOf(name, parentPath, stat, await isLink(name, stat))
-    }))
+    })
   }
   return encodingOf(options) === 'buffer' ? names.map((name) => Buffer.from(name)) : [...names]
 }

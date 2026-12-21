@@ -142,10 +142,11 @@ describe('a thread that starts a thread', () => {
       if (left > 0) inThreadRealm(scope, () => new Worker('/link.js', { workerData: { left: left - 1 } })).on('error', () => {})
     })
     const first = new Worker('/link.js', { workerData: { left: 40 } })
-    await vi.waitFor(() => { expect(ids).toHaveLength(41) }, { timeout: 20_000 })
+    // Each link starts the next only once it runs: 41 thread starts in a row, which a loaded Windows runner has taken past 20 s.
+    await vi.waitFor(() => { expect(ids).toHaveLength(41) }, { timeout: 60_000 })
     expect(new Set(ids).size).toBe(41)
     await first.terminate()
-  }, 30_000)
+  }, 90_000)
 
   it('serves the nested thread\'s orivon through the thread that started it', async () => {
     await writeFile(join(disk.root, 'hello.txt'), 'read by a grandchild')

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createCallQueue, isTakenPort, retryLimited, retryLimitedListen } from '../limit-retry.js'
+import { ADMITTED_AFTER_MS, createCallQueue, isTakenPort, retryLimited, retryLimitedInLine, retryLimitedListen } from '../limit-retry.js'
 
 const limited = (): Error => Object.assign(new Error('this origin is calling too frequently; wait and retry'), { code: 'limit' })
 const taken = (): Error => Object.assign(new Error('no free port in the granted range'), { code: 'limit', platformCode: 'EADDRINUSE' })
@@ -24,6 +24,91 @@ describe('retryLimited', () => {
     let calls = 0
     await expect(retryLimited(async () => { calls += 1; throw Object.assign(new Error('refused'), { code: 'denied' }) }, async () => undefined)).rejects.toMatchObject({ code: 'denied' })
     expect(calls).toBe(1)
+  })
+})
+
+describe('retryLimitedInLine: refused calls ask again one at a time, in the order they were refused', () => {
+  const nap = async (ms: number): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, ms)) }
+
+  it('asks again, pausing longer each time, until the call is admitted', async () => {
+    const pauses: number[] = []
+    let refused = 3
+    const result = await retryLimitedInLine(async () => { if (refused-- > 0) throw limited(); return 'opened' }, async (ms) => { pauses.push(ms) })
+    expect(result).toBe('opened')
+    expect(pauses).toEqual([10, 25, 50])
+  })
+
+  it('throws the refusal itself after thirteen retries, and any other failure at once', async () => {
+    let calls = 0
+    const error = limited()
+    await expect(retryLimitedInLine(async () => { calls += 1; throw error }, async () => undefined)).rejects.toBe(error)
+    expect(calls).toBe(14)
+    calls = 0
+    await expect(retryLimitedInLine(async () => { calls += 1; throw Object.assign(new Error('refused'), { code: 'denied' }) }, async () => undefined)).rejects.toMatchObject({ code: 'denied' })
+    expect(calls).toBe(1)
+  })
+
+  it('asks the calls again in the order they were refused, whatever pause each has come to', async () => {
+    const asked: string[] = []
+    const call = async (name: string): Promise<string> => {
+      let tries = 0
+      return await retryLimitedInLine(async () => {
+        tries += 1
+        asked.push(`${name}${String(tries)}`)
+        if (tries === 1) throw limited()
+        return name
+      }, async () => undefined)
+    }
+    expect(await Promise.all([call('a'), call('b'), call('c')])).toEqual(['a', 'b', 'c'])
+    expect(asked).toEqual(['a1', 'b1', 'c1', 'a2', 'b2', 'c2'])
+  })
+
+  it('lets the line go on once a call has been admitted: a long call holds no one behind it', async () => {
+    const done: string[] = []
+    const slow = (async () => {
+      let tries = 0
+      await retryLimitedInLine(async () => {
+        tries += 1
+        if (tries === 1) throw limited()
+        await nap(ADMITTED_AFTER_MS * 8)
+      }, async () => undefined)
+      done.push('slow')
+    })()
+    const quick = (async () => {
+      let tries = 0
+      await retryLimitedInLine(async () => { tries += 1; if (tries === 1) throw limited() }, async () => undefined)
+      done.push('quick')
+    })()
+    await Promise.all([slow, quick])
+    expect(done).toEqual(['quick', 'slow'])
+  })
+
+  it('asks again, in the line, a call that was let in and then refused after all', async () => {
+    let tries = 0
+    const result = await retryLimitedInLine(async () => {
+      tries += 1
+      if (tries === 1) throw limited()
+      if (tries === 2) { await nap(ADMITTED_AFTER_MS * 3); throw limited() }
+      return 'answered'
+    }, async () => undefined)
+    expect([result, tries]).toEqual(['answered', 3])
+  })
+
+  it('gives its turn back, and fails with what `wanted` threw, when `wanted` throws', async () => {
+    let calls = 0
+    let stopped = false
+    const reason = new Error('the listing failed')
+    const waiting = retryLimitedInLine(async () => { calls += 1; throw limited() }, async () => { stopped = true }, () => { if (stopped) throw reason })
+    await expect(waiting).rejects.toBe(reason)
+    expect(calls).toBe(1)
+  })
+
+  it('asks the calls refused before a stuck limiter once more, and fails them, instead of letting each wait out its own pauses', async () => {
+    const calls: Record<string, number> = { a: 0, b: 0, c: 0 }
+    const stuck = async (name: string): Promise<unknown> => await retryLimitedInLine(async () => { calls[name] = (calls[name] ?? 0) + 1; throw limited() }, async () => undefined).catch((error: unknown) => error)
+    const errors = await Promise.all([stuck('a'), stuck('b'), stuck('c')])
+    expect(errors.every((error) => (error as { code?: string }).code === 'limit')).toBe(true)
+    expect(calls).toEqual({ a: 14, b: 2, c: 2 })
   })
 })
 
