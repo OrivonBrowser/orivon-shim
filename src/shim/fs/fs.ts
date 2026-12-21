@@ -851,5 +851,9 @@ useFsMembers(() => fsMembers as unknown as Partial<Utf8StreamMembers>)
 // The registered slot `Symbol.for('orivon.process.fs')` on the realm's global object: the synchronous calls `process.chdir`,
 // `process.report.writeReport` and `process.loadEnvFile` make, which globals.ts may not import. Unset until this module loads.
 ;(globalThis as Record<symbol, unknown>)[Symbol.for('orivon.process.fs')] = { statSync, readFileSync, writeFileSync }
+// `process.binding('constants').fs`: the table of `fs.constants`, in the object of parts polyfills/process-slots.ts describes,
+// which this folder may not import.
+const PARTS = Symbol.for('orivon.process.parts')
+;((globalThis as Record<symbol, Record<string, unknown> | undefined>)[PARTS] ??= Object.create(null) as Record<string, unknown>)['constants.fs'] = FS_CONSTANTS
 
 export default fsMembers

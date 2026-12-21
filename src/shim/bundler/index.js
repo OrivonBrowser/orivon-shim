@@ -205,6 +205,11 @@ var PACKAGE_REPLACEMENTS = {
 function shimAssets() {
   return [{ name: "sqlite3.wasm", path: join(shimPackageDir("@sqlite.org/sqlite-wasm"), "dist", "sqlite3.wasm") }];
 }
+var OWN_TREE_ROWS = {
+  "process/": "process",
+  "string_decoder/": "string_decoder",
+  "readable-stream": "stream"
+};
 function packageRequest(name) {
   return NODE_BUILTINS.has(name) ? `${name}/` : name;
 }
@@ -370,6 +375,25 @@ function orivonShimPlugin(options = {}) {
         return args.kind === "require-call" ? requireWrapper(path) : { path };
       });
       build.onResolve({ filter: /^@electron\/remote\/main$/ }, (args) => optional.shared?.(REMOTE_MAIN, args) ?? { path: REMOTE_MAIN_MODULE });
+      const answerRow = async (entry, args) => {
+        const stub = optional.shared?.(entry.prefixOnly === true ? `node:${entry.specifier}` : entry.specifier, args);
+        if (stub !== void 0) return stub;
+        if (entry.kind === "local") {
+          const path = join(SHIM_DIR, entry.implementation.replace(/\.js$/, ".ts"));
+          return args.kind === "require-call" ? requireWrapper(path) : { path };
+        }
+        packageRows[entry.specifier] ??= build.resolve(packageRequest(entry.implementation), { kind: args.kind, resolveDir: shimPackageDir(entry.implementation), pluginData: PACKAGE_RESOLVE_MARK });
+        const resolved = await packageRows[entry.specifier];
+        return resolved.errors.length > 0 ? { errors: resolved.errors } : { path: resolved.path };
+      };
+      for (const [name, specifier] of Object.entries(OWN_TREE_ROWS)) {
+        const entry = TABLE.entries.find((candidate) => candidate.specifier === specifier);
+        if (entry === void 0) continue;
+        build.onResolve({ filter: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}$`) }, async (args) => {
+          if (args.pluginData === PACKAGE_RESOLVE_MARK || !isShimTree(args.importer)) return void 0;
+          return await answerRow(entry, args);
+        });
+      }
       build.onResolve({ filter: /.*/ }, async (args) => {
         if (args.pluginData === PACKAGE_RESOLVE_MARK || !isShimTree(args.importer)) return void 0;
         return await resolveBrowserField(build, args);
@@ -378,15 +402,7 @@ function orivonShimPlugin(options = {}) {
         const escaped = entry.specifier.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
         build.onResolve({ filter: new RegExp(entry.prefixOnly === true ? `^node:${escaped}$` : `^(?:node:)?${escaped}$`) }, async (args) => {
           if (args.pluginData === PACKAGE_RESOLVE_MARK) return void 0;
-          const stub = optional.shared?.(entry.prefixOnly === true ? `node:${entry.specifier}` : entry.specifier, args);
-          if (stub !== void 0) return stub;
-          if (entry.kind === "local") {
-            const path = join(SHIM_DIR, entry.implementation.replace(/\.js$/, ".ts"));
-            return args.kind === "require-call" ? requireWrapper(path) : { path };
-          }
-          packageRows[entry.specifier] ??= build.resolve(packageRequest(entry.implementation), { kind: args.kind, resolveDir: shimPackageDir(entry.implementation), pluginData: PACKAGE_RESOLVE_MARK });
-          const resolved = await packageRows[entry.specifier];
-          return resolved.errors.length > 0 ? { errors: resolved.errors } : { path: resolved.path };
+          return await answerRow(entry, args);
         });
       }
       const sourcemap = build.initialOptions.sourcemap === void 0 || build.initialOptions.sourcemap === false ? false : "inline";

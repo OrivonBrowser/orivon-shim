@@ -135,8 +135,8 @@ paths, never the confined ones.
 **`fs.ReadStream` and `fs.WriteStream` are functions, not classes** (`streams.ts`). graceful-fs, and so fs-extra, takes `fs.ReadStream`,
 makes `Object.create(ReadStream.prototype)` its own class, replaces `open()` and starts the base with `ReadStream.apply(this, arguments)`;
 an ES `class` cannot be called that way, so each is a function that may be called with or without `new`, and an ES `class` may still
-extend it. `FileReadStream` and `FileWriteStream` are the same objects, as in Node. The page's `stream` (readable-stream 3) has no
-`_construct`, which is where Node opens the file, so the constructor starts `begin`: it opens the file itself, or, when `open` is not the
+extend it. `FileReadStream` and `FileWriteStream` are the same objects, as in Node. A function constructor called with `apply` cannot
+give its class a `_construct`, which is where Node opens the file, so the constructor starts `begin`: it opens the file itself, or, when `open` is not the
 one the class has, calls the replaced one and waits for its `open` or `error` event, one microtask later so a subclass has finished its own
 constructor. The same stream has `autoDestroy` off, so each class destroys itself at the end, at `finish` and on an error unless
 `autoClose` is false. `tests/streams-constructors.test.ts` runs the graceful-fs shape, an ES `class`, and the fields, events and
@@ -430,4 +430,4 @@ which throws on every beat; both are the version's own, and the tests run Node's
 **A relative path is read from the working directory `process.chdir` set** (`paths.ts`'s `againstWorkingDirectory`), made absolute
 and confined as any other path, so `..` after a `chdir('sub')` can never leave the app's files. The directory is `process.cwd()`
 when that names a folder below the root; at the root, or outside it (a `process` that is not the shim's, as under Node's own test
-runner), a relative path is read from the root. `glob.ts` and `cp-options.ts` resolve a relative path from the root themselves, so a `glob` pattern and `cp`'s check of a folder copied into itself do not follow a `chdir`.
+runner), a relative path is read from the root. `watch-file.ts` takes the directory from `paths.ts`'s `workingDirectory`, so `watchFile` and `unwatchFile` follow a `chdir` as `path.resolve` does in Node. `glob.ts` and `cp-options.ts` resolve a relative path from the root themselves, so a `glob` pattern and `cp`'s check of a folder copied into itself do not follow a `chdir`.

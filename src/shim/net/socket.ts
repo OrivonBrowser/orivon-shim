@@ -12,10 +12,9 @@
 // handle queues behind `connectPromise` or a pending field rather than
 // assuming `this.handle` is already set.
 //
-// autoDestroy and emitClose are passed explicitly: the renderer's `stream`
-// is readable-stream 3, which defaults autoDestroy to false, and without it
-// a socket whose both sides ended never emits 'close' and never releases
-// its broker handle.
+// autoDestroy and emitClose are passed explicitly, so the lifecycle holds under
+// whichever `stream` a socket is built on (the page's, or Node's in a test): a
+// socket whose both sides ended emits 'close' and releases its broker handle.
 
 import { Duplex } from 'stream'
 import type { ConnectOptions } from '../../contracts/capability-api.js'
@@ -323,7 +322,7 @@ export class Socket extends Duplex {
       .then(() => { fromEventLoop(() => { callback() }) }, (error: unknown) => { fromEventLoop(() => { callback(toNodeError(error, { syscall: 'shutdown' })) }) })
   }
 
-  /** Idempotent, as Node's is: readable-stream 3 re-emits 'error' when a destroyed stream is destroyed again with one. */
+  /** Idempotent, as Node's is: a destroyed socket destroyed again, with an error or not, does nothing. */
   override destroy (error?: Error): this {
     if (this.destroyed) return this
     return super.destroy(error)
@@ -430,8 +429,7 @@ export class Socket extends Duplex {
 
   get readyState (): 'opening' | 'open' | 'readOnly' | 'writeOnly' | 'closed' {
     if (this.connecting) return 'opening'
-    // Read from the stream state, not `readable`/`writable`: readable-stream 3
-    // (the page's `stream`) leaves both true after destroy() and after end().
+    // Read from the stream state, which says whether each side has ended.
     const state = this as unknown as { _readableState?: { endEmitted?: boolean }, _writableState?: { ended?: boolean } }
     const readable = !this.destroyed && this.readable && state._readableState?.endEmitted !== true
     const writable = !this.destroyed && this.writable && state._writableState?.ended !== true
