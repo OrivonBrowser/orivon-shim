@@ -215,6 +215,8 @@ export const createHmac = function createHmac (hmac: unknown, key: unknown, opti
 export const Hash = deprecate(HashClass as unknown as (...args: never[]) => unknown, 'crypto.Hash constructor is deprecated.', 'DEP0179') as unknown as typeof import('node:crypto').Hash
 export const Hmac = deprecate(HmacClass as unknown as (...args: never[]) => unknown, 'crypto.Hmac constructor is deprecated.', 'DEP0181') as unknown as typeof import('node:crypto').Hmac
 
+// Node's names, which a bundle may rename: its deprecated wrappers are called `deprecated`, and `getHashes` has none.
+for (const wrapper of [Hash, Hmac]) Object.defineProperty(wrapper, 'name', { value: 'deprecated', configurable: true })
 Object.defineProperty(createHash, 'name', { value: 'createHash', configurable: true })
 Object.defineProperty(createHmac, 'name', { value: 'createHmac', configurable: true })
 
@@ -232,3 +234,4 @@ const HASHES = [
 export function getHashes (): string[] {
   return HASHES.slice()
 }
+Object.defineProperty(getHashes, 'name', { value: '', configurable: true })

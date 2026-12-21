@@ -68,7 +68,7 @@ const secret = (kind, options) => {
 }
 out.dh = { 'P-256': secret('ec', { namedCurve: 'P-256' }), 'P-521': secret('ec', { namedCurve: 'P-521' }), x25519: secret('x25519') }
 
-out.refused = (() => { try { shim.sign('sha3-256', data, pem(rsa.privateKey)) } catch (error) { return [error.name, error.api] } })()
+out.refused = (() => { try { shim.sign('shake128', data, pem(rsa.privateKey)) } catch (error) { return [error.name, error.api] } })()
 out.callback = await new Promise((resolve) => {
   let order = ['call']
   shim.sign('sha256', data, pem(rsa.privateKey), (error, signature) => { order.push('callback'); resolve({ order, error, equal: hex(signature) === hex(real.sign('sha256', data, rsa.privateKey)) }) })

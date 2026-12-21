@@ -72,3 +72,6 @@ export function pbkdf2 (password: unknown, salt: unknown, iterations: unknown, k
     (error: unknown) => { queueFromEventLoop(() => { answer(error instanceof Error ? error : derivingFailed()) }) }
   )
 }
+
+Object.defineProperty(pbkdf2, 'name', { value: 'pbkdf2', configurable: true })
+Object.defineProperty(pbkdf2Sync, 'name', { value: 'pbkdf2Sync', configurable: true })

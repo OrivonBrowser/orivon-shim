@@ -18,7 +18,7 @@ import nodeZlib from 'node:zlib'
 import nodePath from 'node:path'
 import { StringDecoder as NodeStringDecoder } from 'node:string_decoder'
 import { setTimeout as nodeSleep } from 'node:timers/promises'
-import { createSecretKey as nodeCreateSecretKey, KeyObject as NodeKeyObject, randomFillSync as nodeRandomFillSync } from 'node:crypto'
+import { createSecretKey as nodeCreateSecretKey, getHashes as nodeGetHashes, KeyObject as NodeKeyObject, randomFillSync as nodeRandomFillSync } from 'node:crypto'
 import { constants as nodeBufferConstants, kStringMaxLength as nodeBufferKStringMaxLength } from 'node:buffer'
 import esbuild from 'esbuild'
 import { BroadcastChannel as NodeBroadcastChannel } from 'node:worker_threads'
@@ -177,13 +177,10 @@ describe('where a member works but not as Node does', () => {
     expect(() => nodeRandomFillSync(new Uint32Array(2))).not.toThrow()
   })
 
-  it('crypto.getHashes names an algorithm the page build of createHash refuses', async () => {
-    const shim = (await import('../polyfills/crypto.js')).default
-    const packageFile = require.resolve('create-hash/package.json')
-    const browser = (JSON.parse(readFileSync(packageFile, 'utf8')) as { browser: string }).browser
-    const createHash = require(join(dirname(packageFile), browser)) as (name: string) => unknown
-    expect(shim.getHashes()).toContain('DSA')
-    expect(() => createHash('DSA')).toThrow()
+  it('crypto.getHashes lists Node\'s names, and createHash takes every one', async () => {
+    const shim = (await import('../polyfills/crypto.js')).default as typeof import('node:crypto')
+    expect(shim.getHashes()).toEqual(nodeGetHashes())
+    for (const name of shim.getHashes()) expect(() => shim.createHash(name), name).not.toThrow()
   })
 
   it('crypto.KeyObject arrives as an empty object through structuredClone, where Node keeps the key', async () => {

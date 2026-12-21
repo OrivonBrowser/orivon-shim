@@ -1073,24 +1073,31 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["getHashes"],
-          "note": "Names algorithms the page build of `createHash` refuses: `DSA` is one.",
-          "report": "lists algorithms that createHash refuses",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["Hash", "Hmac", "createHash", "createHmac"],
-          "note": "JavaScript, 10 to 55 times slower than Node. Works for md5, sha1, sha224, sha256, sha384, sha512 and ripemd160; the digests match Node's.",
+          "level": "different",
+          "members": ["Hash", "createHash"],
+          "note": "JavaScript (`@noble/hashes`), 1.3 to 11 times slower than Node. Every digest `getHashes` lists, by every name Node knows it by, with Node's bytes and errors, `outputLength` for `shake128` and `shake256`, `copy` and the stream interface.",
           "report": "{0} is computed in JavaScript, slower than Node",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "security",
+          "members": ["Hmac", "createHmac"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL (`@noble/hashes`): do not assume constant-time behaviour with a secret key. Every digest Node makes a MAC with, with Node's bytes and errors, about 7 times slower. A `CryptoKey` as the key is refused by name. A second `digest()` after the stream ended answers the MAC, where Node answers uninitialized bytes.",
+          "report": "not constant-time: {0} runs as JavaScript",
+          "absent": false
+        },
+        {
+          "level": "security",
           "members": ["pbkdf2Sync"],
-          "note": "JavaScript, about 40 times slower than Node. The callback form, `pbkdf2`, runs natively.",
-          "report": "about 40 times slower than Node",
+          "note": "Runs as JavaScript in the page, not as OpenSSL (`@noble/hashes`): do not assume constant-time behaviour with a secret key. Every digest Node derives with, with Node's keys and errors, 5 to 10 times slower than Node; the callback form, `pbkdf2`, hands sha1, sha256, sha384 and sha512 to Web Crypto.",
+          "report": "not constant-time: {0} runs as JavaScript",
           "absent": false
         },
         {
@@ -1126,9 +1133,16 @@
         },
         {
           "level": "partial",
-          "members": ["constants", "subtle", "webcrypto"],
-          "note": "`webcrypto` and `subtle` are the platform's own. `constants` holds the DH, RSA and point-conversion names only.",
-          "report": "crypto.constants holds only some names",
+          "members": ["subtle", "webcrypto"],
+          "note": "`webcrypto` and `subtle` are the platform's own.",
+          "report": "only the platform's algorithms",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["constants"],
+          "note": "Every name of Node's with Node 24's Linux x64 values. Assigning `defaultCipherList` is kept and changes the ciphers of no connection.",
+          "report": "assigning defaultCipherList changes no connection",
           "absent": false
         },
         {
@@ -1162,15 +1176,15 @@
         {
           "level": "security",
           "members": ["hkdfSync"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL (`@noble/hashes`). Do not assume constant-time behaviour with a secret key. Takes md5, sha1, the sha2 and sha3 digests, ripemd160 and the blake2 digests, by every name Node knows them by; `sm3` and `md5-sha1` refuse by name. A length of 2^32 bytes or more is an error here, where Node's process aborts.",
+          "note": "Runs as JavaScript in the page, not as OpenSSL (`@noble/hashes`). Do not assume constant-time behaviour with a secret key. Every digest Node derives with, by every name Node knows it by. A length of 2^32 bytes or more is an error here, where Node's process aborts.",
           "report": "not constant-time: runs as JavaScript",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "security",
           "members": ["hkdf"],
-          "note": "SubtleCrypto derives with sha1, sha256, sha384 and sha512. Every other digest (md5, sha224, sha512-224, sha512-256, the sha3 digests, ripemd160 and the blake2 digests) runs as JavaScript (`@noble/hashes`), which is not constant-time with a secret key; `sm3` and `md5-sha1` refuse by name. A length of 2^32 bytes or more is an error here, where Node's process aborts.",
-          "report": "refuses sm3 and md5-sha1; sha224 and sha3 run as JavaScript",
+          "note": "SubtleCrypto derives with sha1, sha256, sha384 and sha512. Every other digest runs as JavaScript (`@noble/hashes`), which is not constant-time with a secret key. A length of 2^32 bytes or more is an error here, where Node's process aborts.",
+          "report": "not constant-time: other digests run as JavaScript",
           "absent": false
         },
         {
@@ -1183,7 +1197,7 @@
         {
           "level": "security",
           "members": ["sign", "verify", "diffieHellman"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key: a scalar multiplication takes the same number of steps whatever the scalar, so a signature's time does not grow with the bit length of its nonce, but BigInt arithmetic still takes a time that depends on its values. `sign` and `verify` take RSA keys (PKCS#1 v1.5 and, with `padding` and `saltLength`, PSS), ECDSA keys (P-256, P-384, P-521, secp256k1, with `dsaEncoding` `der` or `ieee-p1363`) and Ed25519 keys, as a `KeyObject`, a PEM, a DER or a JWK, with or without the callback; `diffieHellman` takes EC keys of one curve and X25519 keys. Their arguments and errors are Node's, and an RSA PKCS#1 v1.5 or Ed25519 signature has Node's bytes; an ECDSA or PSS signature differs from Node's by its random nonce or salt, as one of Node's does from the next. The digests are md5, sha1, sha224, sha256, sha384, sha512 and ripemd160: another digest Node has (SHA-3, SHA-512/t, SM3, BLAKE2, SHAKE), X9.31 padding and a CryptoKey are refused by name. The callback runs after the call has returned, on the page's own thread, not a pool's.",
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key: a scalar multiplication takes the same number of steps whatever the scalar, so a signature's time does not grow with the bit length of its nonce, but BigInt arithmetic still takes a time that depends on its values. `sign` and `verify` take RSA keys (PKCS#1 v1.5 and, with `padding` and `saltLength`, PSS), ECDSA keys (P-256, P-384, P-521, secp256k1, with `dsaEncoding` `der` or `ieee-p1363`) and Ed25519 keys, as a `KeyObject`, a PEM, a DER or a JWK, with or without the callback; `diffieHellman` takes EC keys of one curve and X25519 keys. Their arguments and errors are Node's, and an RSA PKCS#1 v1.5 or Ed25519 signature has Node's bytes; an ECDSA or PSS signature differs from Node's by its random nonce or salt, as one of Node's does from the next. The digests are md5, sha1, the SHA-2 and SHA-3 digests, ripemd160, sm3, md5-sha1 and, on an EC key, BLAKE2; SHAKE, X9.31 padding and a CryptoKey are refused by name. The callback runs after the call has returned, on the page's own thread, not a pool's.",
           "report": "not constant-time: signing runs as JavaScript",
           "absent": false
         },
@@ -1209,10 +1223,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["hash"],
-          "note": "Node 24's one-shot digest over `createHash`, with its output encodings, `outputLength` option and errors, and the algorithms and speed of `createHash`: md5, sha1, sha224, sha256, sha384, sha512 and ripemd160. Any other algorithm, sha3-256 and shake128 among them, throws `Digest method <name> is not supported`.",
-          "report": "{0} is computed in JavaScript, with fewer algorithms",
+          "note": "Node 24's one-shot digest, with its output encodings, `outputLength` option and errors, over the digests of `createHash` and at its speed.",
+          "report": "{0} is computed in JavaScript, slower than Node",
           "absent": false
         },
         {

@@ -64,3 +64,5 @@ export function hash (algorithm: string, input: string | ArrayBufferView, option
   running.update(typeof input === 'string' ? Buffer.from(input, 'utf8') : new Uint8Array(input.buffer, input.byteOffset, input.byteLength))
   return encodeKnown(running.digest(), encoding)
 }
+
+Object.defineProperty(hash, 'name', { value: 'hash', configurable: true })
