@@ -3,6 +3,7 @@
 **What lives here.** [`esbuild-plugin.ts`](esbuild-plugin.ts), an esbuild plugin that points a
 bundle's Node builtins (`fs`, `net`, `http`, `child_process`, `events`, ...) at this shim;
 [`plugin-options.ts`](plugin-options.ts), what its options add for the bundles of a built Electron app;
+[`source-pass.ts`](source-pass.ts), the one `onLoad` over an app's sources that every change to them is a step of;
 [`alias-table.generated.json`](alias-table.generated.json), the table it reads;
 [`shared-names.generated.json`](shared-names.generated.json), the names it gives an `import` of a shared module; and
 [`shared-runtime.ts`](shared-runtime.ts), the entry of the script those bundles share their modules through. The
