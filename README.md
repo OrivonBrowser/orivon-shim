@@ -169,7 +169,9 @@ bundling with the package needs only 22.13. Two tests run `@seald-io/nedb`'s sto
 of this repository: `ORIVON_NEDB_DIR=<the folder of an installed @seald-io/nedb>` runs them, and without it they skip.
 `electron` is no dependency either: the tests hold the shim's Electron exports to the excerpt of its `electron.d.ts` that
 is committed, and `ORIVON_ELECTRON_DTS=<the electron.d.ts of an installed electron package>` also holds the excerpt to the
-file it was read from.
+file it was read from. What the type file does not say is recorded from a running Electron:
+`ORIVON_ELECTRON=<the folder of an installed electron package> node scripts/record-electron-facts.ts` (under a virtual
+display, since its cases open windows).
 CI runs the typecheck, the tests, the four guards and the three checks of
 generated files on all three systems,
 and `npm run smoke:pack`: it serves the packed tarball to npm as a registry would, installs it into a

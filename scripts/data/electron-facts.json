@@ -1,0 +1,43 @@
+{
+  "electron": "44.9.3",
+  "platform": "linux",
+  "facts": {
+    "linux-names": {
+      "types": {
+        "clipboard.readHTML": "undefined",
+        "clipboard.availableFormats": "undefined",
+        "shell.readShortcutLink": "undefined",
+        "screen.dipToScreenRect": "undefined",
+        "screen.dipToScreenPoint": "function",
+        "nativeImage.createThumbnailFromPath": "undefined",
+        "dialog.showCertificateTrustDialog": "function"
+      },
+      "readTextIsAPromise": true,
+      "dipToScreenPoint": {
+        "x": 3,
+        "y": 4
+      },
+      "namedImageIsEmpty": true,
+      "storageBackend": "gnome_libsecret",
+      "autoUpdater": {
+        "feedURL": "",
+        "events": []
+      }
+    },
+    "page-clipboard": {
+      "copy": true,
+      "typesAfterCopy": [
+        "electron application/osclipboard;format=\"STRING\"",
+        "electron application/osclipboard;format=\"TEXT\"",
+        "electron application/osclipboard;format=\"UTF8_STRING\"",
+        "electron application/osclipboard;format=\"chromium/x-internal-source-rfh-token\"",
+        "electron application/osclipboard;format=\"chromium/x-source-url\"",
+        "electron application/osclipboard;format=\"text/plain;charset=utf-8\"",
+        "text/html",
+        "text/plain"
+      ],
+      "pasteDenied": false,
+      "pasteAllowed": false
+    }
+  }
+}
