@@ -86,6 +86,16 @@ it is the `Database` function itself, as the package's `module.exports = Databas
   the shim), whatever directory the port builds from.
 - The package `better-sqlite3` resolves to the adapter in `sqlite/`, apart from the table: a row of
   `module-map.ts` is a Node builtin, or a name of `electron`.
+- A package of the shim's own tree that asks for a second implementation of what a row already answers gets the row's
+  module instead, so a bundle carries one of each. `process/`, the trailing-slash escape readable-stream uses for the
+  npm package, is the `process` row, the page's global (the package's `process/browser.js` is a stand-in whose
+  `nextTick` waits for a timer and whose `stdout` is not the page's). `string_decoder/`, which the same package asks for
+  to decode `setEncoding`, is the `string_decoder` row, so every name Node decodes (`base64url` among them) decodes and
+  an unknown one is `ERR_UNKNOWN_ENCODING`. `readable-stream`, which browserify-sign
+  (`createSign`, `createVerify`) and hash-base (`createHash('ripemd160')`) extend, is the `stream` row, so their
+  streams are the page's `Writable` and `Transform` and not those of a second copy of the package (npm nests a
+  readable-stream 2 below each). Only an importer in the shim's own tree is answered: an app that writes one of these names asked
+  for that package and gets it.
 - `electron` has seven names, each a row that names one file: `electron`, `electron/main`, `electron/renderer`,
   `electron/common`, `electron/utility`, `@electron/remote` and `@electron/remote/renderer`. A bundle holds the
   Electron module once, however many of them it imports. `@electron/remote/main` is not that module and is no row: it
@@ -148,23 +158,23 @@ neither. An unmapped builtin fails the build as it does without the option.
 
 **An `import` gets the names a module object answers without owning them.** esbuild gives an `import` of a CommonJS
 module the names its object owns, and a module of the shim answers more than it owns: a member it refuses
-(`zlib.brotliDecompress`) is a function the object makes when the name is read, which throws by name when called.
+(`http2.connect`) is a function the object makes when the name is read, which throws by name when called.
 [`shared-names.generated.json`](shared-names.generated.json) lists those names by module: each is a name of Node's
 module ([`node-builtin-exports.generated.json`](../node-builtin-exports.generated.json)) that the module's namespace
 exports in a bundle that carries the module, and that the object the runtime holds does not own. Under `read` are
 the names the object answers with a value of the kind the namespace has; under `none`, those the namespace exports
-with no value (`stream.compose`, `zlib.constants`), whatever the object answers. An `import` of a module with any,
-written `import` or `import()`, resolves to an ES module over the stub (`zlib` inside it is the stub, so the runtime
+with no value (`stream.compose`), whatever the object answers. An `import` of a module with any,
+written `import` or `import()`, resolves to an ES module over the stub (`http2` inside it is the stub, so the runtime
 is still asked once):
 
 ```js
-export * from 'zlib'
-export default require('zlib')
-export const { brotliDecompress, crc32 /* , each other name to read for zlib */ } = require('zlib') ?? {}
+export * from 'http2'
+export default require('http2')
+export const { connect, createServer /* , each other name to read for http2 */ } = require('http2') ?? {}
 export const constants = void 0 /* , each other name with no value */
 ```
 
-So `import { brotliDecompress } from 'zlib'` is a function as the importing module starts, and the call throws by
+So `import { connect } from 'http2'` is a function as the importing module starts, and the call throws by
 name, as in a bundle that carries the module; and `compose` is a name of `import * as stream from 'stream'`, with
 no value. A name to read is read off the object once, as the first module that imports it starts. Every other name
 is read off the object where the code uses it, and the default import and `require()` are the object itself: a
@@ -172,8 +182,8 @@ member one bundle replaces (`fs.readFile = wrapped`) is what the others read. A 
 (`events`, `string_decoder`) resolves to the stub alone. So does `electron`, under each of its names: the runtime's
 module owns every name its namespace exports, `getOrivon` and `ElectronShimError` among them. So does `process`: an
 import of it reads the `process` of the bundle's role. A name Node's module does not have is not listed, and an
-import of it reads `undefined`: `DATA_GAPS`, the list a generated file of stand-ins keeps, and a helper one file of
-the shim exports for another (`tls.connectTls`). `tests/shared-names.test.ts` reads every name of every module in a
+import of it reads `undefined`: a module's namespace holds Node's names and a few helpers one file of the shim exports for
+another (`tls.connectTls`), which `tests/namespace-names.test.ts` lists and fails on any other. `tests/shared-names.test.ts` reads every name of every module in a
 shared bundle and in one that carries the modules, calls each name to read, and fails when the file is stale;
 `ORIVON_WRITE_SHARED_NAMES=1` rewrites it after a module gains or loses an export.
 
@@ -308,8 +318,8 @@ Another build tool applies `shimTsconfigRaw`, the object esbuild takes as `tscon
 gives such a file the directive and define-semantics class fields; Vite's own call, with no tsconfig below
 `node_modules`, gives it neither.
 
-**A package row named like a builtin is asked for with a trailing slash** (`events/`). Under
-`platform: 'node'`, esbuild otherwise answers `events` with the builtin.
+**A package row named like a builtin is asked for with a trailing slash** (`name/`). Under
+`platform: 'node'`, esbuild otherwise answers the name with the builtin.
 
 **A CommonJS `require()` of a local module gets its default export.**
 `require('assert')` is the function in Node, `require('process')` is the global, and `require('fs').x = y`

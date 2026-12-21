@@ -6,17 +6,9 @@
 // builds drops its stand-in on the next regeneration. Do not hand-edit -- regenerate with
 // ORIVON_WRITE_SHIM_REFUSALS=1 npx vitest run src/shim/tests/generated-refusals.test.ts
 
-import { refusingExport } from '../../generated-refusal.js'
-import { nodeModuleRefusal } from '../module-proxy.js'
+export {}
 
-const classify = (prop: string) => nodeModuleRefusal('vm', prop)
-
-export const createScript = refusingExport('createScript', classify)
-export const measureMemory = refusingExport('measureMemory', classify)
-
-/**
- * Node `vm` members this file has no stand-in for: real Node exposes each
- * as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
- * Checked by the freshness test above, so a member that changes shape is still seen.
- */
-export const DATA_GAPS: readonly string[] = ["constants"]
+// Node `vm` members this file has no stand-in for: real Node exposes each
+// as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
+// Checked by the freshness test above, so a member that changes shape is still seen.
+// Data members: []

@@ -1,65 +1,92 @@
-// `console.table`'s layout, as Node draws it: one box-drawn grid, every cell left-aligned.
+// `console.table`'s grid: Node 24.11.1's lib/internal/cli_table.js. One box-drawn table, every cell left-aligned, a cell
+// as wide as the columns the terminal gives its text (`getStringWidth`).
+//
+// Copyright Joyent, Inc. and other Node contributors.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a
+// copy of this software and associated documentation files (the
+// "Software"), to deal in the Software without restriction, including
+// without limitation the rights to use, copy, modify, merge, publish,
+// distribute, sublicense, and/or sell copies of the Software, and to permit
+// persons to whom the Software is furnished to do so, subject to the
+// following conditions:
+//
+// The above copyright notice and this permission notice shall be included
+// in all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+// OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+// MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+// NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+// OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+// USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-import { inspect } from 'util'
+import { getStringWidth } from './util-inspect-width.js'
 
-const INDEX = '(index)'
-const ITERATION_INDEX = '(iteration index)'
-const KEY = 'Key'
-const VALUES = 'Values'
-
-/** A cell's width in characters, counting a surrogate pair once. */
-const widthOf = (text: string): number => [...text].length
-
-function renderRow (cells: readonly string[], widths: readonly number[]): string {
-  return `│ ${cells.map((cell, i) => cell + ' '.repeat((widths[i] ?? 0) - widthOf(cell))).join(' │ ')} │`
+const tableChars = {
+  middleMiddle: '─',
+  rowMiddle: '┼',
+  topRight: '┐',
+  topLeft: '┌',
+  leftMiddle: '├',
+  topMiddle: '┬',
+  bottomRight: '┘',
+  bottomLeft: '└',
+  bottomMiddle: '┴',
+  rightMiddle: '┤',
+  left: '│ ',
+  right: ' │',
+  middle: ' │ '
 }
 
-/** The grid for `columns` under the headings `head`: a column shorter than the longest has empty cells. */
-function grid (head: readonly string[], columns: readonly (readonly (string | undefined)[])[]): string {
-  const rows = Math.max(0, ...columns.map((column) => column.length))
-  const widths = head.map((heading, i) => Math.max(widthOf(heading), ...(columns[i] ?? []).map((cell) => widthOf(cell ?? ''))))
-  const rule = (left: string, middle: string, right: string): string => `${left}${widths.map((width) => '─'.repeat(width + 2)).join(middle)}${right}`
-  const body = Array.from({ length: rows }, (_, row) => renderRow(columns.map((column) => column[row] ?? ''), widths))
-  return [rule('┌', '┬', '┐'), renderRow(head, widths), rule('├', '┼', '┤'), ...body, rule('└', '┴', '┘')].join('\n')
-}
-
-function cell (value: unknown): string {
-  const depth = value !== null && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length > 2 ? -1 : 0
-  return inspect(value, { depth, maxArrayLength: 3, breakLength: Infinity } as never)
-}
-
-const indexes = (length: number): string[] => Array.from({ length }, (_, i) => cell(i))
-
-/** The text `console.table(data, properties)` prints, or undefined for a value it prints as `console.log` would. */
-export function renderTable (data: unknown, properties?: readonly string[]): string | undefined {
-  if (data === null || typeof data !== 'object') return undefined
-  if (data instanceof Map) {
-    const entries = [...data]
-    return grid([ITERATION_INDEX, KEY, VALUES], [indexes(entries.length), entries.map(([key]) => cell(key)), entries.map(([, value]) => cell(value))])
+function renderRow (row: readonly string[], columnWidths: readonly number[]): string {
+  let out = tableChars.left
+  for (let i = 0; i < row.length; i++) {
+    const cell = row[i] as string
+    const len = getStringWidth(cell)
+    const needed = (columnWidths[i] as number) - len
+    // round(needed) + ceil(needed) will always add up to the amount
+    // of spaces we need while also left justifying the output.
+    out += cell + ' '.repeat(Math.ceil(needed))
+    if (i !== row.length - 1) out += tableChars.middle
   }
-  if (data instanceof Set) {
-    const values = [...data]
-    return grid([ITERATION_INDEX, VALUES], [indexes(values.length), values.map(cell)])
+  out += tableChars.right
+  return out
+}
+
+/** The grid for the headings `head` over `columns` (one array per heading; a hole in a column is an empty cell). */
+export function cliTable (head: readonly string[], columns: ReadonlyArray<readonly (string | undefined)[]>): string {
+  const rows: string[][] = []
+  const columnWidths = head.map((h) => getStringWidth(h))
+  const longestColumn = Math.max(...columns.map((a) => a.length))
+
+  for (let i = 0; i < head.length; i++) {
+    const column = columns[i] as readonly (string | undefined)[]
+    for (let j = 0; j < longestColumn; j++) {
+      const row = rows[j] ?? (rows[j] = [])
+      const value = row[i] = Object.prototype.hasOwnProperty.call(column, j) ? column[j] as string : ''
+      const width = columnWidths[i] ?? 0
+      const counted = getStringWidth(value)
+      columnWidths[i] = Math.max(width, counted)
+    }
   }
-  const source = data as Record<string, unknown>
-  const columns = new Map<string, (string | undefined)[]>()
-  const primitives: string[] = []
-  let hasPrimitives = false
-  const rowKeys = Object.keys(source)
-  rowKeys.forEach((rowKey, row) => {
-    const item = source[rowKey]
-    const primitive = item === null || (typeof item !== 'function' && typeof item !== 'object')
-    if (properties === undefined && primitive) {
-      hasPrimitives = true
-      primitives[row] = cell(item)
-      return
-    }
-    for (const key of properties ?? Object.keys(item as object)) {
-      const column = columns.get(key) ?? []
-      columns.set(key, column)
-      column[row] = (primitive && properties !== undefined) || !Object.prototype.hasOwnProperty.call(item, key) ? '' : cell((item as Record<string, unknown>)[key])
-    }
-  })
-  const head = [INDEX, ...columns.keys(), ...(hasPrimitives ? [VALUES] : [])]
-  return grid(head, [rowKeys, ...columns.values(), ...(hasPrimitives ? [primitives] : [])])
+
+  const divider = columnWidths.map((i) => tableChars.middleMiddle.repeat(i + 2))
+
+  let result = tableChars.topLeft +
+               divider.join(tableChars.topMiddle) +
+               tableChars.topRight + '\n' +
+               renderRow(head, columnWidths) + '\n' +
+               tableChars.leftMiddle +
+               divider.join(tableChars.rowMiddle) +
+               tableChars.rightMiddle + '\n'
+
+  for (const row of rows) result += `${renderRow(row, columnWidths)}\n`
+
+  result += tableChars.bottomLeft +
+            divider.join(tableChars.bottomMiddle) +
+            tableChars.bottomRight
+
+  return result
 }
