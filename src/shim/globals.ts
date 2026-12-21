@@ -812,13 +812,18 @@ export function installGlobals (
         if (code === 'ENOENT' || code === 'ENOTDIR') throw chdirError(code, directory)
         // A realm with no synchronous fs cannot ask: the directory is taken as given.
         if (code !== 'ERR_ORIVON_FS_SYNC_UNSUPPORTED') throw error
-        currentDirectory = resolved
+        moveTo(resolved)
         return
       }
       if (found === undefined) throw chdirError('ENOENT', directory)
       if (!found.isDirectory()) throw chdirError('ENOTDIR', directory)
     }
-    currentDirectory = resolved
+    moveTo(resolved)
+  }
+
+  function moveTo (directory: string): void {
+    currentDirectory = directory
+    host.directoryChanged?.(directory)
   }
 
   function validateString (value: unknown, name: string): string {

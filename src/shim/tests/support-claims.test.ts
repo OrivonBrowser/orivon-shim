@@ -21,6 +21,7 @@ import { setTimeout as nodeSleep } from 'node:timers/promises'
 import { createSecretKey as nodeCreateSecretKey, KeyObject as NodeKeyObject, randomFillSync as nodeRandomFillSync } from 'node:crypto'
 import { constants as nodeBufferConstants, kStringMaxLength as nodeBufferKStringMaxLength } from 'node:buffer'
 import esbuild from 'esbuild'
+import { BroadcastChannel as NodeBroadcastChannel } from 'node:worker_threads'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { installGlobals, NODE_IDENTITY, VIRTUAL_ROOT, VIRTUAL_TMPDIR, type GlobalsTarget } from '../globals.js'
 import { createServerFactory } from '../net/server.js'
@@ -543,6 +544,38 @@ describe('where a member works but not as Node does', () => {
     expect(() => (def.reallyExit as (code: number) => void)(5)).toThrow(expect.objectContaining({ api: 'process.exit', code: 'ERR_ORIVON_PROCESS_EXIT' }))
     expect(() => (def.abort as () => void)()).toThrow(expect.objectContaining({ api: 'process.abort', code: 'ERR_ORIVON_PROCESS_EXIT' }))
     expect(seen).toEqual([3])
+  })
+
+  it('worker_threads.BroadcastChannel is the platform\'s, so it has no ref or unref where Node\'s has both, and its row says so', async () => {
+    // A page's own channel, which has neither method. The shim's is made over whatever the platform has, so it adds none.
+    class PageBroadcastChannel extends EventTarget {
+      constructor (readonly name: string) { super() }
+      postMessage (): void {}
+      close (): void {}
+    }
+    vi.stubGlobal('BroadcastChannel', PageBroadcastChannel)
+    vi.resetModules()
+    try {
+      const shim = await import('../polyfills/worker-threads.js')
+      const channel = new shim.BroadcastChannel('claims') as unknown as { ref?: unknown, unref?: unknown }
+      expect([typeof channel.ref, typeof channel.unref]).toEqual(['undefined', 'undefined'])
+      // Whatever the platform's channel reaches, this one reaches: it is a subclass, so it is no narrower than the platform's.
+      expect(Object.getPrototypeOf(shim.BroadcastChannel)).toBe(PageBroadcastChannel)
+    } finally {
+      vi.unstubAllGlobals()
+      vi.resetModules()
+    }
+    const node = new NodeBroadcastChannel('claims')
+    expect([typeof node.ref, typeof node.unref]).toEqual(['function', 'function'])
+    node.close()
+    // The row files it where the difference is: `different`, the origin-wide reach and the missing methods said.
+    const table = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'support.json'), 'utf8')) as { modules: Array<{ name: string, rows: Array<{ level: string, members: string[], note: string, report: string }> }> }
+    const row = table.modules.find((module) => module.name === 'worker_threads')?.rows.find((each) => each.members.includes('BroadcastChannel'))
+    expect(row).toMatchObject({ level: 'different', members: ['BroadcastChannel'] })
+    expect(row?.note).toMatch(/every tab/)
+    expect(row?.note).toMatch(/ref\(\)/)
+    expect(row?.note).toMatch(/unref\(\)/)
+    expect(row?.report).not.toBe('')
   })
 
   it('process.exitCode takes what Node accepts and refuses what it refuses, in Node\'s words', () => {

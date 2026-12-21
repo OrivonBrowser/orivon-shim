@@ -7,7 +7,7 @@ import './early-globals.js'
 import type { ParentChannel } from './parent.js'
 import type { ToWorker } from './protocol.js'
 import { type ForkScope, runFork } from './runtime-fork.js'
-import { runThread } from './runtime-thread.js'
+import { runThread, type LoadThreadBuiltins } from './runtime-thread.js'
 import { runSpawn } from './runtime-spawn.js'
 
 const scope = globalThis as unknown as ForkScope & {
@@ -20,10 +20,19 @@ const parent: ParentChannel = {
   onMessage: (handler) => { handlers.push(handler) }
 }
 
+// Imported where the thread starts, not here: `worker_threads` reads the thread's identity as it evaluates, which the
+// runtime publishes only once a thread's start has arrived.
+const loadThreadBuiltins: LoadThreadBuiltins = async () => {
+  const [workerThreads, childProcess, wasi] = await Promise.all([
+    import('../polyfills/worker-threads.js'), import('../child-process/index.js'), import('../wasi/node-wasi.js')
+  ])
+  return { worker_threads: workerThreads.default, child_process: childProcess.default, wasi: wasi.default }
+}
+
 scope.onmessage = (event) => {
   const message = event.data
   if (message.type === 'spawn') void runSpawn(message, parent).finally(() => { scope.close() })
   else if (message.type === 'fork') void runFork(message, parent, scope, async (url) => await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ url))
-  else if (message.type === 'thread') void runThread(message, parent, scope, async (url) => await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ url))
+  else if (message.type === 'thread') void runThread(message, parent, scope, async (url) => await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ url), loadThreadBuiltins)
   else for (const handler of handlers) handler(message)
 }

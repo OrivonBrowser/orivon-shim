@@ -181,7 +181,7 @@ function otherFsPromisesMember (prop: string) {
   )
 }
 
-export const promises = refusingProxy({
+const promises = refusingProxy({
   access,
   appendFile,
   chmod,

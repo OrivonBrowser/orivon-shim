@@ -153,6 +153,10 @@ BigIntStats.prototype._checkModeProperty = function (this: Instance, property: n
   return ((this.mode as bigint) & BigInt(S_IFMT)) === BigInt(property)
 }
 
+// Node's classes are called by these names; a minified bundle renames the function that makes each.
+Object.defineProperty(Stats, 'name', { value: 'Stats', configurable: true })
+Object.defineProperty(BigIntStats, 'name', { value: 'BigIntStats', configurable: true })
+
 const NewStats = Stats as unknown as StatsConstructor
 const NewBigIntStats = BigIntStats as unknown as new (...args: readonly unknown[]) => NodeBigIntStats
 
@@ -175,6 +179,8 @@ const deprecated = function (this: unknown, ...args: unknown[]): unknown {
 Object.setPrototypeOf(deprecated, Stats)
 deprecated.prototype = Stats.prototype
 Object.defineProperty(deprecated, 'length', { value: Stats.length, configurable: true })
+// Node's `fs.Stats` is the wrapper itself, and it is called `deprecated` there.
+Object.defineProperty(deprecated, 'name', { value: 'deprecated', configurable: true })
 
 /** `fs.Stats`. */
 export const FsStats = deprecated as unknown as StatsConstructor
@@ -296,6 +302,8 @@ export class Dirent {
   isFIFO (): boolean { return this[kType] === UV_DIRENT_FIFO }
   isSocket (): boolean { return this[kType] === UV_DIRENT_SOCKET }
 }
+
+Object.defineProperty(Dirent, 'name', { value: 'Dirent', configurable: true })
 
 /** What `readdir` answers for one entry, and `opendir` reads. */
 export type NodeDirent = Dirent

@@ -15,6 +15,9 @@ import { NODE_IDENTITY } from '../../node-identity.js'
 import { type ForkScope, runFork } from '../runtime-fork.js'
 import { runSpawn } from '../runtime-spawn.js'
 import { runThread } from '../runtime-thread.js'
+import { environmentDataOf } from '../environment-data.js'
+import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL } from '../symbols.js'
+import { THREAD_HUB_SYMBOL, type ThreadHub } from '../thread-hub.js'
 
 let disk: RealDiskFs | undefined
 let server: OrivonServer | undefined
@@ -648,6 +651,8 @@ describe('runThread', () => {
     return {
       type: 'thread', url: 'https://app.test/thread.js', argv: ['node', '/thread.js'], env: {}, cwd: '/orivon/app',
       threadId: 1, workerData: undefined, name: 'test thread', parentPort: port1, orivon: port,
+      resourceLimits: { maxYoungGenerationSizeMb: 192, maxOldGenerationSizeMb: 4096, codeRangeSizeMb: 0, stackSizeMb: 4 },
+      environmentData: new Map(),
       stdin: false, stdout: false, stderr: false
     }
   }
@@ -669,5 +674,75 @@ describe('runThread', () => {
     const crash = parent.posts.find((post): post is Extract<FromWorker, { type: 'crash' }> => post.type === 'crash')
     expect((crash?.error as { message?: unknown } | undefined)?.message).toBe('uncloneable')
     expect(parent.posts.at(-1)).toEqual({ type: 'exit', code: 1, signal: null })
+  })
+
+  it('publishes what the thread reads about itself before its module loads: its name, its limits as given, its workerData and the environment data it started with, and refuses what Node refuses in a worker', async () => {
+    const scope = fakeScope()
+    const parent = fakeParent()
+    const limits = { maxYoungGenerationSizeMb: 7, maxOldGenerationSizeMb: 64, codeRangeSizeMb: 0, stackSizeMb: 4 }
+    const seen: Record<string, unknown> = {}
+    await runThread({ ...threadStart(await orivonPort()), name: 'abc', resourceLimits: limits, environmentData: new Map([['k', { v: 1 }]]) }, parent, scope, async () => {
+      const globals = (scope as unknown as Record<symbol, Record<string, unknown>>)[WORKER_THREADS_SYMBOL] as Record<string, unknown>
+      const proc = scope.process as unknown as { chdir: (directory: string) => void }
+      Object.assign(seen, {
+        name: globals.name, limits: globals.resourceLimits, workerData: globals.workerData, hasWorkerData: 'workerData' in globals,
+        data: [...(environmentDataOf(scope))], refused: (() => { try { proc.chdir('/'); return 'no' } catch (error) { return (error as { code: string }).code } })()
+      })
+    })
+    expect(seen).toEqual({ name: 'abc', limits, workerData: undefined, hasWorkerData: true, data: [['k', { v: 1 }]], refused: 'ERR_WORKER_UNSUPPORTED_OPERATION' })
+    // What the thread reads is its own copy: changing it leaves the start message's limits alone.
+    expect(seen.limits).not.toBe(limits)
+  })
+
+  it('runs the string of an eval thread as a script of the scope\'s own global, with module, exports, __filename and __dirname beside require, and loads no module', async () => {
+    const scope = fakeScope()
+    const evaluated: string[] = []
+    Object.assign(scope, { eval: (code: string) => { evaluated.push(code) } })
+    const parent = fakeParent()
+    await runThread({ ...threadStart(await orivonPort()), url: '', evalSource: 'work()' }, parent, scope, async () => { throw new Error('a module is not loaded for a string') })
+    expect(evaluated).toEqual(['work()'])
+    expect(scope).toMatchObject({ __filename: '[worker eval]', __dirname: '.', module: { id: '[worker eval]', filename: '/orivon/app/[worker eval]', loaded: false } })
+    expect((scope as unknown as { exports: unknown }).exports).toBe((scope as unknown as { module: { exports: unknown } }).module.exports)
+    expect(typeof (scope as unknown as { require: unknown }).require).toBe('function')
+    await vi.waitFor(() => { expect(parent.posts.at(-1)).toEqual({ type: 'exit', code: 0, signal: null }) })
+  })
+
+  it('lets the engine\'s EvalError out as the thread\'s error where the policy refuses eval, and never falls back to anything else', async () => {
+    const scope = fakeScope()
+    const refused = new EvalError("Refused to evaluate a string as JavaScript because 'unsafe-eval' is not an allowed source of script")
+    Object.assign(scope, { eval: () => { throw refused } })
+    const parent = fakeParent()
+    await runThread({ ...threadStart(await orivonPort()), url: '', evalSource: '1 + 1' }, parent, scope, async () => {})
+    expect(parent.posts).toContainEqual({ type: 'crash', error: refused })
+    expect(parent.posts.at(-1)).toEqual({ type: 'exit', code: 1, signal: null })
+  })
+
+  it('stops the threads it started, and closes its control port, when it ends', async () => {
+    const scope = fakeScope()
+    const parent = fakeParent()
+    const control = new MessageChannel()
+    const closed = new Promise((resolve) => { control.port1.addEventListener('close', resolve) })
+    control.port1.start()
+    const stopped: string[] = []
+    await runThread({ ...threadStart(await orivonPort()), control: control.port2, idBlock: { next: 10, end: 20 } }, parent, scope, async () => {
+      const hub = (scope as unknown as Record<symbol, ThreadHub>)[THREAD_HUB_SYMBOL] as ThreadHub
+      expect(hub.nextId()).toBe(10)
+      hub.adopt(() => stopped.push('nested thread'))
+    })
+    expect(stopped).toEqual([])
+    await vi.waitFor(() => { expect(parent.posts.at(-1)).toEqual({ type: 'exit', code: 0, signal: null }) })
+    expect(stopped).toEqual(['nested thread'])
+    await closed
+  })
+
+  it('publishes its liveness where a thread it starts takes a reference, so a ref\'d nested thread keeps it running', async () => {
+    const scope = fakeScope()
+    const parent = fakeParent()
+    await runThread(threadStart(await orivonPort()), parent, scope, async () => {
+      const liveness = (scope as unknown as Record<symbol, { ref: () => void, unref: () => void }>)[FORK_LIVENESS_SYMBOL]
+      expect(typeof liveness?.ref).toBe('function')
+      liveness?.ref()
+    })
+    expect(parent.posts.some((post) => post.type === 'exit')).toBe(false)
   })
 })

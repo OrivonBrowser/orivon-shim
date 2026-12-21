@@ -312,26 +312,32 @@ const JWK_FAILURES = {
   )
 }
 
+/** The key the bytes, PEM or JWK of `input` hold, as the decoders raise their failures: `readKey` turns those into Node's. */
+function decodeInput (input: KeyInput, forPublic: boolean): AsymmetricKey {
+  const { data, format, type, passphrase } = input
+  if (format === 'jwk') {
+    const jwk = data as Options
+    if (jwk.kty === 'AKP') throw new UnsupportedKeyError('AKP keys')
+    return decodeJwk(jwk, !forPublic, JWK_FAILURES)
+  }
+  if (format === 'pem') return decodeBytes(readPem(data as string | ArrayBuffer | ArrayBufferView, passphrase), passphrase, 'openssl')
+  try {
+    // The decoders keep slices of what they read (a seed, a point), so a copy goes in: the key must not follow the caller's buffer.
+    return decodeBytes(copyOf(data as ArrayBuffer | ArrayBufferView), passphrase, 'throw', type === 'spki')
+  } catch (error) {
+    if (error instanceof UnrecognisedKeyError) throw failedToRead(error.message === 'ec point' ? ['error:03000072:digital envelope routines::decode error'] : WRONG_TAG)
+    throw error
+  }
+}
+
 /** The key a createPublicKey or createPrivateKey argument holds, with its private half when the data has one. */
 function readKey (key: unknown, api: string, forPublic: boolean): AsymmetricKey | KeyObject {
   const input = readInput(key, forPublic)
-  const { data, format, type, passphrase } = input
+  const { data } = input
   if (isKeyObject(data)) return data
   if (isCryptoKey(data)) throw refuse(api, 'it reads a CryptoKey, whose key material the platform gives only asynchronously')
   try {
-    if (format === 'jwk') {
-      const jwk = data as Options
-      if (jwk.kty === 'AKP') throw new UnsupportedKeyError('AKP keys')
-      return decodeJwk(jwk, !forPublic, JWK_FAILURES)
-    }
-    if (format === 'pem') return decodeBytes(readPem(data as string | ArrayBuffer | ArrayBufferView, passphrase), passphrase, 'openssl')
-    try {
-      // The decoders keep slices of what they read (a seed, a point), so a copy goes in: the key must not follow the caller's buffer.
-      return decodeBytes(copyOf(data as ArrayBuffer | ArrayBufferView), passphrase, 'throw', type === 'spki')
-    } catch (error) {
-      if (error instanceof UnrecognisedKeyError) throw failedToRead(error.message === 'ec point' ? ['error:03000072:digital envelope routines::decode error'] : WRONG_TAG)
-      throw error
-    }
+    return decodeInput(input, forPublic)
   } catch (error) {
     if (error instanceof UnsupportedKeyError) throw refuse(api, error.message)
     if (error instanceof BadDecryptError) throw badDecrypt()
@@ -376,6 +382,22 @@ export function asymmetricKeyOf (key: KeyObject): { type: 'public' | 'private', 
   const material = materialOf(key)
   if (material.type === 'secret') throw wrongKeyObjectType('secret', 'private')
   return material
+}
+
+/**
+ * The type of the key a key argument holds (`'ed25519'`, `'x448'`, `'rsa'`), for the members that fail on a type before they
+ * read the key any further: a key of a type this build refuses to read still says which type it is. `undefined` where the
+ * argument holds no key this build can name, which the member that runs the operation then reports as it always has.
+ */
+export function keyKindOf (key: unknown): string | undefined {
+  try {
+    const input = readInput(key, true)
+    if (isKeyObject(input.data)) return asymmetricKeyOf(input.data).key.kind
+    if (isCryptoKey(input.data)) return undefined
+    return decodeInput(input, true).kind
+  } catch (error) {
+    return error instanceof UnsupportedKeyError ? error.algorithm : undefined
+  }
 }
 
 /**

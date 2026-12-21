@@ -3,7 +3,7 @@
 // shim's at it, and compares what each gives back and what the server saw each of them ask.
 
 import { createSocket } from 'node:dgram'
-import { createServer, type Server as TcpServer } from 'node:net'
+import { createServer, type AddressInfo, type Server as TcpServer } from 'node:net'
 import dnsPacket from 'dns-packet'
 import type { EncodableAnswer, Packet, Question } from 'dns-packet'
 
@@ -54,9 +54,17 @@ function messageFor (query: Packet, reply: Reply): Buffer {
 export async function startDnsServer (handler: Handler, options: { tcp?: boolean, tcpFirstChunk?: number | undefined } = {}): Promise<TestDnsServer> {
   const asked: Asked[] = []
   const started = Date.now()
-  // A port the system gives UDP can be one TCP may not have: Windows keeps ranges of ports from TCP (EACCES), and TCP
-  // may already hold it (EADDRINUSE). Then the socket is closed and another port is tried.
+  // TCP takes its port first, when it is asked for: Windows keeps ranges of ports from TCP (EACCES), and the ports it gives
+  // UDP can run through such a range many times in a row, while a port it gives TCP is one TCP may have. UDP then binds the
+  // same port, and another is tried when UDP already holds it (EADDRINUSE) or may not have it (EACCES).
   for (let attempt = 1; ; attempt += 1) {
+    const tcp = options.tcp === true ? tcpServer(handler, asked, started, options.tcpFirstChunk) : undefined
+    let wanted = 0
+    if (tcp !== undefined) {
+      const notListening = await listenOrRefusal(tcp, 0)
+      if (notListening !== undefined) throw notListening
+      wanted = (tcp.address() as AddressInfo).port
+    }
     const udp = createSocket('udp4')
     udp.on('message', (message, from) => {
       const query = dnsPacket.decode(message)
@@ -65,23 +73,34 @@ export async function startDnsServer (handler: Handler, options: { tcp?: boolean
       const reply = handler(question, query, 'udp')
       if (reply !== 'drop') udp.send(messageFor(query, reply), from.port, from.address)
     })
-    await new Promise<void>((resolve) => { udp.bind(0, '127.0.0.1', resolve) })
-    const port = udp.address().port
-    const tcp = options.tcp === true ? tcpServer(handler, asked, started, options.tcpFirstChunk) : undefined
-    const refused = tcp === undefined ? undefined : await listenOrRefusal(tcp, port)
+    const refused = await bindOrRefusal(udp, wanted)
     if (refused === undefined) {
       return {
-        port,
+        port: udp.address().port,
         asked,
         close: async () => {
           udp.close()
-          await new Promise<void>((resolve) => { if (tcp === undefined) resolve(); else tcp.close(() => { resolve() }) })
+          await closeTcp(tcp)
         }
       }
     }
     udp.close()
+    await closeTcp(tcp)
     if (attempt === 20 || (refused.code !== 'EACCES' && refused.code !== 'EADDRINUSE')) throw refused
   }
+}
+
+async function closeTcp (tcp: TcpServer | undefined): Promise<void> {
+  await new Promise<void>((resolve) => { if (tcp === undefined) resolve(); else tcp.close(() => { resolve() }) })
+}
+
+/** Binds `socket` to `port` on loopback; answers the error when the system refuses it, undefined once it is bound. */
+async function bindOrRefusal (socket: ReturnType<typeof createSocket>, port: number): Promise<NodeJS.ErrnoException | undefined> {
+  return await new Promise((resolve) => {
+    const refused = (error: NodeJS.ErrnoException): void => { resolve(error) }
+    socket.once('error', refused)
+    socket.bind(port, '127.0.0.1', () => { socket.off('error', refused); resolve(undefined) })
+  })
 }
 
 /** A TCP listener that answers with `handler`, each answer framed with its length, as DNS over TCP is. */

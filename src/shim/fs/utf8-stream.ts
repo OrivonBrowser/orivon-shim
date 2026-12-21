@@ -855,6 +855,9 @@ export class Utf8Stream extends EventEmitter {
   }
 }
 
+// Node's class is called by this name; a minified bundle renames it.
+Object.defineProperty(Utf8Stream, 'name', { value: 'Utf8Stream', configurable: true })
+
 /**
  * The nine `fs` members a stream calls, as `fs` has them now. A member `fs` does not have answers with its refusal, as any
  * member of it does. `close` is `fs.close` for a descriptor `fs.open` gave, and `closeSync` for one `openSync` gave, which a
