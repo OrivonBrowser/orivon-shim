@@ -2,12 +2,13 @@
 // another module's (`Script2`, `createContext2`), so each export carries its name as a string.
 
 import esbuild from 'esbuild'
+import { fileURLToPath } from 'node:url'
 import nodeVm from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import { orivonShimPlugin } from '../../bundler/esbuild-plugin.js'
 import * as shimVm from '../vm.js'
 
-const REPO_ROOT = new URL('../../../../', import.meta.url).pathname
+const REPO_ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
 const RESULT = '__orivonVmNamesUnderTest'
 
 /** The functions and the class `vm` exports. */
