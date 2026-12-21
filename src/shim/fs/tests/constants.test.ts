@@ -6,7 +6,7 @@ import nodeFs from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import flat from '../../polyfills/constants.js'
 import { FS_CONSTANTS } from '../constants.js'
-import { promises } from '../promises.js'
+import promises from '../promises.js'
 import fs from '../fs.js'
 
 const HOST_IS_LINUX_X64 = process.platform === 'linux' && process.arch === 'x64'

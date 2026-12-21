@@ -10,7 +10,6 @@ import { getOrivon } from '../orivon-global.js'
 import { createHttpModule, type RequestSocket } from './client.js'
 import { otherHttpMember } from './unsupported.js'
 import { Server, createServer } from './https-server.js'
-import { STATUS_CODES, METHODS } from './status-codes.js'
 import { HttpsAgent as Agent, httpsGlobalAgent as globalAgent } from './agent.js'
 import { connectTls } from '../net/tls.js'
 import { kDial, type NetDialFn } from '../net/socket.js'
@@ -18,9 +17,7 @@ import type { ResolvedRequestOptions } from './options.js'
 import { refusingProxy } from '../unimplemented.js'
 import { isIP } from '../net/isip.js'
 
-export { ClientRequest } from './client.js'
-export { IncomingMessage } from './message.js'
-export { STATUS_CODES, METHODS, Server, createServer, Agent, globalAgent }
+export { Server, createServer, Agent, globalAgent }
 
 /**
  * Node's https agent sends the Host header's name as SNI when the caller set
@@ -59,4 +56,4 @@ export * from './generated/https.js'
 
 // A135: anything else read off this default export names the gap instead of
 // reading `undefined` -- see http/unsupported.ts.
-export default refusingProxy({ request, get, Server, createServer, STATUS_CODES, METHODS, Agent, globalAgent }, otherHttpMember('https'))
+export default refusingProxy({ request, get, Server, createServer, Agent, globalAgent }, otherHttpMember('https'))

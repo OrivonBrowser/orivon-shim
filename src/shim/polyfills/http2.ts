@@ -5,15 +5,10 @@
 // Every other function refuses by name: no HTTP/2 transport exists over
 // orivon.net yet, and a client library falls back to HTTP/1.1 on the error.
 
-import { refuseShim } from '../errors.js'
 import table from './http2-constants.generated.json'
 import { getDefaultSettings, getPackedSettings, getUnpackedSettings } from './http2-settings.js'
+import { otherHttp2Member } from './module-refusals.js'
 import { nodeModule } from './module-proxy.js'
-
-export function otherHttp2Member (prop: string): Error {
-  return refuseShim(`http2.${prop}`, 'not-built',
-    `http2.${prop} is not built: there is no HTTP/2 session over orivon.net, only http and https over HTTP/1.1. See docs/planning/compatibility-matrix.md Table 3.`)
-}
 
 export const constants: Readonly<Record<string, string | number>> = Object.freeze({ ...table.constants })
 

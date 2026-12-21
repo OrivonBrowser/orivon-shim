@@ -14,9 +14,7 @@ const classify = (prop: string) => nodeModuleRefusal('worker_threads', prop)
 export const markAsUncloneable = refusingExport('markAsUncloneable', classify)
 export const postMessageToThread = refusingExport('postMessageToThread', classify)
 
-/**
- * Node `worker_threads` members this file has no stand-in for: real Node exposes each
- * as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
- * Checked by the freshness test above, so a member that changes shape is still seen.
- */
-export const DATA_GAPS: readonly string[] = ["isInternalThread","locks","threadName"]
+// Node `worker_threads` members this file has no stand-in for: real Node exposes each
+// as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
+// Checked by the freshness test above, so a member that changes shape is still seen.
+// Data members: ["isInternalThread","locks","threadName"]
