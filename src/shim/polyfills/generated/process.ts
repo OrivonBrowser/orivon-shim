@@ -18,9 +18,7 @@ export const dlopen = refusingExport('dlopen', classify)
 export const execve = refusingExport('execve', classify)
 export const send = refusingExport('send', classify)
 
-/**
- * Node `process` members this file has no stand-in for: real Node exposes each
- * as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
- * Checked by the freshness test above, so a member that changes shape is still seen.
- */
-export const DATA_GAPS: readonly string[] = ["_handleQueue","_pendingMessage","channel","connected","debugPort","execPath","sourceMapsEnabled"]
+// Node `process` members this file has no stand-in for: real Node exposes each
+// as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
+// Checked by the freshness test above, so a member that changes shape is still seen.
+// Data members: ["_handleQueue","_pendingMessage","channel","connected","debugPort","execPath","sourceMapsEnabled"]
