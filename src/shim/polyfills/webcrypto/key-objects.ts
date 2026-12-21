@@ -53,6 +53,13 @@ function allowedUsages (name: string, type: ShimKeyType): readonly KeyUsage[] {
   return type === 'private' ? ['sign'] : ['verify']
 }
 
+/** How Node's message names a kind of key: `an AES`, `a RSA`, `an ECDSA`, `a HKDF`. */
+function kindOf (name: string): string {
+  if (name.startsWith('AES-')) return 'an AES'
+  if (name.startsWith('RSA')) return 'a RSA'
+  return name === 'HKDF' || name === 'PBKDF2' ? `a ${name}` : `an ${name}`
+}
+
 /** `CryptoKey.algorithm` of the key the platform will make, checked against the `KeyObject` as Node checks. */
 function described (key: KeyObject, wanted: NormalizedAlgorithm, material: Material): NormalizedAlgorithm {
   const { name } = wanted
@@ -106,7 +113,7 @@ function cryptoKeyFrom (key: KeyObject, algorithm: unknown, extractable: unknown
   const full = described(key, normalized, material)
   const generic = full.name === 'HKDF' || full.name === 'PBKDF2'
   if (generic && exportable) throw syntaxError(`${full.name} keys are not extractable`)
-  checkUsages(wanted, allowedUsages(full.name, type), `Unsupported key usage for a ${full.name} key`)
+  checkUsages(wanted, allowedUsages(full.name, type), `Unsupported key usage for ${kindOf(full.name)} key`)
   nonEmpty(type, wanted, 'importing')
   const record: KeyRecord = { type, algorithm: full, extractable: exportable, usages: wanted, material: undefined }
   return shimKey({ record, implementation: undefined, pending: { material, algorithm: full } })
