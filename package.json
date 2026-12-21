@@ -79,7 +79,9 @@
     "shimPackages": [
       "@emnapi/core",
       "@emnapi/runtime",
+      "@noble/curves",
       "@noble/hashes",
+      "@noble/post-quantum",
       "@sqlite.org/sqlite-wasm",
       "acorn",
       "browserify-zlib",
@@ -98,7 +100,9 @@
   "dependencies": {
     "@emnapi/core": "^1.11.3",
     "@emnapi/runtime": "^1.11.3",
+    "@noble/curves": "^2.5.1",
     "@noble/hashes": "^2.5.1",
+    "@noble/post-quantum": "^0.8.0",
     "@sqlite.org/sqlite-wasm": "3.53.4-build1",
     "acorn": "8.15.0",
     "browserify-zlib": "^0.2.0",
