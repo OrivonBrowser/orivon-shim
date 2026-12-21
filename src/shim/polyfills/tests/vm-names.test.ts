@@ -10,6 +10,8 @@ import * as shimVm from '../vm.js'
 
 const REPO_ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
 const RESULT = '__orivonVmNamesUnderTest'
+/** Where the bundle reads the export names to look up: handed over as data, never written into its source. */
+const NAMES = '__orivonVmNamesToRead'
 
 /** The functions and the class `vm` exports. */
 const EXPORTS = ['Script', 'compileFunction', 'createContext', 'createScript', 'isContext', 'measureMemory', 'runInContext', 'runInNewContext', 'runInThisContext'] as const
@@ -32,7 +34,7 @@ async function bundledNames (minify: boolean): Promise<Reached> {
     "import * as app from './app.js'",
     "import vm from 'vm'",
     "import * as vmNamespace from 'vm'",
-    `const read = (object) => Object.fromEntries(${JSON.stringify(EXPORTS)}.map((key) => [key, object[key].name]))`,
+    'const read = (object) => Object.fromEntries(globalThis.__orivonVmNamesToRead.map((key) => [key, object[key].name]))',
     `globalThis.${RESULT} = { byDefault: read(vm), namespace: read(vmNamespace), app: read(app) }`
   ].join('\n')
   const built = await esbuild.build({
@@ -51,12 +53,14 @@ async function bundledNames (minify: boolean): Promise<Reached> {
     }],
     logLevel: 'silent'
   })
-  const holder = globalThis as unknown as Record<string, Reached | undefined>
+  const holder = globalThis as unknown as Record<string, unknown>
+  holder[NAMES] = [...EXPORTS]
   try {
     new Function(built.outputFiles[0]?.text ?? '')() // eslint-disable-line no-new-func, @typescript-eslint/no-implied-eval
     return holder[RESULT] as Reached
   } finally {
     delete holder[RESULT]
+    delete holder[NAMES]
   }
 }
 
