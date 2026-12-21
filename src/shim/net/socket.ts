@@ -30,6 +30,7 @@ import { refusedConnect } from './refused.js'
 import { connectPort, normalizeConnectArgs, type ConnectTarget } from './args.js'
 import { ConnectAbandoned, ConnectFailure, dialResolved, planConnect, type ConnectContext, type LookupPlan } from './connect-lookup.js'
 import { fromEventLoop } from '../uncaught.js'
+import { connectLocal } from './local/endpoints.js'
 
 export type NetDialFn = (opts: ConnectOptions) => Promise<TcpSocket>
 
@@ -84,6 +85,8 @@ export class Socket extends Duplex {
   private idleTimer: ReturnType<typeof globalThis.setTimeout> | undefined
   private hadError = false
   private resetOnDestroy = false
+  /** Connected by a local path: no address at either end, and no reset. */
+  private isLocal = false
   private pendingNoDelay: boolean | undefined
   private pendingKeepAlive: { enable: boolean, initialDelay: number } | undefined
 
@@ -109,7 +112,11 @@ export class Socket extends Duplex {
   connect (...args: readonly unknown[]): this {
     const { options, callback } = normalizeConnectArgs(args)
     if (this.destroyed) throw socketClosedError()
-    if (typeof options.path === 'string') return this.refusePath(options.path, callback)
+    // Node takes any truthy `path` as a local endpoint.
+    if (options.path !== undefined && options.path !== null && options.path !== '') {
+      if (typeof options.path !== 'string') throw codedError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "options.path" property must be of type string. Received type ${typeof options.path} (${String(options.path)})`)
+      return this.connectPath(options.path, callback)
+    }
     const port = connectPort(options)
     const host = typeof options.host === 'string' && options.host !== '' ? options.host : 'localhost'
     if (this.connecting || this.handle !== null) {
@@ -225,14 +232,31 @@ export class Socket extends Duplex {
     return refusedConnect(error, host, port, false) ?? toNodeError(error, { syscall: 'connect', address: host, port })
   }
 
-  private refusePath (path: string, callback: (() => void) | undefined): this {
+  /** A Unix socket or pipe name: a server this app holds (local/endpoints.ts). A TLS socket refuses it. */
+  protected connectPath (path: string, callback: (() => void) | undefined): this {
+    if (this.connecting || this.handle !== null) {
+      this.destroy(systemError('EISCONN', 'connect', { address: path }))
+      return this
+    }
     if (callback !== undefined) this.once('connect', callback)
     this.connecting = true
-    queueMicrotask(() => {
+    this.isLocal = true
+    this.refreshIdleTimer()
+    const abandon = new AbortController()
+    this.dialAbort = abandon
+    const promise = connectLocal(path, abandon.signal)
+    this.connectPromise = promise
+    promise.then((handle) => {
+      this.dialAbort = undefined
+      if (this.destroyed) { handle.close().catch(() => {}); return }
+      this.attachHandle(handle)
       this.connecting = false
-      this.destroy(refuseShim('net.Socket#connect(path)', 'not-applicable',
-        `connecting to the local IPC endpoint '${path}' (a Unix domain socket or named pipe) is not available: ` +
-        'orivon.net reaches TCP and UDP peers only, and a host filesystem endpoint has no capability to grant.'))
+      this.refreshIdleTimer()
+      fromEventLoop(() => { this.onConnected() })
+    }, (error: unknown) => {
+      this.dialAbort = undefined
+      this.connecting = false
+      fromEventLoop(() => { this.destroy(error as Error) })
     })
     return this
   }
@@ -252,6 +276,9 @@ export class Socket extends Duplex {
     handle.closed.catch(() => {})
     if (this.pendingNoDelay !== undefined) this.setNoDelay(this.pendingNoDelay)
     if (this.pendingKeepAlive !== undefined) this.setKeepAlive(this.pendingKeepAlive.enable, this.pendingKeepAlive.initialDelay)
+    // Node starts reading a connected socket whether or not anything consumes it, so a peer that ends one with
+    // nothing sent ends and closes it.
+    if (!this.isPaused()) this.read(0)
     this.maybePump()
   }
 
@@ -262,6 +289,7 @@ export class Socket extends Duplex {
    */
   static fromAccepted (handle: TcpSocket, opts: SocketOptions = {}): Socket {
     const socket = new Socket(opts)
+    socket.isLocal = handle.remoteAddress === undefined
     socket.attachHandle(handle)
     return socket
   }
@@ -277,7 +305,8 @@ export class Socket extends Duplex {
     this.pumping = true
     this.reader.read().then(({ done, value }) => {
       this.pumping = false
-      if (done) { fromEventLoop(() => { this.push(null) }); return }
+      // As Node, the end is read at once when nothing is buffered, so it is seen by a socket nothing consumes.
+      if (done) { fromEventLoop(() => { this.push(null); if (this.readableLength === 0) this.read(0) }); return }
       this.bytesRead += value.length
       this.refreshIdleTimer()
       // true: still below the high-water mark, pull the next chunk now.
@@ -405,6 +434,7 @@ export class Socket extends Duplex {
 
   /** Sends an RST instead of a FIN, once connected. */
   resetAndDestroy (): this {
+    if (this.isLocal) throw codedError(TypeError, 'ERR_INVALID_HANDLE_TYPE', 'This handle type cannot be sent')
     if (this.handle !== null) {
       this.resetOnDestroy = true
       this.destroy()
