@@ -12,3 +12,6 @@ export const dataError = (message: string, cause?: unknown): DOMException => dom
 export const operationError = (message: string, cause?: unknown): DOMException => domException(message, 'OperationError', cause)
 export const invalidAccessError = (message: string): DOMException => domException(message, 'InvalidAccessError')
 export const quotaExceededError = (message: string): DOMException => domException(message, 'QuotaExceededError')
+
+export const cannotImport = (algorithm: string, format: string): DOMException => notSupportedError(`Unable to import ${algorithm} using ${format} format`)
+export const cannotExport = (algorithm: string, type: string, format: string): DOMException => notSupportedError(`Unable to export ${algorithm} ${type} key using ${format} format`)

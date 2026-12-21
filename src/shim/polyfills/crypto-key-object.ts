@@ -108,6 +108,18 @@ function asymmetricOf (key: unknown): AsymmetricKey {
   return material.key
 }
 
+/** What `KeyObject.from` and `toCryptoKey` need of `subtle`, which [`webcrypto/`](webcrypto/) files as it loads. */
+export interface CryptoKeyBridge {
+  readonly keyObjectFrom: (key: CryptoKey) => KeyObject
+  readonly cryptoKeyFrom: (key: KeyObject, algorithm: unknown, extractable: unknown, keyUsages: unknown) => CryptoKey
+}
+
+let bridge: CryptoKeyBridge | undefined
+
+export function registerCryptoKeyBridge (given: CryptoKeyBridge): void {
+  bridge = given
+}
+
 export class KeyObject {
   constructor (type: unknown, handle: unknown) {
     if (type !== 'secret' && type !== 'public' && type !== 'private') throw invalidValue('type', type)
@@ -118,7 +130,7 @@ export class KeyObject {
 
   static from (key: unknown): KeyObject {
     if (!isCryptoKey(key)) throw wrongType('key', 'an instance of CryptoKey', key)
-    throw refuse('crypto.KeyObject.from', 'it needs the key material of a CryptoKey, which the platform gives only asynchronously through crypto.subtle.exportKey')
+    return (bridge as CryptoKeyBridge).keyObjectFrom(key as CryptoKey)
   }
 
   get type (): 'secret' | 'public' | 'private' { return materialOf(this).type }
@@ -146,7 +158,9 @@ class SecretKeyObject extends KeyObject {
     return format === 'jwk' ? { kty: 'oct', k: toBase64Url(bytes) } : Buffer.from(bytes)
   }
 
-  toCryptoKey (): never { throw refuse('crypto.KeyObject#toCryptoKey', 'it makes a CryptoKey, which the platform imports only asynchronously through crypto.subtle.importKey') }
+  toCryptoKey (algorithm: unknown, extractable: unknown, keyUsages: unknown): CryptoKey {
+    return (bridge as CryptoKeyBridge).cryptoKeyFrom(this, algorithm, extractable, keyUsages)
+  }
 }
 
 class AsymmetricKeyObject extends KeyObject {
@@ -160,7 +174,9 @@ class AsymmetricKeyObject extends KeyObject {
     return (tagged[kAsymmetricKeyDetails] ??= keyDetails(asymmetricOf(this))) as Record<string, unknown>
   }
 
-  toCryptoKey (): never { throw refuse('crypto.KeyObject#toCryptoKey', 'it makes a CryptoKey, which the platform imports only asynchronously through crypto.subtle.importKey') }
+  toCryptoKey (algorithm: unknown, extractable: unknown, keyUsages: unknown): CryptoKey {
+    return (bridge as CryptoKeyBridge).cryptoKeyFrom(this, algorithm, extractable, keyUsages)
+  }
 }
 
 class PublicKeyObject extends AsymmetricKeyObject {
