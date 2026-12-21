@@ -354,8 +354,9 @@ paths and over every kind of value that is no path.
 parser, `findEntry`, `findOrigin`, index maps with `sections` and the base64 VLQ decoder are Node's own, so each answer
 and each error of a bad payload is Node's; the V8 and Blink notices of that file stay at its top.
 `setSourceMapsSupport` and `getSourceMapsSupport` ([`module-source-maps.ts`](module-source-maps.ts)) keep Node's one
-flag as a frozen object with no prototype, checked as Node checks it, in a file of its own so that
-`process.sourceMapsEnabled` and `process.setSourceMapsEnabled` can read and write the same flag. `findSourceMap`
+flag as a frozen object with no prototype, checked as Node checks it, in the registered slot
+`Symbol.for('orivon.process.sourceMaps')` that `process.sourceMapsEnabled` and `process.setSourceMapsEnabled` read and write
+too (`setSourceMapsEnabled(v)` is `setSourceMapsSupport(v, { nodeModules: v, generatedCode: v })`). `findSourceMap`
 ([`module-find-source-map.ts`](module-find-source-map.ts)) sees only a file the shim's loader evaluated while the flag
 was on: the loader hands each file to `observeSourceMap`, which reads its last `//# sourceMappingURL=` (a data URL, or a
 file beside it in the app's own fs; a file under `node_modules` only with `nodeModules`) and its `//# sourceURL=`.

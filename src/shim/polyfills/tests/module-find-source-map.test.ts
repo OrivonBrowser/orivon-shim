@@ -119,10 +119,13 @@ beforeEach(() => {
   } as unknown as Orivon
   vi.spyOn(process, 'cwd').mockReturnValue(VIRTUAL_ROOT)
   vi.resetModules()
+  // The flag is the registered slot on the global, which a reset of the modules does not clear: each run starts with it off.
+  Reflect.deleteProperty(globalThis, Symbol.for('orivon.process.sourceMaps'))
 })
 
 afterEach(() => {
   delete (globalThis as GlobalWithOrivon).orivon
+  Reflect.deleteProperty(globalThis, Symbol.for('orivon.process.sourceMaps'))
   vi.restoreAllMocks()
 })
 
