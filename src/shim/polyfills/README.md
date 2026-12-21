@@ -340,6 +340,44 @@ every `ERR_PARSE_ARGS_*`, `ERR_INVALID_ARG_TYPE` and `ERR_INVALID_ARG_VALUE` mes
 `process.argv` where Node does (after the script, or after the executable when `process.execArgv` holds `-e`, `--eval`, `-p`
 or `--print`), and the shim's `process.argv` is empty, so an app passes its arguments. `tests/util-parse-args.test.ts`
 holds it to Node's own `parseArgs` over a corpus of usage and of every configuration error and over seeded argument lists.
+
+**`assert` has Node's structure and writes Node's messages** ([`assert.ts`](assert.ts) and [`assert/`](assert/)): an `Assert`
+class whose prototype carries every method, a module whose own functions are those methods (`assert.equal` is
+`Assert.prototype.equal`, `assert.strict.equal` is `strictEqual`, `assert.ok` and `assert.strict.ok` are `assert`), and
+`assert.strict`, in the property order Node sets them. [`assert/assertion-error.ts`](assert/assertion-error.ts) is
+`lib/internal/assert/assertion_error.js`: the layout of every operator's message (one line, the stacked `+` and `-`
+pair, the line diff over [`myers-diff.ts`](myers-diff.ts), the `simple` and `full` modes, the cuts at 50, 512 and 1,024),
+the fields, a stack whose first line reads `AssertionError [ERR_ASSERTION]: message`, and an inspection that prints a long
+`actual` or `expected` short; its values print through [`util-inspect.ts`](util-inspect.ts) with the options Node passes.
+[`assert/equality.ts`](assert/equality.ts) holds `fail`, `ok`, the eight comparisons, `match`, `doesNotMatch` and
+`ifError`, over the comparisons of [`deep-equal.ts`](deep-equal.ts); each reads its instance's `diff` and
+`skipPrototype` through an optional chain, so a method taken off an `Assert` instance answers with the defaults, as Node's.
+`assert.CallTracker` is the wrapper that warns once with `DEP0173`, through [`util-deprecate.ts`](util-deprecate.ts). A
+page has no terminal, so no message carries a colour escape, and it cannot read the script that called `ok`: a falsy value
+with no message fails with `false == true`, the text Node uses when it cannot read the source of the call. A value that
+`util.inspect` cannot read as Node does (a Promise, a Proxy, a Map or Set iterator) prints as `inspect` prints it here, so a
+message that shows one differs from Node's, and the table files the names whose messages print values as `different`.
+`tests/assert-messages.test.ts` runs every comparison over every pair of about ninety values, and `fail`, `ok`, `match`,
+`ifError`, `AssertionError` built by hand and the `diff` and `skipPrototype` options, through `node:assert` and the
+shim, and requires the same class, message, fields, first line of the stack and printed form; `tests/assert-class.test.ts`
+holds the members, their order, their identities and the options of `Assert` to Node's.
+
+**`assert`'s checks of thrown values, `CallTracker` and `partialDeepStrictEqual` are Node 24.11.1's own code** (the files of
+[`assert/`](assert/) that [`assert.ts`](assert.ts) assembles). [`expected-error.ts`](assert/expected-error.ts) is `throws`,
+`rejects`, `doesNotThrow` and `doesNotReject` with Node's `expectedException`, `compareExceptionKey`, `expectsError`,
+`expectsNoError`, `getActual` and `waitForActual`, so a class, a RegExp, a validation function, an object of values and an Error
+are compared as Node compares them and the messages are Node's; [`call-tracker.ts`](assert/call-tracker.ts) is
+`internal/assert/calltracker.js`; [`partial.ts`](assert/partial.ts) is `partialDeepStrictEqual` over `isPartialStrictEqual`;
+[`argument-errors.ts`](assert/argument-errors.ts) words the argument errors every `assert` method and the `Assert` class raise
+(`ERR_INVALID_ARG_TYPE` over a list of types, `ERR_AMBIGUOUS_ARGUMENT`, `ERR_INVALID_RETURN_VALUE`, `ERR_MISSING_ARGS`,
+`ERR_CONSTRUCT_CALL_REQUIRED`, `ERR_UNAVAILABLE_DURING_EXIT`). Node calls the
+checks of a thrown value as plain functions, so the `diff` option of an `Assert` instance never reaches them, and here it does
+not either; `partialDeepStrictEqual` reads it from the instance it was taken from, through [`options.ts`](assert/options.ts).
+`CallTracker` refuses `calls` while `process._exiting` is true, read when it is called. `rejects` and `doesNotReject` accept what
+`util.types.isPromise` accepts (and an object with a `then` and a `catch`), so a promise whose prototype was removed is refused.
+The tests (`tests/assert-expected-error.test.ts`, `assert-call-tracker.test.ts`, `assert-partial.test.ts`) run each call on
+Node's `assert` beside it, over every kind of thrown value against every kind of `expected` and message, so the errors they raise
+are held to Node's with this build's `AssertionError`.
 **`events`' statics are Node's, over the emitter of [`events-emitter.ts`](events-emitter.ts).** [`events.ts`](events.ts)
 assembles the module, which is `EventEmitter` itself: `on` ([`events-on.ts`](events-on.ts), the async iterator with its
 queue, watermarks, close events and `signal`), `addAbortListener` ([`events-abort.ts`](events-abort.ts)),

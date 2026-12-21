@@ -1,6 +1,5 @@
 {
   "read": {
-    "assert": ["Assert","CallTracker","doesNotMatch","ifError","partialDeepStrictEqual"],
     "child_process": ["_forkChild"],
     "dgram": ["_createSocketHandle"],
     "http": ["_connectionListener"],

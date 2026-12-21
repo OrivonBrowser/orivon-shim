@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
 import { EventEmitter as NodeEmitter, once } from 'node:events'
 import { connect, createServer as createRealServer, type Server as RealServer } from 'node:net'
 import { format as nodeFormat, inspect as nodeInspect, isDeepStrictEqual as nodeIsDeepStrictEqual, types as nodeTypes } from 'node:util'
-import { fileURLToPath as nodeFileURLToPath, pathToFileURL as nodePathToFileURL } from 'node:url'
+import { fileURLToPath, fileURLToPath as nodeFileURLToPath, pathToFileURL as nodePathToFileURL } from 'node:url'
 import nodeAssert from 'node:assert'
 import nodeStream from 'node:stream'
 import nodeOs from 'node:os'
@@ -396,20 +396,66 @@ describe('where a member works but not as Node does', () => {
     expect(onPage.pairSplitAfterItsHighHalf).toEqual(['\u{1f600}'])
   }, 60_000)
 
-  it('assert passes two checks Node fails, and fails the third as Node does', async () => {
+  it('assert fails a non-string match and two different URLs as Node does, and words an unreadable falsy ok as Node does', async () => {
     const shim = (await import('../polyfills/assert.js')).default as unknown as typeof nodeAssert
     const pairs: Array<[string, () => void, () => void]> = [
       ['match(5, /5/)', () => shim.match(5 as never, /5/), () => nodeAssert.match(5 as never, /5/)],
-      ['throws with another message', () => shim.throws(() => { throw new Error('abd') }, new Error('abc')), () => nodeAssert.throws(() => { throw new Error('abd') }, new Error('abc'))]
+      ['deepStrictEqual of two URLs', () => shim.deepStrictEqual(new URL('http://a'), new URL('http://b')), () => nodeAssert.deepStrictEqual(new URL('http://a'), new URL('http://b'))]
     ]
     for (const [, shimCall, nodeCall] of pairs) {
-      expect(shimCall).not.toThrow()
+      expect(shimCall).toThrow()
       expect(nodeCall).toThrow()
     }
-    // Two different URLs are not strictly deep-equal: the comparison is Node's own, so the shim refuses as Node does.
-    expect(() => shim.deepStrictEqual(new URL('http://a'), new URL('http://b'))).toThrow()
-    expect(() => nodeAssert.deepStrictEqual(new URL('http://a'), new URL('http://b'))).toThrow()
-    expect(() => shim.deepStrictEqual(new URL('http://a'), new URL('http://a'))).not.toThrow()
+    // What differs is the text of a falsy `ok` with no message: Node puts the source of the call in it when it can read the file, and a page cannot.
+    const failure = (call: () => void): Error => { try { call() } catch (error) { return error as Error } throw new Error('did not throw') }
+    expect(failure(() => shim.ok(false)).message).toBe('false == true')
+    expect(failure(() => nodeAssert.ok(false)).message).toMatch(/^(false == true|The expression evaluated to a falsy value:\n\n {2}[^\n]*\n)$/)
+  })
+
+  it('assert.throws and assert.rejects fail where Node fails: an error of another message, a function that throws before it returns a promise', async () => {
+    const shim = (await import('../polyfills/assert.js')).default as unknown as typeof nodeAssert
+    const fields = (caught: unknown): unknown => caught instanceof Error ? { code: (caught as { code?: unknown }).code, operator: (caught as { operator?: unknown }).operator, thrown: caught.message.includes('abd') } : caught
+    const sync = (call: () => void): unknown => { try { call(); return 'passed' } catch (caught) { return fields(caught) } }
+    const another = (assert: typeof nodeAssert): unknown => sync(() => { assert.throws(() => { throw new Error('abd') }, new Error('abc')) })
+    expect(another(nodeAssert)).toMatchObject({ code: 'ERR_ASSERTION', operator: 'throws' })
+    expect(another(shim)).toEqual(another(nodeAssert))
+    const asynchronous = async (assert: typeof nodeAssert): Promise<unknown> => {
+      try { await assert.rejects(() => { throw new Error('abd') }, new Error('abc')); return 'passed' } catch (caught) { return fields(caught) }
+    }
+    expect(await asynchronous(nodeAssert)).toEqual({ code: undefined, operator: undefined, thrown: true })
+    expect(await asynchronous(shim)).toEqual(await asynchronous(nodeAssert))
+  })
+
+  it('assert names an argument with no prototype `[Object: null prototype]` in an error, where Node names its kind', async () => {
+    const shim = (await import('../polyfills/assert.js')).default as unknown as typeof nodeAssert
+    class Made { x = 1 }
+    const bare = (value: object): object => Object.setPrototypeOf(value, null) as object
+    const kinds: Array<[string, () => object]> = [
+      ['Map', () => bare(new Map([[1, 2]]))], ['Set', () => bare(new Set([1]))], ['Uint8Array', () => bare(new Uint8Array(2))],
+      ['ArrayBuffer', () => bare(new ArrayBuffer(2))], ['WeakMap', () => bare(new WeakMap())], ['Made', () => bare(new Made())]
+    ]
+    const errorOf = async (run: () => unknown): Promise<string> => {
+      try { await run() } catch (error) { return (error as Error).message } return 'did not fail'
+    }
+    for (const [kind, make] of kinds) {
+      const sync = (api: typeof nodeAssert): Promise<string> => errorOf(() => api.doesNotThrow(() => { throw new Error('x') }, make() as never))
+      expect((await sync(shim)).endsWith('Received [Object: null prototype]'), kind).toBe(true)
+      expect((await sync(nodeAssert)).endsWith(`Received [${kind}: null prototype]`), kind).toBe(true)
+      const asynchronous = (api: typeof nodeAssert): Promise<string> => errorOf(() => api.doesNotReject(make() as never))
+      expect((await asynchronous(shim)).endsWith('Received [Object: null prototype]'), kind).toBe(true)
+      expect((await asynchronous(nodeAssert)).endsWith(`Received [${kind}: null prototype]`), kind).toBe(true)
+    }
+    // A Promise with no prototype cannot be told from an empty object by any script that does not attach a handler to it, so it prints as one.
+    const promise = (api: typeof nodeAssert): Promise<string> => errorOf(() => api.doesNotThrow(() => { throw new Error('x') }, bare(Promise.resolve(1)) as never))
+    expect((await promise(shim)).endsWith('Received [Object: null prototype] {}')).toBe(true)
+    expect((await promise(nodeAssert)).endsWith('Received [Promise: null prototype]')).toBe(true)
+    // The rows say so: none of the module's names is filed as matching Node, and the four that print an argument name why.
+    const table = JSON.parse(readFileSync(fileURLToPath(new URL('../support.json', import.meta.url)), 'utf8')) as { modules: Array<{ runtime: string, name: string, rows: Array<{ level: string, members: string[], note: string }> }> }
+    const rows = table.modules.find((module) => module.runtime === 'node' && module.name === 'assert')?.rows ?? []
+    expect(rows.filter((row) => row.level === 'full')).toEqual([])
+    for (const [member, claim] of [['Assert', 'Promise { <pending> }'], ['doesNotThrow', '[Object: null prototype]'], ['CallTracker', 'Promise { <pending> }'], ['doesNotReject', '[Object: null prototype]']]) {
+      expect(rows.find((row) => row.members.includes(member as string))?.note, member).toContain(claim as string)
+    }
   })
 
   it('url.pathToFileURL keeps a trailing slash, and both file URL functions read { windows: true } as Node does', async () => {
