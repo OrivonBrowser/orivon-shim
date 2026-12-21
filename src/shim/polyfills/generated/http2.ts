@@ -7,7 +7,7 @@
 // ORIVON_WRITE_SHIM_REFUSALS=1 npx vitest run src/shim/tests/generated-refusals.test.ts
 
 import { refusingExport } from '../../generated-refusal.js'
-import { otherHttp2Member } from '../http2.js'
+import { otherHttp2Member } from '../module-refusals.js'
 
 const classify = otherHttp2Member
 
@@ -18,9 +18,7 @@ export const createSecureServer = refusingExport('createSecureServer', classify)
 export const createServer = refusingExport('createServer', classify)
 export const performServerHandshake = refusingExport('performServerHandshake', classify)
 
-/**
- * Node `http2` members this file has no stand-in for: real Node exposes each
- * as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
- * Checked by the freshness test above, so a member that changes shape is still seen.
- */
-export const DATA_GAPS: readonly string[] = []
+// Node `http2` members this file has no stand-in for: real Node exposes each
+// as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
+// Checked by the freshness test above, so a member that changes shape is still seen.
+// Data members: []

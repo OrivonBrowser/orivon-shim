@@ -182,8 +182,8 @@ member one bundle replaces (`fs.readFile = wrapped`) is what the others read. A 
 (`events`, `string_decoder`) resolves to the stub alone. So does `electron`, under each of its names: the runtime's
 module owns every name its namespace exports, `getOrivon` and `ElectronShimError` among them. So does `process`: an
 import of it reads the `process` of the bundle's role. A name Node's module does not have is not listed, and an
-import of it reads `undefined`: `DATA_GAPS`, the list a generated file of stand-ins keeps, and a helper one file of
-the shim exports for another (`tls.connectTls`). `tests/shared-names.test.ts` reads every name of every module in a
+import of it reads `undefined`: a module's namespace holds Node's names and a few helpers one file of the shim exports for
+another (`tls.connectTls`), which `tests/namespace-names.test.ts` lists and fails on any other. `tests/shared-names.test.ts` reads every name of every module in a
 shared bundle and in one that carries the modules, calls each name to read, and fails when the file is stale;
 `ORIVON_WRITE_SHARED_NAMES=1` rewrites it after a module gains or loses an export.
 

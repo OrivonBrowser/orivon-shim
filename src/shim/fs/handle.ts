@@ -502,6 +502,9 @@ export class NodeFileHandle extends EventEmitter {
   }
 }
 
+// Node's class is `FileHandle`; the bundler renames a class that names itself in its own body (`class _NodeFileHandle`).
+Object.defineProperty(NodeFileHandle, 'name', { value: 'FileHandle', configurable: true })
+
 // ---- fs.promises.open --------------------------------------------------
 
 /** What `writeFile` writes at a time when it looks at a signal between the pieces. */

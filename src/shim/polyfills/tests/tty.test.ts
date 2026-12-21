@@ -90,10 +90,11 @@ async function inPage (bodies: Record<string, string>): Promise<Record<string, O
 function besideNode (cases: Record<string, string>): void {
   let node: Record<string, Outcome>
   let page: Record<string, Outcome>
+  // One Node child runs every case: on a slow runner it takes seconds to start, and the spawn bounds it at 30 s.
   it('runs the cases', async () => {
     node = inNode(cases)
     page = await inPage(cases)
-  })
+  }, 30_000)
   for (const name of Object.keys(cases)) {
     it(name, () => { expect(page[name]).toEqual(asLinuxOutcome(node[name])) })
   }

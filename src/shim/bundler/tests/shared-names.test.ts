@@ -246,7 +246,7 @@ interface Read {
  * every other name, which reads the same in both.
  */
 function readsApart (specifier: string, name: string): string | undefined {
-  // `DATA_GAPS` of a generated file of stand-ins, `promises` of `fs/promises`, a helper another file of the shim imports.
+  // A helper another file of the shim imports (`tls.connectTls`), or a member of the `process` forwards.
   if (nodeNames(specifier)?.has(name) === false) return 'a name Node\'s module does not have'
   // An import of `process` reads the process of the bundle's role, and Node's has these only in a child with a channel to its parent.
   if (specifier === 'process' && ['send', 'disconnect', '_send', '_disconnect'].includes(name)) return 'a member of a forked child\'s process alone'
