@@ -263,7 +263,10 @@ reached the old one, the end it is paired with and the web port under it (still 
 it, now into the new queue), and the old one sends and delivers nothing, holds no reference and closes nothing the other
 end can see. A port that is not a wrapper but stands for one (`standInFor`, `wrapperOf`) is read by
 `receiveMessageOnPort` and carried in a transfer list as the channel it stands on. `takeMessage()` is the one reader of
-the queue and `emit('message', ...)` the one delivery.
+the queue and `emit('message', ...)` the one delivery. A port that has left in a transfer list (a message, a
+`Worker`'s `transferList`, `postMessageToThread`: `transferredAway`) is closed as Node's is, so `detach()` answers
+`undefined` for it; the registry the copies of this file share holds the wrappers, the ports that stand for one and the ports
+that left.
 
 **`postMessage` refuses what Node refuses before it posts**: a transfer list naming an object
 marked untransferable (`../untransferable.ts`) and a value holding an object marked uncloneable

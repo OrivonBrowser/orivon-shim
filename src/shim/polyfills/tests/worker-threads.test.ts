@@ -1,14 +1,13 @@
-// The `worker_threads` module target: importing it succeeds, what is true on the page answers truly, and what needs a
-// nested thread refuses by name when used.
+// The `worker_threads` module target: importing it succeeds, what is true on the page answers truly, and a port moves into
+// a `vm` context (the cases against Node's own are in vm-port.test.ts).
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ENVIRONMENT_DATA_SYMBOL, WORKER_THREADS_SYMBOL } from '../../worker/symbols.js'
+import { createContext } from '../vm.js'
 import workerThreads, { receiveMessageOnPort as namespaceReceive,
   BroadcastChannel, MessageChannel, MessagePort, Worker, getEnvironmentData, isInternalThread, isMainThread, isMarkedAsUntransferable,
   locks, markAsUntransferable, parentPort, resourceLimits, setEnvironmentData, threadId, threadName, workerData
 } from '../worker-threads.js'
-
-const refusal = (api: string, reason: string): unknown => expect.objectContaining({ name: 'OrivonShimError', api, reason })
 
 afterEach(() => {
   delete (globalThis as Record<symbol, unknown>)[WORKER_THREADS_SYMBOL]
@@ -75,14 +74,26 @@ describe('worker_threads', () => {
     expect(isMarkedAsUntransferable(1)).toBe(false)
   })
 
-  it('checks a Worker\'s arguments as Node does, in the main thread and in a thread alike (eval and nested threads are no longer refused), and refuses a member it lacks when called', () => {
+  it('checks a Worker\'s arguments as Node does, in the main thread and in a thread alike (eval and nested threads are no longer refused), and moves a port into a context', async () => {
     expect(() => new Worker(5 as never, { eval: true })).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_VALUE' }))
     expect(() => new Worker('foo.js')).toThrow(expect.objectContaining({ code: 'ERR_WORKER_PATH' }))
     ;(globalThis as Record<symbol, unknown>)[WORKER_THREADS_SYMBOL] = { threadId: 1, workerData: null, parentPort: null, name: 'WorkerThread', resourceLimits: {} }
     expect(() => new Worker('foo.js')).toThrow(expect.objectContaining({ code: 'ERR_WORKER_PATH' }))
     delete (globalThis as Record<symbol, unknown>)[WORKER_THREADS_SYMBOL]
-    const { moveMessagePortToContext } = workerThreads as unknown as { moveMessagePortToContext: () => unknown }
-    expect(() => moveMessagePortToContext()).toThrow(refusal('worker_threads.moveMessagePortToContext', 'unimplemented'))
+    // `moveMessagePortToContext` is built (vm-port.ts): it checks its port and its context as Node does, and moves a port into a context.
+    const { moveMessagePortToContext } = workerThreads as unknown as { moveMessagePortToContext: (port?: unknown, context?: unknown) => unknown }
+    expect(() => moveMessagePortToContext()).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE', message: 'The "port" argument must be a MessagePort instance' }))
+    expect(() => moveMessagePortToContext(new MessageChannel().port1, {})).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE', message: 'Invalid context argument' }))
+    const { port1, port2 } = new MessageChannel()
+    const moved = moveMessagePortToContext(port1, createContext({})) as { start: () => void, close: () => void, onmessage: (event: { data: unknown }) => void }
+    const seen: unknown[] = []
+    moved.onmessage = (event) => { seen.push(event.data) }
+    moved.start()
+    port2.postMessage('through')
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(seen).toEqual(['through'])
+    moved.close()
+    port2.close()
   })
 
   it('reads a message on a port as Node does, from the default export and from the namespace a bundled require() gets', () => {

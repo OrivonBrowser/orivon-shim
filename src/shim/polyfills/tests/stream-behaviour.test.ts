@@ -286,7 +286,10 @@ describe('Writable', () => {
       const log: unknown[] = []
       const w = new kit.Writable({ highWaterMark: 3, write (_chunk, _encoding, done) { setTimeout(done, 2) } })
       watch(w, log, ['drain'])
+      // Wait for 'drain' (each write takes a timer, which a slow runner stretches past a fixed wait), at most 1 s, then 20 ms more.
+      const drained = new Promise((resolve) => { w.once('drain', resolve) })
       log.push(w.write('ab'), w.write('cd'), w.writableNeedDrain, w.writableLength)
+      await Promise.race([drained, sleep(1000)])
       await sleep(20)
       log.push(w.writableNeedDrain, w.writableLength)
       return log

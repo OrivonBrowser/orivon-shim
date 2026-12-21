@@ -55,9 +55,11 @@ const CASES: Record<string, string> = {
 }
 
 describe('process.stdout, stderr and stdin as streams, beside Node 24', () => {
-  it.each(Object.entries(CASES))('%s', async (_name, body) => {
-    const node = inNode(body, ['stream'])
-    const page = await inPage(body, modules)
+  it.each(Object.entries(CASES))('%s', async (name, body) => {
+    // Node's stdin over the null device ends on its own time, which a Windows runner can take past 20 ms: both sides wait longer for a case that reads it.
+    const settleMs = /^(stdin|openStdin)/.test(name) ? 250 : undefined
+    const node = inNode(body, ['stream'], settleMs)
+    const page = await inPage(body, modules, settleMs)
     expect(page).toEqual(node)
   })
 })
