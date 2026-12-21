@@ -134,16 +134,24 @@ describe('a thread that starts a thread', () => {
 
   it('numbers a chain of threads each starting the next, as deep as the root answers', async () => {
     const ids: number[] = []
+    // What stops a chain: a link that fails to start the next one, or a started one that errors, is recorded with its depth.
+    const stops: string[] = []
     threadModules.set(`${ORIGIN}/link.js`, async (scope) => {
       const { left } = globalsOf(scope).workerData as { left: number }
       ids.push(globalsOf(scope).threadId)
       // A real thread takes longer to start than the root takes to hand it the ids of its own.
       await new Promise((resolve) => setTimeout(resolve, 5))
-      if (left > 0) inThreadRealm(scope, () => new Worker('/link.js', { workerData: { left: left - 1 } })).on('error', () => {})
+      if (left <= 0) return
+      try {
+        const next = inThreadRealm(scope, () => new Worker('/link.js', { workerData: { left: left - 1 } }))
+        next.on('error', (error: unknown) => { stops.push(`left ${left}: error ${String((error as Error)?.stack ?? error)}`) })
+        next.on('exit', (code: number) => { if (ids.length < 41) stops.push(`left ${left}: the next link exited with ${code} at ${ids.length} ids`) })
+      } catch (error) {
+        stops.push(`left ${left}: start threw ${String((error as Error)?.stack ?? error)}`)
+      }
     })
     const first = new Worker('/link.js', { workerData: { left: 40 } })
-    // Each link starts the next only once it runs: 41 thread starts in a row, which a loaded Windows runner has taken past 20 s.
-    await vi.waitFor(() => { expect(ids).toHaveLength(41) }, { timeout: 60_000 })
+    await vi.waitFor(() => { expect(ids, stops.join('\n')).toHaveLength(41) }, { timeout: 60_000 })
     expect(new Set(ids).size).toBe(41)
     await first.terminate()
   }, 90_000)
