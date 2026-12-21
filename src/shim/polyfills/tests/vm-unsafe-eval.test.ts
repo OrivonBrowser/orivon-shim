@@ -11,6 +11,16 @@ function evalRefusedByPolicy (): EvalError {
   return new EvalError("Refused to evaluate a string as JavaScript because 'unsafe-eval' is not an allowed source of script in the following Content Security Policy directive: \"script-src 'self'\".")
 }
 
+/** The programs a page that allows `'unsafe-eval'` is asked to run, by their text: the page's `eval` answers each as the engine would, and no string is compiled here. */
+const PROGRAMS: Record<string, () => unknown> = { '6 * 7': () => 6 * 7 }
+
+/** An `eval` that runs the programs above, and refuses any other text. */
+function evalOfNamedPrograms (code: string): unknown {
+  const program = PROGRAMS[code]
+  if (program === undefined) throw new Error(`no program is named ${JSON.stringify(code)}`)
+  return program()
+}
+
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.resetModules()
@@ -25,7 +35,7 @@ async function loadWithEval (evaluate: (code: string) => unknown): Promise<typeo
 
 describe('vm on a page that allows \'unsafe-eval\'', () => {
   it('runs a string in the page\'s own context, through runInThisContext and through Script', async () => {
-    const vm = await loadWithEval((code: string) => new Function(`return (${code})`)())
+    const vm = await loadWithEval(evalOfNamedPrograms)
     expect(vm.runInThisContext('6 * 7')).toBe(42)
     expect(new vm.Script('6 * 7').runInThisContext()).toBe(42)
   })
