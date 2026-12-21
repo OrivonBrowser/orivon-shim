@@ -29,6 +29,7 @@ import { createSign, createVerify, Sign, Verify } from './crypto-signature.js'
 import { sign, verify } from './crypto-sign-oneshot.js'
 import { nodeModule } from './module-proxy.js'
 import { pbkdf2 } from './pbkdf2-native.js'
+import { registerPart } from './process-slots.js'
 import { randomInt } from './random-int.js'
 
 export const {
@@ -62,6 +63,9 @@ export { Certificate }
 export { encapsulate, decapsulate }
 // Certificates (crypto-x509.ts).
 export { X509Certificate }
+
+// `process.binding('constants').crypto` is the module's `constants`.
+registerPart('constants.crypto', constants)
 
 export const webcrypto = globalThis.crypto
 export const subtle = globalThis.crypto.subtle

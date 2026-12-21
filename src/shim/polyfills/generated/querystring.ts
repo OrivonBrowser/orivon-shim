@@ -6,12 +6,7 @@
 // builds drops its stand-in on the next regeneration. Do not hand-edit -- regenerate with
 // ORIVON_WRITE_SHIM_REFUSALS=1 npx vitest run src/shim/tests/generated-refusals.test.ts
 
-import { refusingExport } from '../../generated-refusal.js'
-import { nodeModuleRefusal } from '../module-proxy.js'
-
-const classify = (prop: string) => nodeModuleRefusal('querystring', prop)
-
-export const unescapeBuffer = refusingExport('unescapeBuffer', classify)
+export {}
 
 // Node `querystring` members this file has no stand-in for: real Node exposes each
 // as DATA, not a function, and a throwing stand-in would misreport its own type (A169).

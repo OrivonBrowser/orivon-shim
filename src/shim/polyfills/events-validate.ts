@@ -1,6 +1,6 @@
 // What Node's `events` checks and throws before it does anything, in the shapes Node gives it: the ERR_* errors
 // (`TypeError [ERR_INVALID_ARG_TYPE]: ...` as the stack and `String(error)` say it, `code` an own property, the
-// constructor Node's own), the validators of `internal/validators` that `events` calls, and Node's AbortError.
+// constructor Node's own), the validators of `internal/validators` that `events` calls, and Node's AbortError, which is abort-error.ts's.
 // Measured against Node 24.11.1 (polyfills/tests/events-emitter.test.ts runs the two side by side).
 
 import { outOfRangeError, receivedText } from '../arg-errors.js'
@@ -130,17 +130,8 @@ export function validateAbortSignal (signal: unknown, name: string): asserts sig
   if (signal !== undefined && (signal === null || typeof signal !== 'object' || !('aborted' in signal))) throw invalidArgType(name, 'AbortSignal', signal)
 }
 
-/** Node's AbortError: what a `signal` that fires makes a promise reject with. */
-export class AbortError extends Error {
-  declare code: string
-
-  constructor (message = 'The operation was aborted', options: { cause?: unknown } | undefined = undefined) {
-    if (options !== undefined && typeof options !== 'object') throw invalidArgType('options', 'Object', options)
-    super(message, options)
-    this.code = 'ABORT_ERR'
-    this.name = 'AbortError'
-  }
-}
+/** Node's AbortError: what a `signal` that fires makes a promise reject with. One class for `events` and `timers/promises`. */
+export { AbortError } from './abort-error.js'
 
 /** Whether `value` is a platform EventTarget, the one kind of target the page has. */
 export function isEventTarget (value: unknown): value is EventTarget {

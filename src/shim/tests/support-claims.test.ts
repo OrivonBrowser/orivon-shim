@@ -3,13 +3,14 @@
 // answers differently, Node's own `node:` module beside it, so the row is held to a measured difference.
 // support-table.test.ts holds every row to the module's shape; the module's own tests hold the rest.
 
-import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { EventEmitter as NodeEmitter, once } from 'node:events'
 import { connect, createServer as createRealServer, type Server as RealServer } from 'node:net'
 import { format as nodeFormat, inspect as nodeInspect, isDeepStrictEqual as nodeIsDeepStrictEqual, types as nodeTypes } from 'node:util'
-import { fileURLToPath, pathToFileURL as nodePathToFileURL } from 'node:url'
+import { fileURLToPath, fileURLToPath as nodeFileURLToPath, pathToFileURL as nodePathToFileURL } from 'node:url'
 import nodeAssert from 'node:assert'
 import nodeStream from 'node:stream'
 import nodeOs from 'node:os'
@@ -21,6 +22,7 @@ import { createSecretKey as nodeCreateSecretKey, KeyObject as NodeKeyObject, ran
 import { constants as nodeBufferConstants, kStringMaxLength as nodeBufferKStringMaxLength } from 'node:buffer'
 import esbuild from 'esbuild'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { installGlobals, NODE_IDENTITY, VIRTUAL_ROOT, VIRTUAL_TMPDIR, type GlobalsTarget } from '../globals.js'
 import { createServerFactory } from '../net/server.js'
 import { createServer as createHttpServer, kListen } from '../http/server.js'
 import { listenViaRealSocket } from './support/real-tcp-listen.js'
@@ -396,37 +398,90 @@ describe('where a member works but not as Node does', () => {
     expect(onPage.pairSplitAfterItsHighHalf).toEqual(['\u{1f600}'])
   }, 60_000)
 
-  it('assert passes two checks Node fails, and fails the third as Node does', async () => {
+  it('assert fails a non-string match and two different URLs as Node does, and words an unreadable falsy ok as Node does', async () => {
     const shim = (await import('../polyfills/assert.js')).default as unknown as typeof nodeAssert
     const pairs: Array<[string, () => void, () => void]> = [
       ['match(5, /5/)', () => shim.match(5 as never, /5/), () => nodeAssert.match(5 as never, /5/)],
-      ['throws with another message', () => shim.throws(() => { throw new Error('abd') }, new Error('abc')), () => nodeAssert.throws(() => { throw new Error('abd') }, new Error('abc'))]
+      ['deepStrictEqual of two URLs', () => shim.deepStrictEqual(new URL('http://a'), new URL('http://b')), () => nodeAssert.deepStrictEqual(new URL('http://a'), new URL('http://b'))]
     ]
     for (const [, shimCall, nodeCall] of pairs) {
-      expect(shimCall).not.toThrow()
+      expect(shimCall).toThrow()
       expect(nodeCall).toThrow()
     }
-    // Two different URLs are not strictly deep-equal: the comparison is Node's own, so the shim refuses as Node does.
-    expect(() => shim.deepStrictEqual(new URL('http://a'), new URL('http://b'))).toThrow()
-    expect(() => nodeAssert.deepStrictEqual(new URL('http://a'), new URL('http://b'))).toThrow()
-    expect(() => shim.deepStrictEqual(new URL('http://a'), new URL('http://a'))).not.toThrow()
+    // What differs is the text of a falsy `ok` with no message: Node puts the source of the call in it when it can read the file, and a page cannot.
+    const failure = (call: () => void): Error => { try { call() } catch (error) { return error as Error } throw new Error('did not throw') }
+    expect(failure(() => shim.ok(false)).message).toBe('false == true')
+    expect(failure(() => nodeAssert.ok(false)).message).toMatch(/^(false == true|The expression evaluated to a falsy value:\n\n {2}[^\n]*\n)$/)
   })
 
-  it('url.pathToFileURL drops a trailing slash, and fileURLToPath ignores { windows: true }', async () => {
+  it('assert.throws and assert.rejects fail where Node fails: an error of another message, a function that throws before it returns a promise', async () => {
+    const shim = (await import('../polyfills/assert.js')).default as unknown as typeof nodeAssert
+    const fields = (caught: unknown): unknown => caught instanceof Error ? { code: (caught as { code?: unknown }).code, operator: (caught as { operator?: unknown }).operator, thrown: caught.message.includes('abd') } : caught
+    const sync = (call: () => void): unknown => { try { call(); return 'passed' } catch (caught) { return fields(caught) } }
+    const another = (assert: typeof nodeAssert): unknown => sync(() => { assert.throws(() => { throw new Error('abd') }, new Error('abc')) })
+    expect(another(nodeAssert)).toMatchObject({ code: 'ERR_ASSERTION', operator: 'throws' })
+    expect(another(shim)).toEqual(another(nodeAssert))
+    const asynchronous = async (assert: typeof nodeAssert): Promise<unknown> => {
+      try { await assert.rejects(() => { throw new Error('abd') }, new Error('abc')); return 'passed' } catch (caught) { return fields(caught) }
+    }
+    expect(await asynchronous(nodeAssert)).toEqual({ code: undefined, operator: undefined, thrown: true })
+    expect(await asynchronous(shim)).toEqual(await asynchronous(nodeAssert))
+  })
+
+  it('assert names an argument with no prototype `[Object: null prototype]` in an error, where Node names its kind', async () => {
+    const shim = (await import('../polyfills/assert.js')).default as unknown as typeof nodeAssert
+    class Made { x = 1 }
+    const bare = (value: object): object => Object.setPrototypeOf(value, null) as object
+    const kinds: Array<[string, () => object]> = [
+      ['Map', () => bare(new Map([[1, 2]]))], ['Set', () => bare(new Set([1]))], ['Uint8Array', () => bare(new Uint8Array(2))],
+      ['ArrayBuffer', () => bare(new ArrayBuffer(2))], ['WeakMap', () => bare(new WeakMap())], ['Made', () => bare(new Made())]
+    ]
+    const errorOf = async (run: () => unknown): Promise<string> => {
+      try { await run() } catch (error) { return (error as Error).message } return 'did not fail'
+    }
+    for (const [kind, make] of kinds) {
+      const sync = (api: typeof nodeAssert): Promise<string> => errorOf(() => api.doesNotThrow(() => { throw new Error('x') }, make() as never))
+      expect((await sync(shim)).endsWith('Received [Object: null prototype]'), kind).toBe(true)
+      expect((await sync(nodeAssert)).endsWith(`Received [${kind}: null prototype]`), kind).toBe(true)
+      const asynchronous = (api: typeof nodeAssert): Promise<string> => errorOf(() => api.doesNotReject(make() as never))
+      expect((await asynchronous(shim)).endsWith('Received [Object: null prototype]'), kind).toBe(true)
+      expect((await asynchronous(nodeAssert)).endsWith(`Received [${kind}: null prototype]`), kind).toBe(true)
+    }
+    // A Promise with no prototype cannot be told from an empty object by any script that does not attach a handler to it, so it prints as one.
+    const promise = (api: typeof nodeAssert): Promise<string> => errorOf(() => api.doesNotThrow(() => { throw new Error('x') }, bare(Promise.resolve(1)) as never))
+    expect((await promise(shim)).endsWith('Received [Object: null prototype] {}')).toBe(true)
+    expect((await promise(nodeAssert)).endsWith('Received [Promise: null prototype]')).toBe(true)
+    // The rows say so: none of the module's names is filed as matching Node, and the four that print an argument name why.
+    const table = JSON.parse(readFileSync(fileURLToPath(new URL('../support.json', import.meta.url)), 'utf8')) as { modules: Array<{ runtime: string, name: string, rows: Array<{ level: string, members: string[], note: string }> }> }
+    const rows = table.modules.find((module) => module.runtime === 'node' && module.name === 'assert')?.rows ?? []
+    expect(rows.filter((row) => row.level === 'full')).toEqual([])
+    for (const [member, claim] of [['Assert', 'Promise { <pending> }'], ['doesNotThrow', '[Object: null prototype]'], ['CallTracker', 'Promise { <pending> }'], ['doesNotReject', '[Object: null prototype]']]) {
+      expect(rows.find((row) => row.members.includes(member as string))?.note, member).toContain(claim as string)
+    }
+  })
+
+  it('url.pathToFileURL keeps a trailing slash, and both file URL functions read { windows: true } as Node does', async () => {
     const shim = await import('../polyfills/url.js')
-    expect(shim.pathToFileURL('/tmp/').href).toBe('file:///tmp')
-    // `windows: false` is Node's answer for a POSIX path on every host; the default takes the host's own (`file:///D:/tmp/` on Windows).
-    expect(nodePathToFileURL('/tmp/', { windows: false }).href).toBe('file:///tmp/')
-    expect((shim.fileURLToPath as (url: string, options: object) => string)('file:///C:/x/y', { windows: true })).toBe('/C:/x/y')
+    expect(shim.pathToFileURL('/tmp/').href).toBe('file:///tmp/')
+    expect(shim.pathToFileURL('/tmp/').href).toBe(nodePathToFileURL('/tmp/', { windows: false }).href)
+    expect(shim.fileURLToPath('file:///C:/x/y', { windows: true })).toBe('C:\\x\\y')
+    expect(shim.fileURLToPath('file:///C:/x/y', { windows: true })).toBe(nodeFileURLToPath('file:///C:/x/y', { windows: true }))
+    expect(shim.pathToFileURL('C:\\x y\\', { windows: true }).href).toBe(nodePathToFileURL('C:\\x y\\', { windows: true }).href)
   })
 
-  it('timers/promises rejects an aborted sleep with a plain Error named AbortError, and takes a delay that is not a number', async () => {
+  it('timers/promises rejects an aborted sleep with Node\'s AbortError, and refuses a delay that is not a number', async () => {
     const shim = await import('../polyfills/timers-promises.js')
     const error = await shim.setTimeout(10, 'x', { signal: AbortSignal.abort() }).catch((caught: unknown) => caught) as Error & { code?: string }
+    const theirs = await nodeSleep(10, 'x', { signal: AbortSignal.abort() }).catch((caught: unknown) => caught) as Error & { code?: string }
     expect(error.name).toBe('AbortError')
-    expect(Object.getPrototypeOf(error)).toBe(Error.prototype)
-    expect(await fate(shim.setTimeout('abc' as never, 'v'))).toBe('resolved')
+    expect(error.code).toBe('ABORT_ERR')
+    expect(Object.getPrototypeOf(error)).not.toBe(Error.prototype)
+    expect(Object.getPrototypeOf(error).constructor.name).toBe(Object.getPrototypeOf(theirs).constructor.name)
+    expect(Object.keys(error)).toEqual(Object.keys(theirs))
+    expect(await fate(shim.setTimeout('abc' as never, 'v'))).toBe('rejected')
     expect(await fate(nodeSleep('abc' as never, 'v'))).toBe('rejected')
+    const refused = await shim.setTimeout('abc' as never, 'v').catch((caught: unknown) => caught) as Error & { code?: string }
+    expect(refused.code).toBe('ERR_INVALID_ARG_TYPE')
   })
 
   it('buffer has base64url and copyBytesFrom and reports Node\'s limits, and is still not Node\'s own class', async () => {
@@ -472,18 +527,92 @@ describe('where a member works but not as Node does', () => {
     expect(() => new (def.ChildProcess as new () => unknown)()).toThrow(TypeError)
   })
 
-  it('process.exit emits exit and then throws on a page', async () => {
+  it('process.exit emits exit with the code and then throws on a page, where Node ends with that code; reallyExit and abort throw without the event', async () => {
     const { def } = await loadSurface('process')
     const seen: unknown[] = []
     ;(def.on as (name: string, listener: (code: number) => void) => void)('exit', (code) => seen.push(code))
     expect(() => (def.exit as (code: number) => void)(3)).toThrow(/cannot end its own process/)
     expect(seen).toEqual([3])
+    // Node runs the same sequence, then ends with the code as its status.
+    const node = spawnSync(process.execPath, ['-e', "process.on('exit', (code) => console.log('exit', code)); process.exit(3)"], { encoding: 'utf8' })
+    expect([node.status, node.stdout]).toEqual([3, 'exit 3\n'])
+    // A second exit() on the page throws again and does not emit the event again, as Node's `_exiting` keeps it to one.
+    expect(() => (def.exit as () => void)()).toThrow(/cannot end its own process/)
+    expect(seen).toEqual([3])
+    // reallyExit is exit without the event and abort ends without it too: Node ends at once, with a status or SIGABRT.
+    expect(() => (def.reallyExit as (code: number) => void)(5)).toThrow(expect.objectContaining({ api: 'process.exit', code: 'ERR_ORIVON_PROCESS_EXIT' }))
+    expect(() => (def.abort as () => void)()).toThrow(expect.objectContaining({ api: 'process.abort', code: 'ERR_ORIVON_PROCESS_EXIT' }))
+    expect(seen).toEqual([3])
+  })
+
+  it('process.exitCode takes what Node accepts and refuses what it refuses, in Node\'s words', () => {
+    // The same assignments, as a case both sides run (process-cases.cjs): the value read back, or the error's code and message.
+    const node = spawnSync(process.execPath, [fileURLToPath(new URL('./process-cases-node.cjs', import.meta.url)), 'exit-code-assignments'], { encoding: 'utf8' })
+    const target: GlobalsTarget = {}
+    installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }, target)
+    const processCases = require('./process-cases.cjs') as Record<string, (process: unknown) => unknown>
+    const shim = processCases['exit-code-assignments']?.(target.process)
+    expect(JSON.parse(JSON.stringify(shim))).toEqual(JSON.parse(node.stdout))
+  })
+
+  it('process.emitWarning emits its event in a microtask, in order with promise continuations, where a CommonJS script of Node runs it first', async () => {
+    // The same lines on both sides: a promise continuation, the warning, a nextTick, as text so both run them. The log is
+    // read once every task has had its turn. The default listener is removed so nothing is printed.
+    const body = "const log = []; process.removeAllListeners('warning'); process.on('warning', () => log.push('warning')); Promise.resolve().then(() => log.push('promise')); process.emitWarning('w'); process.nextTick(() => log.push('tick')); return new Promise((resolve) => setTimeout(() => resolve(log), 30))"
+    const target: GlobalsTarget = {}
+    installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }, target)
+    const shim = await (new Function('process', 'setTimeout', body)(target.process, target.setTimeout) as Promise<string[]>)
+    // Node's CommonJS script drains its tick queue before any promise continuation: the listener comes first. Node's ES
+    // module runs the continuation first, as the page does. The page's order is Chromium's too: nextTick is a microtask there.
+    const commonjs = spawnSync(process.execPath, ['-e', `(() => {${body}})().then((log) => console.log(JSON.stringify(log)))`], { encoding: 'utf8' })
+    const module = spawnSync(process.execPath, ['--input-type=module', '-e', `console.log(JSON.stringify(await (() => {${body}})()))`], { encoding: 'utf8' })
+    expect(JSON.parse(commonjs.stdout)).toEqual(['warning', 'tick', 'promise'])
+    expect(JSON.parse(module.stdout)).toEqual(['promise', 'warning', 'tick'])
+    expect(shim).toEqual(['promise', 'warning', 'tick'])
+    // The row says so: `different`, with the microtask named.
+    const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ name: string, runtime: string, rows: Array<{ level: string, members: string[], note: string }> }> }
+    const row = table.modules.find((entry) => entry.runtime === 'node' && entry.name === 'process')?.rows.find((entry) => entry.members.includes('emitWarning'))
+    expect(row?.level).toBe('different')
+    expect(row?.note).toMatch(/microtask/)
+  })
+
+  it('on a page the capture callback takes what a nextTick or setImmediate callback throws, and a timer\'s throw and an unhandled rejection reach the page\'s own handlers', async () => {
+    // A fresh Node holds the page's process on a target of its own, so Node's `uncaughtException` and `unhandledRejection`
+    // stand for the window's `error` and `unhandledrejection`, which the page's own handlers listen to.
+    const folder = mkdtempSync(join(nodeOs.tmpdir(), 'orivon-capture-'))
+    const built = await esbuild.build({ entryPoints: [fileURLToPath(new URL('../globals.ts', import.meta.url))], bundle: true, platform: 'neutral', format: 'esm', write: false, logLevel: 'silent' })
+    writeFileSync(join(folder, 'globals.mjs'), built.outputFiles[0]?.text ?? '')
+    const program = `
+      import { installGlobals, NODE_IDENTITY, VIRTUAL_ROOT, VIRTUAL_TMPDIR } from './globals.mjs'
+      const seen = { callback: [], pageError: [], pageRejection: [] }
+      process.on('uncaughtException', (error) => seen.pageError.push(error.message))
+      process.on('unhandledRejection', (reason) => seen.pageRejection.push(reason.message))
+      const target = {}
+      installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY, reportError: (error) => seen.pageError.push('reported ' + error.message) }, target)
+      target.process.setUncaughtExceptionCaptureCallback((error) => seen.callback.push(error.message))
+      target.process.nextTick(() => { throw new Error('tick') })
+      target.setImmediate(() => { throw new Error('immediate') })
+      target.setTimeout(() => { throw new Error('timeout') }, 1)
+      Promise.reject(new Error('rejection'))
+      setTimeout(() => console.log(JSON.stringify(seen)), 100)
+    `
+    writeFileSync(join(folder, 'program.mjs'), program)
+    const run = spawnSync(process.execPath, ['--no-warnings', join(folder, 'program.mjs')], { encoding: 'utf8' })
+    rmSync(folder, { recursive: true, force: true })
+    expect(JSON.parse(run.stdout)).toEqual({ callback: ['tick', 'immediate'], pageError: ['timeout'], pageRejection: ['rejection'] })
+    // The row says so, and says where a forked child or a thread differs.
+    const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ name: string, runtime: string, rows: Array<{ members: string[], note: string }> }> }
+    const row = table.modules.find((entry) => entry.runtime === 'node' && entry.name === 'process')?.rows.find((entry) => entry.members.includes('setUncaughtExceptionCaptureCallback'))
+    expect(row?.note).toMatch(/`nextTick` or `setImmediate`/)
+    expect(row?.note).toMatch(/timer[^.]*unhandled rejection[^.]*page's own handlers/)
+    expect(row?.note).toMatch(/forked child or a thread/)
+    expect(row?.note).not.toMatch(/\(a tick, an immediate, an unhandled rejection\)/)
   })
 })
 
 /** The row of `zlib` in support.json that lists `member`. */
 function zlibRow (member: string): SupportTableRow {
-  const table = JSON.parse(readFileSync(fileURLToPath(new URL('../support.json', import.meta.url)), 'utf8')) as SupportTable
+  const table = JSON.parse(readFileSync(nodeFileURLToPath(new URL('../support.json', import.meta.url)), 'utf8')) as SupportTable
   const row = table.modules.find((module) => module.runtime === 'node' && module.name === 'zlib')?.rows.find((candidate) => candidate.members.includes(member))
   if (row === undefined) throw new Error(`support.json has no zlib row for ${member}`)
   return row

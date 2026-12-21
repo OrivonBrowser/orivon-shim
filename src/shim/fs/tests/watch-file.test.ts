@@ -2,6 +2,7 @@
 // own `node:fs` on a directory of its own, so the answers written here are the ones Node gives (Node 24.11.1). A poll sees
 // what is done to the directory from outside the shim, which is how these tests change a file.
 
+import { spawnSync } from 'node:child_process'
 import nodeFs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -418,5 +419,57 @@ describe('the poll', () => {
     await sleep(40)
     expect(stopped).toBe(1)
     side.unwatchFile('v.txt')
+  })
+})
+
+describe('watchFile and unwatchFile after process.chdir', () => {
+  // Node resolves a relative path against process.cwd(), so after a chdir into `sub` the path `a.txt` is `sub/a.txt`. The shim
+  // reads the directory as every other fs call does, from `process.cwd()` when it names a folder below the app's root.
+  const SCRIPT = `
+    const fs = require('node:fs')
+    process.chdir('sub')
+    const heard = []
+    fs.watchFile('a.txt', { interval: 20, persistent: false }, (curr, prev) => { heard.push(curr.size + '<-' + prev.size) })
+    setTimeout(() => fs.appendFileSync('a.txt', 'llo'), 100)
+    setTimeout(() => { fs.unwatchFile('a.txt'); console.log(JSON.stringify(heard)) }, 300)
+  `
+
+  it('polls the file of the working directory, as Node does, and says nothing at the start for a file that is there', async () => {
+    const folder = nodeFs.mkdtempSync(join(tmpdir(), 'orivon-watchfile-cwd-'))
+    nodeFolders.push(folder)
+    nodeFs.mkdirSync(join(folder, 'sub'))
+    nodeFs.writeFileSync(join(folder, 'sub', 'a.txt'), 'hi')
+    const node = spawnSync(process.execPath, ['-e', SCRIPT], { cwd: folder, encoding: 'utf8' })
+    expect(JSON.parse(node.stdout)).toEqual(['5<-2'])
+
+    const side = await shimSide()
+    nodeFs.mkdirSync(join(side.folder, 'sub'))
+    nodeFs.writeFileSync(join(side.folder, 'sub', 'a.txt'), 'hi')
+    vi.spyOn(process, 'cwd').mockReturnValue('/orivon/app/sub')
+    const heard: string[] = []
+    side.watchFile('a.txt', { interval: 20, persistent: false }, (curr: Stats, prev: Stats) => { heard.push(`${String(curr.size)}<-${String(prev.size)}`) })
+    await sleep(100)
+    nodeFs.appendFileSync(join(side.folder, 'sub', 'a.txt'), 'llo')
+    await sleep(200)
+    side.unwatchFile('a.txt')
+    expect(heard).toEqual(JSON.parse(node.stdout))
+  })
+
+  it('keeps one watcher per resolved path, and unwatchFile finds it from either directory', async () => {
+    const side = await shimSide()
+    nodeFs.mkdirSync(join(side.folder, 'sub'))
+    nodeFs.writeFileSync(join(side.folder, 'sub', 'b.txt'), 'x')
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue('/orivon/app/sub')
+    const relative = side.watchFile('b.txt', { interval: 20, persistent: false }, () => {})
+    cwd.mockReturnValue('/orivon/app')
+    const absolute = side.watchFile('sub/b.txt', { interval: 20, persistent: false }, () => {})
+    expect(absolute).toBe(relative)
+    cwd.mockReturnValue('/orivon/app/sub')
+    side.unwatchFile('b.txt')
+    // Both listeners went with it: the next call for the same path starts a watcher of its own.
+    cwd.mockReturnValue('/orivon/app')
+    const fresh = side.watchFile('sub/b.txt', { interval: 20, persistent: false }, () => {})
+    expect(fresh).not.toBe(relative)
+    side.unwatchFile('sub/b.txt')
   })
 })
