@@ -15,6 +15,7 @@ import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../virtual-root.js'
 import { invalidArgType, outOfRangeError } from '../arg-errors.js'
 import { Buffer } from './buffer.js'
 import { constants, devNull, type OsConstants } from './os-constants.js'
+import { registerPart } from './process-slots.js'
 
 export const EOL = browserOs.EOL
 export function arch (): 'x64' { return NODE_IDENTITY.arch }
@@ -129,5 +130,7 @@ Object.defineProperty(known, 'EOL', { value: EOL, writable: false, enumerable: t
 Object.defineProperty(known, 'constants', { value: constants, writable: false, enumerable: true, configurable: false })
 // orivon:locked-global -- `known` is the `os` module object an app imports, never a page global; Node defines `os.devNull` read-only and configurable
 Object.defineProperty(known, 'devNull', { value: devNull, writable: false, enumerable: true, configurable: true })
+
+registerPart('os', known)
 
 export default nodeModule('os', known as typeof known & { readonly constants: OsConstants, readonly devNull: string })

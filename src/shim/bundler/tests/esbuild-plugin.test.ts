@@ -48,7 +48,7 @@ describe('orivonShimPlugin', () => {
 
   it('resolves a local row named like a builtin (events) to the shim\'s module under platform node, not to the builtin or the npm package', async () => {
     const { inputs } = await bundle("import E from 'events'\nglobalThis.E = E")
-    expect(inputs.some((input) => input.endsWith(join('polyfills', 'events.ts')))).toBe(true)
+    expect(inputs.some((input) => join(input).endsWith(join('polyfills', 'events.ts')))).toBe(true)
     expect(inputs.some((input) => input.includes('node_modules/events/'))).toBe(false)
   })
 

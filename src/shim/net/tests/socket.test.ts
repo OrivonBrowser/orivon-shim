@@ -202,7 +202,7 @@ describe('net.Socket -- ref/unref without breaking duck-typing (A135)', () => {
 
 })
 
-socketLifecycleSuite('node:stream')
+socketLifecycleSuite('the page stream')
 
 function fakeDialer (fake = createFakeTcpSocket()): { fake: FakeTcpSocket, calls: Array<{ host: string, port: number }>, dial: NetDialFn } {
   const calls: Array<{ host: string, port: number }> = []

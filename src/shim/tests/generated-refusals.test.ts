@@ -121,14 +121,15 @@ function expectedSource (target: RefusalTarget): string {
     )
   }
   for (const name of missingFunctions) lines.push(`export const ${name} = refusingExport('${name}', classify)`)
+  // A file with no stand-in is still a module its target re-exports.
+  if (missingFunctions.length === 0) lines.push('export {}')
+  // A comment and not an export: the target re-exports this file whole, and an export would be a name of its namespace that Node's module does not have.
   lines.push(
     '',
-    '/**',
-    ` * Node \`${target.specifier}\` members this file has no stand-in for: real Node exposes each`,
-    ' * as DATA, not a function, and a throwing stand-in would misreport its own type (A169).',
-    ' * Checked by the freshness test above, so a member that changes shape is still seen.',
-    ' */',
-    `export const DATA_GAPS: readonly string[] = ${JSON.stringify(missingData)}`,
+    `// Node \`${target.specifier}\` members this file has no stand-in for: real Node exposes each`,
+    '// as DATA, not a function, and a throwing stand-in would misreport its own type (A169).',
+    '// Checked by the freshness test above, so a member that changes shape is still seen.',
+    `// Data members: ${JSON.stringify(missingData)}`,
     ''
   )
   return lines.join('\n')

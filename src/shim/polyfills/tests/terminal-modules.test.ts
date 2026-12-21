@@ -18,10 +18,21 @@ describe('tty', () => {
     expect(ttyNamespace.isatty(99)).toBe(false)
   })
 
-  it('refuses the stream classes by name, as not-applicable', () => {
-    expect(() => new tty.ReadStream()).toThrow(OrivonShimError)
-    expect(() => new ttyNamespace.WriteStream()).toThrow(/tty\.WriteStream/)
-    try { new tty.ReadStream() } catch (error) { expect((error as OrivonShimError).reason).toBe('not-applicable') }
+  it('throws what Node throws for a descriptor that is no terminal, which every descriptor of a page is', () => {
+    const initFailed = { name: 'SystemError', code: 'ERR_TTY_INIT_FAILED', message: 'TTY initialization failed: uv_tty_init returned EINVAL (invalid argument)' }
+    expect(() => new tty.ReadStream(0)).toThrow(expect.objectContaining(initFailed))
+    expect(() => new ttyNamespace.WriteStream(1)).toThrow(expect.objectContaining(initFailed))
+    expect(() => tty.WriteStream(2)).toThrow(expect.objectContaining(initFailed))
+    try { new tty.ReadStream(99) } catch (error) { expect((error as { info: unknown }).info).toEqual({ errno: -22, code: 'EINVAL', message: 'invalid argument', syscall: 'uv_tty_init' }) }
+  })
+
+  it('throws a RangeError for a descriptor that is no non-negative integer', () => {
+    const invalidFd = (value: string): unknown => expect.objectContaining({ name: 'RangeError', code: 'ERR_INVALID_FD', message: `"fd" must be a positive integer: ${value}` })
+    expect(() => new (tty.ReadStream as unknown as new (fd?: unknown) => unknown)()).toThrow(invalidFd('undefined'))
+    expect(() => new tty.WriteStream('x' as unknown as number)).toThrow(invalidFd('x'))
+    expect(() => new tty.WriteStream(-1)).toThrow(invalidFd('-1'))
+    expect(() => new tty.ReadStream(1.5)).toThrow(invalidFd('1.5'))
+    expect(() => tty.ReadStream(null as unknown as number)).toThrow(invalidFd('null'))
   })
 
   it('refuses a member it does not have when called, never when read', () => {
@@ -77,10 +88,17 @@ describe('console', () => {
     spy.mockRestore()
   })
 
-  it('exports a Console that writes to the streams it is given, and refuses members it lacks by name', () => {
+  it('exports a Console that writes to the streams it is given, and answers profile as Node answers without an inspector', () => {
     const chunks: string[] = []
     new consoleNamespace.Console({ write: (chunk: string) => { chunks.push(chunk) } }).log('to a stream')
     expect(chunks).toEqual(['to a stream\n'])
-    expect(() => { (consoleNamespace as unknown as { profile: () => void }).profile() }).toThrow(/console\.profile/)
+    expect(consoleNamespace.profile()).toBeUndefined()
+    expect((consoleNamespace as unknown as { profile: () => unknown }).profile).toBeInstanceOf(Function)
+  })
+
+  it('has the Console class on the global console, the same one the module exports and require returns', () => {
+    expect((globalThis.console as unknown as { Console: unknown }).Console).toBe(consoleNamespace.Console)
+    expect((consoleModule as unknown as { Console: unknown }).Console).toBe(consoleNamespace.Console)
+    expect(consoleModule).toBe(globalThis.console)
   })
 })

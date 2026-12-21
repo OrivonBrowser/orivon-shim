@@ -52,9 +52,40 @@ describe('assert', () => {
     await expect(rejects(async () => {})).rejects.toBeInstanceOf(AssertionError)
   })
 
+  it('throws compares an expected Error by its message and name, and refuses an expected of no kind', () => {
+    const boom = (): never => { throw new Error('abd') }
+    expect(() => throws(boom, new Error('abc'))).toThrow(expect.objectContaining({ code: 'ERR_ASSERTION', operator: 'throws' }))
+    expect(() => throws(boom, new Error('abd'))).not.toThrow()
+    expect(() => throws(boom, 5 as never)).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }))
+    expect(() => throws(boom, 'abd')).toThrow(expect.objectContaining({ code: 'ERR_AMBIGUOUS_ARGUMENT' }))
+  })
+
+  it('rejects hands on the error of a function that throws before it returns a promise, and refuses one that returns no promise', async () => {
+    await expect(rejects(() => { throw new Error('sync') }, new Error('abc'))).rejects.toThrow('sync')
+    await expect(rejects(() => 5)).rejects.toMatchObject({ code: 'ERR_INVALID_RETURN_VALUE' })
+  })
+
   it('carries strict, whose equal and deepEqual are the strict forms', () => {
     expect(() => assert.strict.equal(1, '1' as unknown as number)).toThrow(AssertionError)
     expect(() => assert.strict.deepEqual({ a: 1 }, { a: '1' })).toThrow(AssertionError)
+  })
+
+  it('match, doesNotMatch, ifError and Assert work, as functions and not as refusals', () => {
+    expect(() => assert.match('abc', /b/)).not.toThrow()
+    expect(() => assert.match('abc', /x/)).toThrow(AssertionError)
+    expect(() => assert.doesNotMatch('abc', /x/)).not.toThrow()
+    expect(() => assert.doesNotMatch('abc', /b/)).toThrow(AssertionError)
+    expect(() => assert.ifError(null)).not.toThrow()
+    expect(() => assert.ifError(new Error('boom'))).toThrow('ifError got unwanted exception: boom')
+    const strictInstance = new assert.Assert()
+    expect(() => strictInstance.equal(1, '1' as unknown as number)).toThrow(AssertionError)
+    expect(() => new assert.Assert({ strict: false }).equal(1, '1' as unknown as number)).not.toThrow()
+  })
+
+  it('deepStrictEqual fails for two different URLs, and tells the two apart in its message', () => {
+    expect(() => deepStrictEqual(new URL('http://a/'), new URL('http://b/'))).toThrow(AssertionError)
+    expect(() => deepStrictEqual(new URL('http://a/'), new URL('http://a/'))).not.toThrow()
+    expect(() => deepStrictEqual({ a: 1, b: [1, 2] }, { a: 1, b: [1, 3] })).toThrow(/^Expected values to be strictly deep-equal:\n\+ actual - expected\n/)
   })
 
   // A287: real on the default export under the name `fail`, but the module's
