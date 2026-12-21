@@ -8,8 +8,7 @@
     "net": ["_createServerHandle"],
     "perf_hooks": ["Performance","PerformanceObserverEntryList","PerformanceResourceTiming","createHistogram","monitorEventLoopDelay"],
     "readline": ["Interface","clearLine","clearScreenDown","createInterface","cursorTo","emitKeypressEvents","moveCursor"],
-    "util/types": ["isKeyObject"],
-    "vm": ["createScript","measureMemory"]
+    "util/types": ["isKeyObject"]
   },
   "none": {
 

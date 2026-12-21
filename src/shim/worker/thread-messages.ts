@@ -12,7 +12,7 @@ import { codedError } from '../node-errors.js'
 import { invalidArgType, outOfRangeError } from '../arg-errors.js'
 import { refuseUncloneable } from '../uncloneable.js'
 import { refuseUntransferable } from '../untransferable.js'
-import { unwrapPorts } from './node-port.js'
+import { transferredAway, unwrapPorts } from './node-port.js'
 import { wrapPortsDeep } from './deep-ports.js'
 import { threadHub } from './thread-hub.js'
 import { WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from './symbols.js'
@@ -183,6 +183,7 @@ export function createPostMessageToThread (realm: () => Realm = currentRealm): (
         const transfer = list.map(unwrapPorts) as Transferable[]
         const message: WorkerMessage = { type: 'worker-message', source: here.threadId, target: threadId, value: unwrapPorts(value), transfer, ack: channel.port2 }
         port.postMessage(message, carriedBy(message))
+        transferredAway(list)
       }
     } catch (error) {
       settle()

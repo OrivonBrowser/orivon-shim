@@ -6,7 +6,7 @@ hand-written `assert`, `querystring`, `string_decoder`, `timers`, `url` and `str
 `module` (`createRequire`: a native addon's `.node` path over [`../addon/`](../addon/), and any other file through [`cjs-loader.ts`](cjs-loader.ts)),
 `worker_threads` (`Worker` over [`../child-process/`](../child-process/)'s Web Worker runtime,
 `isMainThread`/`parentPort`/`workerData` read at evaluation time) and `vm`
-(code run in the page's own context), and the modules a server's dependency graph asks for as it
+(code run in the page's own realm, and contexts that are a scope in front of it), and the modules a server's dependency graph asks for as it
 loads: `tty`, `readline`, `http2`, `diagnostics_channel`, `async_hooks`, `perf_hooks`, `console` (with a real `Console` class over any writable streams) and `process`.
 
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
@@ -338,6 +338,34 @@ platform class prints as the engine shows it (`Blob {}`, `Event { isTrusted: [Ge
 `tests/util-inspect-cases.ts`, in 24 sets of options. No package stands under the engine: `node-inspect-extracted` prints what Node prints for 4,683 of that corpus's 4,872
 cases, the port for all 4,872.
 
+**A `vm` context is a scope in front of the page's realm, not a second realm, and not a security boundary.**
+[`vm-context.ts`](vm-context.ts) keeps a registry of the objects `createContext` made contexts and the engine that runs
+code in one: a script runs as a direct `eval` inside two `with` statements ([`vm-scope.ts`](vm-scope.ts)), the first over a
+proxy of the sandbox (so `this`, `globalThis` and a free name all read and write it) and the second over a guard that
+answers for a name that is a property of the page's global: it reads as `undefined` there (Node throws ReferenceError), and an undeclared assignment creates a property of the sandbox. A top-level `let`, `const` or `class` of a page script is found by name, since it is no property of the global.
+`acorn` ([`vm-source.ts`](vm-source.ts)) reads each script once: `var` and function declarations end on the sandbox
+(the functions through a second evaluation of their text alone, so they exist before the script runs), `let`, `const` and
+`class` bindings stay in the context for later scripts through closures made beside the declaration, and a dynamic
+`import()` is renamed to the engine's own handler. Every change to the text keeps the line breaks and every character
+before it where it was, except that a `let`, `const` or `class` declaration is followed by a call that records it, which
+moves the rest of its line, so a stack frame names the line the caller wrote. The intrinsics are the page's own, so the
+code can reach the page and `orivon` (`({}).constructor.constructor('return globalThis')()`), and `[] instanceof Array`
+holds inside; a context's `console` has Node's method names and prints nothing. The row of `support.json` says what else
+differs. `Script#createCachedData` returns the shim's own marker and the source's length, not engine data. The entry
+points the rest of the module builds on are `contextRecordOf`, `evaluateIn`, `functionIn` and `scopeOf`;
+[`vm-script.ts`](vm-script.ts) holds `Script` and the calls that run one, [`vm-options.ts`](vm-options.ts) checks the
+options as Node does, and [`vm.ts`](vm.ts) assembles the module. `tests/vm-context.test.ts` runs the same cases on Node's
+`vm` and the shim's and asserts the differences by name.
+
+**`vm.compileFunction`, `vm.measureMemory` and `vm.constants` sit beside the context engine.**
+[`vm-function.ts`](vm-function.ts) makes the function as an anonymous function expression, so `toString()` and `name` are
+Node's, after `new Function` has read the parameters and the body on their own (the engine's own syntax error, and no body
+that closes the wrapper); a `parsingContext` evaluates that text through `evaluateIn`, and `contextExtensions` become one `with`
+layer each, the last innermost, in front of the parameters. [`vm-memory.ts`](vm-memory.ts) answers `measureMemory` from
+`performance.measureUserAgentSpecificMemory()` or Chromium's `performance.memory`, the page's numbers and never a context's.
+[`vm-constants.ts`](vm-constants.ts) holds the two symbols and the frozen object that `vm.constants` is. The tests
+`tests/vm-function.test.ts`, `tests/vm-memory.test.ts` and `tests/vm-constants.test.ts` run Node's `vm` beside the shim's.
+
 **`util`'s MIME types, diff, dotenv parser and call sites are Node's code or Node's grammar, held to Node.**
 [`util-mime.ts`](util-mime.ts) is `MIMEType` and `MIMEParams` of `lib/internal/mime.js` (the WHATWG MIME Sniffing parser, with
 the parameters parsed on first use), [`myers-diff.ts`](myers-diff.ts) is `lib/internal/assert/myers_diff.js` (`myersDiff`,
@@ -478,3 +506,13 @@ strings and every one-byte and two-byte input.
 the one call that answers within the call is a synchronous `XMLHttpRequest`. A Window reads the bytes as
 `x-user-defined` text, since it refuses a binary response type to a synchronous request; a Worker asks for an
 `ArrayBuffer`. A URL the platform cannot read answers `undefined`, as Node does for a URL it does not know.
+
+**`worker_threads.moveMessagePortToContext` is a port of a context over the channel of another.**
+[`vm-port.ts`](vm-port.ts) takes the channel of the port with `detach()` ([`../worker/node-port.ts`](../worker/node-port.ts)) and
+returns what Node's native port is: no emitter and no event target, `postMessage`, `start`, `close`, `ref`, `unref` and
+`hasRef` only, delivering by calling its own `onmessage` after `start()` with an event of `data`, `target`, `type` and
+`ports`. It asks whether an object is a context through [`vm-registry.ts`](vm-registry.ts), which `vm.ts` fills as it loads,
+so `worker_threads` (and with it every thread's runtime) does not carry the context engine and its parser. A port in a
+message reaches the context's code as a port of the context at any depth a structured clone enters, and `port.constructor`
+refuses every call, as Node's does, so a script cannot make a port out of an object. The tests
+`tests/vm-port.test.ts` run Node's `worker_threads` and `vm` beside the shim's and assert the differences by name.

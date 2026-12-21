@@ -23,6 +23,7 @@ import { constants as nodeBufferConstants, kStringMaxLength as nodeBufferKString
 import esbuild from 'esbuild'
 import { BroadcastChannel as NodeBroadcastChannel } from 'node:worker_threads'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { orivonShimPlugin } from '../bundler/esbuild-plugin.js'
 import { installGlobals, NODE_IDENTITY, VIRTUAL_ROOT, VIRTUAL_TMPDIR, type GlobalsTarget } from '../globals.js'
 import { createServerFactory } from '../net/server.js'
 import { createServer as createHttpServer, kListen } from '../http/server.js'
@@ -521,9 +522,13 @@ describe('where a member works but not as Node does', () => {
     expect([module.isBuiltin('electron'), module.isBuiltin('v8'), module.isBuiltin('node:sqlite'), module.isBuiltin('sqlite')]).toEqual([true, false, true, false])
   })
 
-  it('vm.isContext is always false, and ChildProcess cannot be constructed', async () => {
+  it('vm.isContext answers as Node does for a plain and a contextified object, and ChildProcess cannot be constructed', async () => {
     const vm = await import('../polyfills/vm.js')
-    expect(vm.isContext({})).toBe(false)
+    const nodeVm = await import('node:vm')
+    const plain = {}
+    const contextified = vm.createContext({})
+    expect([vm.isContext(plain), vm.isContext(contextified)]).toEqual([nodeVm.isContext(plain), nodeVm.isContext(nodeVm.createContext({}))])
+    expect(() => vm.isContext(1 as never)).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE', message: expect.stringContaining('The "object" argument must be of type object') }))
     const { def } = await loadSurface('child_process')
     expect(() => new (def.ChildProcess as new () => unknown)()).toThrow(TypeError)
   })
@@ -812,6 +817,195 @@ describe('the zlib rows', () => {
       const row = zlibRow(name)
       expect(row.level, name).toBe('different')
       for (const said of ['`maxOutputLength` is ignored', '`bytesWritten` reads `undefined`', '`deflateParams Not supported`', 'no `code`', 'Zero bytes after a gzip member', '`ZlibBase`', 'emits `error` and no `close`']) expect(row.note, `${name}: ${said}`).toContain(said)
+    }
+  })
+})
+
+/**
+ * The cases of the import() claim, run in a fresh Node: each calls `import()` of a data: module through one entry point of
+ * Node's `vm` and of the shim's (bundled beside it), with and without an `importModuleDynamically` callback, and prints
+ * what each settled to and how often its callback was called.
+ */
+const IMPORT_RUNNER = `
+import nodeVm from 'node:vm'
+import { pathToFileURL } from 'node:url'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+const { vm: shimVm } = await import(pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), 'vm-bundle.mjs')).href)
+const call = 'import(' + JSON.stringify('data:text/javascript,export default "MODULE"') + ')'
+const evalCall = 'eval(' + JSON.stringify(call) + ')'
+const viaFunction = 'Function(' + JSON.stringify('return ' + call) + ')()'
+const settle = async (run) => {
+  try { return 'loaded ' + String((await run()).default) } catch (error) { return 'rejected ' + (error.code ?? String(error)) }
+}
+const cases = [
+  ['runInThisContext', (vm) => vm.runInThisContext(call)],
+  ['runInThisContext with a callback', (vm, callback) => vm.runInThisContext(call, { importModuleDynamically: callback })],
+  ['Script#runInThisContext with a callback', (vm, callback) => new vm.Script(call, { importModuleDynamically: callback }).runInThisContext()],
+  ['compileFunction', (vm) => vm.compileFunction('return ' + call)()],
+  ['compileFunction with a callback', (vm, callback) => vm.compileFunction('return ' + call, [], { importModuleDynamically: callback })()],
+  ['compileFunction with parsingContext', (vm) => vm.compileFunction('return ' + call, [], { parsingContext: vm.createContext({}) })()],
+  ['compileFunction with parsingContext and a callback', (vm, callback) => vm.compileFunction('return ' + call, [], { parsingContext: vm.createContext({}), importModuleDynamically: callback })()],
+  ['a context script', (vm) => vm.runInNewContext(call)],
+  ['a context script with a callback', (vm, callback) => vm.runInNewContext(call, {}, { importModuleDynamically: callback })],
+  ['eval text in a context', (vm) => vm.runInNewContext(evalCall)],
+  ['eval text in a context with a callback', (vm, callback) => vm.runInNewContext(evalCall, {}, { importModuleDynamically: callback })],
+  ['a function the context\\'s Function makes', (vm) => vm.runInNewContext(viaFunction)],
+  ['a function the context\\'s Function makes, with a callback', (vm, callback) => vm.runInNewContext(viaFunction, {}, { importModuleDynamically: callback })],
+  ['the main-context loader', (vm) => vm.runInNewContext(call, {}, { importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER })]
+]
+// Node's cases first: once the page's own loader has loaded a module, Node answers the same call differently.
+const results = cases.map(([label]) => ({ label, node: '', shim: '', nodeCalls: 0, shimCalls: 0 }))
+for (const [index, [, run]] of cases.entries()) {
+  results[index].node = await settle(() => run(nodeVm, () => { results[index].nodeCalls++; return { default: 'CALLBACK' } }))
+}
+for (const [index, [, run]] of cases.entries()) {
+  results[index].shim = await settle(() => run(shimVm, () => { results[index].shimCalls++; return { default: 'CALLBACK' } }))
+}
+console.log(JSON.stringify(results))
+`
+
+/** The note of the row of support.json that holds `member` of `vm`. */
+function vmNote (member: string): string {
+  const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ name: string, rows: Array<{ members: string[], note: string }> }> }
+  const row = table.modules.find((module) => module.name === 'vm')?.rows.find((candidate) => candidate.members.includes(member))
+  if (row === undefined) throw new Error(`support.json has no vm row for ${member}`)
+  return row.note
+}
+
+/** The part of a docs page that starts with `start` and ends at a line break (a table row) or a blank line (a paragraph), on one line. */
+function pageLine (path: string, start: string): string {
+  const text = readFileSync(new URL(path, import.meta.url), 'utf8')
+  const from = text.indexOf(start)
+  if (from < 0 || (from > 0 && text[from - 1] !== '\n')) throw new Error(`${path} has no line or paragraph starting ${start}`)
+  const end = path.endsWith('README.md') ? text.indexOf('\n\n', from) : text.indexOf('\n', from)
+  return text.slice(from, end < 0 ? undefined : end).replace(/\s+/g, ' ')
+}
+
+/** The places that state what a vm context finds by name, each with the line a reader meets there. */
+function vmContextStatements (): Record<string, string> {
+  return {
+    'support.json': vmNote('createContext'),
+    'table-3g': pageLine('../../../docs/compatibility/table-3g-running-code.md', '| `vm.createContext`'),
+    'table-2a': pageLine('../../../docs/compatibility/table-2a-node-modules.md', '| `vm` |'),
+    'polyfills/README': pageLine('../polyfills/README.md', '**A `vm` context is a scope')
+  }
+}
+
+describe('what a vm context reads from the page, and where its import() goes', () => {
+  it('a property of the page\'s global reads as undefined in a context where Node throws, and a page script\'s top-level let, const and class are found by name', async () => {
+    const shim = await import('../polyfills/vm.js')
+    const nodeVm = await import('node:vm')
+    const page = globalThis as Record<string, unknown>
+    page.vmClaimProperty = 'PROPERTY'
+    // A script, not eval text: its top-level bindings join the global lexical record and are no property of the global.
+    nodeVm.runInThisContext('const vmClaimConst = "CONST"; let vmClaimLet = "LET"; class VmClaimClass { static tag = "CLASS" }')
+    try {
+      expect([page.vmClaimConst, page.vmClaimLet, page.VmClaimClass]).toEqual([undefined, undefined, undefined])
+      for (const name of ['vmClaimProperty', 'fetch', 'process']) {
+        expect(shim.runInNewContext(name), name).toBeUndefined()
+        expect(shim.runInNewContext(`typeof ${name}`), name).toBe('undefined')
+        expect(() => nodeVm.runInNewContext(name), name).toThrow(expect.objectContaining({ name: 'ReferenceError', message: `${name} is not defined` }))
+        expect(nodeVm.runInNewContext(`typeof ${name}`), name).toBe('undefined')
+      }
+      expect(shim.runInNewContext('vmClaimConst')).toBe('CONST')
+      expect(shim.runInNewContext('vmClaimLet')).toBe('LET')
+      expect(shim.runInNewContext('VmClaimClass.tag')).toBe('CLASS')
+      expect(shim.runInNewContext('typeof vmClaimConst')).toBe('string')
+      for (const name of ['vmClaimConst', 'vmClaimLet', 'VmClaimClass']) {
+        expect(() => nodeVm.runInNewContext(name), name).toThrow(expect.objectContaining({ name: 'ReferenceError', message: `${name} is not defined` }))
+        expect(nodeVm.runInNewContext(`typeof ${name}`), name).toBe('undefined')
+      }
+    } finally {
+      delete page.vmClaimProperty
+    }
+    for (const [place, text] of Object.entries(vmContextStatements())) {
+      expect(text, place).toContain('is a property of the page\'s global')
+      expect(text, place).toContain('reads as `undefined`')
+      expect(text, place).toContain('Node throws ReferenceError')
+      expect(text, place).toContain('top-level `let`, `const` or `class` of a page script is found by name')
+    }
+  })
+
+  it('an import() in code vm runs goes to the page\'s own loader or asks the callback, where Node 24 without the flag rejects', async () => {
+    // The page's own loader is the one of the engine's host that runs the shim, so the cases run in a fresh Node on a bundle
+    // built as an app's is: under this test runner the host loads nothing from a string.
+    const MISSING = 'rejected ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING'
+    const FLAG = 'rejected ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG'
+    const expected: Record<string, [node: string, shim: string]> = {
+      'runInThisContext': [MISSING, 'loaded MODULE'],
+      'runInThisContext with a callback': [FLAG, 'loaded MODULE'],
+      'Script#runInThisContext with a callback': [FLAG, 'loaded MODULE'],
+      'compileFunction': [MISSING, 'loaded MODULE'],
+      'compileFunction with a callback': [FLAG, 'loaded MODULE'],
+      'compileFunction with parsingContext': [MISSING, MISSING],
+      'compileFunction with parsingContext and a callback': [FLAG, 'loaded CALLBACK'],
+      'a context script': [MISSING, MISSING],
+      'a context script with a callback': [FLAG, 'loaded CALLBACK'],
+      'eval text in a context': [MISSING, 'loaded MODULE'],
+      'eval text in a context with a callback': [FLAG, 'loaded MODULE'],
+      'a function the context\'s Function makes': [MISSING, 'loaded MODULE'],
+      'a function the context\'s Function makes, with a callback': [FLAG, 'loaded MODULE'],
+      'the main-context loader': ['loaded MODULE', 'rejected']
+    }
+    const directory = mkdtempSync(join(nodeOs.tmpdir(), 'vm-import-'))
+    let results: Array<{ label: string, node: string, shim: string, nodeCalls: number, shimCalls: number }>
+    try {
+      const built = await esbuild.build({
+        stdin: { contents: "import vm from 'vm'\nexport { vm }", resolveDir: join(dirname(fileURLToPath(import.meta.url)), '../../..'), sourcefile: 'vm-entry.js', loader: 'js' },
+        bundle: true, platform: 'node', format: 'esm', write: false, plugins: [orivonShimPlugin()], logLevel: 'silent'
+      })
+      writeFileSync(join(directory, 'vm-bundle.mjs'), built.outputFiles[0]?.text ?? '')
+      writeFileSync(join(directory, 'run.mjs'), IMPORT_RUNNER)
+      const ran = spawnSync(process.execPath, ['--no-warnings', join(directory, 'run.mjs')], { encoding: 'utf8', timeout: 120_000 })
+      expect(ran.stderr).toBe('')
+      results = JSON.parse(ran.stdout) as typeof results
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+    expect(results.map((result) => result.label)).toEqual(Object.keys(expected))
+    for (const result of results) {
+      const [node, shim] = expected[result.label] as [string, string]
+      expect(result.node, `Node: ${result.label}`).toBe(node)
+      expect(result.shim, `shim: ${result.label}`).toMatch(shim === 'rejected' ? /^rejected / : new RegExp(`^${shim.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`))
+      expect(result.nodeCalls, `Node calls the callback: ${result.label}`).toBe(0)
+      expect(result.shimCalls, `shim calls the callback: ${result.label}`).toBe(shim === 'loaded CALLBACK' ? 1 : 0)
+    }
+    const statements = {
+      'support.json Script row': vmNote('Script'),
+      'support.json compileFunction row': vmNote('compileFunction'),
+      'support.json createContext row': vmNote('createContext'),
+      'table-3g compileFunction row': pageLine('../../../docs/compatibility/table-3g-running-code.md', '| `vm.runInThisContext`'),
+      'table-3g createContext row': pageLine('../../../docs/compatibility/table-3g-running-code.md', '| `vm.createContext`')
+    }
+    for (const [place, text] of Object.entries(statements)) {
+      expect(text, place).toContain('--experimental-vm-modules')
+      expect(text, place).toContain('ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING')
+      expect(text, place).toContain('page\'s own loader')
+    }
+    expect(statements['support.json createContext row']).toContain('ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG')
+    expect(statements['table-3g createContext row']).toContain('ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG')
+    expect(statements['support.json Script row']).toContain('ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG')
+    expect(statements['support.json compileFunction row']).toContain('with `parsingContext` it asks the callback')
+    expect(statements['table-3g compileFunction row']).toContain('with `parsingContext` it asks the callback')
+  })
+
+  it('codeGeneration { wasm: false } is accepted and stops nothing, where Node refuses to compile WebAssembly in the context', async () => {
+    const shim = await import('../polyfills/vm.js')
+    const nodeVm = await import('node:vm')
+    const compile = 'new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])) instanceof WebAssembly.Module'
+    const options = { contextCodeGeneration: { wasm: false } }
+    expect(() => nodeVm.runInNewContext(compile, {}, options)).toThrow(expect.objectContaining({ name: 'CompileError', message: expect.stringContaining('Wasm code generation disallowed by embedder') }))
+    expect(() => nodeVm.runInContext(compile, nodeVm.createContext({}, { codeGeneration: { wasm: false } }))).toThrow(expect.objectContaining({ name: 'CompileError' }))
+    expect(shim.runInNewContext(compile, {}, options)).toBe(true)
+    expect(shim.runInContext(compile, shim.createContext({}, { codeGeneration: { wasm: false } }))).toBe(true)
+    // Strings are stopped, by name, in the same option.
+    expect(() => shim.runInNewContext('eval("1")', {}, { contextCodeGeneration: { strings: false } })).toThrow(/Code generation from strings disallowed/)
+    for (const [place, text] of Object.entries(vmContextStatements())) {
+      if (place === 'polyfills/README') continue
+      expect(text, place).toContain('`{ wasm: false }` is accepted and stops nothing')
+      expect(text, place).toContain('`new WebAssembly.Module` still compiles')
+      expect(text, place).toContain('Node throws a `CompileError`')
     }
   })
 })

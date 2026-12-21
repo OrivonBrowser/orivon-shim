@@ -45,9 +45,19 @@ function consumer (specifier: string, call: string): string {
 }
 
 describe('a bundled CommonJS require() names the gap (A287)', () => {
-  it('vm (nodeModule-generic bucket): require(\'vm\').measureMemory() refuses by name', async () => {
-    const result = await runBundledConsumer(consumer('vm', 'mod.measureMemory()'))
-    expect(result).toMatchObject({ name: 'OrivonShimError', api: 'vm.measureMemory' })
+  it('module: require(\'module\').register() refuses by name', async () => {
+    const result = await runBundledConsumer(consumer('module', 'mod.register()'))
+    expect(result).toMatchObject({ name: 'OrivonShimError', api: 'module.register' })
+  })
+
+  it('vm: require(\'vm\') hands out the members vm gained: measureMemory answers with a Promise and constants is the frozen pair of symbols', async () => {
+    const result = await runBundledConsumer(`
+      const mod = require('vm');
+      const answer = mod.measureMemory();
+      answer.catch(() => undefined);
+      globalThis.__A287_RESULT = { name: typeof mod.measureMemory, api: [answer instanceof Promise, Object.isFrozen(mod.constants), Object.keys(mod.constants).join()].join(), message: undefined }
+    `)
+    expect(result).toMatchObject({ name: 'function', api: 'true,true,USE_MAIN_CONTEXT_DEFAULT_LOADER,DONT_CONTEXTIFY' })
   })
 
   it('net (custom-classify bucket): require(\'net\')._createServerHandle() refuses by name', async () => {
