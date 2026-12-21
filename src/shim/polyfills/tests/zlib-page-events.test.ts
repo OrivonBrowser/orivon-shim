@@ -16,18 +16,20 @@ const MODERN = ['createBrotliCompress', 'createBrotliDecompress', 'createZstdCom
 const scenario = (makers: readonly string[]): string => `
   const { Readable, Writable, pipeline } = stream
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  // Until the stream's 'close' (a slow runner can take past a fixed wait), then the old 30 ms more, so a second 'close' still shows; at most 2 s.
+  const closed = (s) => new Promise((resolve) => { if (s.closed) { setTimeout(resolve, 30); return } const cap = setTimeout(resolve, 2000); s.once('close', () => { clearTimeout(cap); setTimeout(resolve, 30) }) })
   const SYNC = { createGunzip: 'gzipSync', createInflate: 'deflateSync', createInflateRaw: 'deflateRawSync', createUnzip: 'gzipSync', createBrotliDecompress: 'brotliCompressSync', createZstdDecompress: 'zstdCompressSync' }
   const input = (make) => SYNC[make] === undefined ? Buffer.from('abc') : zlib[SYNC[make]](Buffer.from('abc'))
   const garbage = (make) => Buffer.concat([input(make), Buffer.from('garbage')])
   const out = {}
   for (const make of ${JSON.stringify(makers)}) {
     const ops = {
-      end: async (s) => { s.resume(); s.end(input(make)); await wait(30) },
-      destroy: async (s) => { s.destroy(); await wait(30) },
-      destroyAfterEnd: async (s) => { s.resume(); s.end(input(make)); await wait(30); s.destroy(); await wait(10) },
-      close: async (s) => { s.close(); await wait(30) },
-      closeCallback: async (s, log) => { s.close(() => { log.push('callback') }); await wait(30) },
-      closeAfterEnd: async (s, log) => { s.resume(); s.end(input(make)); await wait(30); s.close(() => { log.push('callback') }); await wait(10) },
+      end: async (s) => { s.resume(); s.end(input(make)); await closed(s) },
+      destroy: async (s) => { s.destroy(); await closed(s) },
+      destroyAfterEnd: async (s) => { s.resume(); s.end(input(make)); await closed(s); s.destroy(); await wait(10) },
+      close: async (s) => { s.close(); await closed(s) },
+      closeCallback: async (s, log) => { s.close(() => { log.push('callback') }); await closed(s) },
+      closeAfterEnd: async (s, log) => { s.resume(); s.end(input(make)); await closed(s); s.close(() => { log.push('callback') }); await wait(10) },
       pipeline: async (s, log) => {
         await new Promise((resolve) => {
           pipeline(Readable.from([input(make)]), s, new Writable({ write (chunk, encoding, callback) { callback() } }), (error) => { log.push(error ? 'pipeline-error' : 'pipeline-callback'); resolve() })
