@@ -1838,24 +1838,25 @@
           "level": "full",
           "members": [
             "log", "info", "debug", "warn", "error", "trace", "dir", "dirxml", "table", "assert", "clear",
-            "count", "countReset", "group", "groupCollapsed", "groupEnd", "time", "timeEnd", "timeLog"
+            "count", "countReset", "group", "groupCollapsed", "groupEnd", "time", "timeEnd", "timeLog",
+            "profile", "profileEnd", "timeStamp", "context"
           ],
-          "note": "Output goes to the page's DevTools console, never a terminal.",
+          "note": "Output goes to the page's DevTools console, never a terminal. `profile`, `profileEnd` and `timeStamp` do nothing when the page's console has none, as Node's do without an inspector. `context` answers with the page console's own context object, which in Chromium has Node's 22 members in Node's order; a page console with none gets a plain object of those 22 members that call the global console.",
           "report": "",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["Console"],
-          "note": "Exists only as a named import.",
-          "report": "only a named import has it",
+          "note": "Node's own class, a port of its constructor, and `console.Console` is set on the page's console when the `console` module loads, so a bundle that never loads the module reads it as `undefined`. A stream with no `once`, `listenerCount` or `removeListener` (the page's `process.stdout`) is written to without Node's error handler, where Node throws, and `table` of a Map or Set iterator prints a table with no rows, since a script cannot read what an iterator has left. The trace event Node writes for each `count` and `time` call is not written, as a page has no sink for it.",
+          "report": "console.Console is there only once the console module loads",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["profile", "profileEnd", "timeStamp", "context", "createTask"],
-          "note": "Refuse by name as named imports.",
-          "report": "not built: a call throws by name",
+          "level": "different",
+          "members": ["createTask"],
+          "note": "Forwards to the page console's `createTask`. In Chromium the task is an object of the engine's own class (its prototype holds only a `constructor` whose name is empty), where Node's is a plain object with `Object.prototype` as its prototype; its `run` and the two refusals answer as Node's do. A page console with none gets a plain object whose `run` calls its function.",
+          "report": "the task is the engine's own class, not a plain object",
           "absent": false
         }
       ]
@@ -1914,11 +1915,11 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["defaultCipherList"],
-          "note": "Reads `undefined`.",
-          "report": "reads undefined",
-          "absent": true
+          "note": "Node's string, equal to `defaultCoreCipherList`, a read-only enumerable data property. The shim's `constants` always has the key; Node's has it only when `crypto` or `tls` was loaded before `constants`, and then as its last key, and reads `undefined` before that.",
+          "report": "defaultCipherList is there before crypto loads",
+          "absent": false
         }
       ]
     },
@@ -1942,7 +1943,7 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["promises"],
           "note": "The same object as `timers/promises`.",
           "report": "see timers/promises",
@@ -1956,17 +1957,17 @@
       "about": "Timers that return promises",
       "rows": [
         {
-          "level": "partial",
+          "level": "different",
           "members": ["setTimeout", "setImmediate"],
-          "note": "The abort error is a plain `Error` named `AbortError`, and a delay that is not a number is not refused.",
-          "report": "a delay that is not a number is accepted",
+          "note": "Node's own code over the page's timer functions. An earlier listener of the signal's `abort` event that calls `stopImmediatePropagation()` stops the listener this adds, which Node's does not honour, and `ref: false` unrefs a handle that holds nothing open on a page.",
+          "report": "an earlier abort listener can stop the abort",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["setInterval", "scheduler"],
-          "note": "Refuse by name. `scheduler` reads as a function, where Node has an object.",
-          "report": "not built: a call throws by name",
+          "note": "Node's own code over the page's timer functions, `scheduler` an instance of Node's `Scheduler` class. An earlier listener of the signal's `abort` event that calls `stopImmediatePropagation()` stops the listener this adds, which Node's does not honour, and `ref: false` unrefs a handle that holds nothing open on a page.",
+          "report": "an earlier abort listener can stop the abort",
           "absent": false
         }
       ]

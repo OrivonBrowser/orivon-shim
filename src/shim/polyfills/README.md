@@ -45,7 +45,7 @@ package, which ignores the constructor's options and has no `captureRejections`,
 `code` on its errors. The module is the function itself, as in Node (`require('events') === require('events').EventEmitter`),
 so an app subclasses it and compares it by identity, and `EventEmitter.call(this)` in a constructor works.
 [`events-once.ts`](events-once.ts) is `events.once` (`signal`, and an `EventTarget` as the emitter);
-[`events-validate.ts`](events-validate.ts) holds the `ERR_*` errors and validators Node's `events` calls, and its `AbortError`.
+[`events-validate.ts`](events-validate.ts) holds the `ERR_*` errors and validators Node's `events` calls, and hands on the `AbortError` of [`abort-error.ts`](abort-error.ts), the one `timers/promises` rejects with.
 The message of the error an `'error'` event with no listener throws quotes the value through
 [`util.ts`](util.ts)'s `inspect`, so it is Node's but for the values that `inspect` cannot see into on a page (a settled
 `Promise` reads `<pending>`). The `events` package stays a dependency for an app that imports it by name (`events/`).
@@ -175,7 +175,9 @@ forbids (an `initialWindowSize` above 2^31 - 1), happens here too.
 
 **`constants` is data from real Node** ([`constants.generated.json`](constants.generated.json), a snapshot of one
 Node version, Linux's numbering like `node-errors.ts`): the deprecated flat merge of `os`, `fs` and `crypto`
-constants. `graceful-fs` and `random-access-file` read their open flags from it as they evaluate.
+constants. `graceful-fs` and `random-access-file` read their open flags from it as they evaluate. The file has no
+regeneration switch, so `tests/constants.test.ts` holds its names and values to Node's, among them the two cipher-list strings
+(`defaultCoreCipherList` and `defaultCipherList`) to those of Node's own `crypto.constants`.
 
 **`url`'s file URL conversions are Node's own, over the engine's `URL`** ([`url-file.ts`](url-file.ts)):
 `fileURLToPath`, `fileURLToPathBuffer` and `pathToFileURL` are `lib/internal/url.js` and the path escaping of
@@ -341,6 +343,23 @@ every `ERR_PARSE_ARGS_*`, `ERR_INVALID_ARG_TYPE` and `ERR_INVALID_ARG_VALUE` mes
 or `--print`), and the shim's `process.argv` is empty, so an app passes its arguments. `tests/util-parse-args.test.ts`
 holds it to Node's own `parseArgs` over a corpus of usage and of every configuration error and over seeded argument lists.
 
+**`console.Console` and `timers/promises` are Node 24.11.1's own code.** [`console-class.ts`](console-class.ts) is
+`lib/internal/console/constructor.js`: `new Console(stream)` and `new Console({ stdout, stderr, colorMode, inspectOptions,
+groupIndentation, ignoreErrors })`, the per-instance bound methods, `Symbol.hasInstance` (so the page's console is an instance
+of it, as Node's global is), `log`, `table`, `group`, `count`, `assert` and `dir` over [`util-format.ts`](util-format.ts) and
+[`util-inspect.ts`](util-inspect.ts), the grid of [`console-table.ts`](console-table.ts) (`internal/cli_table`) and the timers of
+[`console-time.ts`](console-time.ts) (`time`, `timeEnd`, `timeLog`, reading `process.hrtime` at call time). Its differences from
+Node are the ones the `console` rows of [`../support.json`](../support.json) state: a stream with no `once`, `listenerCount` or
+`removeListener` is written to directly where Node throws, a Map or Set iterator prints a `table` with no rows, and no trace
+event is written for `count` and `time`. [`console.ts`](console.ts) sets `Console` on the page's console when it loads.
+[`timers-promises.ts`](timers-promises.ts) is `lib/timers/promises.js` over the page's timer functions, which it reads from
+`globalThis` at call time so a wrapper installed on `setTimeout`, `setInterval` or `setImmediate` after load still sees every
+call; [`abort-error.ts`](abort-error.ts) is Node's `AbortError`. Its differences from Node are the two its rows state: an earlier
+listener of the signal's `abort` event that calls `stopImmediatePropagation()` stops the abort, because a script cannot register
+the listener as Node does, and `ref: false` unrefs a handle that holds nothing open on a page. `setInterval` is an async
+generator, which gives Node's queueing and its count of missed ticks without code of its own. The tests run Node's own `Console`
+and `timers/promises` beside the shim (`tests/console-class.test.ts`, `tests/timers-promises.test.ts`) and compare output, errors
+and call order.
 **`assert` has Node's structure and writes Node's messages** ([`assert.ts`](assert.ts) and [`assert/`](assert/)): an `Assert`
 class whose prototype carries every method, a module whose own functions are those methods (`assert.equal` is
 `Assert.prototype.equal`, `assert.strict.equal` is `strictEqual`, `assert.ok` and `assert.strict.ok` are `assert`), and
