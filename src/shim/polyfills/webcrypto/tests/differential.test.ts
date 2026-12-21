@@ -235,6 +235,8 @@ describe('supports', () => {
   }
 })
 
+const exported = (key: unknown, options?: object): Buffer => (key as { export: (options?: object) => Buffer }).export(options)
+
 describe('the keys', () => {
   const made = async (): Promise<CryptoKey> => await shim.importKey('raw-secret', bytes(32), 'ChaCha20-Poly1305', true, ['encrypt'])
 
@@ -259,9 +261,9 @@ describe('the keys', () => {
       const format = algorithm.name.startsWith('KMAC') || algorithm.name.startsWith('ChaCha') ? 'raw-secret' : 'raw'
       for (const extractable of [true, false]) {
         const mine = KeyObject.from(await shim.importKey(format, bytes(32), algorithm, extractable, usages))
-        expect(mine.export().toString('hex')).toBe(Buffer.from(bytes(32)).toString('hex'))
+        expect(exported(mine).toString('hex')).toBe(Buffer.from(bytes(32)).toString('hex'))
         const theirs = NodeKeyObject.from(await real.importKey(format, bytes(32), algorithm, extractable, usages))
-        expect(mine.export().toString('hex')).toBe(theirs.export().toString('hex'))
+        expect(exported(mine).toString('hex')).toBe(theirs.export().toString('hex'))
       }
       await beside(async (s) => {
         const object = s === shim ? createSecretKey(bytes(32)) : nodeCreateSecretKey(bytes(32))
@@ -284,7 +286,7 @@ describe('the keys', () => {
         expect(show(pair.privateKey)).toMatchObject({ type: 'private', extractable, usages: ['sign'] })
         const signature = await shim.sign(params, pair.privateKey, data)
         const object = KeyObject.from(pair.privateKey)
-        const spki = createPublicKey(object).export({ format: 'der', type: 'spki' })
+        const spki = exported(createPublicKey(object), { format: 'der', type: 'spki' })
         expect(show(await shim.exportKey('spki', pair.publicKey))).toBe(spki.toString('hex'))
         const derived = await shim.getPublicKey(pair.privateKey, ['verify'])
         expect(await shim.verify(params, derived, signature, data)).toBe(true)
@@ -296,7 +298,7 @@ describe('the keys', () => {
       const source = await real.generateKey(algorithm, true, usages)
       const pkcs8 = await real.exportKey('pkcs8', source.privateKey)
       const imported = await shim.importKey('pkcs8', pkcs8, algorithm, false, ['sign'])
-      expect(KeyObject.from(imported).export({ format: 'der', type: 'pkcs8' }).toString('hex')).toBe(NodeKeyObject.from(source.privateKey).export({ format: 'der', type: 'pkcs8' }).toString('hex'))
+      expect(exported(KeyObject.from(imported), { format: 'der', type: 'pkcs8' }).toString('hex')).toBe(NodeKeyObject.from(source.privateKey).export({ format: 'der', type: 'pkcs8' }).toString('hex'))
     })
   }
 
