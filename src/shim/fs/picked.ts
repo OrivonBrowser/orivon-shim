@@ -17,7 +17,7 @@ export const READ_CHUNK = 1024 * 1024
 
 interface PickedOps {
   readonly stat: (rel: string) => Promise<FileStat>
-  /** `stat` of one entry a listing reads the kind of: the call itself, never asked again here, so the listing paces the refusals of the many it makes (entry-kinds.ts). */
+  /** `stat` of one entry a listing reads the kind of: the raw call, not `guarded`, since the listing runs it inside `guarded` (entry-kinds.ts). */
   readonly entryStat: (rel: string) => Promise<FileStat>
   /** `syscall` names the call that asked (`scandir` for `readdir`, `opendir`) in the errors a pick raises itself. */
   readonly readdir: (rel: string, syscall?: string) => Promise<readonly string[]>
@@ -131,19 +131,19 @@ function fileOps (entry: Extract<PickedEntry, { kind: 'file' }>): PickedOps {
   const folderOnly = (syscall: string, rel: string): Error =>
     fsError('EACCES', "permission denied (a picked file's folder holds only that file)", syscall, rel)
   const missing = (syscall: string, rel: string): Error => fsError('ENOENT', 'no such file or directory', syscall, rel)
-  const folderStat = async (): Promise<FileStat> => {
-    const file = await guarded(async () => await handle.stat())
-    return { size: 0, isFile: false, isDirectory: true, mtimeMs: file.mtimeMs }
-  }
-  const stat = async (rel: string): Promise<FileStat> => {
-    if (rel === '') return await folderStat()
-    if (rel === name) return await guarded(async () => await handle.stat())
-    throw missing('stat', rel)
-  }
+  const folderOf = (file: FileStat): FileStat => ({ size: 0, isFile: false, isDirectory: true, mtimeMs: file.mtimeMs })
+  const folderStat = async (): Promise<FileStat> => folderOf(await guarded(async () => await handle.stat()))
   return {
-    stat,
-    // The folder holds the one file: a listing makes a single stat, which asks again itself.
-    entryStat: stat,
+    stat: async (rel) => {
+      if (rel === '') return await folderStat()
+      if (rel === name) return await guarded(async () => await handle.stat())
+      throw missing('stat', rel)
+    },
+    entryStat: async (rel) => {
+      if (rel === '') return folderOf(await handle.stat())
+      if (rel === name) return await handle.stat()
+      throw missing('stat', rel)
+    },
     readdir: async (rel, syscall = 'scandir') => {
       if (rel === '') return [name]
       throw rel === name ? fsError('ENOTDIR', 'not a directory', syscall, rel) : missing(syscall, rel)

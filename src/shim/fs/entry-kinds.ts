@@ -4,15 +4,15 @@
 // listing and its stat has no kind, as Node's own Dirent of an entry gone before its lstat. Nothing else reads as an
 // unknown kind: the limiter's refusal is waited out and any failure that stays is thrown as Node's error for the stat.
 //
-// A refused stat does not ask again on its own pauses, as `guarded`'s calls do: with a listing's many stats refused at
-// once, the ones that have waited longest are the ones that ask least often, and the ones just begun take every call the
-// budget admits, so a stat could outlast its retries while the listing as a whole made progress. A refused stat takes its
-// turn instead, in the order it was refused, one asking again at a time; a stat fails only when the limiter refuses it
-// through all of its own pauses (`LIMIT_RETRY_DELAYS_MS`, about five seconds), which is no busy limiter but a stuck one.
+// A refused stat asks again as every asynchronous fs call does (paths.ts's `guarded`, through the realm's one line of
+// refused calls: limit-retry.ts's `retryLimitedInLine`), so the listing's stats and the app's other calls are served in the
+// order they were refused. A stat fails only when the limiter refuses it through all of its own pauses
+// (`LIMIT_RETRY_DELAYS_MS`, about five seconds), which is no busy limiter but a stuck one.
 
-import { createCallQueue, fsQueue, isLimit, retryLimited } from '../limit-retry.js'
+import { createCallQueue } from '../limit-retry.js'
 import type { FileStat } from '../../contracts/handles.js'
-import { toFsError, type FsCall } from './errors.js'
+import { guarded } from './paths.js'
+import type { FsCall } from './errors.js'
 import { guardedSync } from './sync-orivon.js'
 
 /**
@@ -34,9 +34,9 @@ function vanishedAsUnknown (error: unknown): undefined {
   throw error
 }
 
-/** The stats of one listing: how many run at once, and which refused one asks again. */
+/** The stats of one listing: how many run at once, and what a stat that fails does to the others. */
 export interface Listing {
-  /** `one` for each name, in order, at most `LISTING_STATS_AT_ONCE` at a time; the answers keep the names' order. When one fails, the names still waiting are never asked. */
+  /** `one` for each name, in order, at most `LISTING_STATS_AT_ONCE` at a time; the answers keep the names' order. When one fails, the names not yet started are never asked, and the stats waiting for their turn give it back. */
   each: <T>(names: readonly string[], one: (name: string) => Promise<T>) => Promise<T[]>
   /** The stat `run` makes of one entry (a call that is not asked again, whose raw error it maps): none when it vanished, the host's answer otherwise. */
   stat: (run: () => Promise<FileStat>, call: FsCall) => Promise<FileStat | undefined>
@@ -44,11 +44,11 @@ export interface Listing {
 
 export function createListing (): Listing {
   const slots = createCallQueue(LISTING_STATS_AT_ONCE)
-  const turns = createCallQueue(1)
   let failure: { readonly error: unknown } | undefined
+  const stopped = (): void => { if (failure !== undefined) throw failure.error }
   return {
     each: async (names, one) => await Promise.all(names.map(async (name) => await slots(async () => {
-      if (failure !== undefined) throw failure.error
+      stopped()
       try {
         return await one(name)
       } catch (error) {
@@ -58,16 +58,9 @@ export function createListing (): Listing {
     }))),
     stat: async (run, call) => {
       try {
-        return await fsQueue(async () => {
-          try {
-            return await run()
-          } catch (error) {
-            if (!isLimit(error)) throw error
-          }
-          return await turns(async () => await retryLimited(run))
-        })
+        return await guarded(run, call, undefined, stopped)
       } catch (error) {
-        return vanishedAsUnknown(toFsError(error, call))
+        return vanishedAsUnknown(error)
       }
     }
   }

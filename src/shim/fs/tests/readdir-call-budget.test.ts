@@ -282,8 +282,92 @@ describe('a stat of a listed entry that does not answer a kind', () => {
     broker.jamStatsAfter(10)
     expect((await finished(promises.readdir('big', { withFileTypes: true }))).status).toBe('rejected')
     await vi.advanceTimersByTimeAsync(60_000)
-    // Only the 32 entries in flight were ever refused, each asked a bounded number of times (the first and thirteen more);
-    // the other 950 were never asked.
-    expect(broker.refused()).toBeLessThanOrEqual(32 * 14)
+    // The 32 stats in flight were each refused once, and the one whose turn it was asked again thirteen times; the stats
+    // waiting for their turn gave it back (a few asked once more before the failure reached them), and the other 950
+    // names were never asked. Thirty-two stats each asking fourteen times would be 448.
+    expect(broker.refused()).toBeLessThan(64)
+  })
+})
+
+describe('listings and the app\'s own calls sharing the origin\'s call budget', () => {
+  type Listed = readonly NodeDirent[]
+
+  function everyKindRight (settled: ReadonlyArray<PromiseSettledResult<Listed>>): void {
+    for (const each of settled) {
+      expect(each.status).toBe('fulfilled')
+      for (const entry of (each as PromiseFulfilledResult<Listed>).value) expect([entry.name, entry.isDirectory()]).toEqual([entry.name, entry.name.startsWith('d')])
+    }
+  }
+
+  for (const [listings, size] of [[4, 250], [20, 100], [64, 50]] as const) {
+    it(`answers every kind of ${String(listings)} listings of ${String(size)} entries running at once`, async () => {
+      const tree: Record<string, string[]> = {}
+      for (let listing = 0; listing < listings; listing += 1) {
+        const names = Array.from({ length: size }, (_, index) => (index % 3 === 0 ? `d${String(index)}` : `f${String(index)}`))
+        tree[`L${String(listing)}`] = names
+        for (const name of names) if (name.startsWith('d')) tree[`L${String(listing)}/${name}`] = []
+      }
+      const { promises } = await loadWith(budgetedBroker(tree))
+      const all = Promise.allSettled(Array.from({ length: listings }, async (_, listing) => await promises.readdir(`L${String(listing)}`, { withFileTypes: true })))
+      const done = await finished(all)
+      expect(done.status).toBe('fulfilled')
+      everyKindRight((done as PromiseFulfilledResult<Array<PromiseSettledResult<Listed>>>).value)
+    })
+  }
+
+  it('lets none of 400 stats of the app fail while a listing of 3,000 entries waits for the budget', async () => {
+    const { tree } = wideFolder(3000)
+    const { promises } = await loadWith(budgetedBroker(tree))
+    const started = Date.now()
+    const listing = promises.readdir('big', { withFileTypes: true })
+    const stats = Promise.allSettled(Array.from({ length: 400 }, async (_, index) => await promises.stat(`big/file${String(index * 3 + 1)}`)))
+    const done = await finished(Promise.all([listing, stats]).then(([entries, settled]) => ({ entries, settled })))
+    expect(done.status).toBe('fulfilled')
+    const { entries, settled } = (done as PromiseFulfilledResult<{ entries: Listed, settled: Array<PromiseSettledResult<unknown>> }>).value
+    expect(settled.filter((each) => each.status === 'rejected')).toHaveLength(0)
+    expect(entries).toHaveLength(3000)
+    // 3,400 calls against a bucket of 200 refilled at 100 a second take about 32 seconds: the line wastes none of the budget.
+    expect(Date.now() - started).toBeLessThan(34_000)
+  })
+
+  it('lets a call that is admitted after a refusal run on without holding the calls refused behind it', async () => {
+    const { tree } = wideFolder(250)
+    const broker = budgetedBroker(tree)
+    // The first 200 calls spend the bucket; a read is then refused, let in a moment later, and takes ten seconds.
+    const brokerFs = broker.orivon.fs as unknown as { readFile: () => Promise<Uint8Array>, stat: (path: string) => Promise<FileStat> }
+    const stat = brokerFs.stat
+    brokerFs.readFile = async () => { await stat('big/file1'); await new Promise((resolve) => setTimeout(resolve, 10_000)); return new Uint8Array(1) }
+    const { promises } = await loadWith(broker)
+    await finished(Promise.all(Array.from({ length: 200 }, async () => await promises.stat('big/file1'))))
+    const finishedAt: Record<string, number> = {}
+    const started = Date.now()
+    const read = promises.readFile('big/file1').then(() => { finishedAt['read'] = Date.now() - started })
+    await vi.advanceTimersByTimeAsync(100)
+    const stats = Promise.all(Array.from({ length: 5 }, async () => await promises.stat('big/file1'))).then(() => { finishedAt['stats'] = Date.now() - started })
+    await finished(stats)
+    await finished(read)
+    expect(finishedAt['stats']).toBeLessThan(1000)
+    expect(finishedAt['read']).toBeGreaterThanOrEqual(10_000)
+  })
+
+  it('fails every call, within the schedule of the first, when the limiter never admits another', async () => {
+    const { tree } = wideFolder(100)
+    const broker = budgetedBroker(tree)
+    const { promises } = await loadWith(broker)
+    broker.jamStatsAfter(0)
+    const started = Date.now()
+    const settled = Promise.allSettled(Array.from({ length: 20 }, async (_, index) => await promises.stat(`big/file${String(index * 3 + 1)}`)))
+    const done = await finished(settled)
+    expect(done.status).toBe('fulfilled')
+    const results = (done as PromiseFulfilledResult<Array<PromiseSettledResult<unknown>>>).value
+    expect(results.map((each) => (each as PromiseRejectedResult).reason?.code)).toEqual(Array.from({ length: 20 }, () => 'limit'))
+    // One call goes through its thirteen pauses (about 4.4 s); the 19 refused before it ask once more and fail.
+    expect(Date.now() - started).toBeLessThan(6000)
+  })
+
+  it('refuses a guarded call made from inside a guarded call, which could never be answered', async () => {
+    await loadWith(budgetedBroker(wideFolder(3).tree))
+    const { guarded } = await import('../paths.js')
+    await expect(guarded(async () => await guarded(async () => 1))).rejects.toThrow(/inside a guarded call/)
   })
 })
