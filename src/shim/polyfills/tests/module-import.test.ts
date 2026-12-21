@@ -1,0 +1,178 @@
+// Run-time `import()` beside Node's: what a specifier resolves to, what each kind of module gives, the order modules
+// evaluate in, and the error each refusal is.
+
+import { describe, expect, it } from 'vitest'
+import { importInShim, importSides } from '../../tests/support/import-sides.js'
+
+const { compare } = importSides()
+
+/** A scenario step: what an import gave, or the error it was refused with. */
+const SHOW = `const show = async (specifier, options) => {
+  try {
+    const m = await imp(specifier, options)
+    return { keys: Object.keys(m), default: typeof m.default === 'function' ? 'fn ' + m.default.name : m.default }
+  } catch (error) {
+    return { name: error.constructor.name, code: error.code, message: error.message }
+  }
+}`
+
+describe('what a specifier gives', () => {
+  it('reads each format, and refuses what Node refuses with its words', async () => {
+    await compare({
+      files: {
+        'c.cjs': 'exports.x = 1; exports.y = 2',
+        'd.json': '{"k":1}',
+        'e.mjs': 'export const v = 1; export default function () {}; export class K {}',
+        'x.txt': 'a',
+        'ty.ts': 'export const q: number = 3',
+        'det.js': 'export const z = 1',
+        'plain.js': 'module.exports = 7',
+        'typed/package.json': '{"type":"module"}',
+        'typed/a.js': 'export default "typed"',
+        'node_modules/cj/package.json': '{"name":"cj","main":"i.js"}',
+        'node_modules/cj/i.js': 'exports.a = 1; exports.b = 2',
+        'node_modules/es/package.json': '{"name":"es","type":"module","exports":{".":{"import":"./i.js","require":"./no.cjs"},"./sub/*":"./sub/*.js"}}',
+        'node_modules/es/i.js': 'export const here = true',
+        'node_modules/es/sub/one.js': 'export default 1',
+        'from.mjs': `import cj from 'cj'; import { here } from 'es'; import one from 'es/sub/one'; export default [cj, here, one]`
+      },
+      body: `${SHOW}
+        const out = []
+        for (const name of ['c.cjs', 'e.mjs', 'ty.ts', 'det.js', 'plain.js', 'typed/a.js', 'from.mjs', 'd.json', 'x.txt', 'nothing.mjs', 'typed', 'e.mjs?again']) out.push(await show(at(name)))
+        out.push(await show(at('d.json'), { with: { type: 'json' } }))
+        out.push(await show(at('e.mjs'), { with: { type: 'json' } }))
+        out.push(await show(at('d.json'), { with: { other: '1' } }))
+        for (const name of ['data:text/javascript,export default 5', 'data:text/plain,1', 'data:application/json,{}', 'node:nothing', 'ftp://x/y']) out.push(await show(name))
+        out.push(await show('data:application/json,[1]', { with: { type: 'json' } }))
+        return out`
+    })
+  })
+
+  it('gives a builtin with its names, and the instance require() gives', async () => {
+    await compare({
+      files: { 'one.mjs': "import path, { join } from 'node:path'; import fs from 'fs'; export default [typeof path.join, typeof join, typeof fs.readFile]" },
+      body: `const m = await imp('node:path')
+        const again = await imp('path')
+        return [m === again, typeof m.join, m.default.join === m.join, (await imp(at('one.mjs'))).default]`
+    })
+  })
+
+  it('has the meta of its file', async () => {
+    await compare({
+      files: {
+        'meta.mjs': "export default [import.meta.url, import.meta.filename, import.meta.dirname, import.meta.main, import.meta.resolve('./other.mjs'), import.meta.resolve('node:fs'), Object.keys(import.meta).sort()]",
+        'other.mjs': ''
+      },
+      body: "return (await imp(at('meta.mjs'))).default"
+    })
+  })
+})
+
+describe('linking and evaluation', () => {
+  it('keeps bindings live, and reads them through a re-export, a star and a shorthand', async () => {
+    await compare({
+      files: {
+        'count.mjs': 'export let n = 0; export function up () { n += 1 }\nexport let other = "o"',
+        'mid.mjs': "export * from './count.mjs'; export { n as renamed } from './count.mjs'; export * as all from './count.mjs'; import { up } from './count.mjs'; export { up as again }",
+        'main.mjs': `import { n, up, renamed, again, all } from './mid.mjs'
+import * as ns from './mid.mjs'
+const before = [n, renamed]
+up()
+again()
+const object = { n, renamed, [n]: n }
+function local (n) { return n }
+{ const up = 1; before.push(up) }
+for (const renamed of [9]) before.push(renamed)
+export default [before, n, renamed, object, all.n, local(5), Object.keys(ns), \`\${n}\`, typeof up]
+let threw
+try { again = 1 } catch (error) { threw = error.constructor.name }
+export { threw }`
+      },
+      body: "const m = await imp(at('main.mjs')); return [m.default, m.threw]"
+    })
+  })
+
+  it('hoists functions through a cycle and leaves a binding not yet made in its dead zone', async () => {
+    await compare({
+      files: {
+        'a.mjs': "import { g, seen } from './b.mjs'; export function f () { return 'f' } export const A = 'A'; export const r = [g(), seen]; export default function () {}",
+        'b.mjs': "import last, { f, A } from './a.mjs'; export function g () { return f() } export let seen; try { A } catch (error) { seen = error.constructor.name + ': ' + error.message } export const hoisted = typeof last + ' ' + last.name"
+      },
+      body: "return [(await imp(at('a.mjs'))).r, (await imp(at('b.mjs'))).hoisted]"
+    })
+  })
+
+  it('evaluates in Node order, a top-level await and its siblings included', async () => {
+    await compare({
+      files: {
+        't1.mjs': "(globalThis.order ??= []).push('t1 starts'); await new Promise((resolve) => setTimeout(resolve, 5)); globalThis.order.push('t1 ends')",
+        't2.mjs': "(globalThis.order ??= []).push('t2')",
+        'leaf.mjs': "globalThis.order.push('leaf')",
+        't3.mjs': "import './leaf.mjs'; globalThis.order.push('t3')",
+        't0.mjs': "import './t1.mjs'; import './t2.mjs'; import './t3.mjs'; globalThis.order.push('t0')"
+      },
+      body: "globalThis.order = []; await Promise.all([imp(at('t0.mjs')), imp(at('t0.mjs'))]); return globalThis.order"
+    })
+  })
+
+  it('keeps a module that threw failed with the same error, and refuses a name nothing exports before any runs', async () => {
+    await compare({
+      files: {
+        'bad.mjs': "globalThis.runs = (globalThis.runs ?? 0) + 1; throw new Error('boom')",
+        'uses.mjs': "import './bad.mjs'",
+        'side.mjs': "globalThis.ran = true; export const a = 1",
+        'c.cjs': 'exports.a = 1',
+        'miss.mjs': "import './side.mjs'; import { nope } from './side.mjs'",
+        'misscjs.mjs': "import { nope } from './c.cjs'",
+        'twice1.mjs': 'export const same = 1',
+        'twice2.mjs': 'export const same = 2',
+        'stars.mjs': "export * from './twice1.mjs'; export * from './twice2.mjs'",
+        'syntax.mjs': 'export const = 1',
+        'later.mjs': "export default await Promise.reject(new TypeError('late'))"
+      },
+      body: `globalThis.runs = 0; globalThis.ran = false
+        const caught = async (name) => { try { await imp(at(name)) } catch (error) { return error } }
+        const first = await caught('bad.mjs')
+        const second = await caught('bad.mjs')
+        const third = await caught('uses.mjs')
+        const miss = await caught('miss.mjs')
+        const late = await caught('later.mjs')
+        return [first === second, first === third, globalThis.runs, miss.constructor.name, miss.message, globalThis.ran,
+          (await caught('misscjs.mjs')).message, Object.keys(await imp(at('stars.mjs'))), (await caught('syntax.mjs')).constructor.name, late.message]`
+    })
+  })
+
+  it('imports from a module and from a CommonJS file it required, with import() inside each', async () => {
+    await compare({
+      files: {
+        'in.mjs': "export default 'in'",
+        'dyn.mjs': "export default async (name) => (await import(name)).default",
+        'dyn.cjs': "module.exports = async (name) => (await import(name)).default"
+      },
+      body: `const esm = (await imp(at('dyn.mjs'))).default
+        const cjs = (await imp(at('dyn.cjs'))).default
+        return [await esm('./in.mjs'), await cjs('./in.mjs'), await esm(at('in.mjs'))]`
+    })
+  })
+
+  it('links a WebAssembly module', async () => {
+    // (module (import "./given.mjs" "n" (func (result i32))) (func (export "twice") (result i32) call 0 call 0 i32.add))
+    const wasm = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 2, 17, 1, 11, 46, 47, 103, 105, 118, 101, 110, 46, 109, 106, 115, 1, 110, 0, 0, 3, 2, 1, 0, 7, 9, 1, 5, 116, 119, 105, 99, 101, 0, 1, 10, 9, 1, 7, 0, 16, 0, 16, 0, 106, 11])
+    await compare({
+      files: { 'w.wasm': wasm, 'given.mjs': 'export function n () { return 21 }' },
+      body: "const m = await imp(at('w.wasm')); return [Object.keys(m), m.twice()]"
+    })
+  })
+})
+
+describe('what stays the engine\'s', () => {
+  it('passes a relative specifier and an https URL to the engine\'s own import()', async () => {
+    for (const specifier of ['./chunk.js', '../x.js', 'https://site.example/x.js']) {
+      await expect(importInShim(specifier)).rejects.toMatchObject({ code: 'ENGINE', message: `engine: ${specifier}` })
+    }
+  })
+
+  it('tries the engine for a path or a bare name that is none of the app\'s files, and reports Node\'s error when it fails too', async () => {
+    for (const specifier of ['/assets/x.js', 'from-an-import-map']) await expect(importInShim(specifier)).rejects.toMatchObject({ code: 'ERR_MODULE_NOT_FOUND' })
+  })
+})

@@ -10,8 +10,8 @@ import { invalidArgType } from '../arg-errors.js'
 import { refuseShim } from '../errors.js'
 import { invalidValue } from '../fs/arguments.js'
 import { codedError } from '../node-errors.js'
-import { compileWrapper, makeRequire, type CjsRequire } from './cjs-loader.js'
-import { observeLoad } from './module-hooks.js'
+import { compileWrapper, makeRequire, stripBOM, type CjsRequire } from './cjs-loader.js'
+import { compileImports, observeLoad } from './module-hooks.js'
 import { debuglog } from './util.js'
 
 export interface ResolveOptions {
@@ -177,8 +177,12 @@ prototype._compile = function (this: Module, content: string, filename: string, 
       `require('${filename}') is an ES module, which a CommonJS require cannot evaluate here: import it`)
   }
   observeLoad(filename, content)
-  const compiled = compileWrapper(filename, content, wrapState.patched ? Module.wrap(content) : undefined)
+  // A text that a replaced `Module.wrap` builds goes to the engine as it is, its `import()` with it.
+  const rewritten = wrapState.patched ? undefined : compileImports.rewrite?.(stripBOM(content))
+  const compiled = compileWrapper(filename, rewritten ?? content, wrapState.patched ? Module.wrap(content) : undefined, rewritten === undefined ? [] : ['__ovImport'])
   const require: CjsRequire = makeRequire(this, Module)
   const exports = this.exports
-  return Reflect.apply(compiled, exports, [exports, require, this, filename, dirname(filename)])
+  const args = [exports, require, this, filename, dirname(filename)]
+  if (rewritten !== undefined) args.push(compileImports.from?.(filename))
+  return Reflect.apply(compiled, exports, args)
 }

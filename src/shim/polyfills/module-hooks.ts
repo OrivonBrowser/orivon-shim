@@ -16,6 +16,16 @@ export function observeLoad (filename: string, source: string): void {
   for (const observer of [...loadObservers]) observer(filename, source)
 }
 
+/**
+ * What a run-time module's own `import(...)` calls in place of the engine's: `rewrite` points each one of a CommonJS
+ * text at `__ovImport` (undefined for a text with none), and `from` answers that function for a file. module-import.ts
+ * fills both.
+ */
+export const compileImports: {
+  rewrite?: (content: string) => string | undefined
+  from?: (filename: string) => (specifier: unknown, options?: unknown) => Promise<unknown>
+} = {}
+
 /** The specifier resolved: `defaultResolve` while no hook is registered. `parentFilename` is the requiring file, if it has one. */
 export function resolveWithHooks (specifier: string, parentFilename: string | undefined, defaultResolve: (specifier: string) => string): string {
   return resolveThroughHooks(specifier, parentFilename, defaultResolve)
