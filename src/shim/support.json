@@ -2514,15 +2514,15 @@
         {
           "level": "different",
           "members": ["nextTick"],
-          "note": "Runs as a microtask, in order with promise continuations. `nextTick(nonFunction)` reports its `TypeError` later, where Node throws at once.",
-          "report": "runs as a microtask, in order with promises",
+          "note": "Runs after the promise reactions already chained and before the shim's next event, as in Node, so a listener attached after `await` hears an event sent on the next tick. A page cannot ask when its microtask queue is empty: the tick waits 64 microtasks, so a chain of more reactions than that lets it in early. At the top level of a script the order is an ES module's (reactions first), and in an event the browser delivers itself (a DOM event, a message of a port it was given) the reactions the listener chains run before the tick.",
+          "report": "a promise chain longer than 64 reactions lets a tick in",
           "absent": false
         },
         {
           "level": "different",
           "members": ["emitWarning"],
-          "note": "The `'warning'` event comes in a microtask, in order with promise continuations, as `nextTick` does here: a continuation queued before the call runs before the listener, where Node, from a CommonJS script's top level, runs the listener first (an ES module runs the continuation first, as here). There is no once-per-code deduplication here, and none in Node's own `emitWarning` either: a warning with a code prints each time it is emitted.",
-          "report": "the event runs as a microtask, in order with promises",
+          "note": "The `'warning'` event comes on the next tick, ordered as `nextTick` is here: at the top level of a script a continuation queued before the call runs before the listener, where Node, from a CommonJS script, runs the listener first (an ES module runs the continuation first, as here). There is no once-per-code deduplication here, and none in Node's own `emitWarning` either: a warning with a code prints each time it is emitted.",
+          "report": "at a script's top level, promise reactions run first",
           "absent": false
         },
         {
@@ -2712,7 +2712,7 @@
           "members": [
             "_debugEnd", "_debugProcess", "_getActiveHandles", "_getActiveRequests", "_tickCallback"
           ],
-          "note": "`_debugProcess` checks that it was given a pid and signals nothing, and `_debugEnd` does nothing: there is no inspector. `_getActiveHandles` and `_getActiveRequests` return the owners of what a module registered, as `getActiveResourcesInfo` does, and no timer. `_tickCallback` does nothing: the tick queue is the microtask queue, which a script cannot drain by hand.",
+          "note": "`_debugProcess` checks that it was given a pid and signals nothing, and `_debugEnd` does nothing: there is no inspector. `_getActiveHandles` and `_getActiveRequests` return the owners of what a module registered, as `getActiveResourcesInfo` does, and no timer. `_tickCallback` runs the queued ticks, where Node's also runs the microtasks, which a script cannot do.",
           "report": "no inspector, and only what the shim started",
           "absent": false
         },
