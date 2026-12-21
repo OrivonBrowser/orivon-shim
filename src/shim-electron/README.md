@@ -135,12 +135,26 @@ every other command by name (`web-contents-debugger.ts`).
 one file for each export in `support-rows/<export>.ts`, joined in the order of `support.json` by `support-rows.ts`,
 with `support-row.ts` for the shape of a row and `support-rows/shared.ts` for sentences two exports share. The rows are the source of the `electron.*` modules of [`support.json`](../shim/support.json).
 
+**What the shim itself draws goes in one layer (`page-layer.ts`)**, a leaf any part may use: see Design notes, "page
+layer".
+
+**What Electron does where its type file does not say is measured, and committed.** Each case of `tests/facts/*.cjs`
+runs in a real Electron (`scripts/record-electron-facts.ts`) and its answer is kept in `scripts/data/electron-facts.json`,
+which a test of the shim reads.
+
 **Tests.** `tests/support/seam-fakes.ts` holds a fake of each part; a part's own test passes its neighbours' fakes where
 the real ones would go. `tests/seams.test.ts` composes the fakes and runs one app start through them, so the order
 `seams.ts` states is the order a test sees. `tests/support/real-page.ts` starts the runtime of a page with no boot over
 the real parts, in a realm the test builds; a test of what `electron` answers as a whole goes through it.
 
 ## Design notes
+
+**Page layer (`page-layer.ts`).** A dialog, a menu or a painted window is drawn by the shim in a host element with a
+closed shadow root, so the app's styles and queries do not reach it, and put in the browser's top layer, which no
+`z-index` of a view or of the app stands over. Styles are constructed stylesheets (`adoptedStyleSheets`), since a
+page's policy drops a `<style>` element. A modal makes the page behind it inert, so anything opened over one goes inside
+it. Its key and pointer events stop at its own element; a capture listener of the app's on `window` or `document` still
+sees them, the event passing there first.
 
 **One `ElectronShimError` with a closed `reason` union** (`errors.ts`), not a class per refusal:
 every refusal needs the same name, reason and message, and the package's exit criterion is that an
