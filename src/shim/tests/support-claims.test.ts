@@ -249,10 +249,13 @@ describe('where a member works but not as Node does', () => {
     expect(readable.closed).toBe(false)
   })
 
-  it('stream\'s classes word a few refusals as Node 18 did, where Node 24 words them otherwise', () => {
+  it('stream\'s classes word a few refusals as Node 18 did, where Node 24 words them otherwise, and a chunk is no longer one of them', () => {
     const refusal = (kit: typeof nodeStream): string => { try { new kit.Writable({ write (_c, _e, done) { done() } }).write(5 as never); return '' } catch (error) { return (error as Error).message } }
     expect(refusal(nodeStream)).toMatch(/Buffer, TypedArray, or DataView/)
-    expect(refusal(pageStream)).toMatch(/Buffer or Uint8Array/)
+    expect(refusal(pageStream)).toBe(refusal(nodeStream))
+    // What stays Node 18's: the callback `map` is given.
+    const mapRefusal = (kit: typeof nodeStream): string => { try { (kit.Readable.from([1]) as unknown as { map: (fn: unknown) => unknown }).map('x'); return '' } catch (error) { return (error as Error).message } }
+    expect(mapRefusal(nodeStream)).not.toBe(mapRefusal(pageStream))
   })
 
   it('EventEmitter words the error of an unheard \'error\' event with util.inspect, which writes a settled Promise otherwise than Node, and its row says so', async () => {

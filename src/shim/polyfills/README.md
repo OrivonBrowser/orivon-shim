@@ -478,3 +478,26 @@ strings and every one-byte and two-byte input.
 the one call that answers within the call is a synchronous `XMLHttpRequest`. A Window reads the bytes as
 `x-user-defined` text, since it refuses a binary response type to a synchronous request; a Worker asks for an
 `ArrayBuffer`. A URL the platform cannot read answers `undefined`, as Node does for a URL it does not know.
+
+**A stream's chunks and the callbacks of its writes are Node 24.11.1's** ([`stream-chunks.ts`](stream-chunks.ts)):
+readable-stream 4 keeps Node 18's rules, so `Writable#write`, `end`, `Readable#push` and `unshift` are wrapped on the package's own
+classes (`Duplex` holds copies of `write` and `end`, which are wrapped too). A stream that is not in object mode takes a
+string, a Buffer, or any view of an ArrayBuffer (a TypedArray or a DataView, written as the Buffer over the same memory) and
+refuses the rest with Node's `ERR_INVALID_ARG_TYPE` and its words, thrown by a write and reported through the stream's error path by
+a push. The callback of a write, and the one of `end`, is called with `null` where the package calls it with nothing. The
+package's other errors stay its own class (`error.constructor.name` is `NodeError`), which the `stream` row of
+[`../support.json`](../support.json) states. `tests/stream-chunk-checks.test.ts` runs Node's streams beside the page's, and
+`tests/stream-chunk-bundle.test.ts` does it from a page bundle, plain and minified.
+
+**`setTimeout` and `setImmediate` carry `util.promisify`'s form, as Node's do.** Under `Symbol.for('nodejs.util.promisify.custom')`
+each has an enumerable getter that answers the `timers/promises` function of the same name, so `promisify(setTimeout)(20, 'v')`
+resolves with `'v'` and is `timers/promises`' own `setTimeout`. The page's own functions ([`../globals.ts`](../globals.ts)) read it
+from a slot that `timers/promises` fills as it loads ([`process-slots.ts`](process-slots.ts)), which `util` imports for that reason; the
+forwarders of `require('timers')` ([`timers.ts`](timers.ts)) carry the getter directly. A realm that loaded neither module answers
+`undefined`, and `promisify` then wraps the function as it wraps any other. `tests/timers-promisify.test.ts` holds both to Node's descriptor and
+answers.
+
+**A console context is an object shaped as V8's.** [`console.ts`](console.ts) answers the page console's own `context(name)`
+when it has one, which in Chromium is Node's 22 members in Node's order (`dirXml` spelled as Node spells it). A console with none gets an
+object of the same members whose prototype is an empty object of its own, each a method of length 1 with no `prototype`, calling the
+global console (`tests/console-global.test.ts`).

@@ -345,11 +345,9 @@ describe('Writable', () => {
     })
   })
 
-  it('the refusal of a chunk of the wrong type is worded as Node 18 worded it', async () => {
+  it('the refusal of a chunk of the wrong type is worded as Node 24 words it (stream-chunk-checks.test.ts has the rest)', async () => {
     const refusal = (kit: Kit): unknown => { try { new kit.Writable({ write (_c, _e, done) { done() } }).write(5 as never); return 'accepted' } catch (error) { return described(error) } }
-    await differs(refusal,
-      ['TypeError', 'ERR_INVALID_ARG_TYPE', 'The "chunk" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received type number (5)'],
-      ['TypeError', 'ERR_INVALID_ARG_TYPE', 'The "chunk" argument must be of type string or an instance of Buffer or Uint8Array. Received type number (5)'])
+    expect(await same(refusal)).toEqual(['TypeError', 'ERR_INVALID_ARG_TYPE', 'The "chunk" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received type number (5)'])
   })
 
   it('end(), destroy() while writing, and the errors of a final callback', async () => {
