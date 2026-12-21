@@ -53,11 +53,6 @@ export function secretKeyArgument (key: unknown): unknown {
   return isKeyObject(key) ? Buffer.from(secretKeyBytes(key)) : key
 }
 
-type Call<F> = F extends (...args: infer A) => infer R ? (...args: A) => R : never
-
-export const createHmac: Call<typeof cryptoBrowserify.createHmac> = (algorithm, key, options) =>
-  cryptoBrowserify.createHmac(algorithm, secretKeyArgument(key) as typeof key, options)
-
 export const createCipheriv = ((algorithm: string, key: unknown, ...rest: unknown[]) =>
   Reflect.apply(cryptoBrowserify.createCipheriv, undefined, [algorithm, secretKeyArgument(key), ...rest])) as typeof cryptoBrowserify.createCipheriv
 

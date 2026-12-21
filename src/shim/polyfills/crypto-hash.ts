@@ -1,12 +1,12 @@
-// `crypto.hash(algorithm, input[, options])`, Node 24's one-shot digest: its argument checks and errors, over the
-// page's `createHash`, so it computes the digests `createHash` does, as slowly. An algorithm `createHash` lacks (the SHA-3
-// family, the SHAKE functions, BLAKE2, `sha512-256`) is refused in the words Node uses for a name it does not know.
+// `crypto.hash(algorithm, input[, options])`, Node 24's one-shot digest: its argument checks and errors over the digests
+// of `createHash` (crypto-kdf-digests.ts), computed as slowly.
 
 import { Buffer } from 'buffer'
-import cryptoBrowserify from 'crypto-browserify'
 import { inspectedString, invalidArgType, outOfRangeError } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
 import { encodeKnown, isEncodingName } from './crypto-bytes.js'
+import { RunningDigest, unsupportedDigest } from './crypto-digest.js'
+import { digestNamed } from './crypto-kdf-digests.js'
 
 const OUTPUT_LENGTH_MAX = 0xFFFF_FFFF
 
@@ -53,17 +53,14 @@ export function hash (algorithm: string, input: string | ArrayBufferView, option
   const encoding = outputEncodingOf(encodingGiven)
   const outputLength = lengthGiven === undefined ? undefined : checkOutputLength(lengthGiven)
 
-  let hasher: ReturnType<typeof cryptoBrowserify.createHash>
-  try {
-    hasher = cryptoBrowserify.createHash(algorithm)
-  } catch {
-    throw new Error(`Digest method ${algorithm} is not supported`)
-  }
-  const bytes = typeof input === 'string' ? Buffer.from(input, 'utf8') : Buffer.from(input.buffer as ArrayBuffer, input.byteOffset, input.byteLength)
-  const digest = hasher.update(bytes).digest()
-  // None of the algorithms createHash has takes a length of its own: the one it gives is the only one.
-  if (outputLength !== undefined && outputLength !== digest.length) {
+  const found = digestNamed(algorithm)
+  if (found === undefined) throw new Error(`Digest method ${algorithm} is not supported`)
+  // With a length asked for, Node's error comes without OpenSSL's stack.
+  if (found.xof === undefined && found.hash === undefined) throw unsupportedDigest(outputLength === undefined || outputLength === found.size ? 'full' : 'none')
+  if (found.xof === undefined && outputLength !== undefined && outputLength !== found.size) {
     throw new Error(`Output length ${String(outputLength)} is invalid for ${algorithm}, which does not support XOF`)
   }
-  return encodeKnown(digest, encoding)
+  const running = RunningDigest.hash(found, outputLength)
+  running.update(typeof input === 'string' ? Buffer.from(input, 'utf8') : new Uint8Array(input.buffer, input.byteOffset, input.byteLength))
+  return encodeKnown(running.digest(), encoding)
 }
