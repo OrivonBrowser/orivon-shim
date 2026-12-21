@@ -6,6 +6,7 @@
 
 import { Buffer } from 'buffer'
 import { decode } from '../encoding.js'
+import { codedError } from '../node-errors.js'
 import { nodeModule } from './module-proxy.js'
 
 const TEXT_DECODER_LABELS: Readonly<Record<string, string>> = {
@@ -37,7 +38,9 @@ const internals = new WeakMap<object, DecoderInternals>()
 export const StringDecoder = function StringDecoder (this: object, encoding = 'utf8'): void {
   const lower = encoding.toLowerCase()
   const label = TEXT_DECODER_LABELS[lower]
-  if (label === undefined) decode(new Uint8Array(0), lower)
+  if (label === undefined) {
+    try { decode(new Uint8Array(0), lower) } catch { throw codedError(TypeError, 'ERR_UNKNOWN_ENCODING', `Unknown encoding: ${encoding}`) }
+  }
   Object.defineProperty(this, 'encoding', { value: lower === 'utf-8' ? 'utf8' : lower, enumerable: true, writable: true, configurable: true })
   internals.set(this, { text: label === undefined ? undefined : new TextDecoder(label), pending: new Uint8Array(0) })
 } as unknown as StringDecoderConstructor

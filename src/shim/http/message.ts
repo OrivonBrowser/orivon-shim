@@ -8,7 +8,7 @@
 // it the broker's credit window, instead of buffering the whole body here.
 //
 // autoDestroy/emitClose are explicit for the same reason as
-// net/socket.ts's: readable-stream 3 defaults autoDestroy to false.
+// net/socket.ts's: the lifecycle holds under whichever `stream` it is built on.
 
 import { Readable, type Duplex } from 'stream'
 import { combineHeaders, type ParsedResponseHead } from './parser.js'
@@ -108,7 +108,7 @@ export class IncomingMessage extends Readable {
     return this
   }
 
-  /** Idempotent, as Node's is: readable-stream 3 re-emits 'error' on a second errored destroy. */
+  /** Idempotent, as Node's is: a second destroy, with an error or not, does nothing. */
   override destroy (error?: Error): this {
     if (this.destroyed) return this
     return super.destroy(error)

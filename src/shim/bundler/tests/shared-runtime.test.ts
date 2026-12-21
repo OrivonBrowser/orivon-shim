@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parse } from 'acorn'
 import esbuild from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { RUNTIME_GLOBAL } from '../../../shim-electron/seams.js'
@@ -60,7 +61,9 @@ describe('the shared-runtime entry', () => {
   it('is one classic script that names no path of the machine that built it', () => {
     expect(script.startsWith('"use strict";\n(() => {') || script.startsWith('(() => {')).toBe(true)
     expect(script).not.toContain(REPOSITORY_ROOT.replace(/[\\/]$/, ''))
-    expect(script).not.toContain('import.meta')
+    // A classic script holds no module syntax, `import.meta` included: it parses as a script. A search for the text
+    // would find the parser's own error messages, which name the construct in strings.
+    expect(() => parse(script, { ecmaVersion: 'latest', sourceType: 'script' })).not.toThrow()
   })
 
   it("composes the runtime from the boot's env as it loads, and gives it every built-in and nothing under another name", () => {

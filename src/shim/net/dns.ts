@@ -5,6 +5,7 @@
 
 import { refusingProxy } from '../unimplemented.js'
 import { refuseShim } from '../errors.js'
+import { otherDnsMember } from './module-refusals.js'
 import { DNS_CONSTANTS, ERROR_CODES } from './dns-constants.js'
 import { getDefaultResultOrder, setDefaultResultOrder } from './dns-order.js'
 import { lookup, lookupPromise } from './dns-lookup.js'
@@ -13,7 +14,7 @@ import { PromisesResolver, Resolver, callbackMembers, lookupService, lookupServi
 export { ADDRCONFIG, ALL, V4MAPPED, NODATA, FORMERR, SERVFAIL, NOTFOUND, NOTIMP, REFUSED, BADQUERY, BADNAME, BADFAMILY, BADRESP, CONNREFUSED, TIMEOUT, EOF, FILE, NOMEM, DESTRUCTION, BADSTR, BADFLAGS, NONAME, BADHINTS, NOTINITIALIZED, LOADIPHLPAPI, ADDRGETNETWORKPARAMS, CANCELLED } from './dns-constants.js'
 export { getDefaultResultOrder, setDefaultResultOrder } from './dns-order.js'
 export { Resolver, lookupService, setServers } from './dns-resolver.js'
-export { lookup, lookupPromise } from './dns-lookup.js'
+export { lookup } from './dns-lookup.js'
 export type { LookupOptions, LookupResult } from './dns-lookup.js'
 
 /** The module's own `getServers`, `resolve`, `resolve4`, ..., `reverse`: each is the call of a resolver made on the default resolver, which has no server until `setServers`. */
@@ -38,14 +39,6 @@ export const promises = refusingProxy({
   ...ERROR_CODES,
   ...promiseMembers
 }, otherDnsPromisesMember)
-
-/** A name `dns` does not hold: Node's own `dns` has no such member either, so a read of it is named, as every unknown member of a built module is. */
-export function otherDnsMember (prop: string) {
-  return refuseShim(
-    `dns.${prop}`, 'unimplemented',
-    `dns.${prop} is not a member of Node's dns: the module holds every member Node's does, and this name is none of them.`
-  )
-}
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/dns.js'

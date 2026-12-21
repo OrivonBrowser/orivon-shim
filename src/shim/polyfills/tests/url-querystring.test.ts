@@ -5,7 +5,8 @@ import * as nodeQuerystring from 'node:querystring'
 import { StringDecoder as NodeStringDecoder } from 'node:string_decoder'
 import * as nodeUrl from 'node:url'
 import { describe, expect, it } from 'vitest'
-import querystring from '../querystring.js'
+import { Buffer as ShimBuffer } from '../buffer.js'
+import querystring, { unescapeBuffer } from '../querystring.js'
 import { StringDecoder } from '../string-decoder.js'
 import url, { fileURLToPath, format, parse, pathToFileURL, resolve, Url, URL as ShimURL, URLSearchParams as ShimURLSearchParams } from '../url.js'
 
@@ -22,8 +23,15 @@ describe('url', () => {
     expect(fileURLToPath(pathToFileURL(path).href)).toBe(path)
   })
 
+  it.each(['C:\\orivon\\app\\a b.txt', '\\\\nas\\share\\x%y#?'])('fileURLToPath/pathToFileURL round-trip the Windows path %s as Node does', (path) => {
+    expect(pathToFileURL(path, { windows: true }).href).toBe(nodeUrl.pathToFileURL(path, { windows: true }).href)
+    expect(fileURLToPath(pathToFileURL(path, { windows: true }), { windows: true })).toBe(path)
+    expect(fileURLToPath(pathToFileURL(path, { windows: true }).href, { windows: true })).toBe(nodeUrl.fileURLToPath(nodeUrl.pathToFileURL(path, { windows: true }), { windows: true }))
+  })
+
   it('fileURLToPath refuses a non-file URL', () => {
     expect(() => fileURLToPath('https://example.com/x')).toThrow(expect.objectContaining({ code: 'ERR_INVALID_URL_SCHEME' }))
+    expect(() => fileURLToPath('https://example.com/x', { windows: true })).toThrow(expect.objectContaining({ code: 'ERR_INVALID_URL_SCHEME' }))
   })
 
   it.each([
@@ -38,7 +46,13 @@ describe('url', () => {
     "http://h/it's",
     '/rel path?x=1 2',
     'http://h/a%20b',
-    'javascript:alert("a b")'
+    'javascript:alert("a b")',
+    'http://münchen.de/straße?q=ü#frag',
+    'http://MÜNCHEN.DE:8080/',
+    'http://xn--mnchen-3ya.de/',
+    'http://[::1]:80/x',
+    'http://[2001:DB8::1]/a?b#c',
+    '//[::1]/relative-to-scheme'
   ])('legacy parse(%s) matches Node', (input) => {
     const ours = parse(input)
     const node = nodeUrl.parse(input)
@@ -80,7 +94,10 @@ describe('url', () => {
     ['http://example.com/', '/one'],
     ['http://example.com/one', '/two'],
     ['http://example.com/a/b', '../c'],
-    ['one/two', 'three']
+    ['one/two', 'three'],
+    ['/one/two/three', '../../../../four'],
+    ['http://example.com/a', '../../../b'],
+    ['a/b', '../../../c']
   ])('resolve(%s, %s) matches Node', (from, to) => {
     expect(resolve(from, to)).toBe(nodeUrl.resolve(from, to))
   })
@@ -90,6 +107,17 @@ describe('url', () => {
     expect(format(parts)).toBe(nodeUrl.format(parts))
     expect(format(new URL('https://example.com/y?b=2'))).toBe('https://example.com/y?b=2')
     expect(url.format('https://example.com/z')).toBe('https://example.com/z')
+  })
+
+  it.each([
+    [{ auth: false }],
+    [{ fragment: false }],
+    [{ search: false }],
+    [{ unicode: true }],
+    [{ unicode: true, auth: false, fragment: false, search: false }]
+  ])('format of a URL with the options %j matches Node', (options) => {
+    const target = new URL('http://user:pass@xn--mnchen-3ya.de:8080/a?b=c#d')
+    expect(format(target, options)).toBe(nodeUrl.format(target, options))
   })
 })
 
@@ -109,6 +137,40 @@ describe('querystring', () => {
     expect(querystring.unescape('a%20b')).toBe('a b')
     expect(querystring.decode).toBe(querystring.parse)
     expect(querystring.encode).toBe(querystring.stringify)
+  })
+
+  /** Node's `unescapeBuffer`, which its type declarations leave out. */
+  const nodeUnescapeBuffer = (nodeQuerystring as unknown as { unescapeBuffer: (text: string, decodeSpaces?: boolean) => Uint8Array }).unescapeBuffer
+
+  const ESCAPED_TEXTS = [
+    '', '%', '%4', '%zz', '%e2%82%ac', '+', 'a+b%20c', '%4g', 'a%', 'a%4', '%%41', '%E2%82', 'a%2', '%25', '%2525', '%41%', '%%', '%%%', '+%2B+', '%2b%2B', '%00', '%ff%FF', '%C3%28',
+    '\u00e9\u20ac\ud83d\ude00', '%41\u00e9', '\u20ac%zz', '\ud83d\ude00%', 'a=1&b=%zz&c=\u00e9%41', '\u0100', '\uff41%41'
+  ]
+
+  it('unescapeBuffer decodes to the same bytes as Node, malformed escapes and wide characters included, under every decodeSpaces', () => {
+    for (const text of ESCAPED_TEXTS) {
+      for (const decodeSpaces of [undefined, false, true]) {
+        const ours = querystring.unescapeBuffer(text, decodeSpaces)
+        expect([...ours], `${JSON.stringify(text)} ${String(decodeSpaces)}`).toEqual([...nodeUnescapeBuffer(text, decodeSpaces)])
+        expect(ours).toBeInstanceOf(ShimBuffer)
+      }
+    }
+    expect([...querystring.unescapeBuffer('a+', 1 as never)]).toEqual([...nodeUnescapeBuffer('a+', 1 as never)])
+  })
+
+  it('unescapeBuffer is a Buffer of this package, and the member of the default export', () => {
+    expect(querystring.unescapeBuffer('%e2%82%ac').toString()).toBe('\u20ac')
+    expect(querystring.unescapeBuffer('a+b', true).toString()).toBe('a b')
+    expect(typeof querystring.unescapeBuffer).toBe('function')
+    expect(unescapeBuffer).toBe(querystring.unescapeBuffer)
+    expect(querystring.unescapeBuffer.length).toBe(nodeUnescapeBuffer.length)
+  })
+
+  it('unescapeBuffer refuses what is not a string the way a Buffer of that length does, as Node does', () => {
+    for (const value of [null, undefined, 1]) {
+      expect(() => querystring.unescapeBuffer(value as never)).toThrow(TypeError)
+      expect(() => nodeUnescapeBuffer(value as never)).toThrow(TypeError)
+    }
   })
 })
 

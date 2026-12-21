@@ -34,14 +34,24 @@ declare module 'crypto-browserify' {
 declare module 'browserify-zlib' {
   import type * as zlib from 'node:zlib'
   const browserifyZlib: Pick<typeof zlib,
-    'constants' | 'createDeflate' | 'createInflate' | 'createDeflateRaw' | 'createInflateRaw' | 'createGzip' |
+    'createDeflate' | 'createInflate' | 'createDeflateRaw' | 'createInflateRaw' | 'createGzip' |
     'createGunzip' | 'createUnzip' | 'deflate' | 'deflateSync' | 'gzip' | 'gzipSync' | 'deflateRaw' | 'deflateRawSync' |
     'unzip' | 'unzipSync' | 'inflate' | 'inflateSync' | 'gunzip' | 'gunzipSync' | 'inflateRaw' | 'inflateRawSync' |
     'Deflate' | 'Inflate' | 'Gzip' | 'Gunzip' | 'DeflateRaw' | 'InflateRaw' | 'Unzip'>
   export default browserifyZlib
 }
 
-declare module 'stream-browserify' {
+declare module 'readable-stream/lib/stream.js' {
   import stream = require('node:stream')
-  export = stream
+  /** Node's module object: what @types/node leaves off it is added here. */
+  const streams: typeof stream & {
+    compose: (...streams: unknown[]) => stream.Duplex
+    destroy: (stream: unknown, error?: Error | null) => void
+    isDestroyed: (stream: unknown) => boolean
+    isDisturbed: (stream: unknown) => boolean
+    _isArrayBufferView: typeof ArrayBuffer.isView
+    _isUint8Array: (value: unknown) => boolean
+    _uint8ArrayToBuffer: (chunk: Uint8Array) => Buffer
+  }
+  export = streams
 }
