@@ -364,9 +364,10 @@ describe('tty.WriteStream.prototype.getColorDepth and hasColors, beside Node 24'
   })
 
   it('answers a page with no terminal variables as a terminal of two colours', () => {
-    expect(tty.WriteStream.prototype.getColorDepth({})).toBe(1)
-    expect(tty.WriteStream.prototype.hasColors(2, {})).toBe(true)
-    expect(tty.WriteStream.prototype.hasColors(3, {})).toBe(false)
+    // The page's process says linux, where this test's own process is the host's (support/linux-host.ts).
+    expect(asLinuxHost(() => tty.WriteStream.prototype.getColorDepth({}))).toBe(1)
+    expect(asLinuxHost(() => tty.WriteStream.prototype.hasColors(2, {}))).toBe(true)
+    expect(asLinuxHost(() => tty.WriteStream.prototype.hasColors(3, {}))).toBe(false)
   })
 })
 
