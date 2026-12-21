@@ -363,6 +363,8 @@ function normalizedEither (given: unknown, first: TableOperation, second: TableO
   }
 }
 
+Object.defineProperty(SubtleCrypto, 'name', { value: 'SubtleCrypto' })
+
 export const subtle = new SubtleCrypto(TOKEN)
 
 function guard (self: unknown): void {
