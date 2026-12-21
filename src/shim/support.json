@@ -2316,10 +2316,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["MessagePort"],
-          "note": "Node's shape over the platform's port. What reaches a port nobody listens to or reads goes with the port when it is handed on, as in Node; a message a started port, or one `receiveMessageOnPort` has read, had taken from the platform and not yet delivered stays behind. A port whose other end closed keeps what reached it and delivers it, then emits `'close'` once nothing unread is left, as in Node; a port whose other end is in another thread hears that the end closed only from the platform's own `close` event, which Chromium fires with its MessagePortCloseEvent feature (Electron turns it on), so where it is off that port delivers the messages and never emits `'close'`.",
-          "report": "undelivered messages of a started port stay when handed on",
+          "note": "Node's shape over the platform's port. What reached a port and was not read goes with it when it is handed on, as in Node, and the holder it left hears `'close'`. A started port that had already read messages cannot give them back to the platform, so it hands on a new channel's end, posts them into it and relays both ways: the thread that handed it on stays alive until one end closes, and ending that thread ends the port. A port whose other end closed keeps what reached it and delivers it, then emits `'close'` once nothing unread is left, as in Node; a port whose other end is in another thread hears that the end closed only from the platform's own `close` event, which Chromium fires with its MessagePortCloseEvent feature (Electron turns it on), so where it is off that port delivers the messages and never emits `'close'`.",
+          "report": "a port handed on with read messages keeps its thread",
           "absent": false
         },
         {

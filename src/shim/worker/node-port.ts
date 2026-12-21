@@ -43,6 +43,8 @@ import { Fifo } from './fifo.js'
 import { FORK_LIVENESS_SYMBOL } from './symbols.js'
 
 const INTERNAL = Symbol('orivon.node-message-port')
+/** The method a transfer calls on the wrapper it took the port from: a symbol every copy of this module shares, as the wrapper may be another copy's. */
+const LEFT = Symbol.for('orivon.node-message-port.left')
 
 /**
  * What every copy of this module in a realm shares: the wrapper of each web port, the set of wrappers, and the ports
@@ -91,7 +93,10 @@ export function transferredAway (list: readonly unknown[]): void {
   for (const item of list) {
     // A web port in the list that has a wrapper is that wrapper's port leaving.
     const wrapper = wrapperOf(item) ?? (typeof item === 'object' && item !== null ? wrappers.get(item as MessagePort) : undefined)
-    if (wrapper !== undefined) registry.transferred.add(wrapper)
+    if (wrapper !== undefined) {
+      registry.transferred.add(wrapper)
+      wrapper[LEFT]()
+    }
   }
 }
 
@@ -130,15 +135,29 @@ function nextTask (task: () => void): void {
   bell.port2.postMessage(null)
 }
 
-/** Every web port in a cloned message, at any depth: they must be named in a transfer list to travel again. */
-function portsIn (value: unknown, found: Set<MessagePort> = new Set(), seen: Set<object> = new Set()): MessagePort[] {
-  if (typeof value !== 'object' || value === null || seen.has(value)) return [...found]
+/** What can travel only in a transfer list, so a clone that holds one is posted again only when it is named there. */
+function onlyTransfers (value: object): boolean {
+  return value instanceof MessagePort ||
+    (typeof ReadableStream === 'function' && value instanceof ReadableStream) ||
+    (typeof WritableStream === 'function' && value instanceof WritableStream) ||
+    (typeof TransformStream === 'function' && value instanceof TransformStream) ||
+    (typeof OffscreenCanvas === 'function' && value instanceof OffscreenCanvas)
+}
+
+/** Every such value in a cloned message, at any depth. Bytes are copied, not entered: a typed array has an entry for each element. */
+function transferablesIn (value: unknown, found: Set<Transferable> = new Set(), seen: Set<object> = new Set()): Transferable[] {
+  if (typeof value !== 'object' || value === null || seen.has(value) || ArrayBuffer.isView(value)) return [...found]
   seen.add(value)
-  if (value instanceof MessagePort) { found.add(value); return [...found] }
-  if (value instanceof Map) for (const [key, item] of value) { portsIn(key, found, seen); portsIn(item, found, seen) }
-  else if (value instanceof Set) for (const item of value) portsIn(item, found, seen)
-  else for (const item of Object.values(value)) portsIn(item, found, seen)
+  if (onlyTransfers(value)) { found.add(value as Transferable); return [...found] }
+  if (value instanceof Map) for (const [key, item] of value) { transferablesIn(key, found, seen); transferablesIn(item, found, seen) }
+  else if (value instanceof Set) for (const item of value) transferablesIn(item, found, seen)
+  else for (const item of Object.values(value)) transferablesIn(item, found, seen)
   return [...found]
+}
+
+/** Posts on `port` a message that is a clone already (one from a queue, or one read off another port), as it was. */
+function forward (port: MessagePort, data: unknown): void {
+  port.postMessage(data, transferablesIn(data))
 }
 
 function wrapReceived (item: unknown): unknown {
@@ -163,7 +182,8 @@ export class NodeMessagePort extends EventEmitter {
   #started = false
   /** Whether the web port is read into the queue: from the first `start()` or `takeMessage()`, never before. */
   #reading = false
-  #refd = true
+  /** Node's `hasRef()`: a new port is not referenced until it has a 'message' listener or `ref()` is called. */
+  #refd = false
   #closed = false
   /** Set once `detach()` has handed the channel on: this wrapper then sends and delivers nothing. */
   #detached = false
@@ -211,7 +231,8 @@ export class NodeMessagePort extends EventEmitter {
   /** Starts taking `port`'s messages into the queue. */
   #attach (port: MessagePort): void {
     port.onmessage = (event: MessageEvent) => {
-      this.#queue.push(event.data)
+      if (this.#closed) return
+      this.#arrive(event.data)
       if (this.#started && !this.#drainPending) this.#deliverOne()
     }
     port.onmessageerror = (event: MessageEvent) => { if (this.#started) this.emit('messageerror', event.data) }
@@ -262,6 +283,7 @@ export class NodeMessagePort extends EventEmitter {
   override on (event: string | symbol, listener: (...args: any[]) => void): this {
     // super.on() first: start()'s activity check counts listeners, and this one isn't added yet until it runs.
     super.on(event, listener)
+    this.#listened(event)
     if (event === 'message' || event === 'messageerror') this.start()
     this.#syncActive()
     return this
@@ -269,6 +291,7 @@ export class NodeMessagePort extends EventEmitter {
 
   override once (event: string | symbol, listener: (...args: any[]) => void): this {
     super.once(event, listener)
+    this.#listened(event)
     if (event === 'message' || event === 'messageerror') this.start()
     this.#syncActive()
     return this
@@ -279,7 +302,10 @@ export class NodeMessagePort extends EventEmitter {
   }
 
   override removeListener (event: string | symbol, listener: (...args: any[]) => void): this {
+    const before = this.listenerCount('message')
     super.removeListener(event, listener)
+    // Taking the last 'message' listener away unreferences the port; `removeAllListeners` does not, as in Node.
+    if (event === 'message' && before > 0 && this.listenerCount('message') === 0) this.#refd = false
     this.#syncActive()
     return this
   }
@@ -296,6 +322,7 @@ export class NodeMessagePort extends EventEmitter {
 
   override prependListener (event: string | symbol, listener: (...args: any[]) => void): this {
     super.prependListener(event, listener)
+    this.#listened(event)
     if (event === 'message' || event === 'messageerror') this.start()
     this.#syncActive()
     return this
@@ -303,9 +330,15 @@ export class NodeMessagePort extends EventEmitter {
 
   override prependOnceListener (event: string | symbol, listener: (...args: any[]) => void): this {
     super.prependOnceListener(event, listener)
+    this.#listened(event)
     if (event === 'message' || event === 'messageerror') this.start()
     this.#syncActive()
     return this
+  }
+
+  /** The first 'message' listener references the port, as in Node. */
+  #listened (event: string | symbol): void {
+    if (event === 'message' && this.listenerCount('message') === 1) this.#refd = true
   }
 
   /** Starts delivery: automatic on the first 'message'/'messageerror' listener: also callable directly, as Node's does. */
@@ -325,25 +358,27 @@ export class NodeMessagePort extends EventEmitter {
     refuseUntransferable(list)
     // Before the one-level unwrapping below, which copies a plain object and with it forgets its mark.
     refuseUncloneable(value)
-    const rawValue = mapDeep(value, toRaw)
-    const rawTransfer = list.map(toRaw) as Transferable[]
+    this.#send(mapDeep(value, toRaw), list.map(toRaw) as Transferable[])
+    transferredAway(list)
+  }
+
+  /** The one place a message leaves this port: the other end's queue, or the web port. */
+  #send (value: unknown, transfer: Transferable[]): void {
     const peer = this.#peer
     // Both ends still in this realm: the other end has the clone before this returns.
     if (peer !== undefined) {
-      const clone = structuredClone(rawValue, rawTransfer.length > 0 ? { transfer: rawTransfer } : undefined)
-      transferredAway(list)
+      const clone = structuredClone(value, transfer.length > 0 ? { transfer } : undefined)
       if (!this.#closed) peer.#receive(clone)
       return
     }
-    this.#channel().postMessage(rawValue, rawTransfer)
-    transferredAway(list)
+    this.#channel().postMessage(value, transfer)
   }
 
   /** The oldest message no one has read, in Node's `{ message }` shape, or `undefined`: it is not delivered to a listener afterwards. The one reader of the queue. */
   takeMessage (): { message: unknown } | undefined {
     this.#read()
     if (this.#queue.length === 0) return undefined
-    const message = mapDeep(this.#queue.shift(), wrapReceived)
+    const message = this.#next()
     // The last unread message of a port whose other end is gone: the port closes behind it.
     if (this.#peerGone && this.#queue.length === 0) this.#scheduleDrain()
     return { message }
@@ -370,6 +405,8 @@ export class NodeMessagePort extends EventEmitter {
     else if (twin !== undefined) { moved.#twin = twin; twin.#twin = moved }
     for (const entry of this.#queue.drain()) moved.#queue.push(entry)
     moved.#peerGone = this.#peerGone
+    // The port of a context is a bare handle, which is referenced from the start (measured), unlike a `MessagePort`.
+    moved.#refd = true
     // A port this one was reading goes on being read, into the moved wrapper's queue and not this one's.
     moved.#reading = this.#reading
     const port = this.#port
@@ -381,24 +418,35 @@ export class NodeMessagePort extends EventEmitter {
     return moved
   }
 
-  ref (): this { this.#refd = true; this.#syncActive(); return this }
+  ref (): this { if (!this.#closed) this.#refd = true; this.#syncActive(); return this }
   unref (): this { this.#refd = false; this.#syncActive(); return this }
   hasRef (): boolean { return this.#refd }
 
+  /** Delivers and reads nothing from here on; `'close'` comes in a later task, this end's ahead of the other's, as Node's do. */
   close (): void {
     if (this.#closed) return
+    this.#closed = true
+    nextTask(() => { this.#finish() })
     this.#port?.close()
     const peer = this.#peer
     if (peer !== undefined) peer.#peerClosed()
-    this.#onClosed()
   }
 
-  /** Shared by `close()` and the underlying port's own native 'close' listener (constructor):
-   * whichever runs first wins, so the other's guard makes it a no-op. */
-  #onClosed (): void {
+  /** The port left in a transfer list: this holder hears `'close'`, as Node's does (a browser fires no event for it). */
+  [LEFT] (): void {
     if (this.#closed) return
     this.#closed = true
+    // This wrapper no longer speaks for the web port: whoever is handed that object next gets a wrapper of its own.
+    if (this.#port !== undefined) wrappers.delete(this.#port)
+    nextTask(() => { this.#finish() })
+  }
+
+  /** What follows a close, once: `'close'`, then nothing holds the process or says it is referenced. */
+  #finish (): void {
+    // What was not read by now is gone: until this task, `receiveMessageOnPort` still answers it, as in Node.
+    this.#queue.drain()
     this.emit('close')
+    this.#refd = false
     if (this.#active) { this.#active = false; this.#onActive?.(false) }
   }
 
@@ -431,7 +479,7 @@ export class NodeMessagePort extends EventEmitter {
       return
     }
     for (const entry of this.#queue.drain()) {
-      try { through.postMessage(entry, portsIn(entry)) } catch { /* the twin has left already: nothing can carry it */ }
+      try { forward(through, entry) } catch { /* the twin has left already: nothing can carry it */ }
     }
   }
 
@@ -446,7 +494,7 @@ export class NodeMessagePort extends EventEmitter {
   #relay (): void {
     const old = this.#port as MessagePort
     const { port1: near, port2: far } = new MessageChannel()
-    for (const entry of this.#queue.drain()) near.postMessage(entry, portsIn(entry))
+    for (const entry of this.#queue.drain()) forward(near, entry)
     if (this.#peerGone) {
       // The other end closed already: nothing more will come, and the port closes behind what was posted.
       near.close()
@@ -461,9 +509,9 @@ export class NodeMessagePort extends EventEmitter {
       held = false
       liveness?.unref()
     }
-    old.onmessage = (event: MessageEvent) => { near.postMessage(event.data, portsIn(event.data)) }
+    old.onmessage = (event: MessageEvent) => { forward(near, event.data) }
     old.onmessageerror = null
-    near.onmessage = (event: MessageEvent) => { old.postMessage(event.data, portsIn(event.data)) }
+    near.onmessage = (event: MessageEvent) => { forward(old, event.data) }
     old.addEventListener('close', () => { release(); near.close() })
     near.addEventListener('close', () => { release(); old.close() })
     // A relay is not a handle that holds a process open (the platform's own ports have no `ref`).
@@ -478,7 +526,7 @@ export class NodeMessagePort extends EventEmitter {
   /** A clone from the other end of a pair in this realm. */
   #receive (data: unknown): void {
     if (this.#closed) return
-    this.#queue.push(data)
+    this.#arrive(data)
     if (this.#started && !this.#closed) this.#scheduleDrain()
   }
 
@@ -489,8 +537,18 @@ export class NodeMessagePort extends EventEmitter {
     this.#scheduleDrain()
   }
 
+  /** Where every message that reaches this port lands, unread. */
+  #arrive (data: unknown): void {
+    this.#queue.push(data)
+  }
+
+  /** The one place a message is read, its ports in Node's shape: only when one is waiting. */
+  #next (): unknown {
+    return mapDeep(this.#queue.shift(), wrapReceived)
+  }
+
   #deliverOne (): void {
-    this.emit('message', mapDeep(this.#queue.shift(), wrapReceived))
+    this.emit('message', this.#next())
   }
 
   /** One message to a task, the rest after it, so what a listener awaits has run before the next one is called, as in Node. */
@@ -504,7 +562,7 @@ export class NodeMessagePort extends EventEmitter {
         if (more()) this.#deliverOne()
       } finally {
         if (more()) this.#scheduleDrain()
-        else if (this.#peerGone && this.#queue.length === 0) this.#onClosed()
+        else if (this.#peerGone && this.#queue.length === 0 && !this.#closed) { this.#closed = true; this.#finish() }
       }
     })
   }

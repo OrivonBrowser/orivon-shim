@@ -6,6 +6,7 @@
 import * as nodeWorkerThreads from 'node:worker_threads'
 import { describe, expect, it } from 'vitest'
 import { createMessageChannel, receiveMessageOnPort, wrapPort } from '../node-port.js'
+import { FORK_LIVENESS_SYMBOL } from '../symbols.js'
 
 const sleep = async (ms: number): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, ms)) }
 
@@ -235,6 +236,40 @@ describe('a started port handed on with messages waiting', () => {
     await until(() => heardByNext.length >= 1 && heardByNext.at(-1) === 'm5')
     expect([...heard, ...heardByNext]).toEqual(['m1', 'm2', 'm3', 'm4', 'm5'])
     peer.close(); next.close(); carrier.port1.close()
+  })
+
+  it('carries a stream and bytes that were waiting, and one sent afterwards, as they arrived', async () => {
+    const { peer, holder } = await portHoldingRead(1)
+    const streamOf = (text: string): ReadableStream<string> => new ReadableStream({ start (controller) { controller.enqueue(text); controller.close() } })
+    const first = streamOf('waiting')
+    peer.postMessage({ stream: first, bytes: new Uint8Array([1, 2, 3]) }, [first as never])
+    // Read into the wrapper's queue: asking takes the first message and leaves this one waiting.
+    holder.on('message', () => {})
+    const next = await handOn<ReturnType<typeof wrapPort>>(holder)
+    const heard: any[] = []
+    next.on('message', (value: unknown) => heard.push(value))
+    const second = streamOf('later')
+    peer.postMessage({ stream: second }, [second as never])
+    await until(() => heard.length === 3)
+    expect([...heard[1].bytes]).toEqual([1, 2, 3])
+    expect((await heard[1].stream.getReader().read()).value).toBe('waiting')
+    expect((await heard[2].stream.getReader().read()).value).toBe('later')
+    peer.close(); next.close()
+  })
+
+  it('holds a thread while the relay is the port\'s only path, and lets it go once an end closes', async () => {
+    let held = 0
+    const realm = globalThis as Record<symbol, unknown>
+    realm[FORK_LIVENESS_SYMBOL] = { ref: () => { held++ }, unref: () => { held-- } }
+    try {
+      const { peer, holder } = await portHoldingRead(1)
+      holder.on('message', () => {})
+      const next = await handOn<ReturnType<typeof wrapPort>>(holder)
+      expect(held).toBe(1)
+      next.close()
+      await until(() => held === 0)
+      peer.close()
+    } finally { delete realm[FORK_LIVENESS_SYMBOL] }
   })
 
   it('hands on what reached the second end of a pair whose first end had left already, as Node does', async () => {
