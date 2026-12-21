@@ -5,8 +5,10 @@ import { codedError } from '../../node-errors.js'
 import { wrapAesKw } from './ciphers.js'
 import { deriveRaw } from './derive.js'
 import { implementationFor } from './dispatch.js'
+import { ecdsaSha3 } from './ecdsa-sha3.js'
 import { cannotExport, dataError, invalidAccessError, notSupportedError } from './errors.js'
 import { importNormalized, nonEmpty, wrapShim } from './import.js'
+import { isSha3 } from './kdf-sha3.js'
 import { materialOf, shimEntry } from './keys.js'
 import { normalizeAlgorithm, type TableOperation } from './normalize.js'
 import { platform, platformExport, platformGenerate, platformKey, platformUnwrapBytes, platformWrapBytes } from './platform.js'
@@ -42,6 +44,7 @@ async function signVerify (given: unknown, key: CryptoKey, data: Uint8Array, sig
     if (implementation.verify === undefined) throw notSupportedError('Unrecognized algorithm name')
     return await implementation.verify(algorithm, record, signature, data)
   }
+  if (algorithm.name === 'ECDSA' && isSha3(algorithm)) return ecdsaSha3(algorithm, key, data, signature)
   const real = await platformKey(key, entry)
   if (signature === undefined) return await platform().sign(algorithm, real, data as Uint8Array<ArrayBuffer>)
   return await platform().verify(algorithm, real, signature as Uint8Array<ArrayBuffer>, data as Uint8Array<ArrayBuffer>)
