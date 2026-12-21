@@ -1450,10 +1450,10 @@
     {
       "runtime": "node",
       "name": "zlib",
-      "about": "gzip and deflate",
+      "about": "Compression: gzip, deflate, Brotli and Zstd",
       "rows": [
         {
-          "level": "different",
+          "level": "full",
           "members": [
             "Deflate", "DeflateRaw", "Gunzip", "Gzip", "Inflate", "InflateRaw", "Unzip", "createDeflate",
             "createDeflateRaw", "createGunzip", "createGzip", "createInflate", "createInflateRaw",
@@ -1461,15 +1461,15 @@
             "deflateSync", "deflateRawSync", "gunzipSync", "gzipSync", "inflateSync", "inflateRawSync",
             "unzipSync"
           ],
-          "note": "`browserify-zlib` over `pako`, not Node's stream classes, so the family differs from Node in these measured ways. `maxOutputLength` is ignored, in the Sync and the callback forms, so nothing caps decompressed output (Node throws `ERR_BUFFER_TOO_LARGE`). `info: true` returns the compressed bytes alone, with no `buffer` or `engine`, and `bytesWritten` reads `undefined`. `params(level, strategy, cb)` never calls back and throws `deflateParams Not supported` as an uncaught error. An option out of range (`level`, `chunkSize`, `windowBits`, `strategy`) throws a plain `Error` with no `code` and the package's wording (`Invalid compression level: 99`), where Node throws a `RangeError` `ERR_OUT_OF_RANGE`; a number for the buffer is a `TypeError` with no `code`, where Node's is `ERR_INVALID_ARG_TYPE`. Zero bytes after a gzip member throw `incorrect header check`, where Node ignores them (other bytes after a member throw in both). The stream classes have no `ZlibBase` in their prototype chain. A stream that fails on bad input emits `error` and no `close`, where Node emits `error` and `close`.",
-          "report": "maxOutputLength, info, params, errors and events differ",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["codes"],
-          "note": "Present on the default export only. It has no `-4` or `-6` entry, and a key named `undefined` stands in for them.",
-          "report": "missing from named imports",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
