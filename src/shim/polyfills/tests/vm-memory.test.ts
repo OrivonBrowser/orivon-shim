@@ -2,6 +2,7 @@
 // as a rejection, and the answer has Node's shape. The numbers come from what the page offers, which a test stands in for
 // by a `performance` that answers (or refuses) as Chromium's does.
 
+import { execFileSync } from 'node:child_process'
 import nodeVm from 'node:vm'
 import { inspect } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -75,13 +76,25 @@ describe('measureMemory arguments', () => {
   })
 })
 
+/**
+ * Node's two answers from a fresh Node, a process with one context as a page is one realm: in this test process Node's
+ * detailed `other` also lists whatever contexts earlier tests left (a Windows runner showed one), which says nothing of Node.
+ */
+function nodeAnswersInOneContext (): { summary: unknown, detailed: unknown } {
+  const script = "const vm = require('vm'); Promise.all([vm.measureMemory(), vm.measureMemory({ mode: 'detailed', execution: 'eager' })]).then(([summary, detailed]) => { process.stdout.write(JSON.stringify({ summary, detailed })) })"
+  return JSON.parse(execFileSync(process.execPath, ['-e', script], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })) as { summary: unknown, detailed: unknown }
+}
+
 describe('measureMemory answers', () => {
   it('has the shape of Node\'s answer, for summary and for detailed', async () => {
     vi.stubGlobal('performance', { measureUserAgentSpecificMemory: async () => ({ bytes: 4096, breakdown: [] }) })
     const summary = await shim.measureMemory()
     const detailed = await shim.measureMemory({ mode: 'detailed', execution: 'eager' })
-    expect(shapeOf(summary)).toEqual(shapeOf(await nodeVm.measureMemory()))
-    expect(shapeOf(detailed)).toEqual(shapeOf(await nodeVm.measureMemory({ mode: 'detailed', execution: 'eager' })))
+    const node = nodeAnswersInOneContext()
+    expect(shapeOf(summary)).toEqual(shapeOf(node.summary))
+    expect(shapeOf(detailed)).toEqual(shapeOf(node.detailed))
+    // In the test process itself Node answers with the same keys.
+    expect(Object.keys(await nodeVm.measureMemory({ mode: 'detailed', execution: 'eager' }))).toEqual(Object.keys(node.detailed as object))
     expect(Object.keys(detailed)).toEqual(['total', 'WebAssembly', 'current', 'other'])
     expect(Object.getPrototypeOf(summary)).toBe(Object.prototype)
   })
