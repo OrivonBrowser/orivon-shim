@@ -1980,7 +1980,7 @@
         {
           "level": "full",
           "members": ["cwd", "emit"],
-          "note": "`cwd` returns the working directory: the site's private folder, `/orivon/app`, until `chdir` moves it. A forked child starts in the directory its `cwd` option names.",
+          "note": "`cwd` returns the working directory: the site's private folder, `/orivon/app`, until `chdir` moves it. A forked child starts in the directory its `cwd` option names. A thread starts in the directory of the page (or forked child, or thread) that started it and follows a later `chdir` of the page: the new directory reaches the thread as a message, so a thread reads the old one until that message is handled (a message the page posts after its `chdir` is handled after it, as measured in Chromium), and the thread cannot `chdir` itself, as in Node.",
           "report": "",
           "absent": false
         },
@@ -2106,7 +2106,7 @@
         {
           "level": "different",
           "members": ["abort", "reallyExit"],
-          "note": "A forked child or a thread ends: with the signal `SIGABRT` and no exit code (`abort`), or with the code and no `'exit'` event (`reallyExit`, which `exit` calls last). On a page both throw, as `exit` does. There is no core dump.",
+          "note": "A forked child ends: with the signal `SIGABRT` and no exit code (`abort`), or with the code and no `'exit'` event (`reallyExit`, which `exit` calls last). A thread refuses `abort()` with `ERR_WORKER_UNSUPPORTED_OPERATION`, as a Node worker does, and `reallyExit` ends it with the code and no `'exit'` event. On a page both throw, as `exit` does. There is no core dump.",
           "report": "throws on a page, ends a forked child",
           "absent": false
         },
@@ -2162,7 +2162,7 @@
         {
           "level": "different",
           "members": ["getActiveResourcesInfo"],
-          "note": "Lists `'Timeout'` and `'Immediate'` for each of the shim's own that is still ref'd, and the kind a module registered for what it started (a child process is `'ProcessWrap'`), requests first and then handles, as Node orders them. It knows only what the shim started: an unref'd timer of a forked child, which has its own timer functions, is still listed.",
+          "note": "Lists `'Timeout'` and `'Immediate'` for each of the shim's own that is still ref'd, and the kind a module registered for what it started (a child process is `'ProcessWrap'`, a `worker_threads` Worker `'MessagePort'` while it is ref'd and has a `'message'` listener, as Node lists its port), requests first and then handles, as Node orders them. It knows only what the shim started: an unref'd timer of a forked child, which has its own timer functions, is still listed.",
           "report": "lists only what the shim started",
           "absent": false
         },
@@ -2310,16 +2310,30 @@
       "rows": [
         {
           "level": "full",
-          "members": ["MessageChannel", "MessagePort", "BroadcastChannel"],
-          "note": "The platform's own.",
+          "members": ["MessageChannel"],
+          "note": "The two ends of a channel that stay in one realm need no platform channel, and a message is read the turn it is posted, as Node's is.",
           "report": "",
           "absent": false
         },
         {
+          "level": "partial",
+          "members": ["MessagePort"],
+          "note": "Node's shape over the platform's port. What reaches a port nobody listens to or reads goes with the port when it is handed on, as in Node; a message a started port, or one `receiveMessageOnPort` has read, had taken from the platform and not yet delivered stays behind. A port whose other end closed keeps what reached it and delivers it, then emits `'close'` once nothing unread is left, as in Node; a port whose other end is in another thread hears that the end closed only from the platform's own `close` event, which Chromium fires with its MessagePortCloseEvent feature (Electron turns it on), so where it is off that port delivers the messages and never emits `'close'`.",
+          "report": "undelivered messages of a started port stay when handed on",
+          "absent": false
+        },
+        {
           "level": "different",
+          "members": ["BroadcastChannel"],
+          "note": "The platform's, with a refusal of a value that holds an uncloneable object as Node's does. A message reaches every tab and worker of the same origin that opened the name, where Node's reaches the threads of one process (the reason `locks` is different), and it has no `ref()` or `unref()`, which Node's has to let a process end while it is open.",
+          "report": "reaches every tab of the origin, has no ref or unref",
+          "absent": false
+        },
+        {
+          "level": "full",
           "members": ["getEnvironmentData", "setEnvironmentData"],
-          "note": "The data is a per-realm `Map`: a value set on the page is not delivered to threads started later.",
-          "report": "environment data is not passed to later threads",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -2330,17 +2344,38 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "security",
           "members": ["Worker"],
-          "note": "No `eval: true` and no nested threads.",
-          "report": "no eval and no nested threads",
+          "note": "`eval: true` runs the string with the engine's `eval` in the thread, so it needs your site to allow `'unsafe-eval'`, which weakens its own content security policy; where the site does not, the thread ends with the engine's `EvalError`. A thread may start threads of its own, and they end with it. A string run with `eval: true`, and a dependency's run-time `require` in a thread, can require `worker_threads`, `child_process`, `wasi` and `module`, as Node's can. A `data:` URL as the script is refused by name, where Node runs it as a module: pass a path, or the code as a string with `eval: true`. `execArgv` is checked against Node's flag names, but no flag has an effect. `resourceLimits` is reported and never enforced, so a thread over it is not stopped and `ERR_WORKER_OUT_OF_MEMORY` never comes. `getHeapStatistics` and `cpuUsage` are estimates, `getHeapSnapshot`, `startCpuProfile` and `startHeapProfile` refuse by name, and `worker.performance` and `worker[Symbol.asyncDispose]` are absent. A message a thread posts just before it ends can arrive after `'exit'`.",
+          "report": "eval needs 'unsafe-eval', which weakens the site's policy",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["threadId"],
+          "note": "0 on the page and in a forked child. A thread started from the page or a forked child reads 1, 2, 3 in the order started, as in Node. A thread started inside a thread reads an id from a block of the page's, so the id never repeats but is not the next number, unless the site is cross-origin isolated, where every thread takes the next number as in Node. Where it is not, the ids do not run out while the page answers: a thread numbers the threads it starts from 65536 ids at a time (17 for each) and asks the page for more when half are used, so in Chromium a chain of 200 nested threads and one thread starting 2100 in turn ran (Node ran 200 and 500). One thread can start about 3800 threads in a single turn, before the page can answer, and then `ERR_WORKER_INIT_FAILED`; a page held in a synchronous wait cannot answer, and a thread under it can start 16.",
+          "report": "a nested thread's id is unique, not the next number",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["isMainThread", "parentPort", "isInternalThread", "threadName"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
           "level": "partial",
-          "members": ["isMainThread", "parentPort", "threadId", "workerData", "resourceLimits"],
-          "note": "On the page or in a forked child they read `true`, `null`, `0`, `null` and `{}`. In a thread they read what the runtime set, and `resourceLimits` stays `{}`.",
-          "report": "resourceLimits is never filled in",
+          "members": ["workerData"],
+          "note": "`null` on the page and in a forked child; in a thread what the parent sent, `undefined` when it sent none, with a port in it in Node's shape at any depth. A `SharedArrayBuffer` or a shared `WebAssembly.Memory` in it is posted as the platform allows, which on the web is only from a cross-origin isolated site.",
+          "report": "a shared buffer needs a cross-origin isolated site",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["resourceLimits"],
+          "note": "`{}` on the page and in a forked child. A thread reads Node's four limits: the defaults Node 24.11.1 reports on a 64-bit Linux machine (they follow the machine's memory in Node) under the ones its `Worker` was given. They are reported and never enforced, so a thread over them is not stopped and `ERR_WORKER_OUT_OF_MEMORY` never comes.",
+          "report": "resource limits are reported, never enforced",
           "absent": false
         },
         {
@@ -2351,19 +2386,38 @@
           "absent": false
         },
         {
+          "level": "full",
+          "members": ["postMessageToThread"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["receiveMessageOnPort"],
+          "note": "Reads what has reached the port: a message posted from this realm at once, one from another thread only after the caller returns to its event loop, and from a port that crossed a realm only once a first call has started the reading, so a thread that waits in `Atomics.wait` and then reads a message another thread posted finds none.",
+          "report": "a message from another thread arrives after a wait",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["markAsUncloneable"],
+          "note": "A port, a `Worker` and a `BroadcastChannel` of this package refuse a value that holds a marked object with a `DataCloneError`, as Node's do. The platform's `structuredClone` and a bare `postMessage` never read the mark.",
+          "report": "the platform's own postMessage ignores the mark",
+          "absent": false
+        },
+        {
           "level": "unsupported",
-          "members": [
-            "receiveMessageOnPort", "moveMessagePortToContext", "markAsUncloneable", "postMessageToThread"
-          ],
+          "members": ["moveMessagePortToContext"],
           "note": "Refuses by name when called.",
           "report": "not built: a call throws by name",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["isInternalThread", "locks", "threadName"],
-          "note": "Data in Node, but each reads as a function that refuses when called.",
-          "report": "reads a function, not the value",
+          "level": "different",
+          "members": ["locks"],
+          "note": "The platform's `navigator.locks`, which every tab and worker of the same origin shares, where Node's covers one process, behind a manager that checks the arguments of `request` as Node does (`ERR_INVALID_ARG_TYPE`, `ERR_INVALID_ARG_VALUE`) and keeps a thread or a forked child running until the platform has called back, so a thread whose only work is a free lock still runs its callback. It is a manager of its own, not the object `navigator.locks` is, and a thread waiting for a lock another holder keeps stays running, where Node's ends. Where the page has none (an insecure context) it is a small `LockManager` of this realm that answers as Node's does, `request` and `query` only, and coordinates this realm's callers alone.",
+          "report": "locks are shared with every tab of the origin",
           "absent": false
         }
       ]

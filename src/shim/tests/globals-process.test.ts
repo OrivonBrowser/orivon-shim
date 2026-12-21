@@ -177,6 +177,21 @@ describe('ending the program', () => {
   })
 })
 
+describe('process.chdir and the realm hook', () => {
+  it('tells the realm each directory the process moves to, resolved, and nothing when chdir refuses', () => {
+    const { process } = install()
+    const host = (process.reallyExit as unknown as Record<symbol, { directoryChanged?: (directory: string) => void }>)[Symbol.for('orivon.process.host')]
+    if (host === undefined) throw new Error('the realm hook is missing')
+    const moved: string[] = []
+    host.directoryChanged = (directory) => { moved.push(directory) }
+    process.chdir('sub')
+    process.chdir('../other')
+    expect(() => process.chdir('/outside')).toThrow(expect.objectContaining({ code: 'EACCES' }))
+    expect(moved).toEqual([`${VIRTUAL_ROOT}/sub`, `${VIRTUAL_ROOT}/other`])
+    expect(process.cwd()).toBe(`${VIRTUAL_ROOT}/other`)
+  })
+})
+
 describe('process as an event emitter', () => {
   it('on/once/off/emit behave as EventEmitter\'s do', () => {
     const { process } = install()

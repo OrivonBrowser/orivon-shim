@@ -9,8 +9,7 @@
     "perf_hooks": ["Performance","PerformanceObserverEntryList","PerformanceResourceTiming","createHistogram","monitorEventLoopDelay"],
     "readline": ["Interface","clearLine","clearScreenDown","createInterface","cursorTo","emitKeypressEvents","moveCursor"],
     "util/types": ["isKeyObject"],
-    "vm": ["createScript","measureMemory"],
-    "worker_threads": ["markAsUncloneable","postMessageToThread"]
+    "vm": ["createScript","measureMemory"]
   },
   "none": {
 

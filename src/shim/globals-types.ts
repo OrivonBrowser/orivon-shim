@@ -98,6 +98,8 @@ export type ProcessListeners = Record<ProcessEventName, ProcessListener | Proces
  */
 export interface ProcessHost {
   setDirectory: (directory: string) => void
+  /** Called with the new directory each time `process.chdir` moves it, for whoever keeps another realm's directory level with this one (the thread hub). */
+  directoryChanged?: (directory: string) => void
   end?: (code: number | null, signal: string | null) => never
 }
 
