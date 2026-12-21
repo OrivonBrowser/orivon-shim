@@ -25,14 +25,7 @@ describe('module._preloadModules beside Node\'s', () => {
 
   /** What each request does when it is the only one preloaded, in a fresh Node whose working directory is `root`. */
   function nodeOutcomes (root: string): Record<string, unknown> {
-    const script = `
-      const out = {}
-      for (const request of ${JSON.stringify(requests)}) {
-        try { require('module')._preloadModules([request]); out[request] = 'loaded' } catch (error) { out[request] = { name: error.constructor.name, code: error.code } }
-      }
-      process.stdout.write(JSON.stringify(out))
-    `
-    const run = spawnSync(process.execPath, ['-e', script], { cwd: root, encoding: 'utf8' })
+    const run = spawnSync(process.execPath, [fileURLToPath(new URL('./support-claims-module-preload-node.cjs', import.meta.url)), JSON.stringify(requests)], { cwd: root, encoding: 'utf8' })
     return JSON.parse(run.stdout) as Record<string, unknown>
   }
 

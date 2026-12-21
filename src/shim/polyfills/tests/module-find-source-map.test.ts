@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { Script } from 'node:vm'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
@@ -80,26 +81,11 @@ interface Run {
   readonly found: Record<string, unknown>
 }
 
-/** Node's answers: a child that sets the flag as the mode says, requires every file, and asks every query. */
+const NODE_SIDE = fileURLToPath(new URL('./module-find-source-map-node.cjs', import.meta.url))
+
+/** Node's answers: a child (module-find-source-map-node.cjs) that sets the flag as the mode says, requires every file, and asks every query. */
 function nodeRun (mode: Mode): Run {
-  const child = `
-    const m = require('module'); const path = require('path'); const { pathToFileURL } = require('url')
-    const { dir, mode, files, queries } = JSON.parse(process.argv[1])
-    const flag = (on, options) => m.setSourceMapsSupport(on, options)
-    const threw = {}; const found = {}
-    if (mode === 'on' || mode === 'off after') flag(true)
-    if (mode === 'nodeModules') flag(true, { nodeModules: true })
-    for (const file of files) { try { require(path.join(dir, file)); threw[file] = false } catch { threw[file] = true } }
-    if (mode === 'late') flag(true)
-    if (mode === 'off after') flag(false)
-    for (const query of queries) {
-      const asked = query.replace('{base}', dir).replace('{url}', pathToFileURL(dir).href)
-      const map = m.findSourceMap(asked)
-      found[query] = map === undefined ? null : { payload: map.payload, lineLengths: map.lineLengths, instance: map instanceof m.SourceMap }
-    }
-    console.log(JSON.stringify({ threw, found }))
-  `
-  const out = execFileSync(process.execPath, ['-e', child, JSON.stringify({ dir: directory, mode, files: FILES, queries: QUERIES })], { cwd: directory, encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '', NODE_V8_COVERAGE: '' } })
+  const out = execFileSync(process.execPath, [NODE_SIDE, JSON.stringify({ dir: directory, mode, files: FILES, queries: QUERIES })], { cwd: directory, encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '', NODE_V8_COVERAGE: '' } })
   return JSON.parse(out.replaceAll(`file://${directory}`, 'file://BASE').replaceAll(`file://${dirname(directory)}`, 'file://PARENT')) as Run
 }
 
