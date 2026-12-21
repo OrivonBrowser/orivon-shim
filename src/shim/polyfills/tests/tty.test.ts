@@ -5,13 +5,15 @@
 // so the child's own descriptors are files and /dev/null: libuv refuses those, as it refuses every descriptor a page has.)
 
 import { spawnSync } from 'node:child_process'
-import { closeSync, mkdtempSync, openSync, rmSync } from 'node:fs'
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { Duplex } from '../stream.js'
 import tty, * as ttyNamespace from '../tty.js'
 import { format } from '../util.js'
+import { getSystemErrorMessage, getSystemErrorName } from '../util-system-errors.js'
 
 interface Outcome {
   readonly log: string[]
@@ -20,40 +22,41 @@ interface Outcome {
 
 const settle = async (): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, 10)) }
 
-/** Every body, in order, in a Node of its own: what each logged and threw. */
+const NODE_RUNNER = fileURLToPath(new URL('./tty-cases-node.cjs', import.meta.url))
+
+/** Every body, in order, in a Node of its own: what each logged and threw. The bodies go in a file: a command line has a limit on Windows. */
 function inNode (bodies: Record<string, string>): Record<string, Outcome> {
-  const script = `
-const tty = require('tty')
-const bodies = ${JSON.stringify(bodies)}
-const show = (value) => typeof value === 'string' ? value : JSON.stringify(value) ?? String(value)
-const describeError = (e) => ({
-  name: e.name, code: e.code, message: e.message, header: String(e.stack).split('\\n')[0], text: String(e), keys: Object.keys(e),
-  info: e.info === undefined ? null : e.info, errno: e.errno, syscall: e.syscall, isError: e instanceof Error, isRange: e instanceof RangeError, isType: e instanceof TypeError
-})
-;(async () => {
-  const out = {}
-  for (const [name, body] of Object.entries(bodies)) {
-    const result = { log: [], thrown: null }
-    try {
-      new Function('tty', 'log', body)(tty, (...args) => { result.log.push(args.map(show).join(' ')) })
-    } catch (e) { result.thrown = describeError(e) }
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    out[name] = result
-  }
-  require('fs').writeSync(3, JSON.stringify(out))
-})()
-`
   const dir = mkdtempSync(join(tmpdir(), 'tty-case-'))
   const errors = openSync(join(dir, 'stderr.txt'), 'w')
   try {
-    const run = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'ignore', errors, 'pipe'] })
+    writeFileSync(join(dir, 'bodies.json'), JSON.stringify(bodies))
+    const run = spawnSync(process.execPath, [NODE_RUNNER, join(dir, 'bodies.json')], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'ignore', errors, 'pipe'] })
     const reply = (run.output?.[3] ?? '') as string
-    if (reply === '') throw new Error(`node failed: ${String(run.error)} ${run.status}`)
+    if (reply === '') throw new Error(`node failed: ${String(run.error)} ${run.status} ${readFileSync(join(dir, 'stderr.txt'), 'utf8')}`)
     return JSON.parse(reply) as Record<string, Outcome>
   } finally {
     closeSync(errors)
     rmSync(dir, { recursive: true, force: true })
   }
+}
+
+/**
+ * What Node answered, as Node on Linux would. libuv numbers and words an errno by the system: on Windows it has no name for
+ * errno -9 or -25 (`Unknown system error -9`, where Linux has EBADF and ENOTTY), and it refuses a descriptor that is no
+ * terminal with EBADF where Linux says EINVAL. Node on Windows cannot be made to answer as Linux, so there the words are the
+ * shim's own table, which util-system-errors.test.ts holds to Node on Linux. On any other host nothing changes.
+ */
+function asLinuxOutcome (outcome: Outcome | undefined): Outcome | undefined {
+  if (process.platform !== 'win32' || outcome === undefined) return outcome
+  const named = (value: unknown): unknown => typeof value === 'string' ? value.replace(/Unknown system error (-\d+)/g, (whole: string, errno: string) => getSystemErrorName(Number(errno))) : value
+  let { thrown } = outcome
+  const info = thrown?.['info'] as { code: string, errno: number, message: string } | null | undefined
+  if (thrown?.['code'] === 'ERR_TTY_INIT_FAILED' && info !== null && info !== undefined) {
+    const linux = { code: 'EINVAL', errno: -22, message: getSystemErrorMessage(-22) }
+    const swap = (value: unknown): unknown => typeof value === 'string' ? value.replace(`${info.code} (${info.message})`, `${linux.code} (${linux.message})`) : value
+    thrown = { ...thrown, errno: linux.errno, info: { ...info, ...linux }, header: swap(thrown['header']), message: swap(thrown['message']), text: swap(thrown['text']) }
+  }
+  return { log: outcome.log.map((line) => named(line) as string), thrown }
 }
 
 const show = (value: unknown): string => typeof value === 'string' ? value : JSON.stringify(value) ?? String(value)
@@ -90,7 +93,7 @@ function besideNode (cases: Record<string, string>): void {
     page = await inPage(cases)
   })
   for (const name of Object.keys(cases)) {
-    it(name, () => { expect(page[name]).toEqual(node[name]) })
+    it(name, () => { expect(page[name]).toEqual(asLinuxOutcome(node[name])) })
   }
 }
 

@@ -10,6 +10,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { installGlobals, NODE_IDENTITY, VIRTUAL_ROOT, VIRTUAL_TMPDIR, type GlobalsTarget } from '../globals.js'
 import type { ShimProcess } from '../globals-types.js'
 import { registerBuiltin } from '../polyfills/cjs-builtins.js'
+import { FS_CONSTANTS } from '../fs/constants.js'
+import { constants as shimOsConstants } from '../polyfills/os-constants.js'
+import { HOST_IS_LINUX } from './support/linux-errno.js'
+
+// Node's fs constants are the oracle on Linux x86-64 only: Linux on arm64 numbers O_DIRECTORY and O_NOFOLLOW differently.
+const HOST_IS_LINUX_X64 = HOST_IS_LINUX && globalThis.process.arch === 'x64'
 
 function install (): ShimProcess {
   const target: GlobalsTarget = {}
@@ -113,8 +119,13 @@ describe('process.binding', () => {
     const constants = process.binding('constants') as Record<string, Record<string, unknown>>
     const node = nodeProcess.binding('constants')
     expect(Object.keys(constants)).toEqual(Object.keys(node))
-    for (const group of ['os', 'fs', 'trace', 'internal']) {
-      assert.deepStrictEqual(constants[group], node[group], group)
+    // Node reads the system's os and fs constants once at start (macOS numbers O_CREAT 512 and has no O_DIRECT; Windows has
+    // neither the dlopen flags nor most signals), so the running Node is the oracle only where it is Node on Linux; on any
+    // other host the tables are the shim's own, which os.test.ts and fs/tests/constants.test.ts hold to Node there. The
+    // trace and internal groups are Node's own on every host.
+    const linux = { os: HOST_IS_LINUX ? node['os'] : shimOsConstants, fs: HOST_IS_LINUX_X64 ? node['fs'] : FS_CONSTANTS }
+    for (const [group, expected] of [['os', linux.os], ['fs', linux.fs], ['trace', node['trace']], ['internal', node['internal']]] as const) {
+      assert.deepStrictEqual(constants[group], expected, group)
     }
     expect(constants['os']).toBe((process.getBuiltinModule('os') as { constants: unknown }).constants)
     expect(process.binding('constants')).toBe(constants)
@@ -244,7 +255,10 @@ describe('process.loadEnvFile', () => {
   it('names a directory as Node does: contents that are not a string', () => {
     const process = install()
     const shim = outcome(() => process.loadEnvFile(directory))
-    expect(shim).toEqual(outcome(() => nodeProcess.loadEnvFile(directory)))
+    const node = outcome(() => nodeProcess.loadEnvFile(directory))
+    // Node on Windows words the error with the namespaced path it opened (`\\?\C:\...`); Node on Linux, where the namespaced path is the path, with the path as given.
+    if (globalThis.process.platform === 'win32' && node.threw) node.text = node.text.replace("'\\\\?\\", "'")
+    expect(shim).toEqual(node)
     expect(shim).toMatchObject({ threw: true, name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' })
   })
 

@@ -6,6 +6,7 @@ import { isMainThread } from 'node:worker_threads'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { installGlobals, NODE_IDENTITY, VIRTUAL_ROOT, VIRTUAL_TMPDIR, type GlobalsTarget, type ShimProcess } from '../globals.js'
 import type { ProcessReport } from '../globals-types.js'
+import { linuxOsConstants } from './support/linux-os.js'
 
 function install (): ShimProcess {
   const target: GlobalsTarget = {}
@@ -109,10 +110,10 @@ describe('the settings of process.report', () => {
     }
   })
 
-  it('accepts every signal of Linux', async () => {
+  it('accepts every signal of Linux', () => {
     const { report } = install()
-    const { constants } = await import('node:os')
-    for (const signal of Object.keys(constants.signals)) {
+    // The names Node on Linux has: macOS adds SIGINFO and Windows has SIGBREAK, so off Linux the list is the shim's own table.
+    for (const signal of Object.keys(linuxOsConstants.signals)) {
       expect(outcome(() => { report.signal = signal }), signal).toEqual({ returned: 'undefined' })
     }
   })
