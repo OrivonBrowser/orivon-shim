@@ -28,6 +28,11 @@
 // stay in this realm: `postMessage` clones into the other end's queue at once, which is what lets the other end read it
 // the same turn, as Node's does. The first time either end is handed to the platform (`rawPort`, for a transfer) a web
 // channel opens, and the messages the leaving end had not read travel through it first.
+//
+// A port that has read messages and not delivered them (started, or asked for one, with its other end in another
+// thread) cannot give them back to the platform's queue, where they would travel with it. It hands on a fresh channel's
+// end instead: the messages go into that channel first, and the realm that handed it on keeps relaying, in both
+// directions, between that channel and the port it still holds (`#relay`).
 
 import { EventEmitter } from 'events'
 import { refuseUncloneable } from '../uncloneable.js'
@@ -35,6 +40,7 @@ import { refuseUntransferable } from '../untransferable.js'
 import { codedError } from '../node-errors.js'
 import { mapDeep } from './deep-map.js'
 import { Fifo } from './fifo.js'
+import { FORK_LIVENESS_SYMBOL } from './symbols.js'
 
 const INTERNAL = Symbol('orivon.node-message-port')
 
@@ -194,7 +200,8 @@ export class NodeMessagePort extends EventEmitter {
     this.#port = port
     this.#peer = undefined
     wrappers.set(port, this)
-    port.addEventListener('close', () => { this.#peerClosed() })
+    // A port that a relay took the place of (`#relay`) no longer speaks for this wrapper.
+    port.addEventListener('close', () => { if (this.#port === port) this.#peerClosed() })
     if (this.#reading) this.#attach(port)
     // A started port holds a Node process open as Node's own does; one nobody listens on does not.
     else (port as { unref?: () => void }).unref?.()
@@ -410,14 +417,58 @@ export class NodeMessagePort extends EventEmitter {
     return this.#port as MessagePort
   }
 
-  /** What this port had not delivered goes ahead of everything the other end sends from now on, through `channel` or else the other end's own web port. A port with no such twin keeps it (it cannot be handed on). */
+  /**
+   * What this port had not delivered goes ahead of everything the other end sends from now on, through `channel` or else
+   * the other end's own web port. A port with no such end to post through (one that came from another thread, or whose
+   * pair left or closed) hands a channel of its own on instead.
+   */
   #replay (channel?: MessagePort): void {
+    if (this.#queue.length === 0) return
     const twin = this.#twin
-    const through = channel ?? (twin === undefined ? undefined : twin.#port)
-    if (through === undefined || this.#queue.length === 0) return
+    const through = channel ?? (twin === undefined || twin.#closed || this.#peerGone || registry.transferred.has(twin) ? undefined : twin.#port)
+    if (through === undefined) {
+      if (this.#port !== undefined && !this.#closed) this.#relay()
+      return
+    }
     for (const entry of this.#queue.drain()) {
       try { through.postMessage(entry, portsIn(entry)) } catch { /* the twin has left already: nothing can carry it */ }
     }
+  }
+
+  /**
+   * Puts a fresh channel's end where this port's web port was, and keeps the web port in the realm as the other half of
+   * a relay. The platform keeps what a port has not dispatched when the port is handed on, but what this wrapper has read
+   * is out of the platform's reach, so it goes into the channel first, then the relay passes on, in order, whatever the
+   * old port still receives, and passes back what the new end posts, and each side's close. The wrapper goes on with the
+   * new end, so a transfer that fails afterwards loses nothing. A thread that holds such a relay stays alive until it ends,
+   * because the relay is the only path the port has left.
+   */
+  #relay (): void {
+    const old = this.#port as MessagePort
+    const { port1: near, port2: far } = new MessageChannel()
+    for (const entry of this.#queue.drain()) near.postMessage(entry, portsIn(entry))
+    if (this.#peerGone) {
+      // The other end closed already: nothing more will come, and the port closes behind what was posted.
+      near.close()
+      this.#adopt(far)
+      return
+    }
+    const liveness = (globalThis as unknown as Record<symbol, { ref: () => void, unref: () => void } | undefined>)[FORK_LIVENESS_SYMBOL]
+    liveness?.ref()
+    let held = true
+    const release = (): void => {
+      if (!held) return
+      held = false
+      liveness?.unref()
+    }
+    old.onmessage = (event: MessageEvent) => { near.postMessage(event.data, portsIn(event.data)) }
+    old.onmessageerror = null
+    near.onmessage = (event: MessageEvent) => { old.postMessage(event.data, portsIn(event.data)) }
+    old.addEventListener('close', () => { release(); near.close() })
+    near.addEventListener('close', () => { release(); old.close() })
+    // A relay is not a handle that holds a process open (the platform's own ports have no `ref`).
+    for (const port of [old, near]) (port as { unref?: () => void }).unref?.()
+    this.#adopt(far)
   }
 
   #channel (): MessagePort {
