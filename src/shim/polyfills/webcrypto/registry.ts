@@ -11,8 +11,9 @@ export type SubtleOperation =
 
 export type ShimKeyType = 'secret' | 'public' | 'private'
 
-/** An algorithm dictionary as an implementation gets it: the registered name in its own case, and every
- * `BufferSource` member copied into a `Uint8Array`. */
+/** An algorithm dictionary as an implementation gets it: the registered name in its own case, every
+ * `BufferSource` member copied into a `Uint8Array`, and `public`, the other party's key of a derivation, as
+ * its `KeyRecord`. */
 export type NormalizedAlgorithm = { readonly name: string } & Readonly<Record<string, unknown>>
 
 export interface KeyRecord {
@@ -34,6 +35,7 @@ type Awaitable<T> = T | Promise<T>
 
 /**
  * One algorithm. Every member is optional: an absent one is Node's `NotSupportedError` for that operation.
+ * `importKey` and `exportKey` answer at once: `KeyObject.from` and `toCryptoKey` cannot wait.
  * The wrapper has already checked the argument types, that a key is of this algorithm and has the usage, and
  * that an exported key is extractable. The implementation checks the algorithm's parameters, the usages a new
  * key asks for (`checkUsages`), the key's type and the data, and throws from errors.ts.

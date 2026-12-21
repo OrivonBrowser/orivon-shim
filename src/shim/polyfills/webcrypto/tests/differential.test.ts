@@ -1,0 +1,234 @@
+// `crypto.subtle` of the shim beside Node's: the same calls on both, the same answer or the same error.
+
+import { webcrypto as node } from 'node:crypto'
+import { describe, expect, it } from 'vitest'
+import { subtle } from '../index.js'
+
+type Subtle = any // eslint-disable-line @typescript-eslint/no-explicit-any
+const shim = subtle as Subtle
+const real = node.subtle as Subtle
+
+const bytes = (length: number, from = 1): Uint8Array => Uint8Array.from({ length }, (_, at) => (at + from) & 0xff)
+const show = (value: unknown): unknown => {
+  if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return Buffer.from(value as ArrayBuffer).toString('hex')
+  if (typeof CryptoKey !== 'undefined' && value instanceof CryptoKey) return { type: value.type, extractable: value.extractable, algorithm: value.algorithm, usages: value.usages }
+  if (value !== null && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, member]) => [key, show(member)]))
+  return value
+}
+
+async function outcome (run: () => Promise<unknown>): Promise<unknown> {
+  try {
+    return { value: show(await run()) }
+  } catch (error) {
+    const { name, message, code } = error as { name: string, message: string, code?: unknown }
+    return { error: name, message, code: typeof code === 'string' ? code : undefined }
+  }
+}
+
+async function beside (run: (subtle: Subtle) => Promise<unknown>): Promise<void> {
+  expect(await outcome(async () => await run(shim))).toEqual(await outcome(async () => await run(real)))
+}
+
+const data = bytes(40, 7)
+
+describe('digests computed here', () => {
+  for (const name of ['SHA3-256', 'SHA3-384', 'SHA3-512', 'sha3-256', 'SHA-256']) {
+    it(name, async () => { await beside(async (s) => await s.digest(name, data)) })
+  }
+  for (const name of ['cSHAKE128', 'cSHAKE256']) {
+    it(name, async () => {
+      for (const length of [0, 8, 256, 1600]) await beside(async (s) => await s.digest({ name, length }, data))
+      await beside(async (s) => await s.digest({ name, length: 7 }, data))
+      await beside(async (s) => await s.digest(name, data))
+      await beside(async (s) => await s.digest({ name, length: 64, customization: bytes(1) }, data))
+    })
+  }
+})
+
+describe('KMAC and HMAC over SHA-3', () => {
+  for (const [name, hash] of [['KMAC128', undefined], ['KMAC256', undefined], ['HMAC', 'SHA3-256'], ['HMAC', 'SHA3-512']] as const) {
+    const algorithm = { name, ...(hash === undefined ? {} : { hash }) }
+    const format = name === 'HMAC' ? 'raw' : 'raw-secret'
+    it(`${name} ${hash ?? ''}`, async () => {
+      const params = name === 'HMAC' ? algorithm : { name, length: 256, customization: bytes(5) }
+      const key = async (s: Subtle): Promise<CryptoKey> => await s.importKey(format, bytes(32), algorithm, true, ['sign', 'verify'])
+      await beside(key)
+      await beside(async (s) => await s.sign(params, await key(s), data))
+      await beside(async (s) => await s.verify(params, await key(s), await s.sign(params, await key(s), data), data))
+      await beside(async (s) => await s.verify(params, await key(s), bytes(32), data))
+      for (const out of ['jwk', 'raw', 'raw-secret', 'spki']) await beside(async (s) => await s.exportKey(out, await key(s)))
+      await beside(async (s) => await s.importKey('jwk', await s.exportKey('jwk', await key(s)), algorithm, true, ['sign']))
+      await beside(async (s) => await s.importKey(format, bytes(32), algorithm, true, []))
+      await beside(async (s) => await s.importKey(format, bytes(32), algorithm, true, ['encrypt']))
+      await beside(async (s) => await s.importKey(format, new Uint8Array(0), algorithm, true, ['sign']))
+      await beside(async (s) => await s.importKey(format, bytes(32), { ...algorithm, length: 128 }, true, ['sign']))
+      await beside(async (s) => await s.generateKey({ ...algorithm, length: 256 }, true, ['sign']).then((k: CryptoKey) => k.algorithm))
+      await beside(async (s) => await s.generateKey(algorithm, true, ['sign']).then((k: CryptoKey) => k.algorithm))
+      await beside(async (s) => await s.generateKey(algorithm, true, []))
+    })
+  }
+})
+
+const CIPHERS = [
+  ['ChaCha20-Poly1305', 'raw-secret', 32, { iv: bytes(12) }],
+  ['AES-OCB', 'raw-secret', 16, { iv: bytes(12) }],
+  ['AES-OCB', 'raw-secret', 24, { iv: bytes(15), tagLength: 96 }],
+  ['AES-OCB', 'raw-secret', 32, { iv: bytes(7), tagLength: 64 }],
+  ['AES-GCM', 'raw', 24, { iv: bytes(12) }],
+  ['AES-GCM', 'raw', 24, { iv: bytes(16), tagLength: 96 }],
+  ['AES-CBC', 'raw', 24, { iv: bytes(16) }],
+  ['AES-CTR', 'raw', 24, { counter: bytes(16, 250), length: 4 }],
+  ['AES-CTR', 'raw', 24, { counter: new Uint8Array(16).fill(255), length: 64 }],
+  ['AES-GCM', 'raw', 32, { iv: bytes(12) }]
+] as const
+
+describe('ciphers', () => {
+  for (const [name, format, size, params] of CIPHERS) {
+    const algorithm = { name, ...params }
+    it(`${name} ${size * 8} ${JSON.stringify(Object.keys(params))}`, async () => {
+      const key = async (s: Subtle): Promise<CryptoKey> => await s.importKey(format, bytes(size), name, true, ['encrypt', 'decrypt'])
+      await beside(key)
+      for (const length of [0, 1, 15, 16, 17, 64, 100]) {
+        if (name === 'AES-CTR' && length > 100) continue
+        const aad = 'iv' in params && name !== 'AES-CBC' ? { additionalData: bytes(length % 40, 3) } : {}
+        await beside(async (s) => await s.encrypt({ ...algorithm, ...aad }, await key(s), bytes(length)))
+        await beside(async (s) => await s.decrypt({ ...algorithm, ...aad }, await key(s), await real.encrypt({ ...algorithm, ...aad }, await key(real), bytes(length))))
+      }
+      await beside(async (s) => await s.decrypt(algorithm, await key(s), bytes(32)))
+      await beside(async (s) => await s.decrypt(algorithm, await key(s), bytes(3)))
+      for (const out of ['jwk', 'raw', 'raw-secret']) await beside(async (s) => await s.exportKey(out, await key(s)))
+      await beside(async (s) => await s.generateKey({ name, length: size * 8 }, false, ['encrypt']))
+      await beside(async (s) => await s.importKey(format, bytes(17), name, true, ['encrypt']))
+      await beside(async (s) => await s.importKey(format, bytes(size), name, true, ['sign']))
+    })
+  }
+
+  it('AES-KW with a 192-bit key', async () => {
+    const wrapper = async (s: Subtle): Promise<CryptoKey> => await s.importKey('raw', bytes(24), 'AES-KW', false, ['wrapKey', 'unwrapKey'])
+    const inner = async (s: Subtle): Promise<CryptoKey> => await s.importKey('raw', bytes(32, 9), 'AES-GCM', true, ['encrypt'])
+    await beside(async (s) => await s.wrapKey('raw', await inner(s), await wrapper(s), 'AES-KW'))
+    await beside(async (s) => await s.unwrapKey('raw', await real.wrapKey('raw', await inner(real), await wrapper(real), 'AES-KW'), await wrapper(s), 'AES-KW', 'AES-GCM', true, ['encrypt']))
+    await beside(async (s) => await s.encrypt('AES-KW', await wrapper(s), bytes(16)))
+  })
+})
+
+describe('Argon2', () => {
+  for (const name of ['Argon2d', 'Argon2i', 'Argon2id']) {
+    it(name, async () => {
+      const params = { name, nonce: bytes(16), parallelism: 1, memory: 16, passes: 2, secretValue: bytes(8), associatedData: bytes(4) }
+      const key = async (s: Subtle): Promise<CryptoKey> => await s.importKey('raw-secret', bytes(20), name, false, ['deriveBits', 'deriveKey'])
+      await beside(async (s) => await s.deriveBits(params, await key(s), 256))
+      await beside(async (s) => await s.deriveBits(params, await key(s), 16))
+      await beside(async (s) => await s.deriveBits(params, await key(s), null))
+      await beside(async (s) => await s.deriveBits({ ...params, nonce: bytes(4) }, await key(s), 256))
+      await beside(async (s) => await s.deriveBits({ ...params, memory: 4 }, await key(s), 256))
+      await beside(async (s) => await s.exportKey('raw-secret', await s.deriveKey(params, await key(s), { name: 'AES-GCM', length: 256 }, true, ['encrypt'])))
+      await beside(async (s) => await s.importKey('raw', bytes(20), name, false, ['deriveBits']))
+      await beside(async (s) => await s.importKey('raw-secret', bytes(20), name, true, ['deriveBits']))
+      await beside(async (s) => await s.exportKey('raw-secret', await key(s)))
+    })
+  }
+})
+
+describe('derivation across both halves', () => {
+  const password = async (s: Subtle, name: string, usages: string[]): Promise<CryptoKey> => await s.importKey('raw', bytes(20), name, false, usages)
+  for (const hash of ['SHA-256', 'SHA3-256', 'SHA3-512']) {
+    it(`HKDF and PBKDF2 with ${hash}`, async () => {
+      const hkdf = { name: 'HKDF', hash, salt: bytes(8), info: bytes(3) }
+      const pbkdf2 = { name: 'PBKDF2', hash, salt: bytes(16), iterations: 10 }
+      for (const params of [hkdf, pbkdf2]) {
+        await beside(async (s) => await s.deriveBits(params, await password(s, params.name, ['deriveBits']), 256))
+        for (const target of [{ name: 'AES-GCM', length: 192 }, { name: 'ChaCha20-Poly1305' }, { name: 'HMAC', hash: 'SHA-256' }, { name: 'KMAC256' }]) {
+          const usages = target.name === 'HMAC' || target.name === 'KMAC256' ? ['sign'] : ['encrypt']
+          const format = target.name === 'ChaCha20-Poly1305' || target.name === 'KMAC256' ? 'raw-secret' : 'raw'
+          await beside(async (s) => await s.exportKey(format, await s.deriveKey(params, await password(s, params.name, ['deriveKey']), target, true, usages)))
+        }
+      }
+    })
+  }
+
+  it('ECDH and X25519 into a key computed here, with a base key that may only deriveKey', async () => {
+    for (const curve of [{ name: 'ECDH', namedCurve: 'P-256' }, { name: 'X25519' }]) {
+      const mine = await real.generateKey(curve, true, ['deriveKey', 'deriveBits'])
+      const theirs = await real.generateKey(curve, true, ['deriveKey', 'deriveBits'])
+      const pkcs8 = await real.exportKey('pkcs8', mine.privateKey)
+      const spki = await real.exportKey('spki', theirs.publicKey)
+      await beside(async (s) => {
+        const base = await s.importKey('pkcs8', pkcs8, curve, false, ['deriveKey'])
+        const other = await s.importKey('spki', spki, curve, true, [])
+        const derived = await s.deriveKey({ name: curve.name, public: other }, base, { name: 'ChaCha20-Poly1305' }, true, ['encrypt'])
+        return await s.exportKey('raw-secret', derived)
+      })
+    }
+  })
+})
+
+describe('wrapKey and unwrapKey across both halves', () => {
+  const PAIRS = [
+    ['AES-GCM', 'raw', 32, { iv: bytes(12) }, 'ChaCha20-Poly1305', 'raw-secret', ['encrypt']],
+    ['AES-CBC', 'raw', 16, { iv: bytes(16) }, 'KMAC128', 'jwk', ['sign']],
+    ['AES-KW', 'raw', 32, {}, 'ChaCha20-Poly1305', 'raw-secret', ['encrypt']],
+    ['AES-KW', 'raw', 32, {}, 'AES-OCB', 'jwk', ['encrypt']],
+    ['ChaCha20-Poly1305', 'raw-secret', 32, { iv: bytes(12) }, 'AES-GCM', 'raw', ['encrypt']],
+    ['AES-OCB', 'raw-secret', 16, { iv: bytes(12) }, 'HMAC', 'jwk', ['sign']]
+  ] as const
+  for (const [outer, outerFormat, size, params, inner, innerFormat, usages] of PAIRS) {
+    it(`${inner} under ${outer}`, async () => {
+      const wrapper = async (s: Subtle, allowed = ['wrapKey', 'unwrapKey']): Promise<CryptoKey> => await s.importKey(outerFormat, bytes(size), outer, false, allowed)
+      const innerAlgorithm = inner === 'HMAC' ? { name: inner, hash: 'SHA-256' } : inner
+      const carried = async (s: Subtle): Promise<CryptoKey> => await s.importKey(inner === 'AES-GCM' || inner === 'HMAC' ? 'raw' : 'raw-secret', bytes(32, 5), innerAlgorithm, true, usages)
+      const algorithm = { name: outer, ...params }
+      const wrapped = async (s: Subtle): Promise<ArrayBuffer> => await s.wrapKey(innerFormat, await carried(s), await wrapper(s), algorithm)
+      await beside(wrapped)
+      await beside(async (s) => await s.unwrapKey(innerFormat, await wrapped(real), await wrapper(s), algorithm, innerAlgorithm, true, usages))
+      await beside(async (s) => await s.unwrapKey(innerFormat, bytes(48), await wrapper(s), algorithm, innerAlgorithm, true, usages))
+      await beside(async (s) => await s.wrapKey(innerFormat, await carried(s), await wrapper(s, ['unwrapKey']), algorithm))
+    })
+  }
+})
+
+describe('argument errors and the shape', () => {
+  const calls: ReadonlyArray<readonly [string, (s: Subtle) => Promise<unknown>]> = [
+    ['no arguments', async (s) => await s.digest()],
+    ['data not bytes', async (s) => await s.digest('SHA-256', 'x')],
+    ['unknown algorithm', async (s) => await s.digest('SHA-999', data)],
+    ['no name', async (s) => await s.digest({}, data)],
+    ['bad format', async (s) => await s.importKey('der', data, 'HKDF', false, [])],
+    ['bad usage', async (s) => await s.importKey('raw', data, 'HKDF', false, ['nope'])],
+    ['usages not a sequence', async (s) => await s.importKey('raw', data, 'HKDF', false, 3)],
+    ['not a key', async (s) => await s.sign('HMAC', {}, data)],
+    ['generate HKDF', async (s) => await s.generateKey('HKDF', false, [])],
+    ['bad AES length', async (s) => await s.generateKey({ name: 'AES-GCM', length: 100 }, false, ['encrypt'])],
+    ['bad curve', async (s) => await s.generateKey({ name: 'ECDSA', namedCurve: 'K-256' }, false, ['sign'])],
+    ['non-SHA hash', async (s) => await s.generateKey({ name: 'HMAC', hash: 'MD5' }, false, ['sign'])],
+    ['extractable HKDF', async (s) => await s.importKey('raw', data, 'HKDF', true, ['deriveBits'])],
+    ['export HKDF', async (s) => await s.exportKey('raw', await s.importKey('raw', data, 'HKDF', false, ['deriveBits']))],
+    ['export not extractable', async (s) => await s.exportKey('raw', await s.importKey('raw', bytes(32), 'ChaCha20-Poly1305', false, ['encrypt']).catch(async () => await s.importKey('raw-secret', bytes(32), 'ChaCha20-Poly1305', false, ['encrypt'])))],
+    ['wrong key for sign', async (s) => await s.sign('HMAC', await s.importKey('raw-secret', bytes(32), 'KMAC128', false, ['sign']), data)],
+    ['public key of a secret', async (s) => await s.getPublicKey(await s.importKey('raw', bytes(16), 'AES-GCM', false, ['encrypt']), [])],
+    ['derive with no usage', async (s) => await s.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: data, info: data }, await s.importKey('raw', data, 'HKDF', false, ['deriveKey']), 8)]
+  ]
+  for (const [what, run] of calls) it(what, async () => { await beside(run) })
+
+  it('has Node\'s methods, tags and brand', () => {
+    for (const name of Object.getOwnPropertyNames(Object.getPrototypeOf(node.subtle))) expect(typeof shim[name], name).toBe('function')
+    expect(Object.prototype.toString.call(subtle)).toBe('[object SubtleCrypto]')
+    expect(() => new (shim.constructor)()).toThrow('Illegal constructor')
+  })
+})
+
+describe('supports', () => {
+  const SubtleClass = shim.constructor
+  const Real = real.constructor
+  const names = ['AES-GCM', 'AES-KW', 'AES-OCB', 'ChaCha20-Poly1305', 'HMAC', 'KMAC128', 'HKDF', 'PBKDF2', 'Argon2id', 'SHA-256', 'SHA3-256', 'cSHAKE128', 'RSA-PSS', 'ECDSA', 'Ed25519', 'X25519']
+  const operations = ['digest', 'generateKey', 'importKey', 'exportKey', 'sign', 'verify', 'encrypt', 'decrypt', 'deriveBits', 'deriveKey', 'wrapKey', 'unwrapKey', 'getPublicKey', 'encapsulateBits']
+  const forms = (name: string): unknown[] => [name, { name, length: 256, hash: 'SHA-256', namedCurve: 'P-256', iv: bytes(12), salt: bytes(16), info: bytes(1), iterations: 1, saltLength: 32, modulusLength: 2048, publicExponent: Uint8Array.of(1, 0, 1), nonce: bytes(16), parallelism: 1, memory: 8, passes: 1 }]
+  for (const name of names) {
+    it(name, () => {
+      const answers = (C: Subtle): unknown[] => operations.flatMap((operation) => forms(name).flatMap((form) => [null, 256, 'AES-GCM', { name: 'AES-GCM', length: 128 }].map((extra) => {
+        try { return [operation, typeof form === 'string', typeof extra === 'object' ? JSON.stringify(extra) : extra, C.supports(operation, form, extra)] } catch (error) { return [operation, (error as Error).message] }
+      })))
+      expect(answers(SubtleClass)).toEqual(answers(Real))
+    })
+  }
+})

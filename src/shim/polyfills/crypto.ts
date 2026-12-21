@@ -1,6 +1,5 @@
-// `crypto` module target (module-map.ts): crypto-browserify, plus the
-// members Node takes from the platform's Web Crypto (webcrypto, subtle,
-// getRandomValues, randomUUID), which crypto-browserify predates, and a
+// `crypto` module target (module-map.ts): crypto-browserify, plus webcrypto and
+// subtle (webcrypto/), getRandomValues and randomUUID, which crypto-browserify predates, and a
 // pbkdf2 that reaches SubtleCrypto without `process.browser`, and a Sign and a
 // Verify that refuse `dsaEncoding: 'ieee-p1363'` by name (crypto-signature.ts), and KeyObject with the three
 // create*Key functions, which the package's sign, verify, RSA, cipher and HMAC functions accept (crypto-key-args.ts), and the
@@ -24,6 +23,7 @@ import { generateKey, generateKeyPair, generateKeyPairSync, generateKeySync } fr
 import { getFips, secureHeapUsed, setEngine, setFips } from './crypto-openssl.js'
 import { checkPrime, checkPrimeSync, generatePrime, generatePrimeSync } from './crypto-prime.js'
 import { timingSafeEqual } from './crypto-timing-safe-equal.js'
+import { subtle, webcrypto } from './webcrypto/index.js'
 import { X509Certificate } from './crypto-x509.js'
 import { createSign, createVerify, Sign, Verify } from './crypto-signature.js'
 import { sign, verify } from './crypto-sign-oneshot.js'
@@ -67,8 +67,8 @@ export { X509Certificate }
 // `process.binding('constants').crypto` is the module's `constants`.
 registerPart('constants.crypto', constants)
 
-export const webcrypto = globalThis.crypto
-export const subtle = globalThis.crypto.subtle
+// The shim's own `Crypto` and `SubtleCrypto` (webcrypto/), with what Node takes and the page's do not.
+export { webcrypto, subtle }
 export function getRandomValues<T extends ArrayBufferView<ArrayBuffer>> (array: T): T { return globalThis.crypto.getRandomValues(array) }
 export function randomUUID (): string { return globalThis.crypto.randomUUID() }
 
