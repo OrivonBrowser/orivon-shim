@@ -24,6 +24,8 @@ export interface ChildOptions {
   readonly serialization: 'json' | 'advanced'
   /** The address of a script of the site the child's Worker loads, where it loads one: a start the browser refuses with no reason names it. */
   readonly script?: string
+  /** A `worker_threads` thread: part of the process that started it, so it takes no pid and `process.kill` and the pending-resource list never see it as a child. */
+  readonly thread?: boolean
 }
 
 const SIGNALS: Readonly<Record<number, string>> = { 1: 'SIGHUP', 2: 'SIGINT', 3: 'SIGQUIT', 6: 'SIGABRT', 9: 'SIGKILL', 15: 'SIGTERM' }
@@ -108,7 +110,7 @@ export class ChildProcess extends EventEmitter {
     // host-routed child's own `attach()` now runs at least a microtask (and,
     // on a slow first connection, much longer) after `spawn()`/`fork()`
     // already handed the caller this object with `pid` still unset.
-    this.pid = registerChild(this)
+    this.pid = options.thread === true ? undefined : registerChild(this)
   }
 
   /** The Worker is running the child: flush what was written before it existed. */

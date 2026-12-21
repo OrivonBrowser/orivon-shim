@@ -10,7 +10,11 @@ app module with `process.send` and an IPC channel. Durable: no Electron API.
 
 Also `thread.ts`'s `Worker`, `worker_threads`' target (`../polyfills/worker-threads.ts`), not
 `child_process`'s: it lives beside `fork` because it wraps the same `ChildProcess` and reuses
-`spawn.ts`'s `launchChild()`, minus IPC and plus its own `parentPort` `MessageChannel`.
+`spawn.ts`'s `launchChild()`, minus IPC and plus its own `parentPort` `MessageChannel`. It checks its
+arguments in Node's order and with Node's messages (`worker-exec-argv.ts` holds the flag names `execArgv`
+may carry, `worker-resource-limits.ts` the limits it reports), numbers each thread through the thread hub
+(`../worker/thread-hub.ts`), starts `eval: true` strings and threads nested in a thread, and has the
+members of Node's `Worker` prototype.
 
 Also the halves of an Electron utility process that need the Node layer, which
 [`../../shim-electron/`](../../shim-electron/) may not import: `utility.ts`, the page's launch,
@@ -38,7 +42,8 @@ given back when it ends; `process.kill(pid, signal)` and `process._kill` look th
 forked child that starts children of its own sees those, never the page's or a sibling's) through the slot
 `Symbol.for('orivon.process.pids')`, since `globals.ts` may not import this folder. A Worker cannot be told to handle a signal, so
 any signal but `0` ends the child as `ChildProcess.kill` does; with no `child_process` loaded the slot is unset and every other pid
-is `ESRCH`.
+is `ESRCH`. A `worker_threads` thread is no child (`ChildOptions.thread`): it takes no pid, and `process.getActiveResourcesInfo()` and
+`_getActiveHandles()` list the `Worker` as Node does, as one `'MessagePort'` while it is ref'd, running and has a `'message'` listener.
 
 **A spawned program's directories.** The app's files are its `/` and also `/orivon/app`, the path
 the app's own code holds them at, so a program given a path in either form finds the same file

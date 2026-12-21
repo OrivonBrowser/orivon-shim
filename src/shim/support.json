@@ -84,7 +84,7 @@
             "accessSync", "copyFileSync", "existsSync", "mkdirSync", "mkdtempSync", "readdirSync",
             "readlinkSync", "realpathSync", "renameSync", "rmSync", "rmdirSync", "unlinkSync"
           ],
-          "note": "Works on the page, where a single read or write over 2 MiB is refused. In a Worker it needs `crossOriginIsolated`. `writeFileSync` with a `flag` other than `w` needs a Worker. The limits of the callback form apply too.",
+          "note": "Works on the page, where a single read or write over 2 MiB is refused. In a Worker it needs `crossOriginIsolated`. `writeFileSync` with a `flag` other than `w` needs a Worker. The limits of the callback form apply too. `readdirSync` with `withFileTypes` takes a `stat` per entry: in a Worker each one the origin's call budget refuses is asked again, but on the page's main thread, which cannot wait, the first one refused is thrown as `limit`, so a folder of more than about 200 entries fails there.",
           "report": "a read or write over 2 MiB is refused",
           "absent": false
         },
@@ -121,7 +121,7 @@
         {
           "level": "different",
           "members": ["opendir", "opendirSync", "Dir"],
-          "note": "The folder is listed whole when it opens, and each folder inside it when its entry is read, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive`, `bufferSize` and `encoding` work as Node's do, a link is listed and never opened, and the entries are `fs.Dirent` objects. A `bufferSize` Node refuses raises an error there that nothing can catch and leaves the promise pending; here the promise is rejected. A read takes its entry when it is called, and `readSync` and `closeSync` answer at once, where Node refuses them while its handle is fetching the next batch from the folder; here they are refused only while a folder met by a recursive read is being listed. A read asked after a `close()` that is waiting is rejected `ERR_DIR_CLOSED`, where Node throws it from its queue and the promise never settles. `opendirSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does.",
+          "note": "The folder is listed whole when it opens, and each folder inside it when its entry is read, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive`, `bufferSize` and `encoding` work as Node's do, a link is listed and never opened, and the entries are `fs.Dirent` objects. `opendirSync` takes a `stat` per entry as `readdirSync` does: on the page's main thread the first one the origin's call budget refuses is thrown as `limit`, so a folder of more than about 200 entries fails there, where `opendir` waits for the budget. A `bufferSize` Node refuses raises an error there that nothing can catch and leaves the promise pending; here the promise is rejected. A read takes its entry when it is called, and `readSync` and `closeSync` answer at once, where Node refuses them while its handle is fetching the next batch from the folder; here they are refused only while a folder met by a recursive read is being listed. A read asked after a `close()` that is waiting is rejected `ERR_DIR_CLOSED`, where Node throws it from its queue and the promise never settles. `opendirSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does.",
           "report": "the folder is listed whole when it opens",
           "absent": false
         },
@@ -156,7 +156,7 @@
         {
           "level": "different",
           "members": ["readdir"],
-          "note": "Ignores `recursive`, and `withFileTypes` can report the wrong kind under heavy use.",
+          "note": "Ignores `recursive`. `withFileTypes` stats each entry, a few at a time, and waits while the origin's call budget refills, so a folder of thousands of entries takes seconds; it answers the real kinds, or fails with `limit` if the browser stops admitting calls for several seconds.",
           "report": "recursive is ignored: only one level is listed",
           "absent": false
         },
@@ -436,7 +436,7 @@
         {
           "level": "different",
           "members": ["readdir"],
-          "note": "Ignores `recursive`, and `withFileTypes` can report the wrong kind under heavy use.",
+          "note": "Ignores `recursive`. `withFileTypes` stats each entry, a few at a time, and waits while the origin's call budget refills, so a folder of thousands of entries takes seconds; it answers the real kinds, or fails with `limit` if the browser stops admitting calls for several seconds.",
           "report": "recursive is ignored: only one level is listed",
           "absent": false
         },
@@ -680,7 +680,7 @@
         {
           "level": "partial",
           "members": ["connect", "createConnection", "Socket", "Stream"],
-          "note": "A name with no `lookup` and no `family` is resolved and dialled by the browser, which picks the address and tries the others itself. `lookup` and `family` work as in Node, and the address they pick is dialled: a permission that names the host and not that address refuses it, and a `family`, or a `lookup` that answers one of the host's own addresses, then goes on by the name, so the browser picks either family: the family is kept only under a permission that covers the address (`*`, or the address itself), and an address the name does not resolve to stays refused. `localAddress` and `localPort` are checked and ignored, as the browser binds no local end. `blockList` works as in Node for every address the shim can see: an IP address, the one `lookup` or `family` picked, and each address of a name, which the shim looks up itself first; a listed one ends the connect with `ERR_IP_BLOCKED` before it is dialled. The address the browser picks for a name is checked once connected, and a listed one is closed before the app sees `connect`: its TCP handshake did happen. `localhost` is refused when the list holds either loopback address. When a name has an address on the list the others are dialled by address, so a permission that names only the host refuses them, and neither a `family` nor a refused address goes on by the name. `tls.connect` ignores the option, as Node does. There are no Unix sockets, and the stream members Node 24 added, such as `map`, `toArray`, `closed` and `writableEnded`, are `undefined`.",
+          "note": "A name with no `lookup` and no `family` is resolved and dialled by the browser, which picks the address and tries the others itself. `lookup` and `family` work as in Node, and the address they pick is dialled: a permission that names the host and not that address refuses it, and a `family`, or a `lookup` that answers one of the host's own addresses, then goes on by the name, so the browser picks either family: the family is kept only under a permission that covers the address (`*`, or the address itself), and an address the name does not resolve to stays refused. `localAddress` and `localPort` are checked and ignored, as the browser binds no local end. `blockList` works as in Node for every address the shim can see: an IP address, the one `lookup` or `family` picked, and each address of a name, which the shim looks up itself first; a listed one ends the connect with `ERR_IP_BLOCKED` before it is dialled. The address the browser picks for a name is checked once connected, and a listed one is closed before the app sees `connect`: its TCP handshake did happen. `localhost` is refused when the list holds either loopback address. When a name has an address on the list the others are dialled by address, so a permission that names only the host refuses them, and neither a `family` nor a refused address goes on by the name. `tls.connect` ignores the option, as Node does. There are no Unix sockets, and `bufferSize`, `destroySoon` and `server` read `undefined`; the stream members Node 24 added, such as `map`, `toArray`, `closed` and `writableEnded`, are on a `Socket`.",
           "report": "no Unix sockets; a local address or port is ignored",
           "absent": false
         },
@@ -2507,7 +2507,7 @@
         {
           "level": "full",
           "members": ["cwd", "emit"],
-          "note": "`cwd` returns the working directory: the site's private folder, `/orivon/app`, until `chdir` moves it. A forked child starts in the directory its `cwd` option names.",
+          "note": "`cwd` returns the working directory: the site's private folder, `/orivon/app`, until `chdir` moves it. A forked child starts in the directory its `cwd` option names. A thread starts in the directory of the page (or forked child, or thread) that started it and follows a later `chdir` of the page: the new directory reaches the thread as a message, so a thread reads the old one until that message is handled (a message the page posts after its `chdir` is handled after it, as measured in Chromium), and the thread cannot `chdir` itself, as in Node.",
           "report": "",
           "absent": false
         },
@@ -2519,10 +2519,10 @@
           "absent": false
         },
         {
-          "level": "full",
+          "level": "different",
           "members": ["emitWarning"],
-          "note": "There is no once-per-code deduplication here, and none in Node's own `emitWarning` either: a warning with a code prints each time it is emitted.",
-          "report": "",
+          "note": "The `'warning'` event comes in a microtask, in order with promise continuations, as `nextTick` does here: a continuation queued before the call runs before the listener, where Node, from a CommonJS script's top level, runs the listener first (an ES module runs the continuation first, as here). There is no once-per-code deduplication here, and none in Node's own `emitWarning` either: a warning with a code prints each time it is emitted.",
+          "report": "the event runs as a microtask, in order with promises",
           "absent": false
         },
         {
@@ -2619,7 +2619,7 @@
         {
           "level": "different",
           "members": ["chdir"],
-          "note": "Keeps a working directory for the realm, which `cwd()` answers and a relative fs path follows, and a `..` never leaves the site's folder. A directory outside it fails `EACCES`, as every fs path there does. Where the synchronous fs is there it checks the directory (`ENOENT`, `ENOTDIR`, worded as Node words them); where it is not, the directory is taken as given. `fs.glob` and `fs.cp` still read a relative path from the site's folder.",
+          "note": "Keeps a working directory for the realm, which `cwd()` answers and a relative fs path follows, and a `..` never leaves the site's folder. A directory outside it fails `EACCES`, as every fs path there does. Where the synchronous fs is there it checks the directory (`ENOENT`, `ENOTDIR`, worded as Node words them); where it is not, the directory is taken as given. `fs.watchFile` and `fs.unwatchFile` follow it like the rest; `fs.glob`, and the check `fs.cp` makes for a folder copied into itself, still read a relative path from the site's folder.",
           "report": "a folder outside the site fails EACCES",
           "absent": false
         },
@@ -2633,7 +2633,7 @@
         {
           "level": "different",
           "members": ["abort", "reallyExit"],
-          "note": "A forked child or a thread ends: with the signal `SIGABRT` and no exit code (`abort`), or with the code and no `'exit'` event (`reallyExit`, which `exit` calls last). On a page both throw, as `exit` does. There is no core dump.",
+          "note": "A forked child ends: with the signal `SIGABRT` and no exit code (`abort`), or with the code and no `'exit'` event (`reallyExit`, which `exit` calls last). A thread refuses `abort()` with `ERR_WORKER_UNSUPPORTED_OPERATION`, as a Node worker does, and `reallyExit` ends it with the code and no `'exit'` event. On a page both throw, as `exit` does. There is no core dump.",
           "report": "throws on a page, ends a forked child",
           "absent": false
         },
@@ -2675,21 +2675,21 @@
           "members": [
             "openStdin", "setUncaughtExceptionCaptureCallback", "hasUncaughtExceptionCaptureCallback"
           ],
-          "note": "`openStdin` resumes `process.stdin`, which ends at once on a page. The capture callback takes every error the page's process reports (a tick, an immediate, an unhandled rejection) after the `'uncaughtExceptionMonitor'` event and in place of the `'uncaughtException'` listeners, as in Node; an error the callback throws is reported to the page, where Node exits with code 7.",
+          "note": "`openStdin` resumes `process.stdin`, which ends at once on a page. On a page the capture callback takes what a `nextTick` or `setImmediate` callback throws, after the `'uncaughtExceptionMonitor'` event and in place of the `'uncaughtException'` listeners, as in Node; a timer callback's throw and an unhandled rejection reach the page's own handlers (window `error` and `unhandledrejection`), not the callback. A forked child or a thread routes uncaught errors and unhandled rejections to it too. An error the callback throws is reported to the page, where Node exits with code 7.",
           "report": "an unhandled error is reported to the page, not fatal",
           "absent": false
         },
         {
           "level": "partial",
           "members": ["binding", "getBuiltinModule", "loadEnvFile"],
-          "note": "`binding` answers `config` and, where the polyfills holding them are in the bundle, `constants` (its `crypto` and `zlib` groups are the tables of those two modules), `util` and the `os` functions a page can give; every other name, `natives` and `fs` among them, throws Node's `Error: No such module`. `getBuiltinModule` returns the module for an id Node has, with or without `node:` (`sqlite`, `test`, `sea` and `test/reporters` only with it), from the registry a run-time `require` answers from: it holds nothing the bundle did not load, so `child_process`, `wasi`, `worker_threads` and the modules that are missing answer `undefined` until imported, and so does a page whose bundle never loads that registry. `loadEnvFile` reads the file with the synchronous `fs` and parses it as `util.parseEnv` does; a page without the synchronous twin, or whose bundle holds no `fs`, cannot read the file.",
+          "note": "`binding` answers `config` and the `trace` and `internal` tables of `constants` in every bundle. `util`, `os` and `constants` are answered from the modules the bundle holds, which hand over what each reads as they load: `util` (the sixteen predicates), `os` (the functions a page can give) and, as the groups of `constants`, the tables of `os`, `fs`, `crypto` and `zlib`. A group whose module the bundle does not hold is `undefined`, and a bundle with none of `util`, `os`, `fs`, `crypto` and `zlib` throws Node's `Error: No such module` for those three names, as every other name, `natives` and `fs` among them, does. `getBuiltinModule` returns the module for an id Node has, with or without `node:` (`sqlite`, `test`, `sea` and `test/reporters` only with it), from the registry a run-time `require` answers from: it holds nothing the bundle did not load, so `child_process`, `wasi`, `worker_threads` and the modules that are missing answer `undefined` until imported. A bundle that never loads that registry (nothing in it does a run-time `require`, imports `module` or starts a forked child) answers `undefined` for every id, `fs` and `os` among them, even when it holds the module. `loadEnvFile` reads the file with the synchronous `fs` and parses it with `util.parseEnv`: a page without the synchronous twin, or whose bundle holds no `fs`, throws the ENOENT of an unreadable path; a bundle that holds no `util` reads the file and throws a refusal that names the parser (`ERR_ORIVON_PROCESS_NO_PARSER`), since `util` is where the parser comes from.",
           "report": "only what the bundle's modules can answer",
           "absent": false
         },
         {
           "level": "different",
           "members": ["getActiveResourcesInfo"],
-          "note": "Lists `'Timeout'` and `'Immediate'` for each of the shim's own that is still ref'd, and the kind a module registered for what it started (a child process is `'ProcessWrap'`), requests first and then handles, as Node orders them. It knows only what the shim started: an unref'd timer of a forked child, which has its own timer functions, is still listed.",
+          "note": "Lists `'Timeout'` and `'Immediate'` for each of the shim's own that is still ref'd, and the kind a module registered for what it started (a child process is `'ProcessWrap'`, a `worker_threads` Worker `'MessagePort'` while it is ref'd and has a `'message'` listener, as Node lists its port), requests first and then handles, as Node orders them. It knows only what the shim started: an unref'd timer of a forked child, which has its own timer functions, is still listed.",
           "report": "lists only what the shim started",
           "absent": false
         },
@@ -2864,16 +2864,30 @@
       "rows": [
         {
           "level": "full",
-          "members": ["MessageChannel", "MessagePort", "BroadcastChannel"],
-          "note": "The platform's own.",
+          "members": ["MessageChannel"],
+          "note": "The two ends of a channel that stay in one realm need no platform channel, and a message is read the turn it is posted, as Node's is.",
           "report": "",
           "absent": false
         },
         {
+          "level": "partial",
+          "members": ["MessagePort"],
+          "note": "Node's shape over the platform's port. What reaches a port nobody listens to or reads goes with the port when it is handed on, as in Node; a message a started port, or one `receiveMessageOnPort` has read, had taken from the platform and not yet delivered stays behind. A port whose other end closed keeps what reached it and delivers it, then emits `'close'` once nothing unread is left, as in Node; a port whose other end is in another thread hears that the end closed only from the platform's own `close` event, which Chromium fires with its MessagePortCloseEvent feature (Electron turns it on), so where it is off that port delivers the messages and never emits `'close'`.",
+          "report": "undelivered messages of a started port stay when handed on",
+          "absent": false
+        },
+        {
           "level": "different",
+          "members": ["BroadcastChannel"],
+          "note": "The platform's, with a refusal of a value that holds an uncloneable object as Node's does. A message reaches every tab and worker of the same origin that opened the name, where Node's reaches the threads of one process (the reason `locks` is different), and it has no `ref()` or `unref()`, which Node's has to let a process end while it is open.",
+          "report": "reaches every tab of the origin, has no ref or unref",
+          "absent": false
+        },
+        {
+          "level": "full",
           "members": ["getEnvironmentData", "setEnvironmentData"],
-          "note": "The data is a per-realm `Map`: a value set on the page is not delivered to threads started later.",
-          "report": "environment data is not passed to later threads",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -2884,17 +2898,38 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "security",
           "members": ["Worker"],
-          "note": "No `eval: true` and no nested threads.",
-          "report": "no eval and no nested threads",
+          "note": "`eval: true` runs the string with the engine's `eval` in the thread, so it needs your site to allow `'unsafe-eval'`, which weakens its own content security policy; where the site does not, the thread ends with the engine's `EvalError`. A thread may start threads of its own, and they end with it. A string run with `eval: true`, and a dependency's run-time `require` in a thread, can require `worker_threads`, `child_process`, `wasi` and `module`, as Node's can. A `data:` URL as the script is refused by name, where Node runs it as a module: pass a path, or the code as a string with `eval: true`. `execArgv` is checked against Node's flag names, but no flag has an effect. `resourceLimits` is reported and never enforced, so a thread over it is not stopped and `ERR_WORKER_OUT_OF_MEMORY` never comes. `getHeapStatistics` and `cpuUsage` are estimates, `getHeapSnapshot`, `startCpuProfile` and `startHeapProfile` refuse by name, and `worker.performance` and `worker[Symbol.asyncDispose]` are absent. A message a thread posts just before it ends can arrive after `'exit'`.",
+          "report": "eval needs 'unsafe-eval', which weakens the site's policy",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["threadId"],
+          "note": "0 on the page and in a forked child. A thread started from the page or a forked child reads 1, 2, 3 in the order started, as in Node. A thread started inside a thread reads an id from a block of the page's, so the id never repeats but is not the next number, unless the site is cross-origin isolated, where every thread takes the next number as in Node. Where it is not, the ids do not run out while the page answers: a thread numbers the threads it starts from 65536 ids at a time (17 for each) and asks the page for more when half are used, so in Chromium a chain of 200 nested threads and one thread starting 2100 in turn ran (Node ran 200 and 500). One thread can start about 3800 threads in a single turn, before the page can answer, and then `ERR_WORKER_INIT_FAILED`; a page held in a synchronous wait cannot answer, and a thread under it can start 16.",
+          "report": "a nested thread's id is unique, not the next number",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["isMainThread", "parentPort", "isInternalThread", "threadName"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
           "level": "partial",
-          "members": ["isMainThread", "parentPort", "threadId", "workerData", "resourceLimits"],
-          "note": "On the page or in a forked child they read `true`, `null`, `0`, `null` and `{}`. In a thread they read what the runtime set, and `resourceLimits` stays `{}`.",
-          "report": "resourceLimits is never filled in",
+          "members": ["workerData"],
+          "note": "`null` on the page and in a forked child; in a thread what the parent sent, `undefined` when it sent none, with a port in it in Node's shape at any depth. A `SharedArrayBuffer` or a shared `WebAssembly.Memory` in it is posted as the platform allows, which on the web is only from a cross-origin isolated site.",
+          "report": "a shared buffer needs a cross-origin isolated site",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["resourceLimits"],
+          "note": "`{}` on the page and in a forked child. A thread reads Node's four limits: the defaults Node 24.11.1 reports on a 64-bit Linux machine (they follow the machine's memory in Node) under the ones its `Worker` was given. They are reported and never enforced, so a thread over them is not stopped and `ERR_WORKER_OUT_OF_MEMORY` never comes.",
+          "report": "resource limits are reported, never enforced",
           "absent": false
         },
         {
@@ -2905,19 +2940,38 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": [
-            "receiveMessageOnPort", "moveMessagePortToContext", "markAsUncloneable", "postMessageToThread"
-          ],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "level": "full",
+          "members": ["postMessageToThread"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["isInternalThread", "locks", "threadName"],
-          "note": "Data in Node, but each reads as a function that refuses when called.",
-          "report": "reads a function, not the value",
+          "level": "partial",
+          "members": ["receiveMessageOnPort"],
+          "note": "Reads what has reached the port: a message posted from this realm at once, one from another thread only after the caller returns to its event loop, and from a port that crossed a realm only once a first call has started the reading, so a thread that waits in `Atomics.wait` and then reads a message another thread posted finds none.",
+          "report": "a message from another thread arrives after a wait",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["markAsUncloneable"],
+          "note": "A port, a `Worker` and a `BroadcastChannel` of this package refuse a value that holds a marked object with a `DataCloneError`, as Node's do. The platform's `structuredClone` and a bare `postMessage` never read the mark.",
+          "report": "the platform's own postMessage ignores the mark",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["moveMessagePortToContext"],
+          "note": "Checks the port and the context and returns a bare port as Node's is (`postMessage`, `start`, `close`, `ref`, `unref`, `hasRef`, no `on`), which delivers by calling its own `onmessage` after `start()` with an event of `data`, `target`, `type` and `ports`; the port it was made from goes quiet. A context is a scope in the page's own realm, so a message is the page's structured clone with the page's prototypes, where Node re-creates it in the context's realm. A port named only in the transfer list, with no place in the data, is not in `ports`.",
+          "report": "messages are the page's own clones, not a context's",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["locks"],
+          "note": "The platform's `navigator.locks`, which every tab and worker of the same origin shares, where Node's covers one process, behind a manager that checks the arguments of `request` as Node does (`ERR_INVALID_ARG_TYPE`, `ERR_INVALID_ARG_VALUE`) and keeps a thread or a forked child running until the platform has called back, so a thread whose only work is a free lock still runs its callback. It is a manager of its own, not the object `navigator.locks` is, and a thread waiting for a lock another holder keeps stays running, where Node's ends. Where the page has none (an insecure context) it is a small `LockManager` of this realm that answers as Node's does, `request` and `query` only, and coordinates this realm's callers alone.",
+          "report": "locks are shared with every tab of the origin",
           "absent": false
         }
       ]
@@ -2930,38 +2984,43 @@
         {
           "level": "security",
           "members": ["runInThisContext", "Script"],
-          "note": "Run only if your site allows `'unsafe-eval'`, which weakens its own content security policy. `Script` supports only `runInThisContext`.",
+          "note": "Runs in the page's own realm and is not a security boundary: code can reach the page and `orivon`; needs `'unsafe-eval'`, which weakens your site's own content security policy. `Script` also has `runInContext`, `runInNewContext`, `createCachedData`, `sourceURL` and `sourceMapURL`, and the constructor raises a syntax error as Node's does. `createCachedData` returns the shim's own marker, not engine data, so `cachedDataRejected` is `true` for data from anywhere else. `timeout` and `breakOnSigint` are checked and not enforced: a synchronous run cannot be interrupted. `displayErrors` is accepted and a stack trace is not headed with the source line. An `import()` in the text goes to the page's own loader and never asks `importModuleDynamically`, where Node 24 without `--experimental-vm-modules` rejects `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING` (no callback) or `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG` (a callback, never called).",
           "report": "needs 'unsafe-eval', which weakens the site's policy",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "security",
           "members": ["compileFunction"],
-          "note": "Takes no contexts.",
-          "report": "no contexts",
+          "note": "Runs in the page's own realm and is not a security boundary: code can reach the page and `orivon`; needs `'unsafe-eval'`, which weakens your site's own content security policy. `parsingContext` and `contextExtensions` work as in Node (the last extension is the innermost layer, in front of the parameters). The function is anonymous and `toString()` reads as Node's, but a stack frame counts one line more than Node's when `lineOffset` is 0, and a `columnOffset` is spaces before the first line. A function made in a context that uses `this` is called through a proxy, so a plain call sees the context's global, and its `toString()` reads as native code. `cachedData` is the shim's own marker, as for `Script`. `importModuleDynamically` is checked. An `import()` in a function made with no `parsingContext` goes to the page's own loader and never asks the callback; in one made with `parsingContext` it asks the callback and rejects `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING` with none, as Node does. Node 24 without `--experimental-vm-modules` rejects an `import()` here whatever it is given (`ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING`, or `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG` with a callback, never called), so a callback that is called is a difference. A parameter that is not a plain identifier (`b = 2`, `...rest`, `a,b`, an empty name) aborts Node 24; here it is a `SyntaxError` before anything is evaluated, and a reserved word, which Node takes, is refused by the engine as in `new Function`.",
+          "report": "needs 'unsafe-eval', which weakens the site's policy",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["isContext"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["createContext", "runInContext", "runInNewContext", "createScript"],
+          "note": "Runs in the page's own realm and is not a security boundary: code can reach the page and `orivon`; needs `'unsafe-eval'`. `createContext` contextifies the object: its properties are the code's globals. A name that is a property of the page's global (`window`, `fetch`, `orivon`, `process`) reads as `undefined` where Node throws ReferenceError, and a top-level `let`, `const` or `class` of a page script is found by name, with its value. `var` and function declarations become properties of the object; `let`, `const` and `class` stay in the context for later runs, without a temporal dead zone across runs. The intrinsics are the page's own, so `[] instanceof Array` is true inside a context and an `Error` thrown inside is the page's `Error`, where Node's are another realm's. A function called by name sees the context's global as `this`, a strict one too, and one called any other way with no receiver sees the page's global. A function declared inside a block, and a `var` in text passed to `eval`, stay local to the run. Text passed to `eval` is not read for assignments: one to a name nothing declares lands on the page's global. `contextCodeGeneration: { strings: false }` stops `eval` and `Function` by name only, and `{ wasm: false }` is accepted and stops nothing: `new WebAssembly.Module` still compiles, where Node throws a `CompileError`. An `import()` in a script's own text asks the `importModuleDynamically` callback and rejects `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING` with none, as Node does; with a callback Node 24 without `--experimental-vm-modules` rejects `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG` and never calls it, where it is called here. An `import()` in text passed to `eval`, or in a function the context's `Function` makes, goes to the page's own loader. `vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER` is refused, where Node loads through the main context's loader. `timeout` and `microtaskMode: 'afterEvaluate'` are checked and not enforced.",
+          "report": "not a security boundary; needs 'unsafe-eval'",
           "absent": false
         },
         {
           "level": "different",
-          "members": ["isContext"],
-          "note": "Always returns false.",
-          "report": "always answers false",
+          "members": ["measureMemory"],
+          "note": "Answers with Node's shape from `performance.measureUserAgentSpecificMemory()` on a cross-origin isolated page (the estimate is both ends of the range), else from Chromium's `performance.memory`, and rejects with an error naming `vm.measureMemory` on a page with neither. The numbers are the page's, not a context's: `other` is empty, `WebAssembly` is zero and `execution` changes nothing.",
+          "report": "the page's memory, not a context's",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": [
-            "createContext", "runInContext", "runInNewContext", "createScript", "measureMemory"
-          ],
-          "note": "There is no separate context to run code in.",
-          "report": "there is no separate context to run code in",
-          "absent": false
-        },
-        {
-          "level": "unsupported",
+          "level": "full",
           "members": ["constants"],
-          "note": "Data in Node, but it reads as a function that refuses when called.",
-          "report": "reads a function, not the value",
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]

@@ -124,7 +124,7 @@ const registry = new Map<string, unknown>(Object.entries({
   vm,
   zlib
 }))
-// process.getBuiltinModule, process.binding and process.loadEnvFile read their data from this registry.
+// process.getBuiltinModule reads its data from this registry (process.binding and process.loadEnvFile read what the modules register as they load).
 installProcessLookups(registry)
 
 /** Makes `require(name)` (bare or `node:`-prefixed) return `exports`. */

@@ -59,7 +59,7 @@ export const REFUSAL_TARGETS: readonly RefusalTarget[] = [
     specifier: 'tty',
     sourceModule: 'polyfills/tty.js',
     generatedFile: 'polyfills/generated/tty.ts',
-    classifyModule: 'polyfills/tty.js',
+    classifyModule: 'polyfills/module-refusals.js',
     classifyImportName: 'otherTtyMember',
     classifyExpr: 'otherTtyMember'
   },
@@ -68,7 +68,7 @@ export const REFUSAL_TARGETS: readonly RefusalTarget[] = [
     specifier: 'http2',
     sourceModule: 'polyfills/http2.js',
     generatedFile: 'polyfills/generated/http2.ts',
-    classifyModule: 'polyfills/http2.js',
+    classifyModule: 'polyfills/module-refusals.js',
     classifyImportName: 'otherHttp2Member',
     classifyExpr: 'otherHttp2Member'
   },
@@ -100,7 +100,7 @@ export const REFUSAL_TARGETS: readonly RefusalTarget[] = [
     specifier: 'net',
     sourceModule: 'net/net.js',
     generatedFile: 'net/generated/net.ts',
-    classifyModule: 'net/net.js',
+    classifyModule: 'net/module-refusals.js',
     classifyImportName: 'otherNetMember',
     classifyExpr: 'otherNetMember'
   },
@@ -108,7 +108,7 @@ export const REFUSAL_TARGETS: readonly RefusalTarget[] = [
     specifier: 'dns',
     sourceModule: 'net/dns.js',
     generatedFile: 'net/generated/dns.ts',
-    classifyModule: 'net/dns.js',
+    classifyModule: 'net/module-refusals.js',
     classifyImportName: 'otherDnsMember',
     classifyExpr: 'otherDnsMember'
   },
@@ -116,7 +116,7 @@ export const REFUSAL_TARGETS: readonly RefusalTarget[] = [
     specifier: 'tls',
     sourceModule: 'net/tls.js',
     generatedFile: 'net/generated/tls.ts',
-    classifyModule: 'net/tls.js',
+    classifyModule: 'net/module-refusals.js',
     classifyImportName: 'otherTlsMember',
     classifyExpr: 'otherTlsMember'
   },
@@ -124,7 +124,7 @@ export const REFUSAL_TARGETS: readonly RefusalTarget[] = [
     specifier: 'fs',
     sourceModule: 'fs/fs.js',
     generatedFile: 'fs/generated/fs.ts',
-    classifyModule: 'fs/fs.js',
+    classifyModule: 'fs/unsupported.js',
     classifyImportName: 'otherFsMember',
     classifyExpr: 'otherFsMember'
   },

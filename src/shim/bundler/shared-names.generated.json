@@ -7,9 +7,7 @@
     "http": ["_connectionListener"],
     "http2": ["Http2ServerRequest","Http2ServerResponse","connect","createSecureServer","createServer","performServerHandshake"],
     "net": ["_createServerHandle"],
-    "util/types": ["isKeyObject"],
-    "vm": ["createScript","measureMemory"],
-    "worker_threads": ["markAsUncloneable","postMessageToThread"]
+    "util/types": ["isKeyObject"]
   },
   "none": {
 

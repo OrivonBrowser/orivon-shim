@@ -29,12 +29,12 @@ const { Duplex, Readable, Writable, finished } = stream
 
 stream.setDefaultHighWaterMark(false, 64 * 1024)
 
-// process.stdout, stderr and stdin are streams of these two classes (globals.ts's stdio).
-registerStreamClasses({ Writable, Readable })
-
 Readable.from = function (iterable: unknown, options?: object) {
   return readableFrom(Readable as unknown as FromReadableClass, iterable, options) as unknown as InstanceType<typeof Readable>
 } as typeof Readable.from
+
+// process.stdout, stderr and stdin are streams of these two classes (globals.ts's stdio).
+registerStreamClasses({ Writable, Readable })
 
 delete (Readable.prototype as { asIndexedPairs?: unknown }).asIndexedPairs
 Duplex.prototype.destroy = Writable.prototype.destroy as typeof Duplex.prototype.destroy

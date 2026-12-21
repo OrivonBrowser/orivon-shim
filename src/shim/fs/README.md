@@ -61,8 +61,17 @@ absolute path beside the root (`/orivon/other`, `/etc`), still meets `toConfined
 existence for every mode, so `W_OK` on an ancestor succeeds where Node fails `EACCES`, as it does for the root. **Open:** whether
 `readFile` of an ancestor should be `EISDIR`; nothing has asked.
 
-**An asynchronous call the limiter refuses is asked again** (`../limit-retry.ts`, used by `paths.ts`'s `guarded`: pauses from 10 ms to 800 ms, thirteen retries, about five seconds)
-the same way, for the same reason.
+**An asynchronous call the limiter refuses is asked again, in one line for the whole realm** (`../limit-retry.ts`'s
+`retryLimitedInLine`, used by `paths.ts`'s `guarded`): the first ask is made at once, and a refused call then asks again
+one at a time in the order the calls were refused, pausing 10 ms growing to 800 ms, thirteen retries, about five seconds.
+Each calling on its own pauses would let the calls that have waited longest ask least often, while the ones just refused
+take every call the budget admits, so a call could outlast its retries while the budget kept admitting others, and a
+listing of thousands of entries would starve the app's own calls. A turn in the line ends when its ask is answered or
+refused for good, or when the ask has run past 25 ms (the limiter refuses before anything runs, so one still running was
+let in: a large read is one) and the line goes on to the next call. When a call has been refused through every pause
+the limiter is stuck, and the calls refused before it ask once more and fail rather than each waiting out its own pauses.
+What `guarded` runs must not call `guarded`: the inner call would wait in the line for the turn that waits for it, and
+`guarded` throws when it is called as the outer one starts.
 
 **Asynchronous calls queue in the shim, under half the broker's in-flight bound** (`../limit-retry.ts`'s `fsQueue`,
 used by `guarded`). The broker holds an origin to `LIMITS.inFlightOperations` calls at once plus as many waiting
@@ -76,6 +85,20 @@ limiter refuses before anything runs, so asking again cannot repeat an effect, a
 cannot wait and ask again itself -- a program that starts with a burst of file calls would otherwise fail
 the first call past the bucket. `existsSync`'s own probe asks again the same way, so a refused stat is never read
 as a missing file.
+
+**A listing's kinds wait for the origin's call budget** ([`entry-kinds.ts`](entry-kinds.ts)). `orivon.fs.readdir` answers
+names, so `readdir` with `withFileTypes` (and `opendir`, `glob` and every walk built on them) makes one `stat` per entry,
+and the broker's budget of control calls (a bucket of 200, refilled at 100 a second) is spent by a folder of a few hundred
+entries. Only an entry that vanished since the listing (`ENOENT`) reads as neither a file nor a folder; a stat the limiter
+refuses is asked again, and any other failure is thrown as Node's error for the stat, never turned into an entry of no kind.
+At most 32 entries of one listing are stat-ed at a time, in order, each through `guarded`, so a refused stat joins the
+line above with the app's other calls; it fails with the refusal (`code` `limit`) only when the limiter refuses it
+through all of its pauses, about five seconds, and when one stat has failed the listing's others give their turns back
+and the names not yet started are never asked. A listing of 6,000 entries therefore takes about a minute against a spent
+budget and answers every kind, and listings running at once, or beside the app's own calls, share the budget in the order
+the calls were refused. The synchronous twin asks one entry at a time with `guardedSync`; on a thread that cannot block
+(the page's main thread) the first refusal is thrown at once, so a folder of more than about 200 entries fails there with
+`limit`, where the names listing already throws it.
 
 **Every path-based `fs` `*Sync` export, including `realpathSync`, works on the page and in a Worker of a
 cross-origin isolated app** ([`ADR-0016`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0016-synchronous-file-reads-are-permitted.md)'s
@@ -430,4 +453,4 @@ which throws on every beat; both are the version's own, and the tests run Node's
 **A relative path is read from the working directory `process.chdir` set** (`paths.ts`'s `againstWorkingDirectory`), made absolute
 and confined as any other path, so `..` after a `chdir('sub')` can never leave the app's files. The directory is `process.cwd()`
 when that names a folder below the root; at the root, or outside it (a `process` that is not the shim's, as under Node's own test
-runner), a relative path is read from the root. `glob.ts` and `cp-options.ts` resolve a relative path from the root themselves, so a `glob` pattern and `cp`'s check of a folder copied into itself do not follow a `chdir`.
+runner), a relative path is read from the root. `watch-file.ts` takes the directory from `paths.ts`'s `workingDirectory`, so `watchFile` and `unwatchFile` follow a `chdir` as `path.resolve` does in Node. `glob.ts` and `cp-options.ts` resolve a relative path from the root themselves, so a `glob` pattern and `cp`'s check of a folder copied into itself do not follow a `chdir`.

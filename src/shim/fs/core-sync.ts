@@ -23,6 +23,7 @@ import {
   touchesLinks
 } from './links.js'
 import { ancestorOf, ancestorStat, assertAncestorMkdirAllowed } from './ancestors.js'
+import { entryStatSync } from './entry-kinds.js'
 import { pickedExistsSync, pickedPresenceSync } from './picked.js'
 import { openHandleSync } from './handle.js'
 import { announce, announceWrite, watchersExist } from './notices.js'
@@ -166,8 +167,7 @@ export function doReaddirSync (path: PathLike, options: ReaddirOptions | string 
   if (typeof options === 'object' && options?.withFileTypes === true) {
     const parentPath = typeof path === 'string' ? path : confined
     return names.map((name) => {
-      let stat: FileStat | undefined
-      try { stat = fs.stat(join(confined, name)) } catch { stat = undefined }
+      const stat = entryStatSync(() => fs.stat(join(confined, name)), { syscall: 'lstat', path: join(parentPath, name) })
       return direntOf(name, parentPath, stat, stat !== undefined && linkTargetOfSync(keyOf(join(confined, name)), stat) !== undefined)
     })
   }

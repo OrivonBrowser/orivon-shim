@@ -280,6 +280,9 @@ export class Dir {
   }
 }
 
+// Node's classes are called by these names; a minified bundle renames the class that makes each.
+Object.defineProperty(Dir, 'name', { value: 'Dir', configurable: true })
+
 /** What a call of `opendir` makes of its arguments, checked in Node's order: the path, then the options. */
 interface OpenRequest {
   readonly path: PathLike

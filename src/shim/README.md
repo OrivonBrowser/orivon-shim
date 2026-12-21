@@ -136,7 +136,7 @@ not provide itself, throwing the identical `OrivonShimError` its own classify fu
 throws for that name. An explicit export of the same name in the hand-written module shadows the
 generated one, so a member this shim later builds drops its stand-in on the next regeneration. A
 member Node exposes as data gets no stand-in there either (same reason as above), and is listed
-in that file's `DATA_GAPS` instead. [`node-builtin-exports.ts`](node-builtin-exports.ts) is the
+in a comment of that file instead (a name it exported would be one more of the module's namespace than Node's has). [`node-builtin-exports.ts`](node-builtin-exports.ts) is the
 checked-in list of what real Node exports per module-map.ts specifier -- compared against, never
 against a live `require()` (CI's Node version is not guaranteed to be the one it was written
 from). [`tests/generated-refusals.test.ts`](tests/generated-refusals.test.ts) freshness-checks

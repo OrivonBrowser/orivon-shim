@@ -11,11 +11,11 @@
 
 import utilPackage from 'util/util.js'
 import { invalidArgType, invalidProperty } from '../arg-errors.js'
+import { registerFormat, registerParseEnv, registerPart } from './process-slots.js'
 import * as brandChecks from './brand-checks.js'
 import { isDeepStrictEqual } from './deep-equal.js'
 import { parseEnv } from './dotenv.js'
 import { nodeModule } from './module-proxy.js'
-import { registerFormat } from './process-slots.js'
 import { aborted, transferableAbortController, transferableAbortSignal } from './util-abort.js'
 import { getCallSites, setTraceSigInt } from './util-call-sites.js'
 import { callbackify } from './util-callbackify.js'
@@ -29,9 +29,6 @@ import { MIMEParams, MIMEType } from './util-mime.js'
 import { parseArgs } from './util-parse-args.js'
 import { styleText } from './util-style.js'
 import { _errnoException, _exceptionWithHostPort, getSystemErrorMap, getSystemErrorMessage, getSystemErrorName } from './util-system-errors.js'
-
-// `process._rawDebug` writes its arguments through this `format`.
-registerFormat(format)
 
 // Typed as `Function`, matching @types/node's own signature for
 // util.inherits -- callers pass an ordinary pre-ES6-class constructor
@@ -120,6 +117,10 @@ export {
 export function toUSVString (input: unknown): string {
   return (`${input as string}` as string & { toWellFormed: () => string }).toWellFormed()
 }
+
+// What `process` reads of util as it runs: `format` for its warnings and `parseEnv` for `loadEnvFile`.
+registerFormat(format)
+registerParseEnv(parseEnv)
 /**
  * The `util` package throws for these three, which need engine internals. A library that asks (a
  * request timer asks `isProxy(socket)` for every socket it sees) must get an answer: a Proxy cannot
@@ -133,6 +134,8 @@ export const types = nodeModule('util.types', {
   isExternal: (_value: unknown): boolean => false,
   isModuleNamespaceObject: (value: unknown): boolean => typeof value === 'object' && value !== null && Object.prototype.toString.call(value) === '[object Module]'
 })
+
+registerPart('util.types', types)
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/util.js'

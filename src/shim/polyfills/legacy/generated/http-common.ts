@@ -14,9 +14,7 @@ const classify = otherHttpCommonMember
 export const HTTPParser = refusingExport('HTTPParser', classify)
 export const freeParser = refusingExport('freeParser', classify)
 
-/**
- * Node `_http_common` members this file has no stand-in for: real Node exposes each
- * as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
- * Checked by the freshness test above, so a member that changes shape is still seen.
- */
-export const DATA_GAPS: readonly string[] = ["parsers"]
+// Node `_http_common` members this file has no stand-in for: real Node exposes each
+// as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
+// Checked by the freshness test above, so a member that changes shape is still seen.
+// Data members: ["parsers"]
