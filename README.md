@@ -191,6 +191,7 @@ test run) or its command, then review the diff; never edit it by hand:
 | `ORIVON_WRITE_NODE_BUILTIN_EXPORTS=1` | `src/shim/node-builtin-exports.generated.json` |
 | `ORIVON_WRITE_PROCESS_IDENTITY=1` | `src/shim/process-identity.generated.json`, what Node says of its own build (`process.release`, `versions`, `config`, `features`, `moduleLoadList`, the flags of `allowedNodeEnvironmentFlags`), recorded from the Node that runs the test |
 | `ORIVON_WRITE_ZSTD_ENGINE=1` | `src/shim/zstd/engine-wasm.generated.ts` and `LICENSE.zstd` beside it: the zstd library compiled to WebAssembly by `scripts/build-zstd-engine.ts` (`WASI_SDK_PATH` names a wasi-sdk) |
+| `ORIVON_WRITE_NGHTTP2_ENGINE=1` | `src/shim/http2/engine-wasm.generated.ts` and `LICENSE.nghttp2` beside it: nghttp2 and `src/shim/http2/glue.c` compiled to WebAssembly by `scripts/build-nghttp2-engine.ts` (`WASI_SDK_PATH` names a wasi-sdk) |
 | `ORIVON_WRITE_WORKER_RUNTIME=1` | `src/shim/worker/runtime.generated.json` |
 | `ORIVON_WRITE_BROTLI_ENGINE=1` | `src/shim/brotli/engine.generated.ts`, the Brotli library as WebAssembly, rebuilt from its C sources; needs `WASI_SDK_PATH` and `BROTLI_SRC` ([`src/shim/brotli/README.md`](src/shim/brotli/README.md)) |
 | `node scripts/build-support.ts` | the `electron.*` modules and `missing.electron` of `src/shim/support.json`, from `src/shim-electron/support-rows.ts` (`npm run check:support`) |

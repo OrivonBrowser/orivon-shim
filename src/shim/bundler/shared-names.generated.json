@@ -3,7 +3,6 @@
     "child_process": ["_forkChild"],
     "dgram": ["_createSocketHandle"],
     "http": ["_connectionListener"],
-    "http2": ["Http2ServerRequest","Http2ServerResponse","connect","createSecureServer","createServer","performServerHandshake"],
     "module": ["Module","SourceMap","_debug","_findPath","_initPaths","_load","_nodeModulePaths","_preloadModules","_resolveFilename","_resolveLookupPaths","enableCompileCache","findPackageJSON","findSourceMap","flushCompileCache","getCompileCacheDir","getSourceMapsSupport","register","registerHooks","runMain","setSourceMapsSupport","stripTypeScriptTypes","syncBuiltinESMExports"],
     "net": ["_createServerHandle"],
     "perf_hooks": ["Performance","PerformanceObserverEntryList","PerformanceResourceTiming","createHistogram","monitorEventLoopDelay"],
