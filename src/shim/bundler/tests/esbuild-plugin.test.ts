@@ -46,9 +46,10 @@ describe('orivonShimPlugin', () => {
     }
   }, 60_000)
 
-  it('resolves a package row named like a builtin (events) to the npm package under platform node', async () => {
+  it('resolves a local row named like a builtin (events) to the shim\'s module under platform node, not to the builtin or the npm package', async () => {
     const { inputs } = await bundle("import E from 'events'\nglobalThis.E = E")
-    expect(inputs.some((input) => input.includes('node_modules/events/'))).toBe(true)
+    expect(inputs.some((input) => join(input).endsWith(join('polyfills', 'events.ts')))).toBe(true)
+    expect(inputs.some((input) => input.includes('node_modules/events/'))).toBe(false)
   })
 
   it('hands a bundled CommonJS require() of a module that is itself a function (assert) that function, not the namespace', async () => {

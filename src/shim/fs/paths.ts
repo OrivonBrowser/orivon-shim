@@ -71,7 +71,7 @@ function outsideError (syscall: string, text: string): NodeFsError {
  * A `process` that is not the shim's (a test run on Node's own, whose cwd is a real folder) or a directory outside the
  * root answers the root itself, where a relative path means what it says.
  */
-function workingDirectory (): string {
+export function workingDirectory (): string {
   const cwd = (globalThis as { process?: { cwd?: () => unknown } }).process?.cwd?.()
   return typeof cwd === 'string' && cwd.startsWith(`${VIRTUAL_ROOT}/`) ? normalized(cwd) : VIRTUAL_ROOT
 }

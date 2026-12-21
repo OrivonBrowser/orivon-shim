@@ -107,6 +107,60 @@ describe('MIMEType parsing against Node', () => {
   })
 })
 
+describe('MIMEType on runs of whitespace', () => {
+  /** The characters `String.prototype.charCodeAt` read while `run` ran: the parser reads its text one code unit at a time there. */
+  function charactersRead (run: () => void): number {
+    const original = String.prototype.charCodeAt
+    let read = 0
+    String.prototype.charCodeAt = function (this: string, index: number): number {
+      read++
+      return original.call(this, index)
+    }
+    try {
+      run()
+    } finally {
+      String.prototype.charCodeAt = original
+    }
+    return read
+  }
+
+  /** Parses the text and its parameters, as far as it parses: a subtype with a run inside it is refused, after the same reads. */
+  const parseAll = (text: string): void => {
+    try {
+      new MIMEType(text).params.get('x')
+    } catch {}
+  }
+
+  it('prints, lists and throws as Node does on runs of HTTP whitespace and of whitespace that is not', () => {
+    const runs = [' ', '\t', '\r\n', ' \t\r\n ', ' '.repeat(7), '\t'.repeat(300), ' \r\n\t'.repeat(500), '\v', '\f', '\u00a0', '\u2003', ' \u00a0 ', '\u00a0 ', ' \u00a0']
+    const before = ['a/b', 'a/b;x=y', 'a/b;x="y"', 'a/b;x=y;z=w', ' a/b', 'a/b;x=', 'a/b;x']
+    const after = ['', 'x', 'z', ';', '=', ';x=y', '\u00a0', '\v', '"']
+    for (const head of before) {
+      for (const run of runs) {
+        for (const tail of after) expectSame(head + run + tail)
+      }
+    }
+  })
+
+  it('reads back over the whitespace that ends a text or a value and no further', () => {
+    for (const size of [2000, 4000]) {
+      // A run inside the text, followed by a character: the text, the subtype and the value each end at that character.
+      expect(charactersRead(() => parseAll('a/b;x=y' + ' '.repeat(size) + 'z'))).toBeLessThanOrEqual(8)
+      expect(charactersRead(() => parseAll('a/b' + '\t'.repeat(size) + 'x'))).toBeLessThanOrEqual(8)
+      // A run at the end of the text: read once for the text and once for the value, each as long as the run.
+      const trailing = charactersRead(() => parseAll('a/b;x=y' + ' '.repeat(size)))
+      expect(trailing).toBeGreaterThanOrEqual(size)
+      expect(trailing).toBeLessThanOrEqual(2 * (size + 1) + 8)
+    }
+  })
+
+  it('reads twice the characters for a run twice as long', () => {
+    const work = (size: number): number => charactersRead(() => parseAll('a/b;x=y' + '\r'.repeat(size)))
+    expect(work(2000)).toBeGreaterThan(2000)
+    expect(work(4000)).toBeLessThan(work(2000) * 2.2)
+  })
+})
+
 describe('MIMEType and MIMEParams mutation against Node', () => {
   const SETTER_VALUES = ['text', 'TEXT', 'a/b', '', ' ', 'é', 'a b', 'x-y', "a'b", 1, null, undefined, {}, ['a'], true]
   const PARAM_NAMES = ['a', 'A', 'charset', '', 'a b', 'é', 'x-y', "!#$%&'*+-.^_`|~", '(', '"', 1, null, undefined, {}, ['a'], true]

@@ -74,10 +74,17 @@ describe('console', () => {
     spy.mockRestore()
   })
 
-  it('exports a Console that writes to the streams it is given, and refuses members it lacks by name', () => {
+  it('exports a Console that writes to the streams it is given, and answers profile as Node answers without an inspector', () => {
     const chunks: string[] = []
     new consoleNamespace.Console({ write: (chunk: string) => { chunks.push(chunk) } }).log('to a stream')
     expect(chunks).toEqual(['to a stream\n'])
-    expect(() => { (consoleNamespace as unknown as { profile: () => void }).profile() }).toThrow(/console\.profile/)
+    expect(consoleNamespace.profile()).toBeUndefined()
+    expect((consoleNamespace as unknown as { profile: () => unknown }).profile).toBeInstanceOf(Function)
+  })
+
+  it('has the Console class on the global console, the same one the module exports and require returns', () => {
+    expect((globalThis.console as unknown as { Console: unknown }).Console).toBe(consoleNamespace.Console)
+    expect((consoleModule as unknown as { Console: unknown }).Console).toBe(consoleNamespace.Console)
+    expect(consoleModule).toBe(globalThis.console)
   })
 })

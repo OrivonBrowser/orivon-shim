@@ -190,7 +190,9 @@ test run) or its command, then review the diff; never edit it by hand:
 | `ORIVON_WRITE_SHIM_REFUSALS=1` | each `generated/` folder's refusal stand-ins |
 | `ORIVON_WRITE_NODE_BUILTIN_EXPORTS=1` | `src/shim/node-builtin-exports.generated.json` |
 | `ORIVON_WRITE_PROCESS_IDENTITY=1` | `src/shim/process-identity.generated.json`, what Node says of its own build (`process.release`, `versions`, `config`, `features`, `moduleLoadList`, the flags of `allowedNodeEnvironmentFlags`), recorded from the Node that runs the test |
+| `ORIVON_WRITE_ZSTD_ENGINE=1` | `src/shim/zstd/engine-wasm.generated.ts` and `LICENSE.zstd` beside it: the zstd library compiled to WebAssembly by `scripts/build-zstd-engine.ts` (`WASI_SDK_PATH` names a wasi-sdk) |
 | `ORIVON_WRITE_WORKER_RUNTIME=1` | `src/shim/worker/runtime.generated.json` |
+| `ORIVON_WRITE_BROTLI_ENGINE=1` | `src/shim/brotli/engine.generated.ts`, the Brotli library as WebAssembly, rebuilt from its C sources; needs `WASI_SDK_PATH` and `BROTLI_SRC` ([`src/shim/brotli/README.md`](src/shim/brotli/README.md)) |
 | `node scripts/build-support.ts` | the `electron.*` modules and `missing.electron` of `src/shim/support.json`, from `src/shim-electron/support-rows.ts` (`npm run check:support`) |
 | `node scripts/electron-exports.mjs <electron.d.ts>` | `scripts/data/electron-dts-excerpt.txt`, the lines of the `electron.d.ts` of the Electron the shim follows that the script reads, and from it `src/shim-electron/generated/electron-exports.json` and `exports.ts` (`npm run check:electron-exports`) |
 | `node scripts/root-certificates.mjs` | `src/shim/net/root-certificates.generated.ts`, the list `tls.rootCertificates` holds in the Node that runs it (`npm run check:root-certificates`, which compares only under the Node release the file names) |

@@ -1,9 +1,8 @@
 // What `util.inspect` writes for the values an error message of this folder quotes (`The property 'options.family' is
 // invalid. Received 'test'`): a primitive, a string with Node's quote rule, a function, an array, a plain object, an
-// object with its own `nodejs.util.inspect.custom`. The shim's `util.inspect` is a package that runs no custom
-// inspector and breaks lines elsewhere, so a message could not be worded as Node words it through it. Held to
-// Node's own `util.inspect` by tests/inspect-value.test.ts for these shapes; anything else (a Map, an error, an array
-// of more than six entries, a string with newlines past a line's width) reads the way `Object.prototype.toString` says.
+// object with its own `nodejs.util.inspect.custom`. A small writer for those shapes, held to Node's own `util.inspect` by
+// tests/inspect-value.test.ts; anything else (a Map, an error, an array of more than six entries, a string with newlines
+// past a line's width) reads the way `Object.prototype.toString` says.
 
 export const kInspect = Symbol.for('nodejs.util.inspect.custom')
 

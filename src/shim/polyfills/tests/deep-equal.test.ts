@@ -41,10 +41,24 @@ const CASES: Array<[string, unknown, unknown]> = [
   ['errors with different messages', new Error('x'), new Error('y')],
   ['boxed and primitive', Object(1), 1],
   ['circular structures', circularA, circularB],
-  ['array vs object', [1], { 0: 1 }]
+  ['array vs object', [1], { 0: 1 }],
+  ['equal URLs', new URL('https://a.example/x'), new URL('https://a.example/x')],
+  ['different URLs', new URL('https://a.example/x'), new URL('https://b.example/x')],
+  ['two WeakSets', new WeakSet(), new WeakSet()],
+  ['two WeakMaps', new WeakMap(), new WeakMap()],
+  ['two different functions', () => 1, () => 1],
+  ['regexps with different lastIndex', Object.assign(/a/g, { lastIndex: 2 }), /a/g],
+  ['a hole and undefined', [1, , 3], [1, undefined, 3]], // eslint-disable-line no-sparse-arrays
+  ['float arrays holding 0 and -0', new Float32Array([0]), new Float32Array([-0])]
 ]
 
 describe('isDeepEqual', () => {
+  it('answers a URL, a WeakSet and a function as Node does, the cases the earlier walk got wrong', () => {
+    expect(isDeepEqual(new URL('https://a.example/x'), new URL('https://b.example/x'), true)).toBe(false)
+    expect(isDeepEqual(new WeakSet(), new WeakSet(), true)).toBe(false)
+    expect(isDeepEqual(() => 1, () => 1, true)).toBe(false)
+  })
+
   it.each(CASES)('strict: %s', (_label, a, b) => {
     expect(isDeepEqual(a, b, true)).toBe(nodeStrict(a, b))
   })

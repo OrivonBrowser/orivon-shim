@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { vi } from 'vitest'
 import { installGlobals, NODE_IDENTITY, VIRTUAL_ROOT, VIRTUAL_TMPDIR, type GlobalsTarget, type ShimProcess } from '../../globals.js'
+import { LINUX_DEFAULT_HIGH_WATER_MARK } from './linux-stream-defaults.js'
 
 export interface CaseResult {
   /** What went through `process.stderr.write`. */
@@ -65,7 +66,9 @@ export async function inPage (body: string, modules: Record<string, unknown> = {
 }
 
 export function inNode (body: string, modules: readonly string[] = []): CaseResult {
+  // The child is given Linux's default stream buffer, as the page has (Node on Windows keeps 16 KiB), before it makes a stream.
   const script = `
+require('stream').setDefaultHighWaterMark(false, ${LINUX_DEFAULT_HIGH_WATER_MARK})
 const out = { stderr: '', log: [], thrown: null }
 const show = (value) => typeof value === 'string' ? value : JSON.stringify(value) ?? String(value)
 process.stderr.write = (chunk) => { out.stderr += String(chunk); return true }
@@ -89,7 +92,9 @@ setTimeout(() => { require('fs').writeSync(3, JSON.stringify(out)) }, 20)
     closeSync(fd)
     const out = JSON.parse(reply) as Omit<CaseResult, 'stdout' | 'rawStderr'>
     closeSync(errors)
-    return { ...out, stderr: unPid(out.stderr), stdout: readFileSync(file, 'utf8'), rawStderr: readFileSync(join(dir, 'stderr.txt'), 'utf8') }
+    // Node on Windows writes `_rawDebug` through the C runtime's text mode, which ends each line with CRLF; Node on Linux with LF.
+    const rawStderr = readFileSync(join(dir, 'stderr.txt'), 'utf8')
+    return { ...out, stderr: unPid(out.stderr), stdout: readFileSync(file, 'utf8'), rawStderr: process.platform === 'win32' ? rawStderr.replace(/\r\n/g, '\n') : rawStderr }
   } finally {
     try { closeSync(errors) } catch { /* closed above */ }
     rmSync(dir, { recursive: true, force: true })
