@@ -137,7 +137,7 @@ function warnOnDeactivatedColors (env: Record<string, string | undefined>): void
 }
 
 /** The number of bits of colour the environment says a terminal shows: 1, 4, 8 or 24. */
-export function getColorDepth (env: Record<string, string | undefined> = pageProcess().env): number {
+function getColorDepth (env: Record<string, string | undefined> = pageProcess().env): number {
   // Levels 0 to 3, as `chalk` has them, for consistency across the ecosystem.
   if (env['FORCE_COLOR'] !== undefined) {
     switch (env['FORCE_COLOR']) {
@@ -215,7 +215,7 @@ function validateInteger (value: unknown, name: string, min: number): void {
   if (value < min || value > Number.MAX_SAFE_INTEGER) throw withNodeHeader(outOfRangeError(name, `>= ${min} && <= ${Number.MAX_SAFE_INTEGER}`, value))
 }
 
-export function hasColors (count?: unknown, env?: Record<string, string | undefined>): boolean {
+function hasColors (count?: unknown, env?: Record<string, string | undefined>): boolean {
   if (env === undefined && (count === undefined || (typeof count === 'object' && count !== null))) {
     env = count as Record<string, string | undefined> | undefined
     count = 16
