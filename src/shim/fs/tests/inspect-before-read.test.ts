@@ -47,7 +47,7 @@ describe('fs.promises.lstat and fs.lstat', () => {
   it('answers like stat for an existing path, and never reports a symlink', async () => {
     const { stats } = installFakeOrivon()
     stats.set('a', { size: 4, isFile: true, isDirectory: false, mtimeMs: 5 })
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     const result = await promises.lstat('a')
     expect(result.isFile()).toBe(true)
     expect(result.isSymbolicLink()).toBe(false)
@@ -56,7 +56,7 @@ describe('fs.promises.lstat and fs.lstat', () => {
 
   it('rejects a missing path the way stat does', async () => {
     installFakeOrivon()
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     await expect(promises.lstat('missing')).rejects.toMatchObject({ code: 'notFound' })
   })
 
@@ -87,7 +87,7 @@ describe('numeric open flags', () => {
   it('opens read-only with O_RDONLY | O_NOFOLLOW | O_NONBLOCK as "r"', async () => {
     const { stats, openCalls } = installFakeOrivon()
     stats.set('a', { size: 0, isFile: true, isDirectory: false, mtimeMs: 0 })
-    const { promises, constants } = await import('../promises.js')
+    const { default: promises, constants } = await import('../promises.js')
     const handle = await promises.open('a', constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     await handle.close()
     expect(openCalls).toEqual([{ path: 'a', flags: 'r' }])
@@ -95,7 +95,7 @@ describe('numeric open flags', () => {
 
   it('maps a create-exclusive write to "wx" and refuses a combination no string flag expresses', async () => {
     const { openCalls } = installFakeOrivon()
-    const { promises, constants } = await import('../promises.js')
+    const { default: promises, constants } = await import('../promises.js')
     await (await promises.open('b', constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL)).close()
     expect(openCalls).toEqual([{ path: 'b', flags: 'wx' }])
     await expect(promises.open('c', constants.O_RDONLY | constants.O_TRUNC)).rejects.toMatchObject({ code: 'EINVAL' })
@@ -115,7 +115,7 @@ describe('numeric open flags', () => {
 describe('FileHandle#writeFile', () => {
   it('writes bytes from the current position, as Node does', async () => {
     const { files } = installFakeOrivon()
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     const handle = await promises.open('w', 'wx')
     await handle.writeFile(new Uint8Array([1, 2, 3]))
     await handle.writeFile(new Uint8Array([4]))
@@ -125,7 +125,7 @@ describe('FileHandle#writeFile', () => {
 
   it('encodes a string with the given encoding, utf8 by default', async () => {
     const { files } = installFakeOrivon()
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     const handle = await promises.open('s', 'wx')
     await handle.writeFile('héllo')
     await handle.close()

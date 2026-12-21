@@ -1,6 +1,6 @@
-// `Readable.from` for the page's `stream` (stream.ts). readable-stream 3's `browser` field puts a stub in its place
-// that only throws, and its Node file takes neither a string nor a Buffer whole, nor closes the source when the stream
-// is destroyed. This is written to what Node 24 does, measured (polyfills/tests/stream-from.test.ts):
+// `Readable.from` for the page's `stream` (stream.ts). readable-stream 4's own is Node 18's: it takes a string or a Buffer
+// as an iterable of its characters or bytes, and it differs in what a null value and a throwing source do. This is written to
+// what Node 24 does, measured (polyfills/tests/stream-from.test.ts):
 //
 // - a string or a Buffer is one chunk; anything else is iterated, its async iterator first, then its iterator, and a
 //   value that is neither fails ERR_INVALID_ARG_TYPE before any stream is made (an object with only `next` too);
@@ -14,7 +14,7 @@ import { Buffer } from 'buffer'
 import { invalidArgType } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
 
-/** The members of a readable-stream 3 Readable this file uses. */
+/** The members of the package's Readable this file uses. */
 export interface FromReadable {
   push: (chunk: unknown) => boolean
   destroy: (error?: Error) => unknown

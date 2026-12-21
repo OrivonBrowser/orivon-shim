@@ -68,7 +68,7 @@ afterEach(() => {
 describe('fs.promises', () => {
   it('writeFile then readFile round-trips bytes as a real Buffer', async () => {
     const { files } = installFakeOrivon()
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     await promises.writeFile('x', new Uint8Array([1, 2, 3]))
     expect(files.get('x')).toEqual(new Uint8Array([1, 2, 3]))
     const data = await promises.readFile('x')
@@ -77,7 +77,7 @@ describe('fs.promises', () => {
 
   it('readFile respects an encoding option', async () => {
     installFakeOrivon()
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     await promises.writeFile('x', '{"ok":true}')
     expect(await promises.readFile('x', 'utf8')).toBe('{"ok":true}')
   })
@@ -85,7 +85,7 @@ describe('fs.promises', () => {
   it('appendFile opens with flags \'a\' -- a real append, sharing fs/core.ts\'s doAppendFile with the callback surface', async () => {
     const { files, openCalls } = installFakeOrivon()
     files.set('log', new TextEncoder().encode('first\n'))
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     await promises.appendFile('log', 'second\n')
     expect(openCalls).toEqual([{ path: 'log', flags: 'a' }])
     expect(new TextDecoder().decode(files.get('log'))).toBe('first\nsecond\n')
@@ -94,14 +94,14 @@ describe('fs.promises', () => {
   it('access resolves for an existing path and rejects Node-shaped for a missing one', async () => {
     const { stats } = installFakeOrivon()
     stats.set('x', { size: 1, isFile: true, isDirectory: false, mtimeMs: 0 })
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     await expect(promises.access('x')).resolves.toBeUndefined()
     await expect(promises.access('missing')).rejects.toMatchObject({ code: 'notFound' })
   })
 
   it('unlink rides rm with no options', async () => {
     installFakeOrivon()
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     await expect(promises.unlink('x')).resolves.toBeUndefined()
   })
 
@@ -109,7 +109,7 @@ describe('fs.promises', () => {
     const { stats } = installFakeOrivon({ errno: true })
     stats.set('piece-0', { size: 10, isFile: true, isDirectory: false, mtimeMs: 1000 })
     stats.set('x', { size: 10, isFile: true, isDirectory: false, mtimeMs: 1000 })
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     await expect(promises.mkdir('torrents/abc', { recursive: true })).resolves.toBe('torrents')
     await expect(promises.readdir('torrents')).resolves.toEqual(['a.bin', 'b.bin'])
     const stat = await promises.stat('piece-0')
@@ -123,7 +123,7 @@ describe('fs.promises', () => {
     const folder = { size: 0, isFile: false, isDirectory: true, mtimeMs: 0 }
     stats.set('torrents', folder)
     stats.set('made', folder)
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     await expect(promises.mkdir('torrents/abc/def', { recursive: true })).resolves.toBe('torrents/abc')
     await expect(promises.mkdir('fresh/a/b', { recursive: true })).resolves.toBe('fresh')
     await expect(promises.mkdir('./fresh2/a', { recursive: true })).resolves.toBe('./fresh2')
@@ -136,7 +136,7 @@ describe('fs.promises', () => {
 
   it('mkdir checks its mode and recursive as Node does and keeps neither', async () => {
     const { mkdirCalls } = installFakeOrivon({ errno: true })
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     await expect(promises.mkdir('m1', { mode: 'abc' })).rejects.toMatchObject({ code: 'ERR_INVALID_ARG_VALUE' })
     await expect(promises.mkdir('m2', { mode: -1 })).rejects.toMatchObject({ code: 'ERR_OUT_OF_RANGE' })
     await expect(promises.mkdir('m3', { recursive: 1 as never })).rejects.toMatchObject({ code: 'ERR_INVALID_ARG_TYPE' })
@@ -147,7 +147,7 @@ describe('fs.promises', () => {
 
   it('open routes to the same fs.open/local-cursor mechanism as the callback family', async () => {
     const { openCalls } = installFakeOrivon()
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     const handle = await promises.open('piece-0', 'r+')
     expect(typeof handle.fd).toBe('number')
     expect(openCalls).toEqual([{ path: 'piece-0', flags: 'r+' }])
@@ -155,7 +155,7 @@ describe('fs.promises', () => {
 
   it('constants carries the same object fs.constants does, every one of Node 24\'s Linux names', async () => {
     installFakeOrivon()
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     const fs = (await import('../fs.js')).default
     expect(promises.constants).toBe(fs.constants)
     expect(Object.keys(promises.constants)).toHaveLength(56)
@@ -166,14 +166,14 @@ describe('fs.promises', () => {
   it('rmdir removes an empty directory with no recursive option', async () => {
     const { stats } = installFakeOrivon()
     stats.set('empty-dir', { size: 0, isFile: false, isDirectory: true, mtimeMs: 0 })
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     await expect(promises.rmdir('empty-dir')).resolves.toBeUndefined()
   })
 
   it('rmdir is ENOTEMPTY for a non-empty directory', async () => {
     const { stats } = installFakeOrivon()
     stats.set('torrents', { size: 0, isFile: false, isDirectory: true, mtimeMs: 0 })
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     await expect(promises.rmdir('torrents')).rejects.toMatchObject({ code: 'ENOTEMPTY' })
   })
 
@@ -181,7 +181,7 @@ describe('fs.promises', () => {
     const { stats } = installFakeOrivon({ errno: true })
     stats.set('a-tree', { size: 0, isFile: false, isDirectory: true, mtimeMs: 0 })
     stats.set('a-file', { size: 1, isFile: true, isDirectory: false, mtimeMs: 0 })
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     await expect(promises.rmdir('a-tree', { recursive: true })).resolves.toBeUndefined()
     await expect(promises.rmdir('gone', { recursive: true })).rejects.toMatchObject({ code: 'ENOENT', syscall: 'stat' })
     await expect(promises.rmdir('a-file', { recursive: true })).rejects.toMatchObject({ code: 'ENOTDIR', syscall: 'rmdir' })
@@ -190,19 +190,19 @@ describe('fs.promises', () => {
   it('realpath resolves to the normalised absolute path under the virtual root', async () => {
     const { stats } = installFakeOrivon()
     stats.set('settings.json', { size: 1, isFile: true, isDirectory: false, mtimeMs: 0 })
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     await expect(promises.realpath('settings.json')).resolves.toBe(`${VIRTUAL_ROOT}/settings.json`)
   })
 
   it('realpath rejects Node-shaped for a missing path', async () => {
     installFakeOrivon()
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     await expect(promises.realpath('missing')).rejects.toMatchObject({ code: 'notFound' })
   })
 
   it('every other member is named, not silently absent (A135) -- reading one is safe (A169), only calling it refuses', async () => {
     installFakeOrivon()
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     const { OrivonShimError } = await import('../../errors.js')
     const rec = promises as unknown as Record<string, () => unknown>
     expect(() => rec.unbuiltMember).not.toThrow()

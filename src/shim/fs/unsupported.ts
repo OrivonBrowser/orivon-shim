@@ -7,7 +7,7 @@
 // `syncFs()` and `syncFsWithOpen()` are the places that throw it, not a
 // per-export helper here.
 
-import { OrivonShimError } from '../errors.js'
+import { OrivonShimError, refuseShim } from '../errors.js'
 
 // A177's FOURTH instance, closed here. This class was added after the branch
 // that fixed the other three was written, so it reintroduced the same gap:
@@ -23,4 +23,13 @@ export class OrivonFsUnsupportedError extends OrivonShimError {
     this.name = 'OrivonFsUnsupportedError'
     this.code = code
   }
+}
+
+/** What `fs` answers for a member Node has and this shim does not build: the refusal its default export and its generated stand-ins (generated/fs.ts) throw. */
+export function otherFsMember (prop: string): OrivonShimError {
+  return refuseShim(
+    `fs.${prop}`, 'unimplemented',
+    `fs.${prop} is real Node fs surface this shim has not implemented and has not decided ` +
+    'whether it will. See docs/planning/compatibility-matrix.md Table 3.'
+  )
 }

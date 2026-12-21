@@ -1,4 +1,4 @@
-// `path.matchesGlob` is minimatch 10.0.3 called as Node 24.11.1's lib/internal/fs/glob.js calls it. The cases are those
+// `path.matchesGlob` is minimatch 10.2.6 called as Node 24.11.1's lib/internal/fs/glob.js calls it. The cases are those
 // of Node's test-path-glob.js, then the ones each option decides (answers measured on Node 24.11.1), then Node beside
 // the shim over generated pairs where this machine runs that Node on Linux.
 
