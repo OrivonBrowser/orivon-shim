@@ -546,13 +546,12 @@ describe('where a member works but not as Node does', () => {
   })
 
   it('process.exitCode takes what Node accepts and refuses what it refuses, in Node\'s words', () => {
-    // The same assignments, as text so both sides run the same lines: the value read back, or the error's code and message.
-    const attempts = ['2', "'4'", '1.5', "'x'", '-1', '2 ** 40', '2 ** 31', 'null', 'true', '({})', "''", "' 7 '", '256', 'NaN', 'Infinity', "'0x10'", 'undefined', '[3]']
-    const body = `const out = []; for (const text of ${JSON.stringify(attempts)}) { try { process.exitCode = eval(text); out.push(process.exitCode) } catch (error) { out.push(error.name + ' [' + error.code + ']: ' + error.message) } } process.exitCode = undefined; return out`
-    const node = spawnSync(process.execPath, ['-e', `console.log(JSON.stringify((() => {${body}})()))`], { encoding: 'utf8' })
+    // The same assignments, as a case both sides run (process-cases.cjs): the value read back, or the error's code and message.
+    const node = spawnSync(process.execPath, [fileURLToPath(new URL('./process-cases-node.cjs', import.meta.url)), 'exit-code-assignments'], { encoding: 'utf8' })
     const target: GlobalsTarget = {}
     installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }, target)
-    const shim = new Function('process', body)(target.process) as unknown[]
+    const processCases = require('./process-cases.cjs') as Record<string, (process: unknown) => unknown>
+    const shim = processCases['exit-code-assignments']?.(target.process)
     expect(JSON.parse(JSON.stringify(shim))).toEqual(JSON.parse(node.stdout))
   })
 
