@@ -184,6 +184,7 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
     const hidden = answer.status === 0
     const response = new view.Response(answer.body, hidden ? {} : { status: answer.status, statusText: answer.statusText, headers: answer.headers.map(([name, value]): [string, string] => [name, value]) })
     const fields: Record<string, unknown> = { url: answer.url, redirected: answer.redirected, type: answer.type, ...(hidden ? { status: 0, ok: false } : {}) }
+    // orivon:locked-global -- `response` is the `Response` the page is handed, never a page global; configurable
     for (const [name, value] of Object.entries(fields)) Object.defineProperty(response, name, { configurable: true, value })
     return response
   }

@@ -18,6 +18,7 @@ function page (): Page {
   const listeners: string[] = []
   const view = new EventTarget()
   const documentElement = { tagName: 'HTML' }
+  // orivon:locked-global -- a test's own document
   const document = Object.defineProperties(Object.assign(new EventTarget(), { documentElement, hasFocus: () => state.focused }), {
     visibilityState: { get: () => state.hidden ? 'hidden' : 'visible' },
     fullscreenElement: { get: () => state.full },

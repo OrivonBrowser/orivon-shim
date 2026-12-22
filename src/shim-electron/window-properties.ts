@@ -27,6 +27,7 @@ type Window = Record<string, (value?: unknown) => unknown>
 
 export function addWindowProperties (prototype: object): void {
   for (const [name, get, set] of PAIRS) {
+    // orivon:locked-global -- the prototype of the shim's own window class, never a page global; configurable
     Object.defineProperty(prototype, name, {
       configurable: true,
       enumerable: false,
