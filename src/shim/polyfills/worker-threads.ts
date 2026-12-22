@@ -16,7 +16,8 @@ import { NodeMessagePort, createMessageChannel, receiveMessageOnPort, wrapPort }
 import { wrapPortsDeep } from '../worker/deep-ports.js'
 import type { ThreadResourceLimits } from '../worker/protocol.js'
 import { createPostMessageToThread, installRootRouter } from '../worker/thread-messages.js'
-import { WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from '../worker/symbols.js'
+import type { Liveness } from '../worker/liveness.js'
+import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from '../worker/symbols.js'
 import { nodeModule } from './module-proxy.js'
 import { moveMessagePortToContext } from './vm-port.js'
 import { lockManager } from './worker-locks.js'
@@ -75,10 +76,49 @@ export const MessagePort = NodeMessagePort
 Object.defineProperty(MessageChannel, 'name', { value: 'MessageChannel', configurable: true })
 
 const PlatformBroadcastChannel = globalThis.BroadcastChannel as typeof globalThis.BroadcastChannel | undefined
-/** The platform's, refusing a value that holds an object marked uncloneable before it posts, as Node's does; the platform's own `postMessage` and `structuredClone` never read the mark. */
+/** Node's `ref` and `unref` on the platform's port, where it has them (Node's own, under the unit suite). */
+const platformHold = (channel: object, name: 'ref' | 'unref'): void => {
+  (PlatformBroadcastChannel?.prototype as unknown as Partial<Record<'ref' | 'unref', (this: object) => void>>)[name]?.call(channel)
+}
+
+/**
+ * The platform's, with what Node's adds: a value that holds an object marked uncloneable is refused before it is posted
+ * (the platform's own `postMessage` and `structuredClone` never read the mark), and an open, referenced channel keeps a
+ * thread or a forked child running. A page has nothing to keep running, so there `ref` and `unref` change nothing.
+ */
 export const BroadcastChannel = (PlatformBroadcastChannel === undefined
   ? undefined
   : class BroadcastChannel extends PlatformBroadcastChannel {
+    /** The count this channel holds a reference on, while it does. */
+    #held: Liveness | undefined
+    #closed = false
+
+    constructor (...args: [name: string]) {
+      super(...args)
+      this.ref()
+    }
+
+    ref (): this {
+      if (this.#closed || this.#held !== undefined) return this
+      this.#held = (globalThis as unknown as Record<symbol, Liveness | undefined>)[FORK_LIVENESS_SYMBOL]
+      this.#held?.ref()
+      platformHold(this, 'ref')
+      return this
+    }
+
+    unref (): this {
+      this.#held?.unref()
+      this.#held = undefined
+      platformHold(this, 'unref')
+      return this
+    }
+
+    override close (): void {
+      this.unref()
+      this.#closed = true
+      super.close()
+    }
+
     override postMessage (message: unknown): void {
       refuseUncloneable(message)
       super.postMessage(message)
