@@ -51,11 +51,20 @@ interface Unresolved {
 
 type Callable = (...args: unknown[]) => unknown
 
+/** What a group of libraries leaves to do once every thread may see where they are. */
+export interface Linked {
+  readonly placements: readonly Placement[]
+  /** Runs the constructors, in the loading thread only. */
+  initialize (): void
+}
+
 export interface LinkerOptions {
   readonly wasm: typeof WebAssembly
   readonly memory: WebAssembly.Memory
   /** What the program's and each library's imports of the host are answered with. */
   readonly link: Link
+  /** Ends the program because a function it called has no definition anywhere. */
+  readonly missing: (name: string) => never
 }
 
 const align = (value: number, to: number): number => Math.ceil(value / to) * to
@@ -65,6 +74,7 @@ export class Linker {
   readonly #wasm: typeof WebAssembly
   readonly #memory: WebAssembly.Memory
   readonly #link: Link
+  readonly #missing: (name: string) => never
   readonly #main: { readonly module: WebAssembly.Module, readonly symbols: ModuleSymbols }
   readonly #loaded = new Map<number, Loaded>()
   readonly #slots = new Map<Callable, number>()
@@ -80,6 +90,7 @@ export class Linker {
     this.#wasm = options.wasm
     this.#memory = options.memory
     this.#link = options.link
+    this.#missing = options.missing
     this.#main = { module, symbols: new ModuleSymbols(info) }
 
     this.#memoryBase = 2 ** dynamic.memoryAlignment
@@ -100,6 +111,11 @@ export class Linker {
 
   get mainInstance (): WebAssembly.Instance {
     return this.#need(MAIN_HANDLE).instance
+  }
+
+  /** An unused part of the memory to leave a message in: the bottom of the stack, which grows down from the top. */
+  get scratch (): number {
+    return this.#stackLow
   }
 
   /** The handles of the libraries in this thread, in the order they were loaded. */
@@ -136,7 +152,7 @@ export class Linker {
    * (`thread` undefined) places them, applies their relocations and runs their constructors; a thread it started is told
    * where they are and gets thread-local storage of its own.
    */
-  start (needed: readonly LibrarySource[], placements: readonly Placement[] | undefined, thread: ThreadStart | undefined): Placement[] {
+  start (needed: readonly LibrarySource[], placements: readonly Placement[] | undefined, thread: ThreadStart | undefined): Linked {
     if (this.#memory.buffer.byteLength < this.#stackHigh) {
       this.#memory.grow(Math.ceil((this.#stackHigh - this.#memory.buffer.byteLength) / PAGE))
     }
@@ -155,11 +171,11 @@ export class Linker {
   }
 
   /** Libraries opened while the program runs. The loading thread passes no placements; the others pass what it chose. */
-  load (libraries: readonly LibrarySource[], placements: readonly Placement[] | undefined): Placement[] {
+  load (libraries: readonly LibrarySource[], placements: readonly Placement[] | undefined): Linked {
     return this.#finishGroup(libraries, placements, [], placements === undefined ? 'first' : 'thread', false)
   }
 
-  #finishGroup (libraries: readonly LibrarySource[], placements: readonly Placement[] | undefined, unresolved: Unresolved[], role: 'first' | 'thread', initial: boolean): Placement[] {
+  #finishGroup (libraries: readonly LibrarySource[], placements: readonly Placement[] | undefined, unresolved: Unresolved[], role: 'first' | 'thread', initial: boolean): Linked {
     const placed: Placement[] = []
     const fresh: Loaded[] = []
     libraries.forEach((library, index) => {
@@ -184,10 +200,15 @@ export class Linker {
         call(instance, '__wasm_apply_data_relocs')
         call(instance, '__wasm_apply_tls_relocs')
       }
-      for (const entry of fresh) call(entry.instance, '__wasm_call_ctors')
-      if (initial) call(this.mainInstance, '_initialize')
     }
-    return placed
+    return {
+      placements: placed,
+      initialize: () => {
+        if (role !== 'first') return
+        for (const entry of fresh) call(entry.instance, '__wasm_call_ctors')
+        if (initial) call(this.mainInstance, '_initialize')
+      }
+    }
   }
 
   #grow (length: number): void {
@@ -254,7 +275,7 @@ export class Linker {
 
   #need (handle: number): Loaded {
     const found = this.#loaded.get(handle)
-    if (found === undefined) throw new LinkError('invalid module handle')
+    if (found === undefined) throw new LinkError('Invalid module handle')
     return found
   }
 
@@ -276,7 +297,7 @@ export class Linker {
     let resolved: Callable | undefined
     return (...args: unknown[]) => {
       resolved ??= lookup()
-      if (resolved === undefined) throw new LinkError(`unresolved symbol ${entry.name}`)
+      if (resolved === undefined) return this.#missing(entry.name)
       return resolved(...args)
     }
   }

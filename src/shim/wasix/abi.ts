@@ -50,7 +50,20 @@ export const SIGNATURES = {
  */
 export const PRIVATE_SIGNATURES = {
   /** The entry function returned: (kind of ending, value). */
-  $ended: 'ii'
+  $ended: 'ii',
+  // Libraries (kernel/calls/libraries.ts): the record of what every thread has to hold, and the files behind it.
+  $dl_lock: '',
+  $dl_unlock: '',
+  $dl_needed: '',
+  $dl_open: 'iiiii',
+  $dl_bytes: 'ii',
+  $dl_place: 'iii',
+  $dl_commit: '',
+  $dl_symbol: 'iii',
+  $dl_slots: 'i',
+  $dl_log: 'i',
+  $dl_applied: 'i',
+  $dl_fail: 'ii'
 } as const satisfies Readonly<Record<string, string>>
 
 export type CallName = keyof typeof SIGNATURES
