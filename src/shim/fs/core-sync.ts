@@ -20,6 +20,7 @@ import { touches, touchSync } from './touch.js'
 import { dataKeyOf } from './store-keys.js'
 import { followRemoval, followRename } from './open-paths.js'
 import { isKeptLinkSync } from './open-links.js'
+import { onWindows } from './host-system.js'
 import {
   assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootStat
 } from './root.js'
@@ -44,7 +45,7 @@ import type { FsCall } from './errors.js'
 import { toNodeError } from '../node-errors.js'
 import { encode, encodingOf } from '../encoding.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
-import { assertLinkEncoding, cutAtSeparator, linkTargetResult, pathIsDirectoryError, warnRecursiveRmdir } from './core.js'
+import { assertLinkEncoding, assertNoFolderOverFile, cutAtSeparator, linkTargetResult, pathIsDirectoryError, warnRecursiveRmdir } from './core.js'
 import type { Found, MkdirOptions, ReaddirOptions, ReadFileOptions, WriteFileOptions } from './core.js'
 import { getOptions, invalidType, removalOptions, warnedOnce } from './arguments.js'
 import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
@@ -419,6 +420,12 @@ export function doRenameSync (from: PathLike, to: PathLike): void {
   const target = confineSync(to, 'rename', 'fs.renameSync', false)
   if (isRootPath(source) || isRootPath(target)) rootNotRemovableError('rename')
   const call = { syscall: 'rename', path: from, dest: to }
+  if (onWindows()) {
+    const statNow = (path: string): FileStat | undefined => {
+      try { return guardedSync(() => syncFs('fs.renameSync').stat(path)) } catch { return undefined }
+    }
+    assertNoFolderOverFile(statNow(source), statNow(target), from, to)
+  }
   if (!renameOneSync('fs.renameSync', source, target, call, () => { guardedSync(() => { syncFs('fs.renameSync').rename(source, target) }, call) })) return
   followRename(source, target)
   moveTimes(source, target)

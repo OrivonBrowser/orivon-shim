@@ -503,6 +503,12 @@ runner), a relative path is read from the root. `watch-file.ts` takes the direct
 **`rm` and a recursive `rmdir` retry as Node does** (`core.ts`): `EBUSY`, `EMFILE`, `ENFILE`, `ENOTEMPTY` and `EPERM` are asked again
 `maxRetries` times, `retryDelay` milliseconds longer each time. A tree is one broker call, so the retries are of the whole removal.
 
+**Linux's rules hold where the browser's system has others** ([`host-system.ts`](host-system.ts), which the WASIX kernel reads
+too). macOS writes at the position given on a file opened to append, so there each append asks for the file's size first, and
+asynchronous ones, a WASIX program's included, take turns by a web lock named after the file; a synchronous one cannot wait
+its turn, so another realm's append between its two calls is written over. Windows puts a folder renamed onto a file in the
+file's place, so there both are looked at first and the answer is `ENOTDIR`.
+
 ## Large files on the page
 
 The page's synchronous channel is seven calls by path, refuses over 2 MiB and draws on the origin's call budget, and the
