@@ -427,12 +427,12 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
   const answered = new Set<number>()
 
   /** A call on a file opened before the page waited, made on the file of its name; the next may be made on the handle again, so this one is waited for. */
-  const callByName = (fs: SyncOrivonFs & { open: NonNullable<SyncOrivonFs['open']> }, live: LiveHandle, method: string, args: unknown[]): unknown => {
+  const callByName = (fs: SyncOrivonFs, live: LiveHandle, method: string, args: unknown[]): unknown => {
     if (method === 'close') {
       void (live.handle.close as () => Promise<void>)().catch(() => {})
       return undefined
     }
-    const file = fs.open(live.named!.path, live.named!.flags) as unknown as BlockingFile
+    const file = fs.open!(live.named!.path, live.named!.flags) as unknown as BlockingFile
     try {
       return exactly(file, method, args)
     } finally {

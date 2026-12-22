@@ -43,7 +43,7 @@ interface OpenFile {
 /** The database files open in this realm, by `identity`. One module instance serves one realm. */
 const databases = new Map<string, DatabaseFile>()
 
-/** Why the last database file was not opened, where the shim refused it: SQLite would say only that it cannot open. */
+/** Why the last call failed where it was the shim that refused it by name: SQLite would say "unable to open" or "disk I/O error". */
 let refusal: Error | undefined
 
 export function takeRefusal (): Error | undefined {
@@ -125,6 +125,7 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
 
   const fail = (error: unknown, code: number): number => {
     lastError = error instanceof Error ? error.message : String(error)
+    if ((error as { name?: unknown } | null)?.name === 'OrivonShimError') refusal = error as Error
     return (error as { code?: unknown } | null)?.code === 'ENOSPC' ? SQLITE_FULL : code
   }
   const cString = (pointer: number): string => wasm.cstrToJs(pointer)
@@ -400,7 +401,6 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
             wasm.poke32(pOutFlags, flags)
             return 0
           } catch (error) {
-            if ((error as { name?: unknown }).name === 'OrivonShimError') refusal = error as Error
             return fail(error, capi.SQLITE_CANTOPEN)
           }
         },

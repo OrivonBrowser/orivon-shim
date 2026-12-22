@@ -414,6 +414,13 @@ export class FolderLock {
     this.#generation = replaced
   }
 
+  /** After what the shared lock found could not be read: whoever takes it next finds the files changed. */
+  forget (): void {
+    this.#clean = undefined
+    this.#generation = undefined
+    this.unshare()
+  }
+
   unshare (): void {
     if (!this.#active) return
     this.#active = false
