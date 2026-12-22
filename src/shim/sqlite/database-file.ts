@@ -179,13 +179,18 @@ export class DatabaseFile {
     this.#lost = false
     const shared = this.#folder.share()
     if (shared === false) return false
-    // Held since before the file took this name: the new one is opened.
-    if (shared.replaced && this.file.most === undefined) this.#reopen()
-    if (shared.changed) {
-      // A database read whole is read again: it was read before this lock.
-      if (this.file.most !== undefined) this.#reopen()
-      this.file.forget()
-      this.#events.changed(this.path)
+    try {
+      // Held since before the file took this name: the new one is opened.
+      if (shared.replaced && this.file.most === undefined) this.#reopen()
+      if (shared.changed) {
+        // A database read whole is read again: it was read before this lock.
+        if (this.file.most !== undefined) this.#reopen()
+        this.file.forget()
+        this.#events.changed(this.path)
+      }
+    } catch (error) {
+      this.#folder.forget()
+      throw error
     }
     return true
   }
