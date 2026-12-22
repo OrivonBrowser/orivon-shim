@@ -163,12 +163,17 @@ async function join (call: Call, pidPtr: number, flags: number, statusPtr: numbe
     return 0
   }
   if (found === undefined) {
+    // Read by kill(): as under Wasmer, a process in waitpid passes a signal to its children.
+    const waiter = process as Process & { joining?: number }
+    waiter.joining = (waiter.joining ?? 0) + 1
     try {
       found = await call.wait([process], ended)
     } catch (error) {
       // A child that ended as its SIGCHLD arrived is collected, as Linux does, not answered with EINTR.
       found = ended()
       if (found === undefined || !(error instanceof PathError) || error.errno !== E.INTR) throw error
+    } finally {
+      waiter.joining--
     }
   }
   if (found === 'none' || found === undefined) return E.CHILD
