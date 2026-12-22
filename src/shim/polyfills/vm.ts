@@ -2,6 +2,7 @@
 // as an indirect eval and `new Function` run them, which an app's served CSP admits ('unsafe-eval'); a context
 // (`createContext`) is a scope in front of that realm, not a second one: vm-context.ts says what that is and is not.
 
+import { pinNames } from '../pin-names.js'
 import { nodeModule } from './module-proxy.js'
 import { contextRecordOf, createContext, isContext } from './vm-context.js'
 import { constants } from './vm-constants.js'
@@ -14,20 +15,18 @@ export { compileFunction, createContext, createScript, isContext, runInContext, 
 export { constants }
 export { measureMemory }
 
-/** Gives an export the name Node's has, as a string: a bundle renames a function that shares its name with one of the app's. */
-function pinName (exported: object, name: string): void {
-  Object.defineProperty(exported, 'name', { value: name })
-}
-
-pinName(compileFunction, 'compileFunction')
-pinName(createContext, 'createContext')
-pinName(createScript, 'createScript')
-pinName(isContext, 'isContext')
-pinName(measureMemory, 'measureMemory')
-pinName(runInContext, 'runInContext')
-pinName(runInNewContext, 'runInNewContext')
-pinName(runInThisContext, 'runInThisContext')
-pinName(Script, 'Script')
+// A bundle renames a function that shares its name with one of the app's, so each export is pinned as Node names it.
+pinNames({ compileFunction, createContext, createScript, isContext, measureMemory, runInContext, runInNewContext, runInThisContext, Script }, {
+  Script: 'Script',
+  compileFunction: 'compileFunction',
+  createContext: 'createContext',
+  createScript: 'createScript',
+  isContext: 'isContext',
+  measureMemory: 'measureMemory',
+  runInContext: 'runInContext',
+  runInNewContext: 'runInNewContext',
+  runInThisContext: 'runInThisContext'
+})
 
 // `worker_threads.moveMessagePortToContext` asks which objects are contexts without importing the engine (vm-registry.ts).
 registerContextLookup(contextRecordOf)

@@ -4,6 +4,7 @@
 
 import { AsyncResource } from 'async_hooks'
 import { isAbsolute, relative } from 'path/posix'
+import { pinNames } from '../pin-names.js'
 import { ERR_TEST_FAILURE, kIsNodeError, type TestFailureError } from './errors.js'
 
 /** Node's `kEmptyObject`: a frozen object with no prototype, for an options argument left out. */
@@ -153,8 +154,7 @@ export function addAbortListener (signal: AbortSignal, listener: () => void): { 
  * another module's and a minifier renames them all, but neither touches the value of a property.
  */
 export function pinName<T extends object> (named: T, name: string): T {
-  Object.defineProperty(named, 'name', { value: name, configurable: true })
-  return named
+  return pinNames({ named }, { named: name }).named
 }
 
 /**
