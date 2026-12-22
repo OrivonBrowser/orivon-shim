@@ -133,6 +133,12 @@ called, never when read, so feature detection keeps working.
 table for WebAssembly programs: the 140 functions a WASIX program can import, 46 of which are WASI preview 1's.
 `src/shim/wasi/tests/support.test.ts` holds it to the host and to the recorded list of functions.
 
+`child_process.spawn` runs a WASIX program the app ships, one that imports a shared memory (built with
+`wasixcc` or `cargo-wasix`, or a `wasm32-wasip1-threads` build): it has sockets over `orivon.net`, threads,
+`fork`, `exec`, signals and, with `spawn(..., { terminal })`, a terminal, and the plain preview 1 programs it
+starts run beside it ([`src/shim/wasix/`](src/shim/wasix/README.md)). Any other preview 1 program `spawn`
+starts has files and standard streams only ([`src/shim/wasi/`](src/shim/wasi/README.md)).
+
 ## This repository and Orivon
 
 This repository is the shim's source of truth. Orivon pins a version of `@orivon/shim`, and an app

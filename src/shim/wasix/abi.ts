@@ -46,7 +46,7 @@ export const SIGNATURES = {
 
 /**
  * Calls the guest's own runtime makes, which no program can import: the kernel's half of what a guest function starts.
- * Add at the end, with the lane's area as a prefix.
+ * Add at the end, with the area of the call as a prefix.
  */
 export const PRIVATE_SIGNATURES = {
   /** The entry function returned: (kind of ending, value). */

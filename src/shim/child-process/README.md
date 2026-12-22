@@ -5,7 +5,8 @@ child is WebAssembly or JavaScript in a Web Worker ([`../worker/`](../worker/)),
 operating-system process
 ([`ADR-0040`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0040-native-shaped-node-features-run-as-webassembly.md)):
 `spawn`, `execFile` and `exec` run a WASI program from the app's bundle over [`../wasi/`](../wasi/),
-or a WASI 0.2 component over [`../wasi-p2/`](../wasi-p2/), which can open sockets; `fork` runs an
+a WASIX program over [`../wasix/`](../wasix/),
+or a WASI 0.2 component over [`../wasi-p2/`](../wasi-p2/), the last two of which can open sockets; `fork` runs an
 app module with `process.send` and an IPC channel. Durable: no Electron API.
 
 Also `thread.ts`'s `Worker`, `worker_threads`' target (`../polyfills/worker-threads.ts`), not
@@ -104,7 +105,7 @@ pending keeps waiting for a message. A synchronous file call, and so a database 
 ([`../worker/`](../worker/)).
 
 **How a command resolves** (`program.ts`): a path on the app's own origin, tried as given and with
-`.wasm` added. A preview1 program runs; a WASI 0.2 component runs from the jco output the port
+`.wasm` added. A preview1 program runs, on the WASIX host when it imports a shared memory; a WASI 0.2 component runs from the jco output the port
 ships beside it, under `<program>.p2/`, which may also be shipped alone ([`../wasi-p2/`](../wasi-p2/)
 says how, and a raw component refuses as `ENOEXEC` naming the command); a native program (ELF, PE, Mach-O, a `#!` script) is
 refused by name as `ENOEXEC` with `reason: 'excluded'`; anything missing is `ENOENT`, Node's own

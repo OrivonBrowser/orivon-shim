@@ -142,7 +142,7 @@ export interface Process extends Waitable {
   joining?: number
   /** Set when it has ended; it stays in the parent's `children` until the parent collects it. */
   status: ExitStatus | undefined
-  /** Runs when the process ends or is replaced, before its files are closed: a lane's own state goes here. */
+  /** Runs when the process ends or is replaced, before its files are closed: state a part of the kernel keeps for the process goes here. */
   readonly cleanups: Set<() => void>
 }
 

@@ -67,6 +67,10 @@ describe.skipIf(needs('proc_join'))('fork', () => {
     expect(await run('fork')).toBe('child mine 2 parent 1 self 1\nparent mine 1 code 5\n')
   })
 
+  it.skipIf(needs('proc_signal'))('leaves the child with its parent\'s signal handlers', async () => {
+    expect(await run('fork-handlers')).toBe('handler\nhandler\nchild heard 2\nexited 1 code 2\n')
+  }, 30_000)
+
   it('forks twice in a row, and from a child', async () => {
     expect(await run('fork-twice')).toBe('1 2 1\n')
     expect(await run('grandchild')).toBe('grandchild\nchild saw 4\nparent saw 6\n')

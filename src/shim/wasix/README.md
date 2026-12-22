@@ -11,6 +11,7 @@ the preview1 host (`../wasi/`). It translates; it holds no authority.
 | `abi.ts`, `channel.ts`, `messages.ts`, `module-info.ts` | What the kernel and a guest share: the calls a program imports, the shared block a thread asks over, the messages between Workers, and what a module's bytes say about it |
 | `memory-bounds.ts` | A module rewritten so that a thread's atomic and bulk memory instructions see what another thread grew |
 | `errno.ts`, `signal-names.ts` | The errno numbers, and the signal names `child_process` reports |
+| `collect.ts` | The allocation that makes an isolate collect, which the kernel and a guest both use |
 | `kernel/` | The kernel of one program and every program it starts: processes, threads, descriptors, waiting, signals. `calls/` answers the calls by area |
 | `guest/` | The script of one thread's Worker: links the imports, calls the entry, and answers what needs nobody else (`local/`) |
 | `guest.generated.json` | `guest/entry.ts`, bundled; `tests/guest-bundle.test.ts` keeps it current (`ORIVON_WRITE_WASIX_GUEST=1`) |
@@ -18,7 +19,10 @@ the preview1 host (`../wasi/`). It translates; it holds no authority.
 
 ## Depends on, never imports
 
-The kernel reaches files and sockets only through the `orivon.*` calls its options hand it, and the files the
+Within the shim the kernel uses `../wasi/` (descriptor tables, memory views, errno and times), `../fs/` (links
+and the root of the site's files), `../wasi-p2/` (name resolution and socket release) and a few helpers of
+`../` (`bind-scope.ts`, `limit-retry.ts`, `virtual-root.ts`, `port-releases.ts`, `warn-once.ts`); `guest/`
+uses only `../wasi/`'s memory views and errno. The kernel reaches files and sockets only through the `orivon.*` calls its options hand it, and the files the
 site serves; a test hands it fakes. `guest/` imports nothing of `kernel/` and nothing that needs a polyfill.
 Neither imports `../child-process/`, `../worker/` (the Worker that starts a kernel imports this, never the
 other way) or a `node:` module outside `tests/`.
@@ -91,3 +95,32 @@ other way) or a `node:` module outside `tests/`.
 - **The terminal** a site asks for (`spawn(..., { terminal })`) edits lines and echoes as a Unix one does
   (`kernel/terminal.ts`).
 - **Run it in plain Node**: `node scripts/wasix-run.mjs program.wasm` (`ORIVON_WASIX_TRACE=1` prints each call).
+
+## Measured
+
+In headless Chromium 152 (Electron 44), as numbers to judge a design change against, not limits:
+
+| What | Cost |
+|---|---|
+| A call to the kernel | 5 us with `Atomics.waitAsync`, 11 us by message |
+| A context switch | 0.2 us |
+| A first guest Worker; eight at once | 12 ms; 25 ms |
+| A thread created and joined | 0.6 ms (Wasmer 7.6.0: 0.5 ms) |
+| `posix_spawn` and `waitpid` | 1.5 ms (Wasmer: 1.5 to 1.8 ms) |
+| `fork`, `_exit` and `waitpid` | 2 to 3 ms, 32 ms with 64 MiB of memory (Wasmer: 3 and 26 ms) |
+| Ending a thread that only computes | up to 2 s, during which it still uses a core |
+| Shared memories with a 4 GiB maximum in one process | at most 124, then NOMEM; dropped ones are given back |
+
+## Limits
+
+`kernel/limits.ts` bounds what one family of programs may make the kernel hold. They are **provisional**: what real
+programs use, measured, would settle each. The ones a program can meet:
+
+| Limit | Value | What would settle it |
+|---|---|---|
+| Processes, threads, descriptors | 64, 512, 1024 | Builds and servers that run the most at once; the 124 shared memories bound processes from above |
+| Site file handles held | 40 of the browser's 64 | How many the page itself holds while a program runs |
+| Bytes held by pipes and sockets together | 64 MiB | A pipeline or server that keeps more in flight |
+| Arguments and environment; a program or library | 2 MiB; 512 MiB | Linux's ARG_MAX; the largest program a site ships |
+| Signal grace before a program that only computes is ended | 3 s | What real programs compute without a call |
+
