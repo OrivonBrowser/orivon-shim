@@ -36,15 +36,21 @@ export interface ServedDocument {
   readonly statusText: string
   /** Puts the document in `frame`, which has loaded its empty document, and boots it. */
   readonly write: (frame: HTMLIFrameElement) => Promise<void>
-  /** Hears the frame's navigations from here on; `go` is given the app's address of one the frame must not do itself. */
-  readonly watch: (frame: HTMLIFrameElement, go: (address: string) => void) => void
+  /** Hears the frame's navigations from here on; `go` is given the app's address of one the frame must not do itself, and what it sends where a form posts. */
+  readonly watch: (frame: HTMLIFrameElement, go: (address: string, posted?: PostedForm) => void) => void
   /** Present where the document is not the app's own (`answer-source.ts`), and `write` is then never called: the site it came from, or the document to show apart from the app. */
   readonly apart?: { readonly site: string } | IsolatedDocument
 }
 
+/** A form posted to an address of the scheme, as the request the handler is asked with. */
+export interface PostedForm {
+  readonly method: 'POST'
+  readonly body: URLSearchParams | FormData | Blob
+}
+
 export interface ServedPages {
   /** Rejects as Electron's `loadURL` does when the handler answers no document. */
-  load: (url: string, schemes: SchemeTable) => Promise<ServedDocument>
+  load: (url: string, schemes: SchemeTable, posted?: PostedForm) => Promise<ServedDocument>
 }
 
 const STATUS_TEXT: Readonly<Record<number, string>> = {
@@ -67,15 +73,30 @@ function dataUrl (bytes: Uint8Array, type: string): string {
   return `data:${type.split(';')[0] ?? ''};base64,${btoa(text)}`
 }
 
+/** The body a form of `kind` (its `enctype`) sends for `fields`: a file goes by its name alone unless the form is multipart. */
+export function postedForm (fields: FormData, kind: string): PostedForm {
+  if (kind === 'multipart/form-data') return { method: 'POST', body: fields }
+  const pairs = Array.from(fields.entries(), ([name, value]): [string, string] => [name, typeof value === 'string' ? value : value.name])
+  if (kind !== 'text/plain') return { method: 'POST', body: new URLSearchParams(pairs) }
+  return { method: 'POST', body: new Blob([pairs.map(([name, value]) => `${name}=${value}\r\n`).join('')], { type: 'text/plain' }) }
+}
+
+/** The `enctype` of the form a navigation comes from: `source` is its submit button, or the form where no button was pressed. */
+function enctypeOf (source: { form?: { enctype?: string } | null, enctype?: string, formEnctype?: string } | null | undefined): string {
+  // A button with no `formenctype` answers the empty string, and the form's own then holds.
+  const button = source?.formEnctype ?? ''
+  return button !== '' ? button : (source?.form ?? source)?.enctype ?? 'application/x-www-form-urlencoded'
+}
+
 /** `env` is the tab's: its realm, its config and its `orivon`. */
 export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedPages {
   const tab = env.global
   const config = env.config
 
-  const load = async (address: string, schemes: SchemeTable): Promise<ServedDocument> => {
+  const load = async (address: string, schemes: SchemeTable, posted?: PostedForm): Promise<ServedDocument> => {
     const url = new URL(address)
     let answer: Response
-    try { answer = await schemes.serve(new Request(address)) } catch (error) { throw loadError(address, error) }
+    try { answer = await schemes.serve(new Request(address, posted)) } catch (error) { throw loadError(address, error) }
     const source = sourceOf(address, answer)
     const at = new URL(answer.url === '' ? address : answer.url)
     const said = { url: at.href, status: answer.status, statusText: answer.statusText === '' ? STATUS_TEXT[answer.status] ?? '' : answer.statusText }
@@ -222,7 +243,23 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
       const document = frame.document as Document
       document.open()
       frame.history?.replaceState(null, '', toSite(at))
-      openToSchemes(frame as unknown as SchemeRealm, mapped)
+      const NativeXhr = (frame as unknown as SchemeRealm).XMLHttpRequest
+      openToSchemes(frame as unknown as SchemeRealm, mapped, {
+        // A file of the site at that path is the browser's to start a worker of; asked at once, since a `Worker` is made at once.
+        takes: (to) => {
+          if (!mapped.handles(to)) return false
+          if (to.origin !== site || NativeXhr === undefined) return true
+          const asked = new NativeXhr()
+          asked.open('GET', to.href, false)
+          try { asked.send() } catch { return true }
+          return asked.status !== 200
+        },
+        find: async (to) => {
+          const found = await resolve(toApp(to.href), at)
+          if (found === undefined) return undefined
+          return 'path' in found ? { path: site + found.path } : { text: new TextDecoder().decode(found.bytes) }
+        }
+      })
       frame[APP_ADDRESS] = toApp
       document.write(text)
       document.close()
@@ -238,15 +275,16 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
       if (config.pages[0]?.require === true) installPageRequire(frame as unknown as RealmGlobal, runtime)
     }
 
-    const watch = (element: HTMLIFrameElement, go: (address: string) => void): void => {
+    const watch: ServedDocument['watch'] = (element, go) => {
       const navigation = (element.contentWindow as unknown as { navigation?: EventTarget } | null)?.navigation
       navigation?.addEventListener('navigate', (event) => {
-        const asked = event as Event & { destination: { url: string, sameDocument: boolean }, hashChange: boolean, downloadRequest: string | null }
+        const asked = event as Event & { destination: { url: string, sameDocument: boolean }, hashChange: boolean, downloadRequest: string | null, formData?: FormData | null, sourceElement?: Parameters<typeof enctypeOf>[0] }
         if (asked.defaultPrevented || asked.destination.sameDocument || asked.hashChange || asked.downloadRequest !== null) return
         const to = new URL(asked.destination.url)
         if (to.origin !== site && !schemes.handles(to)) return
         asked.preventDefault()
-        env.task(() => { go(toApp(to.href)) })
+        const posted = asked.formData == null ? undefined : postedForm(asked.formData, enctypeOf(asked.sourceElement))
+        env.task(() => { go(toApp(to.href), posted) })
       })
     }
 

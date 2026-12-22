@@ -19,7 +19,7 @@ import { openIsolatedPage, type IsolatedDocument } from './isolated-page.js'
 import { mirrorPage } from './tab-mirror.js'
 import type { SchemeTable } from './protocol.js'
 import { frameHost, readDataPage } from './view-frame.js'
-import type { ServedDocument, ServedPages } from './served-page.js'
+import type { PostedForm, ServedDocument, ServedPages } from './served-page.js'
 import { matchPage, type PageSeat, type PageWindow } from './window-load.js'
 import type { Orivon } from '../contracts/capability-api.js'
 
@@ -62,7 +62,7 @@ type Target =
   | { readonly kind: 'blank' }
   | { readonly kind: 'isolated', readonly page: IsolatedDocument }
   | { readonly kind: 'shown', readonly url: string }
-  | { readonly kind: 'served', readonly url: string }
+  | { readonly kind: 'served', readonly url: string, readonly posted?: PostedForm | undefined }
   | { readonly kind: 'extension', readonly page: WrittenPage }
 
 const parsed = (address: string): URL | undefined => { try { return new URL(address) } catch { return undefined } }
@@ -144,11 +144,11 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     if (served !== undefined && element !== undefined) served.watch(element as HTMLIFrameElement, leave)
   }
 
-  /** The served page goes to `url`: a navigation of its own, or a reload. */
-  const leave = (url: string): void => {
+  /** The served page goes to `url`: a navigation of its own, a form it posts, or a reload. */
+  const leave = (url: string, posted?: PostedForm): void => {
     if (closed) return
     left()
-    try { open(url, read(url)) } catch (error) { settle.reject(error) }
+    try { open(url, posted === undefined ? read(url) : { kind: 'served', url, posted }) } catch (error) { settle.reject(error) }
   }
 
   const contentWindow = (): (PageWindow & { location: Location }) | undefined =>
@@ -288,7 +288,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   const writeServed = async (next: Target & { kind: 'served' }): Promise<void> => {
     const schemes = options.schemes?.()
     if (schemes === undefined || options.served === undefined) throw refuse('webContents.loadURL', 'desktop-shell', `no handler serves '${next.url}'.`)
-    const document = await options.served.load(next.url, schemes)
+    const document = await options.served.load(next.url, schemes, next.posted)
     if (closed || target !== next) return
     if (document.apart !== undefined) {
       if ('site' in document.apart) return await showSite(next, document.apart.site)

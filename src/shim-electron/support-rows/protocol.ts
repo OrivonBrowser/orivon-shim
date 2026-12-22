@@ -15,7 +15,9 @@ export const MEMBERS: readonly SupportRow[] = [
     '`location.origin` are the Web3site\'s), with the handler answering its `fetch` of its own paths. A file whose bytes are the Web3site\'s own at ' +
     'that path loads from there, modules, `import()` and `url()` included; a classic script made at run time or inline is evaluated (top-level `let` ' +
     'is its own), a stylesheet or image made at run time is put in as `<style>` or `data:`, and a module made at run time does not run unless it ' +
-    'imports nothing. A form that posts is not sent, and a worker\'s script of a scheme address is not served. `handle` of `http`, `https` or ' +
+    'imports nothing. A page the build lists is shown from the Web3site as the build fitted it, and the handler is not asked for it. A form the ' +
+    'page posts reaches the handler with its fields, in its own encoding. A `Worker` at an address of the scheme runs the handler\'s script: from the Web3site where the bytes are its file\'s, else evaluated, where a relative `import` or `importScripts` and ' +
+    '`self.location` are not the app\'s; a `SharedWorker` there is not served. `handle` of `http`, `https` or ' +
     '`file` intercepts it, never the site\'s own origin, which the site serves. A document the app did not make under a scheme of its own never has ' +
     'the Web3site\'s origin: an answer of another site given back as it came is that site\'s page, in a `<webview>` under the `web.embed` grant, ' +
     'or in an `<iframe>` a frame sandboxed without `allow-same-origin`; a page a handler of `http` or `https` makes itself is shown with an origin ' +

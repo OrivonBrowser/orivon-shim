@@ -311,14 +311,20 @@ wrapped, and an element whose `src`, `href`, `poster` or `srcset` names a served
 the same task it was written (a browser would fire `error` for an unknown scheme), is given a `blob:` of the answer, and
 still reads back what the page wrote. A `file:` answer of the app's own files keeps the site's address, which answers
 ranges, so a long video streams. Nothing is wrapped until a first scheme is served or a first listener set, so an app
-that uses neither pays nothing. A worker's script of a scheme address is not served.
+that uses neither pays nothing.
 
-**A window that loads an address of a scheme is `served-page.ts`.** A page the build lists is shown from the site.
+A `Worker` at a scheme's address (`scheme-worker.ts`) is a worker of a small boot that holds what the page posts, is given
+the script the handler answers and runs it: from the site where the bytes are its file's, so its imports work, else by
+`eval`, where a relative import and `self.location` are not the app's. A page of the scheme asks the same for a path of its
+own that the site has no file at. A `SharedWorker` there is not served.
+
+**A window that loads an address of a scheme is `served-page.ts`.** A page the build lists is shown from the site, and the handler is not asked for it.
 Any other address is a frame that first loads an empty `blob:` document, which the tab then writes: it has the site's
 origin, the address's path and a navigation history, so `navigation`'s `navigate` catches its links and reloads (the
 initial `about:blank` has none). The handler's HTML is written with its scripts held, the frame boots the runtime as a
 listed page's frame does, and the page host runs each script: from the site where its bytes are the site's file at that
-path, else by `eval`, since the site's policy runs no inline or `blob:` script.
+path, else by `eval`, since the site's policy runs no inline or `blob:` script. A form the page posts is a load of its own:
+the `navigate` event has its fields, which reach the handler as a `POST` in the form's encoding.
 
 **`net.request` is `net-request.ts`,** Electron's `ClientRequest` and `IncomingMessage` over the realm's `Writable` and
 `Readable` and the shim's client, in the request's session. The body is read whole before it leaves.
