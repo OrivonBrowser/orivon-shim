@@ -31,6 +31,7 @@ import { connectPort, normalizeConnectArgs, type ConnectTarget } from './args.js
 import { ConnectAbandoned, ConnectFailure, dialResolved, planConnect, type ConnectContext, type LookupPlan } from './connect-lookup.js'
 import { frameHere, fromEventLoop } from '../uncaught.js'
 import { connectLocal } from './local/endpoints.js'
+import { inFrame, inThisFrame, rootFrame } from './frames.js'
 
 export type NetDialFn = (opts: ConnectOptions) => Promise<TcpSocket>
 
@@ -74,8 +75,13 @@ export class Socket extends Duplex {
 
   protected readonly dial: NetDialFn
   private handle: TcpSocket | null = null
-  /** The context the handle was made in: what the socket reads and tells runs there, whoever asked for it. */
+  /** The context the handle was made in: what the socket reads runs there, whoever asked for it. */
   private made: object | undefined
+  /** The context of 'close': the handle's, but the root's for a socket the browser accepted. */
+  protected closedIn: object | undefined
+  /** The context destroy() was first called in: the server the socket was accepted by closes in it. */
+  destroyedIn: object | undefined
+  private timeoutIn: object | undefined
   private reader: ReadableStreamDefaultReader<Uint8Array> | null = null
   private writer: WritableStreamDefaultWriter<Uint8Array> | null = null
   private connectPromise: Promise<TcpSocket> | null = null
@@ -199,12 +205,13 @@ export class Socket extends Duplex {
 
   /** What a connect that resolves its host does with this socket: its events, its dial queue and its errors. */
   private connectContext (host: string, port: number, askedPort: unknown, signal: AbortSignal, screen: AddressScreen | undefined): ConnectContext {
+    const asked = frameHere()
     return {
       host,
       port,
       askedPort,
       signal,
-      emit: (event, ...args) => { fromEventLoop(() => { this.emit(event, ...args) }) },
+      emit: (event, ...args) => { fromEventLoop(() => { this.emit(event, ...args) }, asked) },
       dialAddress: async (address, attempt) => await dialQueue(async () => {
         if (this.destroyed || attempt.aborted) throw socketClosedError()
         return await this.dial({ host: address, port, signal: attempt })
@@ -267,6 +274,7 @@ export class Socket extends Duplex {
   protected attachHandle (handle: TcpSocket): void {
     this.handle = handle
     this.made = frameHere()
+    this.closedIn = this.made
     this.remoteAddress = handle.remoteAddress
     this.remotePort = handle.remotePort
     this.localAddress = handle.localAddress
@@ -294,6 +302,8 @@ export class Socket extends Duplex {
     const socket = new Socket(opts)
     socket.isLocal = handle.remoteAddress === undefined
     socket.attachHandle(handle)
+    socket.made = rootFrame()
+    socket.closedIn = socket.made
     return socket
   }
 
@@ -354,9 +364,19 @@ export class Socket extends Duplex {
       .then(() => { fromEventLoop(() => { callback() }) }, (error: unknown) => { fromEventLoop(() => { callback(toNodeError(error, { syscall: 'shutdown' })) }) })
   }
 
+  // A callback given to write() or end() runs in its caller's context, not in that of the write it waited behind.
+  override write (chunk: unknown, encoding?: unknown, callback?: unknown): boolean {
+    return Reflect.apply(Duplex.prototype.write, this, [chunk, inThisFrame(encoding), inThisFrame(callback)]) as boolean
+  }
+
+  override end (chunk?: unknown, encoding?: unknown, callback?: unknown): this {
+    return Reflect.apply(Duplex.prototype.end, this, [inThisFrame(chunk), inThisFrame(encoding), inThisFrame(callback)]) as this
+  }
+
   /** Idempotent, as Node's is: a destroyed socket destroyed again, with an error or not, does nothing. */
   override destroy (error?: Error): this {
     if (this.destroyed) return this
+    this.destroyedIn = frameHere()
     return super.destroy(error)
   }
 
@@ -382,7 +402,7 @@ export class Socket extends Duplex {
 
   /** readable-stream emits 'close' bare; Node's net.Socket listeners receive `hadError`. */
   override emit (event: string | symbol, ...args: unknown[]): boolean {
-    if (event === 'close' && args.length === 0) return super.emit('close', this.hadError)
+    if (event === 'close' && args.length === 0) return inFrame(this.closedIn, () => super.emit('close', this.hadError))
     return super.emit(event, ...args)
   }
 
@@ -393,6 +413,7 @@ export class Socket extends Duplex {
         `The value of "msecs" is out of range. It must be a non-negative finite number. Received ${String(msecs)}`)
     }
     this.timeout = msecs
+    this.timeoutIn = frameHere()
     if (msecs === 0) {
       this.clearIdleTimer()
       if (callback !== undefined) this.removeListener('timeout', callback)
@@ -409,7 +430,7 @@ export class Socket extends Duplex {
     if (msecs === undefined || msecs === 0 || this.destroyed) return
     this.idleTimer = globalThis.setTimeout(() => {
       this.idleTimer = undefined
-      this.emit('timeout')
+      fromEventLoop(() => { this.emit('timeout') }, this.timeoutIn)
     }, msecs)
   }
 

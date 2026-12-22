@@ -10,11 +10,13 @@
 
 import type { TcpServer, TcpSocket } from '../../contracts/handles.js'
 import { releasingPort } from '../port-releases.js'
-import { fromEventLoop, queueFromEventLoop } from '../uncaught.js'
+import { fromEventLoop } from '../uncaught.js'
 import { toNodeError } from '../node-errors.js'
 
 /** What accepts on a listener: a `net.Server`. */
 export interface ListenerOwner {
+  /** The context the owner listened in, which the listener tells it in: a kept listener outlives the one before. */
+  readonly listenedIn: object | undefined
   accept: (handle: TcpSocket) => void
   /** The browser ended the listener, whose port is free. */
   ended: () => void
@@ -122,17 +124,17 @@ export class Listener {
         const { owner } = this
         this.owner = null
         this.drop()
-        if (owner !== null) queueFromEventLoop(() => { owner.ended() })
+        if (owner !== null) queueMicrotask(() => { fromEventLoop(() => { owner.ended() }, owner.listenedIn) })
         return
       }
       const { owner } = this
       if (owner === null) value.close().catch(() => {})
-      else fromEventLoop(() => { owner.accept(value) })
+      else fromEventLoop(() => { owner.accept(value) }, owner.listenedIn)
       this.pump(reader)
     }, (error: unknown) => {
       const { owner } = this
       if (owner === null) this.drop()
-      else fromEventLoop(() => { owner.failed(toNodeError(error, { syscall: 'accept' })) })
+      else fromEventLoop(() => { owner.failed(toNodeError(error, { syscall: 'accept' })) }, owner.listenedIn)
     })
   }
 }

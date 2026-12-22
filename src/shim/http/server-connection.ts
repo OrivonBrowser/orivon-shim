@@ -21,7 +21,8 @@ import type { IncomingMessage } from './message.js'
 import type { ServerResponse } from './server-response.js'
 import { codedError, connResetError } from '../node-errors.js'
 import type { Socket } from '../net/socket.js'
-import { fromEventLoop } from '../uncaught.js'
+import { frameHere, fromEventLoop } from '../uncaught.js'
+import { inFrame } from '../net/frames.js'
 
 /** What a connection needs from its server: the timeouts, the classes to build, and the events to raise. */
 export interface HttpServerHost extends EventEmitter {
@@ -68,6 +69,8 @@ export class HttpConnection {
   private headersTimer: Timer | undefined
   private requestTimer: Timer | undefined
   private keepAliveTimer: Timer | undefined
+  /** The context the connection was taken in: every request on it is told there, whichever code reaches its turn. */
+  private readonly made = frameHere()
 
   constructor (private readonly host: HttpServerHost, readonly socket: Socket) {
     ;(socket as { server?: unknown }).server = host.server ?? host
@@ -109,7 +112,12 @@ export class HttpConnection {
     if (!this.backlogFull) this.socket.resume()
   }
 
+  /** A request behind another is parsed when that one is answered, from its handler's context: parsed in the connection's. */
   private feed (chunk: Uint8Array): void {
+    inFrame(this.made, () => { this.parse(chunk) })
+  }
+
+  private parse (chunk: Uint8Array): void {
     if (this.parser === null) {
       this.parser = this.newParser()
       this.startRequestClock()
@@ -188,7 +196,7 @@ export class HttpConnection {
 
   /** An app listener that throws is the process's uncaught exception, and leaves this connection parsed as before. */
   private raise (event: string, ...args: unknown[]): void {
-    fromEventLoop(() => { this.host.emit(event, ...args) })
+    fromEventLoop(() => { this.host.emit(event, ...args) }, this.made)
   }
 
   private onResponseFinish (res: ServerResponse): void {

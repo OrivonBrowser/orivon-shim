@@ -17,7 +17,8 @@ import { validateHeaderName, validateHeaderValue } from './header-validation.js'
 import { CODING_CHUNKED, CONNECTION_CLOSE } from './header-tokens.js'
 import { codedError } from '../node-errors.js'
 import { toBytesJoined } from '../stream-bytes.js'
-import { queueFromEventLoop } from '../uncaught.js'
+import { frameHere, queueFromEventLoop } from '../uncaught.js'
+import { inFrame } from '../net/frames.js'
 import { kHighWaterMark, kUniqueHeaders } from './outgoing-options.js'
 
 export type OutgoingSocket = Duplex & { cork?: () => void, uncork?: () => void, setTimeout?: (msecs: number, callback?: () => void) => unknown }
@@ -89,6 +90,8 @@ export class OutgoingMessage extends Stream {
   private needDrain = false
   private finishEmitted = false
   private lastChunkQueued = false
+  /** The context end() was called in, which 'finish' and the 'close' after it are told in. */
+  private endedIn: object | undefined
   private readonly onSocketDrain = (): void => {
     if (!this.needDrain) return
     this.needDrain = false
@@ -255,6 +258,7 @@ export class OutgoingMessage extends Stream {
     if (data !== null) this.writeBody(data, encoding, NOOP, true)
     else if (this._header === null) { this.contentLength = 0; this._implicitHeader() }
     this.finished = true
+    this.endedIn = frameHere()
     this.sendEnd()
     return this
   }
@@ -336,9 +340,11 @@ export class OutgoingMessage extends Stream {
   private checkFinished (): void {
     if (!this.finished || this.finishEmitted || this.pendingWrites > 0 || this.destroyed) return
     this.finishEmitted = true
-    this.emit('finish')
-    this.detachSocket()
-    queueFromEventLoop(() => { this._socketClosed() })
+    inFrame(this.endedIn, () => {
+      this.emit('finish')
+      this.detachSocket()
+      queueFromEventLoop(() => { this._socketClosed() })
+    })
   }
 
   /** The connection is gone, or the response is complete: 'close' once. */

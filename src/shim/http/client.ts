@@ -19,7 +19,8 @@ import { HttpResponseParser, concatBytes, type ParsedResponseHead } from './pars
 import { IncomingMessage } from './message.js'
 import { abortError, codedError, connResetError, toNodeError } from '../node-errors.js'
 import { toBytes } from '../stream-bytes.js'
-import { queueFromEventLoop } from '../uncaught.js'
+import { frameHere, queueFromEventLoop } from '../uncaught.js'
+import { inFrame, inThisFrame } from '../net/frames.js'
 import { Socket, kDial, type NetDialFn } from '../net/socket.js'
 import { resolveRequestOptions, type ResolvedRequestOptions } from './options.js'
 
@@ -77,6 +78,8 @@ export class ClientRequest extends Writable {
   private completed = false
   private timeoutMs: number | undefined
   private detachSignal: (() => void) | undefined
+  /** The context the request was made in. A pooled socket was made in another's, so every event of this exchange is told here. */
+  private readonly made = frameHere()
 
   /** `obtainSocket` runs once, synchronously; `createConnection` may instead hand the socket back through its callback. */
   constructor (options: ResolvedRequestOptions, obtainSocket: () => RequestSocket) {
@@ -138,6 +141,10 @@ export class ClientRequest extends Writable {
   }
 
   private onSocket (socket: RequestSocket): void {
+    inFrame(this.made, () => { this.useSocket(socket) })
+  }
+
+  private useSocket (socket: RequestSocket): void {
     if (this.destroyed) { socket.destroy(); return }
     this.socket = socket
     this.listen(socket, 'data', (chunk: Uint8Array) => this.parser.write(chunk))
@@ -151,8 +158,9 @@ export class ClientRequest extends Writable {
   }
 
   private listen (socket: RequestSocket, event: string, handler: (...args: never[]) => void): void {
-    socket.on(event, handler as (...args: unknown[]) => void)
-    this.socketHandlers.push([event, handler])
+    const here = (...args: never[]): void => { inFrame(this.made, () => { handler(...args) }) }
+    socket.on(event, here as (...args: unknown[]) => void)
+    this.socketHandlers.push([event, here])
   }
 
   private detachSocket (): void {
@@ -199,6 +207,20 @@ export class ClientRequest extends Writable {
     if (this.headSent) return
     this.send(this.takeHead(null))
     for (const bytes of this.buffered.splice(0)) this.send(this.frame(bytes))
+  }
+
+  // As net.Socket: a callback runs in its caller's context.
+  override write (chunk: unknown, encoding?: unknown, callback?: unknown): boolean {
+    return Reflect.apply(Writable.prototype.write, this, [chunk, inThisFrame(encoding), inThisFrame(callback)]) as boolean
+  }
+
+  override end (chunk?: unknown, encoding?: unknown, callback?: unknown): this {
+    return Reflect.apply(Writable.prototype.end, this, [inThisFrame(chunk), inThisFrame(encoding), inThisFrame(callback)]) as this
+  }
+
+  /** 'close' is told in the request's context, whoever destroyed it. */
+  override emit (event: string | symbol, ...args: unknown[]): boolean {
+    return event === 'close' ? inFrame(this.made, () => super.emit(event, ...args)) : super.emit(event, ...args)
   }
 
   override _write (chunk: unknown, _encoding: BufferEncoding, callback: (error?: Error | null) => void): void {
@@ -306,7 +328,9 @@ export class ClientRequest extends Writable {
       this.detachSocket()
       this.socket?.destroy()
     }
-    callback(reported)
+    // The hang up nobody gave is the socket's to tell; an error given to destroy() is told where destroy() was called.
+    if (error === null) inFrame(this.made, () => { callback(reported) })
+    else callback(reported)
   }
 
   abort (): void {

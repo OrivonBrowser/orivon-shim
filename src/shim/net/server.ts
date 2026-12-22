@@ -26,7 +26,8 @@ import { openAtScope, scopeForHost } from '../bind-scope.js'
 import { portReleased, releasingPort } from '../port-releases.js'
 import { inspectValue } from './inspect-value.js'
 import type { BindScope } from '../../contracts/index.js'
-import { fromEventLoop, queueFromEventLoop } from '../uncaught.js'
+import { frameHere, fromEventLoop, queueFromEventLoop } from '../uncaught.js'
+import { inFrame } from './frames.js'
 import { isIP } from './isip.js'
 import { blockListOption, isBlocked, type AddressScreen } from './block-list-option.js'
 import { clusterListen, type SharedListen } from './cluster-hook.js'
@@ -158,6 +159,7 @@ export class Server extends EventEmitter implements ListenerOwner {
   private readonly socketOptions: ServerOptions
   /** The listener this server accepts on; `null` from the close() that ends it. */
   private listener: Listener | null = null
+  listenedIn: object | undefined
   /** The path a local listen was made on, which `address()` answers as Node's does. */
   private boundPath: string | undefined
   /** The listen on its way, until it is answered or closed. */
@@ -205,6 +207,7 @@ export class Server extends EventEmitter implements ListenerOwner {
         'load the \'cluster\' module in the worker\'s module before it listens, or listen with { exclusive: true } for a port of its own.')
     }
     if (callback !== undefined) this.once('listening', callback)
+    this.listenedIn = frameHere()
     if (fd !== undefined || (path === undefined && wanted === undefined)) {
       this.closing = false
       const error = fd !== undefined ? systemError('EINVAL', 'listen', {}) : hostError(host as string, port)
@@ -289,7 +292,7 @@ export class Server extends EventEmitter implements ListenerOwner {
       this.connections.delete(socket)
       const released = listener?.untrack(socket)
       if (released !== undefined) this.released = released
-      this.emitCloseIfDrained()
+      inFrame(socket.destroyedIn, () => { this.emitCloseIfDrained() })
     })
     this.emit('connection', socket)
     if (secure !== undefined) this.emit('secureConnection', socket)
