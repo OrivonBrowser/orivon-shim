@@ -76,7 +76,7 @@ describe('the table a write produces', () => {
     const built = buildTable(stale, ROWS)
     expect(built.modules.filter((module) => module.runtime === 'node')).toEqual(current.modules.filter((module) => module.runtime === 'node'))
     expect(built.modules.filter((module) => module.runtime === 'electron').map((module) => module.name))
-      .toEqual(['electron.app', 'electron.BrowserWindow', 'electron', '@electron/remote/main'])
+      .toEqual(['electron.app', 'electron.BrowserWindow', 'electron', 'webview', '@electron/remote/main'])
     expect(built.missing.node).toEqual(current.missing.node)
     expect(built.missing.electron).toEqual(missingExports(ROWS))
     expect(built.missing.electron).not.toContain('app')
@@ -131,7 +131,7 @@ describe('the file in the package', () => {
     expect(main([], file, ROWS)).toBe(0)
     expect(main(['--check'], file, ROWS)).toBe(0)
     const written = JSON.parse(readFileSync(file, 'utf8')) as SupportTable
-    expect(written.modules.slice(-2).map((module) => module.name)).toEqual(['electron', '@electron/remote/main'])
+    expect(written.modules.slice(-3).map((module) => module.name)).toEqual(['electron', 'webview', '@electron/remote/main'])
     expect(main(['--check'], file, [])).toBe(1)
   })
 

@@ -4,8 +4,7 @@
 
 export const REFUSED_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   '@electron/remote/main': ['isInitialized'],
-  nativeImage: ['createMenuSymbol'],
   net: ['WebSocket'],
-  'session.instance': ['allowNTLMCredentialsForDomains', 'createInterruptedDownload', 'disableNetworkEmulation', 'enableNetworkEmulation', 'flushStorageData', 'getSpellCheckerLanguages', 'preconnect', 'setBluetoothPairingHandler', 'setCertificateVerifyProc', 'setDevicePermissionHandler', 'setDisplayMediaRequestHandler', 'setSSLConfig', 'setSpellCheckerLanguages', 'setUSBProtectedClassesHandler'],
+  'session.instance': ['allowNTLMCredentialsForDomains', 'flushStorageData', 'getSpellCheckerLanguages', 'preconnect', 'setBluetoothPairingHandler', 'setCertificateVerifyProc', 'setDevicePermissionHandler', 'setDisplayMediaRequestHandler', 'setSSLConfig', 'setSpellCheckerLanguages', 'setUSBProtectedClassesHandler'],
   webFrame: ['setVisualZoomLevelLimits']
 }

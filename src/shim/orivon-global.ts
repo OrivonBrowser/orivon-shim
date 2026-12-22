@@ -18,12 +18,13 @@ import type { Orivon } from '../contracts/capability-api.js'
  * `getOrivon()` to serve a local child's own Worker, whichever scope it runs in. Without this, a
  * spawnSync served on the host (a WASI program's own nested spawn, say) fails every time with
  * "window.orivon is not present": the grandchild's own Worker never starts, and spawnSync's own
- * caller sees a spawn failure with no orivon anywhere to blame it on. A page never calls this, so
- * `getOrivon()` there is unchanged: `globalThis.orivon`, as installed.
+ * caller sees a spawn failure with no orivon anywhere to blame it on. In a page `getOrivon()` is
+ * `globalThis.orivon`, as installed, but in the frame of a `<webview>` whose page is given none
+ * (`bundler/frame-globals.ts`).
  */
 let override: Orivon | undefined
 
-/** Called once by the child host at its construction (`worker/host.ts`), and by a spawned program's Worker with its own client. */
+/** Called once by the child host at its construction (`worker/host.ts`), by a spawned program's Worker with its own client, and by a frame whose page has no `orivon`. */
 export function setOrivon (orivon: Orivon): void {
   override = orivon
 }

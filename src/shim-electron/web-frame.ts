@@ -73,7 +73,7 @@ const childWindows = (realm: RealmGlobal): RealmGlobal[] => Array.from((realm.do
 function aboveOf (page: RealmGlobal): RealmGlobal | undefined {
   const view = page as { parent?: RealmGlobal, frameElement?: { hasAttribute?: (name: string) => boolean } | null }
   const element = view.frameElement
-  if (element === null || element === undefined || element.hasAttribute?.(FRAME_MARK) === true || element.hasAttribute?.('data-orivon-electron-view') === true) return undefined
+  if (element === null || element === undefined || element.hasAttribute?.(FRAME_MARK) === true || element.hasAttribute?.('data-orivon-electron-view') === true || element.hasAttribute?.('data-orivon-electron-guest') === true) return undefined
   return view.parent
 }
 

@@ -209,6 +209,21 @@ takes a view's frame away and destroys its `webContents`. Of the DevTools protoc
 `webContents.debugger` carries out `Emulation.setDeviceMetricsOverride` (the frame's size) and its clear, and refuses
 every other command by name (`web-contents-debugger.ts`).
 
+**A page's `<webview>` (`webview-tag.ts`, `webview-guests.ts`, `webview-box.ts`, `webview-events.ts`).** The browser defines the
+element in the tab's top document and nowhere else. In a page shown in a frame, of a window or a view whose
+`webPreferences` say `webviewTag: true`, the page's own element is given Electron's members, and its guest is a page of the
+tab laid over it: another site's in the browser's `<webview>` under `web.embed`, a page of the app's own in a frame, a
+`data:` address apart, each through the seat a window's page has (`tab-page.ts`). At every frame the guest takes the
+element's box, its scrolling ancestors' clip, its opacity and `pointer-events`, and is cut out where the page draws
+something over it, at 25 points of the element; it is stacked over its page, under the window's views and every window
+above. Main is asked first (`will-attach-webview`), and has the guest's `webContents` from `did-attach-webview` on.
+In the tab's own page the browser's element stays the one that shows another site, and any other guest is laid over it as
+above. There an element is kept from the browser from the moment a script makes it until main has agreed: its `partition`
+is one with no name, with which Electron makes no guest, and the page reads what it gave. One that `innerHTML` puts in the
+document has begun by then, and begins again. A guest's page has no `orivon` and nothing of Node, which its preload has,
+unless its preferences give it Node (`RuntimeGlobal.bare`). A page of the app's own runs the guest's preload and not the
+window's; `ipcRenderer.sendToHost` reaches the element through the guest's `webContents`.
+
 **Saving, copying, printing, dragging and ending a page.** `savePage` is `save-page.ts` (`save-mhtml.ts` writes
 MHTML); it and the pictures of `copyImageAt` (`picture-at.ts`) read addresses through `page-read.ts`. `print` puts its
 options on the page as a print style for one job (`print-page.ts`). `capturePage`, the frame subscription, the `paint`

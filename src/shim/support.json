@@ -8939,7 +8939,7 @@
         {
           "level": "different",
           "members": ["on"],
-          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `did-create-window` (for a page of the app's own), `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is. A `data:` page, or one an `http` handler makes, runs apart and tells of its title, icon and theme colour alone: its `console-message` and media events do not fire. A `<webview>` written in a page works only where the browser gives it to that page's document: in a page that runs in a frame (one a scheme of the app serves, a later window's, a view's) it is an unknown element, with no `getURL`, and loads nothing.",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `did-create-window` (for a page of the app's own), `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview`, `did-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is. A `data:` page, or one an `http` handler makes, runs apart and tells of its title, icon and theme colour alone: its `console-message` and media events do not fire. A `<webview>` written in a page works only where the browser gives it to that page's document: in a page that runs in a frame (one a scheme of the app serves, a later window's, a view's) it is an unknown element, with no `getURL`, and loads nothing.",
           "report": "devtools and dialog events never fire",
           "absent": false,
           "behaviour": "different",
@@ -8952,15 +8952,15 @@
             "before-mouse-event", "input-event", "context-menu", "console-message", "media-started-playing",
             "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
             "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
-            "did-create-window", "render-process-gone", "will-attach-webview", "will-prevent-unload",
-            "ipc-message", "ipc-message-sync", "destroyed", "paint"
+            "did-create-window", "render-process-gone", "will-attach-webview", "did-attach-webview",
+            "will-prevent-unload", "ipc-message", "ipc-message-sync", "destroyed", "paint"
           ],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["once"],
-          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `did-create-window` (for a page of the app's own), `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is. A `data:` page, or one an `http` handler makes, runs apart and tells of its title, icon and theme colour alone: its `console-message` and media events do not fire. A `<webview>` written in a page works only where the browser gives it to that page's document: in a page that runs in a frame (one a scheme of the app serves, a later window's, a view's) it is an unknown element, with no `getURL`, and loads nothing.",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `did-create-window` (for a page of the app's own), `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview`, `did-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is. A `data:` page, or one an `http` handler makes, runs apart and tells of its title, icon and theme colour alone: its `console-message` and media events do not fire. A `<webview>` written in a page works only where the browser gives it to that page's document: in a page that runs in a frame (one a scheme of the app serves, a later window's, a view's) it is an unknown element, with no `getURL`, and loads nothing.",
           "report": "devtools and dialog events never fire",
           "absent": false,
           "behaviour": "different",
@@ -8973,15 +8973,15 @@
             "before-mouse-event", "input-event", "context-menu", "console-message", "media-started-playing",
             "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
             "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
-            "did-create-window", "render-process-gone", "will-attach-webview", "will-prevent-unload",
-            "ipc-message", "ipc-message-sync", "destroyed", "paint"
+            "did-create-window", "render-process-gone", "will-attach-webview", "did-attach-webview",
+            "will-prevent-unload", "ipc-message", "ipc-message-sync", "destroyed", "paint"
           ],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["addListener"],
-          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `did-create-window` (for a page of the app's own), `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is. A `data:` page, or one an `http` handler makes, runs apart and tells of its title, icon and theme colour alone: its `console-message` and media events do not fire. A `<webview>` written in a page works only where the browser gives it to that page's document: in a page that runs in a frame (one a scheme of the app serves, a later window's, a view's) it is an unknown element, with no `getURL`, and loads nothing.",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `did-create-window` (for a page of the app's own), `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview`, `did-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is. A `data:` page, or one an `http` handler makes, runs apart and tells of its title, icon and theme colour alone: its `console-message` and media events do not fire. A `<webview>` written in a page works only where the browser gives it to that page's document: in a page that runs in a frame (one a scheme of the app serves, a later window's, a view's) it is an unknown element, with no `getURL`, and loads nothing.",
           "report": "devtools and dialog events never fire",
           "absent": false,
           "behaviour": "different",
@@ -8994,15 +8994,15 @@
             "before-mouse-event", "input-event", "context-menu", "console-message", "media-started-playing",
             "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
             "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
-            "did-create-window", "render-process-gone", "will-attach-webview", "will-prevent-unload",
-            "ipc-message", "ipc-message-sync", "destroyed", "paint"
+            "did-create-window", "render-process-gone", "will-attach-webview", "did-attach-webview",
+            "will-prevent-unload", "ipc-message", "ipc-message-sync", "destroyed", "paint"
           ],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["removeListener"],
-          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `did-create-window` (for a page of the app's own), `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is. A `data:` page, or one an `http` handler makes, runs apart and tells of its title, icon and theme colour alone: its `console-message` and media events do not fire. A `<webview>` written in a page works only where the browser gives it to that page's document: in a page that runs in a frame (one a scheme of the app serves, a later window's, a view's) it is an unknown element, with no `getURL`, and loads nothing.",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `did-create-window` (for a page of the app's own), `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview`, `did-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is. A `data:` page, or one an `http` handler makes, runs apart and tells of its title, icon and theme colour alone: its `console-message` and media events do not fire. A `<webview>` written in a page works only where the browser gives it to that page's document: in a page that runs in a frame (one a scheme of the app serves, a later window's, a view's) it is an unknown element, with no `getURL`, and loads nothing.",
           "report": "devtools and dialog events never fire",
           "absent": false,
           "behaviour": "different",
@@ -9015,15 +9015,15 @@
             "before-mouse-event", "input-event", "context-menu", "console-message", "media-started-playing",
             "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
             "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
-            "did-create-window", "render-process-gone", "will-attach-webview", "will-prevent-unload",
-            "ipc-message", "ipc-message-sync", "destroyed", "paint"
+            "did-create-window", "render-process-gone", "will-attach-webview", "did-attach-webview",
+            "will-prevent-unload", "ipc-message", "ipc-message-sync", "destroyed", "paint"
           ],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["off"],
-          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `did-create-window` (for a page of the app's own), `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is. A `data:` page, or one an `http` handler makes, runs apart and tells of its title, icon and theme colour alone: its `console-message` and media events do not fire. A `<webview>` written in a page works only where the browser gives it to that page's document: in a page that runs in a frame (one a scheme of the app serves, a later window's, a view's) it is an unknown element, with no `getURL`, and loads nothing.",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `did-create-window` (for a page of the app's own), `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview`, `did-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is. A `data:` page, or one an `http` handler makes, runs apart and tells of its title, icon and theme colour alone: its `console-message` and media events do not fire. A `<webview>` written in a page works only where the browser gives it to that page's document: in a page that runs in a frame (one a scheme of the app serves, a later window's, a view's) it is an unknown element, with no `getURL`, and loads nothing.",
           "report": "devtools and dialog events never fire",
           "absent": false,
           "behaviour": "different",
@@ -9036,15 +9036,15 @@
             "before-mouse-event", "input-event", "context-menu", "console-message", "media-started-playing",
             "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
             "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
-            "did-create-window", "render-process-gone", "will-attach-webview", "will-prevent-unload",
-            "ipc-message", "ipc-message-sync", "destroyed", "paint"
+            "did-create-window", "render-process-gone", "will-attach-webview", "did-attach-webview",
+            "will-prevent-unload", "ipc-message", "ipc-message-sync", "destroyed", "paint"
           ],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["removeAllListeners"],
-          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `did-create-window` (for a page of the app's own), `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is. A `data:` page, or one an `http` handler makes, runs apart and tells of its title, icon and theme colour alone: its `console-message` and media events do not fire. A `<webview>` written in a page works only where the browser gives it to that page's document: in a page that runs in a frame (one a scheme of the app serves, a later window's, a view's) it is an unknown element, with no `getURL`, and loads nothing.",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `did-create-window` (for a page of the app's own), `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview`, `did-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is. A `data:` page, or one an `http` handler makes, runs apart and tells of its title, icon and theme colour alone: its `console-message` and media events do not fire. A `<webview>` written in a page works only where the browser gives it to that page's document: in a page that runs in a frame (one a scheme of the app serves, a later window's, a view's) it is an unknown element, with no `getURL`, and loads nothing.",
           "report": "devtools and dialog events never fire",
           "absent": false,
           "behaviour": "different",
@@ -9057,8 +9057,8 @@
             "before-mouse-event", "input-event", "context-menu", "console-message", "media-started-playing",
             "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
             "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
-            "did-create-window", "render-process-gone", "will-attach-webview", "will-prevent-unload",
-            "ipc-message", "ipc-message-sync", "destroyed", "paint"
+            "did-create-window", "render-process-gone", "will-attach-webview", "did-attach-webview",
+            "will-prevent-unload", "ipc-message", "ipc-message-sync", "destroyed", "paint"
           ],
           "side": "main"
         },
@@ -11252,12 +11252,12 @@
           "side": "renderer"
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["sendToHost"],
-          "note": "Does nothing: only the host of a `<webview>` hears it, and no page here is a guest.",
-          "report": "does nothing: no page is a webview guest",
+          "note": "",
+          "report": "",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "works",
           "kind": "static",
           "side": "renderer"
         }
@@ -16423,6 +16423,833 @@
           "behaviour": "works",
           "kind": "static",
           "side": "main"
+        }
+      ]
+    },
+    {
+      "runtime": "electron",
+      "name": "webview",
+      "about": "The `<webview>` of a page whose `webPreferences` say `webviewTag: true`, in the tab, a later window or a view. A guest of another site is the browser's own `<webview>`, under the `web.embed` grant; a page of the app's own is a frame, and a `data:` address a document apart.",
+      "rows": [
+        {
+          "level": "different",
+          "members": ["src"],
+          "note": "Shows the address in a guest laid over the element, which follows its box, its clip, `display`, opacity and `pointer-events`, and is cut out where the page draws something over it, as 25 points of the element tell. An address on this computer (`localhost`, `127.0.0.1`) that the build lists no page for is refused by name.",
+          "report": "a guest laid over the element; a local server is refused",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["partition"],
+          "note": "Names the session main sees as the guest's. The browser gives another site's guest its own preferences, whatever the element says. Their data is kept in one store for every guest of the app; a page of the app's own keeps its `localStorage` and the like with the rest of the app.",
+          "report": "the session main sees; the stored data is not apart",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["preload"],
+          "note": "Runs before the scripts of a page of the app's own, with `ipcRenderer`, where the build bundled the script. A page of another site and a `data:` page run none.",
+          "report": "runs in a page of the app's own, in no other",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["nodeintegration"],
+          "note": "With `webpreferences=\"contextIsolation=no\"`, and in a window with both, a page of the app's own has what a window's page has of Node here. Any other guest has no `process`, no `Buffer` and no `orivon`.",
+          "report": "gives Node to a page of the app's own alone",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["allowpopups"],
+          "note": "With it the windows the guest asks for are put to its `setWindowOpenHandler`, as those of a window; without it none opens and none is asked about.",
+          "report": "the guest's handler is asked, else a tab opens",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["webpreferences"],
+          "note": "Read into the preferences `will-attach-webview` gets, held to those of the page. The browser gives another site's guest its own preferences, whatever the element says. A page of the app's own reads of them what a window's page does.",
+          "report": "main sees them; another site's guest keeps the browser's",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["nodeintegrationinsubframes"],
+          "note": "Read into the preferences `will-attach-webview` gets, and changes nothing of the page.",
+          "report": "main sees it; the page is as without it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["plugins"],
+          "note": "Read into the preferences `will-attach-webview` gets, and changes nothing of the page.",
+          "report": "main sees it; the page is as without it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["disablewebsecurity"],
+          "note": "Read into the preferences `will-attach-webview` gets, and changes nothing of the page.",
+          "report": "main sees it; the page is as without it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["enableblinkfeatures"],
+          "note": "Read into the preferences `will-attach-webview` gets, and changes nothing of the page.",
+          "report": "main sees it; the page is as without it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["disableblinkfeatures"],
+          "note": "Read into the preferences `will-attach-webview` gets, and changes nothing of the page.",
+          "report": "main sees it; the page is as without it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["useragent"],
+          "note": "Answered by the guest's `getUserAgent`; requests leave with the browser's own user agent.",
+          "report": "kept; requests carry the browser's",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["httpreferrer"],
+          "note": "Given to the first load as `httpReferrer`; the browser sends the referrer its own policy gives.",
+          "report": "the browser sends its own referrer",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "full",
+          "members": ["getWebContentsId"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "full",
+          "members": ["getURL"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "full",
+          "members": ["getTitle"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "full",
+          "members": ["isLoading"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "full",
+          "members": ["isLoadingMainFrame"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "full",
+          "members": ["isWaitingForResponse"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["loadURL"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["reload"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["reloadIgnoringCache"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["stop"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["canGoBack"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["canGoForward"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["canGoToOffset"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["clearHistory"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["goBack"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["goForward"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["goToIndex"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["goToOffset"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["isCrashed"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["getUserAgent"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["setUserAgent"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["insertCSS"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["removeInsertedCSS"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["executeJavaScript"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["setAudioMuted"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["isAudioMuted"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["isCurrentlyAudible"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["undo"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["redo"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["cut"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["copy"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["centerSelection"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["paste"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["pasteAndMatchStyle"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["delete"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["selectAll"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["unselect"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["scrollToTop"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["scrollToBottom"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["adjustSelection"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["replace"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["replaceMisspelling"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["insertText"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["findInPage"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["stopFindInPage"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["print"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["sendInputEvent"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["setZoomFactor"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["setZoomLevel"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["getZoomFactor"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["getZoomLevel"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["setVisualZoomLevelLimits"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["downloadURL"],
+          "note": "Asked of the guest's page once it said `dom-ready`, and throws Electron's error before. For another site's page the browser's own `<webview>` answers; for a page of the app's own it does what the row of the `webContents` member of that name says.",
+          "report": "asked of the guest's page, as its webContents row says",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["capturePage"],
+          "note": "Answered by the browser's own `<webview>` for another site's page. For a page of the app's own they reject: a page cannot make a picture or a PDF of itself.",
+          "report": "rejects for a page of the app's own",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["printToPDF"],
+          "note": "Answered by the browser's own `<webview>` for another site's page. For a page of the app's own they reject: a page cannot make a picture or a PDF of itself.",
+          "report": "rejects for a page of the app's own",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["send"],
+          "note": "Heard by the `ipcRenderer` of a page of the app's own; `sendToFrame` sends to its main frame. A page of another site has no `ipcRenderer`.",
+          "report": "heard by a page of the app's own",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["sendToFrame"],
+          "note": "Heard by the `ipcRenderer` of a page of the app's own; `sendToFrame` sends to its main frame. A page of another site has no `ipcRenderer`.",
+          "report": "heard by a page of the app's own",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["openDevTools"],
+          "note": "Do nothing: the DevTools are the browser's, and the person's to open.",
+          "report": "does nothing: the DevTools are the browser's",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["closeDevTools"],
+          "note": "Do nothing: the DevTools are the browser's, and the person's to open.",
+          "report": "does nothing: the DevTools are the browser's",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["inspectElement"],
+          "note": "Do nothing: the DevTools are the browser's, and the person's to open.",
+          "report": "does nothing: the DevTools are the browser's",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["inspectServiceWorker"],
+          "note": "Do nothing: the DevTools are the browser's, and the person's to open.",
+          "report": "does nothing: the DevTools are the browser's",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["inspectSharedWorker"],
+          "note": "Do nothing: the DevTools are the browser's, and the person's to open.",
+          "report": "does nothing: the DevTools are the browser's",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["showDefinitionForSelection"],
+          "note": "Do nothing: the DevTools are the browser's, and the person's to open.",
+          "report": "does nothing: the DevTools are the browser's",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["isDevToolsOpened"],
+          "note": "Answer `false`: a page cannot see the browser's DevTools.",
+          "report": "always false",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "returns": false,
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["isDevToolsFocused"],
+          "note": "Answer `false`: a page cannot see the browser's DevTools.",
+          "report": "always false",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "returns": false,
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["addEventListener"],
+          "note": "The events of Electron's element fire at it, with their members. `ipc-message` is what the guest's `ipcRenderer.sendToHost` sent. `context-menu` fires for another site's page alone, and the `devtools-*` events never do.",
+          "report": "the events of the guest; devtools events never fire",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "events": [
+            "load-commit", "did-attach", "did-finish-load", "did-fail-load", "did-frame-finish-load",
+            "did-start-loading", "did-stop-loading", "dom-ready", "page-title-updated",
+            "page-favicon-updated", "enter-html-full-screen", "leave-html-full-screen", "console-message",
+            "found-in-page", "will-navigate", "will-frame-navigate", "did-start-navigation",
+            "did-redirect-navigation", "did-navigate", "did-frame-navigate", "did-navigate-in-page", "close",
+            "ipc-message", "render-process-gone", "destroyed", "media-started-playing", "media-paused",
+            "did-change-theme-color", "update-target-url", "context-menu"
+          ],
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["removeEventListener"],
+          "note": "The events of Electron's element fire at it, with their members. `ipc-message` is what the guest's `ipcRenderer.sendToHost` sent. `context-menu` fires for another site's page alone, and the `devtools-*` events never do.",
+          "report": "the events of the guest; devtools events never fire",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "events": [
+            "load-commit", "did-attach", "did-finish-load", "did-fail-load", "did-frame-finish-load",
+            "did-start-loading", "did-stop-loading", "dom-ready", "page-title-updated",
+            "page-favicon-updated", "enter-html-full-screen", "leave-html-full-screen", "console-message",
+            "found-in-page", "will-navigate", "will-frame-navigate", "did-start-navigation",
+            "did-redirect-navigation", "did-navigate", "did-frame-navigate", "did-navigate-in-page", "close",
+            "ipc-message", "render-process-gone", "destroyed", "media-started-playing", "media-paused",
+            "did-change-theme-color", "update-target-url", "context-menu"
+          ],
+          "side": "renderer"
         }
       ]
     },

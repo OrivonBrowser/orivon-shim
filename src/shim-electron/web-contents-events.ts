@@ -357,23 +357,6 @@ export function createContentsEvents (to: EventTargets): ContentsEvents {
     return all(...undo)
   }
 
-  const webviews = (page: Page): Undo => {
-    const Observer = page.MutationObserver as (new (run: (records: any[]) => void) => { observe: (node: unknown, options: object) => void, disconnect: () => void }) | undefined
-    const root = page.document?.documentElement
-    if (Observer === undefined || root == null) return nothing
-    const observer = new Observer((records) => {
-      for (const record of records) {
-        for (const node of record.addedNodes) {
-          if (node.nodeName !== 'WEBVIEW') continue
-          const params = Object.fromEntries(Array.from(node.attributes as ArrayLike<{ name: string, value: string }>, (each) => [each.name, each.value]))
-          if (fire('will-attach-webview', {}, {}, params).defaultPrevented) node.remove()
-        }
-      }
-    })
-    observer.observe(root, { subtree: true, childList: true })
-    return () => { observer.disconnect() }
-  }
-
   const SOURCES: readonly Source[] = [
     { events: ['will-navigate', 'will-frame-navigate', 'did-start-navigation', 'did-navigate-in-page'], attach: navigation },
     { events: ['page-title-updated'], attach: (page) => head(page, () => page.document?.title ?? '', () => { fire('page-title-updated', {}, page.document?.title ?? '', true) }) },
@@ -401,7 +384,6 @@ export function createContentsEvents (to: EventTargets): ContentsEvents {
     },
     { events: ['update-target-url'], attach: targetUrl },
     { events: ['content-bounds-updated'], attach: bounds },
-    { events: ['will-attach-webview'], attach: webviews },
     {
       events: ['will-prevent-unload'],
       attach: (page) => hear(page, 'beforeunload', (event: any) => {

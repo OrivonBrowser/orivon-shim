@@ -7,7 +7,8 @@
 // table states. An export no row names at all is listed in `support.json` under `missing.electron`.
 //
 // `@electron/remote/main` is a module of its own (`remote.ts`), so its rows are apart from `SUPPORT_ROWS`, in
-// `REMOTE_MAIN_MODULE`, and `support.json` holds them under that name.
+// `REMOTE_MAIN_MODULE`, and `support.json` holds them under that name. The `<webview>` element is no export either: its
+// rows are `WEBVIEW_MODULE`, the table's `webview`.
 //
 // Each export's rows are in `support-rows/<export>.ts`, the shape of a row and the functions rows are written with in
 // `support-row.ts`, and this file joins them. All of them import only one another, by their `.ts` names: the script
@@ -62,6 +63,7 @@ import * as ImageView from './support-rows/ImageView.ts'
 import * as WebSocket from './support-rows/WebSocket.ts'
 import * as parentPort from './support-rows/parentPort.ts'
 import * as handed from './support-rows/handed.ts'
+import * as webview from './support-rows/webview.ts'
 import { ONE_REALM } from './support-rows/shared.ts'
 
 export { LEVEL_OF_BEHAVIOUR, levelOf } from './support-row.ts'
@@ -193,6 +195,9 @@ export interface ModuleRows {
   readonly about: string
   readonly rows: readonly SupportRow[]
 }
+
+/** The `<webview>` element of a page, which no code reaches by a specifier. */
+export const WEBVIEW_MODULE: ModuleRows = { name: 'webview', about: webview.ABOUT, rows: webview.MEMBERS }
 
 /** `@electron/remote/main`, the remote module's main side. */
 export const REMOTE_MAIN_MODULE: ModuleRows = {

@@ -55,8 +55,8 @@ function tableProblems (value: SupportTable): string[] {
     const where = `${module.runtime} ${module.name}`
     if (module.runtime !== 'node' && module.runtime !== 'electron') problems.push(`${where}: runtime`)
     if (!isText(module.name) || !isText(module.about) || !isAscii(module.about)) problems.push(`${where}: name and about`)
-    if (module.runtime === 'electron' && module.name !== 'electron' && !module.name.startsWith('electron.') && module.name !== '@electron/remote/main') {
-      problems.push(`${where}: an electron module is electron, electron.<export> or @electron/remote/main`)
+    if (module.runtime === 'electron' && module.name !== 'electron' && !module.name.startsWith('electron.') && module.name !== '@electron/remote/main' && module.name !== 'webview') {
+      problems.push(`${where}: an electron module is electron, electron.<export>, webview or @electron/remote/main`)
     }
     if (seen.has(where)) problems.push(`${where}: listed twice`)
     seen.add(where)
@@ -115,7 +115,7 @@ describe('support.json', () => {
       'node fs: report line',
       'node fs: absent on a row that is not unsupported',
       'node fs: report line',
-      'electron app: an electron module is electron, electron.<export> or @electron/remote/main'
+      'electron app: an electron module is electron, electron.<export>, webview or @electron/remote/main'
     ])
   })
 })
