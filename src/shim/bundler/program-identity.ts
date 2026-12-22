@@ -228,7 +228,7 @@ export function isEsm (mask: string, file: string): boolean {
   const extension = extname(file)
   if (extension === '.mjs' || extension === '.mts') return true
   if (extension === '.cjs' || extension === '.cts') return false
-  return /(?:^|[;}\n])\s*(?:import\s*[\w$*{'"]|export\s*[\w$*{])|\bimport\s*\.\s*meta\b/.test(mask)
+  return /(?:^|[;}\n])\s*(?:import(?:\s+[\w$*{'"]|\s*[*{'"])|export(?:\s+[\w$*{]|\s*[*{]))|\bimport\s*\.\s*meta\b/.test(mask)
 }
 
 /** `console.Console` read from the global console, which has it once the `console` module has loaded. */
