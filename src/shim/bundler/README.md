@@ -162,6 +162,8 @@ The same holds for the script of a thread: `new Worker` in a file that imports `
 
 The plugin's `builds` option is `'browser'` by default, so a `platform: 'browser'` build takes a package's browser build, and `builds: 'node'` (what a page with Node integration, or a Node program built for the browser, needs, and what `role: 'main'` and `'process'` mean) takes its Node build, as `platform: 'node'` does. In a browser build `axios`, `node-fetch` 2 and `agentkeepalive` ignore the program's `agent`, `ws` cannot serve and `pino` has no `pino.destination`; `unicorn-magic` gives its Node export in every build, since its browser export lacks the `toPath` that `execa` imports.
 
+**Thread pools.** The plugin builds a thread's script for Node, so where `builds` is left out the page takes `workerpool`'s and `threads`' Node builds too: their browser builds speak only to a web Worker ([`program-platform.ts`](program-platform.ts)). A pool made with no script of its own starts the package's worker file, bundled under `orivon-child/` like any other. An optional dependency a package asks for and that is not installed is a module that throws `MODULE_NOT_FOUND` where it is required, not a build error.
+
 ## Options
 
 `orivonShimPlugin()` with no argument does what the list above says and nothing more, and
