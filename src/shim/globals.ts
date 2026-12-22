@@ -575,8 +575,9 @@ export function installGlobals (
     return wrapped
   }
 
+  // `EventEmitter.defaultMaxListeners`, which the events polyfill hands over as it loads; 10 is what it starts at.
   function maxListeners (): number {
-    return process._maxListeners === undefined ? 10 : process._maxListeners
+    return process._maxListeners ?? (slotOf('defaultMaxListeners') as (() => number) | undefined)?.() ?? 10
   }
 
   function add (event: ProcessEventName, listener: ProcessListener, once: boolean, prepend = false): ShimProcess {
@@ -702,8 +703,9 @@ export function installGlobals (
   }
 
   function onPageError (event: { error?: unknown, message?: unknown, preventDefault: () => void }): void {
-    // A resource that failed to load is no ErrorEvent; a script of another origin's tells nothing of what it threw.
-    if (reporting || !('error' in event) || (event.error === null && event.message === 'Script error.')) return
+    // A resource that failed to load is no ErrorEvent. A null `error` is a thrown null only under Chromium's message for
+    // one: a ResizeObserver's loop notice, a page Worker's error and another origin's script carry null and threw nothing here.
+    if (reporting || !('error' in event) || (event.error === null && event.message !== 'Uncaught null')) return
     if (fatalException(event.error, false)) event.preventDefault()
   }
 
@@ -1930,8 +1932,8 @@ export function installGlobals (
 
   // `config` is answerable here, as are the tables `constants.trace` and `constants.internal`, which no module of Node
   // exposes. `constants`, `util` and `os` need the polyfills that hold their data: each hands over the part a binding reads
-  // as it loads (polyfills/process-slots.ts), so a bundle answers from the modules it holds. The rest of Node's bindings,
-  // `natives` among them, are its C++ and are refused as Node refuses a name it has not exposed.
+  // as it loads (polyfills/process-slots.ts), so a bundle answers from the modules it holds. The others that are data or plain
+  // calls come from polyfills/process-bindings.ts, and the rest, libuv handles, are refused as Node refuses a name it has not exposed.
   // Node 24.11.1's `process.binding('constants').trace` and `.internal`.
   const TRACE_CONSTANTS = Object.assign(Object.create(null) as Record<string, number>, {
     TRACE_EVENT_PHASE_BEGIN: 66,
@@ -2001,7 +2003,6 @@ export function installGlobals (
         getLoadAvg: (into: ArrayLike<number> & { [index: number]: number }) => { os.loadavg().forEach((value, at) => { into[at] = value }) },
         getUptime: () => os.uptime(),
         getTotalMem: () => os.totalmem(),
-        // os.freemem() answers Number.MAX_VALUE: the engine's free heap is the one memory figure a page has.
         getFreeMem: () => process.availableMemory(),
         getHomeDirectory: () => os.homedir(),
         getAvailableParallelism: () => os.availableParallelism(),
@@ -2032,7 +2033,8 @@ export function installGlobals (
         getDefaultLocale: () => (globalThis as unknown as { navigator?: { language?: string } }).navigator?.language ?? 'en-US'
       }
     } else {
-      answer = bindingFromParts(id)
+      // The bindings of data and plain calls, which a bundle whose code names `process.binding` holds (polyfills/process-bindings.ts).
+      answer = (slotOf('bindings') as ((id: string) => unknown) | undefined)?.(id) ?? bindingFromParts(id)
     }
     if (answer === undefined) throw new Error(`No such module: ${id}`)
     bindings.set(id, answer)
@@ -2076,6 +2078,28 @@ export function installGlobals (
     }
   }
 
+  // Node's `execve` up to the system call: its warning and its argument checks, then the error Node gives on a platform
+  // that cannot replace a process.
+  function execve (execPath: unknown, args: unknown = [], env: unknown = process.env): never {
+    emitExperimentalWarning('process.execve')
+    if (typeof execPath !== 'string') throw invalidArgType('execPath', 'of type string', execPath)
+    if (!Array.isArray(args)) throw nativeError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "args" argument must be an instance of Array. ${receivedText(args)}`)
+    args.forEach((arg: unknown, index) => {
+      if (typeof arg !== 'string' || arg.includes('\0')) {
+        const shown = typeof arg === 'string' ? `'${arg.replaceAll('\0', '\\x00')}'` : String(arg)
+        throw nativeError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'args[${index}]' must be a string without null bytes. Received ${shown}`)
+      }
+    })
+    if (env === null || typeof env !== 'object' || Array.isArray(env)) throw nativeError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "env" argument must be of type object. ${receivedText(env)}`)
+    for (const [key, value] of Object.entries(env)) {
+      if (typeof value !== 'string' || key.includes('\0') || value.includes('\0')) {
+        const entries = Object.entries(env).map(([name, item]) => `${name}: ${typeof item === 'string' ? `'${item}'` : String(item)}`)
+        throw nativeError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'env' must be an object with string keys and values without null bytes. Received { ${entries.join(', ')} }`)
+      }
+    }
+    throw nativeError(TypeError, 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM', 'The feature process.execve is unavailable on the current platform, which is being used to run Node.js')
+  }
+
   // Node links no addon of its own binding: every name is refused.
   function _linkedBinding (name: unknown): never {
     throw nativeError(Error, 'ERR_INVALID_MODULE', `No such binding was linked: ${String(name)}`)
@@ -2100,7 +2124,7 @@ export function installGlobals (
     version: `v${node.node}`,
     argv: [],
     execArgv: [],
-    execPath: '',
+    execPath: '/usr/local/bin/node',
     // At random in Linux's range, so two tabs naming a temporary file by their pid choose two names.
     pid: 1000 + Math.floor(Math.random() * 4_000_000),
     ppid: 1,
@@ -2109,6 +2133,7 @@ export function installGlobals (
     nextTick,
     memoryUsage,
     umask,
+    execve,
 
     // The emitter's layout, ending the program, signals, the working directory and `ref`/`unref`.
     _events: initialEvents(),

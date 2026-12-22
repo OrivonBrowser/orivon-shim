@@ -194,10 +194,15 @@ describe('stdio: pipe/ignore/inherit are honoured; anything else refuses by name
     expect(cp.execFileSync('/bin/echo', [], { stdio: 'inherit' })).toBeNull()
   })
 
-  it('a per-stream array, a stream or a bare fd refuses by name, never reaching the wire', async () => {
-    const calls = installFakeSpawnSync(() => { throw new Error('must not be called') })
+  it('takes a mode for each stream, hands each where it goes, and refuses a value Node refuses', async () => {
+    const calls = installFakeSpawnSync(() => ({ pid: 1, stdout: new TextEncoder().encode('out'), stderr: new TextEncoder().encode('err'), status: 0, signal: null }))
     const cp = await import('../index.js')
-    expect(() => cp.spawnSync('/bin/echo', [], { stdio: ['pipe', 'pipe', 'pipe'] })).toThrow(/pipe.*ignore.*inherit/)
-    expect(calls).toEqual([])
+    const mixed = cp.spawnSync('/bin/echo', [], { stdio: ['pipe', 'pipe', 'ignore'] })
+    expect(mixed.stdout?.toString()).toBe('out')
+    expect(mixed.stderr).toBeNull()
+    expect(calls[0]?.stdio).toBe('pipe')
+    expect(() => cp.spawnSync('/bin/echo', [], { stdio: ['ipc'] })).toThrow(expect.objectContaining({ code: 'ERR_IPC_SYNC_FORK' }))
+    expect(() => cp.spawnSync('/bin/echo', [], { stdio: 'foo' as 'pipe' })).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_VALUE' }))
+    expect(calls).toHaveLength(1)
   })
 })

@@ -18,12 +18,18 @@ import type { ProcessResources } from '../globals-types.js'
 import { codedError } from '../node-errors.js'
 import { refuseUncloneable } from '../uncloneable.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
+import { endedPipeBuffer, STDIN_PIPE, type PublishedStdin } from '../worker/stdin-pipe.js'
+import { hasSharedMemory } from '../worker/sync-channel.js'
 import { refuseUntransferable } from '../untransferable.js'
 import { createWarnOnce } from '../warn-once.js'
-import { transferredAway, unwrapPorts, wrapPort } from '../worker/node-port.js'
+import { createPortMail, setPortMail, transferredAway, unwrapTransferred, wrapPort } from '../worker/node-port.js'
 import { mapDeep, unwrapPortsDeep } from '../worker/deep-ports.js'
-import { FORK_LIVENESS_SYMBOL } from '../worker/symbols.js'
+import { carrySignals } from '../worker/signal-transfer.js'
 import { snapshotEnvironmentData } from '../worker/environment-data.js'
+import { hostedWorker, serveHostedWorkers } from '../worker/hosted-workers.js'
+import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL } from '../worker/symbols.js'
+import { pageWaits, takeThreadWorker, threadEnded } from '../worker/page-wait.js'
+import { startSpares } from '../worker/spares.js'
 import { threadHub, type ThreadAllocation } from '../worker/thread-hub.js'
 import type { HostStart } from '../worker/host-protocol.js'
 import { ChildProcess } from './child.js'
@@ -33,6 +39,10 @@ import { checkExecArgv } from './worker-exec-argv.js'
 import { type ResourceLimits, settledResourceLimits, startingResourceLimits } from './worker-resource-limits.js'
 
 const warnOnce = createWarnOnce('orivon worker_threads.Worker')
+
+// A page whose bundle also waits keeps a spare thread started, and answers its threads' files while it waits. Not
+// in a thread, which may block and whose threads its root makes.
+if ((globalThis as Record<symbol, unknown>)[WORKER_THREADS_SYMBOL] === undefined) startSpares()
 const SHARE_ENV = Symbol.for('nodejs.worker_threads.SHARE_ENV')
 
 /** The name a thread has when `name` is not given, and the one a script given as a string runs under. */
@@ -83,6 +93,9 @@ export interface HeapStatistics {
   external_memory: number
 }
 
+/** What a thread's runtime publishes; absent in the root. */
+const registeredAsThread = (): unknown => (globalThis as Record<symbol, unknown>)[WORKER_THREADS_SYMBOL]
+
 /** A signal means the thread was killed (terminate(), or a revoked grant): Node reports that as exit code 1, never the signal itself, since worker_threads has no OS signals. */
 function exitCodeOf (child: ChildProcess): number {
   return child.signalCode !== null ? 1 : (child.exitCode ?? 0)
@@ -112,6 +125,12 @@ function processDirectory (): string {
 
 /** The realm's list of pending resources, which `process` registers when it installs; none where no `process` was installed. */
 const processResources = (): ProcessResources | undefined => (globalThis as Record<symbol, ProcessResources | undefined>)[Symbol.for('orivon.process.resources')]
+
+/** A thread's descriptor 0 is the process's, as Node's is, whatever its `process.stdin` is fed by. */
+function threadStdin (): { stdinPipe?: SharedArrayBuffer } {
+  if (!hasSharedMemory()) return {}
+  return { stdinPipe: (globalThis as unknown as Record<symbol, PublishedStdin | undefined>)[STDIN_PIPE]?.buffer ?? endedPipeBuffer() }
+}
 
 /** Node's `validateNumber(value, name, 0, Number.MAX_SAFE_INTEGER)` of one field of `worker.cpuUsage(prev)`. */
 function validateCpuField (value: unknown, name: string): void {
@@ -207,10 +226,12 @@ export class Worker extends EventEmitter {
     if (options.transferList && !Array.isArray(options.transferList)) throw new DOMException('Found invalid value in transferList.', 'DataCloneError')
     // A marked object is refused on the value the program gave: the port unwrapping below copies a container that holds a port, and a copy carries no mark.
     refuseUncloneable(options.workerData)
-    const workerData = unwrapPortsDeep(options.workerData)
-    const transferList = (options.transferList ?? []).map(unwrapPorts) as Transferable[]
+    const signals = carrySignals(options.workerData, options.transferList ?? [])
+    const workerData = unwrapPortsDeep(signals.value)
+    const transferList = signals.list.map(unwrapTransferred) as Transferable[]
     refuseUntransferable(transferList)
     assertCloneable(workerData, transferList)
+    signals.commit()
     transferredAway(options.transferList ?? [])
     const environmentData = snapshotEnvironmentData()
 
@@ -226,6 +247,9 @@ export class Worker extends EventEmitter {
     })
     child.on('error', (error: unknown) => { this.emit('error', error) })
     child.on('crash', (error: unknown) => { this.emit('error', error) })
+    // The root offers to make its threads' threads where they can block: a thread is told, and tells its own.
+    const hostsThreads = (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated === true && (hub.requestWorker !== undefined || registeredAsThread() === undefined)
+    if (hostsThreads && hub.requestWorker === undefined) serveHostedWorkers(hub)
     const control = new MessageChannel()
     hub.register(this.#threadId, control.port1)
     this.#releaseFromHub = hub.adopt(() => { void this.terminate() })
@@ -237,6 +261,7 @@ export class Worker extends EventEmitter {
       this.#exited = true
       this.#releaseOuterRef()
       this.#releaseFromHub()
+      threadEnded(child)
       if (this.#listed !== undefined) processResources()?.remove(this.#listed)
       hub.unregister(this.#threadId)
       this.emit('exit', this.#exitCode)
@@ -253,6 +278,8 @@ export class Worker extends EventEmitter {
     if (options.stderr !== true) child.stderr?.on('data', (chunk: Uint8Array) => { parentProcess?.stderr.write(chunk) })
 
     const portChannel = new MessageChannel()
+    const mail = createPortMail()
+    if (mail !== undefined) setPortMail(portChannel.port1, mail[0])
     this.#port = wrapPort(portChannel.port1)
     this.#port.on('message', (value: unknown) => { this.emit('message', value) })
     this.#port.on('messageerror', (value: unknown) => { this.emit('messageerror', value) })
@@ -284,10 +311,13 @@ export class Worker extends EventEmitter {
       resourceLimits: settledResourceLimits(options.resourceLimits),
       environmentData,
       parentPort: portChannel.port2,
+      ...(mail !== undefined ? { parentMail: mail[1] } : {}),
       stdin: options.stdin === true,
       stdout: options.stdout === true,
       stderr: options.stderr === true,
+      ...threadStdin(),
       control: control.port2,
+      ...(hostsThreads ? { hostsThreads } : {}),
       ...idFields(allocation),
       ...(options.eval ? { evalSource: filename as string } : {})
     }
@@ -298,7 +328,12 @@ export class Worker extends EventEmitter {
     // the only reader of its `hostStart` argument, never runs when `viaHost`
     // is false, so the cast below never has to be a real `HostStart` --
     // `HostStart` no longer has a thread member at all.
-    void launchChild(child, label, threadStart as unknown as HostStart, () => threadStart, [portChannel.port2, control.port2, ...transferList], false)
+    // Where a root makes this realm's threads (../worker/hosted-workers.ts), the request leaves before `new Worker` returns.
+    const request = hub.requestWorker
+    let createWorker = request === undefined ? undefined : (workerName: string): globalThis.Worker | ReturnType<typeof hostedWorker> => hostedWorker(request, workerName)
+    // On a page that waits, the thread is started before `new Worker` returns: in the spare, which can run at once.
+    if (createWorker === undefined && pageWaits()) createWorker = (workerName) => takeThreadWorker(child, workerName)
+    void launchChild(child, label, threadStart as unknown as HostStart, () => threadStart, [portChannel.port2, control.port2, ...transferList], false, createWorker, createWorker !== undefined)
   }
 
   /** The thread's id, one counter per process, and -1 once it has exited, as Node's. */

@@ -9,15 +9,15 @@
 // inside the root transparently and denies one that would leave it, a file open never blocks, no file here is a
 // terminal, and no access time is kept apart from the modification time. O_SYNC and O_DSYNC are carried to the handle,
 // which syncs after every write, and O_DIRECTORY makes the open fail ENOTDIR on anything that is not a folder
-// (handle.ts). O_DIRECT is refused: it asks for aligned, unbuffered I/O that no call here can promise.
+// (handle.ts). O_DIRECT is accepted and dropped too: it asks for unbuffered I/O, and writes go through the browser's own cache.
 
 import { FS_CONSTANTS as C } from './constants.js'
 import { fsError } from './paths.js'
 import { invalidValue } from './arguments.js'
 
 /** The bits dropped without a trace: nothing here could tell they were set. */
-const DROPPED_BITS = C.O_NONBLOCK | C.O_NOFOLLOW | C.O_NOCTTY | C.O_NOATIME
-const KNOWN_BITS = C.O_WRONLY | C.O_RDWR | C.O_CREAT | C.O_EXCL | C.O_TRUNC | C.O_APPEND | C.O_SYNC | C.O_DIRECTORY | C.O_DIRECT | DROPPED_BITS
+const DROPPED_BITS = C.O_NONBLOCK | C.O_NOFOLLOW | C.O_NOCTTY | C.O_NOATIME | C.O_DIRECT
+const KNOWN_BITS = C.O_WRONLY | C.O_RDWR | C.O_CREAT | C.O_EXCL | C.O_TRUNC | C.O_APPEND | C.O_SYNC | C.O_DIRECTORY | DROPPED_BITS
 
 function refuse (why: string): never {
   throw fsError('EINVAL', `invalid argument (${why})`, 'open')
@@ -46,7 +46,6 @@ export function openRequest (flags: string | number | null | undefined): OpenReq
   }
   if (typeof flags !== 'number') throw invalidValue('flags', flags)
   if (!Number.isInteger(flags) || flags < 0) refuse('flags must be a non-negative integer')
-  if ((flags & C.O_DIRECT) !== 0) refuse('O_DIRECT is not supported: no call here can promise aligned, unbuffered I/O')
   const syncBits = flags & C.O_SYNC
   if (syncBits !== 0 && syncBits !== C.O_DSYNC && syncBits !== C.O_SYNC) refuse(`flag bits ${syncBits} are not supported`)
   if ((flags & ~KNOWN_BITS) !== 0) refuse(`flag bits ${flags & ~KNOWN_BITS} are not supported`)

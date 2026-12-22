@@ -15,11 +15,12 @@
 // end with it.
 
 import { Buffer } from 'buffer'
+import { useMaker } from './child-threads.js'
 import type { ParentChannel } from './parent.js'
 import type { ThreadStart } from './protocol.js'
 import { type ForkScope, setupChildProcess } from './runtime-fork.js'
 import { seedEnvironmentData } from './environment-data.js'
-import { type NodeMessagePort, wrapPort } from './node-port.js'
+import { type NodeMessagePort, setPortMail, wrapPort } from './node-port.js'
 import { wrapPortsDeep } from './deep-ports.js'
 import { registerBuiltin } from '../polyfills/cjs-builtins.js'
 import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from './symbols.js'
@@ -57,6 +58,7 @@ export type LoadThreadBuiltins = () => Promise<Readonly<Record<string, unknown>>
 
 export async function runThread (start: ThreadStart, parent: ParentChannel, scope: ForkScope, load: (url: string) => Promise<unknown>, loadBuiltins?: LoadThreadBuiltins): Promise<void> {
   const hub = installLinkHub(scope, start.control, start)
+  if (start.maker !== undefined) useMaker(start.maker)
   // The threads this one started end with it, whichever way it ends, as Node's do.
   const ending: ParentChannel = {
     post: (message, transfer) => {
@@ -92,6 +94,7 @@ export async function runThread (start: ThreadStart, parent: ParentChannel, scop
   // port wherever it sits, or a port inside it reaches the thread as a raw web MessagePort with no `.on`.
   let parentPort: NodeMessagePort | undefined
   let workerData: { readonly value: unknown } | undefined
+  if (start.parentMail !== undefined) setPortMail(start.parentPort, start.parentMail)
   const globals: WorkerThreadsGlobals = {
     threadId: start.threadId,
     name: start.name,

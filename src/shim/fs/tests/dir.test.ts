@@ -234,11 +234,11 @@ describe('opening a path readdir cannot list', () => {
     for (const error of forms) expect(error).toMatchObject({ code: 'ENOTDIR', syscall: 'opendir', path: 'files/a.txt', message })
   })
 
-  it('fails EACCES for the app\'s root, as readdir does, naming opendir', async () => {
+  it('lists the app\'s root from the names the shim has seen there, as readdir does', async () => {
     const { fs } = await load(true)
-    expect(await failure(async () => await fs.promises.opendir('/orivon/app'))).toMatchObject({ code: 'EACCES', syscall: 'opendir' })
-    expect(await failure(async () => await fs.promises.readdir('/orivon/app'))).toMatchObject({ code: 'EACCES', syscall: 'scandir' })
-    expect(await failure(() => fs.opendirSync('.'))).toMatchObject({ code: 'EACCES', syscall: 'opendir' })
+    await fs.promises.stat('files')
+    expect((await readAll(await fs.promises.opendir('/orivon/app'))).map((entry) => entry.name)).toEqual(['files'])
+    expect((await readAll(fs.opendirSync('.') as DirOf)).map((entry) => entry.name)).toEqual(['files'])
   })
 
   it('lists the folders above the app\'s files as readdir lists them: the one entry toward the root', async () => {

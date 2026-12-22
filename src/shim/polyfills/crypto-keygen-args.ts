@@ -13,6 +13,7 @@ import { refuseShim } from '../errors.js'
 import { codedError } from '../node-errors.js'
 import { type Curve, CURVES } from './crypto-curves.js'
 import type { PssParams } from './crypto-key-encoding.js'
+import { type Curve448, type PqKind, isMlKem, isPqKind, isSlhDsa } from './crypto-pq-algorithms.js'
 import { cipherSpec, UnknownCipherError } from './crypto-key-encryption.js'
 
 type Options = Record<string, unknown>
@@ -233,13 +234,13 @@ function curveNamed (name: string): Curve {
 export type PairSpec =
   | { kind: 'rsa' | 'rsa-pss', modulusLength: number, publicExponent: number, pss: PssParams | undefined }
   | { kind: 'ec', curve: Curve }
-  | { kind: 'ed25519' | 'x25519' }
+  | { kind: 'ed25519' | 'x25519' | Curve448 | PqKind }
 
 /** What a `generateKeyPair` call asks for, checked. */
 export interface PairPlan { spec: PairSpec, publicEncoding: EncodingPlan | undefined, privateEncoding: EncodingPlan | undefined }
 
 /** Key types of OpenSSL 3.5 that Node generates and this build has no arithmetic for. */
-const OTHER_PAIR_TYPES = /^(dsa|dh|ed448|x448|ml-dsa-(44|65|87)|ml-kem-(512|768|1024)|slh-dsa-(sha2|shake)-(128|192|256)[fs])$/
+const OTHER_PAIR_TYPES = /^(dsa|dh)$/
 
 /** The deprecation Node prints for the old names of the RSA-PSS digest options. */
 function deprecated (option: 'hash' | 'mgf1Hash'): void {
@@ -313,8 +314,11 @@ function pairSpec (type: string, options: Options | undefined): PairSpec {
     }
     case 'ed25519':
     case 'x25519':
+    case 'ed448':
+    case 'x448':
       return { kind: type }
     default:
+      if (isPqKind(type)) return { kind: type }
       if (OTHER_PAIR_TYPES.test(type)) throw refuse('crypto.generateKeyPair', `a key of type ${type}`)
       throw invalidValue('type', type, 'must be a supported key type')
   }
@@ -338,6 +342,10 @@ export function jobProblem (plan: PairPlan): Error | undefined {
     if (spec.kind === 'rsa-pss' && (plan.publicEncoding?.format === 'jwk' || plan.privateEncoding?.format === 'jwk')) {
       return codedError(Error, 'ERR_CRYPTO_JWK_UNSUPPORTED_KEY_TYPE', 'Unsupported JWK Key Type.')
     }
+  }
+  const noJwk = isMlKem(spec.kind) || isSlhDsa(spec.kind)
+  if (noJwk && (plan.publicEncoding?.format === 'jwk' || plan.privateEncoding?.format === 'jwk')) {
+    return codedError(Error, 'ERR_CRYPTO_JWK_UNSUPPORTED_KEY_TYPE', 'Unsupported JWK Key Type.')
   }
   return undefined
 }

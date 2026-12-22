@@ -12,7 +12,9 @@ import { threadModules, workers } from '../../child-process/tests/support/in-pro
 import type { ForkScope } from '../runtime-fork.js'
 import { ENVIRONMENT_DATA_SYMBOL, FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from '../symbols.js'
 import { THREAD_HUB_SYMBOL } from '../thread-hub.js'
+import { transferableAbortController } from '../../polyfills/util-abort.js'
 import { installThreadMessages } from '../thread-messages.js'
+import { createMessageChannel } from '../node-port.js'
 
 vi.mock('../launch.js', async () => ({ createChildWorker: (await import('../../child-process/tests/support/in-process-worker.js')).createInProcessWorker }))
 
@@ -140,5 +142,45 @@ describe('two copies of node-port.ts in one realm', () => {
     native.port1.close()
     expect({}).not.toBeInstanceOf(second.NodeMessagePort)
     expect((1 as unknown) instanceof second.NodeMessagePort).toBe(false)
+  })
+})
+
+describe('a transferable signal in a thread\'s workerData', () => {
+  it('arrives in the thread as a signal that aborts when the source does, as in Node', async () => {
+    const heard: unknown[] = []
+    threadModules.set(`${ORIGIN}/app.js`, async (scope) => {
+      const { data } = slotOf(scope).workerData as { data: AbortSignal }
+      heard.push(data instanceof AbortSignal, data.aborted)
+      data.addEventListener('abort', () => { heard.push(data.reason) })
+      slotOf(scope).parentPort.on('message', () => {})
+    })
+    const controller = transferableAbortController()
+    const worker = new Worker('/app.js', { workerData: { data: controller.signal }, transferList: [controller.signal as never] })
+    await vi.waitFor(() => { expect(heard).toHaveLength(2) })
+    controller.abort('stop')
+    await vi.waitFor(() => { expect(heard).toEqual([true, false, 'stop']) })
+    await worker.terminate()
+  })
+
+  it('arrives beside a port listed with it, which is still a port', async () => {
+    const heard: unknown[] = []
+    threadModules.set(`${ORIGIN}/app.js`, async (scope) => {
+      const { s, p } = slotOf(scope).workerData as { s: AbortSignal, p: { on?: unknown, postMessage: (value: unknown) => void } }
+      heard.push(s instanceof AbortSignal, typeof p.on)
+      p.postMessage?.('through')
+      slotOf(scope).parentPort.on('message', () => {})
+    })
+    const controller = transferableAbortController()
+    const channel = createMessageChannel()
+    const arrived = new Promise((resolve) => { channel.port1.once('message', resolve) })
+    const worker = new Worker('/app.js', { workerData: { s: controller.signal, p: channel.port2 }, transferList: [controller.signal as never, channel.port2 as never] })
+    await vi.waitFor(() => { expect(heard).toEqual([true, 'function']) })
+    expect(await arrived).toBe('through')
+    channel.port1.close()
+    await worker.terminate()
+  })
+
+  it('refuses a marked signal that is not listed, as Node does', () => {
+    expect(() => new Worker('/app.js', { workerData: { data: transferableAbortController().signal } })).toThrow('not listed in transferList')
   })
 })

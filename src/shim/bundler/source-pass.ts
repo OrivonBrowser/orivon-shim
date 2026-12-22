@@ -4,7 +4,8 @@
 
 import { readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { extname } from 'node:path'
+import { dirname, extname } from 'node:path'
+import type { Node, Program } from 'acorn'
 import type { Loader, OnLoadResult, PluginBuild } from 'esbuild'
 
 /** What a step answers when it changes more than the text: a step that had to compile a file to JavaScript says so, and what comes after it reads `js`. */
@@ -37,6 +38,53 @@ export function afterPrologue (source: string, code: string): string {
  */
 export function loadAcorn (): typeof import('acorn') {
   return createRequire(import.meta.url)('acorn')
+}
+
+export type AnyNode = Node & Record<string, any>
+
+/**
+ * `source` read as JavaScript, as an ES module or else as a script, which may `return`; undefined when it is neither,
+ * which is what a step leaves to esbuild to report.
+ */
+export function parseJavaScript (source: string): (Program & AnyNode) | undefined {
+  const { parse } = loadAcorn()
+  for (const sourceType of ['module', 'script'] as const) {
+    try {
+      return parse(source, { ecmaVersion: 'latest', sourceType, allowHashBang: true, allowReturnOutsideFunction: sourceType === 'script' }) as Program & AnyNode
+    } catch {}
+  }
+  return undefined
+}
+
+/** `node` and everything under it, each once. It keeps its own stack: a minified file nests deeper than a call stack. */
+export function * nodesOf (node: AnyNode): Generator<AnyNode> {
+  const stack: AnyNode[] = [node]
+  for (let next = stack.pop(); next !== undefined; next = stack.pop()) {
+    yield next
+    for (const key in next) {
+      const value = next[key] as unknown
+      for (const item of Array.isArray(value) ? value : [value]) {
+        if (item !== null && typeof item === 'object' && typeof (item as AnyNode).type === 'string') stack.push(item as AnyNode)
+      }
+    }
+  }
+}
+
+/**
+ * TypeScript or JSX as the JavaScript esbuild makes of it, for a step that has to parse the file. A build of the one
+ * file reads its `tsconfig.json` as the app's build does, which a transform of the text alone does not; its entry is
+ * left to esbuild's own resolver, which is what finds that file. The source map
+ * stays in the text, so the app's build names the lines the author wrote.
+ */
+export async function toJavaScript (build: PluginBuild, source: string, file: string, loader: Loader): Promise<string> {
+  const { absWorkingDir, tsconfig, tsconfigRaw, jsx, jsxFactory, jsxFragment, jsxImportSource, jsxDev, jsxSideEffects } = build.initialOptions
+  const given = { absWorkingDir, tsconfig, tsconfigRaw, jsxFactory, jsxFragment, jsxImportSource, jsxDev, jsxSideEffects, jsx: jsx === 'preserve' ? 'automatic' as const : jsx }
+  const built = await build.esbuild.build({
+    ...Object.fromEntries(Object.entries(given).filter(([, value]) => value !== undefined)),
+    entryPoints: [file], outdir: dirname(file), bundle: false, write: false, sourcemap: 'inline', logLevel: 'silent',
+    plugins: [{ name: 'given-source', setup: (one) => { one.onLoad({ filter: /.*/ }, () => ({ contents: source, loader })) } }]
+  })
+  return built.outputFiles[0]?.text ?? source
 }
 
 /**

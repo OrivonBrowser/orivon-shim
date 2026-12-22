@@ -53,7 +53,7 @@ describe('the module a fork runs', () => {
     const child = fork('/child.js', ['one'], { silent: true })
     await vi.waitFor(() => expect(starts).toHaveLength(1))
     child.kill()
-    expect(starts[0]?.argv).toEqual(['node', '/child.js', 'one'])
+    expect(starts[0]?.argv).toEqual([process.execPath, '/child.js', 'one'])
   })
 
   it('that cannot be loaded ends the child as an uncaught error does: exit code 1, then close', async () => {
@@ -74,7 +74,7 @@ describe('the module a fork runs', () => {
     })
     const child = fork('/ok.js', ['x'])
     const message = await new Promise((resolve) => child.once('message', resolve))
-    expect(message).toEqual({ argv: ['node', '/ok.js', 'x'] })
+    expect(message).toEqual({ argv: [process.execPath, '/ok.js', 'x'] })
     child.kill()
   })
 })

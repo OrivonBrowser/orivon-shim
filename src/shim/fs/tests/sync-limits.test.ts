@@ -1,7 +1,7 @@
 // What a synchronous fs call is held to on the page. The cap is the browser's: its synchronous-fs policy refuses a read
 // or a write over 2 MiB with the code `limit`, and a page's main thread may not block to ask again, so the refusal is
-// the call's answer, delivered once, as the code the browser gave. This package holds the half that reaches the
-// caller; the number is the browser's own and is stood in for here by a page that refuses above it. The calls that
+// the read's answer, delivered once, as the code the browser gave, and a write over it is posted instead. The number
+// is the browser's own and is stood in for here by a page that refuses above it. The calls that
 // need the synchronous channel (a handle-based call, a Worker with no shared memory) refuse by name without it.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -21,12 +21,14 @@ function installPage (): { asked: string[], stored: Map<string, Uint8Array> } {
   const asked: string[] = []
   const stored = new Map<string, Uint8Array>()
   const twin = {
-    stat: (path: string) => { asked.push(`stat ${path}`); const bytes = stored.get(path); if (bytes === undefined) throw Object.assign(new Error('missing'), { name: 'OrivonError', code: 'not-found' }); return { size: bytes.length, isFile: true, isDirectory: false, mtimeMs: 0 } },
+    stat: (path: string) => { asked.push(`stat ${path}`); const bytes = stored.get(path); if (bytes === undefined) throw Object.assign(new Error('missing'), { name: 'OrivonError', code: 'notFound' }); return { size: bytes.length, isFile: true, isDirectory: false, mtimeMs: 0 } },
     writeFile: (path: string, data: Uint8Array) => {
       asked.push(`writeFile ${path}`)
       if (data.length > CAP) throw refusal('the data exceeds the synchronous write size cap')
       stored.set(path, data)
-    }
+    },
+    rename: (from: string, to: string) => { stored.set(to, stored.get(from)!); stored.delete(from) },
+    rm: (path: string) => { stored.delete(path) }
   }
   ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
     fs: {
@@ -36,7 +38,9 @@ function installPage (): { asked: string[], stored: Map<string, Uint8Array> } {
         if (bytes === undefined) throw Object.assign(new Error('missing'), { name: 'OrivonError', code: 'not-found' })
         if (bytes.length > CAP) throw refusal('the file exceeds the synchronous read size cap')
         return bytes
-      }
+      },
+      // A posted write: here it lands as it is asked, as there is no other thread.
+      writeFile: async (path: string, data: Uint8Array) => { if (path.startsWith('full')) return; stored.set(path, data) }
     },
     [SYNCHRONOUS]: { fs: twin }
   } as unknown as Orivon)
@@ -87,11 +91,20 @@ describe('a synchronous write on the page', () => {
     expect(stored.get('edge.bin')?.length).toBe(CAP)
   })
 
-  it('is refused for one byte more, once, as the code the browser gave, and stores nothing', async () => {
-    const { asked, stored } = installPage()
+  it('stores one byte more by posting it, and leaves no temporary file', async () => {
+    const { stored } = installPage()
     const fs = await import('../fs.js')
-    expect(() => fs.writeFileSync('big.bin', new Uint8Array(CAP + 1))).toThrow(expect.objectContaining({ code: 'limit', message: expect.stringContaining('exceeds the synchronous write size cap') }))
-    expect(asked.filter((call) => call.startsWith('writeFile'))).toHaveLength(1)
+    fs.writeFileSync('big.bin', new Uint8Array(CAP + 1))
+    expect([...stored.keys()]).toEqual(['big.bin'])
+    expect(stored.get('big.bin')?.length).toBe(CAP + 1)
+  })
+
+  it('reports a posted write the browser never shows as out of space', async () => {
+    const { stored } = installPage()
+    const fs = await import('../fs.js')
+    let now = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => { now += 500; return now })
+    expect(() => fs.writeFileSync('full.bin', new Uint8Array(CAP + 1))).toThrow(expect.objectContaining({ code: 'ENOSPC' }))
     expect(stored.size).toBe(0)
   })
 })

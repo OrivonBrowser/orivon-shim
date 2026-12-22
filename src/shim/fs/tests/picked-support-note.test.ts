@@ -1,7 +1,7 @@
 // The support table's note on `dialog.showOpenDialog` says what the synchronous `fs` calls do with a picked path
 // (shim-electron/picked-paths.ts). This file runs every one of them on a picked file and folder and holds the note
 // to the answers: which calls answer, which throw `ENOSYS`, and that the note names them (support.json says it as
-// shim-electron/support-rows-modules.ts writes it).
+// shim-electron/support-rows/dialog.ts writes it).
 
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'

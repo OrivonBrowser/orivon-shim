@@ -1,5 +1,5 @@
 // One support row: its shape, the level it is filed under, and the functions the rows are written with. The rows
-// themselves are in `support-rows.ts` and `support-rows-modules.ts`.
+// themselves are in `support-rows/<export>.ts`, joined by `support-rows.ts`.
 //
 // This file imports nothing: the script that writes `support.json` loads the rows as they are, with no bundler.
 

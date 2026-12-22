@@ -32,6 +32,11 @@ function installFakeOrivon (): Call[] {
   return calls
 }
 
+/** The calls the app's own work made: the shim's index of the root's names (root-index.ts) is written beside them. */
+function own (calls: readonly Call[]): Call[] {
+  return calls.filter(({ args }) => !String(args[0]).startsWith('.orivon-shim-root'))
+}
+
 afterEach(() => {
   delete (globalThis as GlobalWithOrivon).orivon
   vi.resetModules()
@@ -45,7 +50,7 @@ describe('a path under the virtual root', () => {
     await promises.writeFile(`${VIRTUAL_ROOT}/a/b.txt`, 'x')
     await promises.readFile(`${VIRTUAL_ROOT}/./x/../y`)
     await promises.rename(`${VIRTUAL_ROOT}/a`, `${VIRTUAL_ROOT}/b`)
-    expect(calls.map(({ op, args }) => [op, args[0], op === 'rename' ? args[1] : undefined])).toEqual([
+    expect(own(calls).map(({ op, args }) => [op, args[0], op === 'rename' ? args[1] : undefined])).toEqual([
       ['readFile', 'settings.db', undefined],
       ['writeFile', 'a/b.txt', undefined],
       ['readFile', 'y', undefined],
@@ -60,7 +65,7 @@ describe('a path under the virtual root', () => {
     fs.createReadStream(`${VIRTUAL_ROOT}/g`).on('error', () => {}).resume()
     fs.readFileSync(`${VIRTUAL_ROOT}/h`)
     await vi.waitFor(() => { expect(calls.filter(({ op }) => op === 'open')).toHaveLength(2) })
-    expect(calls.map(({ op, args }) => [op, args[0]])).toEqual([['open', 'f'], ['readFileSync', 'h'], ['open', 'g']])
+    expect(own(calls).map(({ op, args }) => [op, args[0]])).toEqual([['open', 'f'], ['readFileSync', 'h'], ['open', 'g']])
   })
 
   it('accepts a file: URL and a Buffer path, as Node does', async () => {
@@ -124,13 +129,11 @@ describe('the root itself', () => {
     expect(calls).toEqual([])
   })
 
-  it('readdir() fails EACCES, naming the gap: the broker cannot list the root', async () => {
+  it('readdir() reads the shim\'s index, and never asks orivon.fs to list the root', async () => {
     const calls = installFakeOrivon()
     const { promises } = await import('../fs.js')
-    const error = await promises.readdir(VIRTUAL_ROOT).catch((caught: unknown) => caught)
-    expect(error).toMatchObject({ code: 'EACCES', syscall: 'scandir' })
-    expect(String((error as Error).message)).toMatch(/root/)
-    expect(calls).toEqual([])
+    expect(await promises.readdir(VIRTUAL_ROOT)).toEqual([])
+    expect(calls.map(({ op, args }) => [op, args[0]])).toEqual([['readdir', '.orivon-shim-root']])
   })
 
   it('mkdir -p and open(r) keep their local answers when written absolute', async () => {
@@ -149,7 +152,7 @@ describe('the virtual tmpdir', () => {
     const { promises } = await import('../fs.js')
     await promises.writeFile(`${VIRTUAL_TMPDIR}/a`, 'x')
     await promises.writeFile(`${VIRTUAL_TMPDIR}/b`, 'y')
-    expect(calls.map(({ op, args }) => [op, args[0], args[1]])).toEqual([
+    expect(own(calls).map(({ op, args }) => [op, args[0], args[1]])).toEqual([
       ['mkdir', 'tmp', { recursive: true }],
       ['writeFile', 'tmp/a', expect.anything()],
       ['writeFile', 'tmp/b', expect.anything()]

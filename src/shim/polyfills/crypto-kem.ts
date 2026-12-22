@@ -1,22 +1,23 @@
 // `crypto.encapsulate(key[, callback])` and `crypto.decapsulate(key, ciphertext[, callback])`: Node 24's key encapsulation,
 // as OpenSSL 3.5 runs it. An RSA key uses RSASVE (SP 800-56B): a random value z from 2 to n - 2 is the shared key, and
-// z^e mod n the ciphertext, each as long as the modulus. An EC key on P-256, P-384 or P-521 and an X25519 key use the
-// Diffie-Hellman KEM of RFC 9180 (the KEM ids 0x10, 0x11, 0x12 and 0x20, with HKDF over SHA-256, SHA-384, SHA-512 and
-// SHA-256): the ciphertext is the ephemeral public key, and the shared key is `ExtractAndExpand` over the Diffie-Hellman
-// value and the ciphertext and recipient key as sent. Every other key OpenSSL has no KEM for (secp256k1, Ed25519,
-// RSA-PSS) fails the operation as Node does; a key this build cannot hold (X448, ML-KEM, ...) is refused by name where it
-// is read (crypto-key-object.ts). The arguments are checked in Node's order, a failure OpenSSL reports comes out as
-// Node's error thrown at the call or handed to the callback (crypto-sign-failure.ts). Not constant-time: README.md's
-// Design notes on T26 say what grade `crypto` is.
+// z^e mod n the ciphertext, each as long as the modulus. An EC key on P-256, P-384 or P-521 and an X25519 or X448 key use
+// the Diffie-Hellman KEM of RFC 9180 (the KEM ids 0x10, 0x11, 0x12, 0x20 and 0x21, with HKDF over SHA-256, SHA-384,
+// SHA-512, SHA-256 and SHA-512): the ciphertext is the ephemeral public key, and the shared key is `ExtractAndExpand` over
+// the Diffie-Hellman value and the ciphertext and recipient key as sent. An ML-KEM key uses ML-KEM (FIPS 203). Every
+// other key OpenSSL has no KEM for (secp256k1, Ed25519, ML-DSA, RSA-PSS) fails the operation as Node does. The arguments
+// are checked in Node's order, a failure OpenSSL reports comes out as Node's error thrown at the call or handed to the
+// callback (crypto-sign-failure.ts). Not constant-time: README.md's Design notes on T26 say what grade `crypto` is.
 
 import { Buffer } from 'buffer'
 import { bigIntToBytes, bytesToBigInt, concatBytes } from './crypto-asn1.js'
 import { type Curve, decodePoint, encodePoint, multiply, power, publicPoint, x25519, x25519PublicKey } from './crypto-curves.js'
-import type { AsymmetricKey, EcKey, RsaKey } from './crypto-key-encoding.js'
+import type { AsymmetricKey, EcKey, OkpKey, RsaKey } from './crypto-key-encoding.js'
+import { curve448PublicKey, curve448Seed, decapsulatePq, encapsulatePq, isMlKem, x448Secret } from './crypto-pq-algorithms.js'
+import type { PqKey } from './crypto-pq-encoding.js'
 import { randomBytes, randomScalar } from './crypto-keygen.js'
 import { validateFunction } from './crypto-keygen-args.js'
-import { type KeyObject, createPrivateKey, createPublicKey, isBinary, isCryptoKey, isKeyObject, bytesOf, wrongType } from './crypto-key-object.js'
-import { cryptoKeyRefusal, materialOf } from './crypto-sign-oneshot.js'
+import { KeyObject, createPrivateKey, createPublicKey, isBinary, isCryptoKey, isKeyObject, bytesOf, wrongType } from './crypto-key-object.js'
+import { materialOf } from './crypto-sign-oneshot.js'
 import { type Digest, digestNamed } from './crypto-sign-digest.js'
 import { operationFailed, runJob } from './crypto-sign-failure.js'
 import { privateOperation, publicKeyFault } from './crypto-rsa-signature.js'
@@ -45,6 +46,7 @@ function suiteOf (curve: Curve): Suite | undefined {
   }
 }
 const x25519Suite = (): Suite => ({ id: 0x20, digest: digestNamed('sha256'), block: 64 })
+const x448Suite = (): Suite => ({ id: 0x21, digest: digestNamed('sha512'), block: 128 })
 
 /** HMAC (RFC 2104) with a key no longer than the digest's block, which every key here is. */
 function hmac (suite: Suite, key: Uint8Array, message: Uint8Array): Uint8Array {
@@ -136,20 +138,46 @@ function decapsulateX25519 (key: Extract<AsymmetricKey, { kind: 'x25519' }>, cip
   return extractAndExpand(x25519Suite(), x25519Value(key.seed!, ciphertext, 'decapsulation'), concatBytes(ciphertext, key.publicKey))
 }
 
+function encapsulateX448 (publicKey: Uint8Array): Encapsulated {
+  const scalar = curve448Seed('x448')
+  const ciphertext = curve448PublicKey('x448', scalar)
+  const value = x448Secret(scalar, publicKey)
+  if (value === undefined) throw failed('encapsulation')
+  return { sharedKey: extractAndExpand(x448Suite(), value, concatBytes(ciphertext, publicKey)), ciphertext }
+}
+
+function decapsulateX448 (key: OkpKey, ciphertext: Uint8Array): Uint8Array {
+  const value = ciphertext.length === 56 ? x448Secret(key.seed!, ciphertext) : undefined
+  if (value === undefined) throw failed('decapsulation')
+  return extractAndExpand(x448Suite(), value, concatBytes(ciphertext, key.publicKey))
+}
+
 function encapsulateJob (key: AsymmetricKey): Encapsulated {
+  if (isMlKem(key.kind)) {
+    const made = encapsulatePq(key.kind, (key as PqKey).publicKey)
+    if (made === undefined) throw failed('encapsulation')
+    return made
+  }
   switch (key.kind) {
     case 'rsa': case 'rsa-pss': return encapsulateRsa(key)
     case 'ec': return encapsulateEc(key)
     case 'x25519': return encapsulateX25519(key)
+    case 'x448': return encapsulateX448((key as OkpKey).publicKey)
     default: throw failed('encapsulation')
   }
 }
 
 function decapsulateJob (key: AsymmetricKey, ciphertext: Uint8Array): Uint8Array {
+  if (isMlKem(key.kind)) {
+    const shared = decapsulatePq(key.kind, (key as PqKey).expanded!, ciphertext)
+    if (shared === undefined) throw failed('decapsulation')
+    return shared
+  }
   switch (key.kind) {
     case 'rsa': case 'rsa-pss': return decapsulateRsa(key, ciphertext)
     case 'ec': return decapsulateEc(key, ciphertext)
     case 'x25519': return decapsulateX25519(key, ciphertext)
+    case 'x448': return decapsulateX448(key as OkpKey, ciphertext)
     default: throw failed('decapsulation')
   }
 }
@@ -166,13 +194,13 @@ function keyArgument (key: unknown, need: 'public' | 'private', api: string): ()
   const readFrom = (source: unknown) => (): AsymmetricKey => materialOf(make(source), need)
   const held = (object: KeyObject) => { const material = materialOf(object, need); return () => material }
   if (isKeyObject(key)) return held(key)
-  if (isCryptoKey(key)) throw cryptoKeyRefusal(api)
+  if (isCryptoKey(key)) return held(KeyObject.from(key))
   if (typeof key === 'string' || isBinary(key)) return readFrom(key)
   if (typeof key !== 'object') throw wrongType('key', KEY_TYPES, key)
   if (key === null) throw new TypeError("Cannot destructure property 'key' of 'key' as it is null.")
   const { key: data, format } = key as { key?: unknown, format?: unknown }
   if (isKeyObject(data)) return held(data)
-  if (isCryptoKey(data)) throw cryptoKeyRefusal(api)
+  if (isCryptoKey(data)) return held(KeyObject.from(data))
   if (format !== 'jwk' && typeof data !== 'string' && !isBinary(data)) throw wrongType('key.key', KEY_TYPES, data)
   return readFrom(key)
 }

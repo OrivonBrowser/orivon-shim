@@ -14,7 +14,9 @@ import { createClipboard } from './clipboard.js'
 import { createCookieStorage, type CookieFs } from './cookie-storage.js'
 import { contextBridgeModule } from './context-bridge.js'
 import { createDesktopCapturer, type LegacyNavigator } from './desktop-capturer.js'
-import { createDialog } from './dialog.js'
+import { createDialog, dialogDeps } from './dialog.js'
+import type { DialogWindow } from './message-box.js'
+import type { LayerTheme } from './page-layer.js'
 import { installFileUrlRewrite, type FileUrlScope } from './file-urls.js'
 import { browserUserAgent } from './identity.js'
 import { withRows } from './inert.js'
@@ -33,6 +35,7 @@ import { appUserAgent, createSession, sessionConnections, type ElectronSession }
 import { cookieAccess } from './session-cookies.js'
 import { createShell, type TrashFs } from './shell.js'
 import { Tray } from './tray.js'
+import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 import { utilityProcessModule } from './utility-process.js'
 import { createWebFrame } from './web-frame.js'
@@ -48,7 +51,21 @@ const fileUrlsModule: ModuleFactory = ({ global }) => {
   return {}
 }
 
-const dialogModule: ModuleFactory = ({ orivon }) => ({ dialog: createDialog(orivon) })
+/** Boxes are drawn in this realm's page, in the colours of its `nativeTheme`, which is read when one is up. */
+const dialogModule: ModuleFactory = ({ orivon, global, electron }) => {
+  const nativeTheme = (): LayerTheme => electron().nativeTheme as LayerTheme
+  return {
+    dialog: createDialog(orivon, {
+      ...dialogDeps(),
+      window: () => global.document === undefined ? undefined : global as unknown as DialogWindow,
+      theme: {
+        get shouldUseDarkColors () { return nativeTheme().shouldUseDarkColors },
+        on: (event, listener) => nativeTheme().on(event, listener),
+        removeListener: (event, listener) => nativeTheme().removeListener(event, listener)
+      }
+    })
+  }
+}
 
 const safeStorageModule: ModuleFactory = ({ orivon }) => ({ safeStorage: createSafeStorage(orivon) })
 
@@ -93,7 +110,7 @@ const desktopCapturerModule: ModuleFactory = ({ global }) => ({
     navigator: global.navigator as LegacyNavigator | undefined,
     document: { createElement: ((tag: string) => (global.document as Document).createElement(tag)) as Document['createElement'] },
     random: () => crypto.randomUUID()
-  }), (member) => notConsidered(`desktopCapturer.${member}`))
+  }), (member) => notConsidered(`desktopCapturer.${member}`), REFUSED_MEMBERS.desktopCapturer ?? [])
 })
 
 /** `Menu` and `MenuItem`: the application menu a runtime keeps is its own. */
@@ -232,7 +249,7 @@ const webContentsModule: ModuleFactory = ({ windows, global }) => {
       getAllWebContents: all,
       fromId: (id: number) => all().find((contents) => (contents as { id: number }).id === id),
       getFocusedWebContents: () => global.document?.hasFocus?.() === true ? windows.tab : null
-    }, (member) => notConsidered(`webContents.${member}`))
+    }, (member) => notConsidered(`webContents.${member}`), REFUSED_MEMBERS.webContents ?? [])
   }
 }
 

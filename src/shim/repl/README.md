@@ -9,6 +9,7 @@ or of a file `lib/internal/repl/` holds, with Node's notice at its top and its p
 |---|---|
 | [`repl.ts`](repl.ts) | The module: the seven names in Node's order, the two accessors, and `registerBuiltin('repl', ...)`. Evaluating it reads nothing and starts nothing |
 | [`repl-server.ts`](repl-server.ts) | `REPLServer` (`Interface.call(this, ...)` and the same prototype chain as Node's), `start`, the default `eval`, the domain that takes an evaluation's errors, the context, `_` and `_error`, `defineCommand` and the key handler of the editor mode |
+| [`page-errors.ts`](page-errors.ts) | What a line throws from a timer or a promise, taken from the page's events |
 | [`commands.ts`](commands.ts) | `.break`, `.clear`, `.exit`, `.help`, `.save`, `.load`, `.editor`, and the editor mode they share |
 | [`await.ts`](await.ts) | Top-level `await`: the line is wrapped, parsed by acorn and rewritten by an acorn-walk pass |
 | [`utils.ts`](utils.ts) | `isRecoverableError` (an acorn parser that notes where the input ended), `Recoverable`, `isValidSyntax`, the reverse search of a terminal, tab completion, and the symbols the files share |
@@ -28,12 +29,17 @@ output })`; a page has no terminal), and the inspector.
 
 ## What a page cannot do, and what is done instead
 
-Code runs in the page's realm through `vm`. Where `vm.createContext` refuses, `useGlobal` is true whatever was asked, so `_`,
-`_error`, `module`, `require` and the builtin modules become properties of the page's global object. A declaration made with
-`let`, `const` or `class` lasts as long as `vm.runInThisContext` makes it last, which, over an indirect eval, is one line. The
-inspector is absent, so a REPL has no preview of an input and a completion has no global lexical names, which is what Node does
-without one. The engine does not say where a syntax error is, so the line and caret Node prints above its message are left out. A
-stack names eval frames, not `REPL<n>`. The row of `start` and `REPLServer` in `support.json` says the same, as a build's user
-reads it.
+Code runs in the page's realm through `vm`. A context (`useGlobal` false, the default) is a scope in front of that realm,
+so declarations, `_`, `_error`, `console`, `global`, `.clear` and `context` behave as in Node, with these exceptions:
+
+- With `useGlobal`, a `let`, `const` or `class` is kept as a property of the global object, so a `const` can be assigned
+  to, and in strict mode it does not reach the next line (`../polyfills/vm-page-lexicals.ts`).
+- What a line throws later reaches the page as an event, which the REPL takes and prints when the value's stack names the
+  line ([`page-errors.ts`](page-errors.ts)). A rejected value with no stack is left to the page.
+
+The inspector is absent, so a REPL has no preview of an input and a completion has no global lexical names, which is what
+Node does without one. The engine does not say where a syntax error is, so the line and caret Node prints above its message
+are left out. A frame reads `Proxy.eval (REPL1:1:1)` where Node's reads `REPL1:1:1`. `support.json`'s row of `start` and
+`REPLServer` says the same, as a build's user reads it.
 
 `tests/` runs each scenario in Node's own `repl` and in this one beside it (`repl-support.ts`), over a `PassThrough` pair.

@@ -96,9 +96,10 @@ line above with the app's other calls; it fails with the refusal (`code` `limit`
 through all of its pauses, about five seconds, and when one stat has failed the listing's others give their turns back
 and the names not yet started are never asked. A listing of 6,000 entries therefore takes about a minute against a spent
 budget and answers every kind, and listings running at once, or beside the app's own calls, share the budget in the order
-the calls were refused. The synchronous twin asks one entry at a time with `guardedSync`; on a thread that cannot block
-(the page's main thread) the first refusal is thrown at once, so a folder of more than about 200 entries fails there with
-`limit`, where the names listing already throws it.
+the calls were refused. `readdirSync` with `withFileTypes` asks no kind when it lists: a `Dirent` asks on its first `isFile`, `isDirectory` or
+`isSymbolicLink`, unless this realm already knows the path's kind (`kind-cache.ts`, which a removal or rename clears here and
+in the other realms). A walk's synchronous calls (the listing, its stats, `globSync`'s) wait the budget out (`waitedOut`), a
+page's main thread by spinning, and throw `limit` only after ten seconds of refusals.
 
 **Every path-based `fs` `*Sync` export, including `realpathSync`, works on the page and in a Worker of a
 cross-origin isolated app** ([`ADR-0016`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0016-synchronous-file-reads-are-permitted.md)'s
@@ -113,19 +114,21 @@ function is written twice, once per execution model. `realpathSync`/`realpath`/`
 answer entirely locally, over a `stat` to confirm existence: `orivon.fs` never reports a symlink as
 its own kind, and the shim's own links are already followed by `paths.ts`'s confinement step, so the real path
 of anything this shim can stat is its confined path under the virtual root.
-`openSync`/`readSync`/`writeSync`/`fstatSync`/`closeSync` keep their own fd table, separate from
-`fs.open`'s: not because the broker could not address the same handle either way (it can,
-`worker/orivon-server.ts` keeps one generic handle table regardless of which side asked for it),
-but because the two client-side wrappers this shim builds over it never expose a synchronous and
-an asynchronous face of the SAME handle (`handle.ts`'s `openByFdSync` doc comment has the detail).
-An fd real only in the other family fails `EBADF`, naming which family actually holds it, rather
-than reading as though it had never been opened at all.
-`closeSync` is the one call that takes a descriptor of either table. A descriptor from `fs.open` or `fs.promises.open` has no blocking
-close to make, so `closeSync` takes it out of the table at once (any later call on it is `EBADF`) and closes its handle behind every
-call already started on it (the handle's own `close`, which waits for the claims below), which is how a write begun before the close is on
-disk when the handle goes. It needs no synchronous channel, so it works on the page and in a Worker. A close that fails cannot be thrown by a call that has
-returned, so it is the process's uncaught exception, as `fs.close` with no callback raises it. A descriptor from `openSync` closes over
-the synchronous twin as before, in a Worker only.
+**One table of open files** ([`open-files.ts`](open-files.ts)). A descriptor means one open file, with one cursor, to the callback,
+promise and `*Sync` calls. A file has a callback side (a `FileHandle`) and, where a blocking channel can hold one, a blocking side
+(`SyncFileHandleWire`). Both are opened when the file is opened, never later by path, since a path can have been renamed or removed by
+then: `fs.open` in a Worker with the twin opens the file twice (the second time without truncating), and `openSync` opens the
+blocking side alone, which the callback calls then run as they are made and answer on the event loop. `blockingOpener` is the one
+place that says what opens a blocking side. A `*Sync` call on a descriptor with no blocking side (a page, a picked file) is refused
+by name; `fchmodSync` and `fchownSync` need only that the descriptor is open. A descriptor's blocking side that the browser refused
+to open (a limit on open handles) keeps that error for the `*Sync` call that needs it.
+`closeSync` closes a blocking side at once and the callback side behind every call already started on it (the handle's own `close`,
+which waits for the claims below), which is how a write begun before the close is on disk when the handle goes. A close that fails
+there cannot be thrown by a call that has returned, so it is the process's uncaught exception, as `fs.close` with no callback raises
+it. Without a blocking side `closeSync` needs no synchronous channel, so it works on the page too.
+**Descriptors 0, 1 and 2** ([`std-descriptors.ts`](std-descriptors.ts)) are `process.stdin`, `process.stdout` and `process.stderr`
+on the same table, a character device each, on the page and in a Worker. A synchronous read of stdin that has nothing yet is
+`EAGAIN`, a callback read waits, and `fsync` and `ftruncate` of the three are `EINVAL`.
 Elsewhere -- the page, or a Worker with no `SharedArrayBuffer` -- every one of these calls throws
 the same named refusal it always has ([`unsupported.ts`](unsupported.ts)).
 
@@ -133,7 +136,7 @@ the same named refusal it always has ([`unsupported.ts`](unsupported.ts)).
 bytes, not its elements) are joined into one buffer and written by `NodeFileHandle#write`, the path `fs.write` takes, so a missing,
 `null` or non-number `position` writes at the descriptor's cursor and moves it, and one positional write reaches the broker where Node
 makes one `writev`. `FileHandle#writev` is that call resolving `{ bytesWritten, buffers }`, and `fs.writevSync` is the same bytes over
-`writeSync`, so it works where `writeSync` works and is `EBADF` where no descriptor can exist. Node's checks come first, in its words (a
+`writeSync`, so it works where `writeSync` works. Node's checks come first, in its words (a
 descriptor that is a number, `buffers` an array of views, the callback named `cb`), and a descriptor that is not open is `EBADF`
 naming `write`.
 
@@ -151,18 +154,18 @@ them with `lstat` and `readdir`, so the two cannot drift and `withFileTypes` ent
 through `minimatch` with the options Node gives it (`nonegate`, `nocomment`, `optimizationLevel` 2, a POSIX platform, `nocaseMagicOnly`,
 `windowsPathsNoEscape`), the walk's order, its cache of what was seen and its handling of `**/..` are Node's, and Node's own test table
 (`tests/support/glob-cases.ts`) is run through all three calls. Where the walk differs: a folder it cannot list is skipped, as Node skips one,
-except the app's root, which `readdir` refuses and the walk then refuses with `EACCES` rather than answer as if the root were empty;
+and the root is listed as `readdir` lists it (below);
 `globSync` fails `ENOSYS` in a picked folder (it has no synchronous wire) while `glob` walks it; a pattern's results are the app's own
 paths, never the confined ones.
 
 **`fs.ReadStream` and `fs.WriteStream` are functions, not classes** (`streams.ts`). graceful-fs, and so fs-extra, takes `fs.ReadStream`,
 makes `Object.create(ReadStream.prototype)` its own class, replaces `open()` and starts the base with `ReadStream.apply(this, arguments)`;
 an ES `class` cannot be called that way, so each is a function that may be called with or without `new`, and an ES `class` may still
-extend it. `FileReadStream` and `FileWriteStream` are the same objects, as in Node. A function constructor called with `apply` cannot
-give its class a `_construct`, which is where Node opens the file, so the constructor starts `begin`: it opens the file itself, or, when `open` is not the
-one the class has, calls the replaced one and waits for its `open` or `error` event, one microtask later so a subclass has finished its own
-constructor. The same stream has `autoDestroy` off, so each class destroys itself at the end, at `finish` and on an error unless
-`autoClose` is false. `tests/streams-constructors.test.ts` runs the graceful-fs shape, an ES `class`, and the fields, events and
+extend it. `FileReadStream` and `FileWriteStream` are the same objects, as in Node. The file is opened by `_construct` on the prototype,
+which calls a replaced `open()` and waits for its `open` or `error` event. What a stream asks of a file is a table of calls, as in Node:
+the `fs` option, or one over the descriptor or `FileHandle` itself. `tests/streams-fs-option.test.ts` holds each call, event and error of the
+`fs` and `signal` options beside Node's.
+`tests/streams-constructors.test.ts` runs the graceful-fs shape, an ES `class`, and the fields, events and
 argument errors beside Node's.
 
 **A `Dir` reads one listing per folder, and a recursive one walks as Node's does** (`dir.ts`). `orivon.fs` has no open directory, so `opendir`,
@@ -195,7 +198,7 @@ check their arguments and set nothing, `utimes` keeps the times as `futimes` doe
 handles, since there are no async hooks behind it. `tests/handle-members.test.ts`, `handle-closed.test.ts`, `handle-web-stream.test.ts`,
 `handle-streams.test.ts` and `handle-read-lines.test.ts` run each member beside Node's.
 
-**`fs.createReadStream`/`fs.createWriteStream` run over the local cursor, not the handle's
+**Without the `fs` option, `fs.createReadStream`/`fs.createWriteStream` run over the local cursor, not the handle's
 `readable()`/`writable()`.** Provisional, AI recommendation: the page's streams are positional
 reads and writes underneath too, and the cursor also works on an Orivon build whose handle has no
 streams; `@seald-io/nedb` calls both on every load and compaction (`streams.ts`). The cost is one
@@ -213,8 +216,8 @@ there changes, only the shim's `fs` sees a link, and a WASI program, a child pro
   it is for a path of any depth. Where another path already holds a name, the next free `<name>-1`, `<name>-2`, ... is used, and the
   file's `path` says whose it is. The empty file keeps the parent's listing, a `rename` and a removal working through `orivon.fs`
   untouched. A path is a link while both exist: `lstat`, `readlink` and a listing check the file, and an entry whose file is missing or no
-  longer empty is dropped (its file removed) with the next change. The root cannot be listed (`readdir` of it is `EACCES`, below), so the
-  folder is never in a listing.
+  longer empty is dropped (its file removed) with the next change. A listing of the root leaves the shim's own folders out
+  (`shim-folders.ts`).
 - *Each realm* (the page, a Worker) lists the folder once, at its first path call, reads each entry and keeps the links in memory; a missing
   folder is no links and costs that one call, and a call on the root alone, or on a path outside the app's files, asks nothing. A realm
   with no link resolves a path with no broker call of its own. *A change touches only its own entry files*, so no realm rewrites another's
@@ -258,6 +261,10 @@ caller's `readlink(path).catch(() => null)` is how a write helper learns that a 
 from the table of picks alone (`picked.ts`'s `pickedPresenceSync`: a pick's own paths are `EINVAL`, a stale pick or another name in a picked file's
 folder is `ENOENT`) and is `ENOSYS` for anything deeper in a picked folder, as every `*Sync` call on a pick is.
 
+**`writeFile` beyond a path and its bytes** ([`write-file.ts`](write-file.ts)). A descriptor or a `FileHandle` as the target, an
+iterable as the data (the promise form), `signal` and `flush` go through a handle; the plain form stays one whole-file write. The
+host's whole-file write makes missing folders, so a nested path's folder is asked for first and a missing one is `ENOENT`.
+
 **`FileHandle#readFile` reads over `read`, and `appendFile` is `writeFile`** (`handle.ts`). `readFile` is the handle's own positional
 `read` in megabyte pieces from the local cursor until a read returns nothing, so it starts where the handle is, moves the position,
 and works for an app file and a picked one alike, with no second read path. A short answer from the broker is not the end of the
@@ -280,8 +287,7 @@ A view is its bytes, so a `Uint16Array` or a `DataView` counts in bytes. The ans
 **The app's root is answered locally.** Provisional, AI recommendation: the broker refuses the root
 itself (`deny('is-root')`) by design, yet dependencies ask for it (`nedb` creates and fsyncs `'.'`),
 so [`root.ts`](root.ts) answers every call on it with Node's errors, checked against real Node on
-Linux. `readdir` of the root is the one call it cannot answer and fails `EACCES`; closing that is
-a broker policy change (a read-only listing of the root), not a shim one. A directory fsync of the
+Linux. `readdir` of the root is answered from an index, below. A directory fsync of the
 root is a no-op: a rename is only as durable as the broker's own `rename()` makes it.
 
 **`fs.Stats` carries Node's whole field set**, because libraries read it whole (`etag` checks
@@ -328,15 +334,15 @@ one Node 24 throws.
 - *`chown`, `lchown`, `fchown`, their `*Sync` forms and `fs.promises.chown` and `lchown`* ([`ownership.ts`](ownership.ts)): the
   path or descriptor must exist and nothing is set, as the `chmod` family above, since the app's files belong to the one user the app
   runs as. `uid` and `gid` are integers from -1 up to 2^32 - 1. `lchownSync` and `chownSync` check with `existsSync`, so they work
-  on a page; `fchown` and `fchownSync` look the descriptor up in the table its `open` family fills, so `fchownSync` is a Worker's call.
+  on a page; `fchown` and `fchownSync` look the descriptor up in the table, so they take any open one.
 - *`link`, `linkSync` and `fs.promises.link`* ([`hard-links.ts`](hard-links.ts)): `orivon.fs` has no second name for a file, so after Node's checks
   (the source exists, the destination is free and its folder exists) the call fails `EPERM` with `syscall: 'link'` and both paths, as
   on a volume that has no hard links, and makes nothing. A library that falls back to a copy on `EPERM` (graceful-fs, fs-extra) does.
 - *`truncate`, `truncateSync`, `ftruncateSync` and `fs.promises.truncate`* ([`truncate.ts`](truncate.ts)): `truncate` opens the file for
   writing, truncates the handle and closes it. `truncateSync` in a Worker does the same over the twin's handle; on a page, which has no
   `open`, it reads the file and writes it again, and a file or a length over the 2 MiB a page's synchronous call may carry fails
-  with the error every call over the synchronous channel's cap gets. `ftruncateSync`, `fsyncSync`, `fdatasyncSync` ([`durability.ts`](durability.ts)) work on a descriptor
-  `openSync` made, so only in a Worker; `fdatasync` asks the async handle to sync.
+  with the error every call over the synchronous channel's cap gets. `ftruncateSync`, `fsyncSync`, `fdatasyncSync` ([`durability.ts`](durability.ts)) work on a descriptor with a
+  blocking side, so only in a Worker (and `fsyncSync` of 0, 1 or 2 is `EINVAL`); `fdatasync` asks the async handle to sync.
 - *`exists`* ([`exists.ts`](exists.ts)) is Node's deprecated callback form over `access`: the callback gets one argument, the answer,
   and an argument that is no path answers `false`. It carries `util.promisify.custom`, so `promisify(fs.exists)` resolves the answer.
 - *`statfs`, `statfsSync` and `fs.promises.statfs`* ([`statfs.ts`](statfs.ts)) answer fixed figures for any path that exists: a block size
@@ -418,7 +424,8 @@ refused as an unknown encoding, which is what Node 24 does. `mkdir` with `recurs
 asking which of the path's own spellings, cut at each separator, is missing: one `stat` per level before the folder is made, which
 `orivon.fs.mkdir` has no way to report itself. `rm` and `rmdir` look at the path first, as Node does, so a missing path and a folder
 without `recursive` fail with Node's errors. `flags.ts` takes the `O_*` bits it can honour (`O_SYNC` and `O_DSYNC` sync after every write,
-`O_DIRECTORY` wants a folder, four more change nothing here) and refuses the others by name.
+`O_DIRECTORY` wants a folder, four more change nothing here), answers `O_DIRECT` with `EINVAL` from the open, as a file system without direct I/O does, and
+refuses the others by name.
 
 **`fs.watchFile` polls with `stat`, as Node's does** ([`watch-file.ts`](watch-file.ts)). It is libuv's `uv_fs_poll` told in
 JavaScript: the first `stat` is made at once, the next an `interval` after it began (5007 ms unless given, less the time the
@@ -432,21 +439,16 @@ unreferenced, so a forked child may end. Each poll is one `orivon.fs.stat`, whic
 are this shim's (`ino` of the path, `dev` 1, the times `utimes` set or else the `mtime`), so a `utimes` is heard, and what Node hears of an owner or permission change is not
 heard, and a file whose size and time stay as they were is not a change.
 
-**`fs.openAsBlob` reads the file when it is called** ([`blob.ts`](blob.ts)). The arguments are checked as Node checks them, before
-anything is read, and a bad one throws where the call is made. The Blob holds the file's bytes, which `orivon.fs` cannot hand out
-as a lazy reference, so a change made to the file afterwards is not seen, where Node's Blob fails to read after one. A path with no
-file rejects with Node's own `TypeError` (`ERR_INVALID_ARG_VALUE`, `Unable to open file as blob`), which Node throws; a folder, or a
-path outside the app's files, rejects with the error `readFile` gives, where Node answers a Blob that fails when read. The Blob's
-`type` is the platform's, lower case, where Node keeps the text it was given, and a Blob of Node's is not cloneable where this one is.
+**`fs.openAsBlob` reads the file when it is called, and checks it when the `Blob` is read** ([`blob.ts`](blob.ts)). The
+arguments are checked as Node checks them, before anything is read. `orivon.fs` has no file-backed Blob, so the bytes are read
+in pieces of 8 MiB, each made a `Blob` the engine keeps outside the page's heap, and the answer's `arrayBuffer`, `text`,
+`bytes`, `slice` and `stream` stat the file first: a changed size or modification time is `NotReadableError`. The platform
+reads the held bytes where a `Blob` is handed to it, without that check.
 
 **`fs.Utf8Stream` is Node 24.11.1's class** ([`utf8-stream.ts`](utf8-stream.ts)), written out line for line, over the `fs` members
 it calls (`open`, `openSync`, `write`, `writeSync`, `fsync`, `fsyncSync`, `close`, `mkdir`, `mkdirSync`), taken from this package's
 `fs` when a stream is made and replaceable by `options.fs`. A `dest` is opened with `open`, or with `openSync` when `sync` is true,
-and a descriptor is one of those two tables' (1 and 2 are in neither, so a write to them fails `EBADF`, and closing them is skipped,
-as Node skips it). `sync: true` therefore works in a Worker of a cross-origin isolated site only, as `openSync` and `writeSync` do. A
-synchronous stream's descriptor lives in the table `fs.close` does not read, so the stream closes it with `closeSync` when
-`fs.close` says `EBADF`, one tick later; its `fsync` before the close fails the same way, which the class ignores, as it ignores
-an `fsync` error there. `fsync: true` and a synchronous `flushSync` call `fs.fsyncSync`. What Node 24.11.1 does wrong is kept:
+and descriptors 1 and 2 are `process.stdout` and `process.stderr` (closing them is skipped, as Node skips it). `sync: true` therefore works in a Worker of a cross-origin isolated site only, as `openSync` and `writeSync` do. `fsync: true` and a synchronous `flushSync` call `fs.fsyncSync`. What Node 24.11.1 does wrong is kept:
 `contentMode: 'buffer'` loses its first chunk and then stops with a `TypeError`, and `periodicFlush` flushes with a null callback,
 which throws on every beat; both are the version's own, and the tests run Node's class beside this one to hold them equal.
 
@@ -454,3 +456,58 @@ which throws on every beat; both are the version's own, and the tests run Node's
 and confined as any other path, so `..` after a `chdir('sub')` can never leave the app's files. The directory is `process.cwd()`
 when that names a folder below the root; at the root, or outside it (a `process` that is not the shim's, as under Node's own test
 runner), a relative path is read from the root. `watch-file.ts` takes the directory from `paths.ts`'s `workingDirectory`, so `watchFile` and `unwatchFile` follow a `chdir` as `path.resolve` does in Node. `glob.ts` and `cp-options.ts` resolve a relative path from the root themselves, so a `glob` pattern and `cp`'s check of a folder copied into itself do not follow a `chdir`.
+
+**The site's root is listed from an index the shim keeps** (`root-index.ts`, `root-list.ts`). `orivon.fs` refuses the root
+itself, so every first-level name the shim sees made or read there gets an empty file of that name in `.orivon-shim-root/`,
+one file a name so that two realms never lose each other's. A listing reads that folder, stats each name and drops the ones
+whose file is gone. A name a removal or rename takes away is unmarked. A Worker writes a mark before its call returns (it
+may never return to its event loop); a page writes it behind the call. What the index cannot know is a file another program
+put at the root that nothing has read: it is listed from its first `stat` on.
+**`rm` and a recursive `rmdir` retry as Node does** (`core.ts`): `EBUSY`, `EMFILE`, `ENFILE`, `ENOTEMPTY` and `EPERM` are asked again
+`maxRetries` times, `retryDelay` milliseconds longer each time. A tree is one broker call, so the retries are of the whole removal.
+
+## Large files on the page
+
+The page's synchronous channel is seven calls by path, refuses over 2 MiB and draws on the origin's call budget, and the
+page cannot wait. Three routes get past it, all while the page does not return to its event loop:
+
+- **Waiting out the budget** (`sync-orivon.ts`): a Worker sleeps with `Atomics.wait`, the page spins, for up to a minute.
+  Only the refusal that says the origin calls too frequently is waited for; a size or quota refusal is thrown at once.
+- **The helper** (`sync-agent.ts`, `sync-agent-worker.js`): a child forked in the app's child host. The page posts a
+  request over the child's message channel and polls the helper's reply file, whose first four bytes, written last, say
+  which request it answers. A reply is at most 2 MiB, so a longer file is asked in parts. The helper's file is plain
+  JavaScript with no import, because it runs on the browser's own version of the shim, not the site's: it uses only the
+  `orivon` and `process` a forked child has. A new request is a new `op` there and in `sync-agent.ts`.
+- **A posted write**, before the helper is up: `orivon.fs.writeFile` of a temporary name, seen by `stat`, then renamed.
+
+The helper is forked at the first call that could need it and ends on `pagehide`, so a page that never needs it forks
+nothing. Starting it takes a turn of the event loop, so the plugin holds a page's entry until it answers where a first
+call would need it ([`sync-hold.ts`](sync-hold.ts), [`../bundler/README.md`](../bundler/README.md)): always for a
+synchronous child or database, and for large-file calls where the empty file `.orivon-shim-sync/large` says the site
+holds a file over 2 MiB. Any realm's read or write of one writes it. So the first synchronous read of a large file the
+site never read or wrote through this package fails, and the next load has the helper. A bundle built without the
+plugin imports `orivon-node-shim/sync-ready` (`sync-ready.ts`) for the same wait. It keeps its files in `.orivon-shim-sync/` in the site's folder, and removes the folders whose helper is gone.
+
+
+## Descriptors on the page
+
+The channel has no `open` and nothing positional, so `openSync` and its family work over [`page-files.ts`](page-files.ts),
+a `SyncFileHandleWire` like a Worker's, with the helper holding the real handle.
+
+- **Opening** checks by path (one `stat`, the empty file made or truncated by `writeFile`), then posts the open. `wx`, and
+  `a` on a missing file, wait for the helper to open, because a `stat` followed by a write is not exclusive.
+- **Reading** keeps blocks of 512 KiB, up to 64 MiB for the page. A file the channel carries is read whole, a larger one
+  through the helper. Cached bytes are trusted within one task of the event loop; a read at the end always asks again.
+- **Writing** patches the blocks and posts the bytes. The page keeps each posted write until the helper confirms it: if the
+  helper dies, it writes them by path, or, for a file over 2 MiB or with no path left, the descriptor's next call throws
+  `EIO`. It waits for the helper every 8 MiB, so the queue cannot grow without end.
+- **Order with the other calls.** A call by path waits for the writes posted under that path (`page-hooks.ts`); a rename
+  or a removal first makes the helper hold every open file, which then stays readable.
+- **Leaving.** On `pagehide` the page waits for what it posted, then tells the helper to end once its queue is empty.
+- **Without the helper** a file of 2 MiB or less is held whole and written back by path at the end of each microtask and
+  before any other call that could see it. It moves to the helper once one is up.
+- **The callback family** on the same descriptor keeps its own handle; `besidePageFile` waits for the posted writes before
+  each of its calls and drops the cache after one that changes the file.
+  `writeSync` at the cursor goes after the `write` calls still unanswered. Before the helper is up, on a descriptor of
+  `fs.open`, a `write` still unanswered and a `writeSync` behind it reach the disk by two routes, and the whole-file
+  write of the second can replace the bytes of the first; a program that awaits its writes is not affected.

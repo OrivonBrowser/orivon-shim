@@ -24,9 +24,12 @@ import { loadProgram } from '../child-process/program.js'
 import { spawn } from '../child-process/spawn.js'
 import { runSpawnSync, type SpawnSyncRequest } from '../child-process/spawn-sync.js'
 import { setOrivon } from '../orivon-global.js'
+import { childThreads } from './hosted-workers.js'
 import { createChildWorker } from './launch.js'
 import { serveOrivon } from './orivon-server.js'
 import { toWireError } from './protocol.js'
+import { PipeWriter } from './stdin-pipe.js'
+import { hasSharedMemory } from './sync-channel.js'
 import type { FromWorker, SpawnStart, StreamName, ToWorker } from './protocol.js'
 import type { HostForkStart, HostStart, StartChildMessage, ToHostChild } from './host-protocol.js'
 
@@ -133,7 +136,8 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
   // but nothing more is ever posted back to a port nobody reads any more.
   let orphaned = false
   let disposed = false
-  const disposeOnce = (): void => { if (disposed) return; disposed = true; void server.dispose() }
+  const threads = start.type === 'fork' ? childThreads() : undefined
+  const disposeOnce = (): void => { if (disposed) return; disposed = true; threads?.end(); void server.dispose() }
 
   // A child sends its next chunk of a stream only once it is acked
   // (../worker/parent.ts's OutputAcks) -- the page's own OutputStream is what
@@ -170,17 +174,24 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
     port.close()
   }
 
+  // A SharedArrayBuffer cannot cross from the page, so a child run here reads a pipe this host fills.
+  const input = hasSharedMemory() ? new PipeWriter() : undefined
+  const endInput = (): void => { if (input === undefined) worker.postMessage({ type: 'stdin-end' }); else input.end() }
+
   const dispatch = (message: ToHostChild): void => {
     if (message.type === 'terminate') {
       worker.terminate()
       disposeOnce()
+      input?.close()
       return
     }
-    worker.postMessage(message)
+    if (input !== undefined && message.type === 'stdin') input.write(message.data)
+    else if (message.type === 'stdin-end') endInput()
+    else worker.postMessage(message)
   }
   const disconnect = (): void => {
     orphaned = true
-    worker.postMessage({ type: 'stdin-end' })
+    endInput()
     if (start.type === 'fork') worker.postMessage({ type: 'disconnect' })
     // Unblocks a write already waiting on an ack the page can no longer send.
     ackOutput('stdout')
@@ -199,7 +210,10 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
   // agree on.
   port.addEventListener('close', disconnect)
 
-  worker.postMessage({ ...base, orivon: orivonChannel.port2 } as ToWorker, [orivonChannel.port2, ...extra])
+  worker.postMessage(
+    { ...base, ...(input === undefined ? {} : { stdinPipe: input.buffer }), orivon: orivonChannel.port2, ...(threads === undefined ? {} : { threadMaker: threads.port }) } as ToWorker,
+    [orivonChannel.port2, ...(threads === undefined ? [] : [threads.port]), ...extra]
+  )
 
   // Replays whatever the page sent (or the close it sent no message for)
   // while the Worker above did not exist yet -- this file's own header.

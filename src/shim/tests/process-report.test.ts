@@ -240,10 +240,10 @@ describe('process.report.writeReport()', () => {
   it('names the file report.<date>.<time>.<pid>.0.<sequence>.json when none is given, and puts it in the directory set', () => {
     const { page, written } = withFiles()
     const first = page.report.writeReport()
-    expect(first).toMatch(/^report\.\d{8}\.\d{6}\.1\.0\.001\.json$/)
+    expect(first).toMatch(new RegExp(`^report\\.\\d{8}\\.\\d{6}\\.${String(page.pid)}\\.0\\.001\\.json$`))
     page.report.directory = '/out/'
     const second = page.report.writeReport({})
-    expect(second).toMatch(/^report\.\d{8}\.\d{6}\.1\.0\.002\.json$/)
+    expect(second).toMatch(new RegExp(`^report\\.\\d{8}\\.\\d{6}\\.${String(page.pid)}\\.0\\.002\\.json$`))
     page.report.filename = 'named.json'
     expect(page.report.writeReport()).toBe('named.json')
     expect(written.map((file) => file.path)).toEqual([first, `/out/${second}`, '/out/named.json'])

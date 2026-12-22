@@ -10,7 +10,7 @@ import { Worker } from '../child-process/thread.js'
 import { markAsUncloneable, refuseUncloneable } from '../uncloneable.js'
 import { isMarkedAsUntransferable, markAsUntransferable } from '../untransferable.js'
 import { environmentDataOf } from '../worker/environment-data.js'
-import { NodeMessagePort, createMessageChannel, receiveMessageOnPort, wrapPort } from '../worker/node-port.js'
+import { NodeMessagePort, createMessageChannel, enableSynchronousPorts, receiveMessageOnPort, wrapPort } from '../worker/node-port.js'
 import { wrapPortsDeep } from '../worker/deep-ports.js'
 import type { ThreadResourceLimits } from '../worker/protocol.js'
 import { createPostMessageToThread, installRootRouter } from '../worker/thread-messages.js'
@@ -18,6 +18,8 @@ import { WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from '../worker/symb
 import { nodeModule } from './module-proxy.js'
 import { moveMessagePortToContext } from './vm-port.js'
 import { lockManager } from './worker-locks.js'
+// The page's `BroadcastChannel`, which this module's extends, gets Node's `ref` and `unref`.
+import '../node-globals/ports.js'
 
 const registered = (globalThis as unknown as Record<symbol, WorkerThreadsGlobals | undefined>)[WORKER_THREADS_SYMBOL]
 // The copy the runtime imports for a run-time `require`, ahead of the thread's own module, leaves the thread's ports to
@@ -26,6 +28,9 @@ const deferred = registered?.deferPorts === true
 // This copy of the package is the one the thread's code runs on: every port the runtime hands it is wrapped by this
 // copy's node-port.ts, so `parentPort` is this `MessagePort`. The first copy to load decides; a thread has no more.
 if (registered !== undefined && !deferred) registered.ports ??= { wrapPort, wrapPortsDeep }
+// A realm that has this module can ask for a message while its thread is blocked: its ports take shared memory with them
+// (../worker/port-mailbox.ts), set before any port is made or read.
+enableSynchronousPorts()
 
 export { Worker }
 export const threadId = registered?.threadId ?? 0

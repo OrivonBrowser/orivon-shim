@@ -2,7 +2,7 @@
 // decapsulated by the other (RSA's RSASVE and RFC 9180's DHKEM over P-256, P-384, P-521 and X25519); a ciphertext Node
 // accepts or rejects, the page accepts or rejects, with the same shared key; each call that fails, fails with Node's class,
 // code and message, thrown at the call or handed to the callback where Node does it there. A key type the page cannot
-// hold (X448, ML-KEM, ...) is refused by name where the key is read.
+// hold (P-224) is refused by name where the key is read. X448 and ML-KEM keys are crypto-pq.test.ts's.
 
 import * as nodeCrypto from 'node:crypto'
 import { promisify } from 'node:util'
@@ -260,10 +260,11 @@ describe('arguments and errors', () => {
     expect([shim.encapsulate.length, shim.decapsulate.length, shim.encapsulate.name, shim.decapsulate.name]).toEqual([real.encapsulate.length, real.decapsulate.length, real.encapsulate.name, real.decapsulate.name])
   })
 
-  it('refuses a CryptoKey by name', async () => {
-    const cryptoKey = await nodeCrypto.webcrypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])
-    for (const call of [() => shim.encapsulate(cryptoKey.publicKey), () => shim.decapsulate(cryptoKey.privateKey, Buffer.alloc(1)), () => shim.encapsulate({ key: cryptoKey.publicKey })]) {
-      expect(outcome(call)).toMatch(/OrivonShimError|CryptoKey/)
+  it('takes a CryptoKey of crypto.webcrypto.subtle, alone or in an object', async () => {
+    const own = page.webcrypto.subtle
+    const pair = await own.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']) as CryptoKeyPair
+    for (const [open, sealed] of [[pair.privateKey, shim.encapsulate(pair.publicKey as never)!], [{ key: pair.privateKey }, shim.encapsulate({ key: pair.publicKey } as never)!]] as const) {
+      expect(Buffer.from(shim.decapsulate(open as never, sealed.ciphertext)!)).toEqual(Buffer.from(sealed.sharedKey))
     }
   })
 })
@@ -327,23 +328,11 @@ describe('callbacks', () => {
 
 describe('keys the page cannot hold', () => {
   const unheld: ReadonlyArray<readonly [string, string, nodeCrypto.KeyPairKeyObjectResult]> = [
-    ['X448', 'x448', nodeCrypto.generateKeyPairSync('x448')],
-    ['Ed448', 'ed448', nodeCrypto.generateKeyPairSync('ed448')],
     ['P-224', 'ec', nodeCrypto.generateKeyPairSync('ec', { namedCurve: 'secp224r1' })]
   ]
   it.each(unheld)('%s is refused by name where the key is read', (_label, _type, pair) => {
     for (const call of [() => shim.encapsulate(pemOf(pair.publicKey)), () => shim.decapsulate(pemOf(pair.privateKey), Buffer.alloc(8))]) {
       expect(outcome(call)).toMatch(/^throws OrivonShimError /)
     }
-  })
-})
-
-describe('a key type OpenSSL has a KEM for and the page cannot read', () => {
-  it('ML-KEM fails where createPublicKey and createPrivateKey fail, before any KEM is tried', () => {
-    const pair = nodeCrypto.generateKeyPairSync('ml-kem-768' as never) as unknown as nodeCrypto.KeyPairKeyObjectResult
-    const [publicPem, privatePem] = [pemOf(pair.publicKey), pemOf(pair.privateKey)]
-    expect(outcome(() => shim.encapsulate(publicPem))).toBe(outcome(() => shim.createPublicKey(publicPem)))
-    expect(outcome(() => shim.decapsulate(privatePem, Buffer.alloc(8)))).toBe(outcome(() => shim.createPrivateKey(privatePem)))
-    expect(outcome(() => shim.encapsulate(publicPem))).toMatch(/^throws Error ERR_OSSL_UNSUPPORTED /)
   })
 })

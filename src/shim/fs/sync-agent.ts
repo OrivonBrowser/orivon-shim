@@ -1,0 +1,295 @@
+// The page's synchronous calls past what its blocking channel carries: a file over 2 MiB, and a tree the browser will
+// not measure in one call. The channel is seven calls by path, each answered at once, so the work is handed to something
+// that runs while the page does not return to its event loop, and the page spins until it sees the result:
+//
+// - a helper, a child forked in the app's child host (sync-agent-worker.js), which answers in a reply file;
+// - for a write with no helper yet, `orivon.fs.writeFile` of a temporary name, posted and never awaited, then renamed
+//   once `stat` shows it whole.
+//
+// The helper is forked when something first asks for it, so a page that never needs it forks nothing, and it can answer
+// only after the page has returned to its event loop once since (starting a child needs a turn). A program that needs it
+// on its first lines is held until it can: the plugin puts that wait before the entry (sync-hold.ts). README.md, "Large
+// files on the page".
+
+import { createRemoteWorker, hasChildHost } from '../child-process/host-client.js'
+import { getOrivon } from '../orivon-global.js'
+import { VIRTUAL_ROOT } from '../virtual-root.js'
+import type { FromWorker, ToWorker, WorkerLike } from '../worker/protocol.js'
+import type { SyncOrivonFs } from './sync-orivon.js'
+
+/** The browser's cap on one synchronous read or write of the page. */
+export const PAGE_CAP = 2 * 1024 * 1024
+/** A reply file's header, and what is left of one synchronous read for the bytes after it. */
+const HEADER = 12
+const PART = PAGE_CAP - HEADER
+/** The name `shimAssets()` gives the helper's file, beside the bundle. */
+export const AGENT_FILE = 'orivon-shim-sync-agent.js'
+const FOLDER = '.orivon-shim-sync'
+
+/** How long a request may go unanswered before the helper is taken for gone: a minute, and a second for each MiB it carries. */
+const answerWait = (bytes: number): number => 60_000 + bytes / 1024
+/** How long a posted write may take to show its temporary file, and to stop growing, before it is taken for refused. */
+const APPEAR_MS = 3000
+const STALL_MS = 30_000
+const POSTS = 3
+
+type Op = { readonly op: 'read', readonly path: string, readonly position: number, readonly length: number }
+| { readonly op: 'write', readonly path: string, readonly data: Uint8Array }
+| { readonly op: 'rm', readonly path: string }
+
+interface Agent {
+  worker: WorkerLike
+  readonly name: string
+  ready: boolean
+  dead: boolean
+  seq: number
+  readonly started: Promise<void>
+}
+
+let agent: Agent | undefined
+let noted = false
+
+/** The script holding this code, read while it runs: by the time the helper is first wanted another script may be. */
+const SCRIPT = (globalThis as { document?: { currentScript?: { src?: string } | null } }).document?.currentScript?.src
+
+export function spin (ms: number): void {
+  const end = performance.now() + ms
+  while (performance.now() < end) { /* a page's main thread may not wait any other way */ }
+}
+
+const token = (): string => Math.random().toString(36).slice(2, 10)
+
+/** The helper's file: beside the script that holds this code, else at the origin's root. */
+function agentUrls (): readonly string[] {
+  const page = (globalThis as { document?: { baseURI?: string } }).document
+  const beside = new URL(AGENT_FILE, SCRIPT || page?.baseURI || globalThis.location.href)
+  const root = new URL(`/${AGENT_FILE}`, globalThis.location.origin)
+  const sameOrigin = beside.origin === globalThis.location.origin
+  return sameOrigin && beside.href !== root.href ? [beside.href, root.href] : [root.href]
+}
+
+function send (current: Agent, message: unknown): void {
+  current.worker.postMessage({ type: 'ipc', message } as ToWorker)
+}
+
+/** Starts the helper at the first of `urls` that answers; resolves once it can be asked, or once none can. */
+function launch (urls: readonly string[], name: string, create: (url: string) => WorkerLike): Agent {
+  let settle = (): void => {}
+  const current: Agent = { worker: undefined as unknown as WorkerLike, name, ready: false, dead: false, seq: 0, started: new Promise<void>((resolve) => { settle = resolve }) }
+  const attempt = (index: number): void => {
+    const url = urls[index]!
+    const worker = create(url)
+    current.worker = worker
+    let settled = false
+    const gone = (): void => {
+      if (settled) { current.dead = true; return }
+      settled = true
+      if (index + 1 < urls.length) { attempt(index + 1); return }
+      current.dead = true
+      settle()
+    }
+    worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
+      if (data.type === 'ipc' && (data.message as { ready?: boolean } | null)?.ready === true) {
+        settled = true
+        current.ready = true
+        settle()
+      } else if (data.type === 'failed' || data.type === 'exit') gone()
+    }
+    send(current, { op: 'hello', name })
+  }
+  attempt(0)
+  return current
+}
+
+/** Starts the helper, once, in a page that has a child host. Anywhere else there is none to start. */
+export function startSyncAgent (create?: (url: string) => WorkerLike): void {
+  if (agent !== undefined) return
+  if (create === undefined) {
+    if (typeof (globalThis as { document?: unknown }).document === 'undefined' || !hasChildHost()) return
+    create = (url) => createRemoteWorker({ type: 'fork', url, argv: ['node', new URL(url).pathname], env: {}, cwd: VIRTUAL_ROOT, serialization: 'advanced' })
+    globalThis.addEventListener?.('pagehide', (event) => { pageHiding((event as PageTransitionEvent).persisted) })
+  }
+  // With no location to resolve against (a test), the plain name.
+  agent = launch((globalThis as { location?: unknown }).location === undefined ? [`/${AGENT_FILE}`] : agentUrls(), token(), create)
+}
+
+const hiding: Array<() => void> = []
+
+/** `run` while the page can still block, before it goes: what it posted is not yet on the disk. */
+export function onPageHiding (run: () => void): void { hiding.push(run) }
+
+export function pageHiding (persisted: boolean): void {
+  for (const run of hiding) {
+    try { run() } catch (error) { console.error('orivon shim sync helper:', error) }
+  }
+  // The child outlives its page while another page of the app is open, so the page ends its own. It is told to end, not
+  // ended: it still has to work through what was posted to it.
+  if (!persisted && agent !== undefined) send(agent, { op: 'bye' })
+}
+
+/** The helper that can be asked now, as an identity: a descriptor's handle belongs to the one that opened it. */
+export function readyAgent (): object | undefined { return usable() }
+
+export function askAgent (twin: SyncOrivonFs, request: object, bytes: number): Uint8Array {
+  const current = usable()
+  if (current === undefined) throw orivonError('internal', 'the synchronous helper is not running', 'EIO')
+  return ask(twin, current, request as Op, bytes)
+}
+
+/** A message the page does not wait for. */
+export function postAgent (message: object): void {
+  const current = usable()
+  if (current !== undefined) send(current, message)
+}
+
+export function stopSyncAgent (): void {
+  agent?.worker.terminate()
+  agent = undefined
+}
+
+/** Resolves once the helper can be asked, or once it is known that it cannot: a program then meets the page's own limits. */
+export async function syncAgentReady (): Promise<void> {
+  startSyncAgent()
+  await agent?.started
+}
+
+/**
+ * Records that the site holds a file over the page's cap, so that the next load is held until the helper is up. A
+ * program whose own code names a call that reads such a file also gets the helper now.
+ */
+export function noteLarge (): void {
+  if ((globalThis as Record<symbol, unknown>)[Symbol.for('orivon.shim.sync-names')] === true) startSyncAgent()
+  if (noted) return
+  noted = true
+  void (async () => {
+    const fs = getOrivon().fs
+    await fs.mkdir(FOLDER, { recursive: true })
+    await fs.writeFile(`${FOLDER}/large`, new Uint8Array(0))
+  })().catch(() => { noted = false })
+}
+
+// What the hold before an entry calls (sync-hold.ts), which imports nothing of the shim: in a built Electron app the
+// helper's code is the runtime's and the hold is the app bundle's.
+;(globalThis as Record<symbol, unknown>)[Symbol.for('orivon.shim.sync-ready')] = syncAgentReady
+
+function orivonError (code: string, message: string, platformCode?: string): Error {
+  return Object.assign(new Error(message), { name: 'OrivonError', code, ...(platformCode === undefined ? {} : { platformCode }) })
+}
+
+/** One request, and the reply file polled until it carries that request's number. */
+function ask (twin: SyncOrivonFs, current: Agent, request: Op, bytes: number): Uint8Array {
+  const seq = ++current.seq
+  send(current, { seq, ...request })
+  const path = `${FOLDER}/${current.name}/reply`
+  const deadline = performance.now() + answerWait(bytes)
+  for (let gap = 2; ; gap = Math.min(gap * 1.5, 20)) {
+    spin(gap)
+    let reply: Uint8Array | undefined
+    try {
+      reply = twin.readFile(path)
+    } catch (error) {
+      // A refused poll is asked again at the next turn of the loop.
+      if ((error as { code?: unknown }).code !== 'limit') throw error
+    }
+    if (reply !== undefined && reply.length >= HEADER) {
+      const view = new DataView(reply.buffer, reply.byteOffset, reply.byteLength)
+      const length = view.getUint32(8)
+      if (view.getUint32(0) === seq && reply.length >= HEADER + length) {
+        const body = reply.subarray(HEADER, HEADER + length)
+        if (view.getUint32(4) === 0) return body
+        const error = JSON.parse(new TextDecoder().decode(body)) as { code?: string, platformCode?: string, message?: string }
+        throw orivonError(error.code ?? 'internal', error.message ?? 'the synchronous helper failed', error.platformCode)
+      }
+    }
+    if (performance.now() > deadline) {
+      current.dead = true
+      throw orivonError('internal', 'the synchronous helper stopped answering', 'EIO')
+    }
+  }
+}
+
+const usable = (): Agent | undefined => agent !== undefined && agent.ready && !agent.dead ? agent : undefined
+
+/** The whole of a file of `size` bytes, in parts, or `undefined` where there is no helper to ask. */
+export function readLarge (twin: SyncOrivonFs, path: string, size: number): Uint8Array | undefined {
+  noteLarge()
+  const current = usable()
+  if (current === undefined) { startSyncAgent(); return undefined }
+  const out = new Uint8Array(size)
+  let position = 0
+  while (position < size) {
+    const length = Math.min(PART, size - position)
+    const part = ask(twin, current, { op: 'read', path, position, length }, length)
+    out.set(part, position)
+    position += part.length
+    // Shorter than asked: the file shrank since its `stat`.
+    if (part.length < length) return out.subarray(0, position)
+  }
+  return out
+}
+
+/** A write posted to the browser and watched by `stat`: an error of it is never seen, only that the file does not come. */
+function postedWrite (twin: SyncOrivonFs, path: string, data: Uint8Array): void {
+  const part = `${path}.orivon-shim-${token()}.part`
+  const sizeOf = (): number => {
+    try {
+      return twin.stat(part).size
+    } catch (error) {
+      const code = (error as { code?: unknown }).code
+      if (code === 'notFound' || code === 'limit') return -1
+      throw error
+    }
+  }
+  let posts = 0
+  let size = -1
+  let changed = performance.now()
+  const post = (): void => {
+    posts += 1
+    changed = performance.now()
+    void getOrivon().fs.writeFile(part, data).catch(() => {})
+  }
+  post()
+  for (let gap = 2; size !== data.length; gap = Math.min(gap * 1.5, 20)) {
+    spin(gap)
+    const now = sizeOf()
+    if (now !== size) { size = now; changed = performance.now(); continue }
+    const quiet = performance.now() - changed
+    if (size < 0 && quiet > APPEAR_MS + data.length / 100_000 && posts < POSTS) post()
+    else if (quiet > (size < 0 ? APPEAR_MS + data.length / 100_000 : STALL_MS)) {
+      try { twin.rm(part) } catch { /* it never came */ }
+      throw orivonError('internal', 'the file could not be written: the browser refused it, as past the storage quota', 'ENOSPC')
+    }
+  }
+  twin.rename(part, path)
+}
+
+function isFolder (twin: SyncOrivonFs, path: string): boolean {
+  try {
+    return twin.stat(path).isDirectory
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 'notFound') return false
+    throw error
+  }
+}
+
+export function writeLarge (twin: SyncOrivonFs, path: string, data: Uint8Array): void {
+  // Asked before either route: the browser's asynchronous write makes a missing folder, which Node's does not, and a
+  // posted write reports no error at all.
+  const slash = path.lastIndexOf('/')
+  if (slash > 0) twin.stat(path.slice(0, slash))
+  if (isFolder(twin, path)) throw orivonError('invalid', 'illegal operation on a directory', 'EISDIR')
+  noteLarge()
+  startSyncAgent()
+  const current = usable()
+  if (current === undefined) postedWrite(twin, path, data)
+  else ask(twin, current, { op: 'write', path, data }, data.length)
+}
+
+/** Removes a tree the browser will not measure in one call; false where there is no helper to ask. */
+export function removeLarge (twin: SyncOrivonFs, path: string): boolean {
+  noteLarge()
+  const current = usable()
+  if (current === undefined) { startSyncAgent(); return false }
+  ask(twin, current, { op: 'rm', path }, 0)
+  return true
+}
