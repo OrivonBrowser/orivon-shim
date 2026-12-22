@@ -212,6 +212,10 @@ A string that reads as a negative number names a pipe there, as in Node.
 
 ### `dns`: the result order, the address resolvers and the constants
 
+**[`dgram-connect.ts`](dgram-connect.ts) is `connect`, `disconnect` and `remoteAddress`.** The browser has no connected
+UDP socket, so the peer is held beside the socket: a send goes to it, a datagram from anyone else is dropped before
+`'message'`, and the calls Node refuses in either state are refused with Node's errors.
+
 **[`dns-lookup.ts`](dns-lookup.ts) holds `lookup` and `dns.promises.lookup`** over `orivon.net.lookup`, in a file of its own: `dgram` resolves the
 name of a datagram's destination with it, a `net` connect that names a `family` or a `blockList` the name of its host, and the DNS client sends
 over `dgram` and `net`, so a `lookup` that lived in [`dns.ts`](dns.ts) beside the resolver would make them import each other, which a bundle

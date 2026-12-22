@@ -739,7 +739,7 @@
         {
           "level": "different",
           "members": ["createSocket", "Socket"],
-          "note": "`udp6` gives an IPv4 socket, and a send your permissions refuse is dropped silently. There is no multicast: `addMembership` and the other membership calls throw, and the options that tune delivery (`setTTL`, `setMulticastTTL`, `setMulticastLoopback`, `setBroadcast`, `setMulticastInterface` and the buffer sizes) do nothing. `connect` is missing.",
+          "note": "`udp6` gives an IPv4 socket, and a send your permissions refuse is dropped silently. There is no multicast: `addMembership` and the other membership calls throw, and the options that tune delivery (`setTTL`, `setMulticastTTL`, `setMulticastLoopback`, `setBroadcast`, `setMulticastInterface` and the buffer sizes) do nothing. `connect`, `disconnect` and `remoteAddress` are Node's, with the peer held by the shim: a datagram from anyone else is dropped. The `address()` of a socket connected to another device still says `0.0.0.0`, where Node says the address of the interface it uses, and a port the system picked is kept over `disconnect`, where Linux gives it up.",
           "report": "udp6 is IPv4, and a refused send is dropped",
           "absent": false
         },
