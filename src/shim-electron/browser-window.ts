@@ -418,7 +418,8 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       if (Observer !== undefined && document?.documentElement != null) {
         new Observer(titled).observe(document.documentElement, { subtree: true, childList: true, characterData: true })
       }
-      (realm as { addEventListener?: (type: string, listener: () => void) => void }).addEventListener?.('DOMContentLoaded', titled)
+      // A page with an origin of its own says its title (`isolated-page.ts`).
+      for (const type of ['DOMContentLoaded', 'orivon-title']) (realm as { addEventListener?: (type: string, listener: () => void) => void }).addEventListener?.(type, titled)
       titled()
     })
   }

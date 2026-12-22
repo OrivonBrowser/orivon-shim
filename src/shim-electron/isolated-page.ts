@@ -19,6 +19,8 @@ import { PAGE_STYLE } from './insert-css.js'
 import { HELLO, ISOLATED_ATTRIBUTE, type AgentOptions, type AskedForm, type AskedAnswer, type AskedRequest, type FromFrame, type FromRenderer, type FromTab } from './isolated-channel.js'
 import { opaqueAnswer } from './client-fetch.js'
 import { allowsOrigin, mayCross } from './cors-preflight.js'
+import { PICTURE_SOURCE, type PictureSource } from './picture-source.js'
+import { readRule } from './print-paper.js'
 import type { SchemeTable } from './protocol.js'
 import { postedForm, type PostedForm } from './served-page.js'
 import type { IpcSide, RealmGlobal } from './seams.js'
@@ -133,7 +135,7 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
   let icon: string | undefined
   let theme: string | undefined
   let hash = ''
-  const waiting = new Map<number, { resolve: (value: unknown) => void, reject: (error: unknown) => void }>()
+  const waiting = new Map<number, { api: string, resolve: (value: unknown) => void, reject: (error: unknown) => void }>()
   const sending = new Map<number, AbortController>()
   const listeners = new Map<string, Set<(event?: unknown) => void>>()
   const fire = (type: string, event?: unknown): void => {
@@ -145,11 +147,38 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
   }
   const tell = (message: FromTab, transfer: Transferable[] = []): void => { port?.postMessage(message, transfer) }
   const connected = latch()
-  const lost = (): Error => refuse('webContents.executeJavaScript', 'desktop-shell', frame.runtime === undefined
-    ? 'this page runs apart from the app, and only a page a build gave the Electron runtime can run code in it.'
+  const lost = (api: string): Error => refuse(api, 'desktop-shell', frame.runtime === undefined
+    ? 'this page runs apart from the app, and only a page a build gave the Electron runtime can be asked for anything.'
     : 'this page runs apart from the app and does not answer: it went to another address, or the browser did not load the runtime script in it.')
 
   const at = (): URL => new URL(given.address)
+  /** What the page answers to what `make` writes, for the member of `webContents` called `api`. */
+  const ask = async (api: string, make: (id: number) => FromTab): Promise<unknown> => {
+    await connected.promise
+    if (port === undefined) throw lost(api)
+    const id = ++count
+    return await new Promise((resolve, reject) => {
+      waiting.set(id, { api, resolve, reject })
+      tell(make(id))
+    })
+  }
+  /** The page's copy of itself: a text the tab draws as an image, in the size the tab knows the frame to have. */
+  const picture: PictureSource = {
+    apart: true,
+    document,
+    navigator: (tab as unknown as Window).navigator,
+    get title () { return title },
+    get url () { return page.location?.href ?? given.address },
+    scale: () => (tab as unknown as Window).devicePixelRatio || 1,
+    copy: async (paper) => {
+      const { clientWidth: width, clientHeight: height } = element
+      const given = await ask(paper === undefined ? 'webContents.capturePage' : 'webContents.printToPDF', (id) => ({ say: 'copy', id, paper }))
+      const { svg, base } = (typeof given === 'object' && given !== null ? given : {}) as { svg?: unknown, base?: unknown }
+      if (typeof svg !== 'string') throw new Error('The page answered with no copy of itself.')
+      return { svg, width, height, base: typeof base === 'string' ? base : undefined }
+    },
+    rule: async () => readRule(await ask('webContents.printToPDF', (id) => ({ say: 'rule', id })))
+  }
   const refuseFetch = async (): Promise<Response> => { throw NATIVE }
   const page = {
     location: {
@@ -166,26 +195,19 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
       hasFocus: () => document.activeElement === element && document.hasFocus()
     },
     fetch: refuseFetch,
-    eval: async (code: string): Promise<unknown> => {
-      await connected.promise
-      if (port === undefined) throw lost()
-      const id = ++count
-      return await new Promise((resolve, reject) => {
-        waiting.set(id, { resolve, reject })
-        tell({ say: 'run', id, code })
-      })
-    },
+    eval: async (code: string): Promise<unknown> => await ask('webContents.executeJavaScript', (id) => ({ say: 'run', id, code })),
     open: (address: unknown) => openOutside(tab, address),
     focus: () => { element.focus(); tell({ say: 'focus' }) },
     /** The frame prints in a task of its own: the job has begun here as it is asked for, and ends when the frame says so. */
     print: () => {
-      if (port === undefined) throw lost()
+      if (port === undefined) throw lost('webContents.print')
       fire('beforeprint')
       tell({ say: 'print' })
     },
     ...heard,
     /** The events of a page's own `navigation`, which a document with no origin does not have: `webContents` hears where the page goes by them. */
     navigation: heard,
+    [PICTURE_SOURCE]: picture,
     [PAGE_STYLE]: (css: string) => {
       const key = ++count
       void connected.promise.then(() => { tell({ say: 'style', key, css }) })
@@ -352,7 +374,7 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
   const letGo = (): void => {
     port?.close()
     port = undefined
-    for (const { reject } of waiting.values()) reject(lost())
+    for (const { api, reject } of waiting.values()) reject(lost(api))
     waiting.clear()
     for (const controller of sending.values()) controller.abort()
     sending.clear()
