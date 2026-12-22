@@ -8,13 +8,15 @@
 // never runs one.
 
 import { Buffer } from 'buffer'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { SPAWN_SYNC } from '../../worker/sync-channel.js'
 import type { SpawnSyncRequest, SpawnSyncWireResult } from '../spawn-sync.js'
 
 // The first import of a test compiles the module and everything under it, which a loaded machine takes seconds over.
 vi.setConfig({ testTimeout: 30_000 })
+// The compile is paid here: a test cut off by its own limit would go on into the next one's fake.
+beforeAll(async () => { await import('../index.js'); vi.resetModules() }, 240_000)
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 
