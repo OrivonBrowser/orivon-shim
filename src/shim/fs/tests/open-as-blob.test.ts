@@ -1,6 +1,6 @@
 // `fs.openAsBlob` over a real directory (tests/support/real-disk-fs.ts), each call run beside Node's own `node:fs` on a folder
-// of its own (Node 24.11.1). What differs is written as a difference: the shim reads the file when it is called, where
-// Node's Blob reads it when the Blob is read.
+// of its own (Node 24.11.1), with the cases of Node's test-blob-file-backed.js. The shim reads the file when it is called
+// and checks that it is unchanged when the Blob is read.
 
 import nodeFs from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -37,10 +37,10 @@ function nodeSide (): Side {
   return { openAsBlob: (path, options) => (nodeFs.openAsBlob as (...args: unknown[]) => Promise<Blob>)(path, ...(options === undefined ? [] : [options])), folder, at: (path) => join(folder, path) }
 }
 
-async function shimSide (): Promise<Side> {
+async function shimSide (twin = false): Promise<Side> {
   const made = await createRealDiskFs()
   disk = made
-  ;(globalThis as GlobalWithOrivon).orivon = made.orivon
+  ;(globalThis as GlobalWithOrivon).orivon = (twin ? { ...made.orivon, [Symbol.for('orivon.synchronous')]: { fs: made.syncFs } } : made.orivon) as Orivon
   const fs = await import('../fs.js')
   return { openAsBlob: (path, options) => (fs.openAsBlob as (...args: unknown[]) => Promise<Blob>)(path, ...(options === undefined ? [] : [options])), folder: made.root, at: (path) => path }
 }
@@ -131,32 +131,86 @@ describe('openAsBlob', () => {
   })
 })
 
+/** Reads a Blob's stream to its end, running `between` after each chunk. */
+async function drain (stream: ReadableStream<Uint8Array>, between: () => void = () => {}): Promise<number> {
+  const reader = stream.getReader()
+  let length = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return length
+    length += value.length
+    between()
+  }
+}
+
+describe('a Blob of a file that changes, as Node\'s test-blob-file-backed.js has it', () => {
+  const data = `${'a'.repeat(1000)}${'b'.repeat(2000)}`
+
+  it('reads, combines and slices as Node\'s does', async () => {
+    const answers = await both(async (side) => {
+      nodeFs.writeFileSync(join(side.folder, 'a'), data)
+      const blob = await side.openAsBlob(side.at('a'))
+      const combined = await new Blob(['hello', blob, 'world']).text()
+      const slices = await Promise.all([blob.slice(995, 1005), blob.slice(995, 1005).slice(), blob.slice(995).slice(0, 10), blob.slice(0, 1005).slice(995)].map(async (part) => await part.text()))
+      const sliced = blob.slice(10, 20)
+      return [await blob.text(), await blob.text(), combined, slices, await drain(blob.stream()), await drain(sliced.stream()), sliced.size]
+    })
+    expect(answers.shim).toEqual(answers.node)
+  })
+
+  it('fails every way of reading once the file has changed, a slice and a stream among them', async () => {
+    const answers = await both(async (side) => {
+      nodeFs.writeFileSync(join(side.folder, 'a'), data)
+      const blob = await side.openAsBlob(side.at('a'))
+      const slice = blob.slice(1, 5)
+      nodeFs.writeFileSync(join(side.folder, 'a'), `${data}abc`)
+      return await Promise.all([async () => await blob.text(), async () => await blob.arrayBuffer(), async () => await slice.text(), async () => await drain(blob.stream())].map(async (read) => (await failure(read)).text))
+    })
+    expect(answers.node).toEqual(Array(4).fill('NotReadableError 0 The blob could not be read'))
+    expect(answers.shim).toEqual(answers.node)
+  })
+
+  it('fails a stream whose file changes while it is read, and an empty Blob whose file grew', async () => {
+    const answers = await both(async (side) => {
+      nodeFs.writeFileSync(join(side.folder, 'big'), data.repeat(100))
+      nodeFs.writeFileSync(join(side.folder, 'empty'), '')
+      const big = await side.openAsBlob(side.at('big'))
+      const empty = await side.openAsBlob(side.at('empty'))
+      const during = await failure(async () => await drain(big.stream(), () => { nodeFs.writeFileSync(join(side.folder, 'big'), 'changed') }))
+      nodeFs.writeFileSync(join(side.folder, 'empty'), 'abc')
+      return [during.text, (await failure(async () => await empty.text())).text, (await failure(async () => await empty.stream().getReader().read())).text]
+    })
+    expect(answers.shim).toEqual(answers.node)
+  })
+
+  it('reads a file larger than one piece', async () => {
+    const side = await shimSide()
+    const bytes = new Uint8Array(8 * 1024 * 1024 + 100).map((_, index) => index % 251)
+    nodeFs.writeFileSync(join(side.folder, 'large'), bytes)
+    const blob = await side.openAsBlob(side.at('large'))
+    expect(Buffer.from(await blob.arrayBuffer()).equals(Buffer.from(bytes))).toBe(true)
+  })
+
+  it('throws for a path that is not there from the call itself, where the synchronous channel is', async () => {
+    const side = await shimSide(true)
+    expect(await failure(() => side.openAsBlob(side.at('missing.txt')))).toEqual({ text: 'TypeError ERR_INVALID_ARG_VALUE Unable to open file as blob', synchronous: true })
+  })
+
+  it('answers a Blob that fails when read for a folder, as Node does', async () => {
+    const run = async (side: Side): Promise<string> => {
+      nodeFs.mkdirSync(join(side.folder, 'dir'))
+      return (await failure(async () => await (await side.openAsBlob(side.at('dir'))).text())).text
+    }
+    if (HOST_IS_LINUX) expect(await run(nodeSide())).toBe('NotReadableError 0 The blob could not be read')
+    expect(await run(await shimSide())).toBe('NotReadableError 0 The blob could not be read')
+  })
+})
+
 describe('where openAsBlob differs from Node', () => {
-  it('fails for a path that is not there with Node\'s TypeError, which Node throws and the shim rejects with', async () => {
+  it('rejects for a path that is not there where there is no synchronous channel, which Node throws', async () => {
     const answers = await both(async (side) => await failure(() => side.openAsBlob(side.at('missing.txt'))))
     expect(answers.node).toEqual({ text: 'TypeError ERR_INVALID_ARG_VALUE Unable to open file as blob', synchronous: true })
     expect(answers.shim).toEqual({ text: answers.node.text, synchronous: false })
-  })
-
-  it('holds the bytes the file had when it was called, where Node\'s Blob fails to read once the file has changed', async () => {
-    const answers = await both(async (side) => {
-      nodeFs.writeFileSync(join(side.folder, 'c.txt'), 'before')
-      const blob = await side.openAsBlob(side.at('c.txt'))
-      nodeFs.writeFileSync(join(side.folder, 'c.txt'), 'after, and longer')
-      return await failure(async () => await blob.text())
-    })
-    expect(answers.node.text).toBe('NotReadableError 0 The blob could not be read')
-    expect(answers.shim.text).toBe('none')
-  })
-
-  // Node on Windows reads a folder's Blob as empty; Node on Linux, whose answer this sets the shim's beside, fails the read.
-  it.skipIf(!HOST_IS_LINUX)('rejects for a folder with the read\'s own error, where Node answers a Blob that fails when it is read', async () => {
-    const answers = await both(async (side) => {
-      nodeFs.mkdirSync(join(side.folder, 'dir'))
-      return await failure(async () => await (await side.openAsBlob(side.at('dir'))).text())
-    })
-    expect(answers.node.text).toBe('NotReadableError 0 The blob could not be read')
-    expect(answers.shim.text).toMatch(/^Error EISDIR /)
   })
 
   it('lets the platform\'s Blob normalise the type, where Node keeps what it is given', async () => {

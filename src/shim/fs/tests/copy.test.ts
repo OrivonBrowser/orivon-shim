@@ -148,7 +148,8 @@ describe('fs.copyFile', () => {
     for (const [from, to] of [['/etc/passwd', 'x'], ['a.txt', '/etc/x'], ['../a.txt', 'x'], ['a.txt', '../escaped.txt']]) {
       expect(await rejection(promises.copyFile(from!, to!)), `${from} -> ${to}`).toMatchObject({ code: 'EACCES' })
     }
-    for (const spy of spies) expect(spy).not.toHaveBeenCalled()
+    // The write before the copies leaves the shim's mark of `a.txt` (root-index.ts) to follow it, which is not a copy's call.
+    for (const spy of spies) expect(spy.mock.calls.filter((call) => !String(call[0]).startsWith('.orivon-shim-root'))).toEqual([])
   })
 
   it('copies from a picked folder into the app\'s files, the other way, and inside the pick', async () => {

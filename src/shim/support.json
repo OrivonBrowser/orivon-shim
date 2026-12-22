@@ -81,11 +81,18 @@
         {
           "level": "partial",
           "members": [
-            "accessSync", "copyFileSync", "existsSync", "mkdirSync", "mkdtempSync", "readdirSync",
-            "readlinkSync", "realpathSync", "renameSync", "rmSync", "rmdirSync", "unlinkSync"
+            "accessSync", "copyFileSync", "existsSync", "mkdirSync", "mkdtempSync", "readlinkSync",
+            "realpathSync", "renameSync", "rmSync", "rmdirSync", "unlinkSync"
           ],
-          "note": "Works on the page, where a single read or write over 2 MiB is refused. In a Worker it needs `crossOriginIsolated`. `writeFileSync` with a `flag` other than `w` needs a Worker. The limits of the callback form apply too. `readdirSync` with `withFileTypes` takes a `stat` per entry: in a Worker each one the origin's call budget refuses is asked again, but on the page's main thread, which cannot wait, the first one refused is thrown as `limit`, so a folder of more than about 200 entries fails there.",
+          "note": "Works on the page, where a single read or write over 2 MiB is refused. In a Worker it needs `crossOriginIsolated`. `writeFileSync` with a `flag` other than `w` needs a Worker. The limits of the callback form apply too.",
           "report": "a read or write over 2 MiB is refused",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["readdirSync"],
+          "note": "Lists as `readdir` does, `recursive` and `encoding` among its options. With `withFileTypes` an entry's kind is asked when it is first looked at (or is already known), so it is the kind on the disk then, not at the listing, and an entry gone by then is neither a file nor a folder. A call the origin's budget refuses is waited for, on the page too, so a large walk takes seconds. The site's root folder is listed from the names the shim has seen made or read there, at one `stat` a name, so a file another program put there is listed once something has read it. Works on the page, and in a Worker it needs `crossOriginIsolated`.",
+          "report": "a kind is asked when the entry is first looked at",
           "absent": false
         },
         {
@@ -121,7 +128,7 @@
         {
           "level": "different",
           "members": ["opendir", "opendirSync", "Dir"],
-          "note": "The folder is listed whole when it opens, and each folder inside it when its entry is read, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive`, `bufferSize` and `encoding` work as Node's do, a link is listed and never opened, and the entries are `fs.Dirent` objects. `opendirSync` takes a `stat` per entry as `readdirSync` does: on the page's main thread the first one the origin's call budget refuses is thrown as `limit`, so a folder of more than about 200 entries fails there, where `opendir` waits for the budget. A `bufferSize` Node refuses raises an error there that nothing can catch and leaves the promise pending; here the promise is rejected. A read takes its entry when it is called, and `readSync` and `closeSync` answer at once, where Node refuses them while its handle is fetching the next batch from the folder; here they are refused only while a folder met by a recursive read is being listed. A read asked after a `close()` that is waiting is rejected `ERR_DIR_CLOSED`, where Node throws it from its queue and the promise never settles. `opendirSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does.",
+          "note": "The folder is listed whole when it opens, and each folder inside it when its entry is read, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive`, `bufferSize` and `encoding` work as Node's do, a link is listed and never opened, and the entries are `fs.Dirent` objects. `opendirSync` asks an entry's kind when it is looked at, as `readdirSync` does, and waits for the origin's call budget. A `bufferSize` Node refuses raises an error there that nothing can catch and leaves the promise pending; here the promise is rejected. A read takes its entry when it is called, and `readSync` and `closeSync` answer at once, where Node refuses them while its handle is fetching the next batch from the folder; here they are refused only while a folder met by a recursive read is being listed. A read asked after a `close()` that is waiting is rejected `ERR_DIR_CLOSED`, where Node throws it from its queue and the promise never settles. `opendirSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does.",
           "report": "the folder is listed whole when it opens",
           "absent": false
         },
@@ -156,8 +163,8 @@
         {
           "level": "different",
           "members": ["readdir"],
-          "note": "Ignores `recursive`. `withFileTypes` stats each entry, a few at a time, and waits while the origin's call budget refills, so a folder of thousands of entries takes seconds; it answers the real kinds, or fails with `limit` if the browser stops admitting calls for several seconds.",
-          "report": "recursive is ignored: only one level is listed",
+          "note": "Lists as Node does, `recursive` and `encoding` among its options, in Node's order for the callback or the promise form. The site's root folder is listed from the names the shim has seen made or read there, at one `stat` a name, so a file another program put there is listed once something has read it. `withFileTypes` stats each entry, a few at a time, and waits while the origin's call budget refills, so a folder of thousands of entries takes seconds; it fails with `limit` only if the browser stops admitting calls for several seconds. With `recursive` and `encoding: 'buffer'` the callback is given the `TypeError` that Node throws where nothing can catch it.",
+          "report": "the site's root lists the names the shim has seen there",
           "absent": false
         },
         {
@@ -287,10 +294,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["glob", "globSync"],
-          "note": "Walk as Node 24 does, through `lstat` and `readdir`, matched by `minimatch` with the options Node gives it, for `cwd`, `exclude` (a function or patterns), `withFileTypes` and a list of patterns. A pattern that has to list the site's root folder fails `EACCES`, as `readdir` of it does, where Node would list it. `globSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does; it fails `ENOSYS` in a picked folder, which `glob` walks.",
-          "report": "a pattern that lists the site's root fails EACCES",
+          "note": "Walk as Node 24 does, through `lstat` and `readdir`, matched by `minimatch` with the options Node gives it, for `cwd` (the working folder by default), `exclude` (a function or patterns), `withFileTypes` and a list of patterns. The site's root folder is listed from the names the shim has seen made or read there, at one `stat` a name, so a file another program put there is listed once something has read it. `globSync` waits for the origin's call budget, works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does; it fails `ENOSYS` in a picked folder, which `glob` walks.",
+          "report": "the site's root lists the names the shim has seen there",
           "absent": false
         },
         {
@@ -329,10 +336,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["openAsBlob"],
-          "note": "The file is read when `openAsBlob` is called and the `Blob` holds its bytes, where Node's `Blob` reads the file when it is read and fails once the file has changed. A path with no file rejects with Node's `TypeError`, which Node throws; a folder rejects with the read's own error; the `Blob`'s `type` is the platform's, in lower case.",
-          "report": "the Blob holds the bytes read when it was called",
+          "note": "The file is read when `openAsBlob` is called, and reading the `Blob`, a slice or its stream first checks that its size and modification time are unchanged, failing `NotReadableError` as Node does; a rewrite of the same size within the clock's step goes unseen. Where the `Blob` is handed to the platform (`fetch`, `FormData`, another `Blob`) the bytes it holds are sent without the check, and `structuredClone` copies it where Node refuses. A path with no file throws Node's `TypeError` where the synchronous channel is, and rejects with it elsewhere. The `type` is the platform's, in lower case.",
+          "report": "the bytes are read when openAsBlob is called",
           "absent": false
         },
         {
@@ -436,8 +443,8 @@
         {
           "level": "different",
           "members": ["readdir"],
-          "note": "Ignores `recursive`. `withFileTypes` stats each entry, a few at a time, and waits while the origin's call budget refills, so a folder of thousands of entries takes seconds; it answers the real kinds, or fails with `limit` if the browser stops admitting calls for several seconds.",
-          "report": "recursive is ignored: only one level is listed",
+          "note": "Lists as Node does, `recursive` and `encoding` among its options, in the order of Node's promise form. The site's root folder is listed from the names the shim has seen made or read there, at one `stat` a name, so a file another program put there is listed once something has read it. `withFileTypes` stats each entry, a few at a time, and waits while the origin's call budget refills, so a folder of thousands of entries takes seconds; it fails with `limit` only if the browser stops admitting calls for several seconds.",
+          "report": "the site's root lists the names the shim has seen there",
           "absent": false
         },
         {
@@ -518,10 +525,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["glob"],
-          "note": "An async generator over the walk of `fs.glob`, with its options. A pattern that has to list the site's root folder rejects `EACCES`, where Node would list it.",
-          "report": "a pattern that lists the site's root fails EACCES",
+          "note": "An async generator over the walk of `fs.glob`, with its options. The site's root folder is listed from the names the shim has seen made or read there, at one `stat` a name, so a file another program put there is listed once something has read it.",
+          "report": "the site's root lists the names the shim has seen there",
           "absent": false
         }
       ]
