@@ -1,20 +1,18 @@
 // `child_process` module target (module-map.ts). A child is WebAssembly or
 // JavaScript in a Worker, never an operating-system process (ADR-0040):
 // `spawn` runs a WASI program from the app's bundle and `fork` an app
-// module. `spawnSync`/`execSync`/`execFileSync` (ADR-0016's Worker
-// amendment) work only in a Worker of a cross-origin isolated app, over its
-// own synchronous request kind (SPAWN_SYNC, worker/sync-channel.ts) -- the
-// grandchild runs on the SERVING side (spawn-sync.ts's runSpawnSync,
-// child-process/spawn.ts's launch()), never here; only this thread blocks.
-// On the page, or in a Worker with no SharedArrayBuffer, they still refuse
-// by name: the calling thread cannot wait either way.
+// module. `spawnSync`/`execSync`/`execFileSync` run the child somewhere else
+// while this thread waits: in a Worker of a cross-origin isolated app over its
+// synchronous channel (SPAWN_SYNC, worker/sync-channel.ts), served by the side
+// that started the Worker (spawn-sync.ts's runSpawnSync); on a page in its
+// synchronous helper (sync-page.ts). Elsewhere they refuse by name.
 
 import { Buffer } from 'buffer'
 import { SPAWN_SYNC } from '../worker/sync-channel.js'
 import { getOrivon } from '../orivon-global.js'
 import { refuseShim } from '../errors.js'
 import { nodeModule } from '../polyfills/module-proxy.js'
-import { splitCommand } from './command-line.js'
+import { spawnSyncOnPage } from './sync-page.js'
 import { DEFAULT_MAX_BUFFER } from './exec.js'
 import { checkUser, environmentOf, validateCommand, type SpawnOptions } from './spawn.js'
 import { readStdio, writeTo, type Redirect, type Stdio } from './stdio.js'
@@ -68,17 +66,17 @@ function deliver (bytes: Uint8Array | null, index: 1 | 2, stdio: ReturnType<type
   return null
 }
 
-/** child_process's own synchronous request (SPAWN_SYNC), or the same named refusal every *Sync export shares -- neither the page nor a Worker with no SharedArrayBuffer can block for a grandchild. */
+/** How a synchronous child is run from here: a Worker's synchronous channel (SPAWN_SYNC), or the page's helper (sync-page.ts). */
 function spawnSyncRequest (api: string, asyncApi: string): (payload: SpawnSyncRequest) => SpawnSyncWireResult {
   const fn = (getOrivon() as unknown as Record<symbol, ((payload: unknown) => unknown) | undefined>)[SPAWN_SYNC]
-  if (fn === undefined) {
-    throw refuseShim(
-      api, 'not-applicable',
-      `${api} works only in a forked child or a worker_threads.Worker of a cross-origin isolated app, ` +
-      `over the synchronous channel -- use ${asyncApi} and its callback or promise here`
-    )
-  }
-  return (payload) => fn(payload) as SpawnSyncWireResult
+  if (fn !== undefined) return (payload) => fn(payload) as SpawnSyncWireResult
+  const page = spawnSyncOnPage()
+  if (page !== undefined) return page
+  throw refuseShim(
+    api, 'not-applicable',
+    `${api} works in a page of an app tab once the shim's synchronous helper has started (import 'orivon-node-shim/sync-ready' first), ` +
+    `and in a forked child or a worker_threads.Worker of a cross-origin isolated app -- use ${asyncApi} and its callback or promise here`
+  )
 }
 
 /** A wire error as a real Error -- every field Node puts on a spawnSync failure (spawn-sync.ts's own `wireErrorOf` doc says which), not just `name`/`message`/`code`. */
@@ -138,22 +136,33 @@ function spawnSyncCore (
   }
 }
 
+/** `options.shell`, as Node applies it: the command and its arguments joined into one line that the shell runs. */
+function throughShell (command: string, args: readonly string[], shell: boolean | string | undefined): { command: string, args: string[] } {
+  if (shell === undefined || shell === false || shell === '') return { command, args: [...args] }
+  return { command: typeof shell === 'string' ? shell : '/bin/sh', args: ['-c', [command, ...args].join(' ')] }
+}
+
 export function spawnSync (command: string, argsOrOptions?: readonly string[] | SpawnSyncOptions, maybeOptions?: SpawnSyncOptions): SpawnSyncReturns {
   const args = Array.isArray(argsOrOptions) ? argsOrOptions : []
   const options = (Array.isArray(argsOrOptions) || argsOrOptions === undefined || argsOrOptions === null ? maybeOptions : argsOrOptions as SpawnSyncOptions) ?? {}
-  return spawnSyncCore('child_process.spawnSync', 'child_process.spawn', command, args.map(String), options, false)
+  validateCommand(command)
+  const run = throughShell(command, args.map(String), options.shell)
+  return spawnSyncCore('child_process.spawnSync', 'child_process.spawn', run.command, run.args, options, false)
 }
 
 export function execFileSync (file: string, argsOrOptions?: readonly string[] | SpawnSyncOptions, maybeOptions?: SpawnSyncOptions): Output | null {
   const args = Array.isArray(argsOrOptions) ? argsOrOptions : []
   const options = (Array.isArray(argsOrOptions) || argsOrOptions === undefined || argsOrOptions === null ? maybeOptions : argsOrOptions as SpawnSyncOptions) ?? {}
-  return finishOrThrow(spawnSyncCore('child_process.execFileSync', 'child_process.execFile', file, args.map(String), options, true), [file, ...args.map(String)].join(' '))
+  validateCommand(file)
+  const run = throughShell(file, args.map(String), options.shell)
+  return finishOrThrow(spawnSyncCore('child_process.execFileSync', 'child_process.execFile', run.command, run.args, options, true), [file, ...args.map(String)].join(' '))
 }
 
 export function execSync (command: string, options?: SpawnSyncOptions): Output | null {
-  const [file, ...args] = splitCommand(command)
-  if (file === undefined) throw refuseShim('child_process.execSync', 'not-applicable', "The argument 'command' cannot be empty. Received ''")
-  return finishOrThrow(spawnSyncCore('child_process.execSync', 'child_process.exec', file, args, options ?? {}, true), command)
+  validateCommand(command)
+  // As Node's: the line goes to a shell, whichever `options.shell` names.
+  const run = throughShell(command, [], typeof options?.shell === 'string' ? options.shell : true)
+  return finishOrThrow(spawnSyncCore('child_process.execSync', 'child_process.exec', run.command, run.args, options ?? {}, true), command)
 }
 
 /** execSync/execFileSync throw on a non-zero status or a signal, as Node's own do; spawnSync itself never throws for either -- only `.error` (a real spawn failure) is exceptional there. Either way the thrown error carries `pid`/`output`/`stdout`/`stderr`/`status`/`signal`, exactly as Node's own does (measured) -- not just a bare message. */

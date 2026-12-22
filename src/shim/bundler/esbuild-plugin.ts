@@ -11,6 +11,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OnResolveArgs, OnResolveResult, Plugin, PluginBuild, TransformFailure } from 'esbuild'
 import { registerLoadEnv } from './load-env.ts'
+import { registerSyncChild } from './sync-child.ts'
 import { registerOptions } from './plugin-options.ts'
 
 interface AliasTable {
@@ -479,6 +480,7 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
           return { errors }
         }
       })
+      registerSyncChild(build, () => orivonShimPlugin())
       build.onLoad({ filter: /.*/, namespace: REQUIRE_NAMESPACE }, (args) => ({
         contents: `import * as namespace from ${JSON.stringify(args.pluginData)}\nconst shaped = namespace.default\nmodule.exports = (typeof shaped === 'function' || (typeof shaped === 'object' && shaped !== null)) ? shaped : Object.assign({ __esModule: true }, namespace)\n`,
         loader: 'js',

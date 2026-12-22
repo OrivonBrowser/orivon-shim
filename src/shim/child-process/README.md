@@ -111,14 +111,20 @@ refused by name as `ENOEXEC` with `reason: 'excluded'`; anything missing is `ENO
 answer, so "is the tool installed" checks take their ordinary branch. A port whose code spawns a
 computed path ships the WebAssembly build at that path, or its bridge rewrites the path.
 
-**`spawnSync`/`execSync`/`execFileSync` work only in a Worker of a cross-origin isolated app**
-([`ADR-0016`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0016-synchronous-file-reads-are-permitted.md)'s
-amendment), over a request kind of their own on the Worker's synchronous channel
-(`spawn-sync.ts`'s `runSpawnSync`, served where a Worker's `orivon.*` already is, `spawn.ts`'s
-`launch()`) -- the grandchild runs on the SERVING side (the page, or a forked child serving its
-own nested thread) exactly as `spawn`/`execFile`/`exec` would there, and only the Worker that asked
-blocks. Elsewhere -- the page, or a Worker with no `SharedArrayBuffer` -- they still refuse by
-name: that thread cannot wait either way.
+**`spawnSync`/`execSync`/`execFileSync`** run the child somewhere else while the caller waits, through
+`spawn-sync.ts`'s `runSpawnSync` over the same `spawn` as every other child. `execSync`'s line goes to the shell, and
+`options.shell` sends the other two there, as in Node. Where the child runs:
+
+- **On a page** (`sync-page.ts`), in the synchronous file helper ([`../fs/`](../fs/), "Large files on the page"). The
+  helper runs on the browser's version of the shim, so it loads the module that runs a child (`sync-run.ts`) from
+  `orivon-shim-sync-run.js` beside its own file; the plugin writes that file into a bundle's output folder when the
+  bundle names one of the three (`../bundler/sync-child.ts`), and the site's manifest lists both in `assets`. The page
+  spins until the answer is in the helper's reply file, a `timeout` is kept by its clock too, and what Node writes to the
+  parent's streams arrives with the result. The helper has to be up, which takes one turn of the event loop.
+- **In a Worker of a cross-origin isolated app**, over its synchronous channel
+  ([`ADR-0016`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0016-synchronous-file-reads-are-permitted.md)'s
+  amendment), served by the side that started the Worker.
+- **Anywhere else** they refuse by name: that thread cannot wait.
 
 **Refused by name:** `shell`, `uid`/`gid`, a stream or descriptor as stdio, `'ipc'` in `spawn`, a
 command `exec` could run only through a shell, and a `fork` `execPath` other than the page's own. Of

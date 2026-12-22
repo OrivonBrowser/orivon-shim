@@ -466,7 +466,9 @@ page cannot wait. Three routes get past it, all while the page does not return t
   request over the child's message channel and polls the helper's reply file, whose first four bytes, written last, say
   which request it answers. A reply is at most 2 MiB, so a longer file is asked in parts. The helper's file is plain
   JavaScript with no import, because it runs on the browser's own version of the shim, not the site's: it uses only the
-  `orivon` and `process` a forked child has. A new request is a new `op` there and in `sync-agent.ts`.
+  `orivon` and `process` a forked child has. A new request is a new `op` there and in `sync-agent.ts`. A synchronous
+  child (`op` `run`) is the one that needs more than that: the helper loads it from `orivon-shim-sync-run.js` beside
+  itself ([`../child-process/`](../child-process/)), and counts in the reply file while it runs.
 - **A posted write**, before the helper is up: `orivon.fs.writeFile` of a temporary name, seen by `stat`, then renamed.
 
 The helper starts as `fs` loads in a page with a child host and ends on `pagehide`. Starting it takes a turn of the
