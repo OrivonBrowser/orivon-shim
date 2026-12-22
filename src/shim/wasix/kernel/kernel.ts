@@ -81,8 +81,15 @@ class FamilyKernel implements RunningKernel {
 
   startProcess (start: NewProcess): Process {
     if (this.#over) throw new Gone()
-    if (this.processes.size >= LIMITS.processes || this.#threadCount >= LIMITS.threads) throw fail(E.AGAIN)
-    const memory = start.memory ?? createMemory(start.program, this.options.wasm)
+    let memory: WebAssembly.Memory
+    try {
+      if (this.processes.size >= LIMITS.processes || this.#threadCount >= LIMITS.threads) throw fail(E.AGAIN)
+      memory = start.memory ?? createMemory(start.program, this.options.wasm)
+    } catch (error) {
+      // A child that never starts holds none of its maker's files: a pipe end kept here would never be seen closed.
+      void start.fds.closeAll()
+      throw error
+    }
     const process = new KernelProcess(this.#nextId++, start, memory)
     this.processes.set(process.pid, process)
     this.#first ??= process
@@ -94,6 +101,7 @@ class FamilyKernel implements RunningKernel {
         this.processes.delete(process.pid)
         start.parent?.children.delete(process)
         if (this.#first === process) this.#first = undefined
+        void start.fds.closeAll()
         throw error
       }
     }
