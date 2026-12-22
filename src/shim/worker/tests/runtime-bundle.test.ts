@@ -14,6 +14,8 @@ import { shimEsbuildPlugin } from '../../tests/support/shim-esbuild-plugin.js'
 
 const ENTRY = fileURLToPath(new URL('../runtime.ts', import.meta.url))
 const GENERATED = fileURLToPath(new URL('../runtime.generated.json', import.meta.url))
+const WASIX_ENTRY = fileURLToPath(new URL('../runtime-wasix.ts', import.meta.url))
+const WASIX_GENERATED = fileURLToPath(new URL('../runtime-wasix.generated.json', import.meta.url))
 const REPO_ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
 const SELF_LAUNCH = fileURLToPath(new URL('../launch-self.ts', import.meta.url))
 
@@ -44,9 +46,9 @@ function packageFolders (inputs: readonly string[]): string[] {
   return [...folders].sort()
 }
 
-async function bundle (): Promise<{ source: string, packages: string[], inputs: string[] }> {
+async function bundle (entry: string = ENTRY): Promise<{ source: string, packages: string[], inputs: string[] }> {
   const built = await esbuild.build({
-    entryPoints: [ENTRY],
+    entryPoints: [entry],
     bundle: true,
     platform: 'browser',
     format: 'esm',
@@ -77,6 +79,17 @@ it('runtime.generated.json is the current bundle of runtime.ts', async () => {
   const fresh = `${JSON.stringify({ source, packages })}\n`
   if (process.env.ORIVON_WRITE_WORKER_RUNTIME === '1') writeFileSync(GENERATED, fresh)
   expect(readFileSync(GENERATED, 'utf8'), 'stale: rerun with ORIVON_WRITE_WORKER_RUNTIME=1').toBe(fresh)
+}, 30_000)
+
+it('runtime-wasix.generated.json is the current bundle of runtime-wasix.ts, holding nothing the whole runtime lacks', async () => {
+  const { source, packages } = await bundle(WASIX_ENTRY)
+  const fresh = `${JSON.stringify({ source, packages })}\n`
+  if (process.env.ORIVON_WRITE_WORKER_RUNTIME === '1') writeFileSync(WASIX_GENERATED, fresh)
+  expect(readFileSync(WASIX_GENERATED, 'utf8'), 'stale: rerun with ORIVON_WRITE_WORKER_RUNTIME=1').toBe(fresh)
+  // The licence notices of a build name the packages of the whole runtime's list alone.
+  expect((await bundle()).packages).toEqual(expect.arrayContaining(packages))
+  // What makes it worth having: a Worker parses the whole script before it runs, and the whole runtime is megabytes.
+  expect(source.length).toBeLessThan(1_000_000)
 }, 30_000)
 
 it('holds no copy of its own text, and starts a thread nested in a thread from its own URL', async () => {

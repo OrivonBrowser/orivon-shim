@@ -3,9 +3,10 @@
 The package's own licence is LICENSE (MIT). This file holds the notices of the
 third-party code that the package's own source ships. Each section names the
 parts of the package it covers, where its text comes from, and the text as that
-source gives it. Paths are relative to the package root. dist/ and
-src/shim/worker/runtime.generated.json are built from the files named here, so a
-section covers what they hold of those files as well.
+source gives it. Paths are relative to the package root. dist/,
+src/shim/worker/runtime.generated.json and runtime-wasix.generated.json beside
+it are built from the files named here, so a section covers what they hold of
+those files as well.
 
 Sections 1 to 10 are Node.js's code, which this package's modules port, and the
 code of other projects that Node.js carries in the places those modules port.
@@ -13,7 +14,7 @@ Sections 11 and 12 are libraries compiled to WebAssembly inside the package.
 
 The packages this package depends on are not reproduced here: npm installs each
 of them beside this package, with its own licence. dist/ and
-src/shim/worker/runtime.generated.json inline code of those packages.
+src/shim/worker/runtime*.generated.json inline code of those packages.
 
 ------------------------------------------------------------------------------
 1. Node.js: Node.js contributors

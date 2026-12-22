@@ -17,7 +17,7 @@ const OWN_HOLDERS = ['Davide Martinico']
  * Files that hold copies of other files' notices, built from the files a section covers (NOTICE says so): their
  * copyright lines are checked against NOTICE's text, and they need no section of their own.
  */
-const BUILT_FROM_COVERED_FILES = new Set(['src/shim/worker/runtime.generated.json'])
+const BUILT_FROM_COVERED_FILES = new Set(['src/shim/worker/runtime.generated.json', 'src/shim/worker/runtime-wasix.generated.json'])
 const TEXT_EXTENSIONS = new Set(['.ts', '.js', '.mjs', '.cjs', '.json', '.md', '.txt', '.zstd'])
 
 const squash = (text: string): string => text.replace(/\s+/g, ' ').trim()
