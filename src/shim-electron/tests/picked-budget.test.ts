@@ -79,7 +79,7 @@ describe('a folder of 3,000 small files behind the call budget', () => {
     const answers = new Set(names.map((name) => codeOf(() => statPickedSync(`${path}/${name}`))))
     expect([...answers].sort()).toEqual(['EAGAIN', undefined].sort())
     expect(codeOf(() => statPickedSync(`${path}/nope`))).toBe('ENOENT')
-  }, 30_000)
+  })
 
   it('names only the folder\'s own level where the program names no synchronous file call', async () => {
     const { handle, calls } = budgetedFolder(3000, 200, 100)

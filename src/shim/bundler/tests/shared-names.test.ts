@@ -402,7 +402,7 @@ describe('a module of the runtime, in a shared bundle', () => {
     expect([...text.matchAll(/^ {2}\/\/ (orivon-shim-[a-z-]+:\S+)$/gm)].map((match) => match[1]).sort()).toEqual([
       // The program's name, which a single entry is given (program-identity.ts).
       'orivon-shim-entry:only',
-      'orivon-shim-free:process', 'orivon-shim-shared:events', 'orivon-shim-shared:path', 'orivon-shim-shared:process', 'orivon-shim-shared:string_decoder'
+      'orivon-shim-free:process', 'orivon-shim-no-wait:orivon-shim-wait', 'orivon-shim-shared:events', 'orivon-shim-shared:path', 'orivon-shim-shared:process', 'orivon-shim-shared:string_decoder'
     ])
     const ran = run([[text, 'iife']])
     expect(ran.status, ran.stderr).toBe(0)
@@ -437,7 +437,7 @@ describe('a module of the runtime, in a shared bundle', () => {
 
   it('gives electron\'s own getOrivon and ElectronShimError, which work as in a bundle that carries the module', async () => {
     const source = [
-      "import { getOrivon, ElectronShimError, nativeImage } from 'electron'",
+      "import { getOrivon, ElectronShimError, net } from 'electron'",
       "import electron from 'electron'",
       'const thrown = (run) => { try { run() } catch (error) { return error } }',
       'const missing = thrown(() => getOrivon())',
@@ -445,7 +445,7 @@ describe('a module of the runtime, in a shared bundle', () => {
       'globalThis.out = {',
       '  missing: [missing?.name, missing?.api, missing?.reason, missing instanceof ElectronShimError],',
       '  found: getOrivon() === globalThis.orivon,',
-      '  refused: thrown(() => nativeImage.createMenuSymbol()) instanceof ElectronShimError,',
+      '  refused: thrown(() => net.WebSocket()) instanceof ElectronShimError,',
       '  whole: [electron.getOrivon === getOrivon, require("electron").ElectronShimError === ElectronShimError]',
       '}'
     ].join('\n')

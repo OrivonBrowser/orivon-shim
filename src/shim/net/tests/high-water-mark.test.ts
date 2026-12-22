@@ -1,3 +1,4 @@
+// Reference: Node on Linux.
 // The high-water marks given to a connect, the same program run against Node and against the shim.
 
 import * as nodeNet from 'node:net'

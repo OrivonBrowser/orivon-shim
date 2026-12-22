@@ -67,9 +67,13 @@ if (!${MAIN}) {
   if (argv) {
     let served
     try { served = argv.length > 1 ? new URL(argv[1], globalThis.location?.origin).href : ${own} } catch {}
-    if (argv.length > 1) argv[1] = path
-    else argv.splice(0, argv.length, process.execPath || '/usr/local/bin/node', path)
-    if (served && /^https?:/.test(served)) (globalThis[Symbol.for('orivon.shim.served')] ||= new Map()).set(path, served)
+    // A fork has set argv[1] to what it was asked to run (worker/runtime-fork.ts), which stays, as in Node.
+    if (argv.length <= 1) argv.splice(0, argv.length, process.execPath || '/usr/local/bin/node', path)
+    else if (!globalThis[Symbol.for('orivon.shim.forked')]) argv[1] = path
+    if (served && /^https?:/.test(served)) {
+      const known = (globalThis[Symbol.for('orivon.shim.served')] ||= new Map())
+      known.set(path, served).set(argv[1], served)
+    }
   }
 }
 `

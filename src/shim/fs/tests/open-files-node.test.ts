@@ -1,3 +1,4 @@
+// Reference: Node on Linux.
 // What a descriptor does when calls on it are not awaited, when its file is renamed or replaced, and what `utimes` leaves
 // alone, each beside Node's own `fs` in a folder of its own.
 

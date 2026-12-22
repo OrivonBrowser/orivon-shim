@@ -1,3 +1,4 @@
+/// <reference path="./dns-packet.d.ts" />
 // The DNS client under `Resolver`: one query sent to the servers of a channel the way c-ares sends it for Node, over the
 // shim's own `dgram` (so the site's UDP permissions decide what is reached, as for any datagram) and, for an answer
 // the server marked truncated, over the shim's own `net`.

@@ -1,3 +1,4 @@
+// Reference: Node on Linux.
 // `zlib`'s gzip, deflate, raw and unzip families beside the local Node, on both codecs: the WebAssembly library, and
 // pako where a page does not compile it. Compressed output must be Node's byte for byte, and each value, error and
 // stream event must be Node's.

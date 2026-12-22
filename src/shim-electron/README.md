@@ -235,7 +235,11 @@ options on the page as a print style for one job (`print-page.ts`). `capturePage
 of an offscreen window and `printToPDF` are `contents-pictures.ts`. A page reads no pixels of itself, so the document is
 copied into an SVG image with its own style sheets (`page-picture-copy.ts`, `page-picture-style.ts`: the browser that
 lays the copy out is the one that laid out the page) and drawn on a canvas (`page-picture.ts`); a frame is drawn when
-the page changed (`frame-subscription.ts`). For paper the copy is laid out in a hidden frame (`print-pdf.ts`), cut into
+the page changed (`frame-subscription.ts`). The copy is made where the page is (`page-copy.ts`, `print-paper.ts`): here for a
+page of the app's own, and by its agent for one with an origin of its own, which answers the text over its port and reads
+what it draws as that page may (`picture-source.ts`). The tab takes that text for foreign: it draws it as an image, at the
+size it knows the frame to have, and lays it out for paper in a frame with no address, no script and nothing that loads.
+For paper the copy is laid out in a hidden frame (`print-pdf.ts`), cut into
 pages (`print-breaks.ts`) and written with its words as invisible text (`pdf-writer.ts`). `startDrag` fills the drag the browser is making
 (`start-drag.ts`), so a message sent during a `dragstart` reaches main at once (`ipc.ts`). `clone`, the crash and
 device emulation are `contents-life.ts` and `device-emulation.ts`.
@@ -266,6 +270,14 @@ with `support-row.ts` for the shape of a row and `support-rows/shared.ts` for se
 
 **What the shim itself draws goes in one layer (`page-layer.ts`)**, a leaf any part may use: see Design notes, "page
 layer".
+
+**Smaller parts, by what they serve** (each file's header says what it does):
+
+- Windows and views: `browser-view.ts`, `window-members.ts`, `window-properties.ts`, `full-screen.ts`, `page-seat.ts`, `contents-picture-options.ts`.
+- `webContents` and frames: `contents-members.ts`, `contents-properties.ts`, `web-contents-events.ts`, `navigation-history.ts`, `edit-commands.ts`, `find-in-page.ts`, `input-events.ts`, `insert-css.ts`, `page-audio.ts`, `page-frames.ts`, `frame-ids.ts`, `web-frame.ts`, `web-frame-main.ts`, `js-call-stack.ts`, `net-emulation.ts`, `held-script.ts`, `isolated-agent.ts`, `isolated-channel.ts`, `document-starting.ts`, `error-overlay.ts`.
+- `app`, `session` and the system: `app-session-members.ts`, `session-preloads.ts`, `protocol-source.ts`, `resolve-host.ts`, `downloads-watch.ts`, `spell-words.ts`, `gpu-info.ts`, `resource-usage.ts`, `native-theme.ts`, `platform-exports.ts`, `beep.ts`, `clipboard-item.ts`, `desktop-capturer.ts`, `context-bridge.ts`, `web-utils.ts`.
+- `cdp/` answers `webContents.debugger`'s protocol calls, `extensions/` runs `session.loadExtension`, `support-rows/`
+  holds the `electron` rows of `support.json`, and `generated/` the export names and refusal stand-ins.
 
 **What Electron does where its type file does not say is measured, and committed.** Each case of `tests/facts/*.cjs`
 runs in a real Electron (`scripts/record-electron-facts.ts`) and its answer is kept in `scripts/data/electron-facts.json`,

@@ -1,3 +1,4 @@
+import { pinNames } from '../pin-names.js'
 // `punycode` module target (module-map.ts): Node 24.11.1's own `lib/punycode.js` (punycode.js 2.1.0), with types added.
 // Node prints its DEP0040 deprecation warning here when a file outside `node_modules` requires the module; this module
 // is evaluated as an app loads, whoever asks for it, and cannot see its requirer's path, so it prints nothing.
@@ -350,4 +351,12 @@ const version = '2.1.0'
 export { decode, encode, toASCII, toUnicode, ucs2, version }
 
 /** Define the public API, its members in the order Node lists them. */
-export default { version, ucs2, decode, encode, toASCII, toUnicode }
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames({ version, ucs2, decode, encode, toASCII, toUnicode }, {
+  decode: 'decode',
+  encode: 'encode',
+  toASCII: 'toASCII',
+  toUnicode: 'toUnicode',
+  'ucs2.decode': 'ucs2decode',
+  'ucs2.encode': 'ucs2encode'
+})

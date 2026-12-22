@@ -56,5 +56,5 @@ describe('commands, editor, files, history and completion, beside Node 24.11.1',
     const shim = await inShim(session)
     expect(withoutFrames(shim)).toEqual(withoutFrames(node))
     expect(node.out.length + node.log.length).toBeGreaterThan(0)
-  }, 30000)
+  })
 })

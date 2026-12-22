@@ -199,7 +199,8 @@ export class NodeFileHandle extends EventEmitter {
     const fd = opened.fd ?? takeDescriptor()
     const handle = new NodeFileHandle(fd, asynchronous ?? handleOverBlocking(blocking as SyncFileHandleWire), cursor, isRoot)
     const file: OpenFile = { fd, path, flags, cursor, handle, blocking, refused, blockingClosed: false, device }
-    handle.file = file
+    // Not enumerable: the record holds the handle, and `inspect` would print every FileHandle as a circular reference.
+    Object.defineProperty(handle, 'file', { value: file, writable: true, enumerable: false })
     openFiles.set(fd, file)
     return file
   }

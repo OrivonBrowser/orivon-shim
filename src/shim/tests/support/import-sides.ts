@@ -3,8 +3,9 @@
 // once at its top.
 
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterAll, beforeAll, expect } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import Module from '../../polyfills/module.js'
@@ -68,9 +69,15 @@ export function importSides (): { compare: (scenario: Scenario) => Promise<unkno
     const asFile = compileImports.from!(`${VIRTUAL_ROOT}/${folder}/scenario.mjs`)
     const shim = await run(asFile, at, surface.register, surface.registerHooks)
 
-    const scrub = (text: string, base: string): unknown => JSON.parse(text.split(base).join('<root>'))
-    const seen = scrub(JSON.stringify(shim), `${VIRTUAL_ROOT}/${folder}`)
-    expect(seen).toEqual(scrub(node, root))
+    // Each side's folder, as a URL and as a path, reads `<root>`, and what follows it is written with `/`. Node names
+    // the folder behind a linked one (macOS's temporary folder), and on Windows writes a path with backslashes.
+    const scrub = (text: string, url: string, path: string): unknown => JSON.parse(text.split(url).join('file://<root>')
+      .split(JSON.stringify(path).slice(1, -1)).join('<root>')
+      .replace(/<root>[^"' ]*/g, (below) => below.replace(/\\\\/g, '/')))
+    const virtual = `${VIRTUAL_ROOT}/${folder}`
+    const real = realpathSync(root)
+    const seen = scrub(JSON.stringify(shim), `file://${virtual}`, virtual)
+    expect(seen).toEqual(scrub(node, pathToFileURL(real).href, real))
     return seen
   }
 

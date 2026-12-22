@@ -94,7 +94,7 @@ function besideNode (cases: Record<string, string>): void {
   it('runs the cases', async () => {
     node = inNode(cases)
     page = await inPage(cases)
-  }, 30_000)
+  })
   for (const name of Object.keys(cases)) {
     it(name, () => { expect(page[name]).toEqual(asLinuxOutcome(node[name])) })
   }

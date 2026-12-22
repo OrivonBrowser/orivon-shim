@@ -52,7 +52,8 @@ async function run (command: string, args: readonly string[] = [], options: Spaw
 }
 
 describe('a system program by its path', () => {
-  it('runs as spawn and exec find it', async () => {
+  // The stand-in disk is the host's.
+  it.skipIf(process.platform === 'win32')('runs as spawn and exec find it', async () => {
     expect(await run('/bin/sh', ['-c', 'command -v sh ls; test -x /usr/bin/env && test -d /usr/bin && [ -e /usr/local/bin/node ] && echo yes; command -v node; node --version'])).toEqual({ out: `/usr/bin/sh\n/usr/bin/ls\nyes\n/usr/local/bin/node\n${process.version}\n`, code: 0 })
     expect((await run('/usr/bin/which', ['bash'])).code).toBe(0)
     expect((await run('/usr/bin/env', ['sh', '-c', 'echo through-env'])).out).toBe('through-env\n')

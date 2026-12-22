@@ -212,7 +212,8 @@ describe.each([['with the helper', true], ['without the helper', false]] as cons
     expect(onDisk()).toEqual({ integrity: 'ok', rows: 101 })
   })
 
-  it('a Worker writing the same database at once loses no row of either', async () => {
+  // The stand-in disk is the host's, and Windows refuses to replace an open file.
+  it.skipIf(process.platform === 'win32')('a Worker writing the same database at once loses no row of either', async () => {
     seed(1)
     const { DatabaseSync } = await realm(helper)
     const worker = new Worker(peer, { workerData: { root, wasmPath, path: DB, rows: 40 } })

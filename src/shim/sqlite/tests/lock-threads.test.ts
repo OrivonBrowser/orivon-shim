@@ -118,7 +118,7 @@ describe('two threads on one database file', () => {
     expect(await b.run('all', COUNT)).toEqual([{ n: 1 }])
     await b.run('exec', 'insert into t (body) values (2)')
     expect(await a.run('all', COUNT)).toEqual([{ n: 2 }])
-  }, 30_000)
+  })
 
   it('BEGIN IMMEDIATE against a writer is busy, and goes through once it commits', async () => {
     const [a, b] = await seeded()
@@ -128,7 +128,7 @@ describe('two threads on one database file', () => {
     expect(await b.run('exec', 'begin immediate')).toBeUndefined()
     expect(await b.run('all', COUNT)).toEqual([{ n: 2 }])
     await b.run('exec', 'commit')
-  }, 30_000)
+  })
 
   it('a reader beside BEGIN IMMEDIATE sees the committed rows at once', async () => {
     const [a, b] = await seeded()
@@ -136,7 +136,7 @@ describe('two threads on one database file', () => {
     expect(await b.run('all', COUNT)).toEqual([{ n: 1 }])
     await a.run('exec', 'commit')
     expect(await b.run('all', COUNT)).toEqual([{ n: 2 }])
-  }, 30_000)
+  })
 
   it('a commit is busy while another thread reads, and timeout waits it out', async () => {
     const [a, b] = await seeded()
@@ -152,7 +152,7 @@ describe('two threads on one database file', () => {
     await b.run('exec', 'commit')
     expect(await a.run('exec', 'commit')).toBeUndefined()
     expect(await waiting).toEqual([{ n: 2 }])
-  }, 30_000)
+  })
 
   it('a thread that blocks right after a statement holds nothing', async () => {
     const [a, b] = await seeded()
@@ -163,7 +163,7 @@ describe('two threads on one database file', () => {
     expect(await b.run('exec', 'insert into t (body) values (2)')).toBeUndefined()
     expect(performance.now() - from).toBeLessThan(1000)
     await blocked
-  }, 30_000)
+  })
 
   it('a thread running statement after statement lets the other in between', async () => {
     const [a, b] = await seeded()
@@ -189,7 +189,7 @@ describe('two threads on one database file', () => {
     await new Promise((resolve) => setTimeout(resolve, 300))
     expect(await b.run('exec', 'begin immediate; rollback')).toBeUndefined()
     expect(await b.run('all', COUNT)).toEqual([{ n: 1 }])
-  }, 30_000)
+  })
 
   it.each([['full'], ['off']])('a thread stopped in mid-commit (synchronous = %s) leaves a database that recovers to the old state', async (synchronous) => {
     const a = await thread()

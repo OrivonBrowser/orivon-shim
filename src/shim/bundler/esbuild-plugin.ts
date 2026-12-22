@@ -145,6 +145,8 @@ function requireWrapper (file: string): OnResolveResult {
   return { path: wrapperName(file), namespace: REQUIRE_NAMESPACE, pluginData: file }
 }
 
+/** The namespace of the empty module `inject` gets where nothing names `Atomics.wait`. */
+const NO_WAIT = 'orivon-shim-no-atomics-wait'
 const ATOMICS_WAIT = join(SHIM_DIR, 'polyfills', 'atomics-wait.ts')
 
 /** Specifiers a port imports by a name of the shim's own choosing. */
@@ -166,9 +168,9 @@ const PACKAGE_REPLACEMENTS: Readonly<Record<string, string>> = {
 export function shimAssets (): readonly { readonly name: string, readonly path: string }[] {
   return [
     { name: 'sqlite3.wasm', path: join(shimPackageDir('@sqlite.org/sqlite-wasm'), 'dist', 'sqlite3.wasm') },
-    { name: 'orivon-shim-sync-agent.js', path: join(SHIM_DIR, 'fs', 'sync-agent-worker.js') },
     // What `node -e` and a script of the site's folder run in (child-process/node-program.ts).
-    { name: 'orivon-node.js', path: join(SHIM_DIR, 'child-process', 'node-runner.js') }
+    { name: 'orivon-node.js', path: join(SHIM_DIR, 'child-process', 'node-runner.js') },
+    { name: 'orivon-shim-sync-agent.js', path: join(SHIM_DIR, 'fs', 'sync-agent-worker.js') }
   ]
 }
 
@@ -493,6 +495,16 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
         // The module the helper loads to run a synchronous child is built with the same plugin.
         plugin: () => orivonShimPlugin()
       })
+      // Before the source pass too: the engine is no program's file, and the Worker scripts it names for a page that asks for
+      // its own API would be bundled as the app's children. A classic script has no `import.meta`, which the engine reads to
+      // find `sqlite3.wasm` beside the bundle.
+      const format = build.initialOptions.format ?? (build.initialOptions.platform === 'node' ? 'cjs' : 'iife')
+      if (build.initialOptions.bundle === true) {
+        build.onLoad({ filter: /[\\/]@sqlite\.org[\\/]sqlite-wasm[\\/]dist[\\/]index\.mjs$/, namespace: 'file' }, (args) => {
+          const source = readFileSync(args.path, 'utf8')
+          return { contents: format === 'esm' ? source : classicEngine(source), loader: 'js', resolveDir: dirname(args.path) }
+        })
+      }
       // Every change to an app's own files is a step of this one pass, in the order given.
       // An Electron app's processes are listed in its manifest and built by their own builds (`dirname`).
       const forked = options.dirname === undefined ? [registerChildModules(build, options, TABLE.virtualRoot, join(SHIM_DIR, 'child-signals-install.ts'), (each) => [orivonShimPlugin(each)]).step] : []
@@ -500,22 +512,19 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       registerSourcePass(build, PACKAGE_SOURCES, [...warned, ...optional.steps, ...forked, ...(options.dirname === undefined && options.role !== 'preload' ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : []), namedFeaturesStep(build, options.modules === 'shared', isShimTree), globalBindingsStep(build, isShimTree), requireMembersStep(build, optional.placeOf, PACKAGE_SOURCES, isShimTree), ...(context.step === undefined ? [] : [context.step])])
       build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join(SHIM_DIR, FEATURE_MODULES[args.path as keyof typeof FEATURE_MODULES]) } : undefined)
       const packageRows: Record<string, Promise<Awaited<ReturnType<PluginBuild['resolve']>>>> = {}
-      // `Atomics.wait` where the bundle names it (polyfills/atomics-wait.ts); left out of one that does not.
+      // `Atomics.wait` where the app's graph names it (polyfills/atomics-wait.ts); elsewhere an empty module stands in, so
+      // the bundle holds none of the wait. The shim's own files that wait on a page import it themselves.
       build.initialOptions.inject = [...build.initialOptions.inject ?? [], ATOMICS_WAIT]
-      build.onResolve({ filter: /[\\/]polyfills[\\/]atomics-wait\.ts$/ }, (args) => args.path === ATOMICS_WAIT ? { path: ATOMICS_WAIT, sideEffects: false } : undefined)
+      build.onResolve({ filter: /[\\/]polyfills[\\/]atomics-wait\.ts$/ }, async (args) => {
+        if (args.path !== ATOMICS_WAIT) return undefined
+        const named = build.initialOptions.bundle !== true || await context.waits()
+        return named ? { path: ATOMICS_WAIT, sideEffects: false } : { path: ATOMICS_WAIT, namespace: NO_WAIT, sideEffects: false }
+      })
+      build.onLoad({ filter: /.*/, namespace: NO_WAIT }, () => ({ contents: '', loader: 'js' }))
       build.onResolve({ filter: /^(orivon-node-shim\/(?:sqlite|sync)-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
         const shimPath = SHIM_SUBPATHS[args.path]
         return { path: shimPath ?? sqliteEngine() }
       })
-      // A classic script has no `import.meta`, which the engine reads to find `sqlite3.wasm` beside the bundle.
-      const format = build.initialOptions.format ?? (build.initialOptions.platform === 'node' ? 'cjs' : 'iife')
-      if (format !== 'esm' && build.initialOptions.bundle === true) {
-        build.onLoad({ filter: /[\\/]@sqlite\.org[\\/]sqlite-wasm[\\/]dist[\\/]index\.mjs$/, namespace: 'file' }, (args) => ({
-          contents: classicEngine(readFileSync(args.path, 'utf8')),
-          loader: 'js',
-          resolveDir: dirname(args.path)
-        }))
-      }
       // `asn1.js` asks `vm` only to give a generated constructor a name, and names none where `vm` does not answer: left
       // unanswered, `crypto`'s key decoding brings neither the context engine nor its parser into a bundle.
       build.onResolve({ filter: /^vm$/ }, (args) => /[\\/]node_modules[\\/]asn1\.js[\\/]/.test(args.importer) ? { path: 'vm', namespace: 'orivon-unanswered' } : undefined)

@@ -15,6 +15,7 @@ import {
 } from './heap.js'
 import { promiseHooks } from './promise-hooks.js'
 import { Deserializer, Serializer } from './serdes.js'
+import { pinNames } from '../pin-names.js'
 
 /** The index Node's host-object table gives each view kind; 10 is a `Buffer`. */
 function viewTypeToIndex (view: ArrayBufferView): number {
@@ -190,4 +191,26 @@ const v8 = nodeModule('v8', {
 })
 registerBuiltin('v8', v8)
 
-export default v8
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames(v8, {
+  DefaultDeserializer: 'DefaultDeserializer',
+  DefaultSerializer: 'DefaultSerializer',
+  Deserializer: 'Deserializer',
+  GCProfiler: 'GCProfiler',
+  Serializer: 'Serializer',
+  cachedDataVersionTag: 'cachedDataVersionTag',
+  deserialize: 'deserialize',
+  getCppHeapStatistics: 'getCppHeapStatistics',
+  getHeapCodeStatistics: 'getHeapCodeStatistics',
+  getHeapSnapshot: 'getHeapSnapshot',
+  getHeapSpaceStatistics: 'getHeapSpaceStatistics',
+  getHeapStatistics: 'getHeapStatistics',
+  isStringOneByteRepresentation: 'isStringOneByteRepresentation',
+  queryObjects: 'queryObjects',
+  serialize: 'serialize',
+  setFlagsFromString: 'setFlagsFromString',
+  setHeapSnapshotNearHeapLimit: 'setHeapSnapshotNearHeapLimit',
+  stopCoverage: 'stopCoverage',
+  takeCoverage: 'takeCoverage',
+  writeHeapSnapshot: 'writeHeapSnapshot'
+})

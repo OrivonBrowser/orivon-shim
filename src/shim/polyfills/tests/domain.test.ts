@@ -238,7 +238,7 @@ describe('domain, beside Node 24.11.1', () => {
     if (ORDER_FREE.has(name)) expect([...page.log].sort()).toEqual([...node.log].sort())
     else expect(page.log).toEqual(node.log)
     expect(page.crashed).toBe(node.crashed)
-  }, 30000)
+  })
 })
 
 // A resource made in a domain enters it for every scope it runs, and Node tells `after` of an `AsyncResource` scope from a
@@ -279,5 +279,5 @@ describe('domain, a resource scope and the loop\'s own callbacks, beside Node 24
     expect(page.log).toEqual(node.log)
     expect(page.crashed).toBe(node.crashed)
     expect(page.crashes).toEqual(node.crashes)
-  }, 30000)
+  })
 })

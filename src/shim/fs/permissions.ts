@@ -6,12 +6,15 @@ import { findStatSync } from './core-sync.js'
 import { changeMode } from './modes.js'
 import { flushRecords, flushRecordsSync } from './records.js'
 import { trySyncFs } from './sync-orivon.js'
+import { systemAccess } from './system-bin.js'
 import { assertMode, confineSync, fsError, pathText, type PathLike } from './paths.js'
 import type { NodeCallback } from './handle.js'
 import { fromEventLoop } from '../uncaught.js'
 
 export async function doChmod (path: PathLike, mode: unknown): Promise<void> {
   assertMode(mode)
+  // A program the shim installs is refused here (`EPERM`): its stat would answer, and the mode would be kept.
+  systemAccess(path, 'chmod')
   const { stat, identity } = await findStat(path, 'chmod', true)
   changeMode(identity, stat, mode)
   await flushRecords()
@@ -25,7 +28,10 @@ export function chmod (path: PathLike, mode: unknown, callback: NodeCallback<voi
   )
 }
 
-export const lchmod = chmod
+/** As `chmod`; a function of its own, so it carries Node's name, `lchmod`, where Node has it (macOS). */
+export function lchmod (path: PathLike, mode: unknown, callback: NodeCallback<void>): void {
+  chmod(path, mode, callback)
+}
 
 /**
  * With a synchronous twin (the page's or a Worker's) the mode is kept. Without one, `exists` (fs.existsSync, which works
@@ -34,6 +40,7 @@ export const lchmod = chmod
  */
 export function chmodSyncWith (exists: (path: PathLike) => boolean, path: PathLike, mode: unknown): void {
   assertMode(mode)
+  systemAccess(path, 'chmod')
   if (trySyncFs() === undefined) {
     confineSync(path, 'chmod', 'fs.chmodSync')
     if (!exists(path)) throw fsError('ENOENT', 'no such file or directory', 'chmod', pathText(path))

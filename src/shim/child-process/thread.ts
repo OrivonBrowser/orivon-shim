@@ -13,6 +13,7 @@
 import { processDirectory } from './directory.js'
 import { EventEmitter } from 'events'
 import type { Readable, Writable } from 'stream'
+import { boundHere } from '../async-context/handle-frame.js'
 import { invalidArgType, invalidOption, outOfRangeError, receivedText } from '../arg-errors.js'
 import { refuseShim } from '../errors.js'
 import type { ProcessResources } from '../globals-types.js'
@@ -269,7 +270,8 @@ export class Worker extends EventEmitter {
     child.on('crash', (error: unknown) => { crashed = { error } })
     child.on('endmarked', () => { end.announced = true })
     child.once('close', () => {
-      end.wait(() => {
+      // The wait ends on another event of the platform: 'exit' keeps the context 'close' is told in, as Node's does.
+      end.wait(boundHere(() => {
         this.#exitCode = exitCodeOf(child)
         this.#exited = true
         this.#releaseOuterRef()
@@ -282,7 +284,7 @@ export class Worker extends EventEmitter {
         } finally {
           this.emit('exit', this.#exitCode)
         }
-      })
+      }))
     })
 
     this.stdin = options.stdin === true ? child.stdin : null

@@ -206,7 +206,8 @@ describe('TLS over a local socket path', () => {
     })
   }
 
-  it('serves and asks as Node does', async () => {
+  // Node listens on no socket file on Windows.
+  it.skipIf(process.platform === 'win32')('serves and asks as Node does', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'tls-local-'))
     closers.push(() => { rmSync(folder, { recursive: true, force: true }) })
     const expected = await asked(node, join(folder, 'node.sock'))

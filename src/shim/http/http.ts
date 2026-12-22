@@ -21,6 +21,7 @@ import { STATUS_CODES, METHODS } from './status-codes.js'
 import { Agent, globalAgent, type Agent as Agent_ } from './agent.js'
 import { REFUSED_NAMES } from '../refused-names.generated.js'
 import { refusingProxy } from '../unimplemented.js'
+import { pinNames } from '../pin-names.js'
 import { request as httpsRequest } from './https.js'
 import { createWebSocket } from './websocket.js'
 import { CloseEvent, MessageEvent } from './websocket-events.js'
@@ -59,10 +60,26 @@ export * from './generated/http.js'
 // ...) names the gap instead of reading `undefined` -- see http/unsupported.ts.
 // `websocketMask` and `websocketUnmask` are the exception: `ws` takes a native masking path when
 // either is there, and the Node this shim reports has neither, so each reads `undefined`.
-const moduleExports = refusingProxy({
+// A bundle renames a binding (`request` becomes `request3`, `Agent` becomes `a`), so each name is pinned as Node has it.
+const moduleExports = pinNames(refusingProxy({
   request, get, createServer, _connectionListener, Server, ServerResponse, OutgoingMessage, IncomingMessage, ClientRequest,
   validateHeaderName, validateHeaderValue, maxHeaderSize, STATUS_CODES, METHODS, Agent, globalAgent,
   WebSocket, CloseEvent, MessageEvent, setMaxIdleHTTPParsers,
   websocketMask: undefined, websocketUnmask: undefined
-}, otherHttpMember('http'), REFUSED_NAMES.http ?? [])
+}, otherHttpMember('http'), REFUSED_NAMES.http ?? []), {
+  Agent: 'Agent',
+  ClientRequest: 'ClientRequest',
+  IncomingMessage: 'IncomingMessage',
+  OutgoingMessage: 'OutgoingMessage',
+  Server: 'Server',
+  ServerResponse: 'ServerResponse',
+  WebSocket: 'WebSocket',
+  _connectionListener: 'connectionListener',
+  createServer: 'createServer',
+  get: 'get',
+  request: 'request',
+  setMaxIdleHTTPParsers: 'setMaxIdleHTTPParsers',
+  validateHeaderName: 'validateHeaderName',
+  validateHeaderValue: 'validateHeaderValue'
+})
 export default moduleExports

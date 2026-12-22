@@ -294,7 +294,7 @@ const DIFFERENT: Record<string, { node: string[], shim: string[] }> = {}
 
 describe('fs.createReadStream and fs.createWriteStream with the fs and signal options answer as Node does', () => {
   for (const [name, scenario] of Object.entries(SCENARIOS)) {
-    it(name, { timeout: 20_000 }, async () => {
+    it(name, async () => {
       const { node, shim } = await onBothSides(FILES, scenario)
       const expected = DIFFERENT[name]
       if (expected === undefined) {

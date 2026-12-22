@@ -35,5 +35,5 @@ describe.skipIf(!hasJspi)('the events of a cluster of two workers', () => {
     scenario.primary(createPrimary(primaryProcess(['node', '/server.js'])), (record) => { shim = record })
     await until(() => shim !== undefined, 15_000)
     expect(shim).toEqual(real)
-  }, 40_000)
+  })
 })

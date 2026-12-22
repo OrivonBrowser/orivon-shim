@@ -28,9 +28,9 @@ export const context = { cert: CERT, key: KEY, https: nodeHttps }
 for (const [name, scenario] of Object.entries(SCENARIOS)) {
   describe(name, () => {
     let expected: unknown
-    beforeAll(async () => { expected = await scenario(nodeHttp2 as never, nodeHttp2 as never, context) }, 30_000)
+    beforeAll(async () => { expected = await scenario(nodeHttp2 as never, nodeHttp2 as never, context) })
     it.each(PAIRS)('$name', async ({ client, server }) => {
       expect(await scenario(client as never, server as never, context)).toEqual(expected)
-    }, 30_000)
+    })
   })
 }

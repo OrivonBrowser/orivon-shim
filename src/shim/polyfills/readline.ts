@@ -8,13 +8,15 @@ import { clearLine, clearScreenDown, cursorTo, moveCursor } from './readline-cal
 import { Interface, createInterface } from './readline-interface.js'
 import { emitKeypressEvents } from './readline-keypress.js'
 import promises from './readline-promises.js'
+import { pinNames } from '../pin-names.js'
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/readline.js'
 
 export { Interface, clearLine, clearScreenDown, createInterface, cursorTo, emitKeypressEvents, moveCursor, promises }
 
-export default {
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames({
   Interface,
   clearLine,
   clearScreenDown,
@@ -23,4 +25,11 @@ export default {
   emitKeypressEvents,
   moveCursor,
   promises
-}
+}, {
+  'Interface#question': 'question',
+  clearLine: 'clearLine',
+  clearScreenDown: 'clearScreenDown',
+  cursorTo: 'cursorTo',
+  emitKeypressEvents: 'emitKeypressEvents',
+  moveCursor: 'moveCursor'
+})
