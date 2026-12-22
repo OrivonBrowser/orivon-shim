@@ -155,7 +155,6 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('webContents')('different', 'replaceMisspelling', 'Replaces the selection: the browser does not tell a page which word it marked.', 'replaces the selection'),
   ...each('webContents')('different', 'executeJavaScriptInIsolatedWorld', 'Runs the scripts in the page\'s one world, which the page\'s own globals are in.', 'runs in the page\'s world'),
   ...each('webContents')('different', 'sendToFrame', 'Sends to the main frame, the only one there is to send to.', 'the main frame only'),
-  ...each('webContents')('different', 'reloadIgnoringCache', 'Reloads as `reload` does: the browser keeps its cache.', 'reloads, with the cache'),
   ...each('webContents')('works', 'getType isWaitingForResponse isPainting getBackgroundThrottling getFrameRate getWebRTCIPHandlingPolicy getWebRTCUDPPortRange getDevToolsTitle setDevToolsTitle isCaretBrowsingEnabled', '', ''),
   ...each('webContents')('different', 'getOSProcessId getProcessId getMediaSourceId getOrCreateDevToolsTargetId', 'Answer a number or a name of the app\'s own: a tab is one process, and nothing outside the page reads ' +
     'them.', 'an id of the page\'s own'),

@@ -176,19 +176,13 @@ describe('the default export', () => {
     expect(mod.default.shell).toBe(mod.shell)
   })
 
-  it('an export of Electron no file implements is a stand-in on the namespace too: reading it is safe, using it throws by name', async () => {
+  it('a member of an export that no file builds is a stand-in on the namespace too: reading it is safe, using it throws by name', async () => {
     vi.stubGlobal('orivon', fakeOrivon())
     const mod = await import('../index.js')
-    expect(typeof mod.webFrameMain).toBe('object')
     expect(mod.default.webFrameMain).toBe(mod.webFrameMain)
-    expect(() => mod.webFrameMain.fromId).not.toThrow()
-    try {
-      mod.webFrameMain.fromId(1, 1)
-      throw new Error('expected a throw')
-    } catch (error) {
-      expect(error).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'webFrameMain.fromId' })
-    }
-    expect(() => new mod.ClipboardItem()).toThrow(mod.ElectronShimError)
+    const unknown = mod.webFrameMain as unknown as Record<string, () => void>
+    expect(() => unknown.fromNothing).not.toThrow()
+    expect(() => unknown.fromNothing!()).toThrow(expect.objectContaining({ name: 'ElectronShimError', reason: 'unimplemented', api: 'webFrameMain.fromNothing' }))
   })
 
   it('a name Electron does not have throws by name when called off the default export, and reads undefined off the namespace', async () => {

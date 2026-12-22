@@ -31,7 +31,7 @@ const never = (name: string) => (): void => { throw new Error(`${name} fired, an
 async function booted () {
   const tasks = manualTasks()
   const realm = fakeWindow('https://app.example/index.html')
-  Object.assign(realm.document as object, { addEventListener: () => {}, removeEventListener: () => {} })
+  Object.assign(realm.document as object, { addEventListener: () => {}, removeEventListener: () => {}, querySelectorAll: () => [] })
   const seed = fakeEnv(tasks, [], { orivon: pageOrivon(), config: CONFIG, global: realm })
   const runtime = createElectronRuntime(seed as BootEnv, REAL_FACTORIES)
   await runtime.parts.app.load()
@@ -103,7 +103,7 @@ describe('the start of a desktop app\'s main process', () => {
       for (const event of ['did-start-loading', 'dom-ready', 'did-finish-load']) window.webContents.on(event, () => { order.push(event) })
       expect([window.maximize(), window.setMenuBarVisibility(false), window.setFullScreen(false), window.isMaximized(), window.isFullScreen(), window.isMinimized()])
         .toEqual([undefined, undefined, undefined, false, false, false])
-      expect(window.getNormalBounds()).toEqual({ x: 0, y: 0, width: 0, height: 0 })
+      expect(window.getNormalBounds()).toEqual(window.getBounds())
       expect([window.webContents.setAudioMuted(true), window.webContents.isDevToolsOpened(), window.webContents.openDevTools(), window.webContents.navigationHistory.canGoBack()])
         .toEqual([undefined, false, undefined, false])
       loaded = window.loadURL('app://bundle/index.html')
@@ -142,14 +142,11 @@ describe('the start of a desktop app\'s main process', () => {
 
   it('refuses by name what a tab cannot do, and nothing else of a start', async () => {
     const { runtime, tasks, reported } = await booted()
-    const { session, net, shell, BrowserView, BrowserWindow } = runtime.require('electron') as ElectronModule
+    const { session, dialog, BrowserWindow } = runtime.require('electron') as ElectronModule
     runtime.parts.app.ready()
     const named = (api: string): object => ({ name: 'ElectronShimError', api, message: expect.stringContaining(api) })
     await expect(session.defaultSession.setProxy({ proxyRules: 'socks5://127.0.0.1:9050' })).rejects.toMatchObject(named('session.setProxy'))
-    await expect(session.defaultSession.clearCache()).rejects.toMatchObject(named('session.clearCache'))
-    expect(() => net.request('https://example.com/')).toThrow(expect.objectContaining(named('net.request')))
-    expect(() => new BrowserView()).toThrow(expect.objectContaining(named('BrowserView')))
-    expect(() => shell.showItemInFolder('/orivon/app/file.txt')).toThrow(expect.objectContaining(named('shell.showItemInFolder')))
+    expect(() => dialog.showOpenDialogSync({})).toThrow(expect.objectContaining(named('dialog.showOpenDialogSync')))
     expect(new BrowserWindow().id).toBe(1)
     expect(() => new BrowserWindow({ title: 'Settings' })).toThrow(expect.objectContaining({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'BrowserWindow' }))
     await tasks.drain()
