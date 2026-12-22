@@ -2577,7 +2577,7 @@
         {
           "level": "different",
           "members": ["pid", "ppid", "argv", "execArgv", "execPath", "env"],
-          "note": "Fixed values: `pid` 1, `ppid` 0, `argv` and `execArgv` empty, `execPath` an empty string, and `env` holding only `HOME`, `USERPROFILE`, `APPDATA`, `TMPDIR`, `TMP` and `TEMP`.",
+          "note": "Fixed values: `pid` 1, `ppid` 0, `argv` and `execArgv` empty, `execPath` `'/usr/local/bin/node'`, which names Node though no file is there, and `env` holding only `HOME`, `USERPROFILE`, `APPDATA`, `TMPDIR`, `TMP` and `TEMP`.",
           "report": "answers a fixed value, not this device",
           "absent": false
         },
@@ -2610,11 +2610,11 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["execve"],
-          "note": "A Node process replaces itself with another program image; a page has none to replace. It reads `undefined`, as `execve` does in Node on Windows.",
-          "report": "reads undefined, so a call is a TypeError",
-          "absent": true
+          "note": "Node's warning and argument checks, then `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, as Node gives on a platform that cannot replace a process: a page has no program image to replace. In a thread it throws `ERR_WORKER_UNSUPPORTED_OPERATION`, as in Node.",
+          "report": "throws ERR_FEATURE_UNAVAILABLE_ON_PLATFORM",
+          "absent": false
         },
         {
           "level": "different",
@@ -2794,9 +2794,9 @@
       "about": "Children run as Web Workers and WebAssembly",
       "rows": [
         {
-          "level": "partial",
+          "level": "different",
           "members": ["fork"],
-          "note": "The module runs in a Web Worker with a Node-shaped `process`. orivon-sdk bundles it for Orivon, serves it at the address the fork writes and lists it in the manifest's assets. A site built without orivon-sdk needs an ES module already bundled for the browser, served at its path on the site and listed in the manifest's assets.",
+          "note": "The module runs in a Web Worker with a Node-shaped `process`. orivon-sdk bundles it for Orivon, serves it at the address the fork writes and lists it in the manifest's assets; a site built without it needs an ES module bundled for the browser, served at its path and listed there. `execArgv` is accepted and no flag has an effect, `execPath` may only name Node, `stdio` takes modes, descriptors and streams but nothing past stderr, `uid`/`gid` other than the program's own are `EPERM`. A `SIGTERM` (or `SIGINT`, `SIGHUP`, `SIGQUIT`, `SIGUSR2`) reaches a child that listens for it, when the child's bundle is built with this package's esbuild plugin; any other signal, or a child with no listener, ends at once.",
           "report": "runs in a Web Worker, not in a process of its own",
           "absent": false
         },
@@ -2809,9 +2809,16 @@
         },
         {
           "level": "partial",
-          "members": ["spawn", "execFile", "exec"],
-          "note": "Run only WASI programs and JavaScript. A system binary fails with `ENOENT`, and `exec` has no shell, pipes or redirects.",
-          "report": "runs WebAssembly programs, not one installed on the computer",
+          "members": ["exec"],
+          "note": "Runs what `spawn` runs, through no shell: a command with a pipe, a redirect, a variable or a glob fails.",
+          "report": "there is no shell to run a command line",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["spawn", "execFile"],
+          "note": "Run `node` and WebAssembly programs the site ships; a program that is not installed is `ENOENT` and a native one `ENOEXEC`. `node` (`process.execPath`, `node.exe`, `/usr/bin/env node`) runs a script the site serves as `fork` does, and `-e`, `-p`, `-` and a file the program wrote in the site's folder in the site's `orivon-node.js` (one of `shimAssets()`, listed in the manifest's assets; `-e`, `-p` and stdin need `'unsafe-eval'`), where a file's further `require`s need a cross-origin isolated site. `stdio` takes modes, descriptors and streams, nothing past stderr; `shell` is refused; `uid`/`gid` other than the program's own are `EPERM`. A program that keeps a `SIGTERM` listener is signalled when its bundle is built with this package's esbuild plugin.",
+          "report": "runs node and WebAssembly, not a program installed on the computer",
           "absent": false
         },
         {
@@ -2822,10 +2829,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["_forkChild"],
-          "note": "A Node internal.",
-          "report": "not built: a call throws by name",
+          "note": "A descriptor here is no pipe, so `process` gets the channel's members and each send fails `EBADF`, as in Node with such a descriptor.",
+          "report": "the channel over a descriptor carries nothing",
           "absent": false
         }
       ]
