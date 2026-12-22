@@ -14,12 +14,8 @@ export type Entry =
 
 /** A stack that asyncify unwound: everything needed to go on from there, in this memory or in a copy of it. */
 export interface SavedStack {
-  /** The program's stack in memory from the stack pointer up, or undefined when the memory already holds it. */
-  readonly memory: Uint8Array | undefined
-  /** What asyncify wrote while it unwound. */
+  /** The stack's frames and what goes with them, as guest/saved.ts writes them. */
   readonly frames: Uint8Array
-  /** The exported globals that change, by name: the stack pointer, the base of thread-local storage. */
-  readonly globals: Readonly<Record<string, number | bigint>>
 }
 
 /** A library a process has loaded, as every one of its threads must place it. */
@@ -50,7 +46,10 @@ export interface RunMessage {
   readonly ringByMessage?: boolean
 }
 
-export type ToGuest = RunMessage
+export type ToGuest =
+  | RunMessage
+  /** Make and drop a buffer of this size, so that the memory of a program that has ended is collected (kernel/reclaim.ts). */
+  | { readonly type: 'collect', readonly bytes: number }
 
 export type FromGuest =
   /** The Worker's script has loaded. */

@@ -15,6 +15,7 @@ import { LEAVE_MS, LIMITS, REWAKE_MS } from './limits.js'
 import { createMemory, KernelProcess, KernelThread } from './process.js'
 import { findProgram } from './programs/index.js'
 import { providers } from './providers.js'
+import { Reclaimer } from './reclaim.js'
 import { answered, freshnessOf } from './vfs/fresh.js'
 import { deliver, SIGABRT, SIGCHLD, SIGKILL } from './signals.js'
 import { InputStream, OutputStream } from './stream.js'
@@ -46,6 +47,9 @@ class FamilyKernel implements RunningKernel {
   readonly ended: Promise<ExitStatus>
   readonly #calls: ReadonlyMap<string, CallFunction> = callTable()
   readonly #pool: WorkerPool
+  readonly #reclaimer = new Reclaimer()
+  /** Stands for the memory of an ended process that still has to be waited for. */
+  #empty: WebAssembly.Memory | undefined
   readonly #warnOnce = createWarnOnce('orivon WASIX host')
   readonly #leaving = new Map<KernelThread, Leaving>()
   readonly #closing: Array<Promise<void>> = []
@@ -121,6 +125,7 @@ class FamilyKernel implements RunningKernel {
     thread = new KernelThread(tid, process, new KernelChannel(buffer), worker, entry)
     process.threads.set(tid, thread)
     this.#threadCount++
+    this.#reclaimer.ran(thread.raw, worker)
     worker.postMessage({
       type: 'run',
       module: process.program.module,
@@ -281,6 +286,18 @@ class FamilyKernel implements RunningKernel {
     clearTimeout(leaving.timer)
     clearInterval(leaving.rewake)
     this.#leaving.delete(thread)
+    this.#release(thread.raw)
+  }
+
+  /** Gives a memory back once no thread is on it and no program that goes on has it. */
+  #release (memory: WebAssembly.Memory): void {
+    for (const thread of this.#leaving.keys()) if (thread.raw === memory) return
+    for (const process of this.processes.values()) if (process.status === undefined && process.rawMemory === memory) return
+    // One that has ended and not been waited for would hold it.
+    for (const process of this.processes.values()) {
+      if (process.rawMemory === memory) process.rawMemory = this.#empty ??= new this.options.wasm.Memory({ initial: 0, maximum: 0, shared: true })
+    }
+    this.#reclaimer.ended(memory)
   }
 
   endProcess (process: Process, status: ExitStatus): void {
@@ -349,6 +366,7 @@ class FamilyKernel implements RunningKernel {
     this.#runCleanups(own)
     await own.fds.closeForExec()
     if (own.status !== undefined) return
+    const before = own.rawMemory
     own.program = program
     own.args = args
     own.env = env
@@ -356,6 +374,7 @@ class FamilyKernel implements RunningKernel {
     own.rawMemory = memory
     own.startedAt = Date.now()
     own.signals.handled = false
+    this.#release(before)
     try {
       this.#addThread(own, { kind: 'main' }, own.pid)
     } catch {
