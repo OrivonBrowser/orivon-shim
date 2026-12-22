@@ -15,9 +15,9 @@
 // counts only what `--run wasmer` passed. A Rust test is not built.
 
 import { spawn } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { availableParallelism, tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { parseSource, sourcesOf, testFolders } from './wasix-suite-directives.mjs'
@@ -140,30 +140,55 @@ async function build (programs) {
   console.log(`built ${built} of ${wanted.length}; rust not built: ${programs.filter(p => p.rust).length}`)
 }
 
-/** The mounts and the command line of one configuration, as the harness sets them. */
-function commandOf (target, config, runDir, temporary) {
+/** The folders one configuration mounts, by the path the program sees. */
+function mountsOf (config, guest, runDir, temporary) {
   const mounts = new Map()
-  if (config.defaultMappedDirectories) for (const guest of [runDir, '/lib', '/data']) mounts.set(guest, runDir)
-  for (const [host, guest] of config.mapped) {
+  if (config.defaultMappedDirectories) for (const path of [guest, '/lib', '/data']) mounts.set(path, runDir)
+  for (const [host, path] of config.mapped) {
     if (host === '$temp') {
       const dir = mkdtempSync(join(tmpdir(), 'wasix-temp-'))
       temporary.push(dir)
-      mounts.set(guest, dir)
-    } else mounts.set(guest, isAbsolute(host) ? host : join(runDir, host))
+      mounts.set(path, dir)
+    } else mounts.set(path, isAbsolute(host) ? host : join(runDir, host))
   }
-  let program = join(runDir, 'main')
+  return mounts
+}
+
+/**
+ * Puts the mounts in the folder that is this host's `/`: it takes one folder, so
+ * another mount of the same content is a link to it. `/dev` is the host's own.
+ */
+function layOut (root, mounts, runDir) {
+  for (const [path, host] of mounts) {
+    const at = join(root, path)
+    if (at === runDir || path === '/dev') continue
+    mkdirSync(dirname(at), { recursive: true })
+    rmSync(at, { recursive: true, force: true })
+    if (host.startsWith(runDir)) symlinkSync(relative(dirname(at), host) || '.', at)
+    else mkdirSync(at)
+  }
+}
+
+/** The command line of one configuration, with its folders mounted as the harness mounts them. */
+function commandOf (target, config, { root, guest, runDir }, temporary) {
+  const mounts = mountsOf(config, guest, runDir, temporary)
+  let program = 'main'
   if (config.programName !== undefined) {
     program = config.programName
     cpSync(join(runDir, 'main'), join(runDir, program))
   }
-  const cwd = config.currentDirectory ?? (config.defaultMappedDirectories ? runDir : undefined)
+  const argv0 = config.programName ?? `${guest}/${program}`
+  const cwd = config.currentDirectory ?? (config.defaultMappedDirectories ? guest : undefined)
   const flags = [
-    ...[...mounts].flatMap(([guest, host]) => ['--volume', `${host}:${guest}`]),
     ...(cwd === undefined ? [] : ['--cwd', cwd]),
     ...config.env.flatMap(([key, value]) => ['--env', `${key}=${value}`])
   ]
-  if (target.name === 'wasmer') return [target.command, ['run', '--net', ...flags, program, '--', ...config.args]]
-  return [process.execPath, [target.script, ...flags, program, ...config.args]]
+  if (target.name === 'wasmer') {
+    const volumes = [...mounts].flatMap(([path, host]) => ['--volume', `${host}:${path}`])
+    return [target.command, ['run', '--net', ...volumes, ...flags, argv0, '--', ...config.args]]
+  }
+  layOut(root, mounts, runDir)
+  return [process.execPath, [target.script, '--dir', root, '--argv0', argv0, ...flags, join(runDir, program), ...config.args]]
 }
 
 const lines = text => { const t = text.trim(); return t === '' ? [] : t.split('\n').map(l => l.replace(/\r$/, '')) }
@@ -207,13 +232,16 @@ async function run (programs, target) {
     if (skip !== undefined) { results[id] = { status: 'skip', reason: skip }; return }
     if (!built[program.id].ok) { results[id] = { status: 'fail', reason: 'does not build' }; return }
     const temporary = []
-    // The guest sees the folder at its own path, so it must hold no link.
-    const runDir = realpathSync(mkdtempSync(join(tmpdir(), 'wasix-run-')))
-    temporary.push(runDir)
+    // Wasmer shows the folder at its own path, so that path must hold no link.
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'wasix-run-')))
+    temporary.push(root)
+    const guest = target.name === 'wasmer' ? root : '/app'
+    const runDir = target.name === 'wasmer' ? root : join(root, 'app')
+    const scrub = text => text.replaceAll(root, '$RUN')
     try {
       cpSync(program.dir, runDir, { recursive: true, verbatimSymlinks: true })
       for (const [path, content] of config.prefilled) writeFileSync(join(runDir, path), content)
-      const [command, args] = commandOf(target, config, runDir, temporary)
+      const [command, args] = commandOf(target, config, { root, guest, runDir }, temporary)
       const result = await execute(command, args, { cwd: runDir, env: process.env, stdin: config.stdin ?? '', timeout: RUN_TIMEOUT[target.name] })
       const reason = difference(config, result, runDir)
       results[id] = reason === undefined
@@ -222,9 +250,9 @@ async function run (programs, target) {
             status: 'fail',
             reason,
             ms: result.ms,
-            command: [command, ...args].join(' ').replaceAll(runDir, '$RUN'),
-            stdout: result.stdout.slice(-KEPT).replaceAll(runDir, '$RUN'),
-            stderr: result.stderr.slice(-KEPT).replaceAll(runDir, '$RUN')
+            command: scrub([command, ...args].join(' ')),
+            stdout: scrub(result.stdout.slice(-KEPT)),
+            stderr: scrub(result.stderr.slice(-KEPT))
           }
     } catch (error) {
       results[id] = { status: 'fail', reason: `the suite could not run it: ${error.message}` }
@@ -242,7 +270,7 @@ function report (target, results, ids) {
   const failed = counted.filter(id => results[id].status === 'fail')
   for (const id of failed) {
     const { reason, command, stderr } = results[id]
-    const tail = (stderr ?? '').trim().split('\n').slice(-6).join('\n    ')
+    const tail = (stderr ?? '').trim().split('\n').filter(l => !/^\s+at /.test(l)).slice(-6).join('\n    ')
     console.log(`FAIL ${id}: ${reason}${command === undefined ? '' : `\n  ${command}`}${tail === '' ? '' : `\n    ${tail}`}`)
   }
   const skipped = ids.filter(id => results[id].status === 'skip').length
