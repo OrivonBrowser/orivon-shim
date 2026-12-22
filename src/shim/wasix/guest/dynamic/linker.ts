@@ -109,6 +109,8 @@ export class Linker {
     this.#tags = { __cpp_exception: new Tag({ parameters: ['i32'] }), __c_longjmp: new Tag({ parameters: ['i32'] }) }
   }
 
+  get stackPointer (): WebAssembly.Global { return this.#stackPointer }
+
   get mainInstance (): WebAssembly.Instance {
     return this.#need(MAIN_HANDLE).instance
   }
