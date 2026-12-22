@@ -36,8 +36,8 @@
         {
           "level": "different",
           "members": ["fd_filestat_set_times", "path_filestat_set_times"],
-          "note": "The times are kept by the site's code until the file is next written. The page's own `orivon.fs` sees when it was last written.",
-          "report": "orivon.fs itself sees when a file was last written",
+          "note": "The times are kept by the site's code while it runs. A later visit sees when the file was last written.",
+          "report": "times set by a program last while the site runs",
           "absent": false
         },
         {

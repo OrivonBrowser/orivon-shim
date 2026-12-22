@@ -38,6 +38,7 @@ import { ReadStream, WriteStream, type ReadStreamOptions, type WriteStreamOption
 import { BaseInterface, type ReadlineInterface } from '../polyfills/readline-interface.js'
 import { webStreamOf } from './web-stream.js'
 import { isAppendFlag, LocalCursor } from './cursor.js'
+import { appendingAlone, appendsWhereTold } from './host-system.js'
 import { toUnixTimestamp } from './timestamp.js'
 import { checkTimes, keepTimes } from './times.js'
 import { changeMode, creationMode, keepNewMode } from './modes.js'
@@ -80,6 +81,9 @@ async function openCursor (handle: FileHandle, flags: string): Promise<LocalCurs
 
 /** Whether a write leaves the cursor at an end only the file knows: `a+`, where others append and the next read starts there. */
 const readsAfterAppend = (file: OpenFile): boolean => isAppendFlag(file.flags) && file.flags.includes('+')
+
+/** Whether an append has to be told where the file ends by now: the system would write it at the position given. */
+const seeksEnd = (file: OpenFile): boolean => isAppendFlag(file.flags) && appendsWhereTold()
 
 function badFd (syscall: string): Error & { code: string } {
   return fsError('EBADF', 'bad file descriptor', syscall)
@@ -354,7 +358,9 @@ export class NodeFileHandle extends EventEmitter {
       const { bytes } = request
       const data = request.offset === 0 && request.length === bytes.length ? bytes : bytes.subarray(request.offset, request.offset + request.length)
       const bytesWritten = await guarded(async () => await this.cursor.run(request.position, async (at) => {
-        const written = await this.handle.write({ position: at, data })
+        const written = seeksEnd(this.file)
+          ? await appendingAlone(keyOf(this.file.path), async () => await this.handle.write({ position: (await this.handle.stat()).size, data }))
+          : await this.handle.write({ position: at, data })
         if (at + written > PAGE_CAP) noteLarge()
         return readsAfterAppend(this.file) ? { bytes: written, end: (await this.handle.stat()).size } : written
       }, data.length), { syscall: 'write' })
@@ -1068,7 +1074,7 @@ export class SyncNodeFileHandle {
     if (this.isRoot) rootWriteError()
     const data = offset === 0 && length === buffer.length ? buffer : buffer.subarray(offset, offset + length)
     const bytesWritten = guardedSync(() => this.file.cursor.runSync(position, (at) => {
-      const written = this.handle.write({ position: at, data })
+      const written = this.handle.write({ position: seeksEnd(this.file) ? this.handle.stat().size : at, data })
       return readsAfterAppend(this.file) ? { bytes: written, end: this.handle.stat().size } : written
     }, data.length), { syscall: 'write' })
     if (NodeFileHandle.isSynchronous(this.file.handle)) guardedSync(() => { this.handle.sync() }, { syscall: 'fsync' })

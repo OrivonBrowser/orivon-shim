@@ -32,6 +32,7 @@ import { touch, touches } from './touch.js'
 import { dataKeyOf } from './store-keys.js'
 import { followRemoval, followRename } from './open-paths.js'
 import { isKeptLink } from './open-links.js'
+import { onWindows } from './host-system.js'
 import { pageHooks } from './page-hooks.js'
 import type { FileStat } from '../../contracts/handles.js'
 import { systemEntry } from '../system-programs.js'
@@ -693,6 +694,11 @@ export async function doRealpath (path: PathLike): Promise<string> {
   return join(VIRTUAL_ROOT, found.confined)
 }
 
+/** Windows puts a folder renamed onto a file in the file's place, and the file is lost: Linux's answer is given before the disk is asked. */
+export function assertNoFolderOverFile (source: FileStat | undefined, target: FileStat | undefined, from: PathLike, to: PathLike): void {
+  if (source?.isDirectory === true && target?.isDirectory === false) throw fsError('ENOTDIR', 'not a directory', 'rename', pathText(from), pathText(to))
+}
+
 export async function doRename (from: PathLike, to: PathLike): Promise<void> {
   const pickedFrom = pickedTarget(from, 'rename')
   const pickedTo = pickedTarget(to, 'rename')
@@ -705,6 +711,11 @@ export async function doRename (from: PathLike, to: PathLike): Promise<void> {
   if (isRootPath(source) || isRootPath(target)) rootNotRemovableError('rename')
   pageHooks.removing(target)
   const call = { syscall: 'rename', path: from, dest: to }
+  if (onWindows()) {
+    const { fs } = getOrivon()
+    const [folder, file] = await Promise.all([source, target].map(async (path) => await guarded(async () => await fs.stat(path)).catch(() => undefined)))
+    assertNoFolderOverFile(folder, file, from, to)
+  }
   const moved = await renameOne(source, target, call, async () => { await guarded(async () => { await getOrivon().fs.rename(source, target) }, call) })
   if (!moved) return
   pageHooks.moved(source, target)
