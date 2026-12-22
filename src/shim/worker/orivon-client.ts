@@ -7,7 +7,7 @@
 
 import type { CallBody, HandleDescriptor, Request, ServerMessage } from './orivon-server.js'
 import type { WireError } from './protocol.js'
-import { kHandleRef, trackHandle } from '../net/handle-ref.js'
+import { holdHandle, kHandleRef, trackHandle } from '../net/handle-ref.js'
 import { SPAWN_SYNC, SYNCHRONOUS, awaitReply, createChannelBuffer, decodeReply, hasSharedMemory } from './sync-channel.js'
 
 interface Pending { resolve: (value: unknown) => void, reject: (error: unknown) => void }
@@ -51,12 +51,15 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
     const onAbort = (): void => { send({ abandon: id }) }
     activity?.ref()
     try {
-      return await new Promise((resolve, reject) => {
+      const value = await new Promise((resolve, reject) => {
         pending.set(id, { resolve, reject })
         send({ ...body, id, ...(signal === undefined ? {} : { abandonable: true as const }) })
         signal?.addEventListener('abort', onAbort, { once: true })
         if (signal?.aborted === true) onAbort()
       })
+      // An open file keeps nothing running, as in Node: only its calls in flight do.
+      if ('path' in body && body.path[0] === 'fs' && typeof value === 'object' && value !== null) holdHandle(value, false)
+      return value
     } finally {
       signal?.removeEventListener('abort', onAbort)
       activity?.unref()

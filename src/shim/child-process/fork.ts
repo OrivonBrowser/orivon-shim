@@ -46,7 +46,9 @@ export function fork (modulePath: string | URL, argsOrOptions?: readonly string[
   if (options.execArgv !== undefined && options.execArgv.length > 0) {
     warnOnce('execArgv', 'a forked module runs in a Web Worker, which takes no native runtime flags')
   }
-  const stdio = options.stdio ?? (options.silent === true ? ['pipe', 'pipe', 'pipe', 'ipc'] : ['inherit', 'inherit', 'inherit', 'ipc'])
+  const given = options.stdio ?? (options.silent === true ? 'pipe' : 'inherit')
+  // A mode given as one word stands for the three streams and the channel, as Node's does.
+  const stdio = typeof given === 'string' ? [given, given, given, 'ipc' as const] : given
   const { modes, redirects, ipc } = readStdio(stdio)
   if (!ipc) throw codedError(Error, 'ERR_CHILD_PROCESS_IPC_REQUIRED', 'Forked processes must have an IPC channel, missing value \'ipc\' in options.stdio')
   const origin = globalThis.location.origin

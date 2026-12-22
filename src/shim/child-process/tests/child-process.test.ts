@@ -474,7 +474,12 @@ describe('fork', () => {
 
   it('refuses a native execPath by name, and demands an IPC channel as Node does', () => {
     expect(() => fork('/child.js', [], { execPath: '/opt/helper' })).toThrow(OrivonShimError)
-    expect(() => fork('/child.js', [], { stdio: 'pipe' })).toThrow(expect.objectContaining({ code: 'ERR_CHILD_PROCESS_IPC_REQUIRED' }))
+    expect(() => fork('/child.js', [], { stdio: ['pipe', 'pipe', 'pipe'] })).toThrow(expect.objectContaining({ code: 'ERR_CHILD_PROCESS_IPC_REQUIRED' }))
+    // One word stands for the streams and the channel, as in Node.
+    const worded = fork('/child.js', [], { stdio: 'pipe' })
+    expect(worded.connected).toBe(true)
+    expect(worded.stdout).not.toBeNull()
+    worded.kill()
   })
 
   it('warns once that execArgv is dropped, rather than silently ignoring it', () => {

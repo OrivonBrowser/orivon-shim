@@ -12,7 +12,7 @@ import { useMaker } from './child-threads.js'
 import { installGlobals } from '../globals.js'
 import { Console } from '../polyfills/console-class.js'
 import { createRequire } from '../polyfills/module.js'
-import type { GlobalsTarget, ProcessHost, ShimProcess } from '../globals-types.js'
+import type { GlobalsTarget, ProcessHost, ProcessResources, ShimProcess } from '../globals-types.js'
 import { NODE_IDENTITY } from '../node-identity.js'
 import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../virtual-root.js'
 import { Liveness, trackScope } from './liveness.js'
@@ -60,6 +60,23 @@ export interface ChildProcessSetup {
   readonly end: (code: number | null, signal?: string | null) => void
   /** An uncaught error or rejection: the capture callback or an app 'uncaughtException' listener may take it, otherwise it ends the child with code 1. */
   readonly crash: (error: unknown, fromPromise?: boolean) => void
+}
+
+/** Standard input holds the child while it is being read and has not ended, as Node's pipe does; `pause()` lets go. */
+function holdWhileRead (stdin: Readable, liveness: Liveness): void {
+  const reference = { held: false }
+  const listed = {}
+  const sync = (): void => {
+    const wanted = !stdin.readableEnded && !stdin.destroyed && (stdin.readableFlowing === true || stdin.listenerCount('readable') > 0)
+    if (wanted === reference.held) return
+    reference.held = wanted
+    const resources = (globalThis as unknown as Record<symbol, ProcessResources | undefined>)[Symbol.for('orivon.process.resources')]
+    if (wanted) { liveness.ref(); resources?.add('PipeWrap', listed) } else { liveness.unref(); resources?.remove(listed) }
+  }
+  // 'resume' comes a tick after the call; the others are told at once, so the count is read once the call is done.
+  for (const event of ['resume', 'pause', 'end', 'close', 'newListener', 'removeListener'] as const) {
+    stdin.on(event, () => { queueMicrotask(sync) })
+  }
 }
 
 function serialize (message: unknown, serialization: ForkStart['serialization']): unknown {
@@ -116,6 +133,7 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
   proc.stdout.write = write('stdout') as typeof proc.stdout.write
   proc.stderr.write = write('stderr') as typeof proc.stderr.write
   proc.stdin = new Readable({ read () {} })
+  holdWhileRead(proc.stdin, liveness)
   // `process.exit` (which emits 'exit' and calls reallyExit), `reallyExit`, `abort` and a signal sent to the process end
   // only this child, with an exit code as Node's, or the signal and no code (globals.ts); the child starts in its directory.
   const host = (proc.reallyExit as unknown as Record<symbol, ProcessHost>)[Symbol.for('orivon.process.host')] as ProcessHost
