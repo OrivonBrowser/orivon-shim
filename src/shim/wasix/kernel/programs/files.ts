@@ -1,11 +1,14 @@
-// Where programs are looked for among the site's own files: the two questions the search asks of a file system, and an
-// answer over `orivon.fs`. A path is absolute as a program writes it; `/` and `/orivon/app` name the same files, as
-// the preopens of a spawned program do.
+// Where programs are looked for among the files a program sees: the two questions the search asks of them. A path is
+// absolute as a program writes it, and goes the way the program's own would: links, `/tmp`, `/dev/shm`, `/dev/fd/N`.
 
-import { isRootPath, rootStat } from '../../../fs/root.js'
-import { orivonCode, type WasiFs } from '../../../wasi/context.js'
 import { PathError } from '../../../wasi/fds.js'
 import { E } from '../errno.js'
+import type { Call, Kernel, OpenFile } from '../types.js'
+import { isErrno } from '../vfs/errno.js'
+import { Filetypes } from '../vfs/filestat.js'
+import { vfsFor } from '../vfs/index.js'
+import { openPath } from '../vfs/open.js'
+import { Right } from '../vfs/positioned.js'
 
 const APP_ROOT = '/orivon/app'
 /** A file larger than this is no program: WebAssembly engines refuse modules past 1 GiB. */
@@ -18,60 +21,69 @@ export interface ProgramStat {
 
 export interface ProgramFiles {
   /** Undefined where nothing is there; fails with NOTDIR where a part of the path is a file. */
-  stat (path: string): Promise<ProgramStat | undefined>
-  read (path: string): Promise<Uint8Array>
+  stat (path: string, call: Call | undefined): Promise<ProgramStat | undefined>
+  read (path: string, call: Call | undefined): Promise<Uint8Array>
 }
 
-/** The path `orivon.fs` takes for a guest's absolute path. */
+/** The path `orivon.fs` and the site's server take for a guest's absolute path. */
 export function confined (path: string): string {
   const inside = path === APP_ROOT ? '' : path.startsWith(`${APP_ROOT}/`) ? path.slice(APP_ROOT.length + 1) : path.slice(1)
   return inside === '' ? '.' : inside
 }
 
-export function programFiles (fs: WasiFs): ProgramFiles {
-  async function look (path: string): Promise<ProgramStat | undefined> {
-    const name = confined(path)
-    if (isRootPath(name)) return { kind: 'directory', size: rootStat().size }
+interface Readable extends OpenFile {
+  size (): Promise<number>
+  readAt (offset: number, max: number): Promise<Uint8Array>
+}
+
+export function programFiles (kernel: Kernel): ProgramFiles {
+  const vfs = vfsFor(kernel)
+  /** Undefined where nothing is stored at `path`. */
+  async function look (path: string, call: Call | undefined): Promise<ProgramStat | undefined> {
     try {
-      const found = await fs.stat(name)
-      return { kind: found.isFile ? 'file' : found.isDirectory ? 'directory' : 'other', size: found.size }
+      const found = await vfs.stat('/', path, true, call, true)
+      const kind = found.filetype === Filetypes.REGULAR_FILE ? 'file' : found.filetype === Filetypes.DIRECTORY ? 'directory' : 'other'
+      return { kind, size: Number(found.size) }
     } catch (error) {
       // A file where a folder should be has no code of its own, only the platform's.
       const platform = (error as { platformCode?: unknown }).platformCode
-      if (orivonCode(error) === 'notFound' || platform === 'ENOENT' || platform === 'ENOTDIR') return undefined
+      if (isErrno(error, 'ENOENT') || isErrno(error, 'ENOTDIR') || platform === 'ENOTDIR') return undefined
       throw error
     }
   }
-
   return {
-    async stat (path) {
-      const found = await look(path)
+    async stat (path, call) {
+      const found = await look(path, call)
       if (found !== undefined) return found
       // Only a miss is asked about again: was one of the folders on the way a file?
       for (let end = path.lastIndexOf('/'); end > 0; end = path.lastIndexOf('/', end - 1)) {
-        const parent = await look(path.slice(0, end))
+        const parent = await look(path.slice(0, end), call)
         if (parent === undefined) continue
         if (parent.kind !== 'directory') throw new PathError(E.NOTDIR)
         break
       }
       return undefined
     },
-    async read (path) {
-      const handle = await fs.open(confined(path), 'r')
+    async read (path, call) {
+      const file = await openPath(vfs, call, { base: '/', path, follow: true, oflags: 0, rights: Right.FD_READ, fdflags: 0 })
+      // `/dev/fd/N` is the descriptor's own file, which stays open.
+      const held = call !== undefined && [...call.process.fds.entries()].some(([, descriptor]) => descriptor.file === file)
       try {
-        const { size } = await handle.stat()
+        if (file.kind !== 'file') throw new PathError(E.ACCES)
+        const readable = file as Readable
+        const size = await readable.size()
         if (size > MAX_PROGRAM_BYTES) throw new PathError(E.NOEXEC)
         const bytes = new Uint8Array(size)
         let filled = 0
         while (filled < size) {
-          const part = await handle.read({ position: filled, length: size - filled })
+          const part = await readable.readAt(filled, size - filled)
           if (part.length === 0) break
           bytes.set(part, filled)
           filled += part.length
         }
         return bytes.subarray(0, filled)
       } finally {
-        await handle.close()
+        if (!held) await file.release()
       }
     }
   }

@@ -97,10 +97,20 @@ describe('exec and posix_spawn', () => {
   })
 })
 
+describe('the older proc_spawn and dropped rights', () => {
+  it('hands back the caller\'s ends at its lowest numbers, and refuses a seek whose right was dropped', async () => {
+    const out = lines(await run(['handles']))
+    const [, first, second, third, lowest] = /^ends=(\d+) (\d+) (\d+) lowest=(\d+)$/.exec(out[1] ?? '') ?? []
+    expect([Number(first), Number(second), Number(third)]).toEqual([6, 7, 8])
+    expect(Number(lowest)).toBe(9)
+    expect(out.filter((_, at) => at !== 1)).toEqual(['spawn=0', 'stat=0', 'drop=0', 'seek=2', 'regrow=76'])
+  })
+})
+
 describe('waiting for children', () => {
   it('collects a named child, any child and group 0, and says ECHILD where there is none', async () => {
     expect(lines(await run(['wait']))).toEqual([
-      'nochild=12', 'nochild-nohang=12', 'nohang-pid=0', 'child=exit 5', 'again=12', 'nohang-any-is-child=1', 'any-is-child=1',
+      'nochild=12', 'nochild-nohang=12', 'nohang-pid=0', 'child=exit 5', 'again=12', 'nohang-any=0', 'any-is-child=1',
       'zero-is-child=1', 'not-mine=12', 'grandchild=exit 5', 'parent-of-grandchild=exit 3', 'late=exit 7'
     ])
   })
