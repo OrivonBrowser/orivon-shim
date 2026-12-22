@@ -63,6 +63,15 @@ describe('fd_readdir', () => {
     expect(entries.map((entry) => entry.next)).toEqual([1n, 2n, 3n, 4n])
   })
 
+  it('lists neither `.` nor `..` when the host is told so', async () => {
+    const hh = await harness({ listsItself: false })
+    await hh.call('path_create_directory', ROOT_FD, PATH, hh.put(PATH, 'd'))
+    await openAt(hh, ROOT_FD, 'd/f', CREAT, READ | WRITE)
+    const { fd } = await openAt(hh, ROOT_FD, 'd', DIRECTORY, READ)
+    expect(await hh.call('fd_readdir', fd, BUF, 4096, 0n, NUM)).toBe(Errno.SUCCESS)
+    expect(parseDirents(hh, hh.u32(NUM)).map((entry) => entry.name)).toEqual(['f'])
+  })
+
   it('resumes from a cookie, and fills a too-small buffer exactly so libc knows to call again', async () => {
     const hh = await harness()
     await hh.call('path_create_directory', ROOT_FD, PATH, hh.put(PATH, 'd'))
