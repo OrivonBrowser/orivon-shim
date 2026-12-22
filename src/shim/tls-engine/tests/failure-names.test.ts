@@ -62,4 +62,19 @@ describe('a handshake that fails', () => {
     fake.fail('unreachable', 'the connection failed', 'ECONNRESET')
     expect(await failure).toMatchObject({ code: 'ECONNRESET', syscall: 'read' })
   })
+
+  it('takes a falsy `session` option as none, as Node does', async () => {
+    const connected = async (tls: Tls): Promise<string> => {
+      const server = tls.createServer(PAIR, (socket) => { socket.end() })
+      await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
+      closers.push(() => { server.close() })
+      const socket = tls.connect({ port: (server.address() as nodeNet.AddressInfo).port, host: '127.0.0.1', rejectUnauthorized: false, minDHSize: 1024, session: false as unknown as Buffer })
+      return await new Promise((resolve) => {
+        socket.on('secureConnect', () => { socket.destroy(); resolve('secure') })
+        socket.on('error', (error) => { resolve(error.message) })
+      })
+    }
+    expect(await connected(nodeTls)).toBe('secure')
+    expect(await connected(shim)).toBe('secure')
+  })
 })
