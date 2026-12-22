@@ -11,7 +11,7 @@
 // ORIVON_WRITE_SHELL_ENGINE=1.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -25,6 +25,21 @@ export const PACKAGES = [
   { name: 'modern-tar', version: '0.8.7', sha256: 'e123892f6f04ee5deef45725f582f33eeafa8157e436374fb56e2b814ab9a556' }
 ] as const
 
+/** What just-bash's own browser build already holds, bundled into it: fetched for their licences alone. */
+export const INLINED = [
+  { name: 're2js', version: '2.10.0', sha256: '5c208af14c130ec211e69c2deb190b526785abf16435307c242f2125b9de206f' },
+  { name: 'ieee754', version: '1.2.1', sha256: '8ef14b9b397e339db89db97881fb714f49319d8f0eb1275901f45567b28f9dac' },
+  { name: 'file-type', version: '21.3.4', sha256: '1fbe3e298dfbfa1854600b7891c237a1d2fccaa644f1945919516480206002c9' },
+  { name: 'token-types', version: '6.1.2', sha256: 'eb4820714d28f6dad949d392e7b74ec919ae3b120421240a032027bf2bd25f41' },
+  { name: 'strtok3', version: '10.3.5', sha256: '58595fe65b2340514ea1c74dbae2bc4d8e5049c4d060cc38eed745da48fa7c96' },
+  { name: '@tokenizer/inflate', version: '0.4.1', sha256: '41f6a60b13cf29eebdd06723223dc68ff1d47721d56e4fef93d2d450167d9dc0' },
+  { name: '@tokenizer/token', version: '0.3.0', sha256: '911758ceca239c8e5372700eedfbbd514f16d3c117b5af0a648f6e720487c209' },
+  { name: '@borewit/text-codec', version: '0.2.2', sha256: '991d87763add805a12d5b3e67b201476681a5b738d8dcb9229bed1df755acba0' },
+  { name: 'uint8array-extras', version: '1.5.0', sha256: '65834dc9ce7ecceff4334a14796c85960cbf665d09364698bf3196ceed04d677' },
+  { name: 'debug', version: '4.4.3', sha256: '89c1ac9c946ee8905a875837114528e97eeae35e03be3190584b2216af43e4a7' },
+  { name: 'ms', version: '2.1.3', sha256: 'f6616e15e530ed552f9daa2d3ce71963947c6bc7c98c9b64fd3e673fd02622c6' }
+] as const
+
 export const GENERATED_MODULE = fileURLToPath(new URL('../src/shim/shell/engine.generated.mjs', import.meta.url))
 export const LICENCE_FILE = fileURLToPath(new URL('../src/shim/shell/LICENSES.engine.txt', import.meta.url))
 
@@ -35,13 +50,13 @@ export { packTar, unpackTar } from 'modern-tar'
 `
 
 async function unpack (name: string, version: string, sha256: string, scratch: string): Promise<void> {
-  const url = `https://registry.npmjs.org/${name}/-/${name}-${version}.tgz`
+  const url = `https://registry.npmjs.org/${name}/-/${name.replace(/^@[^/]+\//, '')}-${version}.tgz`
   const response = await fetch(url)
   if (!response.ok) throw new Error(`${url}: ${String(response.status)}`)
   const tarball = Buffer.from(await response.arrayBuffer())
   const hash = createHash('sha256').update(tarball).digest('hex')
   if (hash !== sha256) throw new Error(`${url} hashes to ${hash}, not ${sha256}`)
-  const archive = join(scratch, `${name}.tgz`)
+  const archive = join(scratch, `${name.replace('/', '-')}.tgz`)
   writeFileSync(archive, tarball)
   mkdirSync(join(scratch, name), { recursive: true })
   const done = spawnSync('tar', ['-xzf', archive, '-C', join(scratch, name), '--strip-components=1'])
@@ -53,12 +68,28 @@ export interface BuiltShell {
   licences: string
 }
 
+/** The package's own licence file; one that ships none names its licence and author in `package.json`. */
+function licenceOf (folder: string): string {
+  const file = readdirSync(folder).find((name) => /^licen[cs]e(\.\w+)?$/i.test(name))
+  if (file !== undefined) return readFileSync(join(folder, file), 'utf8').replace(/\r\n/g, '\n').trim()
+  const { license, author } = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')) as { license: string, author?: string | { name: string } }
+  if (license !== 'MIT') throw new Error(`${folder} ships no licence file`)
+  const holder = typeof author === 'string' ? author : author?.name ?? 'the authors'
+  return `The MIT License (MIT)\n\nCopyright (c) ${holder}\n\n${MIT_TERMS}`
+}
+
+const MIT_TERMS = `Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.`
+
 export async function buildShellEngine (source?: string): Promise<BuiltShell> {
   const given = source ?? process.env.SHELL_SOURCE_DIR
   const scratch = mkdtempSync(join(tmpdir(), 'orivon-shell-'))
   try {
     const root = given ?? scratch
-    if (given === undefined) for (const { name, version, sha256 } of PACKAGES) await unpack(name, version, sha256, scratch)
+    if (given === undefined) for (const { name, version, sha256 } of [...PACKAGES, ...INLINED]) await unpack(name, version, sha256, scratch)
     const at = (path: string): string => join(root, path)
     const result = await build({
       stdin: { contents: ENTRY, resolveDir: root, sourcefile: 'shell-entry.js', loader: 'js' },
@@ -79,7 +110,7 @@ export async function buildShellEngine (source?: string): Promise<BuiltShell> {
         'modern-tar': at('modern-tar/dist/web/index.js')
       }
     })
-    const licences = PACKAGES.map(({ name, version }) => `${name} ${version}\n\n${readFileSync(join(root, name, 'LICENSE'), 'utf8').trim()}\n`).join('\n---\n\n')
+    const licences = [...PACKAGES, ...INLINED].map(({ name, version }) => `${name} ${version}\n\n${licenceOf(at(name))}\n`).join('\n---\n\n')
     return { code: (result.outputFiles[0] as { text: string }).text, licences }
   } finally {
     rmSync(scratch, { recursive: true, force: true })
@@ -89,7 +120,7 @@ export async function buildShellEngine (source?: string): Promise<BuiltShell> {
 export function renderGeneratedModule (built: BuiltShell): string {
   const list = PACKAGES.map(({ name, version }) => `${name} ${version}`).join(', ')
   return `/*!
- * ${list}, bundled into this module. Their licences are in LICENSES.engine.txt beside it.
+ * ${list}, bundled into this module. Their licences, and those of what just-bash holds bundled, are in LICENSES.engine.txt beside it.
  */
 // Generated by scripts/build-shell-engine.ts. Do not hand-edit: rewrite it with
 // ORIVON_WRITE_SHELL_ENGINE=1 npx vitest run src/shim/shell/tests/engine.test.ts
