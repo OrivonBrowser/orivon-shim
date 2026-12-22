@@ -3169,8 +3169,8 @@
         {
           "level": "different",
           "members": ["runMain"],
-          "note": "Loads the file, or `process.argv[1]`, as the main module (`require.main`, `process.mainModule`, id `.`), and a file that does not exist throws `MODULE_NOT_FOUND`. An ES module, a `.mjs` file or a `.js` file of a package whose `package.json` says `\"type\": \"module\"`, is refused by name: `runMain` does not load one, and `require` or `import()` does.",
-          "report": "an ES module entry is refused",
+          "note": "Loads the file, or `process.argv[1]`, as the main module (`require.main`, `process.mainModule`, id `.`), and a file that does not exist throws `MODULE_NOT_FOUND`. An ES module entry, a `.mjs` file or a `.js` file of a package whose `package.json` says `\"type\": \"module\"`, is linked and run after the call returns, as in Node, with `import.meta.main` true; what it throws is an uncaught exception. It runs through the shim's own loader, so it needs a policy with `'unsafe-eval'`, as `import()` of a file does.",
+          "report": "an ES module entry needs 'unsafe-eval'",
           "absent": false
         },
         {

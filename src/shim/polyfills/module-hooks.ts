@@ -27,6 +27,8 @@ export const compileImports: {
   isModule?: (content: string) => boolean
   /** `require()` of an ES module: what `module.exports` is for the text of `filename`. */
   requireEsm?: (content: string, filename: string) => unknown
+  /** Loads and runs the ES module at `filename` as the program's entry, later: `runMain`'s. */
+  runEsm?: (filename: string) => void
 } = {}
 
 /** The specifier resolved: `defaultResolve` while no hook is registered. `parentFilename` is the requiring file, if it has one. */

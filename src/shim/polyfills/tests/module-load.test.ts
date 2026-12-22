@@ -376,13 +376,22 @@ describe('Module.runMain', () => {
     expect(error).toMatchObject({ code: 'MODULE_NOT_FOUND', message: `Cannot find module '${VIRTUAL_ROOT}/nonesuch.js'` })
   })
 
-  it('refuses an entry that is an ES module, by its extension or by its package, and runs a .cjs entry in one', () => {
-    both({ 'esm.mjs': 'export const x = 1', 'pkg/package.json': '{"type":"module"}', 'pkg/main.js': 'export const x = 1', 'pkg/main.cjs': 'exports.ran = true' })
-    for (const entry of ['esm.mjs', 'pkg/main.js']) {
-      const { error } = runMain(`${VIRTUAL_ROOT}/${entry}`)
-      expect(error, entry).toBeInstanceOf(OrivonShimError)
-      expect((error as Error).message, entry).toMatch(/ES module/)
+  it('runs an ES module entry after it returns, by its extension or by its package, with import.meta.main true, and a .cjs entry in one at once', async () => {
+    await import('../module-import.js')
+    const entry = 'globalThis.__ran = [...(globalThis.__ran ?? []), [import.meta.main, import.meta.filename.split("/").pop(), (await import("./dep.mjs")).main]]'
+    const dep = 'export const main = import.meta.main'
+    both({ 'esm.mjs': entry, 'dep.mjs': dep, 'pkg/package.json': '{"type":"module"}', 'pkg/main.js': entry, 'pkg/dep.mjs': dep, 'pkg/main.cjs': 'exports.ran = true' })
+    const ran = (): unknown[] => (globalThis as unknown as { __ran?: unknown[] }).__ran ?? []
+    try {
+      for (const [count, name] of ['esm.mjs', 'pkg/main.js'].entries()) {
+        expect(runMain().error, name).toBeUndefined()
+        expect(ran(), name).toHaveLength(count)
+        await vi.waitFor(() => { expect(ran(), name).toHaveLength(count + 1) })
+      }
+      expect(ran()).toEqual([[true, 'esm.mjs', false], [true, 'main.js', false]])
+    } finally {
+      delete (globalThis as unknown as { __ran?: unknown }).__ran
     }
-    expect(runMain(`${VIRTUAL_ROOT}/pkg/main.cjs`).mainModule?.exports).toEqual({ ran: true })
+    expect(runMain().mainModule?.exports).toEqual({ ran: true })
   })
 })
