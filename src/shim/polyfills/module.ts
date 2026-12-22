@@ -15,11 +15,11 @@ import {
   getCompileCacheDir
 } from './module-compile-cache.js'
 import {
-  register,
   registerHooks,
   syncBuiltinESMExports
 } from './module-customization.js'
 import { findSourceMap } from './module-find-source-map.js'
+import { IMPORT_FROM_BUNDLE, importFromBundle, register } from './module-import.js'
 import {
   _load,
   _preloadModules,
@@ -116,6 +116,11 @@ Object.assign(Module, {
   stripTypeScriptTypes,
   syncBuiltinESMExports
 })
+
+// What the bundler's rewrite of a non-literal `import()` calls (bundler/runtime-imports.ts), by a symbol so that
+// `module` shows Node's names alone.
+// orivon:locked-global -- the `module` builtin this file defines, never a page global
+Object.defineProperty(Module, IMPORT_FROM_BUNDLE, { value: importFromBundle })
 
 registerBuiltin('module', Module)
 

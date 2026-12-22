@@ -27,6 +27,7 @@ beforeAll(async () => {
 
 afterEach(async () => {
   delete (globalThis as GlobalWithOrivon).orivon
+  vi.unstubAllGlobals()
   vi.doUnmock('../link-entry-name.js')
   vi.resetModules()
   await disk?.cleanup()
@@ -50,7 +51,8 @@ async function load (twin?: 'worker' | 'page'): Promise<Loaded> {
   const fs = Object.fromEntries(Object.entries(made.orivon.fs).map(([name, member]) => [
     name,
     typeof member === 'function'
-      ? (...args: unknown[]) => { calls.push(`${name} ${String(args[0])}`); return (member as (...a: unknown[]) => unknown)(...args) }
+      // The shim's index of the root's names (root-index.ts) is written beside the app's calls, and is not one of them.
+      ? (...args: unknown[]) => { if (!String(args[0]).startsWith('.orivon-shim-root')) calls.push(`${name} ${String(args[0])}`); return (member as (...a: unknown[]) => unknown)(...args) }
       : member
   ]))
   const { open: _open, ...pageTwin } = made.syncFs
@@ -196,10 +198,9 @@ describe("a program's way with links: the sequence a drive library makes", () =>
     await fs.promises.symlink('elsewhere', 'l')
     expect(await made.readRealFile('l')).toBe('')
     expect(await linksOnDisk(made)).toEqual({ l: 'elsewhere' })
-    // The app's root cannot be listed, so the folder that lives there is never in a listing.
-    expect(await failure(async () => await fs.promises.readdir('.'))).toMatchObject({ code: 'EACCES' })
-    expect(await failure(async () => await fs.promises.readdir(VIRTUAL_ROOT))).toMatchObject({ code: 'EACCES' })
-    expect(await failure(async () => await fs.promises.opendir('.'))).toMatchObject({ code: 'EACCES' })
+    // A listing of the root never shows the folder that lives there, nor the shim's index.
+    expect(await fs.promises.readdir('.')).toEqual(['l'])
+    expect(await fs.promises.readdir(VIRTUAL_ROOT)).toEqual(['l'])
   })
 
   it('listing with file types calls a link a link, and neither a file nor a folder', async () => {
@@ -450,12 +451,11 @@ describe('making a link', () => {
     expect(() => (fs.symlink as unknown as (...args: unknown[]) => void)('t', 'x')).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }) as Error)
   })
 
-  it('does not make a hard link: link and linkSync fail EPERM, as on a volume with none (hard-links.test.ts)', async () => {
-    const { fs, disk } = await load('worker')
+  it('makes a hard link too, which is no symbolic link (hard-links.test.ts)', async () => {
+    const { fs } = await load('worker')
     await fs.promises.writeFile('a', 'x')
-    expect(await failure(async () => { fs.linkSync('a', 'b') })).toMatchObject({ code: 'EPERM', syscall: 'link', path: 'a', dest: 'b' })
-    expect(await failure(async () => { await fs.promises.link('a', 'b') })).toMatchObject({ code: 'EPERM', syscall: 'link' })
-    expect(await disk.existsOnDisk('b')).toBe(false)
+    fs.linkSync('a', 'b')
+    expect([fs.lstatSync('b')?.isSymbolicLink(), fs.lstatSync('b')?.nlink]).toEqual([false, 2])
   })
 })
 
@@ -593,6 +593,9 @@ describe('removing, renaming and replacing', () => {
   })
 })
 
+/** No channel between the realms, as before a notice has arrived: what a realm learns is what it reads. */
+function notTold (): void { vi.stubGlobal('BroadcastChannel', undefined) }
+
 describe('realms', () => {
   it('a fresh realm sees the links the entry files hold', async () => {
     const { fs, disk: made } = await load()
@@ -607,6 +610,7 @@ describe('realms', () => {
   })
 
   it('a link made after a realm loaded its links is seen once a stat meets its empty file', async () => {
+    notTold()
     const { fs, calls } = await load()
     await fs.promises.writeFile('target.txt', 'late')
     await fs.promises.stat('target.txt')
@@ -620,6 +624,7 @@ describe('realms', () => {
   })
 
   it('stat follows a link another realm made, once it meets the empty file', async () => {
+    notTold()
     const { fs } = await load()
     await fs.promises.writeFile('target.txt', 'late')
     await fs.promises.stat('target.txt')
@@ -855,6 +860,7 @@ describe('the entry files', () => {
 
 describe('reading only what is needed', () => {
   it('lists the folder once and reads each entry once, and a reread reads only the entries it has not read', async () => {
+    notTold()
     const { fs, calls } = await load()
     await fs.promises.writeFile('t', 'x')
     await fs.promises.symlink('t', 'l1')

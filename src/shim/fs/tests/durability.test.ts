@@ -23,7 +23,7 @@ describe('fdatasync', () => {
     await answerOf((done) => { fs.close(fd, done) })
   })
 
-  it('answers an unknown descriptor to its callback as Node words it, and a descriptor of openSync as the other family\'s', async () => {
+  it('answers an unknown descriptor to its callback as Node words it, and syncs a descriptor of openSync', async () => {
     const { fs } = await loadShim('worker')
     await fs.promises.writeFile('a.txt', 'x')
     const [error] = await answerOf((done) => { fs.fdatasync(9999, done as never) })
@@ -31,8 +31,7 @@ describe('fdatasync', () => {
     expect(shapeOf(error as Error)).toEqual(shapeOf(expected))
     expect(shapeOf(error as Error)).toMatchObject({ code: 'EBADF', errno: -9, syscall: 'fdatasync', message: 'EBADF: bad file descriptor, fdatasync' })
     const fd = fs.openSync('a.txt', 'r+')
-    const [other] = await answerOf((done) => { fs.fdatasync(fd, done as never) })
-    expect(other).toMatchObject({ code: 'EBADF', syscall: 'fdatasync', message: expect.stringContaining('fs.openSync') as string })
+    expect(await answerOf((done) => { fs.fdatasync(fd, done as never) })).toEqual([null])
     fs.closeSync(fd)
   })
 
@@ -61,13 +60,13 @@ describe.each([['fsyncSync', 'fsync'], ['fdatasyncSync', 'fdatasync']] as const)
     }
   })
 
-  it('names the other family for a descriptor of fs.open, and finds no descriptor at all on the page', async () => {
+  it('syncs a descriptor of fs.open in a Worker, and refuses it by name on the page', async () => {
     const { fs } = await loadShim('worker')
     await fs.promises.writeFile('a.txt', 'x')
     const handle = await fs.promises.open('a.txt', 'r+')
-    expect(thrownBy(() => { fs[member](handle.fd) })).toMatchObject({ code: 'EBADF', syscall, message: expect.stringContaining('fs.open') as string })
+    expect(fs[member](handle.fd)).toBeUndefined()
     await handle.close()
     const page = await loadShim('page')
-    expect(thrownBy(() => { page.fs[member](4) })).toMatchObject({ code: 'EBADF', syscall })
+    expect(thrownBy(() => { page.fs[member](9999) })).toMatchObject({ code: 'EBADF', syscall })
   })
 })

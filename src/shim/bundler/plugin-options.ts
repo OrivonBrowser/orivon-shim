@@ -1,5 +1,5 @@
-// What each option of the plugin adds to a build (esbuild-plugin.ts declares them, and README.md says what each is
-// for), and the steps of the one pass over an app's sources, of which program-identity.ts's runs with no option. Like the plugin, this file is erasable TypeScript that
+// What the plugin's source pass and each of its options add to a build (esbuild-plugin.ts declares them, and README.md
+// says what each is for); program-identity.ts's step runs with no option. Like the plugin, this file is erasable TypeScript that
 // imports only `node:` modules: index.js is the two files bundled into one.
 
 import { readFileSync, realpathSync } from 'node:fs'
@@ -9,6 +9,7 @@ import type { Loader, OnResolveArgs, OnResolveResult, PluginBuild } from 'esbuil
 import type { BundleRole, ShimPluginOptions, StandIn } from './esbuild-plugin.ts'
 import { identityStep } from './program-identity.ts'
 import type { Place, PlaceOf } from './program-identity.ts'
+import { runtimeImportStep } from './runtime-imports.ts'
 import { afterPrologue } from './source-pass.ts'
 import type { SourceStep } from './source-pass.ts'
 
@@ -43,14 +44,16 @@ export interface OptionHooks {
 }
 
 /**
- * Registers what `options` asks for on `build`, and answers the steps the source pass runs. `packageSources` is the real
- * path of this package's `src/`, with a trailing separator.
+ * Registers what `options` asks for on `build`, and answers the steps the source pass runs for it. `shimTree` says which
+ * files are the shim's or a package it stands on; `packageSources` is the real path of this package's `src/`, with a
+ * trailing separator.
  */
-export function registerOptions (build: PluginBuild, options: ShimPluginOptions, packageSources: string, virtualRoot: string): OptionHooks {
+export function registerOptions (build: PluginBuild, options: ShimPluginOptions, shimTree: (file: string) => boolean, packageSources: string, virtualRoot: string): OptionHooks {
   const steps: SourceStep[] = []
   if (options.dirname !== undefined) steps.push(dirnameStep(build, options.dirname, options.appRoot))
   // A preload runs beside the page's own program, which it does not name.
   if (options.role !== 'preload') steps.push(identityStep(build, placeIn(build, options.dirname, options.appRoot, virtualRoot), packageSources))
+  steps.push(runtimeImportStep(build, shimTree))
   return {
     steps,
     shared: options.modules === 'shared' ? registerShared(build, options.role ?? 'page') : undefined,

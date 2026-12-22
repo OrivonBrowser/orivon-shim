@@ -43,11 +43,13 @@ describe('a program that names one', () => {
   it.each([
     ['always', "import { execSync } from 'child_process'\nglobalThis.out = typeof execSync\n"],
     ['large', "const { readFileSync } = require('fs')\nglobalThis.out = typeof readFileSync\n"],
+    ['large', "import { WASI } from 'node:wasi'\nglobalThis.out = typeof WASI\n"],
     ['always', "const Database = require('better-sqlite3')\nglobalThis.out = typeof Database\n"]
   ])('is held by a top-level await in an ES module (%s)', async (need, source) => {
     const built = await build({ 'app.js': source }, 'esm')
     expect(built.text).toContain(`begin("${need}")`)
     expect(built.text).toContain('await held')
+    expect(built.text).toContain('Symbol.for("orivon.shim.sync-script")] = import.meta.url')
     expect(built.emitted).toBe(true)
     expect(built.warnings.join()).toContain('"orivon-shim-sync-agent.js"')
   }, 60_000)

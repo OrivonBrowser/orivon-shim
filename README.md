@@ -195,7 +195,10 @@ test run) or its command, then review the diff; never edit it by hand:
 | `ORIVON_WRITE_NODE_BUILTIN_EXPORTS=1` | `src/shim/node-builtin-exports.generated.json` |
 | `ORIVON_WRITE_PROCESS_IDENTITY=1` | `src/shim/process-identity.generated.json`, what Node says of its own build (`process.release`, `versions`, `config`, `features`, `moduleLoadList`, the flags of `allowedNodeEnvironmentFlags`), recorded from the Node that runs the test |
 | `ORIVON_WRITE_ZSTD_ENGINE=1` | `src/shim/zstd/engine-wasm.generated.ts` and `LICENSE.zstd` beside it: the zstd library compiled to WebAssembly by `scripts/build-zstd-engine.ts` (`WASI_SDK_PATH` names a wasi-sdk) |
+| `ORIVON_WRITE_LLHTTP_ENGINE=1` | `src/shim/llhttp/engine-wasm.generated.ts` and `LICENSE-llhttp.txt` beside it: llhttp compiled to WebAssembly by `scripts/build-llhttp-engine.ts` (`WASI_SDK_PATH` names a wasi-sdk) |
+| `ORIVON_WRITE_NGHTTP2_ENGINE=1` | `src/shim/http2/engine-wasm.generated.ts` and `LICENSE.nghttp2` beside it: nghttp2 and `src/shim/http2/glue.c` compiled to WebAssembly by `scripts/build-nghttp2-engine.ts` (`WASI_SDK_PATH` names a wasi-sdk) |
 | `ORIVON_WRITE_WORKER_RUNTIME=1` | `src/shim/worker/runtime.generated.json` |
+| `ORIVON_WRITE_ZLIB_ENGINE=1` | `src/shim/zlib/engine.generated.ts`, Node's zlib (Chromium's fork) as WebAssembly, rebuilt from the Node release source; needs `WASI_SDK_PATH` ([`src/shim/zlib/README.md`](src/shim/zlib/README.md)) |
 | `ORIVON_WRITE_BROTLI_ENGINE=1` | `src/shim/brotli/engine.generated.ts`, the Brotli library as WebAssembly, rebuilt from its C sources; needs `WASI_SDK_PATH` and `BROTLI_SRC` ([`src/shim/brotli/README.md`](src/shim/brotli/README.md)) |
 | `node scripts/build-support.ts` | the `electron.*` modules and `missing.electron` of `src/shim/support.json`, from `src/shim-electron/support-rows.ts` (`npm run check:support`) |
 | `node scripts/electron-exports.mjs <electron.d.ts>` | `scripts/data/electron-dts-excerpt.txt`, the lines of the `electron.d.ts` of the Electron the shim follows that the script reads, and from it `src/shim-electron/generated/electron-exports.json` and `exports.ts` (`npm run check:electron-exports`) |
@@ -206,7 +209,8 @@ never import.
 
 ## Licence
 
-MIT, see [`LICENSE`](LICENSE). The plugin adds the MIT notice to every bundle that holds the shim's code, as an esbuild
+MIT, see [`LICENSE`](LICENSE). The notices of the third-party code the package ships (Node.js's, Zstandard's and
+Brotli's) are in [`NOTICE`](NOTICE). The plugin adds the MIT notice to every bundle that holds the shim's code, as an esbuild
 legal comment: keep esbuild's default `legalComments`, or `external` and ship the `.LEGAL.txt` it writes. A site built
 with another bundler ships the compiled modules of `dist/`, and each of their files that holds the shim's code carries
 the same comment; Vite drops it when it minifies (Vite 7 always), so such a build adds it back

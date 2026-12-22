@@ -20,7 +20,7 @@
 import { noteLarge, PAGE_CAP } from './sync-agent.js'
 import { Buffer } from 'buffer'
 import { EventEmitter } from 'events'
-import type { FileHandle } from '../../contracts/handles.js'
+import type { FileHandle, FileStat } from '../../contracts/handles.js'
 import { getOrivon } from '../orivon-global.js'
 import { statsFor, toNodeStats, wantsBigInt, type NodeBigIntStats, type NodeStats, type StatOptions } from './stats.js'
 import { decode, encode } from '../encoding.js'
@@ -30,22 +30,30 @@ import { openFlagged, openFlaggedSync, openRequest, type OpenRequest } from './f
 import { abortError, bytesOfView, getOptions, invalidType, parseFileMode, unknownEncoding, validateBoolean, validateFunction, validateObject } from './arguments.js'
 import { handleReadArguments, handleWriteArguments } from './handle-arguments.js'
 import { PAST_EVERY_FILE, readArguments, writeArguments } from './io-arguments.js'
-import { assertMode, confine, fsError, guarded, pathText, type PathLike } from './paths.js'
+import { assertMode, confine, confineSync, fsError, guarded, pathText, type PathLike } from './paths.js'
 import { invalidArgType, outOfRangeError, receivedText } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
 import { validatedOwner } from './argument-checks.js'
 import { ReadStream, WriteStream, type ReadStreamOptions, type WriteStreamOptions } from './streams.js'
 import { BaseInterface, type ReadlineInterface } from '../polyfills/readline-interface.js'
 import { webStreamOf } from './web-stream.js'
-import { isAppendFlag, LocalCursor, SyncLocalCursor } from './cursor.js'
+import { isAppendFlag, LocalCursor } from './cursor.js'
 import { toUnixTimestamp } from './timestamp.js'
-import { keepTimes } from './times.js'
+import { checkTimes, keepTimes } from './times.js'
+import { changeMode, creationMode, keepNewMode } from './modes.js'
+import { flushRecords, flushRecordsSync, loadRecord } from './records.js'
+import { keyOf } from './store-keys.js'
+import { touch, touches, touchSync } from './touch.js'
 import {
   assertRootOpenAllowed, isRootPath, rootDirectoryHandle, rootDirectoryHandleSync, rootReadError, rootTruncateError, rootWriteError
 } from './root.js'
-import { guardedSync, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
-import { openTarget } from './sync-target.js'
+import { besidePageFile } from './page-files.js'
+import { guardedSync, syncFs, syncFsForFiles, syncFsHasOpen, syncFsWithOpen, trySyncFs, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
+import { closeBlockingSide, handleOverBlocking, openBlockingSide, openFiles, readable, takeDescriptor, type OpenFile } from './open-files.js'
+import { toFsError } from './errors.js'
+import { standardSides } from './std-descriptors.js'
 import { pickedOpen, pickedTarget, READ_CHUNK } from './picked.js'
+import { isPicked, openTarget } from './sync-target.js'
 import { fromEventLoop, queueFromEventLoop, throwUncaught } from '../uncaught.js'
 
 export type NodeCallback<T> = (error: Error | null, result?: T) => void
@@ -60,61 +68,51 @@ async function initialCursor (handle: FileHandle, flags: string): Promise<number
   return (await handle.stat()).size
 }
 
-/** fd -> handle, shared by fs.promises.open and the callback open/read/write/close family below (one registry, matching real Node's own fd being usable through either surface -- not two competing tables). */
-const openByFd = new Map<number, NodeFileHandle>()
-/**
- * fd -> handle for the *Sync family (SyncNodeFileHandle, below), a SEPARATE table from openByFd: an async-opened handle has no
- * blocking method to give a *Sync caller, and a Worker with no synchronous twin could never have produced a SyncFileHandleWire,
- * so a fd real only in the other table is a genuine EBADF, which badFdAsync/badFdSync name. `nextFd` is shared, so a number
- * never collides between the tables. `closeSync` is the one call that takes a descriptor of either. README.md's Design notes has the summary.
- */
-const openByFdSync = new Map<number, SyncNodeFileHandle>()
-let nextFd = 4
-
 function badFd (syscall: string): Error & { code: string } {
   return fsError('EBADF', 'bad file descriptor', syscall)
 }
 
-/**
- * `openByFd`/`openByFdSync` stay two separate tables (that doc comment says
- * why), so an fd real in the OTHER family is still a real, ordinary EBADF
- * here -- Node's own one-fd-space guarantee does not hold across them. Named
- * rather than a bare "bad file descriptor", so a caller that opened with the
- * other family's `open`/`openSync` learns why its fd does not work here,
- * instead of assuming it was never open at all (fs/README.md's own Design
- * notes has the detail).
- */
-function crossFamilyFd (syscall: string, otherFamily: 'fs.open' | 'fs.openSync'): Error & { code: string } {
-  return fsError(
-    'EBADF',
-    `bad file descriptor (this fd was opened by ${otherFamily}, which this shim keeps in its own separate descriptor table -- see fs/README.md)`,
-    syscall
-  )
+/** Which of descriptors 0, 1 and 2 have been put in the table: one that was closed stays closed. */
+const standardOpened = new Set<number>()
+
+/** The open file of `fd`, of either family, or `undefined`. */
+export function fileOf (fd: number): OpenFile | undefined {
+  const file = openFiles.get(fd)
+  if (file !== undefined || (fd !== 0 && fd !== 1 && fd !== 2) || standardOpened.has(fd)) return file
+  standardOpened.add(fd)
+  return NodeFileHandle.register({ ...standardSides(fd), cursor: new LocalCursor(0), path: `/dev/fd/${fd}`, flags: fd === 0 ? 'r' : 'w', fd, device: true })
 }
 
-/** The callback/promise family's own "no such fd" error: EBADF, naming fs.openSync when the fd is only real over there. */
-function badFdAsync (fd: number, syscall: string): Error & { code: string } {
-  return openByFdSync.has(fd) ? crossFamilyFd(syscall, 'fs.openSync') : badFd(syscall)
-}
-
-/** The *Sync family's own "no such fd" error: EBADF, naming fs.open when the fd is only real over there. */
-function badFdSync (fd: number, syscall: string): Error & { code: string } {
-  return openByFd.has(fd) ? crossFamilyFd(syscall, 'fs.open') : badFd(syscall)
+/** The open file of `fd`, or `EBADF` for `syscall`, thrown. */
+export function openFileOf (fd: number, syscall: string): OpenFile {
+  const file = fileOf(fd)
+  if (file === undefined) throw badFd(syscall)
+  return file
 }
 
 /**
- * The open handle of `fd` in the callback and promise family, or the `badFdAsync` error for `syscall`. The error is returned, not
- * thrown, because the callback family hands it to its callback (an `instanceof Error` tells the two apart; a handle is no Error).
+ * The callback-side handle of `fd`, or the `EBADF` for `syscall`. The error is returned, not thrown, because the callback
+ * family hands it to its callback (an `instanceof Error` tells the two apart; a handle is no Error).
  */
 export function asyncHandleOf (fd: number, syscall: string): NodeFileHandle | (Error & { code: string }) {
-  return openByFd.get(fd) ?? badFdAsync(fd, syscall)
+  return fileOf(fd)?.handle ?? badFd(syscall)
 }
 
-/** The open handle of `fd` in the *Sync family, or the `badFdSync` error for `syscall`, thrown. */
+/**
+ * A synchronous call on a file with no blocking side: the broker's refusal to open one, else what the channel says of a
+ * handle here (none: a page's refusal by name; a picked file in a Worker: `EBADF`).
+ */
+function noBlockingSide (file: OpenFile, syscall: string): never {
+  if (file.refused !== undefined) throw toFsError(file.refused, { syscall })
+  syncFsWithOpen(`fs.${syscall === 'futime' ? 'futimes' : syscall}Sync`)
+  throw badFd(syscall)
+}
+
+/** The open file of `fd` for the *Sync family, or its error for `syscall`, thrown. */
 export function syncHandleOf (fd: number, syscall: string): SyncNodeFileHandle {
-  const handle = openByFdSync.get(fd)
-  if (handle === undefined) throw badFdSync(fd, syscall)
-  return handle
+  const file = openFileOf(fd, syscall)
+  if (file.blocking === undefined) noBlockingSide(file, syscall)
+  return new SyncNodeFileHandle(file)
 }
 
 /** Node's own error for a call on a handle that is closed: not a system error, so it has no errno and no message of the OS. */
@@ -157,6 +155,8 @@ export class NodeFileHandle extends EventEmitter {
   private locked = false
   /** O_SYNC or O_DSYNC: every write is followed by a sync. */
   private synchronous = false
+  /** The table's entry: the descriptor's blocking side and what else is kept of the file. */
+  private file!: OpenFile
 
   private constructor (fd: number, handle: FileHandle, cursor: LocalCursor, identity: string, isRoot = false) {
     super()
@@ -167,9 +167,40 @@ export class NodeFileHandle extends EventEmitter {
     this.isRoot = isRoot
   }
 
+  /**
+   * Puts a file in the table. `asynchronous` is absent for a file only the blocking side opened, which the callback family
+   * then reaches through it. A static, so no member of Node's FileHandle is added.
+   */
+  static register (opened: {
+    asynchronous?: FileHandle, blocking?: SyncFileHandleWire | undefined, refused?: unknown, cursor: LocalCursor, path: string,
+    flags: string, isRoot?: boolean, fd?: number, device?: boolean
+  }): OpenFile {
+    const { asynchronous, blocking, refused, cursor, path, flags, isRoot = false, device = false } = opened
+    const fd = opened.fd ?? takeDescriptor()
+    const handle = new NodeFileHandle(fd, asynchronous ?? handleOverBlocking(blocking as SyncFileHandleWire), cursor, path, isRoot)
+    const file: OpenFile = { fd, path, flags, cursor, handle, blocking, refused, blockingClosed: false, device }
+    handle.file = file
+    openFiles.set(fd, file)
+    return file
+  }
+
+  /** `closeSync` on a file with a blocking side: the side closes now, then the handle behind the calls already started on it. */
+  static closeNow (handle: NodeFileHandle, report: (closing: Promise<void>) => void): void {
+    try {
+      guardedSync(() => { closeBlockingSide(handle.file) }, { syscall: 'close' })
+    } finally {
+      report(handle.close())
+    }
+  }
+
+  /** O_SYNC or O_DSYNC, carried to both sides. */
+  static setSynchronous (handle: NodeFileHandle, value: boolean): void { handle.synchronous = value }
+
+  static isSynchronous (handle: NodeFileHandle): boolean { return handle.synchronous }
+
   /** `openFile`, then what the flags ask beside the string orivon.fs takes (flags.ts): a sync after every write (O_SYNC), a folder and nothing else (O_DIRECTORY). */
-  static async open (path: PathLike, flags: string, request: Pick<OpenRequest, 'synchronous' | 'directory'> = { synchronous: false, directory: false }): Promise<NodeFileHandle> {
-    const opened = await NodeFileHandle.openFile(path, flags)
+  static async open (path: PathLike, flags: string, request: Pick<OpenRequest, 'synchronous' | 'directory'> = { synchronous: false, directory: false }, mode?: unknown): Promise<NodeFileHandle> {
+    const opened = await NodeFileHandle.openFile(path, flags, mode)
     if (request.directory && !(await opened.stat()).isDirectory()) {
       await opened.close().catch(() => {})
       throw fsError('ENOTDIR', 'not a directory', 'open', pathText(path))
@@ -180,39 +211,44 @@ export class NodeFileHandle extends EventEmitter {
 
   // `path` is mapped by fs/paths.ts's `confine`, the same as every other
   // fs call; the root ITSELF never reaches orivon.fs (fs/root.ts).
-  private static async openFile (path: PathLike, flags: string): Promise<NodeFileHandle> {
+  private static async openFile (path: PathLike, flags: string, mode?: unknown): Promise<NodeFileHandle> {
     const picked = pickedTarget(path, 'open')
     if (picked !== undefined) {
       const handle = await pickedOpen(picked, flags)
-      const fd = nextFd++
-      const wrapped = new NodeFileHandle(fd, handle, new LocalCursor(await guarded(async () => await initialCursor(handle, flags), { syscall: 'open', path })), picked.path, picked.rel === '')
-      openByFd.set(fd, wrapped)
-      return wrapped
+      const cursor = new LocalCursor(await guarded(async () => await initialCursor(handle, flags), { syscall: 'open', path }))
+      return NodeFileHandle.register({ asynchronous: handle, cursor, path: picked.path, flags, isRoot: picked.rel === '' }).handle
     }
     const confined = await confine(path, 'open')
     if (isRootPath(confined)) {
       assertRootOpenAllowed(flags)
-      const fd = nextFd++
-      const wrapped = new NodeFileHandle(fd, rootDirectoryHandle(), new LocalCursor(0), confined, true)
-      openByFd.set(fd, wrapped)
-      return wrapped
+      const blocking = blockingSideOfRoot()
+      return NodeFileHandle.register({ asynchronous: rootDirectoryHandle(), blocking, cursor: new LocalCursor(0), path: confined, flags, isRoot: true }).handle
     }
-    const existed = !(canCreate(flags) && watchersExist()) || await getOrivon().fs.stat(confined).then(() => true, () => false)
-    return await guarded(async () => {
+    const kept = canCreate(flags) ? creationMode(mode, false) : undefined
+    const existed = !(canCreate(flags) && (kept !== undefined || watchersExist())) || await getOrivon().fs.stat(confined).then(() => true, () => false)
+    const made = await guarded(async () => {
       const handle = await openFlagged(async (at, mode) => await getOrivon().fs.open(at, mode), confined, flags)
       const cursor = new LocalCursor(await initialCursor(handle, flags))
-      const fd = nextFd++
-      const wrapped = new NodeFileHandle(fd, handle, cursor, confined)
-      openByFd.set(fd, wrapped)
+      const { blocking, refused } = openBlockingSide(confined, flags)
+      const file = NodeFileHandle.register({ asynchronous: besidePageFile(handle, blocking), blocking, refused, cursor, path: confined, flags })
       if (!existed) announce(confined, 'rename')
-      return wrapped
+      return file.handle
     }, { syscall: 'open', path })
+    if (kept !== undefined && !existed) { keepNewMode(confined, kept); await flushRecords() }
+    return made
   }
 
   /** `futimes`: the times are kept for the path the handle was opened on (times.ts). A static, so no member of Node's FileHandle is added. */
   static async setTimes (handle: NodeFileHandle, atime: number, mtime: number): Promise<void> {
-    const stat = await handle.call('futime', async () => await guarded(async () => await handle.handle.stat(), { syscall: 'futime' }))
-    keepTimes(handle.identity, stat, atime, mtime, 'futime')
+    await handle.call('futime', async () => {
+      const read = async (): Promise<FileStat> => await guarded(async () => await handle.handle.stat(), { syscall: 'futime' })
+      let stat = await read()
+      checkTimes(atime, mtime, 'futime')
+      await loadRecord(keyOf(handle.identity))
+      if (touches(handle.identity, mtime) && await touch(handle.identity, stat)) stat = await read()
+      keepTimes(handle.identity, stat, atime, mtime, 'futime')
+      await flushRecords()
+    })
   }
 
   /** What a stream made over the handle (streams.ts) does to keep it open until the stream ends. Statics, so no member of Node's FileHandle is added. */
@@ -251,7 +287,13 @@ export class NodeFileHandle extends EventEmitter {
   /** Closes the file now: `fd` reads `-1` from here on. */
   private startClose (): Promise<void> {
     this.live = false
-    return guarded(async () => { await this.handle.close() }, { syscall: 'close' })
+    return guarded(async () => { await this.closeSides() }, { syscall: 'close' })
+  }
+
+  /** Both sides, the first failure reported. */
+  private async closeSides (): Promise<void> {
+    const results = await Promise.allSettled([this.handle.close(), (async () => { closeBlockingSide(this.file) })()])
+    for (const result of results) if (result.status === 'rejected') throw result.reason
   }
 
   /**
@@ -300,9 +342,9 @@ export class NodeFileHandle extends EventEmitter {
       const bytesWritten = await guarded(async () => await this.cursor.run(request.position, async (at) => await this.handle.write({ position: at, data }).then((written) => {
         if (at + written > PAGE_CAP) noteLarge()
         return written
-      })), { syscall: 'write' })
+      }), data.length), { syscall: 'write' })
       if (this.synchronous) await this.sync()
-      announce(this.identity, 'change')
+      if (!this.file.device) announce(this.identity, 'change')
       return { __proto__: null, bytesWritten, buffer: request.given }
     })
   }
@@ -389,7 +431,8 @@ export class NodeFileHandle extends EventEmitter {
   async stat (options?: StatOptions): Promise<NodeStats | NodeBigIntStats> {
     return await this.call('fstat', async () => {
       const bigint = wantsBigInt(options)
-      return statsFor(await guarded(async () => toNodeStats(await this.handle.stat(), this.identity), { syscall: 'fstat' }), bigint)
+      await loadRecord(keyOf(this.identity))
+      return statsFor(await guarded(async () => statsOfFile(this.file, await this.handle.stat()), { syscall: 'fstat' }), bigint)
     })
   }
 
@@ -414,9 +457,14 @@ export class NodeFileHandle extends EventEmitter {
     await this.call('fdatasync', async () => { await guarded(async () => { await this.handle.sync() }, { syscall: 'fdatasync' }) })
   }
 
-  /** No mode to set (permissions.ts): succeeds while the descriptor is open. */
+  /** The mode is kept for the path the handle was opened on (modes.ts). */
   async chmod (mode: unknown): Promise<void> {
-    await this.call('fchmod', async () => { assertMode(mode) })
+    await this.call('fchmod', async () => {
+      assertMode(mode)
+      await loadRecord(keyOf(this.identity))
+      changeMode(this.identity, await guarded(async () => await this.handle.stat(), { syscall: 'fchmod' }), mode)
+      await flushRecords()
+    })
   }
 
   /** The ids are checked, as `fs.fchown` checks them, and nothing is set (ownership.ts). */
@@ -444,7 +492,7 @@ export class NodeFileHandle extends EventEmitter {
   readonly close = (): Promise<void> => {
     if (!this.live) return Promise.resolve()
     if (this.closing !== null) return this.closing
-    openByFd.delete(this.descriptor)
+    openFiles.delete(this.descriptor)
     this.claims -= 1
     if (this.claims === 0) {
       this.closing = this.startClose().finally(this.forgetClosing)
@@ -513,6 +561,16 @@ export class NodeFileHandle extends EventEmitter {
 // Node's class is `FileHandle`; the bundler renames a class that names itself in its own body (`class _NodeFileHandle`).
 Object.defineProperty(NodeFileHandle, 'name', { value: 'FileHandle', configurable: true })
 
+/** The type bits of a character device, which descriptors 0, 1 and 2 are. */
+const S_IFCHR = 0o020000
+
+function statsOfFile (file: OpenFile, stat: FileStat): NodeStats {
+  const stats = toNodeStats(stat, file.path)
+  // `mode` is read-only to a program's types and set here, on the object just made.
+  if (file.device) (stats as { mode: number }).mode = S_IFCHR | 0o620
+  return stats
+}
+
 // ---- fs.promises.open --------------------------------------------------
 
 /** What `writeFile` writes at a time when it looks at a signal between the pieces. */
@@ -532,7 +590,7 @@ function checkAborted (signal: AbortSignal | undefined): void {
 }
 
 /** Node's `isCustomIterable`: something `for await` takes, that is not a string or a view (those are written whole). */
-function isCustomIterable (value: unknown): boolean {
+export function isCustomIterable (value: unknown): boolean {
   if (value === null || value === undefined || typeof value === 'string' || ArrayBuffer.isView(value)) return false
   const source = value as { [Symbol.iterator]?: unknown, [Symbol.asyncIterator]?: unknown }
   return typeof source[Symbol.iterator] === 'function' || typeof source[Symbol.asyncIterator] === 'function'
@@ -545,8 +603,8 @@ const DEFAULT_FLAGS = 'r'
 export async function openHandle (path: PathLike, flags: string | number | null = DEFAULT_FLAGS, mode?: unknown): Promise<NodeFileHandle> {
   pathText(path)
   const request = openRequest(flags)
-  parseFileMode(mode, 'mode', 0o666)
-  return await NodeFileHandle.open(path, request.flags, request)
+  const parsed = parseFileMode(mode, 'mode', 0o666)
+  return await NodeFileHandle.open(path, request.flags, request, parsed)
 }
 
 // ---- callback fs.open/fs.read/fs.write/fs.close/fs.fstat/... ----------
@@ -659,6 +717,26 @@ export function write (...args: readonly unknown[]): void {
   )
 }
 
+/**
+ * `util.promisify` of the four calls whose callback hears two values answers `{ bytesRead, buffer }` and its likes, as
+ * Node's does.
+ */
+function promisedAs (call: (...args: never[]) => void, count: string, given: string): void {
+  const custom = {
+    async [call.name] (...args: unknown[]): Promise<Record<string, unknown>> {
+      return await new Promise((resolve, reject) => {
+        (call as (...args: unknown[]) => void)(...args, (error: Error | null, moved: number, value: unknown) => {
+          if (error !== null) reject(error)
+          else resolve({ [count]: moved, [given]: value })
+        })
+      })
+    }
+  }[call.name]
+  Object.defineProperty(call, Symbol.for('nodejs.util.promisify.custom'), { value: custom, configurable: true })
+}
+promisedAs(read, 'bytesRead', 'buffer')
+promisedAs(write, 'bytesWritten', 'buffer')
+
 /** Node's own check of a descriptor argument (`validateInt32(fd, 'fd', 0)`): a number, an integer, not negative. */
 export function assertFd (fd: unknown): void {
   if (typeof fd !== 'number') throw invalidArgType('fd', 'of type number', fd)
@@ -761,6 +839,9 @@ export function readv (fd: number, buffers: readonly ArrayBufferView[], position
   )
 }
 
+promisedAs(readv, 'bytesRead', 'buffers')
+promisedAs(writev, 'bytesWritten', 'buffers')
+
 export function fstat (fd: number, callback: NodeCallback<NodeStats>): void
 export function fstat (fd: number, options: StatOptions & { bigint: true }, callback: NodeCallback<NodeBigIntStats>): void
 export function fstat (fd: number, options: StatOptions | undefined, callback: NodeCallback<NodeStats>): void
@@ -800,13 +881,22 @@ export function ftruncate (fd: number, ...args: readonly unknown[]): void {
 
 export function fchmod (fd: number, mode: unknown, callback: NodeCallback<void>): void {
   assertMode(mode)
-  if (!openByFd.has(fd)) { callback(badFdAsync(fd, 'fchmod')); return }
-  callback(null)
+  const handle = asyncHandleOf(fd, 'fchmod')
+  if (handle instanceof Error) { callback(handle); return }
+  handle.chmod(mode).then(
+    () => { fromEventLoop(() => { callback(null) }) },
+    (error) => { fromEventLoop(() => { callback(error as Error) }) }
+  )
 }
 
 export function fchmodSync (fd: number, mode: unknown): void {
   assertMode(mode)
-  if (!openByFdSync.has(fd)) throw badFdSync(fd, 'fchmod')
+  const file = openFileOf(fd, 'fchmod')
+  if (isRootPath(file.path)) return
+  // A file with no blocking side is stat by its path: the mode needs no handle.
+  const stat = guardedSync(() => file.blocking === undefined ? syncFs('fs.fchmodSync').stat(file.path) : file.blocking.stat(), { syscall: 'fchmod' })
+  changeMode(file.path, stat, mode)
+  flushRecordsSync('fs.fchmodSync')
 }
 
 export function fsync (fd: number, callback: NodeCallback<void>): void {
@@ -815,13 +905,8 @@ export function fsync (fd: number, callback: NodeCallback<void>): void {
   handle.sync().then(() => { fromEventLoop(() => { callback(null) }) }, (error) => { fromEventLoop(() => { callback(error as Error) }) })
 }
 
-// ---- openSync/readSync/writeSync/fstatSync/closeSync (ADR-0016's Worker
-// amendment) -- LocalCursor's synchronous twin, over sync-orivon.ts's twin
-// of orivon.fs.open. Built only where NodeFileHandle's own open() already
-// works, so the two classes stay one idea told twice, once per execution
-// model (this file's header owns that reasoning); a Sync fd is not
-// recognised by the callback family above, or vice versa (openByFdSync's own
-// doc comment says why). ----------------------------------------------
+// ---- openSync/readSync/writeSync/fstatSync/closeSync: the blocking sides of the table's files (open-files.ts),
+// over sync-orivon.ts's twin of orivon.fs.open. ----------------------------------------------
 
 /** initialCursor's synchronous twin: seeds the cursor at the file's current size for an append flag, 0 otherwise. */
 function initialCursorSync (handle: SyncFileHandleWire, flags: string): number {
@@ -829,59 +914,67 @@ function initialCursorSync (handle: SyncFileHandleWire, flags: string): number {
   return handle.stat().size
 }
 
-class SyncNodeFileHandle {
-  readonly fd: number
-  private readonly handle: SyncFileHandleWire
-  private readonly cursor: SyncLocalCursor
-  private readonly isRoot: boolean
-  private readonly identity: string
-  /** O_SYNC or O_DSYNC: every write is followed by a sync. */
-  private synchronous = false
+/** The root's blocking side, where there is a blocking channel: the root is held by nothing, so a page's needs no helper. */
+function blockingSideOfRoot (): SyncFileHandleWire | undefined {
+  return trySyncFs() === undefined ? undefined : rootDirectoryHandleSync()
+}
 
-  private constructor (fd: number, handle: SyncFileHandleWire, cursor: SyncLocalCursor, identity: string, isRoot = false) {
-    this.fd = fd
-    this.handle = handle
-    this.cursor = cursor
-    this.identity = identity
-    this.isRoot = isRoot
+/** A file of the table seen by the synchronous family. It keeps no state of its own. */
+export class SyncNodeFileHandle {
+  private readonly file: OpenFile
+  private readonly handle: SyncFileHandleWire
+
+  constructor (file: OpenFile) {
+    this.file = file
+    this.handle = file.blocking as SyncFileHandleWire
   }
 
+  get fd (): number { return this.file.fd }
+
   /** `openFile`, then what the flags ask beside the string orivon.fs takes (flags.ts): a sync after every write (O_SYNC), a folder and nothing else (O_DIRECTORY). */
-  static open (path: PathLike, flags: string, request: Pick<OpenRequest, 'synchronous' | 'directory'> = { synchronous: false, directory: false }): SyncNodeFileHandle {
-    const opened = SyncNodeFileHandle.openFile(path, flags)
+  static open (path: PathLike, flags: string, request: Pick<OpenRequest, 'synchronous' | 'directory'> = { synchronous: false, directory: false }, mode?: unknown): SyncNodeFileHandle {
+    const opened = SyncNodeFileHandle.openFile(path, flags, mode)
     if (request.directory && !opened.stat().isDirectory()) {
       try { opened.close() } catch { /* the original error is the one that matters */ }
       throw fsError('ENOTDIR', 'not a directory', 'open', pathText(path))
     }
-    opened.synchronous = request.synchronous
+    NodeFileHandle.setSynchronous(opened.file.handle, request.synchronous)
     return opened
   }
 
-  private static openFile (path: PathLike, flags: string): SyncNodeFileHandle {
-    const target = openTarget(path, 'open', 'fs.openSync')
-    const confined = target.at
+  private static openFile (path: PathLike, flags: string, mode?: unknown): SyncNodeFileHandle {
+    if (isPicked(path)) {
+      const target = openTarget(path, 'open', 'fs.openSync')
+      return guardedSync(() => {
+        const blocking = openFlaggedSync((at, mode) => target.fs.open(at, mode), target.at, flags)
+        const cursor = new LocalCursor(initialCursorSync(blocking, flags))
+        return new SyncNodeFileHandle(NodeFileHandle.register({ blocking, cursor, path: target.at, flags }))
+      }, { syscall: 'open', path })
+    }
+    const confined = confineSync(path, 'open', 'fs.openSync')
     if (isRootPath(confined)) {
       assertRootOpenAllowed(flags)
-      const fd = nextFd++
-      const wrapped = new SyncNodeFileHandle(fd, rootDirectoryHandleSync(), new SyncLocalCursor(0), confined, true)
-      openByFdSync.set(fd, wrapped)
-      return wrapped
+      return new SyncNodeFileHandle(NodeFileHandle.register({ blocking: rootDirectoryHandleSync(), cursor: new LocalCursor(0), path: confined, flags, isRoot: true }))
     }
-    const existed = target.picked || !(canCreate(flags) && watchersExist()) || tryStatSync(confined) !== false
-    return guardedSync(() => {
-      const handle = openFlaggedSync((at, mode) => target.fs.open(at, mode), confined, flags)
-      const cursor = new SyncLocalCursor(initialCursorSync(handle, flags))
-      const fd = nextFd++
-      const wrapped = new SyncNodeFileHandle(fd, handle, cursor, confined)
-      openByFdSync.set(fd, wrapped)
+    const kept = canCreate(flags) ? creationMode(mode, false) : undefined
+    const existed = !(canCreate(flags) && (kept !== undefined || watchersExist())) || tryStatSync(confined) !== false
+    const made = guardedSync(() => {
+      const blocking = openFlaggedSync((at, mode) => syncFsForFiles('fs.openSync').open(at, mode), confined, flags)
+      const cursor = new LocalCursor(initialCursorSync(blocking, flags))
+      const file = NodeFileHandle.register({ blocking, cursor, path: confined, flags })
       if (!existed) announce(confined, 'rename')
-      return wrapped
+      return new SyncNodeFileHandle(file)
     }, { syscall: 'open', path })
+    if (kept !== undefined && !existed) { keepNewMode(confined, kept); flushRecordsSync('fs.openSync') }
+    return made
   }
+
+  private get isRoot (): boolean { return isRootPath(this.file.path) }
 
   read (buffer: Uint8Array, offset = 0, length: number = buffer.length - offset, position: number | null = null): NodeFsReadResult {
     if (this.isRoot) rootReadError()
-    const bytesRead = guardedSync(() => this.cursor.run(position, (at) => {
+    if (!readable(this.file.flags)) throw badFd('read')
+    const bytesRead = guardedSync(() => this.file.cursor.runSync(position, (at) => {
       const bytes = this.handle.read({ position: at, length })
       buffer.set(bytes, offset)
       return bytes.length
@@ -892,40 +985,42 @@ class SyncNodeFileHandle {
   write (buffer: Uint8Array, offset = 0, length: number = buffer.length - offset, position: number | null = null): NodeFsWriteResult {
     if (this.isRoot) rootWriteError()
     const data = offset === 0 && length === buffer.length ? buffer : buffer.subarray(offset, offset + length)
-    const bytesWritten = guardedSync(() => this.cursor.run(position, (at) => this.handle.write({ position: at, data })), { syscall: 'write' })
-    if (this.synchronous) guardedSync(() => { this.handle.sync() }, { syscall: 'fsync' })
-    announce(this.identity, 'change')
+    const bytesWritten = guardedSync(() => this.file.cursor.runSync(position, (at) => this.handle.write({ position: at, data })), { syscall: 'write' })
+    if (NodeFileHandle.isSynchronous(this.file.handle)) guardedSync(() => { this.handle.sync() }, { syscall: 'fsync' })
+    if (!this.file.device) announce(this.file.path, 'change')
     return { bytesWritten, buffer }
   }
 
-  stat (): NodeStats { return guardedSync(() => toNodeStats(this.handle.stat(), this.identity), { syscall: 'fstat' }) }
+  stat (): NodeStats { return guardedSync(() => statsOfFile(this.file, this.handle.stat()), { syscall: 'fstat' }) }
 
   /** `futimesSync`: as NodeFileHandle.setTimes. */
   static setTimes (handle: SyncNodeFileHandle, atime: number, mtime: number): void {
-    keepTimes(handle.identity, guardedSync(() => handle.handle.stat(), { syscall: 'futime' }), atime, mtime, 'futime')
+    const read = (): FileStat => guardedSync(() => handle.handle.stat(), { syscall: 'futime' })
+    let stat = read()
+    checkTimes(atime, mtime, 'futime')
+    if (touches(handle.file.path, mtime) && touchSync(syncFsForFiles('fs.futimesSync'), handle.file.path, stat)) stat = read()
+    keepTimes(handle.file.path, stat, atime, mtime, 'futime')
+    flushRecordsSync('fs.futimesSync')
   }
 
   truncate (length: number): void {
     if (this.isRoot) rootTruncateError()
     guardedSync(() => { this.handle.truncate(length) }, { syscall: 'ftruncate' })
-    announce(this.identity, 'change')
+    announce(this.file.path, 'change')
   }
 
   /** `syscall` is the call Node names in the error: `fsync`, or `fdatasync`, which the one durability primitive of the handle answers too. */
   sync (syscall: 'fsync' | 'fdatasync'): void { guardedSync(() => { this.handle.sync() }, { syscall }) }
 
-  close (): void {
-    openByFdSync.delete(this.fd)
-    guardedSync(() => { this.handle.close() }, { syscall: 'close' })
-  }
+  close (): void { NodeFileHandle.closeNow(this.file.handle, (closing) => { reportClose(closing, throwFailure) }) }
 }
 
 /** `fs.openSync(path[, flags[, mode]])`. Also fs/core-sync.ts's own writeThroughHandleSync (appendFileSync, a non-'w' writeFileSync flag). `mode` is checked as Node checks it and kept nowhere. */
 export function openHandleSync (path: PathLike, flags: string | number | null = DEFAULT_FLAGS, mode?: unknown): SyncNodeFileHandle {
   pathText(path)
   const request = openRequest(flags)
-  parseFileMode(mode, 'mode', 0o666)
-  return SyncNodeFileHandle.open(path, request.flags, request)
+  const parsed = parseFileMode(mode, 'mode', 0o666)
+  return SyncNodeFileHandle.open(path, request.flags, request, parsed)
 }
 
 export function openSync (path: PathLike, flags: string | number | null = DEFAULT_FLAGS, mode?: unknown): number {
@@ -933,20 +1028,14 @@ export function openSync (path: PathLike, flags: string | number | null = DEFAUL
 }
 
 /**
- * `fs.closeSync(fd)` closes a descriptor of either family. One from `openSync` closes over the synchronous twin, as it always did
- * (a Worker only). One from `fs.open` or `fs.promises.open` has no blocking close to make, so the descriptor leaves the table now,
- * and any later call on it is EBADF, while its handle closes behind the calls already started on it; a close that fails is the
- * process's uncaught exception, as for `fs.close` with no callback. Works on the page and in a Worker alike. Any other number is EBADF.
+ * `fs.closeSync(fd)`. A blocking side closes now; the callback side closes behind the calls already started on it, and a
+ * close that fails there is the process's uncaught exception, as for `fs.close` with no callback. The descriptor leaves
+ * the table at once. Any other number is EBADF.
  */
 export function closeSync (fd: number): void {
-  const asynchronous = openByFd.get(fd)
-  if (asynchronous !== undefined) {
-    reportClose(asynchronous.close(), throwFailure)
-    return
-  }
-  const handle = openByFdSync.get(fd)
-  if (handle === undefined) throw badFd('close')
-  handle.close()
+  const file = openFileOf(fd, 'close')
+  if (file.blocking === undefined) reportClose(file.handle.close(), throwFailure)
+  else new SyncNodeFileHandle(file).close()
 }
 
 /** `fs.readSync(fd, buffer[, offset[, length[, position]]])` and `fs.readSync(fd, buffer[, options])`, every form Node 24 takes (io-arguments.ts reads them). */
@@ -1000,6 +1089,7 @@ export function fstatSync (fd: number, options: StatOptions & { bigint: true }):
 export function fstatSync (fd: number, options?: StatOptions): NodeStats
 export function fstatSync (fd: number, options?: StatOptions): NodeStats | NodeBigIntStats {
   const bigint = wantsBigInt(options)
+  assertFd(fd)
   const handle = syncHandleOf(fd, 'fstat')
   return statsFor(handle.stat(), bigint)
 }

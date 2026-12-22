@@ -44,6 +44,8 @@ function modeOf (key: RsaKey, digest: Digest | undefined, options: RsaOptions, o
   const keyDigest = restricted === undefined ? undefined : resolveDigest(restricted.hash, api)
   if (keyDigest !== undefined && digest !== undefined && digest.name !== keyDigest.name) throw openssl(OPENSSL.digestNotAllowed)
   const chosen = digest ?? keyDigest ?? defaultDigest()
+  // OpenSSL signs with no BLAKE2 on an RSA key.
+  if (chosen.name.startsWith('blake2')) throw openssl(OPENSSL.digestNotAllowed)
   const { padding, saltLength } = options
   // A negative padding asks OpenSSL for the padding the key has, which sets nothing.
   const padded = padding === undefined || padding < 0 ? (key.kind === 'rsa-pss' ? PSS : PKCS1) : padding

@@ -86,10 +86,7 @@ import {
   fchownSync,
   lchown
 } from './ownership.js'
-import {
-  link,
-  linkSyncWith
-} from './hard-links.js'
+import { link, linkSync } from './hard-links.js'
 import {
   fdatasync,
   fdatasyncSync,
@@ -125,6 +122,8 @@ import {
 } from './copy.js'
 import { abortError, getOptions, isDescriptor, mkdirOptions, removalOptions, validateFunction } from './arguments.js'
 import { openRequest } from './flags.js'
+import { syncFsHasOpen } from './sync-orivon.js'
+import { prepareWriteFile, readDescriptorSync, readFlaggedSync, writeDescriptorSync, writeFilePrepared, writePathSync } from './write-file.js'
 import { copyFileMode, validatedPath } from './copy-arguments.js'
 import { doCp, type CpOptions } from './cp.js'
 import { doCopyFileSync } from './copy-sync.js'
@@ -146,7 +145,6 @@ import {
   doSymlink,
   doUnlink,
   doUtimes,
-  doWriteFile,
   prepareAppend,
   type MkdirOptions,
   type ReadFileOptions,
@@ -158,7 +156,6 @@ import {
 import {
   mkdtempArguments,
   doAccessSync,
-  doAppendFileSync,
   doLstatSync,
   doMkdirSync,
   doMkdtempSync,
@@ -172,14 +169,14 @@ import {
   doSymlinkSync,
   doUnlinkSync,
   doUtimesSync,
-  doWriteFileSync,
   existsSyncCore
 } from './core-sync.js'
 import type { NodeDirent } from './stats.js'
 import { Buffer } from 'buffer'
 import { encodingOf } from '../encoding.js'
-import { pathText, toLinkedConfinedPath, type PathLike } from './paths.js'
+import { pathText, toLinkedConfinedPath, type PathLike, throughNewLinksSync } from './paths.js'
 import { isRootPath, rootIsDirectoryError } from './root.js'
+import { readdirRecursiveCallback, readdirRecursiveSync, wantsRecursive } from './readdir-recursive.js'
 import { guardedSync, readWholeSync, retriedSync } from './sync-orivon.js'
 import { isPicked, syncTarget } from './sync-target.js'
 import { refusingProxy } from '../unimplemented.js'
@@ -230,7 +227,7 @@ export {
   fchownSync,
   lchown
 } from './ownership.js'
-export { link } from './hard-links.js'
+export { link, linkSync } from './hard-links.js'
 export {
   fdatasync,
   fdatasyncSync,
@@ -308,16 +305,23 @@ export function readFile (path: PathLike | number, ...args: readonly unknown[]):
   )
 }
 
-export function readFileSync (path: PathLike, options?: ReadFileOptions | string | null): Uint8Array | string {
+export function readFileSync (path: PathLike | number, options?: ReadFileOptions | string | null): Uint8Array | string {
+  if (typeof path === 'number') return decodeFile(readDescriptorSync(path), encodingOf(options))
+  const flag = typeof options === 'object' && options !== null ? options.flag : undefined
+  if (flag !== undefined && flag !== 'r' && syncFsHasOpen()) return decodeFile(readFlaggedSync(path, flag), encodingOf(options))
   // Still the one call with no async core to share: ADR-0016's synchronous
   // exception exists because orivon.fs.readFileSync itself is the only
   // synchronous orivon.fs entry point, so there is no async do*() version
   // of this call for fs/core.ts to hold -- decode() is shared, the
   // orivon.fs call underneath it is not.
-  const picked = isPicked(path) ? syncTarget(path, 'open', 'fs.readFileSync') : undefined
-  const confined = picked?.at ?? toLinkedConfinedPath(path, 'open')
+  if (isPicked(path)) {
+    const target = syncTarget(path, 'open', 'fs.readFileSync')
+    return decodeFile(guardedSync(() => target.fs.readFile(target.at), { syscall: 'open', path }), encodingOf(options))
+  }
+  const confined = toLinkedConfinedPath(path, 'open')
   if (isRootPath(confined)) rootIsDirectoryError('read')
-  const bytes = guardedSync(() => picked === undefined ? readWholeSync(confined) : picked.fs.readFile(confined), { syscall: 'open', path })
+  const { value: bytes } = throughNewLinksSync(path, 'open', 'fs.readFileSync', confined,
+    (at) => guardedSync(() => readWholeSync(at), { syscall: 'open', path }), (read) => read.length === 0)
   return decodeFile(bytes, encodingOf(options))
 }
 
@@ -393,12 +397,14 @@ export function lutimesSync (path: PathLike, atime: unknown, mtime: unknown): vo
   doUtimesSync(path, times.atime, times.mtime, 'lutime')
 }
 
-export function writeFileSync (path: PathLike, data: unknown, options?: WriteFileOptions | string | null): void {
-  doWriteFileSync(path, data, options)
+export function writeFileSync (path: PathLike | number, data: unknown, options?: WriteFileOptions | string | null): void {
+  if (typeof path === 'number') { writeDescriptorSync(path, data, options); return }
+  writePathSync(path, data, options, 'w')
 }
 
-export function appendFileSync (path: PathLike, data: unknown, options?: WriteFileOptions | string | null): void {
-  doAppendFileSync(path, data, options)
+export function appendFileSync (path: PathLike | number, data: unknown, options?: WriteFileOptions | string | null): void {
+  if (typeof path === 'number') { writeDescriptorSync(path, data, options); return }
+  writePathSync(path, data, options, 'a')
 }
 
 /** The folder `mkdir` with `recursive` made first, as Node answers; `undefined` when it made none. */
@@ -409,6 +415,7 @@ export function mkdirSync (path: PathLike, options?: MkdirOptions | number | str
 }
 
 export function readdirSync (path: PathLike, options?: ReaddirOptions | string | null): ReturnType<typeof doReaddirSync> {
+  if (wantsRecursive(options, true)) return readdirRecursiveSync(path, options) as ReturnType<typeof doReaddirSync>
   return doReaddirSync(path, options)
 }
 
@@ -461,11 +468,14 @@ export namespace realpathSync {
   }
 }
 
-export function writeFile (path: PathLike, data: unknown, callback: NodeCallback<void>): void
-export function writeFile (path: PathLike, data: unknown, options: WriteFileOptions | string, callback: NodeCallback<void>): void
-export function writeFile (path: PathLike, data: unknown, ...args: readonly unknown[]): void {
+export function writeFile (path: PathLike | number, data: unknown, callback: NodeCallback<void>): void
+export function writeFile (path: PathLike | number, data: unknown, options: WriteFileOptions | string, callback: NodeCallback<void>): void
+export function writeFile (path: PathLike | number, data: unknown, ...args: readonly unknown[]): void {
+  // Node's order: the callback, then the options, the data and the path, all thrown from the call.
   const { options, callback } = splitTail<WriteFileOptions | string>(args)
-  doWriteFile(path, data, options).then(
+  validateFunction(callback, 'cb')
+  const request = prepareWriteFile(path, data, options, false)
+  writeFilePrepared(path, data, request).then(
     () => { fromEventLoop(() => { callback(null) }) },
     (error) => { fromEventLoop(() => { callback(error as Error) }) }
   )
@@ -505,8 +515,10 @@ type ReaddirEntries = ReadonlyArray<string | Uint8Array | NodeDirent>
 export function readdir (path: PathLike, callback: NodeCallback<ReaddirEntries>): void
 export function readdir (path: PathLike, options: ReaddirOptions | string | null, callback: NodeCallback<ReaddirEntries>): void
 export function readdir (path: PathLike, ...args: readonly unknown[]): void {
+  pathText(path) // Node throws for a path of the wrong type before any call, never through the callback
   const { options, callback } = splitTail<ReaddirOptions | string | null>(args)
-  doReaddir(path, options).then(
+  const listed = wantsRecursive(options, true) ? readdirRecursiveCallback(path, options) : doReaddir(path, options)
+  listed.then(
     (entries) => { fromEventLoop(() => { callback(null, entries) }) },
     (error) => { fromEventLoop(() => { callback(error as Error) }) }
   )
@@ -705,11 +717,6 @@ export function chownSync (path: PathLike, uid: number, gid: number): void {
 
 export function lchownSync (path: PathLike, uid: number, gid: number): void {
   chownSyncWith(existsSync, 'lchown', path, uid, gid)
-}
-
-/** Always `EPERM` once the arguments, the source and the destination are checked (hard-links.ts). */
-export function linkSync (existingPath: PathLike, newPath: PathLike): never {
-  return linkSyncWith(existsSync, existingPath, newPath)
 }
 
 export function statfsSync (path: PathLike, options?: StatfsOptions & { bigint?: false }): ReturnType<typeof statfsSyncWith>

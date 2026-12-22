@@ -18,7 +18,9 @@ export const SYNC_NAMES: Readonly<Record<SyncNeed, readonly string[]>> = {
   always: ['spawnSync', 'execSync', 'execFileSync', 'DatabaseSync'],
   large: [
     'readFileSync', 'copyFileSync', 'cpSync', 'truncateSync', 'rmSync',
-    'openSync', 'readSync', 'writeSync', 'readvSync', 'writevSync', 'appendFileSync', 'ftruncateSync', 'fsyncSync', 'fdatasyncSync'
+    'openSync', 'readSync', 'writeSync', 'readvSync', 'writevSync', 'appendFileSync', 'ftruncateSync', 'fsyncSync', 'fdatasyncSync', 'Utf8Stream',
+    // `node:wasi`'s `start` reads and writes files synchronously on a page.
+    'WASI'
   ]
 }
 /** A package whose use is a synchronous database, by the name a program imports it with. */
@@ -166,6 +168,8 @@ export function registerSyncHold (build: PluginBuild, options: SyncHoldOptions):
   build.onResolve({ filter: /^orivon-node-shim\/sync-(?:slot|hold)$/ }, (args) => ({ path: join(SHIM_DIR, MODULES[args.path]!), sideEffects: true }))
   build.onLoad({ filter: /.*/, namespace: BEGIN_NAMESPACE }, (args) => ({
     contents: [
+      // Where the helper is looked for: a module script has no `document.currentScript` to say where it is.
+      "globalThis[Symbol.for('orivon.shim.sync-script')] = import.meta.url",
       ...(options.shared ? [] : ["import 'orivon-node-shim/sync-slot'"]),
       "import { begin } from 'orivon-node-shim/sync-hold'",
       `const held = begin(${JSON.stringify(args.path)})`,

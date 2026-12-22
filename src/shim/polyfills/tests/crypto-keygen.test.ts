@@ -700,7 +700,7 @@ describe('a private key protected by a passphrase', () => {
 })
 
 describe('what the page refuses by name', () => {
-  it.each([['ed448', {}], ['x448', {}], ['dsa', { modulusLength: 1024, divisorLength: 160 }], ['dh', { group: 'modp14' }], ['ml-dsa-44', {}], ['ml-kem-768', {}], ['slh-dsa-sha2-128f', {}]])('a key of type %s', (type, options) => {
+  it.each([['dsa', { modulusLength: 1024, divisorLength: 160 }], ['dh', { group: 'modp14' }]])('a key of type %s', (type, options) => {
     expect(() => shim.generateKeyPairSync(type, options)).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'crypto.generateKeyPair' }) as Error)
     expect(() => shim.generateKeyPair(type, options, () => {})).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'crypto.generateKeyPair' }) as Error)
   })

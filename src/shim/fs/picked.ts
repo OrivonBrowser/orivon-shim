@@ -246,3 +246,28 @@ export async function pickedRmdir (target: PickedTarget, opts: { recursive?: boo
   if ((await target.ops.readdir(target.rel)).length > 0) throw fsError('ENOTEMPTY', 'directory not empty', 'rmdir', target.text)
   await target.ops.rm(target.rel, { recursive: true })
 }
+
+export type PickedPresence = 'present' | 'absent' | 'unknown'
+
+/**
+ * What the table of picks alone says about a picked path, with no wire: a live pick's own path (a file, its stand-in
+ * folder, a picked folder's root) is present, a path no pick answers and any other name in a picked file's folder is
+ * absent, and anything deeper in a picked folder, like the list itself, would need a stat a pick cannot answer
+ * synchronously. `undefined` for a path that is not a picked one.
+ */
+export function pickedPresenceSync (path: PathLike): PickedPresence | undefined {
+  let text: string
+  try {
+    text = pathText(path)
+  } catch {
+    return undefined
+  }
+  const resolved = resolvePickedPath(text)
+  if (resolved === undefined) return undefined
+  if (resolved.status === 'stale') return 'absent'
+  if (resolved.status === 'list') return 'unknown'
+  const { entry, relative } = resolved
+  if (relative === '') return 'present'
+  if (entry.kind === 'file') return relative === entry.name ? 'present' : 'absent'
+  return 'unknown'
+}

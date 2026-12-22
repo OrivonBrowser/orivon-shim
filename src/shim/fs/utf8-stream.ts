@@ -1,9 +1,9 @@
 // fs.Utf8Stream: Node 24.11.1's class (lib/internal/streams/fast-utf8-stream.js, itself derived from SonicBoom, MIT,
 // Copyright (c) 2017 Matteo Collina), kept line for line over the `fs` members it calls: `open` and `openSync` for
 // `dest`, `write` and `writeSync`, `fsync` and `fsyncSync`, `close`, `mkdir` and `mkdirSync`. They are this package's own,
-// read from `fs` when a stream is made, so a descriptor is one `fs.open` or `fs.openSync` gave and descriptors 1 and 2
-// have no stream behind them (`EBADF`). `options.fs` replaces any of them, as in Node. A synchronous stream opens and
-// writes with the `*Sync` calls, which work in a Worker of a cross-origin isolated site only (README.md's Design notes).
+// read from `fs` when a stream is made, so a descriptor is one `fs.open` or `fs.openSync` gave, or 1 or 2 for the
+// process streams. `options.fs` replaces any of them, as in Node. A synchronous stream opens and
+// writes with the `*Sync` calls, on the page as in a Worker (README.md, "Descriptors on the page").
 //
 // Copyright Node.js contributors. All rights reserved.
 //
@@ -25,6 +25,7 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 // IN THE SOFTWARE.
 
+import { spin } from './sync-agent.js'
 import { EventEmitter } from 'events'
 import { Buffer } from 'buffer'
 import { dirname } from 'path/posix'
@@ -89,10 +90,14 @@ const NULL_PROTOTYPE = { __proto__: null } as unknown as Utf8StreamOptions
 
 let nil: Int32Array | undefined
 
-/** A pause of the thread, as Node's `Atomics.wait` does it: only a stream that writes synchronously retries by waiting, and only a Worker can wait. */
+/** A pause of the thread, as Node's `Atomics.wait` does it: only a stream that writes synchronously retries by waiting. A page's main thread may not wait, so it spins. */
 function sleep (ms: number): void {
-  nil ??= new Int32Array(new SharedArrayBuffer(4))
-  Atomics.wait(nil, 0, 0, ms)
+  try {
+    nil ??= new Int32Array(new SharedArrayBuffer(4))
+    Atomics.wait(nil, 0, 0, ms)
+  } catch {
+    spin(ms)
+  }
 }
 
 /** `process.nextTick`, as the realm has it: what `run` throws is the process's uncaught exception. */

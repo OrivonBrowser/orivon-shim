@@ -140,7 +140,7 @@ function loadSource (filename: string, format: string): { format: string, text: 
 
 /** `.js` and any extension with no handler of its own: the file is evaluated as CommonJS. */
 function loadJs (module: Module, filename: string): void {
-  const { format, text } = loadSource(filename, filename.endsWith('.mjs') ? 'module' : 'commonjs')
+  const { format, text } = loadSource(filename, filename.endsWith('.mjs') || (filename.endsWith('.js') && inEsModulePackage(filename)) ? 'module' : 'commonjs')
   module._compile(text, filename, format)
 }
 

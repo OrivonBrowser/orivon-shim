@@ -2,7 +2,7 @@
 // esbuild-plugin.ts
 import { existsSync as existsSync3, readFileSync as readFileSync4, realpathSync as realpathSync5, statSync as statSync3 } from "node:fs";
 import { builtinModules, createRequire } from "node:module";
-import { dirname as dirname4, join as join3, relative as relative2, resolve as resolve4, sep as sep2 } from "node:path";
+import { dirname as dirname5, join as join3, relative as relative2, resolve as resolve4, sep as sep2 } from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 
 // source-pass.ts
@@ -77,7 +77,7 @@ function namedFeaturesStep(build, shared, skip) {
 
 // plugin-options.ts
 import { readFileSync as readFileSync2, realpathSync as realpathSync3 } from "node:fs";
-import { basename, dirname as dirname2, relative, resolve as resolve2 } from "node:path";
+import { basename, dirname as dirname3, relative, resolve as resolve2 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // program-identity.ts
@@ -223,8 +223,8 @@ function createdRequires(source, mask) {
   const calls = [];
   const renames = [];
   const literal = (start, end, after) => {
-    const call = /^\s*(['"])([^'"\\\n]+)\1\s*\)/.exec(source.slice(after));
-    if (call !== null) calls.push({ start, end, request: call[2] });
+    const call2 = /^\s*(['"])([^'"\\\n]+)\1\s*\)/.exec(source.slice(after));
+    if (call2 !== null) calls.push({ start, end, request: call2[2] });
   };
   for (const match of matches(mask, new RegExp(`(?<![\\w$.])${create}\\s*\\(`, "g"))) {
     literal(match.index, match.index + match[0].slice(0, -1).trimEnd().length, match.index + match[0].length);
@@ -234,11 +234,11 @@ function createdRequires(source, mask) {
     const word = `(?<![\\w$])${escapeName(name)}(?![\\w$])`;
     const declarations = matches(mask, new RegExp(`(?:\\b(?:const|let|var|function|class)\\s+${word}|${word}\\s*=>|(?:function[^()]*|catch\\s*)\\([^()]*${word}[^()]*\\))`, "g"));
     if (declarations.length !== 1) continue;
-    for (const call of matches(mask, new RegExp(`(?<![\\w$.])${escapeName(name)}\\s*\\(`, "g"))) {
-      literal(call.index, call.index + name.length, call.index + call[0].length);
+    for (const call2 of matches(mask, new RegExp(`(?<![\\w$.])${escapeName(name)}\\s*\\(`, "g"))) {
+      literal(call2.index, call2.index + name.length, call2.index + call2[0].length);
     }
     if (name !== "require" || /export\s*\{[^}]*(?<![\w$])require(?![\w$])/.test(mask)) continue;
-    const literals = new Set(calls.map((call) => call.start));
+    const literals = new Set(calls.map((call2) => call2.start));
     for (const use of matches(mask, /(?<![\w$.])require(?![\w$])/g)) {
       const rest = mask.slice(use.index + use[0].length);
       if (literals.has(use.index) || /^\s*:/.test(rest)) continue;
@@ -305,11 +305,11 @@ function identityStep(build, placeOf, packageSources) {
       }
       for (const at of fileUrlReads(source, mask)) replace(at, "import.meta.url".length, `(${place.url})`);
       const { calls, renames } = createdRequires(source, mask);
-      for (const call of calls) {
-        const text = source.slice(call.start, call.end);
-        if (text === "require" || !await bundles(build, call.request, file)) continue;
-        for (let at = edits.length - 1; at >= 0; at--) if (edits[at].start >= call.start && edits[at].end <= call.end) edits.splice(at, 1);
-        replace(call.start, call.end - call.start, `require${"\n".repeat(text.split("\n").length - 1)}`);
+      for (const call2 of calls) {
+        const text = source.slice(call2.start, call2.end);
+        if (text === "require" || !await bundles(build, call2.request, file)) continue;
+        for (let at = edits.length - 1; at >= 0; at--) if (edits[at].start >= call2.start && edits[at].end <= call2.end) edits.splice(at, 1);
+        replace(call2.start, call2.end - call2.start, `require${"\n".repeat(text.split("\n").length - 1)}`);
       }
       edits.push(...renames.filter((rename) => !edits.some((edit) => rename.start < edit.end && edit.start < rename.end)));
       let contents = source;
@@ -322,6 +322,199 @@ function identityStep(build, placeOf, packageSources) {
   };
 }
 
+// runtime-imports.ts
+import { dirname as dirname2 } from "node:path";
+var BEFORE_EXPRESSION = /* @__PURE__ */ new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"]);
+var PUNCT = /\?\.|\.\.\.|=>|\+\+|--|\?\?|[{}()[\].,;:?+\-*/%=<>!&|^~@#]/y;
+var NAME = /[\p{ID_Start}$_\\][\p{ID_Continue}$\u200c\u200d\\]*/uy;
+var NUMBER = /\.?\d[\w.]*/y;
+function stringEnd(source, at) {
+  const quote = source[at];
+  for (let i = at + 1; i < source.length; i += 1) {
+    if (source[i] === "\\") i += 1;
+    else if (source[i] === quote) return i + 1;
+    else if (source[i] === "\n") return i;
+  }
+  return source.length;
+}
+function regexEnd(source, at) {
+  let inClass = false;
+  for (let i = at + 1; i < source.length && source[i] !== "\n"; i += 1) {
+    if (source[i] === "\\") i += 1;
+    else if (inClass) inClass = source[i] !== "]";
+    else if (source[i] === "[") inClass = true;
+    else if (source[i] === "/") return i + 1;
+  }
+  return void 0;
+}
+function tokenize(source) {
+  const tokens = [];
+  const braces = [];
+  let at = source.startsWith("#!") ? source.indexOf("\n") + 1 || source.length : 0;
+  const push = (type, end) => {
+    tokens.push({ type, text: source.slice(at, end), start: at, end });
+    at = end;
+  };
+  const template = (from, opening) => {
+    for (let i = from; i < source.length; i += 1) {
+      if (source[i] === "\\") {
+        i += 1;
+      } else if (source[i] === "`") {
+        push(opening ? "string" : "tail", i + 1);
+        return;
+      } else if (source[i] === "$" && source[i + 1] === "{") {
+        braces.push(true);
+        push(opening ? "head" : "middle", i + 2);
+        return;
+      }
+    }
+    push("other", source.length);
+  };
+  const match = (pattern) => {
+    pattern.lastIndex = at;
+    return pattern.test(source) ? pattern.lastIndex : void 0;
+  };
+  while (at < source.length) {
+    const char = source[at];
+    if (/\s/.test(char)) {
+      at += 1;
+    } else if (char === "/" && source[at + 1] === "/") {
+      const line = source.indexOf("\n", at);
+      at = line === -1 ? source.length : line;
+    } else if (char === "/" && source[at + 1] === "*") {
+      const close = source.indexOf("*/", at + 2);
+      at = close === -1 ? source.length : close + 2;
+    } else if (char === '"' || char === "'") {
+      push("string", stringEnd(source, at));
+    } else if (char === "`") {
+      template(at + 1, true);
+    } else if (char === "}" && braces.at(-1) === true) {
+      braces.pop();
+      template(at + 1, false);
+    } else if (char === "/") {
+      const last = tokens.at(-1);
+      const divides = last !== void 0 && (last.type === "string" || last.type === "tail" || last.type === "other" || last.type === "name" && !BEFORE_EXPRESSION.has(last.text) || last.text === ")" || last.text === "]" || last.text === "++" || last.text === "--");
+      const end = divides ? void 0 : regexEnd(source, at);
+      push(end === void 0 ? "punct" : "other", end ?? at + 1);
+    } else {
+      const number = match(NUMBER);
+      const name = number === void 0 ? match(NAME) : void 0;
+      if (number !== void 0) push("other", number);
+      else if (name !== void 0) push("name", name);
+      else {
+        const punct = match(PUNCT);
+        if (punct === void 0) {
+          push("other", at + 1);
+        } else {
+          if (source[at] === "{") braces.push(false);
+          else if (source[at] === "}") braces.pop();
+          push("punct", punct);
+        }
+      }
+    }
+  }
+  return tokens;
+}
+function call(tokens, open) {
+  let depth = 0;
+  let firstEnd;
+  let questions = 0;
+  let annotated = false;
+  for (let i = open; i < tokens.length; i += 1) {
+    const { type, text } = tokens[i];
+    if (type === "head") depth += 1;
+    else if (type === "tail") depth -= 1;
+    else if (type !== "punct") continue;
+    if (text === "(" || text === "[" || text === "{") depth += 1;
+    else if (text === ")" || text === "]" || text === "}") depth -= 1;
+    else if (depth === 1 && text === ",") firstEnd ??= i;
+    else if (depth === 1 && text === "?") questions += 1;
+    else if (depth === 1 && text === ":") {
+      if (questions === 0) annotated = true;
+      else questions -= 1;
+    }
+    if (depth === 0) return { close: i, first: tokens.slice(open + 1, firstEnd ?? i), annotated };
+  }
+  return void 0;
+}
+var RELATIVE = /^['"`]\.\.?\//;
+function esbuildBundles(first) {
+  const [head, second] = first;
+  if (head === void 0) return true;
+  if (first.length === 1 && head.type === "string") return true;
+  if (RELATIVE.test(head.text) && (head.type === "head" || head.type === "string" && second?.text === "+")) return true;
+  const question = first.findIndex((token) => token.text === "?");
+  return question !== -1 && first.length === question + 4 && first[question + 1]?.type === "string" && first[question + 2]?.text === ":" && first[question + 3]?.type === "string";
+}
+var LOADER = '(s,o)=>import("node:module").then((m)=>m.default[Symbol.for("orivon.module.import")]((a,b)=>{const t=b?.with?.type;return t==="json"?import(a,{with:{type:"json"}}):t==="css"?import(a,{with:{type:"css"}}):import(a)},s,o))';
+var OPEN = `Reflect.apply(${LOADER},void 0,[`;
+var CLOSE = "])";
+function importChanges(source, tokens) {
+  const changes = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (token.text !== "import" || tokens[i + 1]?.text !== "(") continue;
+    const before = tokens[i - 1]?.text;
+    if (before === "." || before === "?.") continue;
+    const found = call(tokens, i + 1);
+    if (found === void 0 || found.annotated || tokens[found.close + 1]?.text === "{") continue;
+    if (esbuildBundles(found.first)) continue;
+    const open = tokens[i + 1];
+    const close = tokens[found.close];
+    const gap = source.slice(token.start, open.end).replace(/[^\n]/g, "");
+    changes.push({ start: token.start, end: open.end, text: `${OPEN}${gap}` }, { start: close.start, end: close.end, text: CLOSE });
+  }
+  return changes;
+}
+async function registerChanges(build, tokens, file) {
+  if (!tokens.some((token) => token.type === "string" && /^['"](?:node:)?module['"]$/.test(token.text))) return [];
+  const changes = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (tokens[i]?.text !== "register" || tokens[i + 1]?.text !== "(") continue;
+    const literal = tokens[i + 2];
+    const after = tokens[i + 3]?.text;
+    if (literal?.type !== "string" || after !== "," && after !== ")" || literal.text.includes("\\")) continue;
+    const name = literal.text.slice(1, -1);
+    if (name.startsWith("data:")) continue;
+    const found = await build.resolve(name, { kind: "dynamic-import", resolveDir: dirname2(file), importer: file });
+    if (found.errors.length > 0 || found.external) continue;
+    changes.push({ start: literal.start, end: literal.end, text: `((globalThis[Symbol.for("orivon.module.hookModules")]??=new Map()).set(${literal.text},()=>import(${literal.text})),${literal.text})` });
+  }
+  return changes;
+}
+function apply(source, changes) {
+  let out = "";
+  let at = 0;
+  for (const change of changes.sort((a, b) => a.start - b.start)) {
+    out += source.slice(at, change.start) + change.text;
+    at = change.end;
+  }
+  return out + source.slice(at);
+}
+var NON_LITERAL_IMPORT = /\bimport\s*(?:\/\*[\s\S]*?\*\/\s*)*\(/;
+var REGISTERS = /\bregister\s*\(\s*['"]/;
+function runtimeImportStep(build, skips) {
+  return {
+    wants: (source, file) => (NON_LITERAL_IMPORT.test(source) || REGISTERS.test(source)) && !skips(file),
+    apply: async (source, file, loader) => {
+      let text = source;
+      let compiled;
+      if (loader === "jsx" || loader === "tsx") {
+        if (!/\bimport\s*\(\s*(?!['"\s])/.test(source)) return void 0;
+        const { jsx, jsxFactory, jsxFragment, jsxImportSource, jsxDev } = build.initialOptions;
+        const settings = Object.fromEntries(Object.entries({ jsx, jsxFactory, jsxFragment, jsxImportSource, jsxDev }).filter(([, value]) => value !== void 0));
+        text = (await build.esbuild.transform(source, { ...settings, loader, sourcefile: file, sourcemap: "inline", ...jsx === "preserve" ? { jsx: "automatic" } : {} })).code;
+        compiled = "js";
+      }
+      const tokens = tokenize(text);
+      const changes = [...importChanges(text, tokens), ...await registerChanges(build, tokens, file)];
+      if (changes.length === 0) return void 0;
+      const contents = apply(text, changes);
+      return compiled === void 0 ? contents : { contents, loader: compiled };
+    }
+  };
+}
+
 // plugin-options.ts
 var RUNTIME_GLOBAL = "globalThis.__orivonElectron";
 var SHARED_NAMESPACE = "orivon-shim-shared";
@@ -330,10 +523,11 @@ var FREE_NAMESPACE = "orivon-shim-free";
 var FREE_PROCESS = "orivon-shim-free-process";
 var STAND_IN_NAMESPACE = "orivon-shim-stand-in";
 var NEVER_SHARED = /* @__PURE__ */ new Set(["node:sqlite"]);
-function registerOptions(build, options, packageSources, virtualRoot2) {
+function registerOptions(build, options, shimTree, packageSources, virtualRoot2) {
   const steps = [];
   if (options.dirname !== void 0) steps.push(dirnameStep(build, options.dirname, options.appRoot));
   if (options.role !== "preload") steps.push(identityStep(build, placeIn(build, options.dirname, options.appRoot, virtualRoot2), packageSources));
+  steps.push(runtimeImportStep(build, shimTree));
   return {
     steps,
     shared: options.modules === "shared" ? registerShared(build, options.role ?? "page") : void 0,
@@ -466,7 +660,7 @@ function registerStandIns(build, list) {
   });
   build.onResolve({ filter: /\.node$/ }, (args) => {
     if (args.namespace !== "file" || !insidePackage(args.importer)) return void 0;
-    const file = /^\.{1,2}[\\/]/.test(args.path) ? resolve2(dirname2(args.importer), args.path) : args.path;
+    const file = /^\.{1,2}[\\/]/.test(args.path) ? resolve2(dirname3(args.importer), args.path) : args.path;
     const parts = file.split(/[\\/]/);
     return standIn("addon", parts.slice(parts.lastIndexOf("node_modules") + 1).join("/"), args);
   });
@@ -480,7 +674,7 @@ function registerStandIns(build, list) {
 
 // sync-agent.ts
 import { copyFileSync, existsSync as existsSync2, mkdirSync, readFileSync as readFileSync3, realpathSync as realpathSync4, statSync as statSync2 } from "node:fs";
-import { dirname as dirname3, extname as extname3, join as join2, resolve as resolve3, sep } from "node:path";
+import { dirname as dirname4, extname as extname3, join as join2, resolve as resolve3, sep } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 var SYNC_NAMES = {
   always: ["spawnSync", "execSync", "execFileSync", "DatabaseSync"],
@@ -498,7 +692,8 @@ var SYNC_NAMES = {
     "appendFileSync",
     "ftruncateSync",
     "fsyncSync",
-    "fdatasyncSync"
+    "fdatasyncSync",
+    "Utf8Stream"
   ]
 };
 var ALWAYS_PACKAGES = ["better-sqlite3"];
@@ -554,7 +749,7 @@ async function needOfEntry(build, entry, isShimTree2, sources) {
       const source = await read(file);
       if (source.need === "always" || need === void 0) need = source.need ?? need;
       await Promise.all(source.imports.map(async ([specifier, kind]) => {
-        const found = await build.resolve(specifier, { kind, resolveDir: dirname3(file), importer: file, namespace: "file" });
+        const found = await build.resolve(specifier, { kind, resolveDir: dirname4(file), importer: file, namespace: "file" });
         const path = found.path;
         if (found.errors.length > 0 || found.external || found.namespace !== "file" || seen.has(path) || !SCRIPT.test(path) || !existsSync2(path) || isShimTree2(path)) return;
         seen.add(path);
@@ -585,7 +780,7 @@ function heldEntry(file, entry, format, shared) {
   ].join("\n");
 }
 function listed(outDir) {
-  for (const dir of [outDir, dirname3(outDir), dirname3(dirname3(outDir))]) {
+  for (const dir of [outDir, dirname4(outDir), dirname4(dirname4(outDir))]) {
     const manifest = join2(dir, ".well-known", "orivon.json");
     if (!existsSync2(manifest)) continue;
     try {
@@ -619,6 +814,8 @@ function registerSyncHold(build, options) {
   build.onResolve({ filter: /^orivon-node-shim\/sync-(?:slot|hold)$/ }, (args) => ({ path: join2(SHIM_DIR, MODULES[args.path]), sideEffects: true }));
   build.onLoad({ filter: /.*/, namespace: BEGIN_NAMESPACE }, (args) => ({
     contents: [
+      // Where the helper is looked for: a module script has no `document.currentScript` to say where it is.
+      "globalThis[Symbol.for('orivon.shim.sync-script')] = import.meta.url",
       ...options.shared ? [] : ["import 'orivon-node-shim/sync-slot'"],
       "import { begin } from 'orivon-node-shim/sync-hold'",
       `const held = begin(${JSON.stringify(args.path)})`,
@@ -632,12 +829,12 @@ function registerSyncHold(build, options) {
     const entry = args.suffix === ENTRY_SUFFIX ? held.get(args.path) : void 0;
     if (entry === void 0) return void 0;
     const format = build.initialOptions.format ?? (build.initialOptions.platform === "node" ? "cjs" : "iife");
-    return { contents: heldEntry(args.path, entry, format, options.shared), loader: "js", resolveDir: dirname3(args.path), watchFiles: [args.path] };
+    return { contents: heldEntry(args.path, entry, format, options.shared), loader: "js", resolveDir: dirname4(args.path), watchFiles: [args.path] };
   });
   build.onEnd((result) => {
     if (held.size === 0) return;
     const { outdir, outfile, write, absWorkingDir } = build.initialOptions;
-    const target = outdir ?? (outfile === void 0 ? void 0 : dirname3(outfile));
+    const target = outdir ?? (outfile === void 0 ? void 0 : dirname4(outfile));
     if (target === void 0) return;
     const outDir = resolve3(absWorkingDir ?? process.cwd(), target);
     if (write !== false) {
@@ -733,7 +930,7 @@ function packageRequest(name) {
 }
 var packages = /* @__PURE__ */ new Map();
 function packageOf(file) {
-  let dir = dirname4(file);
+  let dir = dirname5(file);
   const visited = [];
   for (; ; ) {
     const known = packages.get(dir);
@@ -750,7 +947,7 @@ function packageOf(file) {
         return info;
       }
     }
-    const parent = dirname4(dir);
+    const parent = dirname5(dir);
     if (parent === dir) {
       for (const seen of visited) packages.set(seen, void 0);
       return void 0;
@@ -829,8 +1026,8 @@ async function resolveBrowserField(build, args) {
   const isRelative = args.path.startsWith(".") || args.path.startsWith("/");
   let request = args.path;
   if (from !== void 0 && from.browser.length > 0) {
-    const rule2 = browserRule(from, isRelative ? resolve4(dirname4(args.importer), request) : request);
-    const wanted2 = isRelative ? resolveFile(resolve4(dirname4(args.importer), request)) : void 0;
+    const rule2 = browserRule(from, isRelative ? resolve4(dirname5(args.importer), request) : request);
+    const wanted2 = isRelative ? resolveFile(resolve4(dirname5(args.importer), request)) : void 0;
     const byFile = wanted2 === void 0 ? void 0 : browserRule(from, wanted2);
     const found = rule2 ?? byFile;
     if (found === false) return { path: EMPTY_MODULE };
@@ -844,10 +1041,10 @@ async function resolveBrowserField(build, args) {
   if (request.startsWith("node:") || NODE_BUILTINS.has(request)) return void 0;
   let target;
   if (isRelative) {
-    const file = resolveFile(resolve4(dirname4(args.importer), request));
+    const file = resolveFile(resolve4(dirname5(args.importer), request));
     target = from === void 0 || file === void 0 ? void 0 : { info: from, file };
   } else {
-    target = locateInstalled(request, dirname4(args.importer));
+    target = locateInstalled(request, dirname5(args.importer));
     if (target !== void 0 && target.file === void 0 && target.info.browser.length > 0) return await viaEsbuild(build, args);
   }
   if (target?.file === void 0) return void 0;
@@ -882,7 +1079,7 @@ function orivonShimPlugin(options = {}) {
     name: "orivon-shim",
     setup(build) {
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier));
-      const optional = registerOptions(build, options, PACKAGE_SOURCES, TABLE.virtualRoot);
+      const optional = registerOptions(build, options, isShimTree, PACKAGE_SOURCES, TABLE.virtualRoot);
       registerSyncHold(build, {
         shared: options.modules === "shared",
         skip: options.role === "preload" || options.role === "process",

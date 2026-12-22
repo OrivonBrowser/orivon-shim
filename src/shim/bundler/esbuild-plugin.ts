@@ -412,7 +412,7 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
     name: 'orivon-shim',
     setup (build) {
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier))
-      const optional = registerOptions(build, options, PACKAGE_SOURCES, TABLE.virtualRoot)
+      const optional = registerOptions(build, options, isShimTree, PACKAGE_SOURCES, TABLE.virtualRoot)
       // Before the source pass, whose `onLoad` would otherwise answer for the entry the hold stands in for.
       registerSyncHold(build, {
         shared: options.modules === 'shared',

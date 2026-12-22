@@ -22,6 +22,7 @@ import { refuseUntransferable } from '../untransferable.js'
 import { createWarnOnce } from '../warn-once.js'
 import { transferredAway, unwrapPorts, wrapPort } from '../worker/node-port.js'
 import { mapDeep, unwrapPortsDeep } from '../worker/deep-ports.js'
+import { carrySignals } from '../worker/signal-transfer.js'
 import { FORK_LIVENESS_SYMBOL } from '../worker/symbols.js'
 import { snapshotEnvironmentData } from '../worker/environment-data.js'
 import { threadHub, type ThreadAllocation } from '../worker/thread-hub.js'
@@ -207,10 +208,12 @@ export class Worker extends EventEmitter {
     if (options.transferList && !Array.isArray(options.transferList)) throw new DOMException('Found invalid value in transferList.', 'DataCloneError')
     // A marked object is refused on the value the program gave: the port unwrapping below copies a container that holds a port, and a copy carries no mark.
     refuseUncloneable(options.workerData)
-    const workerData = unwrapPortsDeep(options.workerData)
-    const transferList = (options.transferList ?? []).map(unwrapPorts) as Transferable[]
+    const signals = carrySignals(options.workerData, options.transferList ?? [])
+    const workerData = unwrapPortsDeep(signals.value)
+    const transferList = signals.list.map(unwrapPorts) as Transferable[]
     refuseUntransferable(transferList)
     assertCloneable(workerData, transferList)
+    signals.commit()
     transferredAway(options.transferList ?? [])
     const environmentData = snapshotEnvironmentData()
 
@@ -277,6 +280,8 @@ export class Worker extends EventEmitter {
       env,
       cwd: processDirectory(),
       threadId: this.#threadId,
+      pid: globalThis.process.pid,
+      ppid: globalThis.process.ppid,
       workerData,
       name,
       resourceLimits: settledResourceLimits(options.resourceLimits),

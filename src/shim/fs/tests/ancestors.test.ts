@@ -139,7 +139,8 @@ describe('a walk from "/" that makes the folder it needs reaches the files root 
       const isDirectory = await promises.stat(directory).then((stat) => stat.isDirectory(), () => false)
       if (!isDirectory) await promises.mkdir(directory)
     }
-    expect(written).toEqual(['mkdir wiki', 'mkdir wiki/tiddlers'])
+    // The root's index (root-index.ts) is the shim's own folder at the site's root.
+    expect(written.filter((call) => call !== 'mkdir .orivon-shim-root')).toEqual(['mkdir wiki', 'mkdir wiki/tiddlers'])
   })
 })
 

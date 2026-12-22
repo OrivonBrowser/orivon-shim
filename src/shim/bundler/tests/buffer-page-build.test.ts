@@ -32,6 +32,8 @@ console.log(JSON.stringify({
   badArgument: attempt(() => Buffer.from(1)),
   badArgumentNode: attempt(() => nodeBuffer.from(1)),
   received: attempt(() => Buffer.alloc(sample)),
+  callForm: [attempt(() => Buffer(-1)), attempt(() => new Buffer('ab', 'bogus')), Buffer('ab').buffer.byteLength, Buffer.prototype.constructor === Buffer],
+  callFormNode: [attempt(() => nodeBuffer(-1)), attempt(() => new nodeBuffer('ab', 'bogus')), nodeBuffer('ab').buffer.byteLength, nodeBuffer.prototype.constructor === nodeBuffer],
   receivedNode: attempt(() => nodeBuffer.alloc(nodeBuffer.from([1, 2, 3]))),
   invalidValue: attempt(() => Buffer.alloc(5).fill(Buffer.alloc(0))),
   invalidValueNode: attempt(() => nodeBuffer.alloc(5).fill(nodeBuffer.alloc(0)))
@@ -68,6 +70,10 @@ describe.each([['as bundled', 'false'], ['minified', 'true']])('the Buffer of a 
     expect(out().inspect).toBe(out().inspectNode)
     expect(out().nested).toBe("{ data: <Buffer 68 69> }")
     expect(out().long).toContain('... 2 more bytes>')
+  })
+
+  it('has Node\'s call form', () => {
+    expect((out() as unknown as { callForm: unknown }).callForm).toEqual((out() as unknown as { callFormNode: unknown }).callFormNode)
   })
 
   it("is named Buffer, with the descriptor Node gives a function's name", () => {

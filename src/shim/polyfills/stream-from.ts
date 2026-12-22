@@ -109,8 +109,8 @@ export function readableFrom (Readable: FromReadableClass, iterable: unknown, op
   }
   readable._destroy = (error, callback) => {
     close(iterator, error).then(
-      () => { queueMicrotask(() => { callback(error) }) },
-      (failure: unknown) => { queueMicrotask(() => { callback((failure as Error | null | undefined) ?? error) }) }
+      () => { process.nextTick(() => { callback(error) }) },
+      (failure: unknown) => { process.nextTick(() => { callback((failure as Error | null | undefined) ?? error) }) }
     )
   }
   return readable
