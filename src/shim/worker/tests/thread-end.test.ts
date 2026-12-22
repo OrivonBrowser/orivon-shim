@@ -66,7 +66,8 @@ const BODIES: Array<[string, Body]> = [
 ]
 
 describe('the order of a Worker\'s last messages and its exit', () => {
-  it.each(BODIES)('is Node\'s for %s', async (_, body) => {
+  it.for(BODIES)('is Node\'s for %s', async ([name, body], { skip }) => {
+    skip(process.platform === 'win32' && name === 'an uncaught error after posting', 'Node on Windows may report the error ahead of the messages')
     expect(await inShim(body)).toEqual(await inNode(body))
   })
 

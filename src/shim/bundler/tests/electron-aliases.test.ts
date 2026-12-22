@@ -85,7 +85,7 @@ describe('@electron/remote/main', () => {
   it('is a stub over the runtime\'s own under shared modules, never the Electron module', async () => {
     const { text, inputs } = await bundle('remote-main-shared', { 'main.js': SOURCE }, { modules: 'shared', role: 'main' })
     // Every file also imports the `Atomics.wait` stand-in (polyfills/atomics-wait.ts) and what it stands on.
-    expect(inputs.filter((input) => !input.includes('/src/shim/') && input !== 'orivon-shim-entry:only').sort()).toEqual(['main.js', 'orivon-shim-free:process', 'orivon-shim-shared:@electron/remote/main'])
+    expect(inputs.filter((input) => !input.replaceAll('\\', '/').includes('/src/shim/') && input !== 'orivon-shim-entry:only').sort()).toEqual(['main.js', 'orivon-shim-free:process', 'orivon-shim-shared:@electron/remote/main'])
     expect(inputs.some((input) => input.includes('shim-electron'))).toBe(false)
     const ran = runBundles(dir, [{ text, format: 'iife' }])
     expect(ran.status, ran.stderr).toBe(0)
