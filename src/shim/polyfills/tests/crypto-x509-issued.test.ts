@@ -86,7 +86,7 @@ describe('the signature algorithm against the issuer\'s key', () => {
   })
 
   it('refuses by name, and does not guess, where it cannot read the issuer\'s key', () => {
-    for (const [oid, key] of [['1.3.101.113', 'ed448'], ['2.16.840.1.101.3.4.3.17', 'ml-dsa-44'], ['1.2.840.10040.4.3', 'dsa'], ['1.2.840.10045.4.3.2', 'ec-brainpool']] as const) {
+    for (const [oid, key] of [['1.2.840.10040.4.3', 'dsa'], ['1.2.840.10045.4.3.2', 'ec-brainpool']] as const) {
       const answer = issued(pageX509, subjectOf(algorithmOf(oid)), issuerOf(KEYS[key]!))
       expect(answer.threw?.['constructor'], `${oid} ${key}`).toBe('OrivonShimError')
     }

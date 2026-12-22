@@ -142,6 +142,13 @@ double-counted. `unref()`, `close()`, or the last listener going away all releas
 Node, a message a thread posts on `parentPort` just before it exits can reach the parent after
 `'exit'`: the two travel on separate channels, and nothing orders one against the other yet.
 
+**A port handed on takes what it had not delivered with it** (`node-port.ts`). A web port keeps what it has not
+dispatched when it is transferred, so a wrapper reads its port only once it is started or asked for a message. What it
+has read is out of the platform's reach: the wrapper then posts it into a new channel, hands that channel's other end
+on, and relays between the channel and the port it still holds, in both directions and with each side's close. A thread
+holding a relay stays alive until it ends, the relay being the port's only path. Messages are posted on a web port
+through `forward` or `#send` and read through `#next`, after arriving through `#arrive`.
+
 **A thread's working directory is the process's, as in Node** (`thread-hub.ts`): it starts in the directory
 of the realm that starts it (`process.cwd()` there), and the root, which holds a control port to every thread, posts
 the directory it is in when a thread is filed and each directory `process.chdir` moves it to after
@@ -283,3 +290,11 @@ transfer list ride along, and whoever runs the target's `process.on('workerMessa
 answers on the verdict port. The thread runtime sets its end up (`installThreadMessages`) and the
 root answers once per realm (`installRootRouter`, called when the `worker_threads` module loads
 there). A listener on `workerMessage` does not keep a thread alive, as in Node.
+
+## A transferable AbortSignal
+
+A web channel cannot carry an `AbortSignal`. A signal `util.transferableAbortSignal` marked
+(`../transferable-signal.ts`) is sent by `signal-transfer.ts` as a plain object holding the far end of a channel of its
+own, into which the source posts its abort and reason; the receiving end makes a signal from it, marked in turn.
+`node-port.ts`, `thread-messages.ts` and `../child-process/thread.ts` pass every message and transfer list through it.
+The platform's `structuredClone` and the page's own `postMessage` do not.

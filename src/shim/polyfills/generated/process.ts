@@ -14,7 +14,6 @@ const classify = (prop: string) => nodeModuleRefusal('process', prop)
 export const _disconnect = refusingExport('_disconnect', classify)
 export const _send = refusingExport('_send', classify)
 export const disconnect = refusingExport('disconnect', classify)
-export const dlopen = refusingExport('dlopen', classify)
 export const execve = refusingExport('execve', classify)
 export const send = refusingExport('send', classify)
 

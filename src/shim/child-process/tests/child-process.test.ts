@@ -132,8 +132,8 @@ describe.skipIf(!hasJspi)('spawn', () => {
       const order = events(child)
       await new Promise((resolve) => child.once('spawn', resolve))
       const pid = child.pid as number
-      // The page is pid 1; a child takes the next number from 2.
-      expect(pid).toBeGreaterThanOrEqual(2)
+      // A child takes a number after its parent's own.
+      expect(pid).toBeGreaterThan(page.pid)
       expect(page.kill(pid, 0)).toBe(true)
       expect(page._kill(pid, 0)).toBe(0)
       expect(page.kill(pid, 'SIGKILL')).toBe(true)

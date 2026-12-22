@@ -246,7 +246,7 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
           path: `${state.url.pathname}${state.url.search}`, method: 'GET', headers, agent: false
         })
       } catch (error) {
-        queueMicrotask(() => { this.#end(`WebSocket connection failed: ${(error as Error).message}`, error) })
+        process.nextTick(() => { this.#end(`WebSocket connection failed: ${(error as Error).message}`, error) })
         return
       }
       state.request = request
@@ -421,7 +421,7 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
         if (socket.destroyed) return
         socket.end(() => { socket.destroy() })
       }
-      queueMicrotask(() => {
+      process.nextTick(() => {
         state.readyState = CLOSED
         const error = new TypeError(reason, cause === undefined ? undefined : { cause })
         this.dispatchEvent(new ErrorEvent('error', { error, message: '' }))

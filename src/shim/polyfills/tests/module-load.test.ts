@@ -256,9 +256,10 @@ describe('Module._compile and the load observers', () => {
     expect(loadWithHooks('/x.js', (name) => ({ format: 'commonjs', source: name }))).toEqual({ format: 'commonjs', source: '/x.js' })
   })
 
-  it('refuses a file a load hook says is an ES module, naming it', () => {
+  it('evaluates a text a load hook says is an ES module', () => {
     const module = new shimClass(`${VIRTUAL_ROOT}/e.js`)
-    expect(() => (module as unknown as { _compile: (content: string, filename: string, format: string) => void })._compile('export {}', `${VIRTUAL_ROOT}/e.js`, 'module')).toThrow(/ES module/)
+    ;(module as unknown as { _compile: (content: string, filename: string, format: string) => void })._compile('export const a = 1', `${VIRTUAL_ROOT}/e.js`, 'module')
+    expect((module.exports as { a: number }).a).toBe(1)
   })
 })
 

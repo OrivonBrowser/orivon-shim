@@ -158,11 +158,11 @@ paths, never the confined ones.
 **`fs.ReadStream` and `fs.WriteStream` are functions, not classes** (`streams.ts`). graceful-fs, and so fs-extra, takes `fs.ReadStream`,
 makes `Object.create(ReadStream.prototype)` its own class, replaces `open()` and starts the base with `ReadStream.apply(this, arguments)`;
 an ES `class` cannot be called that way, so each is a function that may be called with or without `new`, and an ES `class` may still
-extend it. `FileReadStream` and `FileWriteStream` are the same objects, as in Node. A function constructor called with `apply` cannot
-give its class a `_construct`, which is where Node opens the file, so the constructor starts `begin`: it opens the file itself, or, when `open` is not the
-one the class has, calls the replaced one and waits for its `open` or `error` event, one microtask later so a subclass has finished its own
-constructor. The same stream has `autoDestroy` off, so each class destroys itself at the end, at `finish` and on an error unless
-`autoClose` is false. `tests/streams-constructors.test.ts` runs the graceful-fs shape, an ES `class`, and the fields, events and
+extend it. `FileReadStream` and `FileWriteStream` are the same objects, as in Node. The file is opened by `_construct` on the prototype,
+which calls a replaced `open()` and waits for its `open` or `error` event. What a stream asks of a file is a table of calls, as in Node:
+the `fs` option, or one over the descriptor or `FileHandle` itself. `tests/streams-fs-option.test.ts` holds each call, event and error of the
+`fs` and `signal` options beside Node's.
+`tests/streams-constructors.test.ts` runs the graceful-fs shape, an ES `class`, and the fields, events and
 argument errors beside Node's.
 
 **A `Dir` reads one listing per folder, and a recursive one walks as Node's does** (`dir.ts`). `orivon.fs` has no open directory, so `opendir`,
@@ -195,7 +195,7 @@ check their arguments and set nothing, `utimes` keeps the times as `futimes` doe
 handles, since there are no async hooks behind it. `tests/handle-members.test.ts`, `handle-closed.test.ts`, `handle-web-stream.test.ts`,
 `handle-streams.test.ts` and `handle-read-lines.test.ts` run each member beside Node's.
 
-**`fs.createReadStream`/`fs.createWriteStream` run over the local cursor, not the handle's
+**Without the `fs` option, `fs.createReadStream`/`fs.createWriteStream` run over the local cursor, not the handle's
 `readable()`/`writable()`.** Provisional, AI recommendation: the page's streams are positional
 reads and writes underneath too, and the cursor also works on an Orivon build whose handle has no
 streams; `@seald-io/nedb` calls both on every load and compaction (`streams.ts`). The cost is one
@@ -454,3 +454,25 @@ which throws on every beat; both are the version's own, and the tests run Node's
 and confined as any other path, so `..` after a `chdir('sub')` can never leave the app's files. The directory is `process.cwd()`
 when that names a folder below the root; at the root, or outside it (a `process` that is not the shim's, as under Node's own test
 runner), a relative path is read from the root. `watch-file.ts` takes the directory from `paths.ts`'s `workingDirectory`, so `watchFile` and `unwatchFile` follow a `chdir` as `path.resolve` does in Node. `glob.ts` and `cp-options.ts` resolve a relative path from the root themselves, so a `glob` pattern and `cp`'s check of a folder copied into itself do not follow a `chdir`.
+
+**`rm` and a recursive `rmdir` retry as Node does** (`core.ts`): `EBUSY`, `EMFILE`, `ENFILE`, `ENOTEMPTY` and `EPERM` are asked again
+`maxRetries` times, `retryDelay` milliseconds longer each time. A tree is one broker call, so the retries are of the whole removal.
+
+## Large files on the page
+
+The page's synchronous channel is seven calls by path, refuses over 2 MiB and draws on the origin's call budget, and the
+page cannot wait. Three routes get past it, all while the page does not return to its event loop:
+
+- **Waiting out the budget** (`sync-orivon.ts`): a Worker sleeps with `Atomics.wait`, the page spins, for up to a minute.
+  Only the refusal that says the origin calls too frequently is waited for; a size or quota refusal is thrown at once.
+- **The helper** (`sync-agent.ts`, `sync-agent-worker.js`): a child forked in the app's child host. The page posts a
+  request over the child's message channel and polls the helper's reply file, whose first four bytes, written last, say
+  which request it answers. A reply is at most 2 MiB, so a longer file is asked in parts. The helper's file is plain
+  JavaScript with no import, because it runs on the browser's own version of the shim, not the site's: it uses only the
+  `orivon` and `process` a forked child has. A new request is a new `op` there and in `sync-agent.ts`.
+- **A posted write**, before the helper is up: `orivon.fs.writeFile` of a temporary name, seen by `stat`, then renamed.
+
+The helper starts as `fs` loads in a page with a child host and ends on `pagehide`. Starting it takes a turn of the
+event loop: `orivon-node-shim/sync-ready` (`sync-ready.ts`) is what a program imports to have one before its first
+line. It keeps its files in `.orivon-shim-sync/` in the site's folder, and removes the folders whose helper is gone.
+

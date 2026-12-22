@@ -317,7 +317,12 @@ describe('Certificate refuses by name what it cannot compute', () => {
 
   it.each([
     ['Ed448', spkac({ spki: spkiOf(ed448), signatureOid: '1.3.101.113', parameters: 'none', sign: signer(null, ed448) })],
-    ['X448', spkac({ spki: spkiOf(x448), signatureOid: SIGNATURE.ed25519, parameters: 'none', sign: () => Buffer.alloc(64) })],
+    ['X448', spkac({ spki: spkiOf(x448), signatureOid: SIGNATURE.ed25519, parameters: 'none', sign: () => Buffer.alloc(64) })]
+  ])('a %s key is read, and the whole answer is Node\'s', (_label, text) => {
+    for (const member of ['exportPublicKey', 'exportChallenge', 'verifySpkac'] as const) expect(outcome(() => shim[member](text)), member).toBe(outcome(() => real[member](text)))
+  })
+
+  it.each([
     ['DSA', spkac({ spki: spkiOf(dsa), signatureOid: '1.2.840.10040.4.3', parameters: 'none', sign: signer('sha1', dsa) })],
     ['P-224', spkac({ spki: spkiOf(p224), signatureOid: SIGNATURE.ecSha256, parameters: 'none', sign: () => Buffer.alloc(8) })]
   ])('a %s key is refused where the key is read, and its challenge is still read', (_label, text) => {

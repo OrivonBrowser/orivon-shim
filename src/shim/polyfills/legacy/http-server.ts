@@ -2,16 +2,16 @@
 // the helpers Node's own server calls on itself, built over the fields and keys the shim's `Server` has: `storeHTTPOptions`
 // stores the options it validates, `httpServerPreClose` closes idle connections. `setupConnectionsTracking` does nothing,
 // since the shim's server holds each timeout on a timer of its own and keeps no list of connections to sweep.
-// `_connectionListener` stays, as it does on `http`.
+// `_connectionListener` is `http`'s.
 
-import { refuseShim, type OrivonShimError } from '../../errors.js'
 import { invalidArgType, invalidOption, outOfRangeError } from '../../arg-errors.js'
 import { IncomingMessage } from '../../http/message.js'
-import { Server } from '../../http/server.js'
+import { Server, _connectionListener } from '../../http/server.js'
 import { ServerResponse } from '../../http/server-response.js'
 import { kIncomingMessage, kServerResponse } from '../../http/server-symbols.js'
 import { STATUS_CODES } from '../../http/status-codes.js'
 import { refusingProxy } from '../../unimplemented.js'
+import { otherHttpServerMember } from './refusals.js'
 
 /** The key Node's server keeps the timer that sweeps its connections under; the shim's server never starts one. */
 export const kConnectionsCheckingInterval: unique symbol = Symbol('http.server.connectionsCheckingInterval')
@@ -175,17 +175,11 @@ export function httpServerPreClose (server: HttpServerLike): void {
   clearInterval(server[kConnectionsCheckingInterval] as number | undefined)
 }
 
-export { STATUS_CODES, Server, ServerResponse, kServerResponse }
-
-export function otherHttpServerMember (prop: string): OrivonShimError {
-  return refuseShim(`_http_server.${prop}`, 'unimplemented',
-    `_http_server.${prop} is real Node _http_server surface this shim has not implemented: http.createServer and http.Server ` +
-    'are built over orivon.net.listen with a connection loop of their own, which cannot be driven as Node\'s connection listener is.')
-}
+export { STATUS_CODES, Server, ServerResponse, kServerResponse, _connectionListener }
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/http-server.js'
 
 export default refusingProxy({
-  STATUS_CODES, Server, ServerResponse, setupConnectionsTracking, storeHTTPOptions, kServerResponse, httpServerPreClose, kConnectionsCheckingInterval
+  STATUS_CODES, Server, ServerResponse, _connectionListener, setupConnectionsTracking, storeHTTPOptions, kServerResponse, httpServerPreClose, kConnectionsCheckingInterval
 }, otherHttpServerMember)

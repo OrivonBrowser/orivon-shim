@@ -29,7 +29,7 @@ function newId (): string {
 }
 
 /** A file name the person's file system gave, made safe to be one path segment. */
-function segment (name: string): string {
+export function pickedName (name: string): string {
   const cleaned = Array.from(name, (char) => (char === '/' || char === '\\' || char.charCodeAt(0) < 32 ? '_' : char)).join('')
   return cleaned === '' || cleaned === '.' || cleaned === '..' ? 'file' : cleaned
 }
@@ -46,7 +46,7 @@ function keep (entry: PickedEntry): string {
 
 /** The stand-in path of a picked file: `<root>/<id>/<name>`. */
 export function registerPickedFile (handle: FileHandle, name: string): string {
-  const entry: PickedEntry = { kind: 'file', id: newId(), name: segment(name), handle }
+  const entry: PickedEntry = { kind: 'file', id: newId(), name: pickedName(name), handle }
   return `${keep(entry)}/${entry.name}`
 }
 

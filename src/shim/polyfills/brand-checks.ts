@@ -15,6 +15,7 @@
 // `next` and `return`, which advance the value, so a check that does not change it cannot be a brand check.
 
 import { functionKind } from './util-function-kind.js'
+import { isShimKey } from './webcrypto/keys.js'
 
 type Probe = (value: object) => unknown
 
@@ -133,7 +134,10 @@ export function isNativeError (value: unknown): boolean {
 }
 
 /** The `type` getter of the platform's `CryptoKey`, which throws for anything that is not one. */
-export const isCryptoKey = slot(through(typeof CryptoKey === 'undefined' ? undefined : descriptorGetter(CryptoKey.prototype, 'type')))
+const isPlatformCryptoKey = slot(through(typeof CryptoKey === 'undefined' ? undefined : descriptorGetter(CryptoKey.prototype, 'type')))
+
+/** A `CryptoKey` of the platform's, or one `crypto.subtle` computes itself (webcrypto/keys.ts). */
+export const isCryptoKey = (value: unknown): boolean => isPlatformCryptoKey(value) || isShimKey(value)
 
 const typedArrayTag = descriptorGetter(Reflect.getPrototypeOf(Int8Array.prototype) as object, Symbol.toStringTag)
 /** The getter every typed array's tag comes from answers `Float16Array` for one of that kind and `undefined` for anything else, whatever tag the value carries. */

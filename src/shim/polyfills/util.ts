@@ -15,6 +15,7 @@ import { registerFormat, registerParseEnv, registerPart } from './process-slots.
 import * as brandChecks from './brand-checks.js'
 import { isDeepStrictEqual } from './deep-equal.js'
 import { parseEnv } from './dotenv.js'
+import { isKeyObject } from './key-object-check.js'
 import { nodeModule } from './module-proxy.js'
 import { aborted, transferableAbortController, transferableAbortSignal } from './util-abort.js'
 import { getCallSites, setTraceSigInt } from './util-call-sites.js'
@@ -130,6 +131,7 @@ registerParseEnv(parseEnv)
 export const types = nodeModule('util.types', {
   ...utilPackage.types,
   ...brandChecks,
+  isKeyObject,
   isProxy: (_value: unknown): boolean => false,
   isExternal: (_value: unknown): boolean => false,
   isModuleNamespaceObject: (value: unknown): boolean => typeof value === 'object' && value !== null && Object.prototype.toString.call(value) === '[object Module]'

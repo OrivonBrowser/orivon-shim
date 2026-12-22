@@ -27,13 +27,13 @@ options and flushes. The unit tests compare the two over every quality, window, 
 context and large-window setting, over streams flushed in between, and over decompression of what Node writes.
 
 **The engine starts by itself.** The first Brotli stream (or one-shot call) compiles the module with a synchronous
-`new WebAssembly.Module`. A platform that refuses that for a module of this size (a window's main thread in some engines)
-makes the stream start it asynchronously instead: its writes wait for the engine, so `brotliCompress` with a callback,
-`brotliDecompress` and every stream work there as they do anywhere. What cannot wait is `brotliCompressSync` and
-`brotliDecompressSync`: they refuse by name (`OrivonShimError`, `not-built`) until some asynchronous use has loaded the
-engine, and work from then on. A parameter the library refuses (`ERR_ZLIB_INITIALIZATION_FAILED`) is thrown by the
-constructor whether the engine starts at once or late: a decoder has no parameter past its second, and the encoder's
-`BROTLI_PARAM_DISABLE_LITERAL_CONTEXT_MODELING` is 0 or 1, so the handle refuses those without waiting for the engine.
+`new WebAssembly.Module`, which a page's main thread allows for a module of this size, so `brotliCompressSync` and
+`brotliDecompressSync` work at their first use. A host that refuses the synchronous compile makes a stream start it
+asynchronously instead, its writes waiting for the engine, and the two `Sync` forms refuse by name (`OrivonShimError`,
+`not-built`) until it is loaded. A page whose policy refuses WebAssembly has no engine either way. A parameter the library
+refuses (`ERR_ZLIB_INITIALIZATION_FAILED`) is thrown by the constructor whether the engine starts at once or late: a
+decoder has no parameter past its second, and the encoder's `BROTLI_PARAM_DISABLE_LITERAL_CONTEXT_MODELING` is 0 or 1, so
+the handle refuses those without waiting for the engine.
 
 **An input is fed to the library in slices of 1 MiB**, so the module's memory holds a slice and a chunk of output, never a
 whole large input.

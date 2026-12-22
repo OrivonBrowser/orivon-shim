@@ -4,6 +4,7 @@
 
 import { refuseShim } from '../errors.js'
 import { codedError } from '../node-errors.js'
+import { servedAddress } from '../polyfills/page-file-url.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { createWarnOnce } from '../warn-once.js'
 import { ChildProcess } from './child.js'
@@ -24,7 +25,9 @@ export interface ForkOptions extends SpawnOptions {
 /** The module's URL on the app's origin, where the app's bundler put it (thread.ts's Worker reuses this for the same reason). */
 export function moduleUrl (modulePath: string | URL, origin: string, api: string, subject: string): string {
   const path = modulePath instanceof URL ? modulePath.pathname : modulePath
-  const url = new URL(path.startsWith('/') ? path : `/${path}`, origin)
+  // A path the program made from its own address (`process.argv[1]`, `__filename`) is loaded from that address.
+  const served = typeof modulePath === 'string' ? servedAddress(path) : undefined
+  const url = new URL(served ?? (path.startsWith('/') ? path : `/${path}`), origin)
   if (url.origin !== new URL(origin).origin) {
     throw refuseShim(api, 'not-applicable', `${subject} must come from the app's own origin`)
   }
@@ -57,7 +60,7 @@ export function fork (modulePath: string | URL, argsOrOptions?: readonly string[
   const child = new ChildProcess({ spawnfile: node, spawnargs: [node, ...(options.execArgv ?? []), path, ...args], stdio: modes, redirects, ipc: true, serialization })
   applyLifetime(child, options)
   const env = environmentOf(options.env)
-  const forkStart = { type: 'fork' as const, url, argv: [node, path, ...args], env, cwd: options.cwd ?? VIRTUAL_ROOT, serialization }
+  const forkStart = { type: 'fork' as const, url, argv: [node, path, ...args], env, cwd: options.cwd ?? VIRTUAL_ROOT, serialization, pid: child.pid as number, ppid: globalThis.process.pid }
   const launch = (): void => { void launchChild(child, `child_process fork ${path}`, forkStart, () => forkStart) }
   if (options.cwd === undefined) launch()
   else void missingDirectory(options.cwd).then((missing) => { if (missing) child.fail(spawnError('ENOENT', node, args)); else launch() })

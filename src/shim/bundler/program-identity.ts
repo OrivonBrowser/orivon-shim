@@ -1,0 +1,244 @@
+// The program knows its own name, as in Node. A bundle is one served script, so the plugin gives each module back the
+// name its source file had: the file at its place below the app's folder, under the virtual root (the rule of the
+// `dirname` option, plugin-options.ts).
+//
+// The entry point sets `process.argv[1]` to its own file before the first module runs, and remembers the address it is
+// served at, so `cluster.fork()` and `new Worker(__filename)` load it (polyfills/page-file-url.ts). In each source file
+// that asks: `import.meta.filename`, `dirname` and `main`; `require.main`; `import.meta.url` where it is read as the
+// module's own file (by `fileURLToPath`, `createRequire`, or beside `pathToFileURL` or `process.argv`); and the literal
+// calls of a `createRequire(import.meta.url)`, which are bundled. Every other `import.meta.url` is left, so
+// `new URL('./asset', import.meta.url)` keeps naming the served asset.
+//
+// Like the plugin, this file is erasable TypeScript that imports only `node:` modules.
+
+import { existsSync, realpathSync, statSync } from 'node:fs'
+import { dirname, extname, join, resolve } from 'node:path'
+import type { PluginBuild } from 'esbuild'
+import { maskSource } from './source-mask.ts'
+import { afterPrologue } from './source-pass.ts'
+import type { SourceStep } from './source-pass.ts'
+
+/** Where a module's file is, as expressions of the bundle: its path, its folder and its `file:` URL. */
+export interface Place { readonly filename: string, readonly dirname: string, readonly url: string }
+export type PlaceOf = (file: string) => Place
+
+const ENTRY = 'orivon-shim-entry:'
+/** What `inject` names the module of a build's one entry point. */
+const ONLY_ENTRY = `${ENTRY}only`
+const ENTRY_NAMESPACE = 'orivon-shim-entry'
+const MAIN = 'globalThis[Symbol.for("orivon.shim.main")]'
+
+/**
+ * The files the build was given to start from, by their real paths. One of this package's own (the Worker runtime, the
+ * shared runtime) is no program: it runs before one, which is left to name itself.
+ */
+function entryFiles (build: PluginBuild, packageSources: string): Set<string> {
+  const given = build.initialOptions.entryPoints ?? []
+  const names = Array.isArray(given) ? given.map((entry) => typeof entry === 'string' ? entry : entry.in) : Object.values(given)
+  const from = build.initialOptions.absWorkingDir ?? process.cwd()
+  const extensions = build.initialOptions.resolveExtensions ?? ['.tsx', '.ts', '.jsx', '.js', '.mjs', '.cjs', '.mts', '.cts']
+  const files = new Set<string>()
+  for (const name of names) {
+    const base = resolve(from, name)
+    const found = [base, ...extensions.map((ext) => base + ext), ...extensions.map((ext) => join(base, `index${ext}`))]
+      .find((candidate) => existsSync(candidate) && statSync(candidate).isFile())
+    const file = found === undefined ? undefined : realpathSync(found)
+    if (file !== undefined && !file.startsWith(packageSources)) files.add(file)
+  }
+  return files
+}
+
+/**
+ * The module an entry point runs first. It names the program (`require.main`, `process.argv[1]`) and remembers where the
+ * script is served: the address a fork was asked for, else the script's own. The first bundle of a realm names it.
+ */
+function preludeSource (place: Place, format: string | undefined): string {
+  const own = format === 'esm' ? 'import.meta.url' : '(globalThis.document?.currentScript?.src || globalThis.location?.href)'
+  return `const path = ${place.filename}
+if (!${MAIN}) {
+  ${MAIN} = { id: '.', filename: path, path: ${place.dirname}, exports: {}, loaded: false, children: [], paths: [] }
+  const argv = typeof process === 'object' ? process.argv : undefined
+  if (argv) {
+    let served
+    try { served = argv.length > 1 ? new URL(argv[1], globalThis.location?.origin).href : ${own} } catch {}
+    if (argv.length > 1) argv[1] = path
+    else argv.splice(0, argv.length, process.execPath || '/usr/local/bin/node', path)
+    if (served && /^https?:/.test(served)) (globalThis[Symbol.for('orivon.shim.served')] ||= new Map()).set(path, served)
+  }
+}
+`
+}
+
+interface Edit { readonly start: number, readonly end: number, readonly text: string }
+
+/** Every match of `pattern` in `text`. */
+function matches (text: string, pattern: RegExp): RegExpExecArray[] {
+  return [...text.matchAll(pattern)] as RegExpExecArray[]
+}
+
+const escapeName = (name: string): string => name.replace(/\$/g, '\\$')
+
+/** The names a file calls `name` by: its own, and each one an import or a destructure gave it (a minified package's `as t`). */
+function aliases (mask: string, name: string): string {
+  const given = matches(mask, new RegExp(`(?<![\\w$])${name}\\s*(?:\\bas\\b|:)\\s*([A-Za-z_$][\\w$]*)`, 'g')).map((match) => match[1] as string)
+  return [name, ...given].map(escapeName).join('|')
+}
+
+const META_URL = 'import\\.meta\\.url(?![\\w$])'
+/** What stands beside `import.meta.url` when a program asks whether it is the file that was run. */
+const RUN_AS = '(?:pathToFileURL|process\\s*\\.\\s*argv)'
+
+/** The places where `import.meta.url` is read as the module's own file. */
+function fileUrlReads (source: string, mask: string): number[] {
+  const found = new Set<number>()
+  const add = (pattern: RegExp): void => {
+    for (const match of matches(mask, pattern)) found.add(match.index + match[0].indexOf('import.meta.url'))
+  }
+  const toPath = `(?:${aliases(mask, 'fileURLToPath')}|${aliases(mask, 'fileURLToPathBuffer')})`
+  const create = `(?:${aliases(mask, 'createRequire')})`
+  add(new RegExp(`(?<![\\w$])(?:${toPath}|${create})\\s*\\(\\s*${META_URL}`, 'g'))
+  add(new RegExp(`${META_URL}\\s*[!=]==?\\s*[^;&|?]{0,80}?${RUN_AS}`, 'g'))
+  add(new RegExp(`${RUN_AS}[^;&|?]{0,80}?[!=]==?\\s*${META_URL}`, 'g'))
+  add(new RegExp(`${META_URL}\\s*\\.\\s*(?:endsWith|includes)\\s*\\([^;]{0,80}?process\\s*\\.\\s*argv`, 'g'))
+  // `fileURLToPath(new URL('.', import.meta.url))` is the module's folder, not an asset.
+  const folder = new RegExp(`(?<![\\w$])${toPath}\\s*\\(\\s*new\\s+URL\\s*\\(\\s*(['"])(?:\\.\\.?\\/?|(?:\\.\\.\\/)+)\\1\\s*,\\s*${META_URL}`, 'g')
+  for (const match of matches(source, folder)) {
+    const at = match.index + match[0].length - 'import.meta.url'.length
+    if (mask.startsWith('import.meta.url', at)) found.add(at)
+  }
+  return [...found]
+}
+
+/** A call of a `createRequire(import.meta.url)` whose request is one string: the callee, which becomes `require`. */
+interface LiteralCall { readonly start: number, readonly end: number, readonly request: string }
+
+interface Requires {
+  readonly calls: LiteralCall[]
+  /** Renames that free the name `require`, where a file declared its own. */
+  readonly renames: Edit[]
+}
+
+function createdRequires (source: string, mask: string): Requires {
+  const create = `(?:[A-Za-z_$][\\w$]*\\s*\\.\\s*)?(?:${aliases(mask, 'createRequire')})\\s*\\(\\s*${META_URL}\\s*\\)`
+  const calls: LiteralCall[] = []
+  const renames: Edit[] = []
+  /** Adds the call whose callee is at `start`..`end` and whose `(` ends at `after`, if what it is given is one string. */
+  const literal = (start: number, end: number, after: number): void => {
+    const call = /^\s*(['"])([^'"\\\n]+)\1\s*\)/.exec(source.slice(after))
+    if (call !== null) calls.push({ start, end, request: call[2] as string })
+  }
+  for (const match of matches(mask, new RegExp(`(?<![\\w$.])${create}\\s*\\(`, 'g'))) {
+    literal(match.index, match.index + match[0].slice(0, -1).trimEnd().length, match.index + match[0].length)
+  }
+  for (const declared of matches(mask, new RegExp(`(?<![\\w$.])(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*${create}(?!\\s*\\()`, 'g'))) {
+    const name = declared[1] as string
+    const word = `(?<![\\w$])${escapeName(name)}(?![\\w$])`
+    // Another binding of the same name (a second declaration, a parameter) may be what a call reaches: such a file is left.
+    const declarations = matches(mask, new RegExp(`(?:\\b(?:const|let|var|function|class)\\s+${word}|${word}\\s*=>|(?:function[^()]*|catch\\s*)\\([^()]*${word}[^()]*\\))`, 'g'))
+    if (declarations.length !== 1) continue
+    for (const call of matches(mask, new RegExp(`(?<![\\w$.])${escapeName(name)}\\s*\\(`, 'g'))) {
+      literal(call.index, call.index + name.length, call.index + call[0].length)
+    }
+    if (name !== 'require' || /export\s*\{[^}]*(?<![\w$])require(?![\w$])/.test(mask)) continue
+    // The literal calls stay `require`, free for the build to bundle; every other use is the file's own, renamed.
+    const literals = new Set(calls.map((call) => call.start))
+    for (const use of matches(mask, /(?<![\w$.])require(?![\w$])/g)) {
+      const rest = mask.slice(use.index + use[0].length)
+      if (literals.has(use.index) || /^\s*:/.test(rest)) continue
+      const shorthand = /[{,]\s*$/.test(mask.slice(0, use.index)) && /^\s*[,}]/.test(rest)
+      renames.push({ start: use.index, end: use.index + use[0].length, text: shorthand ? 'require: __orivonRequire' : '__orivonRequire' })
+    }
+  }
+  return { calls, renames }
+}
+
+/** True where the build can bundle `request` from `file`. What it cannot would fail the build as a `require`, and is left to run time. */
+async function bundles (build: PluginBuild, request: string, file: string): Promise<boolean> {
+  if (request.endsWith('.node')) return false
+  const found = await build.resolve(request, { kind: 'require-call', resolveDir: dirname(file), importer: file, namespace: 'file' })
+  return found.errors.length === 0 && !found.external
+}
+
+/** True for a file esbuild takes as an ES module by its text or its name, which gets an `import` and not a `require`. */
+function isEsm (mask: string, file: string): boolean {
+  const extension = extname(file)
+  if (extension === '.mjs' || extension === '.mts') return true
+  if (extension === '.cjs' || extension === '.cts') return false
+  return /(?:^|[;}\n])\s*(?:import\s*[\w$*{'"]|export\s*[\w$*{])|\bimport\s*\.\s*meta\b/.test(mask)
+}
+
+/** `console.Console` read from the global console, which has it once the `console` module has loaded. */
+const CONSOLE_CLASS = /(?<![\w$.])console\s*(?:\.\s*Console(?![\w$])|\[\s*['"]Console['"]\s*\])|\{[^{}]*(?<![\w$])Console(?![\w$])[^{}]*\}\s*=\s*console(?![\w$.])/g
+
+const WANTS = /import\s*\.\s*meta|require\s*\.\s*main|createRequire|Console/
+
+export function identityStep (build: PluginBuild, placeOf: PlaceOf, packageSources: string): SourceStep {
+  let entries = entryFiles(build, packageSources)
+  // One entry point gets the prelude through esbuild's `inject`, which leaves the file to whoever loads it. With more,
+  // `inject` cannot tell them apart, and each entry file starts with an import of its own.
+  const injected = build.initialOptions.bundle === true && entries.size === 1
+  if (injected) {
+    const inject = build.initialOptions.inject ?? []
+    if (!inject.includes(ONLY_ENTRY)) build.initialOptions.inject = [...inject, ONLY_ENTRY]
+  }
+  build.onStart(() => { entries = entryFiles(build, packageSources) })
+  build.onResolve({ filter: new RegExp(`^${ENTRY}`) }, (args) => ({ path: args.path.slice(ENTRY.length), namespace: ENTRY_NAMESPACE }))
+  build.onLoad({ filter: /.*/, namespace: ENTRY_NAMESPACE }, (args) => {
+    // The options are the caller's own object, which may carry the injected name into a build of other entry points.
+    const file = args.path === 'only' ? (entries.size === 1 ? [...entries][0] : undefined) : args.path
+    return { contents: file === undefined ? '' : preludeSource(placeOf(file), build.initialOptions.format), loader: 'js' }
+  })
+  const isEntry = (file: string): boolean => entries.size > 0 && (entries.has(file) || entries.has(realpathSync(file)))
+
+  return {
+    wants: (source, file) => build.initialOptions.bundle === true && (WANTS.test(source) || (!injected && isEntry(file))),
+    apply: async (source, file) => {
+      const mask = maskSource(source)
+      const place = placeOf(file)
+      const entry = isEntry(file)
+      const edits: Edit[] = []
+      const replace = (start: number, length: number, text: string): void => { edits.push({ start, end: start + length, text }) }
+
+      for (const match of matches(mask, /(?<![\w$.])import\s*\.\s*meta\s*\.\s*(dirname|filename|main)(?![\w$])(?!\s*=[^=])/g)) {
+        const name = match[1]
+        replace(match.index, match[0].length, name === 'main' ? String(entry) : `(${name === 'dirname' ? place.dirname : place.filename})`)
+      }
+      for (const match of matches(mask, /\{[^{}]*(?<![\w$])(?:dirname|filename|main)(?![\w$])[^{}]*\}\s*=\s*(import\s*\.\s*meta)(?![\w$])(?!\s*\.)/g)) {
+        const meta = match[1] as string
+        replace(match.index + match[0].length - meta.length, meta.length, `({ url: import.meta.url, dirname: ${place.dirname}, filename: ${place.filename}, main: ${String(entry)} })`)
+      }
+
+      // `require.main === module` is decided here: the build knows which file the program starts from.
+      const compared = new Set<number>()
+      for (const match of matches(mask, /(?<![\w$.])(?:require\s*\.\s*main\s*([!=])==?\s*module(?![\w$.])|module\s*([!=])==?\s*require\s*\.\s*main(?![\w$.]))/g)) {
+        compared.add(match.index + match[0].indexOf('require'))
+        replace(match.index, match[0].length, String(entry === ((match[1] ?? match[2]) === '=')))
+      }
+      for (const match of matches(mask, /(?<![\w$.])require\s*\.\s*main(?![\w$])(?!\s*=[^=])/g)) {
+        if (!compared.has(match.index)) replace(match.index, match[0].length, MAIN)
+      }
+
+      for (const at of fileUrlReads(source, mask)) replace(at, 'import.meta.url'.length, `(${place.url})`)
+
+      const { calls, renames } = createdRequires(source, mask)
+      for (const call of calls) {
+        const text = source.slice(call.start, call.end)
+        if (text === 'require' || !await bundles(build, call.request, file)) continue
+        // The inline form's callee holds the `import.meta.url` an edit above reads: the whole callee goes.
+        for (let at = edits.length - 1; at >= 0; at--) if (edits[at]!.start >= call.start && edits[at]!.end <= call.end) edits.splice(at, 1)
+        replace(call.start, call.end - call.start, `require${'\n'.repeat(text.split('\n').length - 1)}`)
+      }
+      edits.push(...renames.filter((rename) => !edits.some((edit) => rename.start < edit.end && edit.start < rename.end)))
+
+      let contents = source
+      for (const edit of edits.sort((a, b) => b.start - a.start)) contents = contents.slice(0, edit.start) + edit.text + contents.slice(edit.end)
+
+      // What runs before the module's own code, on its first line: the program's name, and `console.Console`.
+      const usesConsoleClass = matches(source, CONSOLE_CLASS).some((match) => mask[match.index] !== ' ')
+      const first = [...(entry && !injected ? [`${ENTRY}${file}`] : []), ...(usesConsoleClass ? ['console'] : [])]
+        .map((name) => isEsm(mask, file) ? `import ${JSON.stringify(name)};` : `require(${JSON.stringify(name)});`).join('')
+      if (first !== '') contents = afterPrologue(contents, first)
+      return contents === source ? undefined : contents
+    }
+  }
+}
