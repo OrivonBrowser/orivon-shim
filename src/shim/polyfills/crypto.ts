@@ -32,10 +32,11 @@ import { sign, verify } from './crypto-sign-oneshot.js'
 import { nodeModule } from './module-proxy.js'
 import { pbkdf2, pbkdf2Sync } from './pbkdf2-native.js'
 import { registerPart } from './process-slots.js'
+import { randomFill, randomFillSync } from './crypto-random-fill.js'
 import { randomInt } from './random-int.js'
 
 export const {
-  randomBytes, randomFill, randomFillSync,
+  randomBytes,
   getCiphers, createDiffieHellman, createDiffieHellmanGroup, getDiffieHellman,
   Cipheriv, Decipheriv, DiffieHellman, DiffieHellmanGroup
 } = cryptoBrowserify
@@ -50,6 +51,9 @@ export { createCipheriv, createDecipheriv, publicEncrypt, privateEncrypt, public
 export { generateKey, generateKeySync, generateKeyPair, generateKeyPairSync }
 // The one-shot signatures (crypto-sign-oneshot.ts) and the key agreement of two KeyObjects (crypto-key-agreement.ts).
 export { sign, verify, diffieHellman }
+
+// Random filling (crypto-random-fill.ts).
+export { randomFill, randomFillSync }
 
 // The one-shot, comparison, ECDH and OpenSSL-state members, each in a file of its own (crypto-*.ts).
 export { timingSafeEqual }
@@ -86,6 +90,7 @@ export default nodeModule('crypto', {
   createHmac, createCipheriv, createDecipheriv, publicEncrypt, privateEncrypt, publicDecrypt, privateDecrypt,
   generateKey, generateKeySync, generateKeyPair, generateKeyPairSync,
   timingSafeEqual,
+  randomFill, randomFillSync,
   hash,
   ECDH, createECDH, getCurves,
   getCipherInfo,

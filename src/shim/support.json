@@ -1254,10 +1254,10 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["randomFill", "randomFillSync"],
-          "note": "The platform's own random source. Only a `Buffer` or `Uint8Array` can be filled: a `Uint32Array` or an `ArrayBuffer` throws.",
-          "report": "only a Buffer or Uint8Array can be filled",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
