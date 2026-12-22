@@ -82,6 +82,7 @@ const CASES: ReadonlyArray<readonly [name: string, does: string, lines: readonly
     'nval 1 0 in=0 out=0 hup=0 err=0 nval=1',
     'no-reader 1 0 in=0 out=0 hup=1 err=0 nval=0',
     'negative 0 0 in=0 out=0 hup=0 err=0 nval=0',
+    'file 1 0 in=1 out=1 hup=0 err=0 nval=0',
     'poll-nothing 0 0'
   ]],
   ['clocks', 'sleeps for poll, usleep, nanosleep and both absolute clocks', [
@@ -135,7 +136,8 @@ const CASES: ReadonlyArray<readonly [name: string, does: string, lines: readonly
     'nested 1 0 [3 1]',
     'loop 32 0',
     'self 28 0',
-    'last-closed 0 0'
+    'last-closed 0 0',
+    'add-file 63 0'
   ]],
   ['epoll-fair', 'takes turns when more files are ready than there is room for', [
     'round 2',
