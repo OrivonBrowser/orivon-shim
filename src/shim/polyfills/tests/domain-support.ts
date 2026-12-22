@@ -106,8 +106,8 @@ try {
     const lines = reply.split('\n').filter((line) => line !== '').map((line) => JSON.parse(line) as string)
     const out = { log: lines }
     const crashed = run.status !== 0
-    // The line `Error: message` Node prints for an error nothing took, or, for a value that is no Error, `Uncaught ...`.
-    const crashes = crashed ? stderr.split('\n').filter((line) => /^(\w*Error|Uncaught)\b/.test(line)).slice(0, 1).map((line) => line.replace(/^\w*Error(?: \[\w+\])?: /, '')) : []
+    // The line `Error: message` Node prints for an error nothing took, or, for a value that is no Error, `Uncaught ...`; Windows ends its lines with CR LF.
+    const crashes = crashed ? stderr.split(/\r?\n/).filter((line) => /^(\w*Error|Uncaught)\b/.test(line)).slice(0, 1).map((line) => line.replace(/^\w*Error(?: \[\w+\])?: /, '')) : []
     return { log: out.log, crashed, crashes }
   } finally {
     try { closeSync(errors) } catch { /* closed above */ }
