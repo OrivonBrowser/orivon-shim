@@ -5,6 +5,7 @@ import NodeModule from 'node:module'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { OrivonShimError } from '../../errors.js'
+import { itBesideNode } from '../../tests/support/module-sides.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
 import { registerBuiltin } from '../cjs-builtins.js'
 import { Module } from '../module-class.js'
@@ -185,7 +186,8 @@ describe('cjs-loader', () => {
     expect(() => require()('./anything')).toThrowError(expect.objectContaining({ code: 'denied' }) as Error)
   })
 
-  it('createRequire takes Node\'s arguments: a file URL, a file URL string, an absolute path, a folder, and refuses the rest as Node does', () => {
+  // Not on Windows, where Node reads `file:///a/b.js` as no file of a drive and `C:\a\b.js` as an absolute path (module-sides.ts, `itBesideNode`).
+  itBesideNode('createRequire takes Node\'s arguments: a file URL, a file URL string, an absolute path, a folder, and refuses the rest as Node does', () => {
     const outcome = (create: (filename: never) => { resolve: { paths: (id: string) => string[] | null } }, filename: unknown): unknown => {
       try {
         return { paths: create(filename as never).resolve.paths('./x') }
@@ -201,7 +203,13 @@ describe('cjs-loader', () => {
     for (const filename of cases) {
       expect(outcome(createRequire, filename), String(filename)).toEqual(outcome(NodeModule.createRequire, filename))
     }
-    expect(outcome(createRequire, '/a/dir/')).toEqual({ paths: ['/a/dir'] })
+  })
+
+  it('createRequire of a folder answers its own path, as a POSIX path on every host', () => {
+    expect(createRequire('/a/dir/').resolve.paths('./x')).toEqual(['/a/dir'])
+    expect(createRequire('file:///a/dir/').resolve.paths('./x')).toEqual(['/a/dir'])
+    expect(createRequire(new URL('file:///a/b%20c.js')).resolve.paths('./x')).toEqual(['/a'])
+    expect(() => createRequire('C:\\a\\b.js')).toThrow(/must be a file URL object, file URL string, or absolute path string/)
   })
 
   it('createRequire also takes an https: or http: address, which is where a bundle\'s import.meta.url points, by its path', () => {
