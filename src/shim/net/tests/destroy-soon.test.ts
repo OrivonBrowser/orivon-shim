@@ -10,7 +10,7 @@ const real = process.getBuiltinModule('node:net')
 
 async function run (server: Server, connect: (port: number) => Socket): Promise<unknown> {
   const received: Buffer[] = []
-  const ended = new Promise<void>((resolve) => { server.on('connection', (peer) => { peer.on('data', (chunk) => received.push(chunk as Buffer)); peer.on('end', resolve) }) })
+  const ended = new Promise<void>((resolve) => { server.on('connection', (peer) => { peer.on('data', (chunk: unknown) => received.push(chunk as Buffer)); peer.on('end', resolve) }) })
   await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
   const socket = connect((server.address() as { port: number }).port)
   await new Promise<void>((resolve) => { socket.once('connect', resolve) })
