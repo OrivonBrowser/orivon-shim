@@ -12,6 +12,7 @@ import { Buffer } from 'buffer'
 import { SPAWN_SYNC } from '../worker/sync-channel.js'
 import { getOrivon } from '../orivon-global.js'
 import { refuseShim } from '../errors.js'
+import { pinNames } from '../pin-names.js'
 import { nodeModule } from '../polyfills/module-proxy.js'
 import { childDirectory } from './directory.js'
 import { validateArguments, validateSpawnOptions } from './validate.js'
@@ -198,4 +199,15 @@ export { _forkChild, ChildProcess, exec, execFile, fork, spawn }
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/child-process.js'
 
-export default nodeModule('child_process', { ChildProcess, _forkChild, spawn, fork, exec, execFile, spawnSync, execSync, execFileSync })
+// A bundle renames bindings, so the exports carry Node's names as strings.
+export default pinNames(nodeModule('child_process', { ChildProcess, _forkChild, spawn, fork, exec, execFile, spawnSync, execSync, execFileSync }), {
+  ChildProcess: 'ChildProcess',
+  _forkChild: '_forkChild',
+  exec: 'exec',
+  execFile: 'execFile',
+  execFileSync: 'execFileSync',
+  execSync: 'execSync',
+  fork: 'fork',
+  spawn: 'spawn',
+  spawnSync: 'spawnSync'
+})

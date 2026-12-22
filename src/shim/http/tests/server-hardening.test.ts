@@ -52,7 +52,7 @@ describe('what pipelined requests hold is bounded', () => {
     expect(early, 'the rest was not read before the first answer').toBeLessThan(count / 2)
     const answers = [...data.matchAll(/\r\n\r\n(r\/(?:first|\d+))/g)].map((match) => match[1])
     expect(answers).toEqual(['r/first', ...Array.from({ length: count }, (_, i) => `r/${String(i)}`)])
-  }, 30_000)
+  })
 })
 
 describe('the headers clock starts with the connection', () => {

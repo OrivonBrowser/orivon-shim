@@ -286,16 +286,11 @@ describe('the page stream in a page bundle', () => {
       expect(onPage).toEqual(onNode)
     })
 
-    it('differs from Node where the shim\'s string_decoder does: a byte order mark, the names ucs2 and binary, a dangling UTF-16 byte', async () => {
-      const bom = await both(['utf8', 'utf16le'], [[0xef, 0xbb, 0xbf, 0x61]])
-      expect((bom.onNode.utf8 as { parts: string[] }).parts).toEqual(['\ufeffa'])
-      expect((bom.onPage.utf8 as { parts: string[] }).parts).toEqual(['a'])
-      const names = await both(['ucs2', 'utf-16le', 'binary'], [[0x61, 0x00]])
-      expect(['ucs2', 'utf-16le', 'binary'].map((name) => (names.onNode[name] as { encoding: string }).encoding)).toEqual(['utf16le', 'utf16le', 'latin1'])
-      expect(['ucs2', 'utf-16le', 'binary'].map((name) => (names.onPage[name] as { encoding: string }).encoding)).toEqual(['ucs2', 'utf-16le', 'binary'])
-      const odd = await both(['utf16le'], [[0x61, 0x00, 0x62]])
-      expect((odd.onNode.utf16le as { parts: string[] }).parts).toEqual(['a'])
-      expect((odd.onPage.utf16le as { parts: string[] }).parts).toEqual(['a', '\ufffd'])
+    it('answers as Node does for a byte order mark, the names ucs2 and binary, and a dangling UTF-16 byte', async () => {
+      for (const [encodings, chunks] of [[['utf8', 'utf16le'], [[0xef, 0xbb, 0xbf, 0x61]]], [['ucs2', 'utf-16le', 'binary'], [[0x61, 0x00]]], [['utf16le'], [[0x61, 0x00, 0x62]]]] as Array<[string[], number[][]]>) {
+        const { onPage, onNode } = await both(encodings, chunks)
+        expect(onPage).toEqual(onNode)
+      }
     })
 
     it('carries one string_decoder: the shim\'s, not the npm package the stream package asks for', async () => {

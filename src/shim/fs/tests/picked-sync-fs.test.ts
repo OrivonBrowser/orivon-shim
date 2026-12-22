@@ -114,7 +114,8 @@ const PROGRAM: ReadonlyArray<readonly [string, (fs: Fs, root: string) => unknown
 ]
 
 describe('the synchronous calls on a picked folder', () => {
-  it('answer as Node does, call by call, and leave the same files', async () => {
+  // Beside Node on this machine's disk.
+  it.skipIf(process.platform === 'win32')('answer as Node does, call by call, and leave the same files', async () => {
     const real = folder()
     const behind = folder()
     const picked = await holdPickedDirectory(directoryHandle(behind), report)
@@ -221,7 +222,7 @@ describe('a path from showSaveDialog', () => {
 })
 
 describe('a program that only asks what is there', () => {
-  it('is answered at once from the names and stats of the whole picked folder, as Node answers, with no contents held', async () => {
+  it.skipIf(process.platform === 'win32')('is answered at once from the names and stats of the whole picked folder, as Node answers, with no contents held', async () => {
     const root = folder()
     const picked = await holdPickedDirectory(directoryHandle(root), report, HOLD_LIMITS, 'names')
     const asked: Array<(on: Fs, r: string) => unknown> = [

@@ -7,6 +7,7 @@ import { callable } from '../callable-class.js'
 import { Socket as BoundSocket, type SocketOptions } from './dgram-socket.js'
 import { codedError } from '../node-errors.js'
 import { _createSocketHandle } from './dgram-handle.js'
+import { pinNames } from '../pin-names.js'
 
 /** Node's `new dgram.Socket(type[, messageListener])`: the class takes how to bind before them. */
 export const Socket = callable(BoundSocket, 'Socket', 2, ([type, listener]) => [udpBind, undefined, settingsOf(type), listener])
@@ -32,4 +33,5 @@ export function createSocket (typeOrOptions: unknown, messageListener?: (msg: Bu
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/dgram.js'
 
-export default nodeModule('dgram', { createSocket, Socket, _createSocketHandle })
+// A bundle renames a binding (`createSocket` becomes `a`), so each name is pinned as Node has it.
+export default pinNames(nodeModule('dgram', { createSocket, Socket, _createSocketHandle }), { Socket: 'Socket', _createSocketHandle: 'deprecated', createSocket: 'createSocket' })

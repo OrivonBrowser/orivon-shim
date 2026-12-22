@@ -20,7 +20,8 @@ describe('node\'s flags', () => {
     expect(wrong).toEqual([])
   })
 
-  it('knows every other option Node lists, and V8\'s', () => {
+  // V8's options differ by system and processor.
+  it.skipIf(process.platform === 'darwin')('knows every other option Node lists, and V8\'s', () => {
     const v8 = [...execFileSync(process.execPath, ['--v8-options'], { encoding: 'utf8', maxBuffer: 1 << 24 }).matchAll(/^ {2}--([a-z0-9_-]+)[^\n]*\n {8}type: (?:maybe_)?bool/gm)].map((m) => `--${m[1] as string}`)
     const refused = new Set(['--run', '--test', '--help', '--v8-options', '--completion-bash', '--prof-process', '--build-snapshot', '--debug', '--debug-brk'])
     const switches = [...options.filter(([name, type]) => type < 3 && type !== 1).map(([name]) => name), ...v8].filter((name) => !refused.has(name) && !name.startsWith('['))

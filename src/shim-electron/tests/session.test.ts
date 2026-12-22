@@ -101,7 +101,7 @@ describe('session', () => {
   it('a member of Electron\'s nothing gives throws by name, and a name it does not have is undefined', () => {
     const session = createSession(deps()) as unknown as Record<string, any>
     for (const object of [session, session.defaultSession, session.defaultSession.cookies, session.defaultSession.webRequest]) expect(object.anything).toBeUndefined()
-    expect(thrown(() => session.defaultSession.loadExtension('/x'))).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'session.loadExtension' })
+    expect(thrown(() => session.defaultSession.setCertificateVerifyProc(null))).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'session.setCertificateVerifyProc' })
   })
 })
 

@@ -14,7 +14,7 @@ import { buildGuest } from './support/guest-bundle.mjs'
 import { runProgram, type RunResult } from './support/run-program.js'
 
 let guestSource = ''
-beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
+beforeAll(async () => { guestSource = await buildGuest(esbuild) })
 
 const run = async (what: string, build: FixtureBuild = 'exceptions'): Promise<RunResult> =>
   await runProgram(fixture('thread-side', build), { guestSource, args: ['thread-side', what] })
@@ -27,32 +27,32 @@ describe('a thread\'s own side of the host', () => {
   // What `return 0` from main does is no call at all, so the child ends the program that lent it the thread.
   it.each(['exceptions', 'asyncify'] as const)('ends the program when a vfork child returns from main (%s)', async (build) => {
     expect((await run('vfork-return', build)).code).toBe(0)
-  }, 30_000)
+  })
 
   it('dies by a signal that reaches it while its vfork child runs', async () => {
     expect((await run('vfork-signal')).signal).toBe(15)
-  }, 30_000)
+  })
 
   it('takes a signal while the program only reads the clock', async () => {
     expect((await run('clock')).stdout).toBe('handler ran 1\n')
-  }, 30_000)
+  })
 
   it('takes a signal while the program only retries a futex', async () => {
     expect((await run('futex')).stdout).toBe('handler ran 1\n')
-  }, 30_000)
+  })
 
   it('runs a handler that uses setjmp below call_dynamic, and gives the stack pointer back', async () => {
     const result = await run('handler', 'asyncify')
     expect(result.stderr).toBe('')
     expect(result.stdout).toBe('bad 0, handled 200\n')
-  }, 30_000)
+  })
 
   it('ends by a trap a program that recurses without end through an import', async () => {
     const result = await runProgram(fixture('deep-recursion'), { guestSource })
     expect(result.stdout).toBe('')
     expect(result.stderr).toMatch(/call stack/i)
     expect(result.signal).toBe(6)
-  }, 30_000)
+  })
 
   it('says so when a guest cannot even be made', async () => {
     const posted: FromGuest[] = []

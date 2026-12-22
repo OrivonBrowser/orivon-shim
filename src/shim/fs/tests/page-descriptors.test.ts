@@ -6,6 +6,7 @@ import * as node from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CAP, openPage, type Page } from './support/page-sync-agent.js'
+import { HOST_IS_LINUX } from '../../tests/support/linux-errno.js'
 
 let root: string
 let twin: string
@@ -134,7 +135,8 @@ function transcript (fs: typeof node, at: (name: string) => string): unknown[] {
 }
 
 describe.each([['with the helper up', true], ['before the helper is up', false]])('descriptors on a page %s', (_name, helper) => {
-  it('answer as Node does', async () => {
+  // Beside Node on this machine's disk.
+  it.runIf(HOST_IS_LINUX)('answer as Node does', async () => {
     const { fs } = await load(helper)
     const expected = transcript(node, (name) => join(twin, name))
     const got = transcript(fs as unknown as typeof node, (name) => name)

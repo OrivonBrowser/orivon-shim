@@ -95,5 +95,5 @@ const CASES: Record<string, (stream: any, side: Side) => void> = {
 describe('respondWithFile and respondWithFD', () => {
   it.each(Object.entries(CASES))('answer %s as Node does', async (_name, respond) => {
     expect(await ask(sides.shim!, respond)).toEqual(await ask(sides.node!, respond))
-  }, 30_000)
+  })
 })

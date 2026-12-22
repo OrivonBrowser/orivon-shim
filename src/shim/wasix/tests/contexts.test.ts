@@ -8,7 +8,7 @@ import { buildGuest } from './support/guest-bundle.mjs'
 import { runProgram, type RunResult } from './support/run-program.js'
 
 let guestSource = ''
-beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
+beforeAll(async () => { guestSource = await buildGuest(esbuild) })
 
 const program = fixture('contexts')
 const run = async (name: string): Promise<RunResult> =>

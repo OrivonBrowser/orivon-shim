@@ -126,6 +126,22 @@ describe('the frames of a page', () => {
   })
 })
 
+describe('watchFrames of a page with no window here', () => {
+  it('takes a picture again and again, and sends what changed; of a page that is not there it takes none', async () => {
+    let [apart, shown] = [false, { width: 2, height: 1, data: new Uint8Array(8) }]
+    const sent: unknown[] = []
+    const take = vi.fn(async () => shown)
+    const watch = watchFrames({ view: () => undefined, apart: () => apart, take, deliver: (_pixels, dirty) => { sent.push(dirty) }, rate: () => 1000, report: (error) => { throw error } })
+    await new Promise((resolve) => { setTimeout(resolve, 30) })
+    expect(take).not.toHaveBeenCalled()
+    apart = true
+    await vi.waitFor(() => { expect(sent).toHaveLength(1) }, { timeout: 5000 })
+    shown = { width: 2, height: 1, data: new Uint8Array([0, 0, 0, 0, 9, 9, 9, 9]) }
+    await vi.waitFor(() => { expect(sent).toEqual([{ x: 0, y: 0, width: 2, height: 1 }, { x: 1, y: 0, width: 1, height: 1 }]) }, { timeout: 5000 })
+    watch.stop()
+  })
+})
+
 describe('the members', () => {
   const contents = (options?: { offscreen?: unknown }): any => {
     class Contents {

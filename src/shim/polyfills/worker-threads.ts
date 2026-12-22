@@ -25,6 +25,7 @@ import { lockManager } from './worker-locks.js'
 // The page's `BroadcastChannel`, which this module's extends, gets Node's `ref` and `unref`.
 import '../node-globals/ports.js'
 import { framedBroadcastChannel } from '../worker/framed-broadcast-channel.js'
+import { pinNames } from '../pin-names.js'
 
 const registered = (globalThis as unknown as Record<symbol, WorkerThreadsGlobals | undefined>)[WORKER_THREADS_SYMBOL]
 // The copy the runtime imports for a run-time `require`, ahead of the thread's own module, leaves the thread's ports to
@@ -173,4 +174,13 @@ if (deferred) {
   })
 }
 
-export default nodeModule('worker_threads', members)
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames(nodeModule('worker_threads', members), {
+  getEnvironmentData: 'getEnvironmentData',
+  isMarkedAsUntransferable: 'isMarkedAsUntransferable',
+  markAsUncloneable: 'markAsUncloneable',
+  markAsUntransferable: 'markAsUntransferable',
+  postMessageToThread: 'postMessageToThread',
+  receiveMessageOnPort: 'receiveMessageOnPort',
+  setEnvironmentData: 'setEnvironmentData'
+})

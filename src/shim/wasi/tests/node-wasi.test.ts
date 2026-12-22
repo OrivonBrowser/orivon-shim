@@ -106,7 +106,8 @@ function runWithFiles (Side: Ctor, fs: { openSync: (path: string, flags: string)
   }
 }
 
-describe('with synchronous files, beside node:wasi', () => {
+// Beside node:wasi on this machine's disk.
+describe.skipIf(process.platform === 'win32')('with synchronous files, beside node:wasi', () => {
   beforeEach(withSynchronousFiles)
 
   async function sides (): Promise<{ node: unknown, shim: unknown }> {
@@ -257,7 +258,7 @@ function direct (Side: Ctor, preopen: string): { call: (name: string, ...args: u
 
 // Node's test/wasi fixtures readdir, create_symlink, link, stat and poll, as calls on the imports. They need the preview1
 // host's `listsItself` option, links, file times and the hang-up flag of poll_oneoff.
-describe('with synchronous files, what the preview1 host answers', () => {
+describe.skipIf(process.platform === 'win32')('with synchronous files, what the preview1 host answers', () => {
   beforeEach(withSynchronousFiles)
 
   async function beside (run: (side: ReturnType<typeof direct>) => unknown): Promise<void> {

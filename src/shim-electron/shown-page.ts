@@ -34,7 +34,7 @@ export interface ShownPage {
 /** Whether `origin` is one the grant lists: exactly, `*`, or a `*.` pattern of a `localhost` name. */
 function listed (origins: readonly string[], origin: string): boolean {
   return origins.some((entry) => entry === '*' || entry === origin ||
-    (entry.includes('*.') && new RegExp(`^${entry.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace('*', '[^./:]+')}$`).test(origin)))
+    (entry.includes('*.') && new RegExp(`^${entry.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '[^./:]+')}$`).test(origin)))
 }
 
 export async function refuseUnlisted (orivon: Orivon, address: string): Promise<void> {

@@ -45,6 +45,7 @@ import {
   setSourceMapsSupport
 } from './module-source-maps.js'
 import { stripTypeScriptTypes } from './module-typescript.js'
+import { pinNames } from '../pin-names.js'
 
 export const builtinModules: readonly string[] = [...new Set(SHIM_MODULE_MAP.map((entry) => entry.prefixOnly === true ? `node:${entry.specifier}` : entry.specifier))]
 
@@ -127,4 +128,27 @@ Object.defineProperty(Module, Symbol.for('orivon.module.transform'), { value: { 
 
 registerBuiltin('module', Module)
 
-export default Module
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames(Module, {
+  SourceMap: 'SourceMap',
+  '_extensions..js': 'js',
+  '_extensions..json': 'json',
+  '_extensions..node': 'node',
+  _load: '_load',
+  _preloadModules: '_preloadModules',
+  _readPackage: '_readPackage',
+  _stat: 'stat',
+  createRequire: 'createRequire',
+  enableCompileCache: 'enableCompileCache',
+  findSourceMap: 'findSourceMap',
+  flushCompileCache: 'flushCompileCache',
+  getCompileCacheDir: 'getCompileCacheDir',
+  getSourceMapsSupport: 'getSourceMapsSupport',
+  isBuiltin: 'isBuiltin',
+  register: 'register',
+  registerHooks: 'registerHooks',
+  runMain: 'executeUserEntryPoint',
+  setSourceMapsSupport: 'setSourceMapsSupport',
+  stripTypeScriptTypes: 'stripTypeScriptTypes',
+  syncBuiltinESMExports: 'syncBuiltinESMExports'
+})

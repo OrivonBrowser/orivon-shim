@@ -176,7 +176,7 @@ Where Node's own check aborts its process (an `hkdf` length of 2^32 bytes or mor
 are OpenSSL's, in its order, since Node words a refusal after what OpenSSL says. The tests in `tests/crypto-hkdf.test.ts`,
 `crypto-scrypt.test.ts` and `crypto-argon2.test.ts` run Node's `node:crypto` beside each call.
 
-**`tty` loads and refuses by name.** An app has no terminal, so
+**`tty` loads and there is no terminal.** An app has no terminal, so
 `tty.isatty()` is false for every descriptor and the stream classes throw what Node throws for a descriptor that is
 no terminal (the next paragraph). `http2` is Node's own module over the shim's sockets
 ([`../http2/`](../http2/README.md)), with Node's real

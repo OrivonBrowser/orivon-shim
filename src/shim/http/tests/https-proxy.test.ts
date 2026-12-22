@@ -35,7 +35,7 @@ async function origin (names: Array<string | undefined> = []): Promise<number> {
     key: certs.SERVER_KEY,
     cert: certs.SERVER_CERT,
     SNICallback: (name, done) => { names.push(name); done(null) }
-  }, (request, response) => { response.end(`origin ${String(request.url)}`) })
+  }, (request, response) => { response.end(`origin ${encodeURI(String(request.url))}`) })
   return await listening(server)
 }
 

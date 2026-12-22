@@ -92,25 +92,25 @@ describe('run() beside Node', () => {
   // First: the thread stand-in resets the module registry, which the loader of a later in-page run would then share.
   it('isolation none', async () => {
     expect(await shimLines({ files: list.filter((name) => name !== 'a.test.js'), isolation: 'none' })).toEqual(nodeLines({ files: list.filter((name) => name !== 'a.test.js'), isolation: 'none' }))
-  }, 30_000)
+  })
 
   it('finds the files the default patterns name', async () => {
     expect(await shimLines({ isolation: 'none', testNamePatterns: 'nothing' })).toEqual(nodeLines({ isolation: 'none', testNamePatterns: 'nothing' }))
-  }, 30_000)
+  })
 
   it('isolation process, failing files included', async () => {
     expect(await shimLines({ files: list })).toEqual(nodeLines({ files: list }))
-  }, 30_000)
+  })
 
   it('only, and a shard, in isolation process', async () => {
     const options = { files: list, only: true, shard: { index: 1, total: 2 } }
     expect(await shimLines(options)).toEqual(nodeLines(options))
-  }, 30_000)
+  })
 
   it('preloads and filters by execArgv, and keeps a test made after an await under its test', async () => {
     const options = { files: ['f.test.js'], execArgv: ['--import', './setup.mjs', '--test-name-pattern=waits', '--test-name-pattern=after'] }
     expect(await shimLines(options)).toEqual(nodeLines(options))
-  }, 30_000)
+  })
 
   it('refuses what Node refuses, and watch and coverage by name', () => {
     for (const bad of [{ files: 'a' }, { isolation: 'x' }, { shard: { index: 3, total: 2 } }, { argv: [1] }, { files: [], globPatterns: ['x'], }]) {

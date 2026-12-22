@@ -1135,7 +1135,7 @@ describe('a message larger than the page will hold', () => {
     expect((seen.errors[0]?.error as Error).message).toBe('Received payload is too large.')
     const [frame] = await server.waitForFrames(1)
     expect([frame?.opcode, frame?.payload.readUInt16BE(0)]).toEqual([OPCODE.close, 1009])
-  }, 30_000)
+  })
 
   it('a message that fails while it is delivered fails the connection with a close frame, and nothing escapes the socket\'s listener', async () => {
     const uncaught: unknown[] = []

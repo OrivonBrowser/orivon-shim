@@ -28,6 +28,7 @@
 import { Buffer } from './buffer.js'
 import { encodeStr, isHexTable } from './internal-querystring.js'
 import { nodeModule } from './module-proxy.js'
+import { pinNames } from '../pin-names.js'
 
 export type ParsedUrlQuery = Record<string, string | string[]>
 
@@ -394,4 +395,13 @@ const QueryString = nodeModule('querystring', {
   decode: parse
 })
 
-export default QueryString
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames(QueryString, {
+  decode: 'parse',
+  encode: 'stringify',
+  escape: 'qsEscape',
+  parse: 'parse',
+  stringify: 'stringify',
+  unescape: 'qsUnescape',
+  unescapeBuffer: 'unescapeBuffer'
+})

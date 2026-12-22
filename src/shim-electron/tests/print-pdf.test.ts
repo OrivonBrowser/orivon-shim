@@ -2,7 +2,8 @@
 
 import { describe, expect, it } from 'vitest'
 import { cutPages, type Column } from '../print-breaks.js'
-import { onPaper, pagesOf, readPdfOptions } from '../print-pdf.js'
+import { onPaper, readRule } from '../print-paper.js'
+import { pagesOf, readPdfOptions } from '../print-pdf.js'
 import { pictureObject, writePdf } from '../pdf-writer.js'
 
 describe('readPdfOptions', () => {
@@ -37,6 +38,15 @@ describe('pagesOf', () => {
 
   it('refuses ranges that are none, or that hold no page', () => {
     for (const ranges of ['a', '3-1', '0', '7-9']) expect(() => pagesOf(ranges, 5), ranges).toThrow(/^Page range/)
+  })
+})
+
+describe('readRule', () => {
+  it('keeps of what a page says of its paper only lengths a sheet has', () => {
+    expect(readRule({ size: [8.5, 11], margins: { top: 1, left: 0 }, base: 'https://a.test/' })).toEqual({ size: [8.5, 11], margins: { top: 1, left: 0 }, base: 'https://a.test/' })
+    expect(readRule({ size: 'landscape', margins: {} })).toEqual({ size: 'landscape', margins: {}, base: 'about:blank' })
+    for (const size of [[1e9, 1], [0, 1], [NaN, 1], ['8', '11'], 'huge', {}]) expect(readRule({ size, margins: { top: 1e9, left: -1, right: '1' }, base: 1 })).toEqual({ size: undefined, margins: {}, base: 'about:blank' })
+    for (const nothing of [undefined, null, 'x', 1]) expect(readRule(nothing)).toEqual({ size: undefined, margins: {}, base: 'about:blank' })
   })
 })
 

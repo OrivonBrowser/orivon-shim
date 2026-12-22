@@ -13,7 +13,7 @@ import type { OnResolveArgs, OnResolveResult, Plugin, PluginBuild, TransformFail
 import { globalBindingsStep } from './global-bindings.ts'
 import { FEATURE_MODULES, namedFeaturesStep } from './named-features.ts'
 import { carryMapped as mapped } from './carry-mapped.ts'
-import { asks, carryContext as carry, registerContext } from './context-step.ts'
+import { carryContext as carry, registerContext } from './context-step.ts'
 import { registerOptions, virtualDirnameStep } from './plugin-options.ts'
 import { registerBrowserBuildsWarning } from './browser-builds.ts'
 import { registerChildModules } from './child-modules.ts'
@@ -152,8 +152,9 @@ function requireWrapper (file: string): OnResolveResult {
   return { path: wrapperName(file), namespace: REQUIRE_NAMESPACE, pluginData: file }
 }
 
+/** The namespace of the empty module `inject` gets where nothing names `Atomics.wait`. */
+const NO_WAIT = 'orivon-shim-no-atomics-wait'
 const ATOMICS_WAIT = join(SHIM_DIR, 'polyfills', 'atomics-wait.ts')
-const NAMES_WAIT = /\bAtomics\s*(?:\?\.\s*|\.\s*|(?:\?\.)?\[\s*['"`])wait\b/
 
 /** Specifiers a port imports by a name of the shim's own choosing. */
 const SHIM_SUBPATHS: Readonly<Record<string, string>> = {
@@ -518,18 +519,15 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       registerSourcePass(build, PACKAGE_SOURCES, [...warned, ...optional.steps, ...forked, ...(options.dirname === undefined && options.role !== 'preload' ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : []), namedFeaturesStep(build, options.modules === 'shared', isShimTree), globalBindingsStep(build, isShimTree), requireMembersStep(build, optional.placeOf, PACKAGE_SOURCES, isShimTree), ...(context.step === undefined ? [] : [context.step])])
       build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join(SHIM_DIR, FEATURE_MODULES[args.path as keyof typeof FEATURE_MODULES]) } : undefined)
       const packageRows: Record<string, Promise<Awaited<ReturnType<PluginBuild['resolve']>>>> = {}
-      // `Atomics.wait` where the bundle names it (polyfills/atomics-wait.ts); left out of one that does not. esbuild runs
-      // an injected module from every CommonJS file, whatever its `sideEffects`, so a bundle of an app's own code alone
-      // is given it only where that code names the call.
+      // `Atomics.wait` where the app's graph names it (polyfills/atomics-wait.ts); elsewhere an empty module stands in, so
+      // the bundle holds none of the wait. The shim's own files that wait on a page import it themselves.
       build.initialOptions.inject = [...build.initialOptions.inject ?? [], ATOMICS_WAIT]
-      let waits: Promise<boolean> | undefined
-      build.onStart(() => { waits = undefined })
       build.onResolve({ filter: /[\\/]polyfills[\\/]atomics-wait\.ts$/ }, async (args) => {
         if (args.path !== ATOMICS_WAIT) return undefined
-        if (options.modules !== 'shared' || await (waits ??= asks(build, specifiers, (plugin) => plugin.name === 'orivon-shim', () => false, (source) => NAMES_WAIT.test(source)))) return { path: ATOMICS_WAIT, sideEffects: false }
-        return { path: 'orivon-shim-wait', namespace: 'orivon-shim-no-wait', sideEffects: false }
+        const named = build.initialOptions.bundle !== true || await context.waits()
+        return named ? { path: ATOMICS_WAIT, sideEffects: false } : { path: ATOMICS_WAIT, namespace: NO_WAIT, sideEffects: false }
       })
-      build.onLoad({ filter: /.*/, namespace: 'orivon-shim-no-wait' }, () => ({ contents: '', loader: 'js' }))
+      build.onLoad({ filter: /.*/, namespace: NO_WAIT }, () => ({ contents: '', loader: 'js' }))
       build.onResolve({ filter: /^(orivon-node-shim\/(?:sqlite|sync)-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
         const shimPath = SHIM_SUBPATHS[args.path]
         return { path: shimPath ?? sqliteEngine() }

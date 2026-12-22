@@ -1,3 +1,4 @@
+// Reference: Node on Linux.
 // The same line run by this computer's `/bin/sh` and by the shim's `exec`: what it writes, its exit status and the
 // files it leaves. The paths differ (a temporary folder here, the app's root there), so a line prints none of them.
 
@@ -228,9 +229,9 @@ describe('exec beside /bin/sh', () => {
     expect(await shim('tar -xf t.tar && readlink link')).toEqual({ stdout: 'target\n', stderr: '', code: 0 })
   })
 
-  it('says in fs\'s own words that the folder holds no hard link', { timeout: 60_000 }, async () => {
+  it('makes a hard link that reads as its file', { timeout: 60_000 }, async () => {
     writeFileSync(join(disk.root, 'w', 'f'), 'a')
-    expect(await shim('ln f h')).toEqual({ stdout: '', stderr: "ln: failed to create hard link 'h' => 'f': Operation not permitted\n", code: 1 })
+    expect(await shim('ln f h && cat h')).toEqual({ stdout: 'a', stderr: '', code: 0 })
   })
 
   it('answers a command that fails on its options without waiting for input', { timeout: 60_000 }, async () => {

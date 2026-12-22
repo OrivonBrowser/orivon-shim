@@ -192,5 +192,7 @@ export async function electronProblems (electron: Record<string, unknown>, row: 
   if (value === undefined && !present) return [`${where}: marked ${row.behaviour ?? row.level} but reads undefined`]
   // Electron's own call throws a `TypeError` on Linux, which `dialog.test.ts` holds against the recorded fact.
   if (where === 'electron.dialog.showCertificateTrustDialog') return []
+  // Likewise on Linux: `getNativeHandle` throws `Not implemented` (`native-image.test.ts`), and the store is macOS's alone.
+  if (where === 'electron.nativeImage.getNativeHandle' || where === 'electron.inAppPurchase.purchaseProduct') return []
   return bodyIsRefusal(value) ? [`${where}: marked ${row.behaviour ?? row.level} but it is a refusal`] : []
 }

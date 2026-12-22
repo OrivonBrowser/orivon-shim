@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import { Server } from '../server.js'
 import { listenViaRealSocket } from '../../tests/support/real-tcp-listen.js'
+import { HOST_IS_LINUX } from '../../tests/support/linux-errno.js'
 
 const real = process.getBuiltinModule('node:net')
 const listen = listenViaRealSocket()
@@ -55,7 +56,8 @@ describe.each(make)('address() right after listen, on %s', (_who, create) => {
     expect(server.address()).toBeNull()
   })
 
-  it('says a port that turns out taken in the listen\'s error', async () => {
+  // Which port is free and what taking it answers are the host's.
+  it.runIf(HOST_IS_LINUX)('says a port that turns out taken in the listen\'s error', async () => {
     const holder = real.createServer().listen(0, '127.0.0.1')
     await listening(holder as never)
     const taken = (holder.address() as { port: number }).port

@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { afterEach, describe, expect, it } from 'vitest'
 import { HTTPParser } from '../http-parser.js'
 import { forgetLlhttpEngine, loadLlhttpEngine, refuseSynchronousStart } from '../engine.js'
+import { HOST_IS_LINUX } from '../../tests/support/linux-errno.js'
 
 const NodeParser = (createRequire(import.meta.url)('node:_http_common') as { HTTPParser: typeof HTTPParser }).HTTPParser
 
@@ -136,7 +137,8 @@ describe('HTTPParser beside Node\'s', () => {
     for (const throwIn of ['headersComplete', 'body', 'complete'] as const) same('REQUEST', [request, request], { throwIn })
   })
 
-  it('pauses and resumes as Node\'s does', () => {
+  // Beside Node's parser on Linux.
+  it.runIf(HOST_IS_LINUX)('pauses and resumes as Node\'s does', () => {
     const request = 'POST / HTTP/1.1\r\nContent-Length: 2\r\n\r\nab'
     for (const pauseIn of ['headersComplete', 'body'] as const) same('REQUEST', [request, request], { pauseIn })
   })

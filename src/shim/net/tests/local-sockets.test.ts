@@ -1,3 +1,4 @@
+// Reference: Node on Linux.
 // `listen(path)` and `connect(path)`: Unix sockets and pipe names inside the app, run beside Node on the same case.
 // Node's answers come from real sockets in a temporary folder, the shim's from the app's files over a real folder
 // (tests/support/real-disk-fs.ts), with the virtual root as the working directory.

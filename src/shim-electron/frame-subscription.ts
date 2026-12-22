@@ -9,6 +9,8 @@ import type { Area } from './page-picture.js'
 export interface FrameSource {
   /** The page's window, which another document may have replaced since the last frame. */
   readonly view: () => (Window & typeof globalThis) | undefined
+  /** Whether the page has no window here though a picture of it can be taken: it is then looked at as one that seems still. */
+  readonly apart?: (() => boolean) | undefined
   readonly take: () => Promise<Pixels | null>
   readonly deliver: (pixels: Pixels, dirty: Area) => void
   /** The most frames a second. */
@@ -112,9 +114,9 @@ export function watchFrames (source: FrameSource): FrameWatch {
     const view = source.view()
     let drew = 0
     try {
-      if (view?.document !== undefined && view.document !== null) {
-        listen(view)
-        if (changed || moves(view)) {
+      if (view === undefined ? source.apart?.() === true : (view.document ?? null) !== null) {
+        if (view !== undefined) listen(view)
+        if (view === undefined || changed || moves(view)) {
           changed = false
           const pixels = await source.take()
           drew = performance.now() - from

@@ -8,6 +8,7 @@ import { connectViaRealSocket } from '../../tests/support/real-tcp-connect.js'
 import { listenViaRealSocket } from '../../tests/support/real-tcp-listen.js'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import * as certs from './fixtures/certs.js'
+import { HOST_IS_LINUX } from '../../tests/support/linux-errno.js'
 
 type Shim = typeof import('../../net/tls.js')
 
@@ -175,7 +176,8 @@ describe('a client on the engine against a Node server', () => {
     expect(events).toEqual(['secureConnect'])
   })
 
-  it('reports a peer that drops the connection before the handshake as Node does', async () => {
+  // How a dropped connection reads is the host system's.
+  it.runIf(HOST_IS_LINUX)('reports a peer that drops the connection before the handshake as Node does', async () => {
     const server = nodeNet.createServer((s) => s.destroy())
     await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
     closers.push(() => server.close())
