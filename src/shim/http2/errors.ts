@@ -78,6 +78,9 @@ function define (code: string, message: (self: any, args: any[]) => string, Base
     constructor (...args: any[]) {
       super()
       Object.defineProperty(this, 'message', { value: message(this, args), writable: true, configurable: true })
+      // Node's stack opens with `toString()`; the one captured by `super()` has neither the code nor the message.
+      const frames = /\n {4}at [\s\S]*$/.exec(this.stack ?? '')?.[0] ?? ''
+      Object.defineProperty(this, 'stack', { value: this.toString() + frames, writable: true, configurable: true })
     }
 
     get [kIsNodeError] (): boolean { return true }

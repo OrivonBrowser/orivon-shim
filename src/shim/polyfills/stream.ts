@@ -12,6 +12,7 @@
 // - `Duplex.from(fn)` and `compose(fn)` give the stream the function answers;
 // - `duplexPair` (stream-duplex-pair.ts) and the six `fromWeb`/`toWeb` adapters (stream-web.ts), which the package lacks
 //   or leaves as stubs that throw;
+// - `finished` takes a web stream of the page (stream-web-closed.ts);
 // - `_isUint8Array` tells a Uint8Array by the typed array's tag, as Node does, so another realm's array is one and an object
 //   that only inherits from `Uint8Array.prototype` is not, and `_uint8ArrayToBuffer` builds the buffer of what the array's
 //   fields name, as Node does, so a value with no `buffer` is an empty buffer; `write` and `push` read both at call time;
@@ -25,10 +26,14 @@ import { registerStreamClasses } from './process-slots.js'
 import { duplexPair } from './stream-duplex-pair.js'
 import { readableFrom, type FromReadableClass } from './stream-from.js'
 import { installWebAdapters } from './stream-web.js'
+import { installClosedPromise } from './stream-web-closed.js'
 
 const { Duplex, Readable, Writable, finished } = stream
 
 stream.setDefaultHighWaterMark(false, 64 * 1024)
+
+// `finished` on a web stream, in every form of it, reads a property only Node's web streams have (stream-web-closed.ts).
+installClosedPromise()
 
 Readable.from = function (iterable: unknown, options?: object) {
   return readableFrom(Readable as unknown as FromReadableClass, iterable, options) as unknown as InstanceType<typeof Readable>
