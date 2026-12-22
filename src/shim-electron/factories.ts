@@ -10,7 +10,7 @@
 
 import { createAppCore } from './app.js'
 import { addSessionMembers } from './app-session-members.js'
-import { createWindowModel, viewsOf, windowOptions } from './browser-window.js'
+import { createWindowModel, placesOf, viewsOf, windowOptions } from './browser-window.js'
 import { createServedPages } from './served-page.js'
 import { ClipboardItem } from './clipboard-item.js'
 import { createClipboard, ASYNC_FROM } from './clipboard.js'
@@ -74,13 +74,13 @@ const fileUrlsModule: ModuleFactory = ({ global }) => {
   return {}
 }
 
-/** Boxes are drawn in this realm's page, in the colours of its `nativeTheme`, which is read when one is up. */
-const dialogModule: ModuleFactory = ({ orivon, global, electron }) => {
+/** Boxes are drawn over the page of the painted window they are given, else in this realm's page, in the colours of its `nativeTheme`, which is read when one is up. */
+const dialogModule: ModuleFactory = ({ orivon, global, electron, windows }) => {
   const nativeTheme = (): LayerTheme => electron().nativeTheme as LayerTheme
   return {
     dialog: createDialog(orivon, {
       ...dialogDeps(),
-      window: () => global.document === undefined ? undefined : global as unknown as DialogWindow,
+      window: (parent) => (placesOf(windows)?.realm(parent) ?? (global.document === undefined ? undefined : global)) as DialogWindow | undefined,
       theme: {
         get shouldUseDarkColors () { return nativeTheme().shouldUseDarkColors },
         on: (event, listener) => nativeTheme().on(event, listener),
@@ -192,6 +192,7 @@ const menuModule: ModuleFactory = ({ global, windows, app, page, electron, repor
     theme: () => electron().nativeTheme as ReturnType<Parameters<typeof createMenuHost>[0]['theme']>,
     page,
     options: windowOptions,
+    places: placesOf(windows),
     report
   })
 })

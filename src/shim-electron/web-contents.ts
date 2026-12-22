@@ -21,10 +21,14 @@ import { createDebugger, type ElectronDebugger } from './web-contents-debugger.j
 import { createPageAudio, type PageAudio } from './page-audio.js'
 import type { CreateWindowModel, EventName, IpcMainLike, IpcSide, Listener, RealmGlobal, WebContentsLike } from './seams.js'
 import { unimplementedMember } from './unimplemented.js'
+import { keepBrowserOpen, type PageOpens } from './window-open.js'
 import { APP_ADDRESS, createPageLoad, fileAddress, type LoadFileOptions, type PageLoad, type PageSeat, type PageWindow } from './window-load.js'
 
 /** What the window model's factory is given. */
-export type WindowEnv = Parameters<CreateWindowModel>[0]
+export type WindowEnv = Parameters<CreateWindowModel>[0] & {
+  /** Makes a window of the app for a page of its own that a page opens (`window-open.ts`); `undefined` for any other address. */
+  readonly openPage?: PageOpens['open']
+}
 
 type OpenHandler = Parameters<WebContentsLike['setWindowOpenHandler']>[0]
 /** What the handler is asked about, without the page that asks: `watchOpens` adds that as `referrer`. */
@@ -32,6 +36,7 @@ type OpenRequest = Parameters<OpenHandler>[0]
 
 interface State {
   readonly env: WindowEnv
+  readonly contents: WebContents
   readonly seat: PageSeat
   readonly side: IpcSide
   readonly load: PageLoad
@@ -122,36 +127,44 @@ interface ClickLike {
 /**
  * Puts the windows the page asks for to the handler main set: a `window.open` that names no target of the page's
  * own, and a click on a link whose target is `_blank` that the page's own listeners let through. `deny` opens
- * nothing (`window.open` answers `null`, the click is cancelled). `allow` leaves the window to the browser, which
- * opens a tab or refuses a popup by its own rule: there is no `BrowserWindow` to make for it. With no handler, and
- * for a window the handler itself opens while it is being asked (`shell.openExternal(url)`, then `deny`), the
- * browser is asked directly. Installed once per realm, on the first handler.
+ * nothing (`window.open` answers `null`, the click is cancelled). `allow`, as no handler does, opens a page of the
+ * app's own in a `BrowserWindow` (`window-open.ts`) and leaves any other address to the browser, which opens a tab or
+ * refuses a popup by its own rule. For a window the handler itself opens while it is being asked
+ * (`shell.openExternal(url)`, then `deny`), the browser is asked directly. Installed once per realm: as the page
+ * starts where the app has a boot, else on the first handler.
  */
 function watchOpens (state: State): void {
   const page = state.seat.realm() as PageWindow | undefined
-  if (state.opener === undefined || page === undefined || state.watched === page) return
+  if ((state.opener === undefined && state.env.openPage === undefined) || page === undefined || state.watched === page) return
   state.watched = page
   let asking = false
-  const allowed = (request: OpenRequest): boolean => {
+  /** What becomes of a window asked for: `null` is denied, `undefined` is the browser's, and `view` is the `window` of one the app made. */
+  const decide = (request: OpenRequest): { readonly view: object | null } | null | undefined => {
+    if (asking) return undefined
     const handler = state.opener
-    if (handler === undefined || asking) return true
-    asking = true
-    try {
-      const details = { ...request, referrer: { url: state.url(), policy: 'strict-origin-when-cross-origin' } }
-      const action = (handler(details) as { action?: unknown } | null | undefined)?.action
-      if (action === 'allow' || action === 'deny') return action === 'allow'
-      console.error("webContents.setWindowOpenHandler: the handler must answer an object whose 'action' is 'allow' or 'deny'. The window was denied.")
-      return false
-    } catch (error) {
-      state.env.report(error)
-      return false
-    } finally {
-      asking = false
+    const referrer = { url: state.url(), policy: 'strict-origin-when-cross-origin' }
+    let answer: { action?: unknown } | null | undefined
+    if (handler !== undefined) {
+      asking = true
+      try {
+        answer = handler({ ...request, referrer } as OpenRequest) as typeof answer
+        if (answer?.action !== 'allow') {
+          if (answer?.action !== 'deny') console.error("webContents.setWindowOpenHandler: the handler must answer an object whose 'action' is 'allow' or 'deny'. The window was denied.")
+          return null
+        }
+      } catch (error) {
+        state.env.report(error)
+        return null
+      } finally {
+        asking = false
+      }
     }
+    return state.env.openPage?.(state.contents, page, { ...request, referrer, answer: answer as object | undefined })
   }
 
   const own = page.open
   if (typeof own === 'function') {
+    keepBrowserOpen(page, own)
     // A plain assignment: the page may replace it, as it may the browser's own.
     page.open = function (...args: unknown[]): unknown {
       const [url, target, features] = args
@@ -168,7 +181,8 @@ function watchOpens (state: State): void {
         features: asked,
         disposition: POPUP_FEATURE.test(asked) ? 'new-window' : 'foreground-tab'
       }
-      return allowed(request) ? own.apply(page, args) : null
+      const decided = decide(request)
+      return decided === null ? null : decided === undefined ? own.apply(page, args) : decided.view
     }
   }
 
@@ -178,7 +192,7 @@ function watchOpens (state: State): void {
     const from = (event.composedPath?.()[0] ?? event.target) as { closest?: (selector: string) => { href?: unknown, target?: unknown } | null } | null
     const link = from?.closest?.('a[href], area[href]')
     if (link === null || link === undefined || String(link.target).toLowerCase() !== '_blank') return
-    if (!allowed({ url: String(link.href), frameName: '', features: '', disposition: 'foreground-tab' })) event.preventDefault()
+    if (decide({ url: String(link.href), frameName: '', features: '', disposition: 'foreground-tab' }) !== undefined) event.preventDefault()
   })
 }
 
@@ -223,6 +237,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     const leave = (): void => { opened = false; side.reset() }
     const state: State = {
       env,
+      contents: this,
       leave,
       seat,
       side,
@@ -230,7 +245,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       history: createPageHistory(() => seat.realm()),
       audio: createPageAudio(() => seat.realm()),
       events: undefined,
-      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open, leave, starting: () => { state.debug?.newDocument(); documentStarting(env.app, this) }, before: () => cookieAccess((this.session as { cookies?: unknown } | undefined)?.cookies)?.loading(), ready: () => { state.events?.loaded() } }),
+      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open, leave, starting: () => { state.debug?.newDocument(); watchOpens(state); documentStarting(env.app, this) }, before: () => cookieAccess((this.session as { cookies?: unknown } | undefined)?.cookies)?.loading(), ready: () => { state.events?.loaded() } }),
       styles: new Map(),
       opener: undefined,
       watched: undefined,

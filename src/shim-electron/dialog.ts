@@ -71,8 +71,8 @@ export interface DialogDeps {
   readonly saveFilePicker: () => ((options: SaveFilePickerOptions) => Promise<WebFileHandle>) | undefined
   /** Says once what an option did, in the console. */
   readonly warn: (message: string) => void
-  /** The window boxes are drawn in and asked through; absent or `undefined` in a realm with no document. */
-  readonly window?: () => DialogWindow | undefined
+  /** The window the boxes of `parent` are drawn in and asked through; absent or `undefined` in a realm with no document. */
+  readonly window?: (parent?: unknown) => DialogWindow | undefined
   readonly theme?: LayerTheme
 }
 
@@ -135,7 +135,7 @@ export function createDialog (orivon: Pick<Orivon, 'fs'>, deps: DialogDeps = dia
   }
   const present = (options: Record<string, unknown>, names: readonly string[]): string[] => names.filter((name) => options[name] !== undefined)
   const reportWrite = (message: string, error: unknown): void => { deps.warn(`${message}: ${String(error)}`) }
-  const windowNow = (): DialogWindow | undefined => deps.window?.()
+  const windowNow = (parent?: unknown): DialogWindow | undefined => deps.window?.(parent)
   const boxes = createMessageBoxes(windowNow, deps.theme ?? NO_THEME)
   const windowFor = (api: string): DialogWindow => {
     const window = windowNow()

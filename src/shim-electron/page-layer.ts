@@ -72,6 +72,12 @@ interface Host {
 
 /** One host for each document, whoever asked. */
 const hosts = new WeakMap<Document, Host>()
+const hostElements = new WeakSet<object>()
+
+/** Whether `node` is the element that holds what the shim draws over a page. */
+export function isLayer (node: unknown): boolean {
+  return typeof node === 'object' && node !== null && hostElements.has(node)
+}
 
 function adopt (realm: LayerRealm, host: Host, css: string): void {
   const Sheet = realm.CSSStyleSheet
@@ -181,6 +187,7 @@ function hostOf (realm: LayerRealm): Host {
     const element = document.createElement('div')
     host = { element, shadow: element.attachShadow({ mode: 'closed' }), sheets: new Map(), modals: [], watched: new Set(), covered: new Set(), held: new Map(), observer: undefined }
     hosts.set(document, host)
+    hostElements.add(element)
     adopt(realm, host, BASE_CSS)
   }
   // What the page has just taken is closed before anything new is put in the host.
@@ -237,9 +244,21 @@ export function createPageLayer (realm: LayerRealm, theme: LayerTheme): PageLaye
       theme.on('updated', paint)
 
       let open = true
+      // A document loses its focused element as another one is focused: the window that has the focus back finds its modal without it.
+      let last: HTMLElement | null = null
+      const view = realm as { addEventListener?: (type: string, listener: () => void) => void, removeEventListener?: (type: string, listener: () => void) => void }
+      const back = (): void => {
+        if (host.modals.at(-1) !== root || root.contains(host.shadow.activeElement)) return
+        ;(last?.isConnected === true ? last : root).focus({ preventScroll: true })
+      }
+      if (modal) {
+        root.addEventListener('focusin', (event) => { last = event.target as HTMLElement })
+        view.addEventListener?.('focus', back)
+      }
       const close = (): void => {
         if (!open) return
         open = false
+        view.removeEventListener?.('focus', back)
         theme.removeListener('updated', paint)
         const held = root.contains(host.shadow.activeElement) || document.activeElement === null || document.activeElement === document.body
         const at = host.modals.indexOf(root)

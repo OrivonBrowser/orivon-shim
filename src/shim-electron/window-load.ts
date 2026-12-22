@@ -153,7 +153,7 @@ function relativePath (from: string, to: string): string {
 }
 
 /** The address an app knows for a page at `here`, which left the page it knew as `previous` at the address `entry`. */
-function arrivedAddress (previous: string, entry: string, here: { readonly href: string, readonly pathname: string, readonly search: string, readonly hash: string }): string {
+export function arrivedAddress (previous: string, entry: string, here: { readonly href: string, readonly pathname: string, readonly search: string, readonly hash: string }): string {
   const from = parsed(entry)
   const known = parsed(previous)
   if (from === undefined || known === undefined || known.protocol === 'data:' || known.protocol === 'about:') return here.href

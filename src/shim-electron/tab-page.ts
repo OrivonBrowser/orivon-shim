@@ -36,8 +36,10 @@ export interface FramedSeatOptions {
   /** The first window's page covers the tab; a later window's is laid out at `size` and never painted. */
   readonly full: boolean
   readonly size?: { readonly width?: unknown, readonly height?: unknown } | undefined
-  /** The pages the build lists that this window may show. */
+  /** The pages the build lists. */
   readonly pages: ReadonlyArray<{ readonly path: string }>
+  /** The listed page an address that names none by its path stands for: the first window's own page, loaded as `app://-/` or from a developer's server. */
+  readonly same?: ((address: string) => { readonly path: string } | undefined) | undefined
   readonly window: () => Emitter | undefined
   /** Called with each element made to hold a page, and with `undefined` as it goes. */
   readonly framed?: ((element: HTMLElement | undefined) => void) | undefined
@@ -251,15 +253,13 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     if (extension !== undefined) return { kind: 'extension', page: extension }
     const at = parsed(url)
     const served = at !== undefined && options.schemes?.()?.handles(at) === true
-    const page = listedPage(url, options.pages, served)
+    const page = listedPage(url, options.pages, served) ?? options.same?.(url)
     if (served && (otherSite(tab, url) || page === undefined)) return { kind: 'served', url }
     if (otherSite(tab, url)) return { kind: 'shown', url }
     if (page !== undefined) return { kind: 'listed', path: page.path, url }
     const paths = options.pages.map((listed) => listed.path).join(', ')
-    throw refuse('BrowserWindow.loadURL', 'desktop-shell', full
-      ? `window ${String(options.id)} cannot load '${url}': that is none of the pages this app lists (${paths}). A page is shown when the build lists it, in orivon.json.`
-      : `window ${String(options.id)} cannot load '${url}': ${paths === '' ? 'this app lists no page for its later windows' : `that is none of the pages this app lists for its later windows (${paths})`}. ` +
-        'The first window is the tab and has the first listed page; a later one needs a page of its own, listed hidden in orivon.json\'s "electron" pages.')
+    throw refuse('BrowserWindow.loadURL', 'desktop-shell',
+      `window ${String(options.id)} cannot load '${url}': ${paths === '' ? 'this app lists no pages' : `that is none of the pages this app lists (${paths})`}. A page is shown when the build lists it, in orivon.json.`)
   }
 
   /** A page that is not the app's own, in `page`'s element: nothing of the app's realm is in it. */
@@ -391,7 +391,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
       if (to !== undefined && options.schemes?.()?.handles(to) === true && listedPage(url, options.pages, true) === undefined) return 'document'
       // A route of a single page app: the same site, no file the build lists, and no file name at all.
       if (shown === undefined && to !== undefined && was !== undefined && !written(url) && matchPage(url, options.pages) === undefined &&
-        to.protocol === was.protocol && to.host === was.host && !to.pathname.slice(to.pathname.lastIndexOf('/') + 1).includes('.')) return 'history'
+        options.same?.(url) === undefined && to.protocol === was.protocol && to.host === was.host && !to.pathname.slice(to.pathname.lastIndexOf('/') + 1).includes('.')) return 'history'
       read(url)
       return 'document'
     },

@@ -1,7 +1,7 @@
 // The frame of a later window.
 //
-// A tab shows one page, and that page is the first window's. A window after the first loads a page the build lists
-// hidden, and that page runs in an `<iframe>` this file adds to the tab's document: of the app's own origin, laid
+// A tab shows one page, and that page is the first window's. A window after the first loads a page the build lists,
+// the first window's own or another, and that page runs in an `<iframe>` this file adds to the tab's document: of the app's own origin, laid
 // out at the size the window was given. It is painted, and takes input, only while its window is (`window-stack.ts`).
 // The frame's page begins with the boot, as every page a build lists does. That boot finds the tab's runtime through
 // `parent` (`tabOf`) and loads the runtime script in the frame, which gives the frame a runtime of its own and

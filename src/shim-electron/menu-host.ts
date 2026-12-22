@@ -1,14 +1,15 @@
-// What shows an app's menus: the menu bar of the first window, `popup`, the accelerators, the menu members of a
+// What shows an app's menus: the menu bar of the window with the focus, `popup`, the accelerators, the menu members of a
 // window and `app.showAboutPanel`.
 //
 // Electron on Linux draws the application menu as a bar in the window, outside the page. A tab has no such place, so
 // the bar here lies over the top of the page when asked for and takes nothing from it (`menu-bar.ts`). Only a menu the
 // app set is drawn, so an app that sets none looks and hears keys as the page alone does; a frameless window has no
-// bar, and `autoHideMenuBar` leaves it to Alt and F10. Only the first window, the tab, is on screen.
+// bar, and `autoHideMenuBar` leaves it to Alt and F10. A window painted in the tab has its bar over the top of its own
+// page in the same way, and its menus open where it stands. One bar is up at a time: that of the window with the focus.
 
 import { matches, parseAccelerator } from './accelerators.js'
 import { createMenuBar, createMenuFocus } from './menu-bar.js'
-import { BAR_HEIGHT, MENU_CSS, barItems, drawBar, drawDropdown, drawnItems, labelParts, type Dropdown } from './menu-draw.js'
+import { BAR_HEIGHT, MENU_CSS, barItems, drawBar, drawDropdown, drawnItems, labelParts, type Bar, type Box, type Dropdown } from './menu-draw.js'
 import { composing, keptFromMenu, typedInField } from './menu-editing.js'
 import { createMenuKeys } from './menu-keys.js'
 import { NATIVE_KEYS, runRole } from './menu-roles.js'
@@ -25,13 +26,20 @@ export interface MenuWindowOptions {
 export interface MenuHostDeps {
   readonly global: unknown
   /** The window model: its class, its windows, the first of which is the tab, and the tab's `webContents`. */
-  readonly windows: { readonly BrowserWindow: unknown, readonly tab: unknown, all: () => readonly unknown[] }
+  readonly windows: { readonly BrowserWindow: unknown, readonly BaseWindow?: unknown, readonly tab: unknown, all: () => readonly unknown[] }
   /** `electron.app`. */
   readonly app: unknown
   /** `electron.nativeTheme`, read as a menu is first drawn. */
   theme: () => LayerTheme | undefined
   readonly page: { readonly held?: boolean, whenDomReady: () => Promise<void> }
   options: (window: unknown) => MenuWindowOptions | undefined
+  /** Where the windows after the first are painted (`browser-window.ts`); absent, only the first has a bar. */
+  readonly places?: {
+    readonly active: () => object | undefined
+    readonly place: (window: unknown) => Box | null
+    readonly realm: (window: unknown) => { readonly document?: unknown } | undefined
+    readonly onChange: (listener: () => void) => void
+  } | undefined
   report: (error: unknown) => void
 }
 
@@ -62,6 +70,9 @@ type BarMode = 'none' | 'keys' | 'edge' | 'peek'
 /** What is left of the open menu: nothing, its title to be pressed again, or another menu in its place. */
 type Closing = 'done' | 'toggle' | 'switch'
 
+/** The top rows of a painted window that ask for its bar: its title bar is over them, so a pointer passes them quickly. */
+const WINDOW_EDGE = 6
+
 const PLAIN_THEME: LayerTheme = { shouldUseDarkColors: false, on: () => undefined, removeListener: () => undefined }
 
 export function createMenuHost (deps: MenuHostDeps): MenuClasses {
@@ -79,14 +90,25 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
   let open: Open | undefined
   let pending = false
   let waiting = false
-  let peeked = false
+  const peeked = new WeakSet<object>()
   let watching = false
+  /** A window has been given a menu of its own. */
+  let ownMenus = false
+  /** The window the bar on screen is of, and where it was drawn. */
+  let barOn: { readonly window: unknown, readonly place: Box | null | undefined } | undefined
   /** The press of Alt, while nothing else has been pressed since. */
   let altDown: KeyboardEvent | undefined
   // Where a `popup` with no point goes: the last place the pointer was pressed, in the tab or in a frame of it.
   let pointer: Pointer = { clientX: 0, clientY: 0 }
 
   const first = (): unknown => deps.windows.all()[0]
+  /** The window whose bar may be asked for: the painted one with the focus, else the first. */
+  const current = (): unknown => deps.places?.active() ?? first()
+  /** Where `window` is in the tab: `undefined` for the first, which is the tab, and `null` for one not on screen. */
+  const placeOf = (window: unknown): Box | null | undefined => {
+    if (window === undefined || (window as { id?: unknown }).id === 1 || window === first()) return undefined
+    return deps.places?.place(window) ?? null
+  }
   const stateOf = (window: unknown): BarState => {
     if (typeof window !== 'object' || window === null) return noWindow
     let state = states.get(window)
@@ -119,26 +141,42 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
 
   // ---- The bar
 
-  const modal = (): boolean => global.document !== undefined && modalOpen(global.document)
-  const fullScreen = (): boolean => global.document?.fullscreenElement != null
+  const modal = (): boolean => {
+    const own = deps.places?.realm(current())?.document as Document | undefined
+    return (global.document !== undefined && modalOpen(global.document)) || (own !== undefined && modalOpen(own))
+  }
+  const fullScreen = (window: unknown = current()): boolean => placeOf(window) === undefined
+    ? global.document?.fullscreenElement != null
+    : (window as { isFullScreen?: () => boolean }).isFullScreen?.() === true
+  /** The tab's page is held, so there is nothing yet to draw the first window's bar over. */
+  const held = (): boolean => deps.page.held === true && placeOf(current()) === undefined
   const focus = createMenuFocus(() => global.document)
 
   const barMode = (): BarMode => {
-    const window = first()
+    const window = current()
     const menu = menuOf(window)
     const state = stateOf(window)
-    if (menu === null || barItems(menu).length === 0 || frameless(window) || state.hidden) return 'none'
+    if (menu === null || placeOf(window) === null || barItems(menu).length === 0 || frameless(window) || state.hidden) return 'none'
     if (state.autoHide) return 'keys'
     if (!state.visible) return 'none'
-    return fullScreen() ? 'edge' : 'peek'
+    return fullScreen(window) ? 'edge' : 'peek'
   }
 
   const bar = createMenuBar({
     setTimeout: (run, ms) => (global.setTimeout ?? setTimeout)(run, ms),
     clearTimeout: (timer) => { (global.clearTimeout ?? clearTimeout)(timer as number) },
-    draw: (menu, held) => drawBar(layerNow(), global.document as Document, menu, press, held),
+    draw: (menu, held) => drawBar(layerNow(), global.document as Document, menu, press, held, barOn?.place ?? undefined),
     busy: () => open !== undefined || (bar.drawn?.focused() ?? -1) !== -1
   })
+
+  /** Has `run` draw the bar of the window with the focus. */
+  const drawOver = <T>(run: () => T): T => {
+    const window = current()
+    if (barOn?.window !== window) bar.hide()
+    barOn = { window, place: placeOf(window) }
+    return run()
+  }
+  const showBar = (menu: ElectronMenu): Bar => drawOver(() => bar.show(menu))
 
   /** Ends what the bar was asked for: it leaves, and the focus goes back. */
   const dismissBar = (): void => {
@@ -148,9 +186,9 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
 
   /** Shows the bar as Alt or F10 asks; `false` where it may not be asked. */
   const summon = (): boolean => {
-    const menu = menuOf(first())
-    if (menu === null || barMode() === 'none' || modal() || global.document === undefined || deps.page.held === true) return false
-    bar.show(menu)
+    const menu = menuOf(current())
+    if (menu === null || barMode() === 'none' || modal() || global.document === undefined || held()) return false
+    showBar(menu)
     return true
   }
 
@@ -179,14 +217,15 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
     if (was.callback !== undefined) guard(was.callback)
   }
 
-  const show = (menu: ElectronMenu, at: { x: number, y: number }, more: { index?: number, positioningItem?: number | undefined, window: unknown, callback?: (() => void) | undefined }): void => {
+  const show = (menu: ElectronMenu, at: { x: number, y: number }, more: { index?: number, place?: Box | undefined, positioningItem?: number | undefined, window: unknown, callback?: (() => void) | undefined }): void => {
     const document = global.document
     if (document === undefined) return
     const shown = new Set<ElectronMenu>()
     const dropdown = drawDropdown(layerNow(), document, menu, {
       ...at,
       positioningItem: more.positioningItem,
-      top: more.index === undefined ? undefined : BAR_HEIGHT,
+      top: more.index === undefined || more.place !== undefined ? undefined : BAR_HEIGHT,
+      clear: more.index === undefined || more.place === undefined ? undefined : { ...more.place, height: BAR_HEIGHT },
       focus: (element) => { focus.take(element) },
       willShow: (each) => {
         checkRadioGroups(each)
@@ -207,16 +246,18 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
     const at = ((index % items.length) + items.length) % items.length
     const item = items[at]
     if (item === undefined) return
+    const window = barOn?.window ?? current()
     close('switch')
     if (item.submenu === undefined) {
       if (!item.enabled) return
       dismissBar()
-      guard(() => { item.click({}, first(), contentsOf(first())) })
+      guard(() => { item.click({}, window, contentsOf(window)) })
       return
     }
-    let x = 0
+    const place = barOn?.place ?? undefined
+    let x = place?.x ?? 0
     for (const title of drawn.titles.slice(0, at)) x += title.offsetWidth
-    show(item.submenu, { x, y: BAR_HEIGHT }, { index: at, window: first() })
+    show(item.submenu, { x, y: (place?.y ?? 0) + BAR_HEIGHT }, { index: at, place, window })
     if (fromKeys) open?.dropdown.key('Home')
     drawn.select(at, true)
   }
@@ -262,12 +303,12 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
 
   const refresh = (): void => {
     pending = false
-    const window = first()
+    const window = current()
     const menu = menuOf(window)
-    keys.listen(menu !== null || open !== undefined)
+    keys.listen(menu !== null || ownMenus || menus.shownMenu() !== null || open !== undefined)
     const document = global.document
     if (document === undefined) return
-    if (deps.page.held === true) {
+    if (held()) {
       if (waiting || menu === null) return
       waiting = true
       void deps.page.whenDomReady().then(() => { waiting = false; refresh() })
@@ -281,11 +322,11 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
     }
     watch()
     if (bar.drawn !== undefined) {
-      bar.show(menu)
-      if (open?.index !== undefined) bar.drawn.select(open.index, true)
-    } else if (!peeked && mode === 'peek' && open === undefined && !modal()) {
-      peeked = true
-      bar.peek(menu)
+      const drawn = showBar(menu)
+      if (open?.index !== undefined) drawn.select(open.index, true)
+    } else if (mode === 'peek' && open === undefined && !modal() && !peeked.has((window ?? noWindow) as object)) {
+      peeked.add((window ?? noWindow) as object)
+      drawOver(() => { bar.peek(menu) })
     }
   }
 
@@ -294,6 +335,19 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
     pending = true
     queueMicrotask(() => { guard(refresh) })
   }
+
+  /** What the bar and its menu hang from has moved, or another window has the focus. */
+  let was: { window: unknown, place: string } | undefined
+  deps.places?.onChange(() => {
+    const window = current()
+    const place = JSON.stringify(placeOf(window) ?? null)
+    if (was !== undefined && was.window === window && was.place === place) return
+    const other = was?.window !== window
+    was = { window, place }
+    if (open !== undefined && (other || open.index !== undefined)) close()
+    if (bar.drawn !== undefined) dismissBar()
+    if (other) changed()
+  })
 
   // ---- The keys
 
@@ -375,7 +429,7 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
     },
     keydown: (event) => {
       if (event.defaultPrevented || open !== undefined) return
-      const window = first()
+      const window = current()
       const contents = contentsOf(window)
       if (typeof contents === 'object' && contents !== null && ignoring.has(contents)) return
       const menu = menuOf(window)
@@ -405,10 +459,16 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
       altDown = undefined
       if (open === undefined && !bar.held) dismissBar()
     },
-    pointermove: (y, buttons) => {
+    pointermove: (x, y, buttons) => {
       if (open !== undefined || (bar.drawn?.focused() ?? -1) !== -1) return
       const mode = barMode()
-      bar.pointer(y, buttons, (mode === 'peek' || mode === 'edge') && !modal() ? menuOf(first()) ?? undefined : undefined)
+      const place = placeOf(current())
+      let at = y
+      if (place !== undefined) {
+        at = place === null || x < place.x || x >= place.x + place.width || y < place.y ? Infinity : y - place.y
+        if (at < WINDOW_EDGE) at = 0
+      }
+      bar.pointer(at, buttons, (mode === 'peek' || mode === 'edge') && !modal() ? menuOf(current()) ?? undefined : undefined)
     },
     pointerleave: () => { bar.gone() },
     blur: () => {
@@ -425,8 +485,9 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
   const popup = (menu: ElectronMenu, options: PopupOptions): void => {
     close()
     const window = options.window ?? focusedWindow()
-    // Only the tab's window is on screen: a hidden one shows nothing, and its menu is closed at once.
-    if (global.document === undefined || (window !== undefined && window !== first())) {
+    const place = placeOf(window)
+    // A window that is not on screen shows nothing, and its menu is closed at once.
+    if (global.document === undefined || place === null) {
       queueMicrotask(() => { if (options.callback !== undefined) guard(options.callback) })
       return
     }
@@ -434,11 +495,11 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
     const given = typeof options.x === 'number' && typeof options.y === 'number'
     // Keys are read while a menu is open, whether or not the app set one.
     keys.listen(true)
-    show(menu, given ? { x: options.x as number, y: options.y as number } : { x: pointer.clientX, y: pointer.clientY }, {
+    show(menu, given ? { x: (place?.x ?? 0) + (options.x as number), y: (place?.y ?? 0) + (options.y as number) } : { x: pointer.clientX, y: pointer.clientY }, {
       window,
       positioningItem: options.positioningItem === undefined ? undefined : Math.max(0, drawnItems(menu).indexOf(menu.items[options.positioningItem] as ElectronMenuItem)),
       callback: () => {
-        keys.listen(menuOf(first()) !== null)
+        keys.listen(menuOf(current()) !== null || ownMenus || menus.shownMenu() !== null)
         options.callback?.()
       }
     })
@@ -469,12 +530,13 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
 
   // ---- The members of a window, a `webContents` and `app`
 
-  const prototype = (deps.windows.BrowserWindow as { prototype?: Record<string, unknown> } | undefined)?.prototype
-  if (prototype !== undefined) {
+  for (const Window of [deps.windows.BrowserWindow, deps.windows.BaseWindow]) {
+    const prototype = (Window as { prototype?: Record<string, unknown> } | undefined)?.prototype
+    if (prototype === undefined) continue
     const visible = (window: unknown): boolean => {
       const state = stateOf(window)
       const own = state.menu !== undefined ? state.menu : menus.Menu.getApplicationMenu()
-      return own !== null && !frameless(window) && state.visible && !fullScreen()
+      return own !== null && !frameless(window) && state.visible && !fullScreen(window)
     }
     const setVisible = (window: unknown, value: unknown): void => {
       const state = stateOf(window)
@@ -487,7 +549,11 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
       stateOf(window).autoHide = value === true
       changed()
     }
-    prototype.setMenu = function setMenu (this: object, menu: ElectronMenu | null): void { stateOf(this).menu = menu ?? null; changed() }
+    prototype.setMenu = function setMenu (this: object, menu: ElectronMenu | null): void {
+      stateOf(this).menu = menu ?? null
+      if (menu != null) ownMenus = true
+      changed()
+    }
     prototype.removeMenu = function removeMenu (this: object): void { stateOf(this).menu = null; changed() }
     prototype.setMenuBarVisibility = function setMenuBarVisibility (this: object, value: unknown): void { setVisible(this, value) }
     prototype.isMenuBarVisible = function isMenuBarVisible (this: object): boolean { return visible(this) }

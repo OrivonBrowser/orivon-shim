@@ -10,8 +10,8 @@ export interface MenuKeyListeners {
   readonly keydown: (event: KeyboardEvent) => void
   /** A press, at its point in the tab. */
   readonly pointerdown: (x: number, y: number) => void
-  /** The pointer's height in the tab, and whether a button is held. */
-  readonly pointermove: (y: number, buttons: number) => void
+  /** The pointer's point in the tab, and whether a button is held. */
+  readonly pointermove: (x: number, y: number, buttons: number) => void
   /** The pointer left the tab. */
   readonly pointerleave: () => void
   readonly blur: () => void
@@ -51,7 +51,9 @@ export function createMenuKeys (global: Partial<Target> & { readonly document?: 
       listeners.pointerdown(event.clientX + left, event.clientY + top)
     }
     const moved = (event: MouseEvent): void => {
-      if (event.isTrusted) listeners.pointermove(event.clientY + offset().top, event.buttons)
+      if (!event.isTrusted) return
+      const { left, top } = offset()
+      listeners.pointermove(event.clientX + left, event.clientY + top, event.buttons)
     }
     const all: Array<[string, EventListener]> = [['keydown', down as EventListener], ['keyup', up as EventListener], ['pointerdown', pressed as EventListener], ['mousemove', moved as EventListener]]
     for (const [type, listener] of all) target.addEventListener(type, listener, true)

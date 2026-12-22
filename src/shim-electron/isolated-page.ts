@@ -16,6 +16,7 @@ import { allowsOrigin } from './other-origins.js'
 import type { SchemeTable } from './protocol.js'
 import type { RealmGlobal } from './seams.js'
 import type { ShownPage } from './shown-page.js'
+import { browserOpen } from './window-open.js'
 
 /** What the frame may do. Never `allow-same-origin`, and no popups: a window it asks for is put to the app. */
 export const ISOLATED_SANDBOX = 'allow-scripts allow-forms allow-modals allow-pointer-lock allow-downloads allow-presentation allow-orientation-lock'
@@ -135,7 +136,7 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
         tell({ say: 'run', id, code })
       })
     },
-    open: (...args: unknown[]) => (tab as { open?: (...args: unknown[]) => unknown }).open?.(...args),
+    open: (...args: unknown[]) => browserOpen(tab, args),
     focus: () => { element.focus(); tell({ say: 'focus' }) },
     /** The frame prints in a task of its own: the job has begun here as it is asked for, and ends when the frame says so. */
     print: () => {

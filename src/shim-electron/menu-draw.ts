@@ -15,6 +15,7 @@ export const MENU_CSS = `
 .layer { --menu-bg: #fafafa; --menu-ink: #1f1f1f; --menu-faint: #8a8a8a; --menu-line: #d6d6d6; --menu-hover: #e2e2e2; font: 13px/1.3 system-ui, sans-serif; }
 .layer[data-theme="dark"] { --menu-bg: #2b2b2b; --menu-ink: #eeeeee; --menu-faint: #8c8c8c; --menu-line: #454545; --menu-hover: #454545; }
 .bar { position: fixed; top: 0; left: 0; right: 0; height: ${String(BAR_HEIGHT)}px; box-sizing: border-box; display: flex; overflow: hidden; background: var(--menu-bg); color: var(--menu-ink); border-bottom: 1px solid var(--menu-line); user-select: none; cursor: default; transform: translateY(-100%); visibility: hidden; transition: transform 160ms ease-out, visibility 0s linear 160ms; }
+.bar[data-placed], .bar[data-placed][data-shown] { right: auto; transform: none; transition: none; }
 .bar[data-shown] { transform: none; visibility: visible; transition: transform 160ms ease-out; }
 @media (prefers-reduced-motion: reduce) { .bar, .bar[data-shown] { transition: none; } }
 .title { padding: 0 10px; line-height: ${String(BAR_HEIGHT - 1)}px; white-space: nowrap; }
@@ -103,11 +104,21 @@ export interface Bar {
   close: () => void
 }
 
-/** The bar of `menu`'s top items; `press` is told the one pressed, or moved over. */
+/** A box in the tab. */
+export interface Box { readonly x: number, readonly y: number, readonly width: number, readonly height: number }
+
+/** The bar of `menu`'s top items, over the top of `place`, a painted window's page, or of the tab; `press` is told the one pressed, or moved over. */
 export function drawBar (
-  layer: PageLayer, document: Document, menu: ElectronMenu, press: (index: number, how: 'press' | 'over') => void, held: (over: boolean) => void
+  layer: PageLayer, document: Document, menu: ElectronMenu, press: (index: number, how: 'press' | 'over') => void, held: (over: boolean) => void, place?: Box
 ): Bar {
   const bar = element(document, 'bar')
+  if (place !== undefined) {
+    // No slide: it would pass over the window's title bar.
+    bar.setAttribute('data-placed', '')
+    bar.style.left = `${String(place.x)}px`
+    bar.style.top = `${String(place.y)}px`
+    bar.style.width = `${String(place.width)}px`
+  }
   bar.setAttribute('role', 'menubar')
   const titles = barItems(menu).map((item, index) => {
     const title = labelled(document, 'title', item.label)
@@ -158,6 +169,8 @@ export interface DropdownOptions {
   readonly positioningItem?: number | undefined
   /** The height at the top the catcher of outside presses leaves free: the bar's. */
   readonly top?: number | undefined
+  /** The box the catcher leaves free where the bar is a painted window's. */
+  readonly clear?: Box | undefined
   /** Gives an item chosen with the keys the focus. */
   readonly focus: (element: HTMLElement) => void
   /** A menu is about to be drawn. */
@@ -212,6 +225,11 @@ export function drawDropdown (layer: PageLayer, document: Document, menu: Electr
   const root = element(document, '')
   const shade = element(document, 'shade')
   if (options.top !== undefined) shade.style.top = `${String(options.top)}px`
+  if (options.clear !== undefined) {
+    const { x, y, width, height } = options.clear
+    const hole = [[x, y], [x + width, y], [x + width, y + height], [x, y + height], [x, y]].map(([left, top]) => `${String(left)}px ${String(top)}px`).join(', ')
+    shade.style.clipPath = `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${hole})`
+  }
   shade.addEventListener('mousedown', (event) => { event.preventDefault(); options.dismiss() })
   shade.addEventListener('contextmenu', (event) => { event.preventDefault() })
   root.appendChild(shade)

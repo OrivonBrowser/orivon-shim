@@ -66,7 +66,7 @@ export const MEMBERS: readonly SupportRow[] = [
     '`did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a ' +
     'load that does not happen. The page\'s own are heard in the page from the first listener to the last: `will-navigate` and ' +
     '`will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, ' +
-    '`did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser\'s menu ' +
+    '`did-change-theme-color`, `did-create-window` (for a page of the app\'s own), `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser\'s menu ' +
     'stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, ' +
     '`will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, ' +
     '`before-mouse-event`, `input-event` and `context-menu` are heard in the page\'s frames of its own origin too; a frame of another site, or one ' +
@@ -74,7 +74,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'the page\'s own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` ' +
     'reports main\'s lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main ' +
     'frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, ' +
-    '`unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the ' +
+    '`unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-attach-webview`, `preload-error`, and `login` and the ' +
     '`select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: ' +
     '`will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, ' +
     '`did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` ' +
@@ -84,11 +84,14 @@ export const MEMBERS: readonly SupportRow[] = [
       'did-stop-loading', 'did-fail-load', 'did-fail-provisional-load', 'will-navigate', 'will-frame-navigate', 'did-navigate-in-page', 'page-title-updated',
       'page-favicon-updated', 'did-change-theme-color', 'before-input-event', 'before-mouse-event', 'input-event', 'context-menu', 'console-message',
       'media-started-playing', 'media-paused', 'audio-state-changed', 'enter-html-full-screen', 'leave-html-full-screen', 'focus', 'blur', 'zoom-changed',
-      'update-target-url', 'content-bounds-updated', 'render-process-gone', 'will-attach-webview', 'will-prevent-unload', 'ipc-message', 'ipc-message-sync', 'destroyed'] }),
+      'update-target-url', 'content-bounds-updated', 'did-create-window', 'render-process-gone', 'will-attach-webview', 'will-prevent-unload', 'ipc-message', 'ipc-message-sync', 'destroyed'] }),
   ...each('webContents')('different', 'setWindowOpenHandler',
-    'The windows the page asks for, with `window.open` or a link whose target is `_blank`, are put to the handler. `deny` opens nothing. `allow` ' +
-    'leaves the window to the browser, which opens a tab: no `BrowserWindow` is made for it.',
-    'allow opens a browser tab, not a BrowserWindow'),
+    'The windows the page asks for, with `window.open` or a link whose target is `_blank`, are put to the handler. `deny` opens nothing. With ' +
+    '`allow`, or no handler, a page the build lists opens in a `BrowserWindow`, as in Electron: its options are those of the features and of ' +
+    '`overrideBrowserWindowOptions`, `window.open` answers its `window`, whose `opener` is the page, `did-create-window` fires, and it closes ' +
+    'with its opener unless `outlivesOpener`. Any other address, `about:blank` among them, is left to the browser, which opens a tab. ' +
+    '`createWindow` is not called.',
+    'a window for a page of the app, else a browser tab'),
   ...each('webContents')('different', 'executeJavaScript', CONTENTS_CODE, 'a window\'s one world; a view\'s page has a world of its own'),
   ...each('webContents')('different', 'insertCSS removeInsertedCSS', CONTENTS_CODE, 'a style the page\'s policy does not drop'),
   ...each('webContents')('different', 'getUserAgent setUserAgent', '`setUserAgent` is kept and answered by `getUserAgent`; requests leave with the ' +
