@@ -6,6 +6,7 @@
 
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { createContext, runInContext } from 'node:vm'
 import { Worker } from 'node:worker_threads'
 
@@ -39,22 +40,30 @@ const MAKER_SCOPE = `{
 }
 `
 
+/** A Worker the page makes itself of a module, which is the Worker runtime. */
+function moduleThread (address) {
+  const file = `${address}.thread.mjs`
+  writeFileSync(file, readFileSync(at('preamble.js'), 'utf8') + readFileSync(address, 'utf8'))
+  return new Worker(file)
+}
+
 class WebWorker {
   onmessage = null
   onerror = null
   #thread
   #early = []
 
-  constructor (address) {
+  constructor (address, options = {}) {
     setTimeout(() => {
-      this.#thread = new Worker(MAKER_SCOPE + readFileSync(address, 'utf8'), { eval: true, workerData: folder })
+      this.#thread = options.type === 'module' ? moduleThread(address) : new Worker(MAKER_SCOPE + readFileSync(address, 'utf8'), { eval: true, workerData: folder })
       this.#thread.on('message', (data) => { this.onmessage?.({ data }) })
       this.#thread.on('error', (error) => { this.onerror?.({ message: String(error.stack), preventDefault () {} }) })
       for (const [message, transfer] of this.#early) this.#thread.postMessage(message, transfer)
     }, 0)
   }
 
-  postMessage (message, transfer = []) {
+  postMessage (sent, transfer = []) {
+    const message = sent.type === 'thread' ? { ...sent, url: pathToFileURL(at(new URL(sent.url).pathname)).href } : sent
     if (this.#thread === undefined) this.#early.push([message, transfer])
     else this.#thread.postMessage(message, transfer)
   }
