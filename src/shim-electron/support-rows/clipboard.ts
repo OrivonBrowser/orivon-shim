@@ -12,6 +12,9 @@ const AT_NEXT_CLICK = 'With no click behind it, it is made at the next click, un
 const MIRROR = 'Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the ' +
   'clipboard on its own, so what another program copied is not there until it is pasted.'
 
+/** The row of the export `ClipboardItem`, which the clipboard's calls take and answer. */
+export const OWN: readonly SupportRow[] = of('', 'both')('works', 'ClipboardItem', 'As in Electron.', 'as in Electron')
+
 /** The rows of its members. */
 export const MEMBERS: readonly SupportRow[] = [
   ...of('clipboard', 'both')('different', 'writeText writeHTML write', 'Reaches the system clipboard. ' + AT_NEXT_CLICK,

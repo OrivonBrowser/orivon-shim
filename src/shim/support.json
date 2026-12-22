@@ -3766,6 +3766,16 @@
           "behaviour": "different",
           "kind": "static",
           "side": "renderer"
+        },
+        {
+          "level": "full",
+          "members": ["ClipboardItem"],
+          "note": "As in Electron.",
+          "report": "as in Electron",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "static",
+          "side": "both"
         }
       ]
     },
@@ -4592,19 +4602,19 @@
           "side": "main"
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["getFileIcon"],
-          "note": "Reject with an error that names the function: a page cannot read a file's icon or the graphics hardware.",
-          "report": "rejects by name",
+          "note": "Answers a drawn sheet with the file's extension on it, at 16, 32 or 48 pixels, not the desktop's icon.",
+          "report": "a drawn icon",
           "absent": false,
-          "behaviour": "rejects",
+          "behaviour": "different",
           "kind": "static",
           "side": "main"
         },
         {
           "level": "unsupported",
           "members": ["getGPUInfo"],
-          "note": "Reject with an error that names the function: a page cannot read a file's icon or the graphics hardware.",
+          "note": "Rejects with an error that names it: a page cannot read the graphics hardware.",
           "report": "rejects by name",
           "absent": false,
           "behaviour": "rejects",
@@ -7530,155 +7540,155 @@
     {
       "runtime": "electron",
       "name": "electron.clipboard",
-      "about": "Text, copied after a click and read during a paste",
+      "about": "Writing to the clipboard, and reading what the app wrote, copied or was pasted",
       "rows": [
         {
-          "level": "partial",
-          "members": ["writeText"],
-          "note": "Works after a click, on a page that has the focus. A refused copy is a warning in the console, never an error.",
-          "report": "copies only after a click",
-          "absent": false,
-          "behaviour": "partial",
-          "kind": "static",
-          "side": "both"
-        },
-        {
           "level": "different",
-          "members": ["readText"],
-          "note": "Answers the text being pasted while a paste is in progress, and `''` at any other time. A page cannot read the clipboard on its own.",
-          "report": "answers text only during a paste",
+          "members": ["writeText"],
+          "note": "Reaches the system clipboard. With no click behind it, it is made at the next click, unless something is copied or the page loses the focus first. From Electron 44 it answers a promise, before that nothing.",
+          "report": "a copy with no click waits for one",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
           "side": "both"
         },
         {
-          "level": "unsupported",
-          "members": ["read"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "unsupported",
-          "members": ["write"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "unsupported",
-          "members": ["has"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "unsupported",
-          "members": ["clear"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "unsupported",
-          "members": ["readHTML"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "unsupported",
+          "level": "different",
           "members": ["writeHTML"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
+          "note": "Reaches the system clipboard. With no click behind it, it is made at the next click, unless something is copied or the page loses the focus first. From Electron 44 it answers a promise, before that nothing.",
+          "report": "a copy with no click waits for one",
           "absent": false,
-          "behaviour": "throws",
+          "behaviour": "different",
           "kind": "static",
           "side": "both"
         },
         {
-          "level": "unsupported",
-          "members": ["readImage"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
+          "level": "different",
+          "members": ["write"],
+          "note": "Reaches the system clipboard. With no click behind it, it is made at the next click, unless something is copied or the page loses the focus first. From Electron 44 it answers a promise, before that nothing.",
+          "report": "a copy with no click waits for one",
           "absent": false,
-          "behaviour": "throws",
+          "behaviour": "different",
           "kind": "static",
           "side": "both"
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["writeImage"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
+          "note": "Reaches the system clipboard as a PNG. With no click behind it, it is made at the next click, unless something is copied or the page loses the focus first.",
+          "report": "a copy with no click waits for one",
           "absent": false,
-          "behaviour": "throws",
+          "behaviour": "different",
           "kind": "static",
           "side": "both"
         },
         {
-          "level": "unsupported",
-          "members": ["readRTF"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
+          "level": "different",
+          "members": ["clear"],
+          "note": "Puts an empty text on the system clipboard, at the next click where it has none behind it.",
+          "report": "leaves an empty text",
           "absent": false,
-          "behaviour": "throws",
+          "behaviour": "different",
           "kind": "static",
           "side": "both"
         },
         {
-          "level": "unsupported",
+          "level": "partial",
           "members": ["writeRTF"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
+          "note": "Kept for the app's own reads. Other programs get a format only if it is text, HTML, a PNG or named `web <type>`: a page can put no other on the clipboard.",
+          "report": "other programs do not get this format",
           "absent": false,
-          "behaviour": "throws",
+          "behaviour": "different",
           "kind": "static",
           "side": "both"
         },
         {
-          "level": "unsupported",
-          "members": ["readBuffer"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "unsupported",
+          "level": "partial",
           "members": ["writeBuffer"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
+          "note": "Kept for the app's own reads. Other programs get a format only if it is text, HTML, a PNG or named `web <type>`: a page can put no other on the clipboard.",
+          "report": "other programs do not get this format",
           "absent": false,
-          "behaviour": "throws",
+          "behaviour": "different",
           "kind": "static",
           "side": "both"
         },
         {
-          "level": "unsupported",
-          "members": ["availableFormats"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
+          "level": "partial",
+          "members": ["readText"],
+          "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted. From Electron 44 they answer promises.",
+          "report": "does not see what another program copied",
           "absent": false,
-          "behaviour": "throws",
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "partial",
+          "members": ["read"],
+          "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted. From Electron 44 they answer promises.",
+          "report": "does not see what another program copied",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "partial",
+          "members": ["has"],
+          "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted. From Electron 44 they answer promises.",
+          "report": "does not see what another program copied",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "partial",
+          "members": ["readHTML"],
+          "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted.",
+          "report": "does not see what another program copied",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "partial",
+          "members": ["readRTF"],
+          "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted.",
+          "report": "does not see what another program copied",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "partial",
+          "members": ["readBuffer"],
+          "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted.",
+          "report": "does not see what another program copied",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "partial",
+          "members": ["availableFormats"],
+          "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted.",
+          "report": "does not see what another program copied",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "partial",
+          "members": ["readImage"],
+          "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted. A pasted image is there a moment after the `paste` event, not inside it.",
+          "report": "does not see what another program copied",
+          "absent": false,
+          "behaviour": "different",
           "kind": "static",
           "side": "both"
         }
@@ -7783,7 +7793,7 @@
         {
           "level": "different",
           "members": ["getSources"],
-          "note": "Needs the `media` permission with `screen`. Opens Orivon's picker and answers with the one source the person chose, never a list. Video only.",
+          "note": "Needs the `media` permission with `screen`. Opens Orivon's picker and answers with the one source the person chose, never a list; asked again before the app takes it, it answers that source with a fresh thumbnail. Video only.",
           "report": "opens Orivon's picker; answers one source",
           "absent": false,
           "behaviour": "different",
@@ -9810,75 +9820,76 @@
     {
       "runtime": "electron",
       "name": "electron.nativeImage",
-      "about": "There is no native image",
+      "about": "Images in memory: PNG and JPEG, at each scale factor",
       "rows": [
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["createEmpty"],
-          "note": "Throw an error that names the function: there is no native image here. Use the page's own images.",
-          "report": "throws: use the page's own images",
+          "note": "As in Electron.",
+          "report": "as in Electron",
           "absent": false,
-          "behaviour": "throws",
+          "behaviour": "works",
           "kind": "static",
           "side": "both"
         },
         {
-          "level": "unsupported",
-          "members": ["createFromPath"],
-          "note": "Throw an error that names the function: there is no native image here. Use the page's own images.",
-          "report": "throws: use the page's own images",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "unsupported",
-          "members": ["createFromBuffer"],
-          "note": "Throw an error that names the function: there is no native image here. Use the page's own images.",
-          "report": "throws: use the page's own images",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "unsupported",
-          "members": ["createFromDataURL"],
-          "note": "Throw an error that names the function: there is no native image here. Use the page's own images.",
-          "report": "throws: use the page's own images",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "unsupported",
+          "level": "different",
           "members": ["createFromBitmap"],
-          "note": "Throw an error that names the function: there is no native image here. Use the page's own images.",
-          "report": "throws: use the page's own images",
+          "note": "PNG and JPEG are read and written in JavaScript: the bytes `toPNG` and `toJPEG` write are not Electron's, and `resize` is close to Electron's but not the same to the pixel. An interlaced PNG with fewer than 8 bits a channel reads as an empty image.",
+          "report": "encodes and resizes in JavaScript",
           "absent": false,
-          "behaviour": "throws",
+          "behaviour": "different",
           "kind": "static",
           "side": "both"
         },
         {
-          "level": "unsupported",
+          "level": "different",
+          "members": ["createFromBuffer"],
+          "note": "PNG and JPEG are read and written in JavaScript: the bytes `toPNG` and `toJPEG` write are not Electron's, and `resize` is close to Electron's but not the same to the pixel. An interlaced PNG with fewer than 8 bits a channel reads as an empty image.",
+          "report": "encodes and resizes in JavaScript",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "different",
+          "members": ["createFromDataURL"],
+          "note": "PNG and JPEG are read and written in JavaScript: the bytes `toPNG` and `toJPEG` write are not Electron's, and `resize` is close to Electron's but not the same to the pixel. An interlaced PNG with fewer than 8 bits a channel reads as an empty image.",
+          "report": "encodes and resizes in JavaScript",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "different",
+          "members": ["createFromPath"],
+          "note": "Reads the app's own files through `fs`, the `@2x` and other scales beside them. PNG and JPEG are read in JavaScript, as `createFromBuffer` does.",
+          "report": "encodes and resizes in JavaScript",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both",
+          "permission": "fs"
+        },
+        {
+          "level": "full",
           "members": ["createFromNamedImage"],
-          "note": "Throw an error that names the function: there is no native image here. Use the page's own images.",
-          "report": "throws: use the page's own images",
+          "note": "Answers an empty image, as Electron on Linux does.",
+          "report": "empty, as on Linux",
           "absent": false,
-          "behaviour": "throws",
+          "behaviour": "works",
           "kind": "static",
           "side": "both"
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["createThumbnailFromPath"],
-          "note": "Rejects with an error that names it.",
-          "report": "rejects by name",
+          "note": "Is `undefined`, as in Electron on Linux.",
+          "report": "undefined, as on Linux",
           "absent": false,
-          "behaviour": "rejects",
+          "behaviour": "inert",
           "kind": "static",
           "side": "both"
         }
@@ -9932,9 +9943,9 @@
   "missing": {
     "node": [],
     "electron": [
-      "BrowserView", "ClipboardItem", "contentTracing", "ImageView", "inAppPurchase", "IpcMainServiceWorker",
-      "netLog", "Notification", "parentPort", "pushNotifications", "sharedTexture", "ShareMenu",
-      "systemPreferences", "TouchBar", "webFrameMain", "WebSocket", "webUtils"
+      "BrowserView", "contentTracing", "ImageView", "inAppPurchase", "IpcMainServiceWorker", "netLog",
+      "Notification", "parentPort", "pushNotifications", "sharedTexture", "ShareMenu", "systemPreferences",
+      "TouchBar", "webFrameMain", "WebSocket", "webUtils"
     ]
   }
 }
