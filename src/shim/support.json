@@ -53,8 +53,8 @@
         {
           "level": "different",
           "members": ["open"],
-          "note": "`mode` is checked and not kept, as no file here has a mode. `O_DIRECT` fails `EINVAL`, as on a file system without direct I/O. A descriptor serves the callback, promise and `*Sync` calls with one position; descriptors 0, 1 and 2 are `process.stdin`, `process.stdout` and `process.stderr`. A child or thread of a site whose manifest sets `crossOriginIsolated` blocks in a synchronous read of descriptor 0 (or `/dev/stdin`) until input or its end arrives, as on a pipe; elsewhere a read with nothing arrived is `EAGAIN`. In a Worker of a site whose manifest sets `crossOriginIsolated`, `open` also opens the file for the `*Sync` calls, so it holds two handles of the browser.",
-          "report": "mode is checked and not kept, O_DIRECT fails EINVAL",
+          "note": "`mode` is checked and not kept, as no file here has a mode. `O_DIRECT` is accepted and dropped: writes go through the browser's own cache. A descriptor serves the callback, promise and `*Sync` calls with one position; descriptors 0, 1 and 2 are `process.stdin`, `process.stdout` and `process.stderr`. In a Worker of a site whose manifest sets `crossOriginIsolated`, `open` also opens the file for the `*Sync` calls, so it holds two handles of the browser; on the page that second one is opened only when a `*Sync` call uses the descriptor.",
+          "report": "mode is checked and not kept",
           "absent": false
         },
         {
@@ -77,7 +77,7 @@
             "accessSync", "existsSync", "mkdirSync", "mkdtempSync", "readlinkSync", "realpathSync",
             "renameSync", "rmdirSync", "unlinkSync"
           ],
-          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`. The limits of the callback form apply too.",
+          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`. The limits of the callback form apply too. The programs the shim runs (the shell's utilities, `sh`, `bash`, `env` and `node`) are found, read only, in `/bin`, `/usr/bin` and `/usr/local/bin`, without a call to `orivon.fs`.",
           "report": "waits for the call budget, holding the page",
           "absent": false
         },
@@ -105,7 +105,7 @@
         {
           "level": "different",
           "members": ["readFileSync"],
-          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`. On the page a file over 2 MiB goes through a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`. The helper is forked at the first call that needs it and answers once the page has returned to its event loop. The plugin holds the entry of a program that names such a call until it answers, where the site is known to hold a file over 2 MiB (any realm's read or write of one records it); the first such read of a file the site has never read or written through this package fails as Node's `ERR_FS_FILE_TOO_LARGE`, and the next load has it. A page outside an app tab has no helper and is refused such a read. The limits of the callback form apply too.",
+          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`. On the page a file over 2 MiB goes through a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`. The helper is forked at the first call that needs it and answers once the page has returned to its event loop. The plugin holds the entry of a program that names such a call until it answers, where the site is known to hold a file over 2 MiB (any realm's read or write of one records it); the first such read of a file the site has never read or written through this package is refused for its size (`limit`), and the next load has it. A page outside an app tab has no helper and is refused such a read. The limits of the callback form apply too.",
           "report": "large files need the helper listed in assets",
           "absent": false
         },
@@ -713,10 +713,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["connect", "createConnection", "Socket", "Stream"],
-          "note": "A name with no `lookup` and no `family` is resolved and dialled by the browser, which picks the address and tries the others itself. `lookup` and `family` work as in Node, and the address they pick is dialled: a permission that names the host and not that address refuses it, and a `family`, or a `lookup` that answers one of the host's own addresses, then goes on by the name, so the browser picks either family: the family is kept only under a permission that covers the address (`*`, or the address itself), and an address the name does not resolve to stays refused. `localAddress` and `localPort` are checked and ignored, as the browser binds no local end. `blockList` works as in Node for every address the shim can see: an IP address, the one `lookup` or `family` picked, and each address of a name, which the shim looks up itself first; a listed one ends the connect with `ERR_IP_BLOCKED` before it is dialled. The address the browser picks for a name is checked once connected, and a listed one is closed before the app sees `connect`: its TCP handshake did happen. `localhost` is refused when the list holds either loopback address. When a name has an address on the list the others are dialled by address, so a permission that names only the host refuses them, and neither a `family` nor a refused address goes on by the name. `tls.connect` ignores the option, as Node does. There are no Unix sockets, and `bufferSize`, `destroySoon` and `server` read `undefined`; the stream members Node 24 added, such as `map`, `toArray`, `closed` and `writableEnded`, are on a `Socket`.",
-          "report": "no Unix sockets; a local address or port is ignored",
+          "note": "A name with no `lookup` and no `family` is resolved and dialled by the browser, which picks the address and tries the others itself. `lookup` and `family` work as in Node, and the address they pick is dialled: a permission that names the host and not that address refuses it, and a `family`, or a `lookup` that answers one of the host's own addresses, then goes on by the name, so the browser picks either family: the family is kept only under a permission that covers the address (`*`, or the address itself), and an address the name does not resolve to stays refused. `localAddress` and `localPort` are checked and not applied, as the browser binds no local end: `socket.localPort` reads the port the connection has. `blockList` works as in Node for every address the shim can see; the address the browser picks for a name is checked once connected, and a listed one is closed before the app sees `connect`: its TCP handshake did happen. When a name has an address on the list the others are dialled by address, so a permission that names only the host refuses them. `tls.connect` ignores the option, as Node does. A path or a Windows pipe name reaches a server of the app's own (its page, Workers and forked children); no program of the computer is reachable that way, so its path is `ENOENT`, and TLS over a path is refused. `bufferSize`, `destroySoon` and `server` read `undefined`.",
+          "report": "localAddress and localPort are not applied; a path reaches only the app's own servers",
           "absent": false
         },
         {
@@ -730,10 +730,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["createServer", "Server"],
-          "note": "The port must be 1024 or higher and declared in the manifest. Binds only loopback or every interface, and IPv4 only. `close()` frees the port at once and closes every accepted socket, where Node only stops accepting. `blockList` works as in Node: a connection from an address the list holds is closed with no `connection` and no `drop`.",
-          "report": "binds IPv4 only; the port must be declared",
+          "note": "The port must be 1024 or higher (a lower one is `EACCES`, as on Linux without root) and declared in the manifest. Binds loopback or every interface, IPv4 only: with no host, `::` or `0.0.0.0` it listens on every interface and `address()` answers `0.0.0.0`, and `::1` or `localhost` binds `127.0.0.1`. Any other host is `EADDRNOTAVAIL`, as an address of no interface here, and `{ fd }` is `EINVAL`. `close()` stops accepting and leaves open connections alone, as in Node; while one is open the browser still holds the port, so a connection made meanwhile is accepted and closed at once where Node refuses it, and a listen on that port with another host or other TLS options waits for the last one to end. A listen on a path or a Windows pipe name serves the app's own parts (its page, Workers and forked children): a path in the app's files has a socket entry there, and one outside them, such as under `/tmp`, has none, so `fs.existsSync` answers false for it. `blockList` works as in Node.",
+          "report": "IPv4 only, loopback or every interface; the port must be declared",
           "absent": false
         },
         {
@@ -758,10 +758,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["_createServerHandle"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "note": "Answers a handle that `server.listen` takes, or Node's error number for a port under 1024, an address of no interface or a descriptor. The handle binds at `listen`, so a port in use is the server's `error` event, where Node answers its number here.",
+          "report": "a taken port is reported at listen",
           "absent": false
         }
       ]
@@ -779,10 +779,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["_createSocketHandle"],
-          "note": "A Node internal.",
-          "report": "not built: a call throws by name",
+          "note": "Answers a handle that `socket.bind` takes, with `send` and `recvStart`, or Node's error number for a port under 1024, an address of no interface or a descriptor. The handle binds at first use, so a port in use is reported then.",
+          "report": "a taken port is reported at bind",
           "absent": false
         }
       ]
@@ -961,7 +961,7 @@
         {
           "level": "different",
           "members": ["createServer", "Server"],
-          "note": "Pipelined requests wait. `close()` waits for requests in flight and closes idle connections at once; the port is freed when the last one ends, and until then it keeps accepting connections and then drops them.",
+          "note": "Pipelined requests wait. `close()` is `net.Server`'s, and closes idle connections at once; while a request is in flight the browser still holds the port, so a connection made meanwhile is accepted and dropped where Node refuses it.",
           "report": "close() frees the port only after requests end",
           "absent": false
         },
@@ -1003,15 +1003,15 @@
         {
           "level": "security",
           "members": ["request", "get", "Agent", "globalAgent"],
-          "note": "The browser makes the TLS connection, not your code: see `tls.connect`. The `http` client's limits apply too. `blockList` is ignored, as in Node.",
+          "note": "The browser makes the TLS connection, not your code, unless an option it cannot honour is named: see `tls.connect`. The `http` client's limits apply too. `blockList` is ignored, as in Node.",
           "report": "the browser checks the certificate, not your code",
           "absent": false
         },
         {
           "level": "partial",
           "members": ["createServer", "Server"],
-          "note": "Serves the site's own certificate and key over a listener it holds a grant for. It is an `http.Server`, not a `tls.Server`, and refuses `SNICallback`, `secureContext`, session-ticket options and a second certificate. `blockList` works as `tls.createServer`'s does, and a listed client completes its handshake before it is closed, where Node closes it before any byte.",
-          "report": "one certificate only; no SNICallback",
+          "note": "An `http.Server` that answers `instanceof tls.Server`. Its TLS is `tls.createServer`'s: see that row. `blockList` works as there.",
+          "report": "a listening plain server cannot replace its certificate",
           "absent": false
         }
       ]
@@ -1159,22 +1159,22 @@
         {
           "level": "security",
           "members": ["connect", "TLSSocket"],
-          "note": "The browser runs the handshake and checks the certificate, not your code. `minVersion` and `ciphers` are dropped silently, so a pin such as `minVersion: 'TLSv1.3'` is not enforced. A `secureContext` from `createSecureContext` supplies `ca`, `cert`, `key` and `pfx`, but one that trusts its own `ca` and the built-in roots at once refuses. STARTTLS does not work, and `getCipher`, `exportKeyingMaterial` and other members read `undefined`.",
-          "report": "minVersion is dropped: the browser negotiates TLS",
+          "note": "With nothing but `ca`, `cert`, `key`, `pfx`, `servername`, ALPN, `rejectUnauthorized` and `checkServerIdentity`, the browser runs the handshake, and `getCipher`, `getSession`, `getFinished` and `getProtocol` answer nothing. Versions, ciphers, curves, `session`, PSK, OCSP, a `'session'` or `'keylog'` listener, an existing `socket` or `new TLSSocket(socket)` run on OpenSSL 3.5.4 in the page over `net.connect`, so the site declares `net.tcp.connect` for the host; `getCipher`, `getPeerCertificate(true)`, `exportKeyingMaterial`, resumption and the other members answer as Node's there. That side verifies against Node's root certificates, not the browser's store, and sends no SNI without `servername`, as Node does.",
+          "report": "the browser checks the certificate, not your code",
           "absent": false
         },
         {
           "level": "partial",
           "members": ["createServer", "Server"],
-          "note": "Serves the site's own certificate and key over a listener it holds a grant for. One certificate only: `SNICallback`, `secureContext` and session-ticket options refuse. `minVersion` and `ciphers` are dropped. `blockList` works as `net.createServer`'s does, but a listed client completes its handshake before it is closed, where Node closes it before any byte.",
-          "report": "one certificate only; version pins are dropped",
+          "note": "A plain server (one certificate, ALPN, client certificates) is served by the browser's TLS: there `'connection'` carries the secured socket, `'tlsClientError'` never fires, `getCipher` and `getProtocol` answer nothing, and `addContext`, `setSecureContext` and the ticket-key methods refuse once it listens. With `SNICallback`, `ALPNCallback`, version, cipher or session options, several certificates, `handshakeTimeout`, or one of those methods called before `listen()`, it runs on OpenSSL 3.5.4 in the page over `net.listen`, under the same `net.tcp.listen` grant, and behaves as Node's.",
+          "report": "a listening plain server cannot replace its certificate",
           "absent": false
         },
         {
-          "level": "security",
+          "level": "different",
           "members": ["createSecureContext", "SecureContext"],
-          "note": "Holds the options of a context, checked as Node checks them, and hands `ca`, `cert`, `key`, `pfx` and `passphrase` to `tls.connect` and `https` requests as `secureContext`. `minVersion`, `maxVersion`, `ciphers`, `ecdhCurve`, `sigalgs`, `crl` and the other options are kept and not applied, so a version pin or a revocation list is not enforced. A certificate, key or bundle is not parsed until a connection uses it, and an OpenSSL engine refuses. `cert: [a, b], key: [k1, k2]`, Node's RSA plus ECDSA pair, is accepted when the context is built and refused when a connection uses it, because the browser takes one certificate and one key. `context` has the methods that configure it, not `getCertificate` or `getIssuer`.",
-          "report": "version, cipher and crl options are kept, not enforced",
+          "note": "Checks the options as Node does and applies all of them to connections: see `tls.connect`. A certificate, key or bundle is not parsed until a connection uses it, so a bad one is that connection's `'error'`, not a throw here. An OpenSSL engine refuses, and `context` has the methods that configure it, not `getCertificate` or `getIssuer`.",
+          "report": "a bad certificate is reported at the connection",
           "absent": false
         },
         {
@@ -1187,7 +1187,7 @@
         {
           "level": "different",
           "members": ["getCiphers"],
-          "note": "Node 24.11.1's list, fixed. The browser picks the cipher of a connection, so a name here may never be used.",
+          "note": "Node 24.11.1's list, fixed. A connection the browser makes picks its own cipher.",
           "report": "lists Node's ciphers, not the browser's",
           "absent": false
         },
@@ -1197,14 +1197,14 @@
             "DEFAULT_CIPHERS", "DEFAULT_ECDH_CURVE", "DEFAULT_MIN_VERSION", "DEFAULT_MAX_VERSION",
             "CLIENT_RENEG_LIMIT", "CLIENT_RENEG_WINDOW"
           ],
-          "note": "Node's values, writable as Node's are. `createSecureContext` reads the four `DEFAULT_*` values as Node does, but the browser's handshake reads none of them, so assigning one does not change what a connection negotiates.",
-          "report": "assigning a default changes no connection",
+          "note": "Node's values, writable as Node's are. Assigning one of the four `DEFAULT_*` values moves later connections and servers to the shim's own TLS, which applies it. `CLIENT_RENEG_LIMIT` and `CLIENT_RENEG_WINDOW` are not enforced.",
+          "report": "client renegotiation limits are not enforced",
           "absent": false
         },
         {
           "level": "different",
           "members": ["rootCertificates", "getCACertificates", "setDefaultCACertificates"],
-          "note": "`rootCertificates` and `getCACertificates('bundled')` are Node 24.11.1's 146 roots, frozen: a bundle that uses `tls` as an object carries about 210 KB more. The browser verifies against its own store, which a page cannot read, so `getCACertificates('system')` and `('extra')` answer an empty list and `('default')` is the bundled list until `setDefaultCACertificates` sets one. That call reads the certificates and rejects what Node rejects, keeps them in the order given (Node answers in its store's order), and from then on `tls.connect` and `https.request` send the list as `ca` when a call names none; the browser then also checks each address the name resolves to against the site's permission, as it does for any connection that names its own `ca`. A `secureContext` holds the list that stood when it was made, as in Node: one made before the call is verified by the browser's own store, one made after keeps the list when it is replaced. `createServer` is not affected. The browser accepts a `ca` of 64 entries and 512 KiB at most, so `[...rootCertificates, mine]` is refused: join the PEMs into one string.",
+          "note": "`rootCertificates` and `getCACertificates('bundled')` are Node 24.11.1's 146 roots, frozen: a bundle that uses `tls` as an object carries about 210 KB more. The browser verifies against its own store, which a page cannot read, so `getCACertificates('system')` and `('extra')` answer an empty list and `('default')` is the bundled list until `setDefaultCACertificates` sets one. That call reads the certificates and rejects what Node rejects, keeps them in the order given (Node answers in its store's order), and from then on `tls.connect` and `https.request` send the list as `ca` when a call names none; the browser then also checks each address the name resolves to against the site's permission, as it does for any connection that names its own `ca`. A `secureContext` holds the list that stood when it was made, as in Node: one made before the call is verified by the browser's own store, one made after keeps the list when it is replaced. `createServer` is not affected. A `ca` of more than 64 entries, such as `[...rootCertificates, mine]`, is sent to the browser as one string.",
           "report": "the browser's own store decides; the system list is empty",
           "absent": false
         }
@@ -1263,8 +1263,8 @@
             "connect", "createServer", "createSecureServer", "Http2ServerRequest", "Http2ServerResponse",
             "performServerHandshake"
           ],
-          "note": "Sessions run over the shim's `net` and `tls` sockets, so a server listens and a secure one refuses options as those do (`ALPNCallback` among them), `tlsClientError` is not emitted, and a plain socket given to a secure server by `emit('connection')` is not wrapped in TLS. No `perf_hooks` entries are recorded. What arrives in one packet is delivered without a tick between its events, so code that awaits one `data` event at a time can miss the next, and a server that closes its session as its response finishes may not get its GOAWAY to a client that closes at the same moment.",
-          "report": "tls limits, no perf entries, events of a packet run together",
+          "note": "Sessions run over the shim's `net` and `tls` sockets, so a server listens and a secure one takes options as those do (see `tls.createServer`, whose `'tlsClientError'` never fires on the browser's TLS), and a plain socket given to a secure server by `emit('connection')` is not wrapped in TLS.",
+          "report": "limits of the net and tls sockets under it",
           "absent": false
         },
         {
@@ -2626,7 +2626,7 @@
         {
           "level": "different",
           "members": ["pid", "ppid", "execArgv", "execPath", "env"],
-          "note": "`pid` is a number chosen at random for each tab, between 1000 and 4001000 (a forked child's is the one its parent holds, a thread's its parent's), `ppid` 1 (the parent's in a forked child), `execArgv` empty, `execPath` `'/usr/local/bin/node'`, which names Node though no file is there. `env` holds what a Linux login has: `HOME`, `USERPROFILE`, `APPDATA`, `TMPDIR`, `TMP`, `TEMP`, `PATH`, `USER`, `LOGNAME`, `SHELL`, `LANG` and `PWD`, and nothing of this device's.",
+          "note": "`pid` is a number chosen at random for each tab, between 1000 and 4001000 (a forked child's is the one its parent holds, a thread's its parent's), `ppid` 1 (the parent's in a forked child), `execArgv` empty, `execPath` `'/usr/local/bin/node'`, which names Node though no file is there. `env` holds what a Linux login has: `HOME`, `USERPROFILE`, `APPDATA`, `TMPDIR`, `TMP`, `TEMP`, `PATH`, `USER`, `LOGNAME`, `SHELL`, `LANG` and `PWD`, and nothing of this device's. `PATH` is `/usr/local/bin:/usr/bin:/bin` and `SHELL` `/bin/sh`, whose programs `fs` finds; `platform` is `linux` on every device, so there is no `ComSpec`, `PATHEXT` or `cmd.exe`.",
           "report": "answers a fixed value, not this device",
           "absent": false
         },
@@ -2866,7 +2866,7 @@
         {
           "level": "partial",
           "members": ["fork"],
-          "note": "The module runs in a Web Worker with a Node-shaped `process`. The plugin bundles a module whose path the build can read, under `orivon-child/`, and the site lists it in its manifest's assets. A path made only as the program runs is named in the plugin's `forks` option. `forks: false` leaves the bundling to a tool that already does it. Without the plugin, the site serves an ES module already bundled for the browser at its path. `execArgv` is accepted and no flag has an effect, `execPath` may only name Node, `stdio` takes modes, descriptors and streams but nothing past stderr, `uid`/`gid` other than the program's own are `EPERM`. A `SIGTERM` (or `SIGINT`, `SIGHUP`, `SIGQUIT`, `SIGUSR2`) reaches a child that listens for it, when the child's bundle imports `fs`, `net`, `http` or `child_process` or the child host runs this runtime; any other signal, or a child with no listener, ends at once. Where the site's manifest sets `crossOriginIsolated`, the child reads stdin synchronously (`readFileSync(0)`), `stdin.write` answers false while it is behind, and `'inherit'` gives it this process's own input; a child run by the site's child host reads synchronously from the browser release that carries this shim, with no backpressure. Without shared memory, input comes as messages. Where the site is cross-origin isolated, a thread the child starts runs even while the child waits for it in `Atomics.wait` (`synckit`), except in a child the browser runs for the app with an older shim. Node keeps a child running while a `MessagePort` or a child of its own has a listener; here neither does, so such a child can end early.",
+          "note": "The module runs in a Web Worker with a Node-shaped `process`. The plugin bundles a module whose path the build can read, under `orivon-child/`, and the site lists it in its manifest's assets. A path made only as the program runs is named in the plugin's `forks` option. `forks: false` leaves the bundling to a tool that already does it. Without the plugin, the site serves an ES module already bundled for the browser at its path. `execArgv` is accepted and only `--expose-gc` has an effect (a `gc()` that returns at once), `execPath` may only name Node, `stdio` takes modes, descriptors and streams but nothing past stderr, `uid`/`gid` other than the program's own are `EPERM`. A `SIGTERM` (or `SIGINT`, `SIGHUP`, `SIGQUIT`, `SIGUSR2`) reaches a child that listens for it, when the child's bundle imports `fs`, `net`, `http` or `child_process` or the child host runs this runtime; any other signal, or a child with no listener, ends at once. Where the site's manifest sets `crossOriginIsolated`, the child reads stdin synchronously (`readFileSync(0)`), `stdin.write` answers false while it is behind, and `'inherit'` gives it this process's own input; a child run by the site's child host reads synchronously from the browser release that carries this shim, with no backpressure. Without shared memory, input comes as messages. Where the site is cross-origin isolated, a thread the child starts runs even while the child waits for it in `Atomics.wait` (`synckit`), except in a child the browser runs for the app with an older shim. A forked child ends when nothing holds it, as in Node: a child it started, a referenced port, socket, server or watcher, a timer, a file call in flight or standard input being read holds it. A child it starts is a Web Worker inside it, so one it `unref`s, `detached` or not, ends with it, where Node's detached child lives on. A server or a socket given to `send` is not sent: the message arrives without it.",
           "report": "runs in a Web Worker, not in a process of its own",
           "absent": false
         },
@@ -2880,22 +2880,22 @@
         {
           "level": "different",
           "members": ["spawn", "execFile"],
-          "note": "Run `node` and WebAssembly programs the site ships; a program that is not installed is `ENOENT` and a native one `ENOEXEC`. `node` (`process.execPath`, `node.exe`, `/usr/bin/env node`) runs a script the site serves as `fork` does, and `-e`, `-p`, `-` and a file the program wrote in the site's folder in the site's `orivon-node.js` (one of `shimAssets()`, listed in the manifest's assets; `-e`, `-p` and stdin need `'unsafe-eval'`), where a file's further `require`s need a cross-origin isolated site. `stdio` takes modes, descriptors and streams, nothing past stderr; `shell`, `sh -c` and a utility such as `ls` that the site ships no program for run in the shell `exec` uses; `uid`/`gid` other than the program's own are `EPERM`. A `SIGTERM` reaches a child that listens for it, on the terms of `fork`. In a cross-origin isolated site the child reads its stdin synchronously and `stdin.write` answers false while it is behind; a child run by the site's child host does the first from the browser release that carries this shim, and never the second. Without shared memory input comes as messages.",
-          "report": "runs node and WebAssembly, not installed programs",
+          "note": "Run `node` and WebAssembly programs the site ships; a program that is not installed is `ENOENT` and a native one `ENOEXEC`. `node` (`process.execPath`, `node.exe`, `/usr/bin/env node`) runs a script the site serves as `fork` does, and `-e`, `-p`, `-` and a file the program wrote in the site's folder in the site's `orivon-node.js` (one of `shimAssets()`, listed in the manifest's assets; `-e`, `-p` and stdin need `'unsafe-eval'`), where a file's further `require`s need a cross-origin isolated site. `stdio` takes modes, descriptors and streams, nothing past stderr; `shell`, `sh -c` and a utility such as `ls` that the site ships no program for run in the shell `exec` uses; A script started by its path, or found on `PATH` in the site's folder, runs by its `#!` line (`node`, `sh`, `bash` or a utility; an interpreter that is not installed is `ENOENT`), and needs no executable bit. `uid`/`gid` other than the program's own are `EPERM`. A `SIGTERM` reaches a child that listens for it, on the terms of `fork`. In a cross-origin isolated site the child reads its stdin synchronously and `stdin.write` answers false while it is behind; a child run by the site's child host does the first from the browser release that carries this shim, and never the second. Without shared memory input comes as messages. `node`'s flags are read as Node 24 reads them: `-e`, `-p`, `-c`, `-v`, `-r`, `--import`, `--input-type`, `--env-file`, `--env-file-if-exists`, `--title`, `--expose-gc` (a `gc()` that returns at once) and `NODE_OPTIONS` act; every other flag Node knows, such as `--max-old-space-size`, `--conditions`, `--unhandled-rejections` or `--no-warnings`, is accepted and does nothing; a flag it does not know, and `--run`, `--test` or `--help`, ends it with status 9 as a bad option.",
+          "report": "runs node, WebAssembly and a shell, not installed programs",
           "absent": false
         },
         {
           "level": "different",
           "members": ["exec"],
-          "note": "The line runs in a shell written in JavaScript, over the site's files, with `sh`'s builtins and the usual utilities (`ls`, `grep`, `sed`, `awk`, `find`, `xargs`, `tar`, `gzip` and the rest); `node` and the site's own programs run from it, and a program that is not there answers 127 as `/bin/sh` does. No operating-system program exists, so `git`, `curl` and the like are not found. `&`, `$!`, `wait`, `jobs`, `kill` and `trap` work, with made-up process ids. `options.shell` is `sh`, `bash` or `dash`, and any other program is `ENOENT`. A utility refuses an option it does not have; its own words differ from GNU's in places, and `tar` reads no `.bz2` or `.xz`. After `exec` with redirections alone, what follows writes its output when it has all run. In a pipeline whose left side does not end, `sort`, `awk`, `wc` and `while read` still take all of their input first. `child.kill()` ends the shell and its jobs at once without running a `trap`, `'exit'` comes only when jobs writing to the pipes have ended, a `&` inside `eval`, `source`, `$( )`, a redirected group or the left side of a pipe runs in turn, and a line with a function, `eval` or a command named by a variable delivers its output when it ends.",
+          "note": "The line runs in a shell written in JavaScript, over the site's files, with `sh`'s builtins and the usual utilities (`ls`, `grep`, `sed`, `awk`, `find`, `xargs`, `tar`, `gzip` and the rest); `node` and the site's own programs run from it, and a program that is not there answers 127 as `/bin/sh` does. No operating-system program exists, so `git`, `curl` and the like are not found. `&`, `$!`, `wait`, `jobs`, `kill` and `trap` work, with made-up process ids. `options.shell` is `sh`, `bash` or `dash`, and any other program is `ENOENT`. A utility refuses an option it does not have; its own words differ from GNU's in places, and `tar` reads no `.bz2` or `.xz`. `awk` has no `system()` and no `print` into a command. A hard link (`ln` without `-s`) fails where the folder holds none. In a pipeline whose left side does not end, `sort`, `awk`, `wc` and `while read` still take all of their input first. `child.kill()` ends the shell and its jobs at once without running a `trap`, `'exit'` comes only when jobs writing to the pipes have ended, a `&` inside `eval`, `source`, `$( )`, a redirected group or the left side of a pipe runs in turn, and a line with a function, `eval` or a command named by a variable delivers its output when it ends.",
           "report": "a shell written in JavaScript; no installed programs",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["spawnSync", "execSync", "execFileSync"],
-          "note": "Works only in a Worker of a site whose manifest sets `crossOriginIsolated`.",
-          "report": "works only in a cross-origin isolated Worker",
+          "note": "The child is one `spawn` can run: the shell and its utilities, `node`, or a program of the site. The page waits for it, so a long command freezes the page, which the browser may offer to close; `exec` does not. Its output arrives when it ends, and it cannot hear from the page that waits for it. The manifest's assets list `orivon-shim-sync-agent.js` and `orivon-shim-sync-run.js`; in a Worker the manifest sets `crossOriginIsolated` instead.",
+          "report": "the page waits while the child runs",
           "absent": false
         },
         {
@@ -3148,8 +3148,8 @@
         {
           "level": "different",
           "members": ["setFlagsFromString", "setHeapSnapshotNearHeapLimit"],
-          "note": "Validates its argument as Node does and sets nothing: a page cannot set the engine's flags or write a heap snapshot.",
-          "report": "checks its argument and sets nothing",
+          "note": "Validates its argument as Node does and sets nothing, as a page cannot set the engine's flags or write a heap snapshot; `--expose-gc` gives the realm a `gc()` that returns at once, which the current global shows too.",
+          "report": "sets no engine flag",
           "absent": false
         },
         {
@@ -3197,7 +3197,7 @@
         {
           "level": "different",
           "members": ["createRequire"],
-          "note": "Takes a file URL, a file URL string, an absolute path or a folder, and refuses anything else with Node's error. It also takes an `https:` or `http:` address, by its path below `/orivon/app`, which is where a bundle's `import.meta.url` points and which Node refuses. The `require` it returns loads the site's own CommonJS files, Node's modules and `.node` addons as their WebAssembly builds, and finds a package by `_resolveFilename`. In a bundle built through the plugin, a call of `createRequire(import.meta.url)` with one string is bundled, so it finds a package or a file beside the source; one the build cannot resolve stays a call at run time, and like a request built at run time finds only what something wrote to the app's folder.",
+          "note": "Takes a file URL, a file URL string, an absolute path or a folder, and refuses anything else with Node's error. It also takes an `https:` or `http:` address, by its path below `/orivon/app`, which is where a bundle's `import.meta.url` points and which Node refuses. The `require` it returns loads the site's own CommonJS files, Node's modules and `.node` addons as their WebAssembly builds, and finds a package by `_resolveFilename`. In a bundle built through the plugin, a call of `createRequire(import.meta.url)` with one string is bundled, so it finds a package or a file beside the source; one the build cannot resolve stays a call at run time, and like a request built at run time finds only what something wrote to the app's folder. A bundled CommonJS file has the same `require` for a request made at run time, `require.resolve`, `resolve.paths`, `cache` and `extensions` (bundler/README.md).",
           "report": "also takes an https: address",
           "absent": false
         },
@@ -3403,7 +3403,7 @@
             "test", "it", "describe", "suite", "before", "after", "beforeEach", "afterEach", "skip", "todo",
             "only", "assert"
           ],
-          "note": "Subtests, hooks, `skip`, `todo`, `only`, timeouts, `concurrency`, `t.plan`, `t.assert` and `assert.register` run and report Node's events, with `spec` on `process.stdout`. A test's location is the line in the page's script (the bundle, when the app is bundled) that declared it, and `spec` and the diagnostics print it as the script's URL where Node prints a path. An exception thrown from a timer, `setImmediate` or `process.nextTick` of a running test fails that test, and so does a promise it leaves unhandled, with Node's failure types `uncaughtException` and `unhandledRejection`; one that belongs to a test that has ended is a diagnostic of the run. A page reports a timer's throw once the callback has returned, so one from a timer the shim wrapped is charged to the test that scheduled it, as in Node; any other error the page reports, and every rejection (a native promise keeps no link to the test that made it), is charged to the test that is running then, and is a diagnostic naming none when several tests run at once. The runner leaves the page's `error` and `unhandledrejection` events as they are, so the console and the app's own handlers still see the error (it is one listener among the page's; one from `setImmediate` or `process.nextTick` reaches the runner's `process` listener alone, as the shim delivers it). It listens from the first test to the end of the run, so an error that comes after it reaches the page alone. The `--test-*` flags are read from `process.execArgv` and `NODE_OPTIONS`. Nothing is covered. `process.argv` is empty, so the root has no location and `spec` lists the failed tests with the summary; there is no `exit` event and no exit code beyond `process.exitCode = 1`. The page's `process` never emits `beforeExit`, so a run ends once every declared test has settled and no timer or handle is left; a `fetch` or a promise that never settles does not hold it, where Node cancels what a settled loop left pending. In an app built through the plugin, a test declared after an `await` belongs to the test it was declared in; in a file loaded at run time it belongs to the root.",
+          "note": "Subtests, hooks, `skip`, `todo`, `only`, timeouts, `concurrency`, `t.plan`, `t.assert` and `assert.register` run and report Node's events, with `spec` on `process.stdout`. A test's location is the line in the page's script (the bundle, when the app is bundled) that declared it, and `spec` and the diagnostics print it as the script's URL where Node prints a path. An exception thrown from a timer, `setImmediate` or `process.nextTick` of a running test fails that test, and so does a promise it leaves unhandled, with Node's failure types `uncaughtException` and `unhandledRejection`; one that belongs to a test that has ended is a diagnostic of the run. A page reports a timer's throw once the callback has returned, so one from a timer the shim wrapped is charged to the test that scheduled it, as in Node; any other error the page reports, and every rejection (a native promise keeps no link to the test that made it), is charged to the test that is running then, and is a diagnostic naming none when several tests run at once. The runner leaves the page's `error` and `unhandledrejection` events as they are, so the console and the app's own handlers still see the error (it is one listener among the page's; one from `setImmediate` or `process.nextTick` reaches the runner's `process` listener alone, as the shim delivers it). It listens from the first test to the end of the run, so an error that comes after it reaches the page alone. The `--test-*` flags are read from `process.execArgv` and `NODE_OPTIONS`. Nothing is covered. `process.argv` is empty, so the root has no location and `spec` lists the failed tests with the summary; there is no `exit` event and no exit code beyond `process.exitCode = 1`. The page's `process` never emits `beforeExit`, so a run ends once every declared test has settled and no timer or handle is left; a `fetch` or a promise that never settles does not hold it, where Node cancels what a settled loop left pending. In an app built through the plugin, a test declared after an `await` belongs to the test it was declared in, in a file loaded at run time too. A test whose promise never settles is waited for, where Node cancels it once nothing else is pending.",
           "report": "flags come from execArgv and NODE_OPTIONS; no exit event",
           "absent": false
         },
@@ -3424,7 +3424,7 @@
         {
           "level": "different",
           "members": ["run"],
-          "note": "Runs each file in a `worker_threads` thread, which needs `'unsafe-eval'`, and reports Node's events; `isolation: 'none'` imports the files into the page. A thread's console output does not come back as `test:stdout`, its `execArgv` is not a runtime's flags, and a `test()` made after an `await` in a file loaded this way belongs to the root. `watch` and `coverage` throw by name.",
+          "note": "Runs each file in a `worker_threads` thread, which needs `'unsafe-eval'`, and reports Node's events; `isolation: 'none'` imports the files into the page. What a file prints comes back as `test:stdout` and `test:stderr`. Of `execArgv`, the `--test-*` flags and `--import` act and other runtime flags do nothing. In an app built through the plugin, the files a run loads carry async context too. A test whose promise never settles is not cancelled when nothing else is pending, as Node cancels it (a page cannot tell that nothing can settle it): the run waits, so give it `timeout`. `watch` and `coverage` throw by name.",
           "report": "a thread per file; watch and coverage refused",
           "absent": false
         }

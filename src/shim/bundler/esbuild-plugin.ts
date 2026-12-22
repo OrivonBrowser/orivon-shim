@@ -16,6 +16,7 @@ import { registerChildModules } from './child-modules.ts'
 import { FEATURE_MODULES, namedFeaturesStep } from './named-features.ts'
 import { registerOptions } from './plugin-options.ts'
 import { NODE_EXPORT_EVERYWHERE, nodeExportOf, takesNodeBuilds, useNodeBuilds } from './program-platform.ts'
+import { requireMembersStep } from './require-members.ts'
 import { registerSourcePass } from './source-pass.ts'
 import { registerSyncHold } from './sync-agent.ts'
 
@@ -442,7 +443,7 @@ export interface ShimPluginOptions {
    */
   readonly forks?: false | readonly string[]
   /** Given a list, the plugin fills it with each child bundle it wrote: its name below the output, and its path. */
-  readonly children?: Array<{ readonly name: string, readonly path: string }>
+  readonly children?: Array<{ readonly name: string, readonly path: string }> | undefined
 }
 
 export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
@@ -462,12 +463,14 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       registerSyncHold(build, {
         shared: options.modules === 'shared',
         skip: options.role === 'preload' || options.role === 'process',
-        isShimTree
+        isShimTree,
+        // The module the helper loads to run a synchronous child is built with the same plugin.
+        plugin: () => orivonShimPlugin()
       })
       // Every change to an app's own files is a step of this one pass, in the order given.
       // An Electron app's processes are listed in its manifest and built by their own builds (`dirname`).
       const forked = options.dirname === undefined ? [registerChildModules(build, options, TABLE.virtualRoot, (each) => [orivonShimPlugin(each)]).step] : []
-      registerSourcePass(build, PACKAGE_SOURCES, [...optional.steps, ...forked, namedFeaturesStep(build, options.modules === 'shared', isShimTree), globalBindingsStep(build, isShimTree), ...(context.step === undefined ? [] : [context.step])])
+      registerSourcePass(build, PACKAGE_SOURCES, [...optional.steps, ...forked, namedFeaturesStep(build, options.modules === 'shared', isShimTree), globalBindingsStep(build, isShimTree), requireMembersStep(build, optional.placeOf, PACKAGE_SOURCES, isShimTree), ...(context.step === undefined ? [] : [context.step])])
       build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join(SHIM_DIR, FEATURE_MODULES[args.path as keyof typeof FEATURE_MODULES]) } : undefined)
       const packageRows: Record<string, Promise<Awaited<ReturnType<PluginBuild['resolve']>>>> = {}
       // `Atomics.wait` where the bundle names it (polyfills/atomics-wait.ts); left out of one that does not.

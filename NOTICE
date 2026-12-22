@@ -417,8 +417,9 @@ USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 Covers:
   src/shim/crypto-engine/ (the WebAssembly engine and the file that embeds it)
+  src/shim/tls-engine/ (the WebAssembly engine and the file that embeds it)
 
-Source: src/shim/crypto-engine/LICENSE.openssl, the licence of the release the engine is built from.
+Source: src/shim/crypto-engine/LICENSE.openssl and src/shim/tls-engine/LICENSE.openssl, the licence of the release the engines are built from.
 
 Copyright (c) 1998-2025 The OpenSSL Project Authors
 

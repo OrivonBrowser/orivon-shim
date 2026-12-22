@@ -6,6 +6,7 @@
 
 import type { FileStat } from '../../contracts/handles.js'
 import { keptTimes } from './times.js'
+import { systemMode } from '../system-programs.js'
 
 interface StatsFields<Value extends number | bigint> {
   readonly dev: Value
@@ -206,13 +207,14 @@ function inodeOf (identity: string): number {
  * escape confinement are denied before any access, and one that does not escape resolves transparently to whatever it
  * points at); only a link the shim keeps itself (links.ts) is one.
  */
-export function toNodeStats (stat: FileStat, identity = '', linkTarget?: string): NodeStats {
+export function toNodeStats (stat: FileStat, identity = '', linkTarget?: string, socket = false): NodeStats {
   const link = linkTarget !== undefined
-  const size = link ? new TextEncoder().encode(linkTarget).length : stat.size
+  // A socket entry (socket-entries.ts) is a file that holds a mark: it reads as the empty socket file Node's is.
+  const size = socket ? 0 : link ? new TextEncoder().encode(linkTarget).length : stat.size
   const times = keptTimes(identity, stat)
   return new NewStats(
     1,
-    link ? S_IFLNK | 0o777 : stat.isDirectory ? S_IFDIR | 0o700 : S_IFREG | 0o600,
+    systemMode(identity) ?? (socket ? S_IFSOCK | 0o755 : link ? S_IFLNK | 0o777 : stat.isDirectory ? S_IFDIR | 0o700 : S_IFREG | 0o600),
     1,
     0,
     0,
@@ -328,16 +330,17 @@ export function direntNamed (entry: Dirent, name: string | Uint8Array, parentPat
 }
 
 /** An entry whose kind is asked, once, the first time any of its `is` methods is called. */
-export function lazyDirent (name: string, parentPath: string, ask: () => { readonly stat: FileStat | undefined, readonly link: boolean }): Dirent {
+export function lazyDirent (name: string, parentPath: string, ask: () => { readonly stat: FileStat | undefined, readonly link: boolean, readonly socket?: boolean }): Dirent {
   const entry = new Dirent(name, UNASKED, parentPath)
   asks.set(entry, () => {
-    const { stat, link } = ask()
-    return typeFrom(stat, link)
+    const { stat, link, socket } = ask()
+    return typeFrom(stat, link, socket)
   })
   return entry
 }
 
-function typeFrom (stat: FileStat | undefined, link: boolean): number {
+function typeFrom (stat: FileStat | undefined, link: boolean, socket = false): number {
+  if (socket) return UV_DIRENT_SOCKET
   if (link) return UV_DIRENT_LINK
   return stat?.isDirectory === true ? UV_DIRENT_DIR : stat?.isFile === true ? UV_DIRENT_FILE : UV_DIRENT_UNKNOWN
 }
@@ -347,6 +350,6 @@ function typeFrom (stat: FileStat | undefined, link: boolean): number {
  * stat per entry; an entry that vanished between the two calls reads as neither file nor directory. `link` says the entry
  * is a symbolic link the shim keeps (links.ts): it is neither a file nor a folder, whatever its own file is.
  */
-export function direntOf (name: string, parentPath: string, stat: FileStat | undefined, link = false): Dirent {
-  return new Dirent(name, typeFrom(stat, link), parentPath)
+export function direntOf (name: string, parentPath: string, stat: FileStat | undefined, link = false, socket = false): Dirent {
+  return new Dirent(name, typeFrom(stat, link, socket), parentPath)
 }

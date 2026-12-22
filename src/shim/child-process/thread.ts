@@ -10,6 +10,7 @@
 // own, as a Web Worker may start Web Workers; every thread is filed with the
 // process's thread hub (../worker/thread-hub.ts) under its id.
 
+import { processDirectory } from './directory.js'
 import { EventEmitter } from 'events'
 import type { Readable, Writable } from 'stream'
 import { invalidArgType, invalidOption, outOfRangeError, receivedText } from '../arg-errors.js'
@@ -28,6 +29,7 @@ import { carrySignals } from '../worker/signal-transfer.js'
 import { snapshotEnvironmentData } from '../worker/environment-data.js'
 import { hostedWorker, serveHostedWorkers } from '../worker/hosted-workers.js'
 import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL } from '../worker/symbols.js'
+import type { LinkedWorker } from '../worker/linked-worker.js'
 import { pageWaits, takeThreadWorker, threadEnded } from '../worker/page-wait.js'
 import { startSpares } from '../worker/spares.js'
 import { ThreadEnd } from '../worker/thread-end.js'
@@ -41,8 +43,8 @@ import { type ResourceLimits, settledResourceLimits, startingResourceLimits } fr
 
 const warnOnce = createWarnOnce('orivon worker_threads.Worker')
 
-// A page whose bundle also waits keeps a spare thread started, and answers its threads' files while it waits. Not
-// in a thread, which may block and whose threads its root makes.
+// A page whose bundle also waits has its threads made where the wait does not hold them, and answers their files while it
+// waits. Not in a thread, which may block and whose threads its root makes.
 if ((globalThis as Record<symbol, unknown>)[WORKER_THREADS_SYMBOL] === undefined) startSpares()
 const SHARE_ENV = Symbol.for('nodejs.worker_threads.SHARE_ENV')
 
@@ -116,12 +118,6 @@ function idFields (allocation: ThreadAllocation): { idBlock?: ThreadAllocation['
     ...(allocation.idBlock !== undefined ? { idBlock: allocation.idBlock } : {}),
     ...(allocation.idCounter !== undefined ? { idCounter: allocation.idCounter } : {})
   }
-}
-
-/** The directory this realm's `process` is in, which a thread starts in (and then follows, ../worker/thread-hub.ts); the virtual root where the realm's `process` is not the shim's, whose directory is no path of the app's files. */
-function processDirectory (): string {
-  const directory = (globalThis as { process?: { cwd?: () => string } }).process?.cwd?.()
-  return directory !== undefined && (directory === VIRTUAL_ROOT || directory.startsWith(`${VIRTUAL_ROOT}/`)) ? directory : VIRTUAL_ROOT
 }
 
 /** The realm's list of pending resources, which `process` registers when it installs; none where no `process` was installed. */
@@ -343,8 +339,8 @@ export class Worker extends EventEmitter {
     // `HostStart` no longer has a thread member at all.
     // Where a root makes this realm's threads (../worker/hosted-workers.ts), the request leaves before `new Worker` returns.
     const request = hub.requestWorker
-    let createWorker = request === undefined ? undefined : (workerName: string): globalThis.Worker | ReturnType<typeof hostedWorker> => hostedWorker(request, workerName)
-    // On a page that waits, the thread is started before `new Worker` returns: in the spare, which can run at once.
+    let createWorker = request === undefined ? undefined : (workerName: string): globalThis.Worker | LinkedWorker => hostedWorker(request, workerName)
+    // On a page that waits, the thread is asked for before `new Worker` returns, of a realm the wait does not hold.
     if (createWorker === undefined && pageWaits()) createWorker = (workerName) => takeThreadWorker(child, workerName)
     void launchChild(child, label, threadStart as unknown as HostStart, () => threadStart, [portChannel.port2, control.port2, ...transferList], false, createWorker, createWorker !== undefined)
   }

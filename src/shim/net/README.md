@@ -26,43 +26,31 @@ multicast group would change what the socket receives, so `addMembership` and `a
 `EACCES` and a reason, as a refused bind does, and `dropMembership` and `dropSourceSpecificMembership` throw what Node throws
 for a group never joined.
 
-**[`tls.ts`](tls.ts) passes Node's TLS options to `orivon.net.connectSecure`** (`d-0099`); the
-broker does the handshake and the verification it is asked for. A custom `checkServerIdentity`
-runs here, in Node's order, and a failing verdict closes the handle before the dial settles, so a
-queued write never reaches an unverified peer (`tls-options.ts`). One that throws instead of
-returning an error is, as in Node, the process's uncaught exception (the value as thrown), and the
-socket reports no error and never `'secureConnect'`, with `authorized` false and no
-`authorizationError`. Node leaves that socket open, whatever `rejectUnauthorized` says, and so does
-the shim: a byte written before the check is written. A check that returns an error, or a verification that fails, emits
-`'connect'` and `'ready'` first (Node's connection was made), then `'error'` and `'close'`, and sends no byte. STARTTLS refuses by name: the broker has no in-place upgrade (A226).
+**[`tls.ts`](tls.ts) has two routes.** What the browser's TLS honours exactly goes to it; the rest goes to the
+shim's own ([`../tls-engine/`](../tls-engine/README.md), `route.ts` says which). On the browser's route a custom
+`checkServerIdentity` runs here, in Node's order, and a failing verdict closes the handle before the dial settles,
+so a queued write never reaches an unverified peer (`tls-options.ts`). One that throws instead of returning an error
+is, as in Node, the process's uncaught exception, and the socket reports no error and never `'secureConnect'`.
+A check that returns an error, or a verification that fails, emits `'connect'` and `'ready'` first (Node's connection
+was made), then `'error'` and `'close'`, and sends no byte.
 
-**[`tls.ts`](tls.ts)'s `Server` is a `net.Server` whose listen call is `orivon.net.listenSecure`**, so the
-host, scope, grant fallback and `EADDRINUSE` rules of the next paragraphs hold for it unchanged
-(`server.ts`'s `kSecureAccept` is the one seam: it turns an accepted handle into a `TLSSocket` and
-makes the server announce each connection as `'secureConnection'` after `'connection'`).
-The broker serves the one certificate and key it is given, so what would pick or change another
-refuses by name when the server is built (`tls-server-options.ts`: `SNICallback`, `ALPNCallback`,
-`sessionTimeout`, `ticketKeys`, `pskCallback`, several certificates or keys, and a
-`{ pem, passphrase }` object), and a method that would (`addContext`, `setSecureContext`,
-`setTicketKeys`, `getTicketKeys`) throws when called. The options `tls.connect` drops are dropped
-here. A server-side `TLSSocket` is connected and secure from the start: `'connect'` and
-`'secureConnect'` never fire, and `'connection'` carries a socket whose handshake is done, where
-Node's carries it before. `'tlsClientError'` is never emitted: the broker resets a failed handshake
-and counts it, and the app never sees it. `https.Server` (`../http/https-server.ts`) puts the http
-server over this listener.
+**[`tls.ts`](tls.ts)'s `Server` is a `net.Server`** whose listen call is `orivon.net.listenSecure`, or
+`orivon.net.listen` with each accepted socket upgraded on the shim's own TLS (`server.ts`'s `kSecureAccept` is the
+seam). The route is settled at `listen()`. On the browser's, a server-side `TLSSocket` is connected and secure from
+the start: `'connection'` carries it after its handshake, `'tlsClientError'` is never emitted, and `addContext`,
+`setSecureContext` and the ticket-key methods throw. `https.Server` (`../http/https-server.ts`) puts the http server
+over the same listener and serves what `'secureConnection'` delivers.
 
 **[`tls-context.ts`](tls-context.ts) is `createSecureContext`, `SecureContext`, `convertALPNProtocols`, `getCiphers` and the
 `DEFAULT_*` and `CLIENT_RENEG_*` values.** A context is a holder of options, built as Node builds one (the same options in the
-same order, their types checked with Node's own errors) over a `context` object with the methods that configure it. Nothing is
-configured on an engine. `heldCredentials` hands what a connection can apply, the trust (`ca`, or the built-in roots), the
+same order, their types checked with Node's own errors) over a `context` object with the methods that configure it. `contextState` hands all of
+it to the shim's own TLS. `heldCredentials` hands what the browser can apply, the trust (`ca`, or the built-in roots), the
 certificate, the key and a PKCS#12 bundle, to `planTls` (`tls-options.ts`), which uses them in place of the same options of a
 `tls.connect` or `https` request that names the context as `secureContext`, as Node does. A `ca` replaces the built-in roots
-in the broker, so a context that trusts its own `ca` and also the roots (`addRootCerts` after `addCACert`) refuses by name.
-Versions, ciphers, curves, signature algorithms, revocation lists and session options are kept and never sent: the browser
-negotiates those. A certificate, key or bundle is not parsed when the context is built, so what Node refuses then, the
-broker refuses at the connection, as it does `cert: [a, b], key: [k1, k2]`, Node's RSA plus ECDSA pair: a connection takes one
-certificate and one key. A server refuses a `secureContext` option by name, where Node 24 ignores it (a Node server
-builds its context from `cert`, `key` and the other options): pass `cert` and `key`. The six `DEFAULT_*` and `CLIENT_RENEG_*` values live on the object
+in the broker, so a context that trusts its own `ca` and also the roots (`addRootCerts` after `addCACert`) is sent as
+one list. A context that holds versions, ciphers, curves, signature algorithms, revocation lists, session options
+or several certificates takes its connections to the shim's own TLS. A certificate, key or bundle is not parsed when the context is built, so what Node refuses then is refused at the
+connection. A server ignores a `secureContext` option, as Node does. The six `DEFAULT_*` and `CLIENT_RENEG_*` values live on the object
 `tls`'s default export wraps, so an assignment by an app reaches `createSecureContext`, and a named import reads the starting value.
 
 **The trust anchors of `tls`: `rootCertificates`, `getCACertificates`, `setDefaultCACertificates`.** The browser verifies a
@@ -188,6 +176,18 @@ realm (a Worker has its own), and holds only the releases under way. A release e
 timer decides it; the one timer is the warning of a wait that lasts: after three seconds a listen or bind says once,
 on the console, which port it waits for and what holds it, and goes on waiting. Two servers that really share a
 port still get Node's `EADDRINUSE`.
+
+**`server.close()` keeps the browser's listener** ([`listener.ts`](listener.ts)). The browser closes every accepted
+socket with the listener, where Node only stops accepting, so the listener stays open until the last accepted socket
+has ended, closes what connects meanwhile, and is taken over by the next `listen` on the same port, scope and TLS
+options in this realm. A listen on that port that asks for anything else waits for the release, as below.
+
+**A path or pipe name is a socket between the app's own parts** ([`local/`](local/)). A server registers its path,
+with a Web Lock that says it is alive; a connect asks on a `BroadcastChannel` all parts hear and the connection has a
+channel of its own, with credit that holds a fast writer back. A path in the app's files has an entry there
+([`../fs/socket-entries.ts`](../fs/socket-entries.ts)), a file holding a mark that `fs` reads as a socket. A Worker
+that is ended without closing is noticed through its locks. That is what the platform specifies and Node's own locks
+do not do for a waiting request, so no test here covers it: *provisional* until a run in the browser shows it.
 
 **[`dgram-socket.ts`](dgram-socket.ts) validates a send before the broker sees it**, as Node does:
 the broker's write path drops a malformed datagram silently.

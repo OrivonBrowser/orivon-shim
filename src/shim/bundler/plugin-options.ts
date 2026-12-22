@@ -41,6 +41,8 @@ export interface OptionHooks {
   readonly shared: ((specifier: string, args: OnResolveArgs) => OnResolveResult | undefined) | undefined
   /** With `standIns`, what an unmapped built-in resolves to when a package imports it; undefined for the app's own file. */
   readonly standIn: ((args: OnResolveArgs) => OnResolveResult | undefined) | undefined
+  /** Where a module's file is, as the bundle names it. */
+  readonly placeOf: PlaceOf
 }
 
 /**
@@ -51,11 +53,13 @@ export interface OptionHooks {
 export function registerOptions (build: PluginBuild, options: ShimPluginOptions, shimTree: (file: string) => boolean, packageSources: string, virtualRoot: string): OptionHooks {
   const steps: SourceStep[] = []
   if (options.dirname !== undefined) steps.push(dirnameStep(build, options.dirname, options.appRoot))
+  const placeOf = placeIn(build, options.dirname, options.appRoot, virtualRoot)
   // A preload runs beside the page's own program, which it does not name.
-  if (options.role !== 'preload') steps.push(identityStep(build, placeIn(build, options.dirname, options.appRoot, virtualRoot), packageSources))
+  if (options.role !== 'preload') steps.push(identityStep(build, placeOf, packageSources))
   steps.push(runtimeImportStep(build, shimTree))
   return {
     steps,
+    placeOf,
     shared: options.modules === 'shared' ? registerShared(build, options.role ?? 'page') : undefined,
     standIn: options.standIns === undefined ? undefined : registerStandIns(build, options.standIns)
   }

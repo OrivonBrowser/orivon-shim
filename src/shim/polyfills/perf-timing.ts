@@ -2,7 +2,7 @@
 // (Node 24.11.1's `lib/internal/perf/timerify.js`, `nodetiming.js`, `resource_timing.js` and `performance.js`). Each is built
 // from what a page can read, and `installNodeMembers` defines them on the platform's `Performance` class where it has none, so
 // the page's own `performance` carries them as Node's does. What a page cannot give is said where it differs: a timerified
-// call reaches the histogram but no `PerformanceObserver`, which has no way to be handed an entry of type `function`;
+// call reaches the histogram but no `PerformanceObserver`, which is not handed an entry of type `function`;
 // `markResourceTiming` validates, then adds no entry and answers `undefined`, since the page's resource buffer is the browser's own.
 //
 // Copyright Joyent, Inc. and other Node contributors.

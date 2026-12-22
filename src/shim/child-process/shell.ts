@@ -3,19 +3,13 @@
 
 import { resolve } from 'path/posix'
 import fsp from '../fs/promises.js'
+import { UTILITIES } from '../system-programs.js'
 import { shellWorker, type ProgramStarter, type ShellRequest } from '../shell/run.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import type { ChildProcess } from './child.js'
 import { spawnError } from './program.js'
 
-/** What `ls`, `grep` and the rest are named: the shell's utilities (../shell/tests/utilities.test.ts holds the two equal). */
-export const UTILITIES = new Set([
-  'echo', 'cat', 'printf', 'ls', 'mkdir', 'mktemp', 'rmdir', 'touch', 'rm', 'cp', 'mv', 'ln', 'chmod', 'pwd', 'readlink', 'head', 'tail', 'wc', 'stat',
-  'grep', 'fgrep', 'egrep', 'rg', 'sed', 'awk', 'sort', 'uniq', 'comm', 'cut', 'paste', 'tr', 'rev', 'nl', 'fold', 'expand', 'unexpand', 'strings',
-  'split', 'column', 'join', 'tee', 'find', 'basename', 'dirname', 'tree', 'du', 'env', 'printenv', 'xargs', 'true', 'false', 'yes', 'clear', 'jq',
-  'base64', 'diff', 'date', 'sleep', 'timeout', 'seq', 'expr', 'md5sum', 'sha1sum', 'sha256sum', 'file', 'which', 'tac', 'hostname', 'whoami', 'od',
-  'gzip', 'gunzip', 'zcat', 'uname', 'tar'
-])
+export { UTILITIES }
 
 const SHELLS = /^(?:\/(?:usr\/)?bin\/)?(sh|bash|dash)$/
 

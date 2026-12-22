@@ -73,11 +73,13 @@ imports and reads which names the program's own files and packages use (`sync-ag
 on large files holds only where the site is known to hold one. An ES module entry waits with a top-level `await`, a
 classic script runs from a callback, and either still hears `DOMContentLoaded` and `load`. A program that names none is
 built as without this. A program that both calls `Atomics.wait` and imports `worker_threads`, in the same files or
-across them, is held the same way until a spare thread is up, since a page that waits cannot start one
+across them, is held the same way until the Worker that makes its threads is up, since a page that waits cannot start one
 ([`../worker/README.md`](../worker/README.md)); `inject` puts the page's own `Atomics.wait` where a bundle names it.
 The plugin writes the helper's file beside the bundle and warns where the app's manifest does not
-list it. A file that names
-`loadEnvFile` is given `fs` and `util` (`named-features.ts`).
+list it. A file of the program that names
+`loadEnvFile` is given `fs` and `util` (`named-features.ts`). A program that names a synchronous child also gets
+`orivon-shim-sync-run.js` written beside its bundle, the module the helper loads to run `spawnSync`, `execSync` and
+`execFileSync`; the manifest lists it too.
 
 A file that names a member Node has on a global and a page lacks is given it ([`../node-globals/`](../node-globals/)):
 `named-features.ts` imports the file that adds it, and `global-bindings.ts`, in a file that names `brotli`, binds
@@ -296,6 +298,28 @@ The step reads the text with comments and strings blanked ([`source-mask.ts`](so
 takes a file only when it changes it, so a port's own `onLoad` listed after the plugin does not get a file the step
 changed. A build with one entry point names it through esbuild's `inject` and leaves the entry file alone; with
 several, each entry file is one the step changes.
+
+### `require` beside calling it
+
+esbuild answers a `require` of a string and throws for everything else. The plugin
+([`require-members.ts`](require-members.ts), [`../polyfills/bundle-require.ts`](../polyfills/bundle-require.ts)) gives a
+CommonJS file with no `require` of its own the rest of Node's:
+
+- `require.resolve` of one string is the path of the file below `/orivon/app`, and the bundle carries that file, so
+  `require` of the answer is the bundled module. `fork`, `new Worker` and `fs.readFile` of it need the site to serve
+  that file.
+- A request made at run time, `require.resolve` of one, `resolve.paths`, `cache` and `extensions` are `module`'s own
+  over the site's files. A file it loads must be in the site, listed in the manifest's assets, with the `package.json`
+  files that say how it resolves. A `require` esbuild bundles itself, such as `'./locales/' + name + '.js'`, stays
+  esbuild's and needs the extension.
+- Where a file of the program reads `require.cache`, each CommonJS file the bundle holds is a module of that cache:
+  `delete` then `require` runs it again. A `.json` file stays as it was first read. A `require.extensions` handler sees
+  only the files loaded from the site at run time, since a bundled file was compiled by the build.
+- `import.meta.resolve` of a builtin or a package the build finds answers as Node does.
+
+A build whose files use none of this holds none of it. A library that finds its caller from an error's stack
+(`import-fresh`, `caller-path`) reads the bundle's own address, and `proxyquire` needs the `dirname` option for its
+`__filename`.
 
 ### The shared runtime
 

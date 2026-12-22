@@ -1,6 +1,7 @@
 // Builds the shell engine: the `just-bash` shell (a parser and interpreter for bash's language, with the usual
 // utilities written in JavaScript), the three packages its browser build imports, and modern-tar for `tar`, bundled
-// by esbuild into the one module src/shim/shell/engine.generated.mjs. No code of ours is in it. A package of the npm
+// by esbuild into the one module src/shim/shell/engine.generated.mjs. No code of ours is in it, past the two edits of
+// `PATCHES`. A package of the npm
 // registry is fetched at a fixed version and its SHA-256 checked, because just-bash's own dependencies hold native
 // optional ones, which this package's installs must never fetch.
 //
@@ -42,6 +43,24 @@ export const INLINED = [
 
 export const GENERATED_MODULE = fileURLToPath(new URL('../src/shim/shell/engine.generated.mjs', import.meta.url))
 export const LICENCE_FILE = fileURLToPath(new URL('../src/shim/shell/LICENSES.engine.txt', import.meta.url))
+
+/**
+ * How the engine searches PATH, over files that hold the system's programs (src/shim/system-programs.ts). It runs a
+ * command of its own for a name it finds no file for, whether or not `/usr/bin` is there, since the shell's own names
+ * and the app's programs have no file; and `/usr/local/bin/<name>` is its command as `/bin/<name>` is.
+ */
+export const PATCHES = [
+  { find: /!await ([\w$]+)\.fs\.exists\("\/usr\/bin"\)/g, replace: '!0', count: 1 },
+  { find: /([\w$]+)===`\/usr\/bin\/\$\{([\w$]+)\}`/g, replace: '$&||$1===`/usr/local/bin/${$2}`', count: 1 }
+] as const
+
+function patched (source: string): string {
+  return PATCHES.reduce((code, { find, replace, count }) => {
+    const found = code.match(find)?.length ?? 0
+    if (found !== count) throw new Error(`${String(find)} is in just-bash ${String(found)} times, not ${String(count)}`)
+    return code.replace(find, replace)
+  }, source)
+}
 
 /** What the module exports: the shell, and tar's two ends. */
 const ENTRY = `
@@ -100,6 +119,12 @@ export async function buildShellEngine (source?: string): Promise<BuiltShell> {
       target: 'es2022',
       minify: true,
       legalComments: 'none',
+      plugins: [{
+        name: 'patches',
+        setup (bundler) {
+          bundler.onLoad({ filter: /just-bash[\\/]dist[\\/]bundle[\\/]browser\.js$/ }, (loaded) => ({ contents: patched(readFileSync(loaded.path, 'utf8')), loader: 'js' }))
+        }
+      }],
       // The shim's own zlib answers the gzip commands: the page's `node:zlib`.
       external: ['node:zlib'],
       alias: {

@@ -473,17 +473,15 @@ describe('tls.connect takes the trust, the certificate and the key from a secure
     socket.destroy()
   })
 
-  it('sends nothing of the versions, ciphers and other options a context only keeps', async () => {
-    const state = installFakeOrivon()
+  it.each([
+    ['minVersion', 'TLSv1.3'], ['ciphers', 'TLS_AES_256_GCM_SHA384'], ['ecdhCurve', 'prime256v1'], ['sigalgs', 'ECDSA+SHA256'],
+    ['crl', 'CRL'], ['dhparam', 'auto'], ['secureOptions', 1], ['sessionTimeout', 10], ['allowPartialTrustChain', true]
+  ])('takes a context with %s, which the browser would not apply, to the shim\'s own TLS', async (name, value) => {
+    installFakeOrivon()
     const tls = await tlsModule()
-    const secureContext = tls.createSecureContext({
-      minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ciphers: 'TLS_AES_256_GCM_SHA384', ecdhCurve: 'prime256v1', sigalgs: 'ECDSA+SHA256',
-      crl: 'CRL', dhparam: 'auto', honorCipherOrder: true, secureOptions: 1, sessionTimeout: 10, allowPartialTrustChain: true
-    })
-    const socket = tls.connect({ host: 'example.test', port: 443, secureContext })
-    expect(await secureConnect(socket)).toBe('secureConnect')
-    expect(Object.keys(state.secureCalls[0] ?? {}).sort()).toEqual(['host', 'port', 'signal'])
-    socket.destroy()
+    const { connectNeedsEngine } = await import('../../tls-engine/route.js')
+    expect(connectNeedsEngine({ secureContext: tls.createSecureContext({ [name]: value }) })).toBe(true)
+    expect(connectNeedsEngine({ secureContext: tls.createSecureContext({ ca: 'CA' }) })).toBe(false)
   })
 
   it('throws Node\'s ERR_TLS_INVALID_CONTEXT, at once, for a secureContext that is none, and takes a falsy one as absent', async () => {
@@ -503,17 +501,34 @@ describe('tls.connect takes the trust, the certificate and the key from a secure
     expect(state.secureCalls.map((call) => call.ca)).toEqual(Array(5).fill('OPTIONS-CA'))
   })
 
-  it.each([
-    ['a context that trusts its own ca and the built-in roots', (tls: TlsModule) => { const c = tls.createSecureContext({ ca: 'CA' }); c.context.addRootCerts(); return c }, /trusts its own ca and the built-in roots/],
-    ['a context holding two certificates', (tls: TlsModule) => tls.createSecureContext({ cert: ['A', 'B'], key: 'K' }), /'cert' shape/],
-    ['a context holding two keys', (tls: TlsModule) => tls.createSecureContext({ cert: 'C', key: ['A', 'B'] }), /'key' shape/]
-  ])('%s refuses by name, without dialling', async (_label, build, message) => {
+  it('joins the built-in roots and a context\'s own ca into the one string the browser takes', async () => {
     const state = installFakeOrivon()
     const tls = await tlsModule()
-    const socket = tls.connect({ host: 'example.test', port: 443, secureContext: build(tls) })
-    const error = await secureConnect(socket)
-    expect(error).toMatchObject({ name: 'OrivonShimError', reason: 'unimplemented' })
-    expect((error as Error).message).toMatch(message)
+    const secureContext = tls.createSecureContext({ ca: 'OWN-CA' })
+    secureContext.context.addRootCerts()
+    const socket = tls.connect({ host: 'example.test', port: 443, secureContext })
+    expect(await secureConnect(socket)).toBe('secureConnect')
+    expect(state.secureCalls[0]?.ca).toBe([...tls.rootCertificates, 'OWN-CA'].join('\n'))
+    socket.destroy()
+  })
+
+  it('joins a ca list longer than the browser takes, as [...rootCertificates, mine] is', async () => {
+    const state = installFakeOrivon()
+    const tls = await tlsModule()
+    const socket = tls.connect({ host: 'example.test', port: 443, ca: [...tls.rootCertificates, 'MINE'] })
+    expect(await secureConnect(socket)).toBe('secureConnect')
+    expect(state.secureCalls[0]?.ca).toBe([...tls.rootCertificates, 'MINE'].join('\n'))
+    socket.destroy()
+  })
+
+  it.each([
+    ['two certificates', { cert: ['A', 'B'], key: 'K' }],
+    ['two keys', { cert: 'C', key: ['A', 'B'] }]
+  ])('takes a context holding %s to the shim\'s own TLS, never to the browser\'s', async (_label, options) => {
+    const state = installFakeOrivon()
+    const tls = await tlsModule()
+    const { connectNeedsEngine } = await import('../../tls-engine/route.js')
+    expect(connectNeedsEngine({ secureContext: tls.createSecureContext(options) })).toBe(true)
     expect(state.secureCalls).toHaveLength(0)
   })
 })

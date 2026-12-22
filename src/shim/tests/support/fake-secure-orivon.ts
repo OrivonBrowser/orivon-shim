@@ -28,6 +28,8 @@ export interface FakeSecureOptions {
   /** A `listenSecure` at scope 'network' is refused as 'denied'; one at 'local' succeeds (an app holding only the local grant). */
   readonly denyNetwork?: boolean
   readonly localPort?: number
+  /** The test expects a server on the shim's own TLS, which listens with `net.listen`. */
+  readonly plain?: boolean
 }
 
 /** Installs the fake as `globalThis.orivon`; the caller deletes it afterwards. */
@@ -37,7 +39,11 @@ export function installFakeSecureOrivon (options: FakeSecureOptions = {}): FakeS
   const plainListenCalls: Array<Record<string, unknown>> = []
   ;(globalThis as { orivon?: Orivon }).orivon = {
     net: {
-      listen: async (opts: Record<string, unknown>) => { plainListenCalls.push(opts); throw new Error('a secure server must not call plain listen') },
+      listen: async (opts: Record<string, unknown>) => {
+        plainListenCalls.push(opts)
+        if (options.plain !== true) throw new Error('a secure server must not call plain listen')
+        return server.server
+      },
       listenSecure: async (opts: Record<string, unknown>) => {
         listenCalls.push(opts)
         if (options.reject !== undefined) throw options.reject

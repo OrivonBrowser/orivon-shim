@@ -29,12 +29,17 @@ const loadThreadBuiltins: LoadThreadBuiltins = async () => {
   return { worker_threads: workerThreads.default, child_process: childProcess.default, wasi: wasi.default, 'node:test': test.default }
 }
 
+/** A child the runtime could not set up has failed to start: its parent hears so, never nothing. */
+function failedToStart (error: unknown): void {
+  const { name, message, code, errno } = (error ?? {}) as { name?: string, message?: string, code?: string, errno?: number }
+  parent.post({ type: 'failed', error: { name: name ?? 'Error', message: message ?? String(error), ...(code === undefined ? {} : { code }), ...(errno === undefined ? {} : { errno }) } })
+  scope.close()
+}
+
 scope.onmessage = (event) => {
   const message = event.data
-  // A spare started ahead of the thread it will run says it is up (page-wait.ts).
-  if ((message as { type: string }).type === 'warm') scope.postMessage({ type: 'warm' }, [])
-  else if (message.type === 'spawn') void runSpawn(message, parent).finally(() => { scope.close() })
-  else if (message.type === 'fork') void runFork(message, parent, scope, async (url) => await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ url))
-  else if (message.type === 'thread') void runThread(message, parent, scope, async (url) => await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ url), loadThreadBuiltins)
+  if (message.type === 'spawn') void runSpawn(message, parent).finally(() => { scope.close() })
+  else if (message.type === 'fork') void runFork(message, parent, scope, async (url) => await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ url)).catch(failedToStart)
+  else if (message.type === 'thread') void runThread(message, parent, scope, async (url) => await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ url), loadThreadBuiltins).catch(failedToStart)
   else for (const handler of handlers) handler(message)
 }

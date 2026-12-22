@@ -8,8 +8,9 @@
 // write it takes without back-pressure completes at once, as libuv's try_write does.
 
 import { Buffer } from 'buffer'
-import { fromEventLoop } from '../uncaught.js'
-import { nextTick } from '../polyfills/process.js'
+import { observed, record } from '../polyfills/perf-entries.js'
+import { frameHere, fromEventLoop } from '../uncaught.js'
+import { Turns } from './turns.js'
 import constantsFile from '../polyfills/http2-constants.generated.json' with { type: 'json' }
 import { loadedHttp2Engine, setNghttp2Host, type Nghttp2Engine } from './engine.js'
 
@@ -119,6 +120,8 @@ export class StreamHandle {
   /** Set by a file piped into the stream: more data is wanted. */
   onwantswrite: (() => void) | undefined
   readonly asyncId = nextAsyncId++
+  /** The context the stream was made in: its callbacks run there, as those of Node's handle do. */
+  readonly frame = frameHere()
   category: number
   destroyed = false
   writable = true
@@ -132,6 +135,13 @@ export class StreamHandle {
   private readonly maxHeaderPairs: number
   private readonly maxHeaderLength: number
   private closedCode = 0
+  /** What this stream's `perf_hooks` entry reports: times are 0 until what they time happens. */
+  private readonly startTime = performance.now()
+  private bytesRead = 0
+  private bytesWritten = 0
+  private firstByte = 0
+  private firstByteSent = 0
+  private firstHeader = 0
 
   constructor (private readonly session: SessionHandle, private readonly number: number, category: number, options = 0) {
     this.category = category
@@ -164,12 +174,34 @@ export class StreamHandle {
     if (this.session.pendingRst.includes(this.number)) this.flushRstStream()
     this.destroyed = true
     this.session.removeStream(this.number)
+    this.recordStatistics()
     setImmediate(() => {
       for (const entry of this.queue.splice(0)) {
         const done = entry.done
         if (done !== undefined) fromEventLoop(() => { done(UV_ECANCELED) })
       }
     })
+  }
+
+  private recordStatistics (): void {
+    const now = performance.now()
+    const since = (at: number): number => at === 0 ? 0 : at - this.startTime
+    this.session.streamEnded(now - this.startTime)
+    if (!observed('http2')) return
+    record('Http2Stream', 'http2', this.startTime, now - this.startTime, {
+      bytesRead: this.bytesRead,
+      bytesWritten: this.bytesWritten,
+      id: this.number,
+      timeToFirstByte: since(this.firstByte),
+      timeToFirstByteSent: since(this.firstByteSent),
+      timeToFirstHeader: since(this.firstHeader)
+    })
+  }
+
+  /** DATA of the peer, counted as it is read off the socket. */
+  countReceived (length: number): void {
+    if (this.firstByte === 0) this.firstByte = performance.now()
+    this.bytesRead += length
   }
 
   respond (headers: readonly [string, number], options: number): number {
@@ -268,6 +300,7 @@ export class StreamHandle {
 
   /** The data provider of nghttp2: up to `length` bytes of the queue into `target`, with the flags that end the stream. */
   read (target: number, length: number, flagsPointer: number): number {
+    if (this.firstByteSent === 0) this.firstByteSent = performance.now()
     while (this.queue.length > 0 && this.queue[0]!.data.length === 0) {
       const { done } = this.queue.shift()!
       if (done !== undefined) fromEventLoop(() => { done(0) })
@@ -288,6 +321,7 @@ export class StreamHandle {
       }
       this.available -= amount
       this.session.tracked -= amount
+      this.bytesWritten += amount
     }
     if (amount === 0 && this.writable) {
       const wants = this.onwantswrite
@@ -321,6 +355,7 @@ export class StreamHandle {
     if (name === '') return true
     const length = name.length + value.length + 32
     if (!this.session.hasMemory(length) || this.headers.length === this.maxHeaderPairs || this.headersLength + length > this.maxHeaderLength) return false
+    if (this.firstHeader === 0) this.firstHeader = performance.now()
     this.headers.push({ name, value, flags })
     this.headersLength += length
     this.session.tracked += length
@@ -364,6 +399,7 @@ export class SessionHandle {
   ondone: (() => void) | null | undefined
   ongracefulclosecomplete: (() => void) | undefined
   chunksSentSinceLastWrite = 0
+  private readonly frame = frameHere()
   readonly fields: Uint8Array
   readonly maxHeaderPairs: number
   readonly streams = new Map<number, StreamHandle>()
@@ -377,6 +413,9 @@ export class SessionHandle {
   private writeScheduled = false
   private sending = false
   private writeInProgress = false
+  /** Frames held for a turn because a stream closed while they were gathered, and whether one did. */
+  private unwritten: Uint8Array[] = []
+  private closedWhileSending = false
   private readingStopped = false
   private closing = false
   private destroyed = false
@@ -386,8 +425,12 @@ export class SessionHandle {
   private rejectedStreams = 0
   private invalidFrames = 0
   private receiveError: string | undefined
-  /** The streams the peer opened in the bytes being read now, whose 'stream' handler has not run yet. */
-  private readonly opening = new Set<number>()
+  /** The callbacks of the bytes read, one to a turn. Nothing is written while they are being delivered. */
+  private readonly turns = new Turns((event) => { this.enter(event) }, () => { this.drained() })
+  private receiving = false
+  /** Streams nghttp2 closed whose callback still waits for its turn: they no longer count against the peer's limit. */
+  private closesWaiting = 0
+  private flushTurns: (() => void) | undefined
   private readonly maxOutstandingPings: number
   private readonly maxOutstandingSettings: number
   private readonly maxMemory: number
@@ -396,10 +439,22 @@ export class SessionHandle {
   private readonly customLocal: Array<{ id: number, value: number }> = []
   private readonly customRemote: Array<{ id: number, value: number, unset: boolean }> = []
   private readonly number = nextSessionNumber++
+  /** What the session's `perf_hooks` entry reports. */
+  private readonly startTime = performance.now()
+  private bytesRead = 0
+  private bytesWritten = 0
+  private framesReceived = 0
+  framesSent = 0
+  private maxConcurrentStreams = 0
+  private pingRTT = 0
+  private streamAverageDuration = 0
+  private streamCount = 0
+  private readonly type: 'server' | 'client'
 
   constructor (type: number) {
     const e = engine()
     const server = type === SESSION_TYPE_SERVER
+    this.type = server ? 'server' : 'client'
     const options = e.copyIn(new Uint8Array(optionsBuffer.buffer))
     this.pointer = e.exports.h2_session_new(this.number, server ? 1 : 0, options) >>> 0
     e.release(options)
@@ -430,6 +485,28 @@ export class SessionHandle {
   addStream (stream: StreamHandle): void {
     this.streams.set(stream.id(), stream)
     this.tracked += STREAM_BYTES
+    this.streamCount++
+    this.maxConcurrentStreams = Math.max(this.maxConcurrentStreams, this.streams.size)
+  }
+
+  /** Node's average is the last stream's duration over the number of streams. */
+  streamEnded (duration: number): void {
+    this.streamAverageDuration = duration / this.streamCount
+  }
+
+  private recordStatistics (): void {
+    if (!observed('http2')) return
+    record('Http2Session', 'http2', this.startTime, performance.now() - this.startTime, {
+      bytesWritten: this.bytesWritten,
+      bytesRead: this.bytesRead,
+      framesReceived: this.framesReceived,
+      framesSent: this.framesSent,
+      maxConcurrentStreams: this.maxConcurrentStreams,
+      pingRTT: this.pingRTT,
+      streamAverageDuration: this.streamAverageDuration,
+      streamCount: this.streamCount,
+      type: this.type
+    })
   }
 
   removeStream (id: number): void {
@@ -449,7 +526,7 @@ export class SessionHandle {
   }
 
   private maybeScheduleWrite (): void {
-    if (!this.alive || this.destroyed || !engine().exports.h2_want_write(this.pointer)) return
+    if (!this.alive || this.destroyed || this.turns.active || !engine().exports.h2_want_write(this.pointer)) return
     this.writeScheduled = true
     setImmediate(() => {
       if (!this.alive || !this.writeScheduled) return
@@ -461,6 +538,9 @@ export class SessionHandle {
     this.socket = socket
     this.onSocketData = (chunk: any) => { this.onData(chunk) }
     socket.on('data', this.onSocketData)
+    // What was read reaches the app before what the socket says next.
+    this.flushTurns = () => { this.turns.flush() }
+    for (const name of ['end', 'error', 'close']) socket.prependListener(name, this.flushTurns)
     // A socket an app paused (or one that was read before) still has to be read.
     if (typeof socket.resume === 'function') socket.resume()
   }
@@ -470,25 +550,62 @@ export class SessionHandle {
     if (!this.alive || this.destroyed) return
     const bytes: Uint8Array = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
     if (bytes.length === 0) return
+    this.bytesRead += bytes.length
     this.scope(() => { this.receiveBytes(bytes) })
-    this.maybeStopReading()
+    // The next read waits until what this one produced was delivered and answered.
+    if (this.turns.active && !this.closing) this.stopReading()
+    else this.maybeStopReading()
+  }
+
+  /** A callback of the ported JavaScript, in its turn when a read or an earlier callback is ahead of it. */
+  private emit (event: () => void, frame: object | undefined = this.frame): void {
+    const inFrame = (): void => { fromEventLoop(event, frame) }
+    if (this.receiving || this.turns.pending) this.turns.deliver(inFrame)
+    else inFrame()
+  }
+
+  /** One queued callback, held back from writing as Node's is inside a receive. */
+  private enter (event: () => void): void {
+    if (!this.alive || this.destroyed) return
+    const held = this.inScope
+    this.inScope = true
+    try {
+      event()
+    } finally {
+      this.inScope = held
+    }
+  }
+
+  /** Everything read was delivered: what the callbacks answered is written, and reading goes on. */
+  private drained (): void {
+    if (!this.alive || this.destroyed) return
+    fromEventLoop(() => {
+      this.sendPendingData()
+      // A close that waited for these callbacks may have nothing left to write that would report it.
+      this.maybeNotifyGracefulClose()
+      this.resumeReading()
+    })
   }
 
   private receiveBytes (bytes: Uint8Array): void {
     const e = engine()
     const pointer = e.copyIn(bytes)
     this.receiveError = undefined
-    const result = e.exports.h2_recv(this.pointer, pointer, bytes.length)
-    e.release(pointer)
-    // A stream is closed as its RST_STREAM goes out, so the set is emptied only once what answers these bytes is written.
+    let result: number
+    this.receiving = true
+    try {
+      result = e.exports.h2_recv(this.pointer, pointer, bytes.length)
+    } finally {
+      this.receiving = false
+      e.release(pointer)
+    }
     if (result >= 0) {
-      if (!this.destroyed && this.alive) this.sendPendingData()
-      this.opening.clear()
+      // Callbacks that were delivered are answered by what drained() writes.
+      if (!this.destroyed && this.alive && !this.turns.active) this.sendPendingData()
       return
     }
-    this.opening.clear()
     const custom = this.receiveError
-    run(() => callbacks.error!.call(this, result, custom ?? null), undefined)
+    this.turns.deliver(() => { run(() => callbacks.error!.call(this, result, custom ?? null), undefined) })
   }
 
   /** Writes everything nghttp2 has to send to the socket; 1 when a write is already in progress. */
@@ -498,7 +615,8 @@ export class SessionHandle {
     if (this.sending) return 1
     this.sending = true
     const e = engine()
-    const chunks: Uint8Array[] = []
+    const chunks = this.unwritten.splice(0)
+    this.closedWhileSending = false
     const out = e.alloc(4)
     for (;;) {
       const length = e.exports.h2_send(this.pointer, out)
@@ -512,6 +630,17 @@ export class SessionHandle {
       this.clearOutgoing(UV_ECANCELED)
       return 0
     }
+    // Node runs the ticks of a close before it goes on gathering, so a GOAWAY sent as a response finishes leaves in the
+    // same write as its end. Here the write waits for them.
+    if (this.closedWhileSending && !this.closing && chunks.length > 0) {
+      this.unwritten = chunks
+      this.sending = false
+      this.writeScheduled = true
+      setImmediate(() => {
+        if (this.alive && this.writeScheduled) fromEventLoop(() => { this.sendPendingData() })
+      })
+      return 0
+    }
     if (chunks.length === 0) {
       this.clearOutgoing(0)
       return 0
@@ -519,6 +648,7 @@ export class SessionHandle {
     this.chunksSentSinceLastWrite++
     this.writeInProgress = true
     const buffer = chunks.length === 1 ? Buffer.from(chunks[0]!.buffer, chunks[0]!.byteOffset, chunks[0]!.byteLength) : Buffer.concat(chunks)
+    this.bytesWritten += buffer.length
     let room = true
     let sync = true
     let syncStatus: number | undefined
@@ -545,7 +675,13 @@ export class SessionHandle {
 
   private clearOutgoing (status: number): void {
     this.sending = false
-    for (const done of this.written.splice(0)) fromEventLoop(() => { done(status < 0 ? status : 0) })
+    const finished = this.written.splice(0)
+    if (finished.length > 0) {
+      const report = (): void => { for (const done of finished) fromEventLoop(() => { done(status < 0 ? status : 0) }) }
+      // Node completes a write to a stream that is not a socket on a later turn, so a 'drain' cannot precede its reader.
+      if (typeof this.socket?.setNoDelay === 'function') report()
+      else setImmediate(report)
+    }
     if (this.pendingRst.length > 0) {
       const pending = this.pendingRst.splice(0)
       this.sendPendingData()
@@ -566,7 +702,7 @@ export class SessionHandle {
   }
 
   private resumeReading (): void {
-    if (this.readingStopped && !this.writeInProgress && this.alive && engine().exports.h2_want_read(this.pointer)) this.startReading()
+    if (this.readingStopped && !this.writeInProgress && !this.turns.active && this.alive && engine().exports.h2_want_read(this.pointer)) this.startReading()
   }
 
   private stopReading (): void {
@@ -619,13 +755,15 @@ export class SessionHandle {
       this.socket.removeListener('data', this.onSocketData)
     }
     this.destroyed = true
+    this.turns.clear()
+    this.recordStatistics()
     if (!this.writeInProgress || this.socket === undefined) this.finish()
     for (const ping of this.pings.splice(0)) setImmediate(() => { fromEventLoop(() => { ping.callback(false, 0, undefined) }) })
   }
 
   hasPendingData (): boolean {
     if (!this.alive) return false
-    return engine().exports.h2_want_write(this.pointer) !== 0 || engine().exports.h2_want_read(this.pointer) !== 0
+    return this.turns.pending || this.unwritten.length > 0 || engine().exports.h2_want_write(this.pointer) !== 0 || engine().exports.h2_want_read(this.pointer) !== 0
   }
 
   setGracefulClose (): void { this.gracefulClose = true }
@@ -769,9 +907,8 @@ export class SessionHandle {
       return 0
     }
     const max = engine().exports.h2_local_setting(this.pointer, 3) >>> 0
-    if (this.streams.size < max && this.hasMemory(STREAM_BYTES)) {
+    if (this.streams.size - this.closesWaiting < max && this.hasMemory(STREAM_BYTES)) {
       this.rejectedStreams = 0
-      this.opening.add(id)
       new StreamHandle(this, id, category)
       return 0
     }
@@ -799,33 +936,39 @@ export class SessionHandle {
   /** Nonzero ends the session with an error. */
   onFrameReceive (type: number, flags: number, id: number, length: number): number {
     const stream = this.streams.get(id)
+    this.framesReceived++
     if (type === FRAME_DATA) {
-      if (stream !== undefined && !stream.destroyed && (flags & FLAG_END_STREAM) !== 0) stream.emitRead(UV_EOF)
+      if (stream !== undefined && !stream.destroyed && (flags & FLAG_END_STREAM) !== 0) this.emit(() => { stream.emitRead(UV_EOF) }, stream.frame)
       else if (length === 0 && this.tooManyInvalid()) return 1
       return 0
     }
     if ((type === FRAME_HEADERS || type === FRAME_PUSH_PROMISE) && stream !== undefined && !stream.destroyed) {
       const { headers, sensitive } = stream.takeHeaders()
-      run(() => callbacks.headers!.call(this, stream, id, stream.category, flags, headers, sensitive), undefined)
+      const { category } = stream
+      this.emit(() => {
+        if (!stream.destroyed) run(() => callbacks.headers!.call(this, stream, id, category, flags, headers, sensitive), undefined)
+      }, stream.frame)
     }
     return 0
   }
 
   onGoaway (code: number, lastStreamId: number, data: Buffer | undefined): void {
-    run(() => callbacks.goaway!.call(this, code, lastStreamId, data), undefined)
+    this.emit(() => { run(() => callbacks.goaway!.call(this, code, lastStreamId, data), undefined) })
   }
 
   onPing (ack: boolean, payload: Buffer): void {
     if (ack) {
-      const ping = this.pings.shift()
-      if (ping === undefined) {
-        run(() => callbacks.error!.call(this, ERR_PROTO, null), undefined)
-        return
-      }
-      fromEventLoop(() => { ping.callback(true, performance.now() - ping.start, payload) })
+      // In nanoseconds, as Node records it.
+      const sent = this.pings[0]?.start
+      if (sent !== undefined) this.pingRTT = Math.round((performance.now() - sent) * 1e6)
+      this.emit(() => {
+        const ping = this.pings.shift()
+        if (ping === undefined) run(() => callbacks.error!.call(this, ERR_PROTO, null), undefined)
+        else fromEventLoop(() => { ping.callback(true, performance.now() - ping.start, payload) })
+      })
       return
     }
-    if ((this.fields[kBitfield]! & STATE_HAS_PING_LISTENERS) !== 0) run(() => callbacks.ping!.call(this, payload), undefined)
+    if ((this.fields[kBitfield]! & STATE_HAS_PING_LISTENERS) !== 0) this.emit(() => { run(() => callbacks.ping!.call(this, payload), undefined) })
   }
 
   onSettings (ack: boolean, pairs: Array<[number, number]>): void {
@@ -836,35 +979,36 @@ export class SessionHandle {
         const held = this.customRemote.find((entry) => entry.id === id)
         if (held !== undefined) { held.value = value; held.unset = false }
       }
-      if ((this.fields[kBitfield]! & STATE_HAS_REMOTE_SETTINGS_LISTENERS) !== 0) run(() => callbacks.settings!.call(this), undefined)
+      if ((this.fields[kBitfield]! & STATE_HAS_REMOTE_SETTINGS_LISTENERS) !== 0) {
+        this.emit(() => { run(() => callbacks.settings!.call(this), undefined) })
+      }
       return
     }
-    const pending = this.pendingSettings.shift()
-    if (pending === undefined) {
-      run(() => callbacks.error!.call(this, ERR_PROTO, null), undefined)
-      return
-    }
-    fromEventLoop(() => { pending.callback(true, performance.now() - pending.start) })
+    this.emit(() => {
+      const pending = this.pendingSettings.shift()
+      if (pending === undefined) run(() => callbacks.error!.call(this, ERR_PROTO, null), undefined)
+      else fromEventLoop(() => { pending.callback(true, performance.now() - pending.start) })
+    })
   }
 
   onPriority (id: number, parent: number, weight: number, exclusive: boolean): void {
     if (this.fields[kSessionPriorityListenerCount] === 0) return
-    run(() => callbacks.priority!.call(this, id, parent, weight, exclusive), undefined)
+    this.emit(() => { run(() => callbacks.priority!.call(this, id, parent, weight, exclusive), undefined) })
   }
 
   onAltSvc (id: number, origin: string, value: string): void {
     if ((this.fields[kBitfield]! & STATE_HAS_ALTSVC_LISTENERS) === 0) return
-    run(() => callbacks.altsvc!.call(this, id, origin, value), undefined)
+    this.emit(() => { run(() => callbacks.altsvc!.call(this, id, origin, value), undefined) })
   }
 
   onOrigin (origins: string[]): void {
-    run(() => callbacks.origin!.call(this, origins), undefined)
+    this.emit(() => { run(() => callbacks.origin!.call(this, origins), undefined) })
   }
 
   onInvalidFrame (code: number): number {
     if (this.tooManyInvalid()) return 1
     if (code < ERR_FATAL || code === ERR_STREAM_CLOSED || code === ERR_PROTO) {
-      run(() => callbacks.error!.call(this, code, null), undefined)
+      this.emit(() => { run(() => callbacks.error!.call(this, code, null), undefined) })
     }
     return 0
   }
@@ -875,31 +1019,44 @@ export class SessionHandle {
       if (stream !== undefined && !stream.destroyed) stream.clearHeaders()
       if (type !== FRAME_GOAWAY) return
     }
-    run(() => callbacks.frameError!.call(this, id, type, translateError(code)), undefined)
+    this.emit(() => { run(() => callbacks.frameError!.call(this, id, type, translateError(code)), undefined) })
   }
 
   onStreamClose (id: number, code: number): void {
     const stream = this.streams.get(id)
     if (stream === undefined || stream.destroyed) return
     const close = (): void => {
+      if (stream.destroyed) return
       const answer = run(() => callbacks.streamClose!.call(stream, code), false as unknown)
       if (answer === false || answer === undefined) stream.destroy()
     }
-    // Node's ticks run between the frames of one packet, so a stream reset right after it was opened still reaches its
-    // 'stream' handler first. Here the handler is a queued tick, and the close takes its turn after it.
-    if (this.opening.has(id)) nextTick(close)
-    else close()
+    // A reset the app asked for closes at once, and drops what still waits for the stream, as nghttp2 would.
+    if (!this.receiving && (code !== 0 || !this.turns.pending)) {
+      if (this.sending) this.closedWhileSending = true
+      close()
+      return
+    }
+    this.closesWaiting++
+    this.turns.deliver(() => {
+      this.closesWaiting--
+      fromEventLoop(close, stream.frame)
+    })
   }
 
   onDataChunk (id: number, data: Uint8Array): void {
     const stream = this.streams.get(id)
     if (stream === undefined || stream.destroyed) return
-    stream.emitRead(data.length, data)
-    stream.received(id, data.length)
+    stream.countReceived(data.length)
+    // The window opens again as the chunk is delivered, so what waits for its turn still counts against it.
+    this.emit(() => {
+      if (stream.destroyed) return
+      stream.emitRead(data.length, data)
+      stream.received(id, data.length)
+    }, stream.frame)
   }
 
   onError (code: number): void {
-    if (code === ERR_SETTINGS_EXPECTED) run(() => callbacks.error!.call(this, ERR_PROTO, null), undefined)
+    if (code === ERR_SETTINGS_EXPECTED) this.emit(() => { run(() => callbacks.error!.call(this, ERR_PROTO, null), undefined) })
   }
 
   dataRead (id: number, target: number, length: number, flags: number): number {
@@ -957,7 +1114,7 @@ setNghttp2Host({
   },
   on_invalid_frame: (user, code) => session(user!).onInvalidFrame(code!),
   on_frame_not_send: (user, id, type, code) => { session(user!).onFrameNotSent(id!, type!, code!); return undefined },
-  on_frame_send: () => undefined,
+  on_frame_send: (user) => { session(user!).framesSent++; return undefined },
   on_stream_close: (user, id, code) => { session(user!).onStreamClose(id!, code! >>> 0); return undefined },
   on_data_chunk: (user, id, data, length) => { session(user!).onDataChunk(id!, engine().bytes(data!, length!)); return undefined },
   on_error: (user, code) => { session(user!).onError(code!); return undefined },

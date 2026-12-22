@@ -19,7 +19,9 @@ const files: Record<string, string> = {
   'b.test.js': 'const x = 1\n',
   'c.test.js': "const { test, describe, it } = require('node:test')\ndescribe('grp', () => { it('ok', () => {}); it('bad', () => { throw new Error('boom') }) })\ntest.skip('later')\ntest.todo('one day', () => { throw new Error('nope') })\ntest('sub', async (t) => { await t.test('inner', () => { require('node:assert').strictEqual(1, 2) }) })\n",
   'd.test.js': "throw new Error('load fail')\n",
-  'e.test.mjs': "import { test } from 'node:test'\ntest('esm', () => {})\n"
+  'e.test.mjs': "import { test } from 'node:test'\ntest('esm', () => {})\n",
+  'setup.mjs': 'globalThis.preloaded = true\n',
+  'f.test.js': "const { test } = require('node:test')\ntest('waits', async () => { await null; await test('after an await', () => { require('node:assert').ok(globalThis.preloaded) }) })\ntest('other', () => {})\n"
 }
 
 let disk: RealDiskFs
@@ -67,7 +69,7 @@ const LINES = `(source) => new Promise((done) => {
   const lines = []
   source.on('data', ({ type, data }) => {
     if (type === 'test:stderr') return
-    const name = String(data.name ?? data.message ?? data.count ?? '').replace(/^.*?([a-e]\\.test\\.m?js)$/, '$1')
+    const name = String(data.name ?? data.message ?? data.count ?? '').replace(/^.*?([a-f]\\.test\\.m?js)$/, '$1')
     if (type === 'test:diagnostic' && name.startsWith('duration_ms')) return
     const error = data.details?.error
     lines.push([type.slice(5), data.nesting, name, data.testNumber, data.skip, data.todo, error?.failureType, error?.exitCode, error?.cause?.message?.split('\\n')[0], data.counts && JSON.stringify(data.counts), data.success].filter((one) => one !== undefined).join('|'))
@@ -102,6 +104,11 @@ describe('run() beside Node', () => {
 
   it('only, and a shard, in isolation process', async () => {
     const options = { files: list, only: true, shard: { index: 1, total: 2 } }
+    expect(await shimLines(options)).toEqual(nodeLines(options))
+  }, 30_000)
+
+  it('preloads and filters by execArgv, and keeps a test made after an await under its test', async () => {
+    const options = { files: ['f.test.js'], execArgv: ['--import', './setup.mjs', '--test-name-pattern=waits', '--test-name-pattern=after'] }
     expect(await shimLines(options)).toEqual(nodeLines(options))
   }, 30_000)
 

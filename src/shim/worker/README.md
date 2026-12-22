@@ -29,10 +29,12 @@ carried across the page -> host hop: a compiled `WebAssembly.Module` does not su
 whatever started it (ADR-0046's amendment), so `thread.ts`'s `Worker` never asks for a host
 connection at all.
 
-**A page that waits** (`page-wait.ts`, `spares.ts`, `spare-slot.ts`, put in place of `Atomics.wait` by
+**A page that waits** (`page-wait.ts`, `thread-maker.ts`, `spares.ts`, `spare-slot.ts`, put in place of `Atomics.wait` by
 [`../polyfills/atomics-wait.ts`](../polyfills/atomics-wait.ts)). A page's main thread may not block, so the wait spins and
-the page is stopped, as Node's main thread is. A Web Worker starts only through its maker's event loop: a bundle that both
-waits and imports `worker_threads` is held until a spare Worker is up, and each `new Worker` takes it and starts another.
+the page is stopped, as Node's main thread is. A Web Worker starts only through its maker's event loop, so a
+bundle that both waits and imports `worker_threads` has its threads made by a small Worker of its own (`thread-maker.ts`),
+whose loop nothing holds, and is held until that is up: any number of threads made in one turn, or right after another wait,
+run while the page waits. The page holds each as a `LinkedWorker` (`linked-worker.ts`), which relays to the Web Worker.
 A thread's `orivon.*` calls are served by that same stopped loop, so the thread also files each request in shared memory
 that the spin reads, and `orivon.fs` is answered there from the page's synchronous twin (a file it opens is held by the
 page's blocking side). What has no synchronous form waits for the page: the network, a `FileHandle`'s streams, a file
@@ -136,6 +138,13 @@ channel (no `'message'` or `'disconnect'` listener, or the channel closed) and n
 fetch, `orivon.*` call or open handle is pending, it emits
 `'beforeExit'`, then `'exit'`, and ends with code 0. Scheduling that must not keep it alive uses
 the unwrapped `setTimeout` that `trackScope` returns.
+
+**What holds a forked child or a thread** is one count, its `Liveness`, published under `FORK_LIVENESS_SYMBOL`.
+It takes a reference for a pending timer, immediate or `fetch`; an `orivon.*` call in flight; a socket or server until
+it closes or is unref'd (`../net/handle-ref.ts`, an open file holding nothing, as in Node); a referenced message port
+or `BroadcastChannel`; a `Worker`; the IPC channel while something listens on it; standard input while it is read; a
+watcher; and a `ChildProcess` (`../child-process/child-hold.ts`). The child ends two turns after the count reaches
+zero: Chromium reports a rejection nothing handled between one timer and the next, and Node's child exits 1 for it.
 
 **A child's timers are Node's objects** (`liveness.ts`): `setTimeout`, `setInterval` and `setImmediate`
 return a value with `ref`, `unref`, `hasRef`, `refresh` (timers) and `close`, which reports a number when

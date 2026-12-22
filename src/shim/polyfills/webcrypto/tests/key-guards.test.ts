@@ -12,6 +12,7 @@ const real = node.subtle as Subtle
 
 const data = Uint8Array.from({ length: 24 }, (_, at) => at + 1)
 const named = async (run: () => Promise<unknown>): Promise<string> => await run().then(() => 'resolved', (error: Error) => error.name)
+// orivon:locked-global -- a member forged on a test's own CryptoKey
 const forge = (key: CryptoKey, member: string, value: unknown): void => { Object.defineProperty(key, member, { value, configurable: true }) }
 
 afterEach(() => { vi.restoreAllMocks() })

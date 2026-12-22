@@ -364,7 +364,10 @@ export class ClientRequest extends Writable {
 function plainSocket (options: ResolvedRequestOptions, dial: NetDialFn): RequestSocket {
   const agentOptions = (options.agent as { options?: Record<string, unknown> } | null | undefined)?.options
   const { blockList } = { ...options.raw, ...agentOptions }
-  return new Socket({ [kDial]: dial, blockList }).connect({ host: options.host, port: options.port })
+  const { socketPath } = options.raw
+  const socket = new Socket({ [kDial]: dial, blockList })
+  // Node connects to a `socketPath` in place of the host and port.
+  return typeof socketPath === 'string' && socketPath !== '' ? socket.connect({ path: socketPath }) : socket.connect({ host: options.host, port: options.port })
 }
 
 export interface HttpModuleOptions {
