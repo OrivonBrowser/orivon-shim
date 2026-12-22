@@ -2,6 +2,7 @@
 
 import { Window as DomWindow } from 'happy-dom'
 import { describe, expect, it, vi } from 'vitest'
+import facts from '../../../scripts/data/electron-facts.json' with { type: 'json' }
 import { EventEmitter } from '../emitter.js'
 import type { PageHost, RealmGlobal } from '../seams.js'
 import { WebContents } from '../web-contents.js'
@@ -78,6 +79,17 @@ describe('webContents events: navigation', () => {
     expect(heard).toHaveBeenCalledTimes(1)
   })
 
+  it('emits the events of a first load in the order Electron does', async () => {
+    const { tasks, contents, document } = make()
+    document.title = 'first'
+    const recorded = facts.facts['contents-events'].load.map(([name]) => name as string)
+    const heard: string[] = []
+    for (const name of recorded) contents.on(name, () => { heard.push(name) })
+    await Promise.all([contents.loadURL('https://app.example/index.html'), tasks.drain()])
+    await tick()
+    expect(heard).toEqual(recorded)
+  })
+
   it('fires the navigation events of a load, and of a load that fails', async () => {
     const { tasks, contents, document } = make()
     document.title = 'Home'
@@ -89,8 +101,8 @@ describe('webContents events: navigation', () => {
     expect(heard).toEqual([
       ['did-start-navigation', 'https://app.example/index.html', false],
       ['did-navigate', 'https://app.example/index.html', 200],
-      ['dom-ready'],
-      ['page-title-updated', 'Home', true]
+      ['page-title-updated', 'Home', true],
+      ['dom-ready']
     ])
     heard.length = 0
     const refused = contents.loadURL('https://elsewhere.example/')

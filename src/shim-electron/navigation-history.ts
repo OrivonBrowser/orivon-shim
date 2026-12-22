@@ -139,7 +139,8 @@ export function createNavigationHistory (realm: () => RealmGlobal | undefined, s
   const getAllEntries = (): NavigationEntry[] => {
     watch()
     const current = page().navigation?.currentEntry
-    return (page().navigation?.entries?.() ?? [{ url: page().location?.href }]).map((entry, index) => ({
+    const shownEntries: readonly EntryLike[] = page().navigation?.entries?.() ?? [{ url: page().location?.href ?? null }]
+    return shownEntries.map((entry, index) => ({
       url: appAddress(String(entry.url ?? '')),
       title: index === (current?.index ?? 0) ? page().document?.title ?? '' : titles.get(entry.key ?? '') ?? ''
     }))

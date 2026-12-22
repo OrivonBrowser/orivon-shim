@@ -144,7 +144,7 @@ export interface LoadTarget {
   open: () => void
   /** Called as the first load begins, before any script of a held page runs. */
   starting?: (() => void) | undefined
-  /** Called after `dom-ready` has been emitted. */
+  /** Called just before `dom-ready` is emitted: what the parsed document says of itself comes first. */
   ready?: (() => void) | undefined
 }
 
@@ -240,8 +240,8 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     await page.whenDomReady()
     target.open()
     navigated(url)
-    fire(contents, 'dom-ready')
     target.ready?.()
+    fire(contents, 'dom-ready')
     await page.whenPainted()
     fire(seat.window(), 'ready-to-show')
     await page.whenLoaded()
@@ -267,8 +267,8 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     await nextTask()
     if (inPlace) fire(contents, 'did-navigate-in-page', url, true, frame.processId, frame.routingId)
     else navigated(url)
-    fire(contents, 'dom-ready')
     target.ready?.()
+    fire(contents, 'dom-ready')
     finish()
   }
 

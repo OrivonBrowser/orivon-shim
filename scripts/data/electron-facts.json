@@ -2,6 +2,68 @@
   "electron": "44.9.3",
   "platform": "linux",
   "facts": {
+    "contents-events": {
+      "load": [
+        [
+          "did-start-loading"
+        ],
+        [
+          "did-start-navigation",
+          "<address>",
+          false
+        ],
+        [
+          "did-frame-navigate",
+          "<address>",
+          "OK"
+        ],
+        [
+          "did-navigate",
+          "<address>",
+          200
+        ],
+        [
+          "page-title-updated",
+          "first",
+          true
+        ],
+        [
+          "dom-ready"
+        ],
+        [
+          "did-finish-load"
+        ],
+        [
+          "did-stop-loading"
+        ]
+      ],
+      "inPage": [
+        "did-start-loading",
+        "did-start-navigation",
+        "did-navigate-in-page",
+        "did-stop-loading"
+      ],
+      "console": [
+        [
+          "warning",
+          2,
+          "%cElectron Security Warning (Insecure Content-Security-Policy) font-weight: bold; This renderer process has either no Content Security\n  Policy set or a policy with \"unsafe-eval\" enabled. This exposes users of\n  this app to unnecessary security risks.\n\nFor more information and help, consult\nhttps://electronjs.org/docs/tutorial/security.\nThis warning will not show up\nonce the app is packaged."
+        ],
+        [
+          "warning",
+          2,
+          "w 2"
+        ]
+      ],
+      "entry": {
+        "keys": [
+          "pageState",
+          "title",
+          "url"
+        ],
+        "title": "first"
+      }
+    },
     "linux-names": {
       "types": {
         "clipboard.readHTML": "undefined",
