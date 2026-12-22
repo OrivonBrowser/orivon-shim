@@ -7,13 +7,21 @@ export const ABOUT = 'Schemes of the desktop app'
 
 /** The rows of its members. */
 export const MEMBERS: readonly SupportRow[] = [
-  ...of('protocol')('inert', 'handle', 'Does nothing: Orivon serves the site\'s own files. The handler is kept and never called, so the scheme is ' +
-    'not served and a request to it fails.', 'does nothing: {0}:// is not served'),
-  ...of('protocol')('inert', 'registerSchemesAsPrivileged unhandle', 'Do nothing: Orivon serves the site\'s own files, and no scheme of the app\'s.',
-    'does nothing: a scheme of the app\'s is not served'),
-  ...of('protocol')('different', 'isProtocolHandled', 'Answers whether `handle` was given the scheme, though nothing serves it.', 'true for a scheme ' +
-    'given to handle; nothing serves it'),
-  ...of('protocol')('throws', 'registerFileProtocol registerBufferProtocol registerStringProtocol registerHttpProtocol registerStreamProtocol ' +
+  ...of('protocol')('different', 'handle', 'The handler answers the pages\' `fetch` and `XMLHttpRequest`, the elements that load an address (`img`, `video`, ' +
+    '`audio`, `source`, `track`, `iframe`, `script`, `link`, `embed`, their `src`, `href`, `srcset` and `poster`), `net.fetch`, `session.fetch` and ' +
+    'a `webRequest` redirect. An element is given a `blob:` of the whole answer (media plays once it has all come), and reads back the address the ' +
+    'page wrote. A window that loads an address of the scheme, and a link, `location` or a reload of the page it shows, runs the handler\'s document ' +
+    'in a frame of the Web3site with the preload and its scripts, at the address\'s path on the Web3site\'s origin (`location.protocol` and ' +
+    '`location.origin` are the Web3site\'s), with the handler answering its `fetch` of its own paths. A file whose bytes are the Web3site\'s own at ' +
+    'that path loads from there, modules, `import()` and `url()` included; a classic script made at run time or inline is evaluated (top-level `let` ' +
+    'is its own), a stylesheet or image made at run time is put in as `<style>` or `data:`, and a module made at run time does not run unless it ' +
+    'imports nothing. A form that posts is not sent, and a worker\'s script of a scheme address is not served. `handle` of `http`, `https` or ' +
+    '`file` intercepts it, never the site\'s own origin, which the site serves.', 'a served page has the Web3site\'s origin'),
+  ...of('protocol')('different', 'registerSchemesAsPrivileged', 'Does nothing before `ready`, and throws after it as Electron does: every scheme is ' +
+    'served the same, so no privilege changes what a page may do with it.', 'privileges change nothing'),
+  ...of('protocol')('works', 'unhandle isProtocolHandled isProtocolRegistered isProtocolIntercepted unregisterProtocol uninterceptProtocol', '', ''),
+  ...of('protocol')('different', 'registerFileProtocol registerBufferProtocol registerStringProtocol registerHttpProtocol registerStreamProtocol ' +
     'interceptFileProtocol interceptBufferProtocol interceptStringProtocol interceptHttpProtocol interceptStreamProtocol',
-    'Throw an error that names the function: a page cannot serve or intercept a scheme.', 'throws: a page cannot serve a scheme')
+    'The callback\'s answer is served as a handler of `protocol.handle` is, with the same reach. `registerHttpProtocol` sends the address the ' +
+    'callback names over `net.fetch`; an `uploadData` of a file or a blob is not read.', 'served as protocol.handle is')
 ]

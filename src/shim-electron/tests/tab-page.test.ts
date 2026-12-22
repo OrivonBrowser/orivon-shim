@@ -1,0 +1,96 @@
+// The first window of an app with more than one page: its pages run in a frame over the tab, started by the boot and
+// joined to the tab's runtime, in a document of the test DOM per page. What only a browser shows (that the frame
+// loads its address, layout, focus, the history) is measured in one, not here.
+
+import { afterEach, describe, expect, it } from 'vitest'
+import type { BootConfig } from '../boot-contract.js'
+import { RUNTIME_GLOBAL } from '../seams.js'
+import { until, type HeldPage } from './support/held-page.js'
+import { frameOf, joinFrame, loadFrame, openTab, type Site } from './support/hidden-page.js'
+
+const APP = '/orivon/app/.orivon/install/app'
+const CONFIG: BootConfig = {
+  schema: 1,
+  runtime: 'orivon-electron/runtime.js',
+  main: { url: 'orivon-electron/main.js', format: 'iife' },
+  preload: null,
+  pages: [{ path: 'static/main.html', hidden: false, require: true }, { path: 'static/login.html', hidden: false, require: true }],
+  processes: {},
+  dev: false,
+  files: null,
+  identity: { electron: '44.0.0', chrome: '146.0.0.0', identify: true },
+  appPath: APP,
+  mainDirname: `${APP}/build`
+}
+
+const page = (name: string): string => `<!doctype html><html><head><title>${name}</title><script type="orivon/held" data-orivon-type="classic">
+  const { ipcRenderer } = require('electron')
+  ipcRenderer.on('note', (event, text) => log('${name}: note ' + text))
+  ipcRenderer.send('hello', '${name}')
+</script></head><body></body></html>`
+
+const MAIN = `(() => {
+  const require = ${RUNTIME_GLOBAL}.runtime.require
+  const { app, BrowserWindow, ipcMain } = require('electron')
+  ipcMain.on('hello', (event, name) => log('main: hello ' + name + ' at ' + event.senderFrame.url))
+  app.whenReady().then(async () => {
+    const win = window.win = new BrowserWindow()
+    for (const name of ['did-start-loading', 'dom-ready', 'did-finish-load']) win.webContents.on(name, () => log('main: ' + name))
+    win.on('ready-to-show', () => log('main: ready-to-show'))
+    await win.loadFile('static/main.html')
+    log('main: loaded')
+  })
+})()`
+
+const opened: HeldPage[] = []
+afterEach(async () => { for (const each of opened.splice(0)) await each.close() })
+
+interface Win { loadFile: (path: string) => Promise<void>, webContents: { getURL: () => string, send: (channel: string, value: string) => void } }
+
+const hellos = (log: readonly string[]): string[] => log.filter((line) => line.startsWith('main: hello'))
+const events = (log: readonly string[]): string[] => log.filter((line) => !line.startsWith('main: hello'))
+
+/** The frame's next document, as a browser gives it after a navigation of the same element. */
+const nextDocument = async (site: Site, tab: HeldPage, path: string, html: string): Promise<HeldPage> =>
+  await joinFrame(site, tab, frameOf(tab, 1) as Element, `http://site.test/${path}`, html)
+
+describe('the first window of an app with two pages', () => {
+  it('runs each page in a frame over the tab, and follows a load and a navigation of the page\'s own', async () => {
+    const app: Site = { config: CONFIG, files: { 'orivon-electron/main.js': MAIN }, log: [], pages: opened }
+    const { log } = app
+    const tab = await openTab(app, '<!doctype html><html><head><title>shell</title></head><body></body></html>')
+    await loadFrame(app, tab, 1, page('main'))
+    await until('the first load', () => log.includes('main: loaded'))
+    const element = frameOf(tab, 1) as HTMLIFrameElement
+    expect(element.getAttribute('src')).toBe('http://site.test/static/main.html')
+    expect(element.style.getPropertyValue('width')).toBe('100%')
+    expect(element.getAttribute('allow')).toContain('camera')
+    // The events of the load in their order; the page's message is its own task, before or after `dom-ready`.
+    expect(events(log)).toEqual(['main: did-start-loading', 'main: dom-ready', 'main: ready-to-show', 'main: did-finish-load', 'main: loaded'])
+    expect(hellos(log)).toEqual([`main: hello main at file://${APP}/static/main.html`])
+
+    log.length = 0
+    const win = (tab.view as unknown as { win: Win }).win
+    const second = win.loadFile('static/login.html')
+    await until('the new load', () => log.includes('main: did-start-loading'))
+    const login = await nextDocument(app, tab, 'static/login.html', page('login'))
+    await second
+    expect(win.webContents.getURL()).toBe(`file://${APP}/static/login.html`)
+    // `ready-to-show` is a window's once; the second page's messages name the new address.
+    expect(events(log)).toEqual(['main: did-start-loading', 'main: dom-ready', 'main: did-finish-load'])
+    expect(hellos(log)).toEqual([`main: hello login at file://${APP}/static/login.html`])
+
+    log.length = 0
+    login.fire(login.view, new login.view.Event('pagehide'))
+    await until('the leaving', () => log.includes('main: did-start-loading'))
+    await nextDocument(app, tab, 'static/main.html', page('main'))
+    await until('the page\'s own navigation', () => log.includes('main: did-finish-load'))
+    expect(win.webContents.getURL()).toBe(`file://${APP}/static/main.html`)
+
+    // What the gone page listened with is gone with it.
+    log.length = 0
+    win.webContents.send('note', 'once')
+    await until('the note', () => log.length > 0)
+    expect(log).toEqual(['main: note once'])
+  })
+})

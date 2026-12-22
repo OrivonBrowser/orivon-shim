@@ -230,14 +230,14 @@ describe('the first BrowserWindow', () => {
     expect([window.openDevTools(), window.closeDevTools(), window.toggleDevTools(), window.isDevToolsOpened()]).toEqual([undefined, undefined, undefined, false])
   })
 
-  it('never closes: close() and destroy() do nothing, and close and closed never fire', () => {
+  it('closes: close() asks, closed fires, and the window is gone', () => {
     const { BrowserWindow } = make()
     const window = new BrowserWindow()
     const fired: string[] = []
     window.on('close', () => { fired.push('close') }).on('closed', () => { fired.push('closed') })
     window.close()
     window.destroy()
-    expect([fired, window.isDestroyed(), BrowserWindow.getAllWindows()]).toEqual([[], false, [window]])
+    expect([fired, window.isDestroyed(), BrowserWindow.getAllWindows()]).toEqual([['close', 'closed'], true, []])
   })
 
   it('is found by the statics: every window, the focused one, by webContents, by id', () => {
@@ -253,7 +253,7 @@ describe('the first BrowserWindow', () => {
   it('is the tab whatever address it loads, and its webContents loads without it', async () => {
     const withWindow = make({ config: THREE_PAGES })
     const window = new withWindow.BrowserWindow()
-    await Promise.all([window.loadURL(`file://${APP}/static/worker.html`), withWindow.tasks.drain()])
+    await Promise.all([window.loadURL(`file://${APP}/index.html`), withWindow.tasks.drain()])
     expect(withWindow.env.page.held).toBe(false)
 
     const alone = make()
@@ -304,7 +304,7 @@ describe('a later BrowserWindow, with several pages', () => {
 
   it('has for its page only one listed hidden: a later page that is not is none a window can load', async () => {
     const shown = { path: 'preferences.html', hidden: false, require: false }
-    const { frames, BrowserWindow } = make({ config: { ...THREE_PAGES, pages: [...ONE_PAGE.pages, shown, ...THREE_PAGES.pages.slice(1)] } })
+    const { frames, BrowserWindow } = make({ config: { ...THREE_PAGES, pageFrames: false, pages: [...ONE_PAGE.pages, shown, ...THREE_PAGES.pages.slice(1)] } })
     void new BrowserWindow()
     const preferences = new BrowserWindow({ title: 'Preferences' })
     const refused = await preferences.loadURL('app://bundle/preferences.html').then(() => undefined, (error: unknown) => error as { name: string, reason: string, message: string })
@@ -313,7 +313,7 @@ describe('a later BrowserWindow, with several pages', () => {
     expect(frames).toEqual([])
 
     // With no page listed hidden, a second window has none at all, as with one page.
-    const none = make({ config: { ...ONE_PAGE, pages: [...ONE_PAGE.pages, shown] } })
+    const none = make({ config: { ...ONE_PAGE, pageFrames: false, pages: [...ONE_PAGE.pages, shown] } })
     void new none.BrowserWindow()
     expect(() => new none.BrowserWindow({ title: 'Preferences' })).toThrow("window 2 ('Preferences') cannot open")
   })
@@ -418,7 +418,8 @@ describe('a later BrowserWindow, with several pages', () => {
     // A realm that names no element is matched by its page, the window that has waited longest first.
     expect(windows.adopt(realm(null)).window).toBe(second)
     expect(windows.adopt(realm(frames[2])).window).toBe(fourth)
-    expect(() => windows.adopt(realm(frames[2]))).toThrow('no window that loaded that page is waiting')
+    // A frame's next document, after a reload or a navigation of its page's own, is that window's page again.
+    expect(windows.adopt(realm(frames[2])).window).toBe(fourth)
   })
 
   it('refuses a frame no window is waiting for', () => {

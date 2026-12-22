@@ -1,0 +1,257 @@
+// The document of an address a handler of `protocol` serves and no listed page has: the handler's HTML, put into a
+// frame of the site at the address's path, with the runtime, the preload and then the page's own scripts.
+//
+// The frame first loads an empty `blob:` document and is then written by the tab, which gives it the tab's origin, a
+// URL whose path, query and hash are the address's, and a navigation history of its own, so relative and
+// root-absolute addresses resolve against the site's files and a link, `location` or a reload can be caught. The
+// site's policy runs no inline or `blob:` script, so:
+//
+// - a script (or a stylesheet, image, font) whose bytes are a file of the site is loaded from the site, at that file's
+//   path, so that modules, `import()`, `url()` and `@import` work as in any page;
+// - a classic script the handler makes at run time, and an inline one, is evaluated (the policy allows `eval`), so
+//   its top-level `let` and `const` are its own;
+// - a module the handler makes at run time, and an inline module that imports, cannot run;
+// - any other resource the handler makes at run time is given to its element as `data:`, a stylesheet as a `<style>`.
+//
+// The page's `fetch` and `XMLHttpRequest` of its own paths ask the handler, under the address the app knows.
+
+import { loadBundle, createPageHost, freshScript } from './page-hold.js'
+import { netErrorCode } from './protocol-callbacks.js'
+import { openToSchemes, type SchemeRealm } from './scheme-fetch.js'
+import { typeOfPath } from './file-response.js'
+import type { SchemeTable } from './protocol.js'
+import { HELD_KIND_ATTRIBUTE, HELD_SCRIPT_TYPE, RUNTIME_GLOBAL, type BootEnv, type BootStep, type RealmGlobal, type RuntimeEnv } from './seams.js'
+import { installPageRequire } from './require.js'
+import { APP_ADDRESS, type PageWindow } from './window-load.js'
+
+/** A served document the tab is about to put in a frame. */
+export interface ServedDocument {
+  readonly url: string
+  readonly status: number
+  readonly statusText: string
+  /** Puts the document in `frame`, which has loaded its empty document, and boots it. */
+  readonly write: (frame: HTMLIFrameElement) => Promise<void>
+  /** Hears the frame's navigations from here on; `go` is given the app's address of one the frame must not do itself. */
+  readonly watch: (frame: HTMLIFrameElement, go: (address: string) => void) => void
+}
+
+export interface ServedPages {
+  /** Rejects as Electron's `loadURL` does when the handler answers no document. */
+  load: (url: string, schemes: SchemeTable) => Promise<ServedDocument>
+}
+
+const STATUS_TEXT: Readonly<Record<number, string>> = {
+  200: 'OK', 201: 'Created', 204: 'No Content', 403: 'Forbidden', 404: 'Not Found', 500: 'Internal Server Error', 503: 'Service Unavailable'
+}
+const RUNNABLE = /^(|text\/javascript|application\/javascript|module)$/i
+const RESOURCES = 'img[src], img[srcset], source[src], source[srcset], video[src], video[poster], audio[src], track[src], input[type=image][src], link[href]'
+
+/** What Electron's `loadURL` rejects with, and what `did-fail-load` is told. */
+function loadError (url: string, error: unknown): Error {
+  const name = /net::(ERR_\w+)/.exec((error as { message?: string } | null)?.message ?? '')?.[1] ?? 'ERR_UNEXPECTED'
+  const errno = netErrorCode(name)
+  return Object.assign(new Error(`${name} (${String(errno)}) loading '${url}'`), { errno, code: name, url })
+}
+
+const sameBytes = (one: Uint8Array, two: Uint8Array): boolean => one.length === two.length && one.every((byte, at) => byte === two[at])
+
+function dataUrl (bytes: Uint8Array, type: string): string {
+  let text = ''
+  for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000))
+  return `data:${type.split(';')[0] ?? ''};base64,${btoa(text)}`
+}
+
+/** `env` is the tab's: its realm, its config and its `orivon`. */
+export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedPages {
+  const tab = env.global
+  const config = env.config
+
+  const load = async (address: string, schemes: SchemeTable): Promise<ServedDocument> => {
+    const url = new URL(address)
+    let answer: Response
+    let html: string
+    try {
+      answer = await schemes.serve(new Request(address))
+      html = await answer.text()
+    } catch (error) { throw loadError(address, error) }
+    const at = new URL(answer.url === '' ? address : answer.url)
+    const site = new URL(tab.location?.href ?? '').origin
+    const appOrigin = `${at.protocol}//${at.host}`
+    // An address of a host alone (`app://-`) has no path: it is the root.
+    const toSite = (given: URL): string => (given.pathname || '/') + given.search + given.hash
+    const toApp = (href: string): string => {
+      const given = new URL(href)
+      return given.origin === site ? appOrigin + toSite(given) : given.href
+    }
+    const first = config?.pages[0]?.path.replace(/^(\.?\/)+/, '') ?? ''
+    const folder = first.includes('/') ? `/${first.slice(0, first.lastIndexOf('/'))}` : ''
+    const fetchSite = async (path: string): Promise<Uint8Array | undefined> => {
+      try {
+        const found = await (tab as unknown as { fetch: typeof fetch }).fetch(site + path)
+        return found.ok ? new Uint8Array(await found.arrayBuffer()) : undefined
+      } catch { return undefined }
+    }
+
+    /** What an address of the document names: a file of the site with the same bytes, or bytes the handler made. */
+    const resolve = async (value: string, base: URL): Promise<{ path: string } | { bytes: Uint8Array, type: string } | undefined> => {
+      let to: URL
+      try { to = new URL(value, base) } catch { return undefined }
+      if (!schemes.handles(to)) return undefined
+      const given = await schemes.serve(new Request(to.href))
+      if (!given.ok) return undefined
+      const bytes = new Uint8Array(await given.arrayBuffer())
+      for (const path of new Set([to.pathname, folder + to.pathname])) {
+        const found = await fetchSite(path)
+        if (found !== undefined && sameBytes(found, bytes)) return { path: path + to.search + to.hash }
+      }
+      return { bytes, type: given.headers.get('content-type') ?? typeOfPath(to.pathname) }
+    }
+    const addressOf = async (value: string, base: URL): Promise<string> => {
+      const found = await resolve(value, base).catch(() => undefined)
+      if (found === undefined) return value
+      return 'path' in found ? found.path : dataUrl(found.bytes, found.type)
+    }
+    const rewriteCss = async (text: string, base: URL): Promise<string> => {
+      const found = [...text.matchAll(/url\(\s*(['"]?)(?!data:|#)([^'")]+)\1\s*\)/g)]
+      const addresses = await Promise.all(found.map(async (match) => await addressOf(match[2] ?? '', base)))
+      let index = 0
+      return text.replace(/url\(\s*(['"]?)(?!data:|#)([^'")]+)\1\s*\)/g, () => `url("${addresses[index++] ?? ''}")`)
+    }
+
+    const Parser = (tab as unknown as { DOMParser: typeof DOMParser }).DOMParser
+    const parsed = new Parser().parseFromString(html, 'text/html')
+    const declared = parsed.querySelector('base[href]')?.getAttribute('href')
+    const base = declared === null || declared === undefined ? at : new URL(declared, at)
+    for (const script of Array.from(parsed.querySelectorAll('script'))) {
+      const type = (script.getAttribute('type') ?? '').trim()
+      if (!RUNNABLE.test(type)) continue
+      script.setAttribute(HELD_KIND_ATTRIBUTE, type.toLowerCase() === 'module' ? 'module' : 'classic')
+      script.setAttribute('type', HELD_SCRIPT_TYPE)
+    }
+    await Promise.all(Array.from(parsed.querySelectorAll(RESOURCES), async (element) => {
+      const tag = element.localName
+      for (const name of ['src', 'poster', 'href', 'srcset']) {
+        const value = element.getAttribute(name)
+        if (value === null || (name === 'href') !== (tag === 'link')) continue
+        if (name === 'srcset') {
+          const parts = await Promise.all(value.split(',').map(async (part) => {
+            const [one = '', ...rest] = part.trim().split(/\s+/)
+            return [await addressOf(one, base), ...rest].join(' ')
+          }))
+          element.setAttribute(name, parts.join(', '))
+          continue
+        }
+        const found = await resolve(value, base).catch(() => undefined)
+        if (found === undefined) continue
+        if ('path' in found) element.setAttribute(name, found.path)
+        else if (tag === 'link' && /(^|\s)stylesheet(\s|$)/i.test(element.getAttribute('rel') ?? '')) {
+          const style = parsed.createElement('style')
+          style.textContent = await rewriteCss(new TextDecoder().decode(found.bytes), new URL(value, base))
+          element.replaceWith(style)
+        } else element.setAttribute(name, dataUrl(found.bytes, found.type))
+      }
+    }))
+    await Promise.all(Array.from(parsed.querySelectorAll('style'), async (style) => { style.textContent = await rewriteCss(style.textContent ?? '', base) }))
+    const doctype = parsed.doctype === null ? '' : '<!doctype html>'
+    const text = doctype + parsed.documentElement.outerHTML
+
+    /** Runs one held script of the frame's document, and resolves once it has run or failed. */
+    const runScript = (frame: PageWindow) => async (held: HTMLScriptElement): Promise<void> => {
+      const view = frame as unknown as Window & typeof globalThis
+      const document = view.document
+      const module = held.getAttribute(HELD_KIND_ATTRIBUTE) === 'module'
+      if (!module && held.hasAttribute('nomodule')) return
+      const src = held.getAttribute('src')
+      const fire = (type: 'load' | 'error'): void => { held.dispatchEvent(new view.Event(type)) }
+      const insert = async (): Promise<void> => {
+        const fresh = freshScript(document, held)
+        const ran = new Promise<void>((resolve) => {
+          for (const type of ['load', 'error']) fresh.addEventListener(type, () => { resolve() }, { once: true })
+        })
+        held.replaceWith(fresh)
+        await ran
+      }
+      const evaluate = (code: string, name: string): void => {
+        if (module && /^\s*(import[\s{*'"]|export[\s{*])|[;\n]\s*(import|export)[\s{*'"]/.test(code)) {
+          throw new Error(`${name} is a module the handler makes at run time, and it imports or exports: the Web3site's policy runs no such script.`)
+        }
+        Object.defineProperty(document, 'currentScript', { configurable: true, get: () => held })
+        try {
+          view.eval(`${module ? `(async () => {'use strict';${code}\n})()` : code}\n//# sourceURL=${name}`)
+        } finally { delete (document as { currentScript?: unknown }).currentScript }
+      }
+      try {
+        if (src === null) {
+          evaluate(held.textContent ?? '', `${toApp(view.location.href)}#inline`)
+          return
+        }
+        const to = new URL(src, base)
+        if (!schemes.handles(to)) {
+          await insert()
+          return
+        }
+        const found = await resolve(src, base)
+        if (found === undefined) {
+          fire('error')
+        } else if ('path' in found) {
+          held.setAttribute('src', found.path)
+          await insert()
+        } else {
+          evaluate(new TextDecoder().decode(found.bytes), to.href)
+          fire('load')
+        }
+      } catch (error) {
+        env.report(error)
+        fire('error')
+      }
+    }
+
+    const excluded = new URL(config?.runtime ?? '', `${site}/`).pathname.replace(/[^/]*$/, '')
+    const own = (to: URL): boolean => to.origin === site && !to.pathname.startsWith('/orivon') && !(excluded !== '/' && to.pathname.startsWith(excluded))
+    const mapped: SchemeTable = {
+      handles: (to) => own(to) || schemes.handles(to),
+      serve: async (request) => {
+        const to = new URL(request.url)
+        return await schemes.serve(own(to) ? new Request(toApp(to.href), request) : request)
+      },
+      onFirst: schemes.onFirst
+    }
+
+    const write = async (element: HTMLIFrameElement): Promise<void> => {
+      const frame = element.contentWindow as unknown as PageWindow & Record<PropertyKey, unknown>
+      const document = frame.document as Document
+      document.open()
+      frame.history?.replaceState(null, '', toSite(at))
+      openToSchemes(frame as unknown as SchemeRealm, mapped)
+      frame[APP_ADDRESS] = toApp
+      document.write(text)
+      document.close()
+      if (config === null) return
+      const base = { orivon: env.orivon, config, global: frame as unknown as RealmGlobal, task: env.task, report: env.report }
+      const page = createPageHost(base, { runScript: runScript(frame) })
+      const booted: BootEnv = { ...base, page }
+      ;(frame as unknown as RealmGlobal)[RUNTIME_GLOBAL] = { env: booted, runtime: null }
+      await loadBundle(frame as unknown as RealmGlobal, { url: config.runtime, format: 'iife' })
+      const runtime = (frame as unknown as RealmGlobal)[RUNTIME_GLOBAL]?.runtime
+      if (runtime === undefined || runtime === null) throw new Error(`${config.runtime} was evaluated in a served page and left no runtime.`)
+      await identity(booted)
+      if (config.pages[0]?.require === true) installPageRequire(frame as unknown as RealmGlobal, runtime)
+    }
+
+    const watch = (element: HTMLIFrameElement, go: (address: string) => void): void => {
+      const navigation = (element.contentWindow as unknown as { navigation?: EventTarget } | null)?.navigation
+      navigation?.addEventListener('navigate', (event) => {
+        const asked = event as Event & { destination: { url: string, sameDocument: boolean }, hashChange: boolean, downloadRequest: string | null }
+        if (asked.defaultPrevented || asked.destination.sameDocument || asked.hashChange || asked.downloadRequest !== null) return
+        const to = new URL(asked.destination.url)
+        if (to.origin !== site && !schemes.handles(to)) return
+        asked.preventDefault()
+        env.task(() => { go(toApp(to.href)) })
+      })
+    }
+
+    return { url: at.href, status: answer.status, statusText: answer.statusText === '' ? STATUS_TEXT[answer.status] ?? '' : answer.statusText, write, watch }
+  }
+
+  return { load }
+}

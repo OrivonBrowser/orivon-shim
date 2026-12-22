@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createDesktopCapturer, ID_PREFIX, UNUSED_STREAM_MS } from '../desktop-capturer.js'
+import { createNativeImage } from '../native-image.js'
+
+const images = createNativeImage({ readFile: () => undefined })
+/** A PNG of the canvas's size, which is what its `toDataURL` answers. */
+const pngUrl = (width: number, height: number): string => images.createFromBitmap(Buffer.alloc(width * height * 4, 255), { width, height }).toDataURL()
 
 interface FakeTrack { label: string, stop: ReturnType<typeof vi.fn> }
 
@@ -39,7 +44,7 @@ function fakes (display: () => Promise<MediaStream>, frame = { videoWidth: 1600,
         width: 0,
         height: 0,
         drawn,
-        toDataURL: vi.fn((type?: string) => `data:${type ?? 'image/png'};base64,${btoa('bytes')}`),
+        toDataURL: vi.fn(() => pngUrl(canvas.width, canvas.height)),
         getContext: () => ({ drawImage: (...args: unknown[]) => { drawn.push(args) } })
       }
       canvases.push(canvas)
@@ -48,9 +53,12 @@ function fakes (display: () => Promise<MediaStream>, frame = { videoWidth: 1600,
   } as unknown as Document
   return {
     f: { navigator, devices, getDisplayMedia, getUserMedia, canvases, videos },
-    env: { mediaDevices: devices, navigator: navigator as unknown as Parameters<typeof createDesktopCapturer>[0]['navigator'], document, random: (() => { let n = 0; return () => `id${++n}` })() }
+    env: { mediaDevices: devices, navigator: navigator as unknown as Parameters<typeof createDesktopCapturer>[0]['navigator'], document, images, random: (() => { let n = 0; return () => `id${++n}` })() }
   }
 }
+
+/** Takes the stream of the source the app was given, as an app does, so the next `getSources` asks again. */
+const take = async (devices: MediaDevices, id: string): Promise<void> => { await devices.getUserMedia(desktop(id)) }
 
 const desktop = (id: unknown, extra: object = {}): MediaStreamConstraints =>
   ({ video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: id } }, ...extra }) as MediaStreamConstraints
@@ -72,10 +80,10 @@ describe('desktopCapturer.getSources', () => {
   it('opens the picker on windows when only windows are asked, and on screens when only screens are', async () => {
     const { f, env } = fakes(async () => fakeStream())
     const capturer = createDesktopCapturer(env)
-    await capturer.getSources({ types: ['window'] })
-    await capturer.getSources({ types: ['screen'] })
-    await capturer.getSources({})
-    await capturer.getSources()
+    for (const options of [{ types: ['window'] }, { types: ['screen'] }, {}, undefined]) {
+      const [source] = await capturer.getSources(options)
+      await take(f.devices, source!.id)
+    }
     expect(f.getDisplayMedia.mock.calls.map((call) => (call[0] as { video: unknown }).video)).toEqual([
       { displaySurface: 'window' }, { displaySurface: 'monitor' }, true, true
     ])
@@ -96,11 +104,47 @@ describe('desktopCapturer.getSources', () => {
   })
 
   it('gives the source an id of its own each time', async () => {
-    const { env } = fakes(async () => fakeStream())
+    const { f, env } = fakes(async () => fakeStream())
     const capturer = createDesktopCapturer(env)
     const first = await capturer.getSources()
+    await take(f.devices, first[0]!.id)
     const second = await capturer.getSources()
     expect(first[0]!.id).not.toBe(second[0]!.id)
+  })
+})
+
+describe('getSources again, before the app takes the stream', () => {
+  it('answers the same source with a fresh thumbnail, and opens no second picker', async () => {
+    const { f, env } = fakes(async () => fakeStream())
+    const capturer = createDesktopCapturer(env)
+    const [first] = await capturer.getSources()
+    const [again] = await capturer.getSources({ thumbnailSize: { width: 320, height: 320 } })
+    expect(again!.id).toBe(first!.id)
+    expect(again!.thumbnail.getSize()).toEqual({ width: 320, height: 180 })
+    expect(f.getDisplayMedia).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(UNUSED_STREAM_MS - 1)
+    await take(f.devices, first!.id)
+    expect(f.getUserMedia).not.toHaveBeenCalled()
+  })
+
+  it('shares one picker between calls made while it is open', async () => {
+    const { f, env } = fakes(async () => fakeStream())
+    const capturer = createDesktopCapturer(env)
+    const [first, second] = await Promise.all([capturer.getSources(), capturer.getSources()])
+    expect(second[0]!.id).toBe(first[0]!.id)
+    expect(f.getDisplayMedia).toHaveBeenCalledTimes(1)
+  })
+
+  it('answers none after a closed picker until the next click', async () => {
+    const { f, env } = fakes(async () => { throw new DOMException('closed', 'NotAllowedError') })
+    let click = (): void => {}
+    const capturer = createDesktopCapturer({ ...env, onGesture: (run) => { click = run } })
+    await capturer.getSources()
+    expect(await capturer.getSources()).toEqual([])
+    expect(f.getDisplayMedia).toHaveBeenCalledTimes(1)
+    click()
+    await capturer.getSources()
+    expect(f.getDisplayMedia).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -112,10 +156,9 @@ describe('the thumbnail', () => {
     expect(image.isEmpty()).toBe(false)
     expect(image.getSize()).toEqual({ width: 150, height: 84 })
     expect(f.canvases[0]!.drawn).toHaveLength(1)
-    expect(image.toDataURL()).toBe(`data:image/png;base64,${btoa('bytes')}`)
-    expect(new TextDecoder().decode(image.toPNG())).toBe('bytes')
-    expect(new TextDecoder().decode(image.toJPEG(80))).toBe('bytes')
-    expect(f.canvases[0]!.toDataURL).toHaveBeenLastCalledWith('image/jpeg', 0.8)
+    expect(image.toDataURL()).toMatch(/^data:image\/png;base64,iVBOR/)
+    expect([...image.toPNG().subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47])
+    expect([...image.toJPEG(80).subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff])
   })
 
   it('honours thumbnailSize and keeps the aspect ratio', async () => {
@@ -129,7 +172,7 @@ describe('the thumbnail', () => {
     const [none] = await createDesktopCapturer(env).getSources({ thumbnailSize: { width: 0, height: 0 } })
     expect(none!.thumbnail.isEmpty()).toBe(true)
     expect(none!.thumbnail.getSize()).toEqual({ width: 0, height: 0 })
-    expect(none!.thumbnail.toDataURL()).toBe('')
+    expect(none!.thumbnail.toDataURL()).toBe('data:image/png;base64,')
     expect(none!.thumbnail.toPNG()).toHaveLength(0)
     expect(f.videos).toHaveLength(0)
 

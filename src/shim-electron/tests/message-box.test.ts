@@ -229,3 +229,45 @@ describe('dialog.showOpenDialog with filters', () => {
     expect(userSelected).toHaveBeenCalledTimes(2)
   })
 })
+
+describe('a message box the page takes away or that waits', () => {
+  const tick = async (): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, 10)) }
+  const host = (document: Document): Element => document.documentElement.lastElementChild as Element
+
+  it('is put back once with its checkbox, then answers the cancel button, and the next one shows', async () => {
+    const { dialog, document, shown, boxes } = page()
+    const answer = dialog.showMessageBox({ message: 'm', buttons: ['A', 'B'], cancelId: 1, checkboxLabel: 'again' })
+    const next = dialog.showMessageBox({ message: 'next' })
+    await shown()
+    const box = boxes()[0] as Element
+    ;(box.querySelector('input') as HTMLInputElement).click()
+    host(document).remove()
+    await vi.waitFor(() => { expect(boxes()[0]).not.toBe(box) })
+    expect(host(document).isConnected).toBe(true)
+    expect((boxes()[0]?.querySelector('input') as HTMLInputElement).checked).toBe(true)
+    host(document).remove()
+    await expect(answer).resolves.toEqual({ response: 1, checkboxChecked: true })
+    await vi.waitFor(() => { expect(boxes()[0]?.querySelector('.message')?.textContent).toBe('next') })
+    ;(await shown())[0]?.click()
+    await next
+  })
+
+  it('answers an abort at once while it waits, and the one in front stays alone', async () => {
+    const { dialog, shown, boxes } = page()
+    const front = dialog.showMessageBox({ message: 'front' })
+    const controller = new AbortController()
+    let answered: unknown
+    void dialog.showMessageBox({ message: 'waiting', buttons: ['A', 'B'], cancelId: 1, signal: controller.signal }).then((value) => { answered = value })
+    const after = dialog.showMessageBox({ message: 'after' })
+    await shown()
+    controller.abort()
+    await tick()
+    expect(answered).toEqual({ response: 1, checkboxChecked: false })
+    expect(boxes()).toHaveLength(1)
+    ;(await shown())[0]?.click()
+    await front
+    await vi.waitFor(() => { expect(boxes()[0]?.querySelector('.message')?.textContent).toBe('after') })
+    ;(await shown())[0]?.click()
+    await after
+  })
+})

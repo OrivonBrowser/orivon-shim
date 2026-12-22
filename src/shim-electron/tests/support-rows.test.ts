@@ -54,9 +54,9 @@ describe('the Electron support rows', () => {
     expect(reports('instance BrowserWindow.getSize', 'instance BrowserWindow.getPosition')).toEqual(['the page\'s inner size', 'the browser window\'s place on the screen'])
     expect(reports('instance BrowserWindow.show', 'instance BrowserWindow.focus', 'instance BrowserWindow.setBackgroundColor'))
       .toEqual(['the tab is already on screen', 'focuses the page as far as a browser lets it', 'paints the page until it runs'])
-    expect(reports('instance webContents.focus', 'instance webContents.reload')).toEqual(['focuses the page as far as a browser lets it', 'reload starts the app over'])
+    expect(reports('instance webContents.focus', 'instance webContents.reload')).toEqual(['focuses the page as far as a browser lets it', 'the tab\'s own page starts the app over'])
     expect(reports('instance webContents.executeJavaScript', 'instance webContents.insertCSS', 'instance webContents.removeInsertedCSS'))
-      .toEqual(['a window\'s one world; a view\'s page has a world of its own', 'a style element of the page', 'a style element of the page'])
+      .toEqual(['a window\'s one world; a view\'s page has a world of its own', 'a style the page\'s policy does not drop', 'a style the page\'s policy does not drop'])
     // A page of a hidden window is among what these answer.
     expect(reports('static BrowserWindow.fromId', 'static webContents.fromId')).toEqual(['answers among the tab and its hidden windows', 'answers among the pages of the app\'s windows'])
   })

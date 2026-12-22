@@ -1,0 +1,95 @@
+// A window's page that is another site's: a `<webview>`, which the Web3site's `web.embed` grant lets it show. The page
+// has no Node and no preload; what a `webContents` reads of it is answered off the element.
+
+import { refuse } from './errors.js'
+import type { PageHost, RealmGlobal } from './seams.js'
+import type { Orivon } from '../contracts/capability-api.js'
+
+interface WebviewLike extends HTMLElement {
+  getURL?: () => string
+  getTitle?: () => string
+  executeJavaScript?: (code: string) => Promise<unknown>
+  insertCSS?: (css: string) => Promise<string>
+  removeInsertedCSS?: (key: string) => Promise<void>
+  reload?: () => void
+}
+
+export interface ShownPage {
+  readonly element: HTMLElement
+  readonly global: RealmGlobal
+  readonly host: PageHost
+  reload (): void
+  style (css: string): () => void
+}
+
+/** Whether `origin` is one the grant lists: exactly, `*`, or a `*.` pattern of a `localhost` name. */
+function listed (origins: readonly string[], origin: string): boolean {
+  return origins.some((entry) => entry === '*' || entry === origin ||
+    (entry.includes('*.') && new RegExp(`^${entry.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace('*', '[^./:]+')}$`).test(origin)))
+}
+
+export async function refuseUnlisted (orivon: Orivon, address: string): Promise<void> {
+  const origin = new URL(address).origin
+  const origins = (await orivon.app.manifest()).capabilities.web?.embed?.origins ?? []
+  if (listed(origins, origin)) return
+  throw refuse('webContents.loadURL', 'desktop-shell',
+    `the window cannot load '${address}': it is a page of another site, which the app shows only under the web.embed grant. ` +
+    `Add "${origin}" to capabilities.web.embed.origins in orivon.json.`)
+}
+
+/** Puts a `<webview>` of `address` in the tab, styled by `lay`; `popup` hears the windows the page asks for. */
+export function openShownPage (tab: RealmGlobal, address: string, lay: (element: HTMLElement) => void): ShownPage {
+  const document = tab.document as Document
+  const element = document.createElement('webview') as WebviewLike
+  lay(element)
+  const once = async (type: string): Promise<void> => await new Promise<void>((resolve, reject) => {
+    element.addEventListener(type, () => { resolve() }, { once: true })
+    element.addEventListener('did-fail-load', (event) => {
+      const failed = event as Event & { isMainFrame?: boolean, errorCode?: number, errorDescription?: string }
+      // -3 is a navigation another one replaced.
+      if (failed.isMainFrame !== false && failed.errorCode !== -3) reject(new Error(`${failed.errorDescription ?? 'ERR_FAILED'} (${String(failed.errorCode)}) loading '${address}'`))
+    })
+  })
+  const ready = once('dom-ready')
+  const loaded = once('did-finish-load')
+  ready.catch(() => {})
+  loaded.catch(() => {})
+  const at = (): URL => new URL(element.getURL?.() || address)
+  const open = (tab as { open?: (...args: unknown[]) => unknown }).open
+  const global = {
+    location: {
+      get href () { return at().href },
+      get pathname () { return at().pathname },
+      get search () { return at().search },
+      get hash () { return at().hash }
+    },
+    document: { get title () { return element.getTitle?.() ?? '' } },
+    eval: async (code: string) => await element.executeJavaScript?.(code),
+    open: (...args: unknown[]) => open?.apply(tab, args),
+    focus: () => { element.focus() }
+  } as unknown as RealmGlobal
+  element.addEventListener('orivon-popup', (event) => {
+    const asked = (event as CustomEvent<{ url: string, frameName: string }>).detail
+    ;(global as unknown as { open: (...args: unknown[]) => unknown }).open(asked.url, asked.frameName || '_blank')
+  })
+  element.setAttribute('src', address)
+  document.documentElement.appendChild(element)
+  return {
+    element,
+    global,
+    host: {
+      held: false,
+      release: () => {},
+      whenDomReady: async () => { await ready },
+      whenPainted: async () => { await ready },
+      whenLoaded: async () => { await loaded },
+      paint: () => {},
+      showError: (error) => { console.error(error) }
+    },
+    reload: () => { element.reload?.() },
+    style: (css) => {
+      const key = element.insertCSS?.(css)
+      return () => { void key?.then(async (made) => { await element.removeInsertedCSS?.(made) }) }
+    }
+  }
+}

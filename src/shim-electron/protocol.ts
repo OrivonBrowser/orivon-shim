@@ -1,9 +1,12 @@
-// `protocol`: Orivon serves the site's own files, so a scheme an app registers here is never served. The app's set-up
-// calls are kept all the same: `registerSchemesAsPrivileged` does nothing, `handle` keeps the handler and never calls
-// it, and `isProtocolHandled` answers from what `handle` was given, as an app that registers a scheme once checks it.
-// A request to such a scheme fails as it does in any web page. Any other member throws by name when called.
+// `protocol`: the schemes an app serves. A scheme given to `handle` or to one of the older `register*Protocol` calls,
+// and `http`, `https` or `file` given to `handle` or an `intercept*Protocol` call, is served in the page: the page's
+// `fetch` and `XMLHttpRequest` (`page-requests.ts`), the elements that load an address (`scheme-elements.ts`),
+// `net.fetch`, `session.fetch`, and a `webRequest` redirect (`client-fetch.ts`) ask the handler through the table this
+// module keeps. The site's own origin is never intercepted: the app's own files are served by the site. A navigation
+// to a scheme, a stylesheet's `url()` and a worker's script are the browser's, which has no such scheme.
 
 import { REFUSED_MEMBERS } from './generated/refused-members.js'
+import { CALLBACK_KINDS, fromCallback, type CallbackDeps, type OldHandler } from './protocol-callbacks.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 
 export interface ElectronProtocol {
@@ -11,15 +14,128 @@ export interface ElectronProtocol {
   handle: (scheme: string, handler: unknown) => void
   unhandle: (scheme: string) => void
   isProtocolHandled: (scheme: string) => boolean
+  isProtocolRegistered: (scheme: string) => boolean
+  isProtocolIntercepted: (scheme: string) => boolean
+  unregisterProtocol: (scheme: string) => boolean
+  uninterceptProtocol: (scheme: string) => boolean
+  [name: `register${string}Protocol`]: (scheme: string, handler: unknown) => boolean
+  [name: `intercept${string}Protocol`]: (scheme: string, handler: unknown) => boolean
 }
 
-export function createProtocol (): ElectronProtocol {
-  const handlers = new Map<string, unknown>()
-  const known: ElectronProtocol = {
-    registerSchemesAsPrivileged: () => {},
-    handle: (scheme, handler) => { handlers.set(String(scheme), handler) },
-    unhandle: (scheme) => { handlers.delete(String(scheme)) },
-    isProtocolHandled: (scheme) => handlers.has(String(scheme))
+/** What the shim's requests ask of the schemes. */
+export interface SchemeTable {
+  /** Whether a request for `url` goes to a handler of the app's. */
+  readonly handles: (url: URL) => boolean
+  /** The handler's answer for `request`, its redirects followed. Rejects as a request that failed. */
+  readonly serve: (request: Request) => Promise<Response>
+  /** Calls `listener` once a first handler is kept, at once where one already is. */
+  readonly onFirst: (listener: () => void) => void
+}
+
+export interface ProtocolDeps extends CallbackDeps {
+  /** The site's origin, whose requests no interceptor hears. */
+  readonly origin: () => string | undefined
+  /** `app.isReady()`: privileges are registered before it, as in Electron. */
+  readonly isReady: () => boolean
+}
+
+/** The schemes of the browser's own an app takes over, rather than adds. */
+const BUILT_IN = new Set(['http', 'https', 'file', 'data', 'ftp', 'ws', 'wss'])
+const REDIRECTS = [301, 302, 303, 307, 308]
+const MAX_REDIRECTS = 20
+const TABLE = Symbol.for('orivon.electron.schemeTable')
+
+/** The table of `protocol`, or `undefined` for anything else. */
+export function schemeTable (protocol: unknown): SchemeTable | undefined {
+  if (typeof protocol !== 'object' || protocol === null) return undefined
+  return (protocol as { [TABLE]?: SchemeTable })[TABLE]
+}
+
+type Handler = (request: Request) => unknown
+type Entry = { readonly handler: Handler, readonly by: 'handle' | 'register' | 'intercept' }
+
+const unconfigured: ProtocolDeps = {
+  page: async () => { throw new TypeError('net::ERR_FAILED') },
+  fs: () => undefined,
+  http: async () => { throw new TypeError('net::ERR_FAILED') },
+  bytes: (data) => data,
+  origin: () => undefined,
+  isReady: () => false
+}
+
+export function createProtocol (deps: ProtocolDeps = unconfigured): ElectronProtocol {
+  const handlers = new Map<string, Entry>()
+  const listeners: Array<() => void> = []
+
+  const nameOf = (scheme: unknown): string => String(scheme).toLowerCase()
+  const keep = (scheme: string, entry: Entry): void => {
+    handlers.set(scheme, entry)
+    for (const listener of listeners.splice(0)) listener()
   }
-  return refusingProxy(known, (member) => notConsidered(`protocol.${member}`), REFUSED_MEMBERS.protocol ?? [])
+  const taken = (scheme: string, by: Entry['by']): boolean => handlers.get(scheme)?.by === by
+
+  const table: SchemeTable = {
+    handles: (url) => {
+      const scheme = url.protocol.slice(0, -1)
+      if (!handlers.has(scheme)) return false
+      return !(scheme === 'http' || scheme === 'https') || url.origin !== deps.origin()
+    },
+    serve: async (first) => {
+      let request = first
+      for (let hops = 0; ; hops++) {
+        const url = new URL(request.url)
+        const entry = handlers.get(url.protocol.slice(0, -1))
+        if (entry === undefined) throw new TypeError('net::ERR_UNKNOWN_URL_SCHEME')
+        const answer = await entry.handler(request)
+        if (!(answer instanceof Response) || answer.type === 'error') throw new TypeError('net::ERR_FAILED')
+        const location = REDIRECTS.includes(answer.status) ? answer.headers.get('location') : null
+        if (location === null || first.redirect === 'manual') {
+          if (answer.url !== '') return answer
+          Object.defineProperty(answer, 'url', { configurable: true, value: url.href })
+          return answer
+        }
+        if (first.redirect === 'error' || hops >= MAX_REDIRECTS) throw new TypeError('net::ERR_TOO_MANY_REDIRECTS')
+        const to = new URL(location, url).href
+        const keepMethod = answer.status === 307 || answer.status === 308
+        request = new Request(to, { method: keepMethod ? request.method : 'GET', headers: request.headers, signal: request.signal })
+        if (!table.handles(new URL(to))) return await deps.http(to, { method: request.method, headers: request.headers })
+      }
+    },
+    onFirst: (listener) => {
+      if (handlers.size > 0) listener()
+      else listeners.push(listener)
+    }
+  }
+
+  const old = (by: 'register' | 'intercept') => CALLBACK_KINDS.map((kind) => [`${by}${kind}Protocol`, (scheme: unknown, handler: unknown): boolean => {
+    const name = nameOf(scheme)
+    if (typeof handler !== 'function') throw new TypeError('handler must be a function')
+    if (by === 'intercept' ? handlers.has(name) : handlers.has(name) || BUILT_IN.has(name)) return false
+    keep(name, { by, handler: fromCallback(kind, handler as OldHandler, deps) })
+    return true
+  }] as const)
+
+  const drop = (by: 'register' | 'intercept') => (scheme: unknown): boolean => taken(nameOf(scheme), by) && handlers.delete(nameOf(scheme))
+
+  const known = {
+    registerSchemesAsPrivileged: (_schemes?: readonly unknown[]): void => {
+      if (deps.isReady()) throw new Error('protocol.registerSchemesAsPrivileged should be called before app is ready')
+    },
+    handle: (scheme: unknown, handler: unknown): void => {
+      const name = nameOf(scheme)
+      if (typeof handler !== 'function') throw new TypeError('handler must be a function')
+      if (handlers.has(name)) throw new Error(`Failed to register protocol: ${name}`)
+      keep(name, { by: 'handle', handler: handler as Handler })
+    },
+    unhandle: (scheme: unknown): void => { if (!handlers.delete(nameOf(scheme))) throw new Error(`Failed to unhandle protocol: ${nameOf(scheme)}`) },
+    isProtocolHandled: (scheme: unknown): boolean => handlers.has(nameOf(scheme)),
+    // True for a scheme of the app's own however it was given, as Electron answers.
+    isProtocolRegistered: (scheme: unknown): boolean => handlers.has(nameOf(scheme)) && !BUILT_IN.has(nameOf(scheme)),
+    isProtocolIntercepted: (scheme: unknown): boolean => taken(nameOf(scheme), 'intercept') || (BUILT_IN.has(nameOf(scheme)) && handlers.has(nameOf(scheme))),
+    unregisterProtocol: drop('register'),
+    uninterceptProtocol: drop('intercept'),
+    ...Object.fromEntries([...old('register'), ...old('intercept')])
+  }
+  // A symbol key: no listing of the object shows it, and the shim's requests read it through the Proxy around the module.
+  return refusingProxy(Object.assign(known, { [TABLE]: table }), (member) => notConsidered(`protocol.${member}`), REFUSED_MEMBERS.protocol ?? []) as unknown as ElectronProtocol
 }

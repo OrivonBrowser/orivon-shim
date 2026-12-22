@@ -1,0 +1,245 @@
+// `Notification` of the main process, drawn by the shim as a card in the page layer: Orivon refuses a site that holds
+// grants the browser's own notifications, so a card is what the person can be shown, and only while the tab is in
+// sight. What it does is what the facts case `notification.cjs` records of Electron on Linux: `show` follows each
+// `show()`, a card replacing the one it drew before; a click answers `click`, an action `action`, a card closed by the
+// person or left to run out `close`, and `close()` says nothing. `reply` is Electron's on macOS and Windows; a card
+// with `hasReply` has the field all the same, since an app that asked for one waits for the answer.
+
+import { EventEmitter } from './emitter.js'
+import { createPageLayer, type Layer, type LayerRealm, type LayerTheme } from './page-layer.js'
+
+export interface NotificationAction { type?: unknown, text?: unknown }
+
+export interface NotificationOptions {
+  readonly title?: unknown
+  readonly subtitle?: unknown
+  readonly body?: unknown
+  readonly silent?: unknown
+  readonly icon?: unknown
+  readonly hasReply?: unknown
+  readonly replyPlaceholder?: unknown
+  readonly timeoutType?: unknown
+  readonly urgency?: unknown
+  readonly actions?: unknown
+  readonly closeButtonText?: unknown
+  readonly sound?: unknown
+  readonly toastXml?: unknown
+  readonly groupId?: unknown
+  readonly groupTitle?: unknown
+  readonly id?: unknown
+}
+
+export interface NotificationDeps {
+  /** The tab's realm, where the cards are drawn. */
+  readonly realm: LayerRealm
+  /** `electron.nativeTheme`, read when a card is drawn. */
+  readonly theme: () => LayerTheme
+  readonly task: (run: () => void) => void
+  readonly report: (error: unknown) => void
+}
+
+/** How long a card with no `timeoutType` of `never` stays where nobody touches it. */
+export const CARD_MS = 10_000
+
+const CSS = `
+.notifications { position: fixed; top: 12px; right: 12px; display: flex; flex-direction: column; gap: 8px; width: min(340px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto; }
+.card { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 10px; padding: 12px; background: Canvas; color: CanvasText; border: 1px solid GrayText; border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25); cursor: pointer; }
+.card img { grid-row: span 3; width: 40px; height: 40px; object-fit: contain; }
+.card h2 { grid-column: 2; margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.card p { grid-column: 2; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.card .dismiss { grid-column: 3; grid-row: 1; align-self: start; border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 16px; }
+.card .row { grid-column: 1 / -1; display: flex; gap: 6px; flex-wrap: wrap; }
+.card input { flex: 1; min-width: 0; font: inherit; }
+`
+
+const text = (value: unknown): string => typeof value === 'string' ? value : ''
+
+/** The address an `icon` is drawn from: a `NativeImage` answers one, a string is used where the page can load it. */
+function iconAddress (icon: unknown): string | undefined {
+  const url = (icon as { toDataURL?: () => unknown } | null)?.toDataURL
+  if (typeof url === 'function') {
+    const made = url.call(icon)
+    return typeof made === 'string' && made.length > 'data:image/png;base64,'.length ? made : undefined
+  }
+  return typeof icon === 'string' && /^(data:|https?:|blob:|\/)/.test(icon) ? icon : undefined
+}
+
+export interface NotificationLike extends EventEmitter {
+  readonly id: string
+  title: string
+  show (): void
+  close (): void
+}
+
+export function createNotification (deps: NotificationDeps) {
+  let layer: Layer | undefined
+  let stack: HTMLElement | undefined
+
+  const container = (): HTMLElement | undefined => {
+    const document = deps.realm.document
+    if (document === undefined) return undefined
+    if (stack === undefined || !stack.isConnected) {
+      layer?.close()
+      stack = document.createElement('div')
+      stack.className = 'notifications'
+      layer = createPageLayer(deps.realm, deps.theme()).open(stack, { modal: false, css: CSS })
+    }
+    return stack
+  }
+
+  const emitLater = (note: EventEmitter, name: string, details: object, ...rest: unknown[]): void => {
+    deps.task(() => {
+      try { note.emit(name, { preventDefault: () => {}, defaultPrevented: false, ...details }, ...rest) } catch (error) { deps.report(error) }
+    })
+  }
+
+  return class Notification extends EventEmitter implements NotificationLike {
+    static isSupported (): boolean { return true }
+    static async getHistory (): Promise<unknown[]> { return [] }
+    static remove (_id?: unknown): void {}
+    static removeAll (): void {}
+    static removeGroup (_group?: unknown): void {}
+
+    readonly id: string
+    readonly groupId: string
+    readonly groupTitle: string
+    title: string
+    subtitle: string
+    body: string
+    silent: boolean
+    icon: unknown
+    hasReply: boolean
+    replyPlaceholder: string
+    timeoutType: string
+    urgency: string
+    actions: NotificationAction[]
+    closeButtonText: string
+    sound: string
+    toastXml: string
+    #card: HTMLElement | undefined
+    #timer: ReturnType<typeof setTimeout> | undefined
+
+    constructor (options: NotificationOptions | null = {}) {
+      super()
+      const given = options ?? {}
+      this.id = text(given.id) === '' ? crypto.randomUUID() : text(given.id)
+      this.groupId = text(given.groupId)
+      this.groupTitle = text(given.groupTitle)
+      this.title = text(given.title)
+      this.subtitle = text(given.subtitle)
+      this.body = text(given.body)
+      this.silent = given.silent === true
+      this.icon = given.icon
+      this.hasReply = given.hasReply === true
+      this.replyPlaceholder = text(given.replyPlaceholder)
+      this.timeoutType = text(given.timeoutType)
+      this.urgency = text(given.urgency)
+      this.actions = Array.isArray(given.actions) ? [...given.actions as NotificationAction[]] : []
+      this.closeButtonText = text(given.closeButtonText)
+      this.sound = text(given.sound)
+      this.toastXml = text(given.toastXml)
+    }
+
+    show (): void {
+      this.#remove()
+      const into = container()
+      if (into === undefined) return
+      const document = into.ownerDocument
+      const make = <K extends keyof HTMLElementTagNameMap>(tag: K, content = '', className = ''): HTMLElementTagNameMap[K] => {
+        const element = document.createElement(tag)
+        if (content !== '') element.textContent = content
+        if (className !== '') element.className = className
+        return element
+      }
+      const card = make('div', '', 'card')
+      card.setAttribute('role', this.urgency === 'critical' ? 'alert' : 'status')
+      const address = iconAddress(this.icon)
+      if (address !== undefined) card.appendChild(Object.assign(make('img'), { src: address, alt: '' }))
+      card.appendChild(make('h2', this.title))
+      const dismiss = make('button', '\u00d7', 'dismiss')
+      dismiss.setAttribute('aria-label', this.closeButtonText === '' ? 'Close' : this.closeButtonText)
+      dismiss.addEventListener('click', (event) => {
+        event.stopPropagation()
+        this.#dismiss()
+      })
+      card.appendChild(dismiss)
+      for (const line of [this.subtitle, this.body]) if (line !== '') card.appendChild(make('p', line))
+
+      const actions = this.actions.filter((action) => action?.type === undefined || action.type === 'button')
+      if (actions.length > 0 || this.hasReply) {
+        const row = make('div', '', 'row')
+        actions.forEach((action) => {
+          const index = this.actions.indexOf(action)
+          const button = make('button', text(action.text))
+          button.addEventListener('click', (event) => {
+            event.stopPropagation()
+            this.#remove()
+            emitLater(this, 'action', { actionIndex: index, selectionIndex: -1 }, index, -1)
+          })
+          row.appendChild(button)
+        })
+        if (this.hasReply) {
+          const input = Object.assign(make('input'), { placeholder: this.replyPlaceholder })
+          input.setAttribute('aria-label', 'Reply')
+          const send = make('button', 'Reply')
+          const reply = (): void => {
+            const answer = input.value
+            this.#remove()
+            emitLater(this, 'reply', { reply: answer }, answer)
+          }
+          input.addEventListener('click', (event) => { event.stopPropagation() })
+          input.addEventListener('keydown', (event) => { if (event.key === 'Enter') reply() })
+          send.addEventListener('click', (event) => {
+            event.stopPropagation()
+            reply()
+          })
+          row.append(input, send)
+        }
+        card.appendChild(row)
+      }
+
+      card.addEventListener('click', () => {
+        this.#remove()
+        emitLater(this, 'click', {})
+      })
+      // A card somebody is reading does not run out.
+      card.addEventListener('mouseenter', () => { this.#stopTimer() })
+      card.addEventListener('mouseleave', () => { this.#startTimer() })
+      card.addEventListener('focusin', () => { this.#stopTimer() })
+
+      into.appendChild(card)
+      this.#card = card
+      this.#startTimer()
+      emitLater(this, 'show', {})
+    }
+
+    /** Takes the card away. Electron on Linux says nothing of a notification the app closed. */
+    close (): void { this.#remove() }
+
+    #dismiss (): void {
+      this.#remove()
+      emitLater(this, 'close', {})
+    }
+
+    #startTimer (): void {
+      this.#stopTimer()
+      if (this.timeoutType !== 'never') this.#timer = setTimeout(() => { this.#dismiss() }, CARD_MS)
+    }
+
+    #stopTimer (): void {
+      clearTimeout(this.#timer)
+      this.#timer = undefined
+    }
+
+    #remove (): void {
+      this.#stopTimer()
+      this.#card?.remove()
+      this.#card = undefined
+      if (stack !== undefined && stack.childElementCount === 0) {
+        layer?.close()
+        layer = undefined
+        stack = undefined
+      }
+    }
+  }
+}

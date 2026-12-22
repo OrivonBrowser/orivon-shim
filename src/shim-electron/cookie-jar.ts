@@ -68,8 +68,10 @@ export interface CookieJar {
   clear (host?: string): CookieChange[]
   /** Removes the cookies `matches` answers `true` for, given a test of whether a cookie's domain is a host or a domain over it. */
   clearWhere (matches: (covers: (host: string) => boolean) => boolean): CookieChange[]
-  /** The value of the `Cookie` header `url` carries, or an empty string. */
-  header (url: string | URL): string
+  /** The value of the `Cookie` header `url` carries, or an empty string; with `scripts`, only the cookies a page's script may read. */
+  header (url: string | URL, only?: { readonly scripts: boolean }): string
+  /** Stores what a page's script wrote to `document.cookie` at `url`: never an `HttpOnly` cookie, nor over one. */
+  setFromDocument (url: string | URL, line: string): CookieChange[]
   /** Stores what each `Set-Cookie` line of an answer from `url` says. A line that cannot be read or is refused is skipped. */
   setFromResponse (url: string | URL, lines: readonly string[]): CookieChange[]
   /** Takes out the cookies that have run out, and answers them. */
@@ -283,10 +285,20 @@ export function createCookieJar (clock: () => number = Date.now): CookieJar {
 
     clearWhere,
 
-    header (address) {
+    header (address, only) {
       const url = parse(address)
       if (url === undefined) return ''
-      return carried(entries.values(), url, clock()).map(({ cookie }) => cookie.name === '' ? cookie.value : `${cookie.name}=${cookie.value}`).join('; ')
+      return carried(entries.values(), url, clock()).filter(({ cookie }) => only?.scripts !== true || !cookie.httpOnly).map(({ cookie }) => cookie.name === '' ? cookie.value : `${cookie.name}=${cookie.value}`).join('; ')
+    },
+
+    setFromDocument (address, line) {
+      const url = parse(address)
+      const wanted = url === undefined ? undefined : read(line)
+      if (url === undefined || wanted === undefined || wanted.httpOnly) return []
+      try {
+        const cookie = make(url, wanted, true)
+        return entries.get(keyOf(cookie))?.cookie.httpOnly === true ? [] : store(cookie)
+      } catch { return [] }
     },
 
     setFromResponse (address, lines) {
@@ -324,7 +336,8 @@ export function createCookieJar (clock: () => number = Date.now): CookieJar {
         if (typeof hostOnly !== 'boolean' || typeof secure !== 'boolean' || typeof httpOnly !== 'boolean' || !SAME_SITE.includes(sameSite as SameSite)) continue
         if (typeof expirationDate !== 'number' || !Number.isFinite(expirationDate) || expirationDate * 1000 <= clock()) continue
         const loaded: Cookie = { name, value, domain, hostOnly, path, secure, httpOnly, session: false, expirationDate, sameSite: sameSite as SameSite }
-        entries.set(keyOf(loaded), { cookie: loaded, created: sequence++ })
+        // What was set since the jar was made is newer than what was kept.
+        if (!entries.has(keyOf(loaded))) entries.set(keyOf(loaded), { cookie: loaded, created: sequence++ })
       }
     }
   }

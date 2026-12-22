@@ -3,25 +3,29 @@
 // `defaultSession` is the session of main's `net` and of a window opened with no `partition` or `session`. Each
 // partition is a session of its own, as in Electron: `fromPartition(name)` answers the same one for the same name, a
 // `persist:` name a persistent one and any other one that lasts the run, and `''` (or `persist:` alone)
-// `defaultSession`. `fromPath` answers `defaultSession` whatever it is given.
+// `defaultSession`. `fromPath` answers the persistent session of a folder, by its path.
 //
 // What each session has of its own: a cookie store (`session-cookies.ts`), which nothing else on the computer shares,
 // never the person's browser cookies; the cookies with an expiry of a persistent session are kept in the app's
-// private files, the default session's in the session folder and a `persist:` partition's in `Partitions/<name>`
-// under it, as Electron keeps them, and a partition without `persist:` keeps none past the run. Its `webRequest`
-// hooks (`web-request.ts`), which the requests the shim sends in that session call. The user agent `setUserAgent` is
-// given, which `getUserAgent` answers and those requests carry (`appUserAgent`); every other request leaves with the
-// browser's own. Its `fetch`, main's network with the session's cookies, hooks and user agent. The connections the
-// shim's client holds open in it (`connections.ts`), which `closeAllConnections` closes. `clearStorageData` and
-// `clearData`, which empty its own cookie store; every other storage they name is the browser's storage of the site,
-// the one storage every page of the app has whatever its window's session, and is left as it is.
+// private files, the default session's in the session folder, a `persist:` partition's in `Partitions/<name>` under it,
+// as Electron keeps them, and a `fromPath` session's in its folder. Its `webRequest` hooks (`web-request.ts`), which
+// the requests the shim sends in that session call. The user agent `setUserAgent` is given, which `getUserAgent`
+// answers and those requests carry (`appUserAgent`). Its `fetch`, main's network with the session's cookies, hooks and
+// user agent. The connections the shim's client holds open in it (`connections.ts`). The browser storage of the pages
+// in it and its permission handlers, which `session-pages.ts` gives each page. Its `will-download`, which fires for
+// the download links of its pages and `downloadURL` (`download-item.ts`).
 //
-// Every session's `protocol` is the `protocol` module. A session is an emitter whose events never fire. What does
-// nothing, rejects or throws (`setProxy`, the handlers) is a row of `support-rows.ts`, which `inert.ts` puts on the
+// Every session's `protocol` is the `protocol` module. A session is an emitter; `will-download` is the one event a tab
+// has for it. What does nothing, rejects or throws is a row of `support-rows.ts`, which `inert.ts` puts on the
 // sessions' shared prototype, not a member here. Any other member throws by name when called.
 
 import { createConnections, type Connections } from './connections.js'
+import { resolveHost, type Lookup, type ResolvedHost } from './resolve-host.js'
 import { EventEmitter } from './emitter.js'
+import { refuse } from './errors.js'
+import type { PermissionHandlers } from './permission-handlers.js'
+import type { SessionContents } from './session-pages.js'
+import { STORAGE_KINDS, type StorageKind } from './session-storage.js'
 import { cookieAccess, createSessionCookies, type CookieStorage, type SessionCookies } from './session-cookies.js'
 import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
@@ -42,12 +46,31 @@ export interface SessionDeps {
    * outlives the page.
    */
   readonly storage?: ((folder: string) => CookieStorage) | undefined
+  /** What the pages of the app do for a session (`session-pages.ts`); a realm with no window model has none. */
+  readonly pages?: (() => SessionPagesLike | undefined) | undefined
+  /** `app.getPath('sessionData')`, read at each use. */
+  readonly sessionData?: (() => string) | undefined
+  /** The origin of the site, which is the one whose storage the pages hold. */
+  readonly ownOrigin?: (() => string | undefined) | undefined
   /** Where an error goes that no caller is left to catch (a throwing `changed` or `webRequest` listener). */
   readonly report?: ((error: unknown) => void) | undefined
+  /** Told of every session as it is made, the default one excepted. */
+  readonly created?: ((session: ElectronSession) => void) | undefined
+  /** Told each time a `webRequest` listener is set in any session. */
+  readonly listening?: (() => void) | undefined
+  /** The realm's `dns`, for `resolveHost`. */
+  readonly dns?: (() => Lookup | undefined) | undefined
   /** Where `webRequest` says a filter is written in a deprecated way. */
   readonly warn?: ((message: string) => void) | undefined
   /** The bytes of a request body as a `webRequest` listener reads them: a `Buffer` of the realm's Node layer, where it has one. */
   readonly bytes?: ((data: Uint8Array) => unknown) | undefined
+}
+
+/** What a session asks of the app's pages. */
+export interface SessionPagesLike {
+  download: (session: unknown, url: string, contents?: SessionContents, options?: { readonly headers?: Record<string, string> | undefined }) => void
+  clear: (session: unknown, kinds: readonly StorageKind[], cookies: boolean) => Promise<void>
+  armPermissions: () => void
 }
 
 export interface ElectronSession extends EventEmitter {
@@ -63,18 +86,39 @@ export interface ElectronSession extends EventEmitter {
   /** Kept, and answered by `getUserAgent`. The requests the shim sends in this session carry it. */
   setUserAgent: (userAgent: string, acceptLanguages?: string) => void
   fetch: Fetch
-  /**
-   * Empties the session's cookie store where `storages` lists `cookies` or is left out; given an `origin`, takes out
-   * only the cookies of its host, a domain cookie over that host included. Every other storage is left as it is.
-   */
+  resolveHost: (host: string, options?: { readonly queryType?: unknown }) => Promise<ResolvedHost>
+  /** The folder of the session's data, or `null` for one kept in memory. */
+  getStoragePath: () => string | null
+  readonly storagePath: string | null
+  /** Empties the storages listed, or all: the session's cookie store and the browser storage of its pages. */
   clearStorageData: (options?: { readonly origin?: unknown, readonly storages?: unknown }) => Promise<void>
   /** Closes the connections the shim's client holds open in this session, failing what is in flight, and resolves once they are closed. */
   closeAllConnections: () => Promise<void>
   /**
-   * Clears what the session holds: its cookies, where `dataTypes` lists `cookies` or is left out; with `origins`,
-   * those of each origin's host and the domains over it, and with `excludeOrigins` every other. Throws for both.
+   * Clears what the session holds, of the `dataTypes` listed or all; with `origins`, those of each origin, and with
+   * `excludeOrigins` every other. Throws for both.
    */
   clearData: (options?: ClearDataOptions) => Promise<void>
+  /** Resolve at once: the browser owns its caches. */
+  clearCache: () => Promise<void>
+  clearAuthCache: () => Promise<void>
+  clearHostResolverCache: () => Promise<void>
+  clearCodeCaches: () => Promise<void>
+  /** Downloads `url` in the session, as `webContents.downloadURL` does in its page's. */
+  downloadURL: (url: string, options?: { readonly headers?: Record<string, string> }) => void
+  setDownloadPath: (path: string) => void
+  getDownloadPath: () => string | undefined
+  /** `direct` and `system` resolve: the browser's own route is the one in use. A proxy rejects. */
+  setProxy: (config?: ProxyConfig) => Promise<void>
+  forceReloadProxyConfig: () => Promise<void>
+  setPermissionRequestHandler: (handler: PermissionHandlers['request'] | null) => void
+  setPermissionCheckHandler: (handler: PermissionHandlers['check'] | null) => void
+}
+
+export interface ProxyConfig {
+  readonly mode?: unknown
+  readonly proxyRules?: unknown
+  readonly pacScript?: unknown
 }
 
 /** The options of `clearData` that are read. */
@@ -95,6 +139,25 @@ const refusing = <T extends object>(known: T, name: string, list: string = name)
 
 const SET_AGENT = Symbol.for('orivon.electron.sessionUserAgent')
 const CONNECTIONS = Symbol.for('orivon.electron.sessionConnections')
+const DOWNLOAD_FOR = Symbol.for('orivon.electron.sessionDownloadFor')
+const PARTITION = Symbol.for('orivon.electron.sessionPartition')
+const HANDLERS = Symbol.for('orivon.electron.sessionPermissionHandlers')
+
+/** Where a session keeps what is its own: `folder` under `Partitions` or `Sessions`, or `undefined` for the default session. */
+export interface SessionPartition {
+  readonly folder: string | undefined
+  readonly persistent: boolean
+}
+
+export function sessionPartition (session: unknown): SessionPartition | undefined {
+  if (typeof session !== 'object' || session === null) return undefined
+  return (session as { [PARTITION]?: () => SessionPartition })[PARTITION]?.()
+}
+
+export function sessionHandlers (session: unknown): PermissionHandlers | undefined {
+  if (typeof session !== 'object' || session === null) return undefined
+  return (session as { [HANDLERS]?: () => PermissionHandlers })[HANDLERS]?.()
+}
 // Under a symbol, as the emitter keeps its listeners: a member called through the Proxy around a session still finds it.
 const STATE = Symbol('orivon.electron.session')
 
@@ -137,6 +200,26 @@ export function partitionFolder (name: string): string {
   return [...lower].map((character) => ESCAPED.test(character) ? escape(character) : character).join('')
 }
 
+/** `path` with no `.`, `..` or doubled and trailing slashes, so that one folder is one session. */
+function normalizedPath (path: string): string {
+  const parts: string[] = []
+  for (const part of path.split('/')) {
+    if (part === '..') parts.pop()
+    else if (part !== '' && part !== '.') parts.push(part)
+  }
+  return `/${parts.join('/')}`
+}
+
+/** The kinds of browser storage a list of `clearStorageData`'s `storages` or `clearData`'s `dataTypes` names. */
+function kindsOf (listed: readonly unknown[], names: Readonly<Record<string, readonly StorageKind[]>>): StorageKind[] {
+  return [...new Set(listed.flatMap((entry) => names[String(entry).toLowerCase()] ?? []))]
+}
+
+const STORAGES: Readonly<Record<string, readonly StorageKind[]>> = Object.fromEntries(STORAGE_KINDS.map((kind) => [kind, [kind]]))
+const DATA_TYPES: Readonly<Record<string, readonly StorageKind[]>> = {
+  localstorage: ['localstorage'], indexeddb: ['indexdb'], serviceworkers: ['serviceworkers', 'cachestorage'], filesystems: ['filesystem']
+}
+
 export function createSession (deps: SessionDeps): ElectronSessionModule {
   const report = deps.report ?? ((error: unknown) => { queueMicrotask(() => { throw error }) })
   const warn = deps.warn ?? ((message: string) => { console.warn(message) })
@@ -145,6 +228,10 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     readonly persistent: boolean
     readonly fetch: Fetch
     userAgent: string | undefined
+    readonly partition: SessionPartition
+    readonly path: () => string | null
+    downloadPath: string | undefined
+    handlers: PermissionHandlers
   }
 
   class Session extends EventEmitter implements ElectronSession {
@@ -154,14 +241,30 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     // Under a symbol: no listing of the session shows it, and the shim's client reads it through the Proxy around the session.
     readonly [SET_AGENT] = (): string | undefined => this[STATE].userAgent
     readonly [CONNECTIONS] = createConnections()
+    readonly [DOWNLOAD_FOR] = (url: string, contents: SessionContents, options?: { readonly headers?: Record<string, string> }): void => {
+      deps.pages?.()?.download(this, url, contents, options)
+    }
 
-    /** `folder`: where under the session folder its cookies with an expiry are kept, or `undefined` for a session that lasts the run. */
-    constructor (folder: string | undefined) {
+    readonly [PARTITION] = (): SessionPartition => this[STATE].partition
+    readonly [HANDLERS] = (): PermissionHandlers => this[STATE].handlers
+
+    /**
+     * `folder`: where its cookies with an expiry are kept, under the session folder unless it begins with `/`, or
+     * `undefined` for a session that lasts the run. `partition`: the folder its pages' storage is named by.
+     */
+    constructor (folder: string | undefined, partition: string | undefined) {
       super()
       const storage = folder === undefined ? undefined : deps.storage?.(folder)
       this.cookies = refusing(createSessionCookies({ storage, report: deps.report }), 'session.cookies')
-      this.webRequest = refusing(createWebRequest({ report, warn, bytes: deps.bytes }), 'session.webRequest')
-      this[STATE] = { persistent: folder !== undefined, fetch: deps.fetchOf(this), userAgent: undefined }
+      this.webRequest = refusing(createWebRequest({ report, warn, bytes: deps.bytes, listening: deps.listening }), 'session.webRequest')
+      const persistent = folder !== undefined
+      const path = (): string | null => {
+        if (folder === undefined) return null
+        if (folder.startsWith('/')) return folder
+        const root = deps.sessionData?.() ?? ''
+        return folder === '' ? root : `${root}/${folder}`
+      }
+      this[STATE] = { persistent, fetch: deps.fetchOf(this), userAgent: undefined, partition: { folder: partition, persistent }, path, downloadPath: undefined, handlers: {} }
     }
 
     get protocol (): unknown { return deps.protocol() }
@@ -169,14 +272,22 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     getUserAgent (): string { return this[STATE].userAgent ?? deps.userAgent() }
     setUserAgent (value: string, _acceptLanguages?: string): void { this[STATE].userAgent = String(value) }
     fetch (...args: unknown[]): Promise<unknown> { return this[STATE].fetch(...args) }
+    async resolveHost (host: string, options?: { readonly queryType?: unknown }): Promise<ResolvedHost> { return await resolveHost(deps.dns?.(), host, options) }
+    getStoragePath (): string | null { return this[STATE].path() }
+    get storagePath (): string | null { return this[STATE].path() }
+
     async clearStorageData (options?: { readonly origin?: unknown, readonly storages?: unknown }): Promise<void> {
       const { origin, storages } = options ?? {}
-      if (Array.isArray(storages) && !storages.some((storage) => String(storage).toLowerCase() === 'cookies')) return
       let host: string | undefined
+      let here = true
       if (typeof origin === 'string' && origin !== '') {
         try { host = new URL(origin).hostname } catch { return }
+        here = deps.ownOrigin === undefined || new URL(origin).origin === deps.ownOrigin()
       }
-      await cookieAccess(this.cookies)?.clear(host)
+      const cookies = !Array.isArray(storages) || storages.some((storage) => String(storage).toLowerCase() === 'cookies')
+      if (cookies) await cookieAccess(this.cookies)?.clear(host)
+      const kinds = Array.isArray(storages) ? kindsOf(storages, STORAGES) : STORAGE_KINDS
+      if (here) await deps.pages?.()?.clear(this, kinds, cookies)
     }
 
     async closeAllConnections (): Promise<void> { await this[CONNECTIONS].closeAll() }
@@ -184,23 +295,63 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     /**
      * Synchronous in what it refuses, as Electron's is. The cookies of an origin are those of its host and of the
      * domains over it: Electron takes the whole registrable domain, which needs the public suffix list this package
-     * does not have. Every other data type is the browser's storage of the site, which this session does not hold.
+     * does not have. The browser storage a page holds is the app's own origin's, so another origin names none of it.
      */
     clearData (options?: ClearDataOptions): Promise<void> {
       const { dataTypes, origins, excludeOrigins } = options ?? {}
       if (origins !== undefined && excludeOrigins !== undefined) throw new Error("Cannot provide both 'origins' and 'excludeOrigins'")
       const only = origins === undefined ? undefined : hostsOf(origins)
       const except = excludeOrigins === undefined ? undefined : hostsOf(excludeOrigins)
+      const own = deps.ownOrigin?.()
+      const names = (list: unknown): boolean => (list as unknown[]).some((entry) => new URL(String(entry)).origin === own)
+      const here = own === undefined || (origins === undefined ? excludeOrigins === undefined || !names(excludeOrigins) : names(origins))
       const cookies = dataTypes === undefined || (Array.isArray(dataTypes) && dataTypes.some((type) => String(type) === 'cookies'))
-      if (!cookies) return Promise.resolve()
-      const access = cookieAccess(this.cookies)
-      if (access === undefined) return Promise.resolve()
-      if (only === undefined && except === undefined) return access.clear()
-      return access.clearWhere((covers) => only !== undefined ? only.some(covers) : !(except ?? []).some(covers))
+      const kinds = Array.isArray(dataTypes) ? kindsOf(dataTypes, DATA_TYPES) : STORAGE_KINDS
+      const access = cookies ? cookieAccess(this.cookies) : undefined
+      const gone = access === undefined
+        ? undefined
+        : only === undefined && except === undefined
+          ? access.clear()
+          : access.clearWhere((covers) => only !== undefined ? only.some(covers) : !(except ?? []).some(covers))
+      return Promise.all([gone, here ? deps.pages?.()?.clear(this, kinds, cookies) : undefined]).then(() => {})
+    }
+
+    // What the shim keeps of an answer or a name is nothing, and the browser's caches are not a page's to drop.
+    async clearCache (): Promise<void> {}
+    async clearAuthCache (): Promise<void> {}
+    async clearHostResolverCache (): Promise<void> {}
+    async clearCodeCaches (): Promise<void> {}
+
+    downloadURL (url: string, options?: { readonly headers?: Record<string, string> }): void {
+      deps.pages?.()?.download(this, String(url), undefined, options)
+    }
+
+    setDownloadPath (path: string): void { this[STATE].downloadPath = String(path) }
+    getDownloadPath (): string | undefined { return this[STATE].downloadPath }
+
+    async setProxy (config?: ProxyConfig): Promise<void> {
+      const { mode, proxyRules, pacScript } = config ?? {}
+      const own = mode === 'direct' || mode === 'system' || (mode === undefined && !pacScript && (!proxyRules || proxyRules === 'direct://'))
+      if (own) return
+      throw refuse('session.setProxy', 'desktop-shell',
+        'session.setProxy cannot send this app through a proxy: the route is Orivon\'s own setting. Only the direct and system modes resolve.')
+    }
+
+    async forceReloadProxyConfig (): Promise<void> {}
+
+    setPermissionRequestHandler (handler: PermissionHandlers['request'] | null): void {
+      this[STATE].handlers = { ...this[STATE].handlers, request: handler ?? undefined }
+      deps.pages?.()?.armPermissions()
+    }
+
+    setPermissionCheckHandler (handler: PermissionHandlers['check'] | null): void {
+      this[STATE].handlers = { ...this[STATE].handlers, check: handler ?? undefined }
+      deps.pages?.()?.armPermissions()
     }
   }
 
-  const defaultSession = refusing(new Session(''), 'session', 'session.instance')
+  const defaultSession = refusing(new Session('', undefined), 'session', 'session.instance')
+  const made = (session: ElectronSession): ElectronSession => { deps.created?.(session); return session }
   /** The partitions asked for, by `persist:` and name or by name alone. */
   const partitions = new Map<string, ElectronSession>()
 
@@ -212,11 +363,28 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     const key = `${persistent ? 'persist:' : 'run:'}${name}`
     let found = partitions.get(key)
     if (found === undefined) {
-      found = refusing(new Session(persistent ? `Partitions/${partitionFolder(name)}` : undefined), 'session', 'session.instance')
+      const folder = partitionFolder(name)
+      found = refusing(new Session(persistent ? `Partitions/${folder}` : undefined, folder), 'session', 'session.instance')
       partitions.set(key, found)
+      made(found)
     }
     return found
   }
 
-  return refusing({ defaultSession, fromPartition, fromPath: () => defaultSession }, 'session')
+  const fromPath = (path: string, _options?: unknown): ElectronSession => {
+    if (typeof path !== 'string' || path === '') throw new Error('An empty path was specified')
+    if (!path.startsWith('/')) throw new Error('An absolute path was not provided')
+    const folder = normalizedPath(path)
+    const key = `path:${folder}`
+    let found = partitions.get(key)
+    if (found === undefined) {
+      // A name no partition's folder has: that one escapes `%` in every name.
+      found = refusing(new Session(folder, `%path${partitionFolder(folder)}`), 'session')
+      partitions.set(key, found)
+      made(found)
+    }
+    return found
+  }
+
+  return refusing({ defaultSession, fromPartition, fromPath }, 'session')
 }

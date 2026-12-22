@@ -1,10 +1,12 @@
 // One load of one window: the addresses it deals in, and the order of its events.
 //
-// A window's `loadURL` fetches nothing. The page is already there, in the tab or in the hidden frame of a later
-// window, held by its page host. A load keeps the address the app gave, lets the page go, and fires Electron's load
-// events around the host's steps in the order `LOAD_EVENTS` of `seams.ts` states. A window that has loaded cannot be
-// given another document, so a later load moves the page inside the one it has: the history takes the new path,
-// query and hash, the page hears `popstate`, and the load events fire again.
+// A window's `loadURL` fetches nothing by itself. The page is in the tab or in a frame, held by its page host. A load
+// keeps the address the app gave, lets the page go, and fires Electron's load events around the host's steps in the
+// order `LOAD_EVENTS` of `seams.ts` states. A page in a frame (`tab-page.ts`) can be given another document, so a later
+// load opens that document and runs the same order again, and a page that leaves by itself (a link, `location.href`,
+// `reload`, the history) is followed the same way. The tab's own page cannot be replaced, so a later load there moves it
+// inside the document it has: the history takes the new path, query and hash, the page hears `popstate`, and the load
+// events fire again.
 
 import { refuse } from './errors.js'
 import type { Emitter, PageHost, RealmGlobal, RuntimeEnv } from './seams.js'
@@ -44,11 +46,37 @@ export interface PageSeat {
   window: () => Emitter | undefined
   /** Called with the address and the options of a first load before any of it is kept. Throws for an address the window has no page for. */
   accept: (address: string, options?: unknown) => void
+  /** The response code and status text of the document a handler served, or `undefined` for another. */
+  answered?: (() => [number, string] | undefined) | undefined
   /** Takes the page away, where its `webContents` can be closed: a view's. */
   close?: (() => void) | undefined
   /** Lays the page out at a size other than its bounds, or back at them: a view's (`webContents.debugger`). */
   emulate?: ((size: { readonly width: number, readonly height: number } | undefined) => void) | undefined
+  /** Calls `listener` each time the page moves to another realm. */
+  onMove?: ((listener: () => void) => void) | undefined
+  /**
+   * How a later load reaches `address` from the page showing `from`: another document, or a move within this one.
+   * Throws for an address the seat cannot show. Absent: the page cannot be replaced.
+   */
+  route?: ((address: string, from: string) => 'document' | 'history') | undefined
+  /** Puts the document of `address` in the page's place. */
+  renew?: ((address: string) => void) | undefined
+  /** Ends the page's document with nothing in its place (`contents-life.ts`): the next load makes it anew. */
+  crash?: (() => void) | undefined
+  /** Reloads the page's document, leaving the app as it is. */
+  reload?: (() => void) | undefined
+  /** Calls `listener` as the page leaves for a document no load asked for. */
+  onLeave?: ((listener: () => void) => void) | undefined
+  /** Zooms the page by laying it out smaller and drawing it larger. */
+  zoom?: ((factor: number) => void) | undefined
+  /** Paints behind the page, for a window's `backgroundColor`. */
+  paint?: ((color: string) => void) | undefined
+  /** Adds `css` to a page that has no document here (a `<webview>`), and answers what takes it off. */
+  style?: ((css: string) => (() => void) | undefined) | undefined
 }
+
+/** A served page's realm answers the address the app knows for a `href` of its own, under this key. */
+export const APP_ADDRESS = Symbol.for('orivon.electron.appAddress')
 
 /** What Electron hands a listener first. */
 export interface ElectronEvent {
@@ -121,6 +149,30 @@ function relativePath (from: string, to: string): string {
   return [...folder.slice(same).map(() => '..'), ...target.slice(same)].join('/') || './'
 }
 
+/** The address an app knows for a page at `here`, which left the page it knew as `previous` at the address `entry`. */
+function arrivedAddress (previous: string, entry: string, here: { readonly href: string, readonly pathname: string, readonly search: string, readonly hash: string }): string {
+  const from = parsed(entry)
+  const known = parsed(previous)
+  if (from === undefined || known === undefined || known.protocol === 'data:' || known.protocol === 'about:') return here.href
+  const path = relativePath(from.pathname, here.pathname)
+  const to = new URL(path === '' ? known.href : path, known)
+  to.search = here.search
+  to.hash = here.hash
+  return to.href
+}
+
+/** A load that did not happen, as Electron reports one: `ERR_FAILED`. */
+export function failedLoad (contents: Emitter, address: string, frame: LoadTarget['frame'], report: (error: unknown) => void, cause?: unknown): void {
+  const { errno, code } = (cause ?? {}) as { errno?: unknown, code?: unknown }
+  const [number, name] = typeof errno === 'number' && typeof code === 'string' ? [errno, code] : [-2, 'ERR_FAILED']
+  for (const event of ['did-fail-provisional-load', 'did-fail-load']) {
+    try { contents.emit(event, electronEvent(), number, name, address, true, frame.processId, frame.routingId) } catch (error) { report(error) }
+  }
+}
+
+/** The response code and status text `did-navigate` names: there is a response only for an address of the web. */
+const answered = (address: string): [number, string] => /^https?:/i.test(address) ? [200, 'OK'] : [-1, '']
+
 /** What a load is driven on: one `webContents`, the seat of its page, and its end of the IPC bus. */
 export interface LoadTarget {
   /** The `webContents`: every load event but `ready-to-show` fires on it. */
@@ -130,6 +182,12 @@ export interface LoadTarget {
   readonly frame: { readonly routingId: number, readonly processId: number }
   /** Called as the page reaches `dom-ready`, before the event: `IpcSide.open`. */
   open: () => void
+  /** Called as the page's document goes: what was bound to it is dropped, and what main sends waits for the next. */
+  leave?: (() => void) | undefined
+  /** Called as each document is let go, before any script of a held page runs. */
+  starting?: (() => void) | undefined
+  /** Called just before `dom-ready` is emitted: what the parsed document says of itself comes first. */
+  ready?: (() => void) | undefined
 }
 
 export interface PageLoad {
@@ -137,11 +195,13 @@ export interface PageLoad {
   readonly address: string
   /** `true` from the call of `load` until `did-stop-loading`. */
   readonly loading: boolean
+  /** `true` while the load itself moves the page's history. */
+  readonly moving: boolean
   /**
    * Loads `address`, with the options `loadURL` was given. One load runs at a time: one asked meanwhile waits its
    * turn. It rejects, with nothing kept and no event fired, for a first address the seat does not accept, and for a
-   * later address that is not on the origin of the first. An `about:` or `data:` page has no origin to move in, so
-   * any later address is refused there.
+   * later one the seat has no route to. A seat with no routes keeps one document, so a later address must be on the
+   * origin of the first, and an `about:` or `data:` page, which has no origin to move in, takes none.
    */
   load: (address: string, options?: unknown) => Promise<void>
 }
@@ -150,6 +210,7 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
   const { contents, seat, frame } = target
   let address = ''
   let loading = false
+  let moving = false
   /** The address of the first load and where the page itself was then: what a later address is read against. */
   let first: { readonly url: URL | undefined, entry: string } | undefined
   let last: Promise<void> | undefined
@@ -158,6 +219,17 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
   /** Every event of a load fires from a task of the runtime's own, so a listener's throw has no caller: it is reported. */
   const fire = (emitter: Emitter | undefined, event: string, ...args: unknown[]): void => {
     try { emitter?.emit(event, electronEvent(), ...args) } catch (error) { env.report(error) }
+  }
+  const started = (url: string, inPlace: boolean): void => {
+    try {
+      contents.emit('did-start-navigation', Object.assign(electronEvent(), { url, isSameDocument: inPlace, isMainFrame: true }),
+        url, inPlace, true, frame.processId, frame.routingId)
+    } catch (error) { env.report(error) }
+  }
+  const navigated = (url: string): void => {
+    const status = seat.answered?.() ?? answered(url)
+    fire(contents, 'did-frame-navigate', url, ...status, true, frame.processId, frame.routingId)
+    fire(contents, 'did-navigate', url, ...status)
   }
   const finish = (): void => {
     fire(contents, 'did-frame-finish-load', true, frame.processId, frame.routingId)
@@ -190,8 +262,80 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     to.search = url.search
     to.hash = url.hash
     page.history.pushState(null, '', to.pathname + to.search + to.hash)
+    moving = false
     if (typeof page.PopStateEvent === 'function') page.dispatchEvent?.(new page.PopStateEvent('popstate', { state: null }))
   }
+
+  /** Counts the documents that have gone: a run that sees it change goes on with the next one. */
+  let turn = 0
+  let wake = (): void => {}
+  let gone = new Promise<void>((resolve) => { wake = resolve })
+  /** `ready-to-show` fires once for a window, however many documents it shows. */
+  let painted = false
+  /** The page's own address when its document began. */
+  let entry = ''
+
+  /** Waits for `work`, or for the page to leave. */
+  const unlessGone = async <T>(work: Promise<T>): Promise<T | undefined> => seat.onLeave === undefined ? await work : await Promise.race([work, gone.then(() => undefined)])
+
+  /** Lets the page of the document that is there, or coming, go, and fires its events. */
+  async function carry (given: URL | undefined, byPage: boolean): Promise<void> {
+    for (;;) {
+      const at = turn
+      const page = seat.host() ?? await unlessGone(seat.whenHost())
+      if (page === undefined || turn !== at) { byPage = true; continue }
+      const location = (seat.realm() as PageWindow | undefined)?.location
+      if (byPage && location !== undefined) {
+        address = arrivedAddress(address, entry, location)
+        first = { url: parsed(address), entry: location.href }
+      } else {
+        moving = true
+        try { place(given, page.held) } catch (error) { env.report(error) } finally { moving = false }
+      }
+      entry = first?.entry ?? ''
+      try { target.starting?.() } catch (error) { env.report(error) }
+      page.release()
+      await unlessGone(page.whenDomReady())
+      if (turn !== at) { byPage = true; continue }
+      target.open()
+      navigated(address)
+      target.ready?.()
+      fire(contents, 'dom-ready')
+      await unlessGone(page.whenPainted())
+      if (turn !== at) { byPage = true; continue }
+      if (!painted) {
+        painted = true
+        fire(seat.window(), 'ready-to-show')
+      }
+      await unlessGone(page.whenLoaded())
+      if (turn !== at) { byPage = true; continue }
+      finish()
+      return
+    }
+  }
+
+  const queue = async (begin: () => Promise<void>): Promise<void> => {
+    const run = last === undefined ? begin() : last.then(begin)
+    const settled = run.then(() => {}, () => {})
+    last = settled
+    void settled.then(() => { if (last === settled) last = undefined })
+    return await run
+  }
+
+  seat.onLeave?.(() => {
+    turn++
+    target.leave?.()
+    wake()
+    gone = new Promise<void>((resolve) => { wake = resolve })
+    // A load under way goes on with the document that comes; with none, the page's own leaving is one.
+    if (loading) return
+    loading = true
+    void queue(async () => {
+      await nextTask()
+      fire(contents, 'did-start-loading')
+      await carry(undefined, true)
+    }).catch((error: unknown) => { loading = false; env.report(error) })
+  })
 
   async function firstLoad (url: string, options: unknown): Promise<void> {
     seat.accept(url, options)
@@ -201,19 +345,31 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     loading = true
     await nextTask()
     fire(contents, 'did-start-loading')
-    const page = seat.host() ?? await seat.whenHost()
-    try { place(given, page.held) } catch (error) { env.report(error) }
-    page.release()
-    await page.whenDomReady()
-    target.open()
-    fire(contents, 'dom-ready')
-    await page.whenPainted()
-    fire(seat.window(), 'ready-to-show')
-    await page.whenLoaded()
-    finish()
+    started(url, false)
+    await carry(given, false)
+  }
+
+  /** A later load in a frame: the document of `url` takes the page's place. */
+  async function newDocument (url: string): Promise<void> {
+    loading = true
+    await nextTask()
+    fire(contents, 'did-start-loading')
+    address = url
+    started(url, false)
+    const given = parsed(url)
+    first = { url: given, entry: '' }
+    target.leave?.()
+    // The going page hears its own `navigate` here: this load is not one the page asked for.
+    moving = true
+    try { seat.renew?.(url) } finally { moving = false }
+    await carry(given, false)
   }
 
   async function laterLoad (url: string, from: URL | undefined): Promise<void> {
+    if (seat.route !== undefined && seat.route(url, address) === 'document') {
+      await newDocument(url)
+      return
+    }
     const to = parsed(url)
     if (to === undefined || from === undefined || from.protocol === 'about:' || from.protocol === 'data:' || originOf(to) !== originOf(from)) {
       throw refuse('webContents.loadURL', 'desktop-shell',
@@ -223,9 +379,16 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     loading = true
     await nextTask()
     fire(contents, 'did-start-loading')
+    const before = address
     address = url
-    try { move(to, from) } catch (error) { env.report(error) }
+    const inPlace = to.hash !== '' && url.replace(/#.*$/s, '') === before.replace(/#.*$/s, '')
+    started(url, inPlace)
+    moving = true
+    try { move(to, from) } catch (error) { env.report(error) } finally { moving = false }
     await nextTask()
+    if (inPlace) fire(contents, 'did-navigate-in-page', url, true, frame.processId, frame.routingId)
+    else navigated(url)
+    target.ready?.()
     fire(contents, 'dom-ready')
     finish()
   }
@@ -233,14 +396,23 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
   return {
     get address () { return address },
     get loading () { return loading },
-    load: (url, options) => {
+    get moving () { return moving },
+    load: async (url, options) => {
       // Asked with nothing in progress, the load begins inside this call: the address is kept, or refused, before it returns.
-      const begin = async (): Promise<void> => { await (first === undefined ? firstLoad(url, options) : laterLoad(url, first.url)) }
-      const run = last === undefined ? begin() : last.then(begin)
-      const settled = run.then(() => {}, () => {})
-      last = settled
-      void settled.then(() => { if (last === settled) last = undefined })
-      return run
+      const run = queue(async () => {
+        try {
+          await (first === undefined ? firstLoad(url, options) : laterLoad(url, first.url))
+        } catch (error) {
+          // A load that failed has stopped, as Electron says after `did-fail-load`.
+          if (loading) {
+            loading = false
+            env.task(() => { fire(contents, 'did-stop-loading') })
+          }
+          throw error
+        }
+      })
+      void run.catch((error: unknown) => { env.task(() => { failedLoad(contents, url, frame, env.report, error) }) })
+      return await run
     }
   }
 }

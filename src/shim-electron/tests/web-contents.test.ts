@@ -327,13 +327,28 @@ describe('webContents: the focus and the history of the page', () => {
     expect(realm.historyCalls).toEqual([])
   })
 
-  it('leaves the entries themselves to the browser: the page cannot read, remove or restore one, or clear the history', async () => {
+  it('answers each entry\'s address and the title it was left with, and leaves removing and clearing to the browser', () => {
     const { realm, contents } = visited()
     const { navigationHistory } = contents as unknown as { navigationHistory: Record<string, (...args: unknown[]) => unknown> }
-    expect([navigationHistory.getEntryAtIndex?.(0), navigationHistory.getAllEntries?.(), navigationHistory.removeEntryAtIndex?.(0), navigationHistory.clear?.()])
-      .toEqual([null, [], false, undefined])
-    await expect(navigationHistory.restore?.({ index: 0, entries: [] })).rejects.toMatchObject({ name: 'ElectronShimError', api: 'webContents.navigationHistory.restore' })
+    expect(navigationHistory.getAllEntries?.()).toEqual([
+      { url: 'https://app.example/a', title: '' },
+      { url: 'https://app.example/b', title: 'Fake page' },
+      { url: 'https://app.example/c', title: '' }
+    ])
+    expect([navigationHistory.getEntryAtIndex?.(2), navigationHistory.getEntryAtIndex?.(9)]).toEqual([{ url: 'https://app.example/c', title: '' }, null])
+    expect([navigationHistory.removeEntryAtIndex?.(0), navigationHistory.clear?.()]).toEqual([false, undefined])
     expect(realm.visited).toHaveLength(3)
+  })
+
+  it('restores a list by replacing the current entry, pushing the rest and going back to the one asked for', async () => {
+    const { realm, contents } = visited()
+    const { navigationHistory } = contents as unknown as { navigationHistory: Record<string, (...args: unknown[]) => Promise<void>> }
+    const entries = ['one', 'two', 'three'].map((name) => ({ url: `https://app.example/${name}`, title: name }))
+    realm.historyCalls.length = 0
+    await navigationHistory.restore?.({ index: 1, entries })
+    expect(realm.historyCalls).toEqual(['replace /one', 'push /two', 'push /three', 'go -1'])
+    await expect(navigationHistory.restore?.({ entries: [] })).rejects.toMatchObject({ name: 'ElectronShimError' })
+    await expect(navigationHistory.restore?.({ entries: [{ url: 'https://elsewhere.example/', title: '' }] })).rejects.toMatchObject({ name: 'ElectronShimError' })
   })
 })
 
