@@ -54,7 +54,9 @@ function transferred (data: Transfer): Map<string, string | Uint8Array> {
 function selected (document: MirrorDocument): string {
   const field = document.activeElement as { value?: unknown, selectionStart?: unknown, selectionEnd?: unknown } | null | undefined
   if (typeof field?.value === 'string' && typeof field.selectionStart === 'number' && typeof field.selectionEnd === 'number') {
-    return field.value.slice(field.selectionStart, field.selectionEnd)
+    const inField = field.value.slice(field.selectionStart, field.selectionEnd)
+    // A field that keeps the focus with nothing marked in it leaves the copy to what is marked on the page.
+    if (inField !== '') return inField
   }
   return document.getSelection?.()?.toString() ?? ''
 }

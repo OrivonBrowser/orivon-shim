@@ -41,6 +41,22 @@ describe('nativeImage beside Electron', () => {
     expect(() => (image.toJPEG as () => Buffer)()).toThrow('Insufficient number of arguments.')
   })
 
+  it('writes a JPEG in a page that has no Buffer of its own, and leaves none behind', () => {
+    const image = nativeImage.createFromBitmap(new Uint8Array(4), { width: 1, height: 1 })
+    const own = globalThis.Buffer
+    const realm = globalThis as { Buffer?: unknown }
+    delete realm.Buffer
+    let start: number[] = []
+    let after: unknown
+    try {
+      start = [...image.toJPEG(90).subarray(0, 2)]
+      after = realm.Buffer
+    } finally {
+      realm.Buffer = own
+    }
+    expect([start, after]).toEqual([[0xff, 0xd8], undefined])
+  })
+
   it('resizes by averaging what it shrinks, and keeps a flat colour flat', () => {
     const image = nativeImage.createFromBitmap(Buffer.from([0, 0, 0, 255, 100, 100, 100, 255, 0, 0, 0, 255, 100, 100, 100, 255]), { width: 2, height: 2 })
     const [first] = image.resize({ width: 1 }).toBitmap()
@@ -52,7 +68,7 @@ describe('nativeImage beside Electron', () => {
   it('draws an icon that carries the extension', async () => {
     const [text, plain] = await Promise.all([app.getFileIcon('/a/b.txt'), app.getFileIcon('/a/b')])
     expect(text.toBitmap().equals(plain.toBitmap())).toBe(false)
-    expect(Object.defineProperty(app.getFileIcon, 'name', {}).name).toBe('getFileIcon')
+    expect(app.getFileIcon.name).toBe('getFileIcon')
     await expect((app.getFileIcon as (path: unknown) => Promise<unknown>)(1)).rejects.toThrow(TypeError)
   })
 })

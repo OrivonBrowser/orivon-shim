@@ -122,7 +122,19 @@ export function jpegOf (pixels: Pixels, quality: number): Uint8Array {
     rgba[at + 3] = 255
   }
   // `jpeg-js` reads 0 as "not given", and writes 50 then.
-  return jpeg.encode({ width: pixels.width, height: pixels.height, data: rgba }, Math.min(100, Math.max(1, Math.round(quality)))).data
+  return withBuffer(() => jpeg.encode({ width: pixels.width, height: pixels.height, data: rgba }, Math.min(100, Math.max(1, Math.round(quality)))).data)
+}
+
+/** `jpeg-js` writes into the global `Buffer`, which a page with no main has none of: it is there for the length of the call. */
+function withBuffer<T> (run: () => T): T {
+  const realm = globalThis as { Buffer?: unknown }
+  if (realm.Buffer !== undefined) return run()
+  realm.Buffer = Buffer
+  try {
+    return run()
+  } finally {
+    delete realm.Buffer
+  }
 }
 
 export function base64 (bytes: Uint8Array): string {

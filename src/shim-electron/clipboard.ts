@@ -133,6 +133,15 @@ function facade (deps: ClipboardDeps, mirror: Mirror, system: (contents: Content
   }
 }
 
+/** Each call reads as its name, in a bundle too. */
+function named (calls: ElectronClipboard): ElectronClipboard {
+  for (const [name, call] of Object.entries(calls)) {
+    // orivon:locked-global -- a function of the clipboard object built here
+    Object.defineProperty(call as object, 'name', { value: name })
+  }
+  return calls
+}
+
 /** Before Electron 44 each call takes, last, which clipboard it means; where its place is, by the call. */
 const TYPE_AT: Readonly<Record<string, number>> = {
   readText: 0, writeText: 1, write: 1, has: 1, clear: 0, readHTML: 0, writeHTML: 1, readRTF: 0, writeRTF: 1, readImage: 0, writeImage: 1,
@@ -144,6 +153,7 @@ function takeType (known: ElectronClipboard, selection: ElectronClipboard): void
     const own = known[name] as (...args: unknown[]) => unknown
     const theirs = selection[name] as (...args: unknown[]) => unknown
     known[name] = (...args: unknown[]) => (args[at] === 'selection' ? theirs : own)(...args)
+    // orivon:locked-global -- a function of the clipboard object built here
     Object.defineProperty(known[name] as object, 'name', { value: name })
   }
 }
@@ -155,8 +165,8 @@ export function createClipboard (deps: ClipboardDeps): ElectronClipboard {
   writing = system.writing
   mirror.onReplaced(() => { system.drop() })
 
-  const known = facade(deps, mirror, system.write)
-  const other = facade(deps, selectionMirror(deps.document), async () => {})
+  const known = named(facade(deps, mirror, system.write))
+  const other = named(facade(deps, selectionMirror(deps.document), async () => {}))
   if (deps.electron < ASYNC_FROM) takeType(known, other)
   const selection = refusingProxy(other, (member) => notConsidered(`clipboard.selection.${member}`))
   Object.defineProperty(known, 'selection', { value: selection, enumerable: true })

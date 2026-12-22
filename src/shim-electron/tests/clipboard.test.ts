@@ -88,6 +88,13 @@ describe('the clipboard of Electron 44', () => {
     expect(state.system).toEqual({ 'text/plain': 'later' })
   })
 
+  it('answers a write at once where the browser holds its own call, and names its calls', async () => {
+    const { of } = page({ gesture: false, writeText: async () => await new Promise<void>(() => {}) })
+    const clipboard = of(44)
+    await expect(clipboard.writeText('x')).resolves.toBeUndefined()
+    expect([clipboard.readText.name, clipboard.selection.writeText.name]).toEqual(['readText', 'writeText'])
+  })
+
   it('forgets the waiting write when something is copied, or the page loses the focus, first', async () => {
     for (const lose of [(p: ReturnType<typeof page>) => { p.state.selection = 'mine'; fire(p.document, 'copy', null) }, (p: ReturnType<typeof page>) => { p.view.dispatchEvent(new Event('blur')) }]) {
       const p = page({ gesture: false })

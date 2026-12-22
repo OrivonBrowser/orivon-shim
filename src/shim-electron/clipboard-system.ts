@@ -33,6 +33,9 @@ export interface SystemClipboard {
 /** What a page may put on the clipboard of others beside text: PNG, and a custom type named `web <type>`. */
 const forItem = (type: string): boolean => type === 'text/plain' || type === 'text/html' || type === 'image/png' || type.startsWith('web ')
 
+/** How long a write waits for the browser's answer before the app is answered all the same. */
+const ANSWER_MS = 1000
+
 export function createSystemClipboard (deps: SystemDeps): SystemClipboard {
   const { document, navigator, warn } = deps
   let copying = false
@@ -87,20 +90,22 @@ export function createSystemClipboard (deps: SystemDeps): SystemClipboard {
       // Bytes of a type of the app's own have no way out: the mirror alone holds them, and what is copied stays.
       if (![...contents.values()].some((value) => typeof value === 'string')) return Promise.resolve()
       if (copy(contents)) return Promise.resolve()
-      if (typeof text === 'string' && navigator.clipboard?.writeText !== undefined) {
-        const later = contents
-        return navigator.clipboard.writeText(text).catch((error: unknown) => {
-          warn('clipboard.writeText: the browser refused the copy; it is made at the next click', error)
-          waiting = later
-        })
-      }
       waiting = contents
-      warn('clipboard: the browser refused the copy; it is made at the next click')
+      if (typeof text !== 'string' || navigator.clipboard?.writeText === undefined) {
+        warn('clipboard: the browser refused the copy; it is made at the next click')
+        return Promise.resolve()
+      }
+      // Without a click the browser may refuse, or hold the call while it asks the person: the app is not kept waiting.
+      navigator.clipboard.writeText(text).then(
+        () => { if (waiting === contents) waiting = undefined },
+        (error: unknown) => { warn('clipboard.writeText: the browser refused the copy; it is made at the next click', error) })
       return Promise.resolve()
     }
     // The text first, at once: what follows can take longer than the click that allows it.
     if (typeof text === 'string') copy(contents)
-    return writeItem(contents).then((done) => { if (!done) waiting = contents })
+    waiting = contents
+    const written = writeItem(contents).then((done) => { if (done && waiting === contents) waiting = undefined })
+    return Promise.race([written, new Promise<void>((resolve) => { setTimeout(resolve, ANSWER_MS) })])
   }
 
   const retry = (): void => { if (waiting !== undefined) void attempt(waiting) }
