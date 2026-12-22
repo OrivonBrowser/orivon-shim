@@ -21,8 +21,26 @@ function copyMemory (call: Call, program: Program, memory: WebAssembly.Memory): 
   } catch {
     throw new PathError(NOMEM)
   }
-  new Uint8Array(copy.buffer).set(new Uint8Array(memory.buffer))
+  copyWritten(memory.buffer, copy.buffer)
   return copy
+}
+
+/** 64 KiB of 8-byte words: what is looked at before it is copied. */
+const CHUNK = 8192
+
+/**
+ * Copies what is not zero. A new memory is all zeros, and most of a program's is (its stack, the room for its heap), so
+ * leaving that unwritten costs a few times less than writing it, and takes no page of this computer's.
+ */
+function copyWritten (from: ArrayBufferLike, to: ArrayBufferLike): void {
+  const source = new BigInt64Array(from)
+  const target = new BigInt64Array(to)
+  for (let start = 0; start < source.length; start += CHUNK) {
+    const end = Math.min(start + CHUNK, source.length)
+    let at = start
+    while (at < end && source[at] === 0n) at++
+    if (at < end) target.set(source.subarray(at, end), at)
+  }
 }
 
 /** Where the child goes on: the same entry as the thread that forked, rewound. */
