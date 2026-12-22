@@ -1262,9 +1262,16 @@
         },
         {
           "level": "full",
-          "members": ["randomInt", "getCiphers"],
+          "members": ["randomInt"],
           "note": "",
           "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["getCiphers"],
+          "note": "The 58 of Node's 134 names that `createCipheriv` takes: AES in CBC, CCM, CFB, CTR, ECB, GCM, OCB, OFB and key wrap, triple DES in CBC and ECB, ChaCha20 and ChaCha20-Poly1305. ARIA, Camellia, SM4, XTS, the AES-CBC-HMAC pairs, triple DES in CFB and OFB and its key wrap are not listed and not taken.",
+          "report": "lists only the ciphers that work here",
           "absent": false
         },
         {
@@ -1284,7 +1291,7 @@
         {
           "level": "security",
           "members": ["Hmac", "createHmac"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL (`@noble/hashes`): do not assume constant-time behaviour with a secret key. Every digest Node makes a MAC with, with Node's bytes and errors, about 7 times slower. A `CryptoKey` as the key is refused by name. A second `digest()` after the stream ended answers the MAC, where Node answers uninitialized bytes.",
+          "note": "Runs as JavaScript in the page, not as OpenSSL (`@noble/hashes`): do not assume constant-time behaviour with a secret key. Every digest Node makes a MAC with, with Node's bytes and errors, about 7 times slower. A `CryptoKey` of `crypto.webcrypto.subtle` is a key as a `KeyObject` is. A second `digest()` after the stream ended answers the MAC, where Node answers uninitialized bytes.",
           "report": "not constant-time: {0} runs as JavaScript",
           "absent": false
         },
@@ -1298,14 +1305,14 @@
         {
           "level": "security",
           "members": ["Cipheriv", "Decipheriv", "createCipheriv", "createDecipheriv"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. Only the common ciphers work (AES in CBC, CTR, CFB, OFB and GCM, and triple DES), and single DES is accepted although Node refuses it.",
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. The ciphers `getCiphers` lists, and `des-cbc` and `des-ecb`, which Node refuses. ChaCha20, ChaCha20-Poly1305, AES-CCM, AES-OCB and key wrap give Node's bytes, chunking and errors, except that `setAAD` on ChaCha20-Poly1305 after data is refused. AES and triple DES in the other modes throw errors without Node's codes, and AES-GCM ignores `authTagLength`: its tag is 16 bytes, and a shorter one does not verify.",
           "report": "not constant-time: {0} runs as JavaScript",
           "absent": false
         },
         {
           "level": "security",
           "members": ["Sign", "Verify", "createSign", "createVerify"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. The same keys, digests and options as `sign` and `verify`: RSA with PKCS#1 v1.5 or PSS and any `saltLength`, ECDSA in DER or `ieee-p1363`. ECDSA signatures are deterministic, so their bytes differ from Node's. A `CryptoKey`, X9.31 padding and the SHAKE, MD4, MDC2 and Whirlpool digests are refused by name.",
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. The same keys, digests and options as `sign` and `verify`: RSA with PKCS#1 v1.5 or PSS and any `saltLength`, ECDSA in DER or `ieee-p1363`. ECDSA nonces are random, as OpenSSL's are. A `CryptoKey` of `crypto.webcrypto.subtle` is a key, one of the page's own `crypto.subtle` is refused. X9.31 padding and the SHAKE, MD4, MDC2 and Whirlpool digests are refused by name.",
           "report": "not constant-time: signing runs as JavaScript",
           "absent": false
         },
@@ -1392,7 +1399,7 @@
         {
           "level": "security",
           "members": ["sign", "verify", "diffieHellman"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key: a scalar multiplication takes the same number of steps whatever the scalar, so a signature's time does not grow with the bit length of its nonce, but BigInt arithmetic still takes a time that depends on its values. `sign` and `verify` take RSA keys (PKCS#1 v1.5 and, with `padding` and `saltLength`, PSS), ECDSA keys (P-256, P-384, P-521, secp256k1, with `dsaEncoding` `der` or `ieee-p1363`) and Ed25519 and Ed448 keys, and ML-DSA and SLH-DSA keys (with their `context`), as a `KeyObject`, a PEM, a DER or a JWK, with or without the callback; `diffieHellman` takes EC keys of one curve, X25519 keys and X448 keys. Their arguments and errors are Node's, and an RSA PKCS#1 v1.5, Ed25519 or Ed448 signature has Node's bytes; an ECDSA, PSS, ML-DSA or SLH-DSA signature differs from Node's by its random nonce or salt, as one of Node's does from the next. An SLH-DSA signature of an `s` set takes seconds, on the page's thread. The digests are md5, sha1, the SHA-2 and SHA-3 digests, ripemd160, sm3, md5-sha1 and, on an EC key, BLAKE2; SHAKE, X9.31 padding and a CryptoKey are refused by name. The callback runs after the call has returned, on the page's own thread, not a pool's.",
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key: a scalar multiplication takes the same number of steps whatever the scalar, so a signature's time does not grow with the bit length of its nonce, but BigInt arithmetic still takes a time that depends on its values. `sign` and `verify` take RSA keys (PKCS#1 v1.5 and, with `padding` and `saltLength`, PSS), ECDSA keys (P-256, P-384, P-521, secp256k1, with `dsaEncoding` `der` or `ieee-p1363`) and Ed25519 and Ed448 keys, and ML-DSA and SLH-DSA keys (with their `context`), as a `KeyObject`, a PEM, a DER or a JWK, with or without the callback; `diffieHellman` takes EC keys of one curve, X25519 keys and X448 keys. Their arguments and errors are Node's, and an RSA PKCS#1 v1.5, Ed25519 or Ed448 signature has Node's bytes; an ECDSA, PSS, ML-DSA or SLH-DSA signature differs from Node's by its random nonce or salt, as one of Node's does from the next. An SLH-DSA signature of an `s` set takes seconds, on the page's thread. The digests are md5, sha1, the SHA-2 and SHA-3 digests, ripemd160, sm3, md5-sha1 and, on an EC key, BLAKE2; SHAKE and X9.31 padding are refused by name, as is a CryptoKey of the page's own `crypto.subtle`. The callback runs after the call has returned, on the page's own thread, not a pool's.",
           "report": "not constant-time: signing runs as JavaScript",
           "absent": false
         },
@@ -1441,7 +1448,7 @@
         {
           "level": "different",
           "members": ["getCipherInfo"],
-          "note": "Node's answer, by name or number and with the `keyLength` and `ivLength` options, for the 35 cipher names `createCipheriv` takes: AES in ECB, CBC, CFB, OFB, CTR and GCM, and DES. Any other cipher gives `undefined`, where Node answers for about 130.",
+          "note": "Node's answer, by name or number and with the `keyLength` and `ivLength` options, for every cipher `createCipheriv` takes. Any other cipher gives `undefined`, where Node answers for about 130.",
           "report": "undefined for ciphers createCipheriv does not take",
           "absent": false
         },
@@ -1975,10 +1982,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["isKeyObject"],
-          "note": "Refuses by name.",
-          "report": "not built: a call throws by name",
+          "note": "`true` for a `KeyObject` of this `crypto`. A Proxy of one is not a `KeyObject`, where Node's check passes a Proxy through.",
+          "report": "false for a Proxy of a key",
           "absent": false
         }
       ]
