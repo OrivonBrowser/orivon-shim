@@ -1220,16 +1220,16 @@
     {
       "runtime": "node",
       "name": "http2",
-      "about": "Loads, so constants can be read, and SETTINGS frames can be packed and read",
+      "about": "HTTP/2 sessions, client and server, as Node's own code over nghttp2",
       "rows": [
         {
-          "level": "unsupported",
+          "level": "different",
           "members": [
             "connect", "createServer", "createSecureServer", "Http2ServerRequest", "Http2ServerResponse",
             "performServerHandshake"
           ],
-          "note": "The module itself loads, so a library that only reads its constants still works.",
-          "report": "no HTTP/2 session exists: a call throws by name",
+          "note": "Sessions run over the shim's `net` and `tls` sockets, so a server listens and a secure one refuses options as those do (`ALPNCallback` among them), `tlsClientError` is not emitted, and a plain socket given to a secure server by `emit('connection')` is not wrapped in TLS. No `perf_hooks` entries are recorded. What arrives in one packet is delivered without a tick between its events, so code that awaits one `data` event at a time can miss the next, and a server that closes its session as its response finishes may not get its GOAWAY to a client that closes at the same moment.",
+          "report": "tls limits, no perf entries, events of a packet run together",
           "absent": false
         },
         {
