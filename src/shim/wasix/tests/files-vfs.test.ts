@@ -46,8 +46,8 @@ const open = async (vfs: Vfs, path: string, oflags = 0, rights = READ): ReturnTy
   await openPath(vfs, noCall, { base: '/', path, follow: true, oflags, rights, fdflags: 0 })
 
 describe('the calls a file costs', () => {
-  // The stand-in disk is the host's, which opens a file by other calls on Windows.
-  it.skipIf(process.platform === 'win32')('opens, stats, reads and closes a file in four', async () => {
+  // The stand-in disk is the host's, which opens a file by other calls on Windows and macOS.
+  it.skipIf(process.platform !== 'linux')('opens, stats, reads and closes a file in four', async () => {
     const { vfs, calls, disk } = await counted()
     await writeFile(join(disk.root, 'main.c'), 'int main;')
     await open(vfs, 'main.c').then(async (file) => { await file.release() })
