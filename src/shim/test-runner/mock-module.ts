@@ -85,6 +85,7 @@ function mockedLoad (original: (...args: any[]) => unknown, request: string, par
   const exported = (config.hasDefaultExport ? config.defaultExport : {}) as Record<string, unknown>
   const names = Object.keys(config.namedExports)
   if ((typeof exported !== 'object' || exported === null) && names.length > 0) throw new Error(kBadExportsMessage)
+  // orivon:locked-global -- the exports object of a mocked module, given the caller's own descriptors
   for (const name of names) Object.defineProperty(exported, name, Object.getOwnPropertyDescriptor(config.namedExports, name) as PropertyDescriptor)
 
   if (config.cache) {

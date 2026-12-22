@@ -45,6 +45,7 @@ export function deserializeValue (value: unknown): unknown {
   const Constructor = CONSTRUCTORS[$error] ?? Error
   const error = new Constructor(props.message as string)
   for (const [key, member] of Object.entries(props)) {
+    // orivon:locked-global -- the properties of an Error rebuilt from the test file's report
     Object.defineProperty(error, key, { value: deserializeValue(member), writable: true, configurable: true, enumerable: key !== 'message' && key !== 'stack' })
   }
   return error
