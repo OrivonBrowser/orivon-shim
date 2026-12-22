@@ -113,7 +113,8 @@ async function build (programs) {
   const results = readJson(join(OUT, 'build.json'))
   // One whose every configuration Wasmer ignores is not worth a compiler.
   const wanted = programs.filter(p => p.dir !== undefined && p.configs.some(c => c.ignored === undefined))
-  await pool(wanted, async (program) => {
+  const left = options.resume === true ? wanted.filter(p => results[p.id] === undefined) : wanted
+  await pool(left, async (program) => {
     rmSync(program.dir, { recursive: true, force: true })
     // An upstream program includes its neighbours, so it compiles where it is.
     const upstream = program.source.kind === 'upstream'
@@ -135,6 +136,7 @@ async function build (programs) {
     const result = await execute(command, args, { cwd: program.dir, env, stdin: '', timeout: BUILD_TIMEOUT })
     const ok = result.code === 0 && existsSync(join(program.dir, 'main'))
     results[program.id] = ok ? { ok, ms: result.ms } : { ok, ms: result.ms, log: (result.stdout + result.stderr).slice(-KEPT) }
+    writeJson(join(OUT, 'build.json'), results)
     if (!ok) console.log(`BUILD FAILED ${program.id}\n${(result.stdout + result.stderr).slice(-800)}`)
   })
   writeJson(join(OUT, 'build.json'), results)
