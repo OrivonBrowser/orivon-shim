@@ -1,3 +1,4 @@
+/// <reference path="./dns-packet.d.ts" />
 // What a decoded DNS answer is to the caller of `resolve<Type>`: the one place that turns a message `dns-packet` read
 // into what Node's resolver (c-ares) hands back, record type by record type.
 //

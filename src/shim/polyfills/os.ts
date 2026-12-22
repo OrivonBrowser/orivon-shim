@@ -1,3 +1,4 @@
+/// <reference path="../polyfill-packages.d.ts" />
 // `os` module target (module-map.ts): os-browserify's answers, with platform(),
 // type() and arch() agreeing with `process` (node-identity.ts), homedir()
 // and tmpdir() moved to the virtual root every other Node-shaped path agrees
