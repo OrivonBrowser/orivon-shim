@@ -47,6 +47,7 @@ import { besidePageFile } from './page-files.js'
 import { guardedSync, syncFsForFiles, syncFsHasOpen, syncFsWithOpen, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
 import { closeBlockingSide, handleOverBlocking, openBlockingSide, openFiles, readable, takeDescriptor, type OpenFile } from './open-files.js'
 import { toFsError } from './errors.js'
+import { standardSides } from './std-descriptors.js'
 import { pickedOpen, pickedTarget, READ_CHUNK } from './picked.js'
 import { fromEventLoop, queueFromEventLoop, throwUncaught } from '../uncaught.js'
 
@@ -66,9 +67,15 @@ function badFd (syscall: string): Error & { code: string } {
   return fsError('EBADF', 'bad file descriptor', syscall)
 }
 
+/** Which of descriptors 0, 1 and 2 have been put in the table: one that was closed stays closed. */
+const standardOpened = new Set<number>()
+
 /** The open file of `fd`, of either family, or `undefined`. */
 export function fileOf (fd: number): OpenFile | undefined {
-  return openFiles.get(fd)
+  const file = openFiles.get(fd)
+  if (file !== undefined || (fd !== 0 && fd !== 1 && fd !== 2) || standardOpened.has(fd)) return file
+  standardOpened.add(fd)
+  return NodeFileHandle.register({ ...standardSides(fd), cursor: new LocalCursor(0), path: `/dev/fd/${fd}`, flags: fd === 0 ? 'r' : 'w', fd, device: true })
 }
 
 /** The open file of `fd`, or `EBADF` for `syscall`, thrown. */
@@ -322,7 +329,7 @@ export class NodeFileHandle extends EventEmitter {
         return written
       })), { syscall: 'write' })
       if (this.synchronous) await this.sync()
-      announce(this.identity, 'change')
+      if (!this.file.device) announce(this.identity, 'change')
       return { __proto__: null, bytesWritten, buffer: request.given }
     })
   }
@@ -538,11 +545,17 @@ const S_IFCHR = 0o020000
 
 function statsOfFile (file: OpenFile, stat: FileStat): NodeStats {
   const stats = toNodeStats(stat, file.path)
-  if (file.device) stats.mode = S_IFCHR | 0o620
+  // `mode` is read-only to a program's types and set here, on the object just made.
+  if (file.device) (stats as { mode: number }).mode = S_IFCHR | 0o620
   return stats
 }
 
 // ---- fs.promises.open --------------------------------------------------
+
+/** O_DIRECT asks for aligned, unbuffered I/O: the open answers as a tmpfs without it does. */
+function refuseDirect (path: PathLike, request: OpenRequest): void {
+  if (request.direct === true) throw fsError('EINVAL', 'invalid argument', 'open', pathText(path))
+}
 
 /** What `writeFile` writes at a time when it looks at a signal between the pieces. */
 const WRITE_PIECE = 512 * 1024
@@ -561,7 +574,7 @@ function checkAborted (signal: AbortSignal | undefined): void {
 }
 
 /** Node's `isCustomIterable`: something `for await` takes, that is not a string or a view (those are written whole). */
-function isCustomIterable (value: unknown): boolean {
+export function isCustomIterable (value: unknown): boolean {
   if (value === null || value === undefined || typeof value === 'string' || ArrayBuffer.isView(value)) return false
   const source = value as { [Symbol.iterator]?: unknown, [Symbol.asyncIterator]?: unknown }
   return typeof source[Symbol.iterator] === 'function' || typeof source[Symbol.asyncIterator] === 'function'
@@ -575,6 +588,7 @@ export async function openHandle (path: PathLike, flags: string | number | null 
   pathText(path)
   const request = openRequest(flags)
   parseFileMode(mode, 'mode', 0o666)
+  refuseDirect(path, request)
   return await NodeFileHandle.open(path, request.flags, request)
 }
 
@@ -688,6 +702,26 @@ export function write (...args: readonly unknown[]): void {
   )
 }
 
+/**
+ * `util.promisify` of the four calls whose callback hears two values answers `{ bytesRead, buffer }` and its likes, as
+ * Node's does.
+ */
+function promisedAs (call: (...args: never[]) => void, count: string, given: string): void {
+  const custom = {
+    async [call.name] (...args: unknown[]): Promise<Record<string, unknown>> {
+      return await new Promise((resolve, reject) => {
+        (call as (...args: unknown[]) => void)(...args, (error: Error | null, moved: number, value: unknown) => {
+          if (error !== null) reject(error)
+          else resolve({ [count]: moved, [given]: value })
+        })
+      })
+    }
+  }[call.name]
+  Object.defineProperty(call, Symbol.for('nodejs.util.promisify.custom'), { value: custom, configurable: true })
+}
+promisedAs(read, 'bytesRead', 'buffer')
+promisedAs(write, 'bytesWritten', 'buffer')
+
 /** Node's own check of a descriptor argument (`validateInt32(fd, 'fd', 0)`): a number, an integer, not negative. */
 export function assertFd (fd: unknown): void {
   if (typeof fd !== 'number') throw invalidArgType('fd', 'of type number', fd)
@@ -789,6 +823,9 @@ export function readv (fd: number, buffers: readonly ArrayBufferView[], position
     (error) => { fromEventLoop(() => { done(error as Error, 0, buffers) }) }
   )
 }
+
+promisedAs(readv, 'bytesRead', 'buffers')
+promisedAs(writev, 'bytesWritten', 'buffers')
 
 export function fstat (fd: number, callback: NodeCallback<NodeStats>): void
 export function fstat (fd: number, options: StatOptions & { bigint: true }, callback: NodeCallback<NodeBigIntStats>): void
@@ -916,7 +953,7 @@ export class SyncNodeFileHandle {
     const data = offset === 0 && length === buffer.length ? buffer : buffer.subarray(offset, offset + length)
     const bytesWritten = guardedSync(() => this.file.cursor.runSync(position, (at) => this.handle.write({ position: at, data })), { syscall: 'write' })
     if (NodeFileHandle.isSynchronous(this.file.handle)) guardedSync(() => { this.handle.sync() }, { syscall: 'fsync' })
-    announce(this.file.path, 'change')
+    if (!this.file.device) announce(this.file.path, 'change')
     return { bytesWritten, buffer }
   }
 
@@ -944,6 +981,7 @@ export function openHandleSync (path: PathLike, flags: string | number | null = 
   pathText(path)
   const request = openRequest(flags)
   parseFileMode(mode, 'mode', 0o666)
+  refuseDirect(path, request)
   return SyncNodeFileHandle.open(path, request.flags, request)
 }
 
