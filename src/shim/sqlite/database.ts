@@ -7,7 +7,8 @@ import { installOrivonVfs, ORIVON_VFS_NAME, takeRefusal } from './vfs.js'
 import { sqliteEngine, type Sqlite3 } from './engine.js'
 import { invalidArgType, invalidState, sqliteError, unbuilt } from './errors.js'
 import { orivonSqliteFiles } from './files.js'
-import { defineScalarFunction, type ScalarFunction } from './functions.js'
+import { defineAggregateFunction, defineScalarFunction, type AggregateFunction, type ScalarFunction } from './functions.js'
+import { tagStore, type SQLTagStore } from './tag-store.js'
 import { failureOf, finalizeStatement, prepareStatement, type DatabaseState, type StatementSync } from './statement.js'
 
 export interface DatabaseSyncOptions {
@@ -267,10 +268,41 @@ class DatabaseSyncClass {
     })
   }
 
-  aggregate (): never { throw unbuilt('DatabaseSync.aggregate', 'user-defined aggregate functions are not built') }
+  aggregate (name: unknown, options: unknown): void {
+    const state = live(this.#state())
+    // Node reads `start` first, from whatever it was given.
+    const settings = options as Record<string, unknown>
+    const start = settings.start
+    if (start === undefined) throw invalidArgType('The "options.start" argument must be a function or a primitive value.')
+    const { step, inverse, result } = settings
+    if (typeof step !== 'function') throw invalidArgType('The "options.step" argument must be a function.')
+    const useBigIntArguments = booleanOption(settings, 'useBigIntArguments', false)
+    const varargs = booleanOption(settings, 'varargs', false)
+    const deterministic = booleanOption(settings, 'deterministic', false)
+    const directOnly = booleanOption(settings, 'directOnly', false)
+    if (inverse !== undefined && typeof inverse !== 'function') throw invalidArgType('The "options.inverse" argument must be a function.')
+    defineAggregateFunction(state, {
+      // Node takes any value and names the function by its text.
+      name: String(name),
+      // The first argument of `step` is the state.
+      argc: varargs ? -1 : Math.max(step.length, typeof inverse === 'function' ? inverse.length : 0, 1) - 1,
+      deterministic,
+      directOnly,
+      integers: () => useBigIntArguments ? 'bigint' : 'checked',
+      start,
+      step: step as AggregateFunction['step'],
+      inverse: inverse as AggregateFunction['inverse'],
+      result: typeof result === 'function' ? result as AggregateFunction['result'] : undefined
+    })
+  }
+
   createSession (): never { throw unbuilt('DatabaseSync.createSession', 'the package exposes no session API') }
   applyChangeset (): never { throw unbuilt('DatabaseSync.applyChangeset', 'the package exposes no session API') }
-  createTagStore (): never { throw unbuilt('DatabaseSync.createTagStore', 'SQL tag stores are not built') }
+  createTagStore (capacity?: unknown): SQLTagStore {
+    live(this.#state())
+    return tagStore(this, capacity)
+  }
+
   /** Node's checks, then SQLite's own error for a library that cannot be opened: WebAssembly loads no native one. */
   loadExtension (path?: unknown): never {
     live(this.#state())

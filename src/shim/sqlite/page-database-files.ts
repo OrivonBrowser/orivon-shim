@@ -4,7 +4,7 @@
 // each commit is written beside it and renamed over it. README.md, "On the page".
 
 import { refuseShim } from '../errors.js'
-import { readyAgent, PAGE_CAP } from '../fs/sync-agent.js'
+import { readyAgent, startSyncAgent, PAGE_CAP } from '../fs/sync-agent.js'
 import { guardedSync, type SyncOrivonFs } from '../fs/sync-orivon.js'
 import type { SqliteFile, SqliteFiles, SqliteOpenMode } from './files.js'
 
@@ -144,6 +144,8 @@ export function pageSqliteFiles (disk: SqliteFiles, fs: SyncOrivonFs): SqliteFil
       if (TEMPORARY.test(id)) return memoryFile({ data: new Uint8Array(0), length: 0 })
       const database = journalOf(id)
       if (database !== undefined) return whole.has(database) ? memoryJournal(id, mode, disk, fs) : openedFile(disk.open(path, mode))
+      // A helper asked for now can answer after the page has returned to its event loop.
+      startSyncAgent()
       if (readyAgent() === undefined) {
         const file = wholeDatabase(fs, id, mode, disk)
         whole.add(id)

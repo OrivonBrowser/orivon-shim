@@ -12,10 +12,12 @@ additions says why this package). Durable: WebAssembly and the synchronous file 
 | `engine.ts`, `ready.ts` | Loading the engine once; the module a bundle imports first |
 | `engine-types.ts` | The part of the package's API used, typed by hand |
 | `vfs.ts`, `files.ts`, `buffered-file.ts` | The SQLite VFS over the app's files, and the calls it makes |
+| `page-database-files.ts` | The files of a page's main thread (section On the page) |
+| `held.ts`, `held-esm.ts` | The engine's load, put before a program by the plugin |
 | `database-file.ts`, `lock-folder.ts`, `lock-timing.ts` | One database's shared handle and lock states, the lock folder between threads, and its times |
 | `database.ts`, `statement.ts` | `DatabaseSync`, `StatementSync` |
 | `errors.ts`, `constants.ts`, `index.ts` | Node's error shapes, `sqlite.constants`, the module |
-| `functions.ts` | Scalar SQL functions written in JavaScript: how values cross, and how an exception fails the call |
+| `functions.ts`, `tag-store.ts` | Scalar and aggregate SQL functions written in JavaScript (how values cross, how an exception fails the call); `createTagStore` |
 | `better-sqlite3.ts`, `better-sqlite3-statement.ts`, `better-sqlite3-binding.ts`, `better-sqlite3-errors.ts`, `better-sqlite3-backup.ts` | The `better-sqlite3` API over `DatabaseSync`: `Database`, `Statement`, how arguments bind, `SqliteError`, `backup` |
 
 **What it depends on.** [`../errors.ts`](../errors.ts), [`../node-errors.ts`](../node-errors.ts),
@@ -26,15 +28,13 @@ confinement and synchronous channel `fs.openSync` uses), [`../virtual-root.ts`](
 
 ## What an app must do
 
-- **Import `sqlite/ready.ts` before the module that opens a database.** The engine starts
-  asynchronously, and `new DatabaseSync()` cannot wait. `ready.ts` is one top-level `await`, so the
-  bundle is an ES module (a fork's bundle is imported as one) and the entry imports it first, then
-  the code that requires `node:sqlite`: `import 'orivon-node-shim/sqlite-ready'` in a bundle the
-  package's plugin builds, `import '@orivon/shim/node/sqlite/ready'` with another bundler (the
-  compiled module, which shares the engine with `@orivon/shim/node/sqlite`). The module's own
-  `require('node:sqlite')` may then be CommonJS: `index.ts` never imports `ready.ts`, since a bundler
-  refuses a `require()` of anything that contains a top-level `await`. Before the engine has loaded, `new
-  DatabaseSync()` refuses by name and says this.
+- **Nothing, for the engine, in a bundle the package's plugin builds as an ES module.** The engine starts
+  asynchronously and `new DatabaseSync()` cannot wait, so the plugin puts its load before an entry whose program
+  or packages name `DatabaseSync` or `better-sqlite3` ([`held.ts`](held.ts)). Another build imports
+  [`ready.ts`](ready.ts) before the code that requires `node:sqlite` (`@orivon/shim/node/sqlite/ready`, the compiled
+  module, which shares the engine with `@orivon/shim/node/sqlite`): it is one top-level `await`, so the bundle is an
+  ES module. `index.ts` never imports it, since a bundler refuses a `require()` of anything that contains a top-level
+  `await`. Before the engine has loaded, `new DatabaseSync()` refuses by name and says this.
 - **Ship `sqlite3.wasm` beside the bundle** (it is `@sqlite.org/sqlite-wasm/sqlite3.wasm`), or call
   `loadSqliteEngine({ wasmBinary })` from a ready module of the app's own.
 - **Bundle the package with the `browser` or `import` condition.** Its `node` condition names a build
@@ -47,7 +47,7 @@ Code written for the npm package `better-sqlite3` (synchronous, v9 to v12) runs 
 points the name `better-sqlite3` at that file.** [`../bundler/`](../bundler/README.md)'s plugin does
 it for a port; another build aliases `better-sqlite3` to the file itself, and for a CommonJS
 `require('better-sqlite3')` exports the default. Everything in section What an app must do applies: the
-engine is loaded first, and a database file works only in a forked child or thread of an isolated app.
+engine is loaded first.
 
 **Built:** `new Database(filename, options)` and `Database(filename, options)` (options `readonly`,
 `fileMustExist`, `timeout`, `verbose`, `nativeBinding`, the last ignored); `name`, `open`,
@@ -91,8 +91,8 @@ statement used while an iterator is open is not refused; the limits of section W
 
 ## What works, and where
 
-**`:memory:` (and an empty name) work everywhere**, on the page too, and make no file call: the engine's
-own in-memory storage. **A database file works only in a forked child or `worker_threads.Worker` of a
+**`:memory:` (and an empty name) work everywhere** and make no file call: the engine's own in-memory storage. **A
+database file works on the page (section On the page) and in a forked child or `worker_threads.Worker` of a
 cross-origin isolated app**, over the synchronous file calls ([`ADR-0016`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0016-synchronous-file-reads-are-permitted.md)'s
 amendment); anywhere else `new DatabaseSync('<path>')` throws a named `OrivonShimError` saying so. A path is
 one of the app's files, relative or under `/orivon/app`. As in Node, the directory must exist.
@@ -100,7 +100,7 @@ one of the app's files, relative or under `/orivon/app`. As in Node, the directo
 **Built:** `DatabaseSync` (`open`, `close`, `exec`, `prepare`, `isOpen`, `isTransaction`, `location`,
 `enableDefensive`, `Symbol.dispose`; options `open`, `readOnly`, `enableForeignKeyConstraints`,
 `enableDoubleQuotedStringLiterals`, `timeout`, `readBigInts`, `returnArrays`, `allowBareNamedParameters`,
-`allowUnknownNamedParameters`, `defensive`), `StatementSync` (`run`, `get`, `all`, `iterate`, `columns`,
+`allowUnknownNamedParameters`, `defensive`), `aggregate`, `createTagStore`, `StatementSync` (`run`, `get`, `all`, `iterate`, `columns`,
 `sourceSQL`, `expandedSQL`, and the four setters), `constants`. Values, errors, named and anonymous
 parameters, and integer range checks are Node's, compared against Node's own `node:sqlite` in
 [`tests/statements.test.ts`](tests/statements.test.ts).
@@ -109,8 +109,11 @@ parameters, and integer range checks are Node's, compared against Node's own `no
 `directOnly`, and Node's values and errors, compared against Node's own `node:sqlite` in
 [`tests/functions.test.ts`](tests/functions.test.ts).
 
-**Refused by name, `'not-built'`:** `aggregate`, `createSession`, `applyChangeset`,
-`createTagStore`, the module's `backup`, `Session`.
+`aggregate(name, options)` takes `start`, `step`, `inverse` (which lets it run over a window), `result` and the
+options of `function`, and `createTagStore(capacity)` keeps its prepared statements as Node's does
+([`tests/aggregate.test.ts`](tests/aggregate.test.ts)).
+
+**Refused by name, `'not-built'`:** `createSession`, `applyChangeset`, the module's `backup`, `Session`.
 
 `allowExtension` is accepted, and `loadExtension` and `enableLoadExtension` check as Node's do. WebAssembly loads no
 native library, so `loadExtension` then throws Node's `ERR_LOAD_SQLITE_EXTENSION` for a file that cannot be opened.
@@ -267,3 +270,13 @@ A page's synchronous channel has only calls by path, so the database's files the
   killed leaves the folder, and it is taken over once its beat is 20 s old.
 - **The helper dying** in the middle of a commit is noticed after a minute, during which the page does not respond.
   The commit then fails or is written by path, and the journal protects the file either way.
+
+**Cost on a page**, 100-byte rows, in the unit harness (a real folder, the helper in a thread), not in a browser:
+
+| | 1000 inserts, each its own transaction | 10 000 rows in one transaction | Channel calls a transaction |
+|---|---|---|---|
+| With the helper | 19 s | 0.14 s | 11 |
+| Without the helper | 0.4 s | 0.08 s | 3 |
+
+The page's budget of 200 calls in a burst and 100 a second is what a browser adds: with it, 100 such inserts took 9 s
+with the helper and 1.3 s without. A program that writes many rows on a page batches them in `BEGIN` ... `COMMIT`.

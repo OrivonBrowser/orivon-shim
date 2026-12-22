@@ -107,6 +107,8 @@ export interface SqliteExports {
   sqlite3_result_zeroblob (context: Pointer, length: number): void
   sqlite3_result_error (context: Pointer, message: Pointer, length: number): void
   sqlite3_result_error_code (context: Pointer, code: number): void
+  sqlite3_aggregate_context (context: Pointer, bytes: number): Pointer
+  sqlite3_create_window_function (db: Pointer, name: Pointer, argc: number, flags: number, userData: Pointer, xStep: Pointer, xFinal: Pointer, xValue: Pointer, xInverse: Pointer, xDestroy: Pointer): number
   sqlite3_create_function_v2 (db: Pointer, name: Pointer, argc: number, flags: number, userData: Pointer, xFunc: Pointer, xStep: Pointer, xFinal: Pointer, xDestroy: Pointer): number
 }
 

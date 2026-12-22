@@ -3314,10 +3314,10 @@
       "about": "SQLite's WebAssembly build",
       "rows": [
         {
-          "level": "partial",
+          "level": "different",
           "members": ["DatabaseSync", "StatementSync"],
-          "note": "Open a database file only in a forked child or an isolated Worker, without WAL. One thread at a time reads or writes it. `aggregate` throws.",
-          "report": "a file database needs a forked child or Worker",
+          "note": "A database file works on the page, in a forked child and in a Worker. No WAL, and one thread at a time reads or writes a file. A page needs `sqlite3.wasm` and `orivon-shim-sync-agent.js` listed in the manifest's assets; without the helper it holds a database of 2 MiB or less. On a page each transaction of its own costs about ten calls of the budget of 100 a second, so batch writes. `createSession` and `applyChangeset` throw.",
+          "report": "no WAL, and sessions throw",
           "absent": false
         },
         {
