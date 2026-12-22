@@ -258,6 +258,8 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   const open = (url: string, next: Target): void => {
     address = url
     target = next
+    // A served document's frame hears its own navigations: the app's next page gets a frame of its own.
+    const wasServed = served !== undefined
     served = undefined
     stopMirror()
     expectDocument()
@@ -265,7 +267,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     told = false
     // The address's query and hash are given to the page while it is held (`window-load.ts`), so the frame's address is the page's path alone.
     if (next.kind === 'listed') {
-      if (element === undefined || shown !== undefined) {
+      if (element === undefined || shown !== undefined || wasServed) {
         discard()
         keep(addFrame(next.path))
       } else contentWindow()?.location.assign(new URL(next.path, new URL('/', tab.location?.href ?? '')).href)
@@ -308,6 +310,8 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
       const to = parsed(url)
       if (to !== undefined && to.hash !== '' && bare(url) === bare(from)) return 'history'
       const was = parsed(from)
+      // An address a handler answers is a document of its own, whatever its name.
+      if (to !== undefined && options.schemes?.()?.handles(to) === true && listedPage(url, options.pages, true) === undefined) return 'document'
       // A route of a single page app: the same site, no file the build lists, and no file name at all.
       if (to !== undefined && was !== undefined && !written(url) && matchPage(url, options.pages) === undefined &&
         to.protocol === was.protocol && to.host === was.host && !to.pathname.slice(to.pathname.lastIndexOf('/') + 1).includes('.')) return 'history'
@@ -316,7 +320,8 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     },
     reload: () => {
       if (shown !== undefined) shown.reload()
-      else if (target?.kind === 'written' || target?.kind === 'served') open(address, { ...target })
+      else if (target?.kind === 'served') leave(address)
+      else if (target?.kind === 'written') open(address, { ...target })
       else contentWindow()?.location.reload()
     },
     zoom: (factor) => {

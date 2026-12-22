@@ -397,7 +397,18 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     get moving () { return moving },
     load: async (url, options) => {
       // Asked with nothing in progress, the load begins inside this call: the address is kept, or refused, before it returns.
-      const run = queue(async () => { await (first === undefined ? firstLoad(url, options) : laterLoad(url, first.url)) })
+      const run = queue(async () => {
+        try {
+          await (first === undefined ? firstLoad(url, options) : laterLoad(url, first.url))
+        } catch (error) {
+          // A load that failed has stopped, as Electron says after `did-fail-load`.
+          if (loading) {
+            loading = false
+            env.task(() => { fire(contents, 'did-stop-loading') })
+          }
+          throw error
+        }
+      })
       void run.catch((error: unknown) => { env.task(() => { failedLoad(contents, url, frame, env.report, error) }) })
       return await run
     }

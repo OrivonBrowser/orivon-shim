@@ -77,7 +77,8 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
     const at = new URL(answer.url === '' ? address : answer.url)
     const site = new URL(tab.location?.href ?? '').origin
     const appOrigin = `${at.protocol}//${at.host}`
-    const toSite = (given: URL): string => given.pathname + given.search + given.hash
+    // An address of a host alone (`app://-`) has no path: it is the root.
+    const toSite = (given: URL): string => (given.pathname || '/') + given.search + given.hash
     const toApp = (href: string): string => {
       const given = new URL(href)
       return given.origin === site ? appOrigin + toSite(given) : given.href
