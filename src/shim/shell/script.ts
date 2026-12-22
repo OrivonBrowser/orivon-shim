@@ -10,6 +10,7 @@ import type { ShellNode } from './engine.generated.mjs'
 
 export const DIRECT = '__orivon_direct'
 export const PROGRAM = '__orivon_program'
+export const BREATHE = '__orivon_breathe'
 
 /** Builtins of the interpreter that write to standard output, or run text the rewrite cannot read. */
 const WRITING_BUILTINS = new Set(['eval', 'source', '.', 'builtin', 'command', 'type', 'declare', 'typeset', 'export', 'set', 'trap', 'shopt', 'dirs', 'pushd', 'popd', 'alias', 'history', 'help'])
@@ -155,8 +156,21 @@ function rewriteDirect (ast: ShellNode): void {
   }
 }
 
+/**
+ * A turn for the page in each turn of a loop: a loop of builtins alone never leaves the microtask queue, so no timer,
+ * `kill()` or `timeout` would be reached while it runs.
+ */
+function paceLoops (ast: ShellNode): void {
+  eachNode(ast, (node) => {
+    if (node.type !== 'While' && node.type !== 'Until' && node.type !== 'For' && node.type !== 'CStyleFor') return
+    const command = { type: 'SimpleCommand', name: word(BREATHE), args: [], assignments: [], redirections: [], line: 1 }
+    ;(node.body as ShellNode[]).unshift({ type: 'Statement', pipelines: [{ type: 'Pipeline', commands: [command], negated: false }], operators: [], background: false })
+  })
+}
+
 export function prepareScript (ast: ShellNode): ShellNode {
   rewritePaths(ast)
   rewriteDirect(ast)
+  paceLoops(ast)
   return ast
 }

@@ -67,6 +67,11 @@ const LINES: readonly string[] = [
   'env -z; echo $?', 'env --bogus; echo $?', 'mkdir d; env -C d pwd | sed \'s,.*/,,\'',
   'env A=1 B=x=y env | grep \'^[AB]=\' | sort', 'echo in | env A=1 cat', 'env A=1 sh -c \'echo $A\'; echo next',
   'env -u; echo $?',
+  // A loop takes its turns between the page's, and `$?` in it stays what it was.
+  'i=0; while [ $i -lt 300 ]; do i=$((i+1)); echo $i > /dev/null; done; echo $i', 'false; for i in 1 2; do echo $?; done',
+  'i=0; until [ $i -ge 2 ]; do echo $?; i=$((i+1)); done', 'set -e; for i in 1 2; do ! true; echo $?; done; echo end',
+  'timeout 1 sh -c \'while :; do :; done\'; echo $?', 'while :; do :; done & sleep 0.2; kill $!; wait $!; echo $?',
+  'timeout 1 sh -c \'i=0; while :; do i=$((i+1)); done\'; echo $?', 'for i in 1 2 3; do if [ $i = 2 ]; then continue; fi; echo $i; done',
   'cd nowhere; echo $?', 'cd nowhere', 'set -e; cd nowhere; echo never', 'cat < nothing; echo $?', 'echo a |', 'echo a &&', 'echo a a | tr " " "\n" | uniq -c'
 ]
 
@@ -129,6 +134,20 @@ describe('exec beside /bin/sh', () => {
       child.stdin?.end('abc\n')
     })
     expect(written).toBe('ABC\n')
+  })
+
+  it('gives the page its turn in a loop of builtins, so `timeout` and `kill()` end it', { timeout: 60_000 }, async () => {
+    let turns = 0
+    const clock = setInterval(() => { turns++ }, 20)
+    const ended = async (start: (done: (error: unknown) => void) => void): Promise<unknown> => await new Promise((done) => { start(done) })
+    const timedOut = await ended((done) => { exec('cd w; while :; do :; done', { timeout: 500 }, done) }) as { killed: boolean, signal: string }
+    const killed = await ended((done) => {
+      const child = exec('i=0; while :; do i=$((i+1)); done', done)
+      setTimeout(() => { child.kill() }, 300)
+    }) as { signal: string }
+    clearInterval(clock)
+    expect([timedOut.killed, timedOut.signal, killed.signal]).toEqual([true, 'SIGTERM', 'SIGTERM'])
+    expect(turns).toBeGreaterThan(10)
   })
 
   it.each(LINES)('%j', { timeout: 60_000 }, async (line) => {

@@ -13,7 +13,7 @@ import { notFound, shellWords } from './messages.js'
 import { Jobs, SIGNALS, trap } from './jobs.js'
 import { pipeline, type Io } from './pipe.js'
 import { BACKGROUND, CANNOT_OPEN, LAST_JOB, PIPELINE, SNAPSHOT, STATUS, endsOpen, rewriteShell, type Job, type Stage, type Tables } from './rewrite.js'
-import { DIRECT, PROGRAM, hasSyntaxError, needsInput, prepareScript, rewritePaths, word } from './script.js'
+import { BREATHE, DIRECT, PROGRAM, hasSyntaxError, needsInput, prepareScript, rewritePaths, word } from './script.js'
 import { tar, uname } from './tools.js'
 import { xargs } from './xargs.js'
 import { shellStart, type ShellStart } from '../child-process/shell.js'
@@ -85,6 +85,12 @@ class Session {
     const { engine, request } = line
     add('env', async (args, context) => await env(args, context, environment(context)))
     add('xargs', async (args, context) => await xargs(args, context, environment(context)))
+    add(BREATHE, async (_args, context) => {
+      await this.breathe()
+      // `$?` in the loop stays what it was; a status that `set -e` would leave on is not handed back.
+      const status = Number(context.env.get('?') ?? 0)
+      return { stdout: '', stderr: '', exitCode: (context.env.get('SHELLOPTS') ?? '').split(':').includes('errexit') ? 0 : status }
+    })
     add('uname', async (args) => uname(args))
     add('umask', async (args) => ({ stdout: args.length === 0 ? '0022\n' : '', stderr: '', exitCode: 0 }))
     add('ulimit', async (args) => ({ stdout: args.length < 2 ? 'unlimited\n' : '', stderr: '', exitCode: 0 }))
@@ -153,9 +159,11 @@ class Session {
   inner (context: CommandContext | undefined, to?: Direct): { io: Io, result: (exitCode: number) => ShellResult } {
     const collected = { stdout: [] as Uint8Array[], stderr: [] as Uint8Array[] }
     const fed = context !== undefined && (context.stdinProvided === true || context.stdin !== '') ? latin1(context.stdin) : undefined
+    // A utility that runs this shell (`timeout`) ends it by its own signal.
+    const signal = context?.signal === undefined ? this.io.signal : AbortSignal.any([this.io.signal, context.signal])
     return {
       io: {
-        signal: this.io.signal,
+        signal,
         write: (stream, data) => {
           const target = to === undefined ? undefined : stream === 'stdout' ? to.out : to.errors
           if (target === undefined) collected[stream].push(data)
@@ -377,7 +385,7 @@ async function interpret (line: Line, io: Io, run: Script): Promise<number> {
   // why, and nothing has written ahead of the message.
   if (found !== undefined) {
     const known = new Set(engine.getCommandNames())
-    for (const name of [...SHELL_WORDS, DIRECT]) known.add(name)
+    for (const name of [...SHELL_WORDS, DIRECT, BREATHE]) known.add(name)
     // The engine parses again for each command a utility runs (`find -exec`, `xargs`, `timeout`), and what that command
     // writes goes where the utility's own output goes: only the line itself is rewritten to write at once.
     let ofLine = true
