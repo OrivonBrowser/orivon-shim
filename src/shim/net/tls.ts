@@ -15,6 +15,7 @@
 import { Socket, kDial, socketOptionsFrom, type NetDialFn, type SocketOptions } from './socket.js'
 import { rootFrame } from './frames.js'
 import { Server as NetServer, kSecureAccept, kListenKind, type NetListenFn, type SecureAcceptFn, type ServerOptions } from './server.js'
+import { JSStreamSocket } from './js-stream-socket.js'
 import { normalizeConnectArgs, type ConnectTarget } from './args.js'
 import { getOrivon } from '../orivon-global.js'
 import { connectNeedsEngine } from '../tls-engine/route.js'
@@ -99,6 +100,8 @@ function secureDial (dial: SecureDialFn, plan: TlsPlan | OrivonShimError, state:
 /** `new TLSSocket(socket, options)`'s options besides Node's: the server that made it. */
 type TlsSocketOptions = TlsConnectOptions & Record<string, unknown>
 
+/** Set by `tls.connect`, whose handshake starts at once. */
+const kStart: unique symbol = Symbol('orivon-node-shim.start')
 /** How an accepted socket finds the context `addContext` gave a name. */
 /** Marks a listener of the shim's own, such as the agent's session cache: it does not choose the connection's route. */
 export const kOwnListener: unique symbol = Symbol('orivon-node-shim.own-listener')
@@ -119,6 +122,8 @@ class NodeTLSSocket extends Socket {
   /** Set when the handshake runs on the shim's own engine (../tls-engine/README.md). */
   private engine: EngineSocket | undefined
   private readonly wrapped: DuplexLike | undefined
+  /** A client's side made by hand over a socket: as Node's, its handshake waits for the first write. */
+  private idle = false
   private secureContext: unknown
 
   /** `new TLSSocket(socket[, options])` upgrades an existing socket, as the `socket` option of `tls.connect` does. */
@@ -150,7 +155,36 @@ class NodeTLSSocket extends Socket {
     // Node builds the context here, so a bad option throws from the constructor.
     this.secureContext = given.secureContext ?? createSecureContext(given.isServer === true ? { honorCipherOrder: true, ...given } : given)
     this.engine = new EngineSocket((event, session) => { this.emit(event, session) })
-    if (wrapped !== undefined) this.upgrade(wrapped)
+    if (wrapped === undefined) return
+    if (given.isServer === true || (given as Record<symbol, unknown>)[kStart] === true) {
+      this.upgrade(wrapped)
+    } else {
+      this.idle = true
+      this.connecting = (wrapped as { connecting?: boolean }).connecting === true
+    }
+  }
+
+  /** The handshake of a side that was waiting for one. */
+  _start (): void {
+    if (!this.idle || this.destroyed) return
+    this.idle = false
+    this.upgrade(this.wrapped!)
+  }
+
+  override write (chunk: unknown, encoding?: unknown, callback?: unknown): boolean {
+    this._start()
+    return super.write(chunk, encoding as BufferEncoding, callback as (error?: Error | null) => void)
+  }
+
+  override end (chunk?: unknown, encoding?: unknown, callback?: unknown): this {
+    this._start()
+    return super.end(chunk, encoding as BufferEncoding, callback as () => void)
+  }
+
+  /** Node's handle, as far as a program reaches into it: over a stream that is no socket, the class that wraps one. */
+  get _handle (): { _parentWrap: object } | undefined {
+    if (this.wrapped === undefined || this.wrapped instanceof Socket) return undefined
+    return { _parentWrap: Object.create(JSStreamSocket.prototype) as object }
   }
 
   private wantsEngineEvents (): boolean {
@@ -163,11 +197,16 @@ class NodeTLSSocket extends Socket {
   /** Runs the handshake over `wrapped`, which may still be connecting. */
   private upgrade (wrapped: DuplexLike): void {
     const raw = wrapped as DuplexLike & { connecting?: boolean, once?: (event: string, listener: () => void) => void }
-    if (raw.connecting === true) raw.once?.('connect', () => { this.emit('connect') })
+    if (raw.connecting === true) raw.once?.('connect', () => { this.connecting = false; this.emit('connect') })
     // An error before the engine has loaded ends the handshake, as one after does; it is never the process's own.
     wrapped.on('error', () => {})
     this.dialThrough(async (signal) => await this.engineDial('', 0, signal), '', 0)
+    // As Node, an upgraded socket is connecting only while the one under it is: the handshake is not part of it, and
+    // code that waits for 'connect' while `connecting` would wait for ever.
+    this.connecting = raw.connecting === true
   }
+
+  override get pending (): boolean { return this.wrapped === undefined ? super.pending : this.connecting }
 
   private async engineDial (host: string, port: number, signal: AbortSignal | undefined): Promise<SecureHandle> {
     const engine = this.engine!
@@ -265,9 +304,11 @@ class NodeTLSSocket extends Socket {
     const failure = this.connectFailure(error, host, port)
     const { code } = failure as { code?: unknown }
     if (this.tlsOptions.isServer === true) {
-      // Node tells the server, and destroys the socket with no 'error' of its own.
-      if ((failure as { silent?: boolean }).silent !== true) this.emit('_tlsError', failure)
-      this.destroy()
+      // As Node, an unauthorized client's socket is destroyed with no 'error'. Any other failed handshake is the
+      // socket's 'error', which whoever upgraded it hears, and then the server's to report.
+      if ((failure as { silent?: boolean }).silent === true) { this.destroy(); return }
+      this.once('error', () => { this.emit('_tlsError', failure) })
+      this.destroy(failure)
       return
     }
     if (error !== this.state.failure && !isVerificationCode(code)) { this.destroy(failure); return }
@@ -398,9 +439,25 @@ function normalizeTlsArgs (args: readonly unknown[]): { options: TlsConnectOptio
   return { options: extra !== undefined && extra !== args[0] ? { ...options, ...(extra as object) } : options, callback }
 }
 
+let warnedUnverified = false
+
+/**
+ * `NODE_TLS_REJECT_UNAUTHORIZED=0`, which Node reads at every connect: a call whose options name no
+ * `rejectUnauthorized` then does not verify, and the process is warned once.
+ */
+function environmentDefaults (options: TlsConnectOptions): TlsConnectOptions {
+  if ((options as { rejectUnauthorized?: unknown }).rejectUnauthorized !== undefined || process.env?.NODE_TLS_REJECT_UNAUTHORIZED !== '0') return options
+  if (!warnedUnverified) {
+    warnedUnverified = true
+    process.emitWarning?.("Setting the NODE_TLS_REJECT_UNAUTHORIZED environment variable to '0' makes TLS connections and HTTPS requests insecure by disabling certificate verification.")
+  }
+  return { ...options, rejectUnauthorized: false } as TlsConnectOptions
+}
+
 /** tls.connect with already-normalised options; https.request dials through this too. The callback listens for 'secureConnect', as in Node. */
-export function connectTls (options: TlsConnectOptions, callback?: () => void): TLSSocket {
-  const socket = new TLSSocket(undefined, options)
+export function connectTls (given: TlsConnectOptions, callback?: () => void): TLSSocket {
+  const options = environmentDefaults(given)
+  const socket = new TLSSocket(undefined, { ...options, [kStart]: true } as TlsConnectOptions)
   if (callback !== undefined) socket.once('secureConnect', callback)
   const refusal = socket.planRefusal()
   if (refusal !== undefined) {
@@ -496,6 +553,17 @@ function acceptedSocketOptions (options: Record<string, unknown>): SocketOptions
 
 export type SecureConnectionListener = (socket: TLSSocket) => void
 
+/** The first argument of a secure server, refused as Node refuses it: options, a listener, or nothing. */
+export function checkServerArgument (value: unknown): void {
+  if (value === undefined || value === null || typeof value === 'function') return
+  if (typeof value !== 'object' || Array.isArray(value)) throw invalidArgType('options', 'of type object', value)
+  const { SNICallback } = value as { SNICallback?: unknown }
+  if (!SNICallback || typeof SNICallback === 'function') return
+  const error = invalidArgType('options.SNICallback', 'of type function', SNICallback)
+  error.message = error.message.replace('" argument ', '" property ')
+  throw error
+}
+
 /**
  * `new tls.Server([options][, secureConnectionListener])`: a `net.Server` whose
  * 'connection' carries the plain socket and whose 'secureConnection' carries the
@@ -506,6 +574,7 @@ class TlsServer extends NetServer {
   private readonly secure: SecureListenerState
 
   constructor (optionsOrListener?: Record<string, unknown> | SecureConnectionListener, maybeListener?: SecureConnectionListener) {
+    checkServerArgument(optionsOrListener)
     const options = typeof optionsOrListener === 'function' ? {} : optionsOrListener ?? {}
     const listener = typeof optionsOrListener === 'function' ? optionsOrListener : maybeListener
     const secure = secureListener(options)
