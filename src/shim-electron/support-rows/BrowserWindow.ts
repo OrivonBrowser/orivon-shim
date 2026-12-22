@@ -93,8 +93,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'the tab answers as a plain window'),
   ...each('BrowserWindow')('inert',
     'setSkipTaskbar setIcon setOverlayIcon setProgressBar setContentProtection setVisibleOnAllWorkspaces setSheetOffset ' +
-    'setRepresentedFilename setDocumentEdited setVibrancy setBackgroundMaterial setTitleBarOverlay setTouchBar ' +
-    'setThumbnailToolTip',
+    'setRepresentedFilename setDocumentEdited setVibrancy setBackgroundMaterial setTitleBarOverlay setTouchBar',
     `Do nothing: ${NO_WINDOW}, and a painted window has no taskbar, dock or desktop of its own. Its icon is its option\'s or its page\'s.`,
     'does nothing'),
   ...each('BrowserWindow')('inert', 'isDocumentEdited isVisibleOnAllWorkspaces isContentProtected isTabletMode setThumbarButtons',

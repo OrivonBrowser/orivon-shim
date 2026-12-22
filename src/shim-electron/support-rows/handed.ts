@@ -21,6 +21,12 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('session')('different', 'DownloadItem.getCurrentBytesPerSecond DownloadItem.getPercentComplete DownloadItem.canResume DownloadItem.resume',
     'The speed is the average since the start; only a paused download resumes, and one that was interrupted is asked for again.',
     'only a paused download resumes'),
+  ...each('nativeImage', 'both')('works', 'addRepresentation crop getAspectRatio getBitmap getNativeHandle getScaleFactors getSize ' +
+    'isEmpty isTemplateImage setTemplateImage toBitmap toDataURL toPNG isMacTemplateImage', 'As in Electron on Linux, where ' +
+    '`getNativeHandle` throws `Not implemented`.', ''),
+  ...each('nativeImage', 'both')('different', 'resize', 'Computed here and not by Skia: the size is Electron\'s, the pixels are close to it.',
+    'pixels differ slightly'),
+  ...each('nativeImage', 'both')('different', 'toJPEG', 'Encoded here: the bytes differ from Electron\'s, the picture does not.', 'bytes differ'),
   ...each('utilityProcess')('different', 'kill pid postMessage stdout stderr', 'Of the Worker the process runs in: `pid` is a number of the ' +
     'page\'s own, and `kill` ends the Worker.', 'a Worker of the page')
 ]

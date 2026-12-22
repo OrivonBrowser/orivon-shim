@@ -3986,7 +3986,7 @@
     {
       "runtime": "electron",
       "name": "electron.MessageChannelMain",
-      "about": "Electron's MessageChannelMain",
+      "about": "A pair of ports",
       "rows": [
         {
           "level": "full",
@@ -5208,6 +5208,254 @@
           "behaviour": "partial",
           "kind": "instance",
           "side": "main"
+        }
+      ]
+    },
+    {
+      "runtime": "electron",
+      "name": "electron.nativeImage",
+      "about": "Images in memory: PNG and JPEG, at each scale factor",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["addRepresentation"],
+          "note": "As in Electron on Linux, where `getNativeHandle` throws `Not implemented`.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "both"
+        },
+        {
+          "level": "full",
+          "members": ["crop"],
+          "note": "As in Electron on Linux, where `getNativeHandle` throws `Not implemented`.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "both"
+        },
+        {
+          "level": "full",
+          "members": ["getAspectRatio"],
+          "note": "As in Electron on Linux, where `getNativeHandle` throws `Not implemented`.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "both"
+        },
+        {
+          "level": "full",
+          "members": ["getBitmap"],
+          "note": "As in Electron on Linux, where `getNativeHandle` throws `Not implemented`.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "both"
+        },
+        {
+          "level": "full",
+          "members": ["getNativeHandle"],
+          "note": "As in Electron on Linux, where `getNativeHandle` throws `Not implemented`.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "both"
+        },
+        {
+          "level": "full",
+          "members": ["getScaleFactors"],
+          "note": "As in Electron on Linux, where `getNativeHandle` throws `Not implemented`.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "both"
+        },
+        {
+          "level": "full",
+          "members": ["getSize"],
+          "note": "As in Electron on Linux, where `getNativeHandle` throws `Not implemented`.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "both"
+        },
+        {
+          "level": "full",
+          "members": ["isEmpty"],
+          "note": "As in Electron on Linux, where `getNativeHandle` throws `Not implemented`.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "both"
+        },
+        {
+          "level": "full",
+          "members": ["isTemplateImage"],
+          "note": "As in Electron on Linux, where `getNativeHandle` throws `Not implemented`.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "both"
+        },
+        {
+          "level": "full",
+          "members": ["setTemplateImage"],
+          "note": "As in Electron on Linux, where `getNativeHandle` throws `Not implemented`.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "both"
+        },
+        {
+          "level": "full",
+          "members": ["toBitmap"],
+          "note": "As in Electron on Linux, where `getNativeHandle` throws `Not implemented`.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "both"
+        },
+        {
+          "level": "full",
+          "members": ["toDataURL"],
+          "note": "As in Electron on Linux, where `getNativeHandle` throws `Not implemented`.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "both"
+        },
+        {
+          "level": "full",
+          "members": ["toPNG"],
+          "note": "As in Electron on Linux, where `getNativeHandle` throws `Not implemented`.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "both"
+        },
+        {
+          "level": "full",
+          "members": ["isMacTemplateImage"],
+          "note": "As in Electron on Linux, where `getNativeHandle` throws `Not implemented`.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "both"
+        },
+        {
+          "level": "different",
+          "members": ["resize"],
+          "note": "Computed here and not by Skia: the size is Electron's, the pixels are close to it.",
+          "report": "pixels differ slightly",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "both"
+        },
+        {
+          "level": "different",
+          "members": ["toJPEG"],
+          "note": "Encoded here: the bytes differ from Electron's, the picture does not.",
+          "report": "bytes differ",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "both"
+        },
+        {
+          "level": "full",
+          "members": ["createMenuSymbol"],
+          "note": "Answers an empty image, as Electron on Linux does.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "full",
+          "members": ["createEmpty"],
+          "note": "As in Electron.",
+          "report": "as in Electron",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "different",
+          "members": ["createFromBitmap"],
+          "note": "PNG and JPEG are read and written in JavaScript: the bytes `toPNG` and `toJPEG` write are not Electron's, and `resize` is close to Electron's but not the same to the pixel. An interlaced PNG with fewer than 8 bits a channel reads as an empty image.",
+          "report": "encodes and resizes in JavaScript",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "different",
+          "members": ["createFromBuffer"],
+          "note": "PNG and JPEG are read and written in JavaScript: the bytes `toPNG` and `toJPEG` write are not Electron's, and `resize` is close to Electron's but not the same to the pixel. An interlaced PNG with fewer than 8 bits a channel reads as an empty image.",
+          "report": "encodes and resizes in JavaScript",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "different",
+          "members": ["createFromDataURL"],
+          "note": "PNG and JPEG are read and written in JavaScript: the bytes `toPNG` and `toJPEG` write are not Electron's, and `resize` is close to Electron's but not the same to the pixel. An interlaced PNG with fewer than 8 bits a channel reads as an empty image.",
+          "report": "encodes and resizes in JavaScript",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "different",
+          "members": ["createFromPath"],
+          "note": "Reads the app's own files through `fs`, the `@2x` and other scales beside them. PNG and JPEG are read in JavaScript, as `createFromBuffer` does.",
+          "report": "encodes and resizes in JavaScript",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both",
+          "permission": "fs"
+        },
+        {
+          "level": "full",
+          "members": ["createFromNamedImage"],
+          "note": "Answers an empty image, as Electron on Linux does.",
+          "report": "empty, as on Linux",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "full",
+          "members": ["createThumbnailFromPath"],
+          "note": "Is `undefined`, as in Electron on Linux.",
+          "report": "undefined, as on Linux",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "both"
         }
       ]
     },
@@ -7508,16 +7756,6 @@
         {
           "level": "different",
           "members": ["setTouchBar"],
-          "note": "Do nothing: the browser owns the tab's window, and a painted window has no taskbar, dock or desktop of its own. Its icon is its option's or its page's.",
-          "report": "does nothing",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["setThumbnailToolTip"],
           "note": "Do nothing: the browser owns the tab's window, and a painted window has no taskbar, dock or desktop of its own. Its icon is its option's or its page's.",
           "report": "does nothing",
           "absent": false,
@@ -11313,26 +11551,6 @@
         },
         {
           "level": "full",
-          "members": ["id"],
-          "note": "Read as on Linux: `null` where the template gave no accelerator, icon or role, and `userAccelerator` is `null`.",
-          "report": "",
-          "absent": false,
-          "behaviour": "works",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "full",
-          "members": ["menu"],
-          "note": "Read as on Linux: `null` where the template gave no accelerator, icon or role, and `userAccelerator` is `null`.",
-          "report": "",
-          "absent": false,
-          "behaviour": "works",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "full",
           "members": ["registerAccelerator"],
           "note": "Read as on Linux: `null` where the template gave no accelerator, icon or role, and `userAccelerator` is `null`.",
           "report": "",
@@ -11378,6 +11596,26 @@
           "report": "",
           "absent": false,
           "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["id"],
+          "note": "Read `undefined` until the template gives an id and the item is in a menu, as in Electron.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["menu"],
+          "note": "Read `undefined` until the template gives an id and the item is in a menu, as in Electron.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
           "kind": "instance",
           "side": "main"
         },
@@ -12425,94 +12663,6 @@
           "kind": "static",
           "returns": "",
           "side": "main"
-        }
-      ]
-    },
-    {
-      "runtime": "electron",
-      "name": "electron.nativeImage",
-      "about": "Images in memory: PNG and JPEG, at each scale factor",
-      "rows": [
-        {
-          "level": "full",
-          "members": ["createMenuSymbol"],
-          "note": "Answers an empty image, as Electron on Linux does.",
-          "report": "",
-          "absent": false,
-          "behaviour": "works",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "full",
-          "members": ["createEmpty"],
-          "note": "As in Electron.",
-          "report": "as in Electron",
-          "absent": false,
-          "behaviour": "works",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "different",
-          "members": ["createFromBitmap"],
-          "note": "PNG and JPEG are read and written in JavaScript: the bytes `toPNG` and `toJPEG` write are not Electron's, and `resize` is close to Electron's but not the same to the pixel. An interlaced PNG with fewer than 8 bits a channel reads as an empty image.",
-          "report": "encodes and resizes in JavaScript",
-          "absent": false,
-          "behaviour": "different",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "different",
-          "members": ["createFromBuffer"],
-          "note": "PNG and JPEG are read and written in JavaScript: the bytes `toPNG` and `toJPEG` write are not Electron's, and `resize` is close to Electron's but not the same to the pixel. An interlaced PNG with fewer than 8 bits a channel reads as an empty image.",
-          "report": "encodes and resizes in JavaScript",
-          "absent": false,
-          "behaviour": "different",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "different",
-          "members": ["createFromDataURL"],
-          "note": "PNG and JPEG are read and written in JavaScript: the bytes `toPNG` and `toJPEG` write are not Electron's, and `resize` is close to Electron's but not the same to the pixel. An interlaced PNG with fewer than 8 bits a channel reads as an empty image.",
-          "report": "encodes and resizes in JavaScript",
-          "absent": false,
-          "behaviour": "different",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "different",
-          "members": ["createFromPath"],
-          "note": "Reads the app's own files through `fs`, the `@2x` and other scales beside them. PNG and JPEG are read in JavaScript, as `createFromBuffer` does.",
-          "report": "encodes and resizes in JavaScript",
-          "absent": false,
-          "behaviour": "different",
-          "kind": "static",
-          "side": "both",
-          "permission": "fs"
-        },
-        {
-          "level": "full",
-          "members": ["createFromNamedImage"],
-          "note": "Answers an empty image, as Electron on Linux does.",
-          "report": "empty, as on Linux",
-          "absent": false,
-          "behaviour": "works",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "full",
-          "members": ["createThumbnailFromPath"],
-          "note": "Is `undefined`, as in Electron on Linux.",
-          "report": "undefined, as on Linux",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "static",
-          "side": "both"
         }
       ]
     },
@@ -13683,7 +13833,7 @@
     {
       "runtime": "electron",
       "name": "electron.BaseWindow",
-      "about": "Electron's BaseWindow",
+      "about": "A window with no page",
       "rows": [
         {
           "level": "full",
@@ -14597,16 +14747,6 @@
         },
         {
           "level": "different",
-          "members": ["setThumbnailToolTip"],
-          "note": "Do nothing: the browser owns the tab's window, and a painted window has no taskbar, dock or desktop of its own. Its icon is its option's or its page's.",
-          "report": "does nothing",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["isDocumentEdited"],
           "note": "Answer `false`, as a plain window does on Linux.",
           "report": "always false",
@@ -15275,7 +15415,7 @@
     {
       "runtime": "electron",
       "name": "electron.ShareMenu",
-      "about": "Electron's ShareMenu",
+      "about": "The share sheet of macOS",
       "rows": [
         {
           "level": "full",
@@ -15302,7 +15442,7 @@
     {
       "runtime": "electron",
       "name": "electron.TouchBar",
-      "about": "Electron's TouchBar",
+      "about": "The Touch Bar of a Mac",
       "rows": [
         {
           "level": "full",

@@ -77,6 +77,10 @@ export const MODULE_ABOUT: Readonly<Record<string, string>> = {
   electron: 'Every export name of Electron can be imported, from `electron`, `electron/main`, `electron/renderer`, ' +
     '`electron/common`, `electron/utility` or `@electron/remote`, which are one module here. ' + UNLISTED,
   app: app.ABOUT,
+  BaseWindow: BaseWindow.ABOUT,
+  MessageChannelMain: MessageChannelMain.ABOUT,
+  ShareMenu: ShareMenu.ABOUT,
+  TouchBar: TouchBar.ABOUT,
   BrowserWindow: BrowserWindow.ABOUT,
   webContents: webContents.ABOUT,
   webFrameMain: webFrameMain.ABOUT,
