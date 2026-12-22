@@ -1,0 +1,38 @@
+# src/shim/wasix: a WASIX host
+
+Runs a program compiled to WASIX (WASI plus processes, threads, sockets and signals) as
+`child_process.spawn` runs it: a module that imports a shared memory is this host's, any other stays with
+the preview1 host (`../wasi/`). It translates; it holds no authority.
+
+## What is here
+
+| Path | What it is |
+|---|---|
+| `abi.ts`, `channel.ts`, `messages.ts`, `module-info.ts` | What the kernel and a guest share: the calls a program imports, the shared block a thread asks over, the messages between Workers, and what a module's bytes say about it |
+| `errno.ts`, `signal-names.ts` | The errno numbers, and the signal names `child_process` reports |
+| `kernel/` | The kernel of one program and every program it starts: processes, threads, descriptors, waiting, signals. `calls/` answers the calls by area |
+| `guest/` | The script of one thread's Worker: links the imports, calls the entry, and answers what needs nobody else (`local/`) |
+| `guest.generated.json` | `guest/entry.ts`, bundled; `tests/guest-bundle.test.ts` keeps it current (`ORIVON_WRITE_WASIX_GUEST=1`) |
+| `tests/` | Real programs (`fixtures/*.c`, built by `scripts/wasix-fixtures.mjs`) on the host |
+
+## Depends on, never imports
+
+The kernel reaches files and sockets only through the `orivon.*` calls its options hand it, and the files the
+site serves; a test hands it fakes. `guest/` imports nothing of `kernel/` and nothing that needs a polyfill.
+Neither imports `../child-process/`, `../worker/` (the Worker that starts a kernel imports this, never the
+other way) or a `node:` module outside `tests/`.
+
+## How it works
+
+- **A thread is a Worker.** The program's memory is shared between its threads and the kernel. A call writes
+  its number and arguments in the thread's channel, rings the kernel with a message, and blocks in
+  `Atomics.wait`. The kernel reads the arguments, works, writes the program's memory, and stores the errno.
+  It never blocks, so many calls are open at once.
+- **Answered in the guest**: clocks, randomness, futexes. A function nobody answers fails with ENOSYS and one
+  console line; one a module imports that is not WASIX's ends the program, naming it, only when called.
+- **Waiting** in the kernel is one primitive, `call.wait`: a condition variable over `Waitable`s. A signal ends
+  any wait with INTR, and the end of the process ends every wait.
+- **Ending** a thread is a wasm trap, never a JavaScript exception: a program's `catch_all` catches the latter.
+  A thread that only computes is terminated; one that waits in a futex is woken until it has left.
+- **Limits** are in `kernel/limits.ts`.
+- **Run it in plain Node**: `node scripts/wasix-run.mjs program.wasm` (`ORIVON_WASIX_TRACE=1` prints each call).

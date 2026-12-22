@@ -64,6 +64,8 @@ export interface Descriptor {
   closeOnExec: boolean
   /** Set on a folder the program starts with: the name `fd_prestat_dir_name` reports. */
   readonly preopenName?: string
+  /** What `fd_fdstat_set_rights` left of the file's rights, for this descriptor alone. */
+  rights?: { readonly base: bigint, readonly inheriting: bigint }
 }
 
 export interface DescriptorTable {
@@ -138,6 +140,8 @@ export interface Thread extends Waitable {
   readonly worker: GuestWorker
   readonly entry: Entry
   ended: boolean
+  /** Set while a child that has no thread of its own runs on this one (vfork): the calls it makes are that child's. */
+  borrowed?: Process | undefined
   /** Ends the call the thread waits in, if it waits in one, with INTR; true when there was one. */
   interrupt (): boolean
 }
@@ -202,6 +206,8 @@ export interface KernelOptions {
   readonly pid: number
   /** The WebAssembly namespace to compile with: a test passes one with the features its engine keeps behind a flag. */
   readonly wasm: typeof WebAssembly
+  /** Hears each call a thread makes, with its arguments and what it answered: for finding out what a program did. */
+  readonly trace?: (line: string) => void
 }
 
 export interface NewProcess {
@@ -215,6 +221,8 @@ export interface NewProcess {
   /** Given by `fork`: a copy of the parent's memory, and where the child goes on. A new memory and `main` otherwise. */
   readonly memory?: WebAssembly.Memory
   readonly entry?: Entry
+  /** A child that has no thread of its own until it starts a program (vfork): another thread answers for it meanwhile. */
+  readonly threadless?: boolean
 }
 
 export interface Kernel {
@@ -228,6 +236,8 @@ export interface Kernel {
   endThread (thread: Thread): void
   /** Ends a process and its threads. Its files close, its children lose their parent, its parent hears of it. */
   endProcess (process: Process, status: ExitStatus): void
+  /** Takes an ended child out of the family once its parent has read how it ended. */
+  collect (process: Process): void
   /** `exec`: the same process, number, folder and files (less those marked close-on-exec) with another program in a new memory. */
   replaceProgram (process: Process, program: Program, args: readonly string[], env: readonly string[]): Promise<void>
   /** Sends a signal to a process, or to one thread of it: as `kill` and `pthread_kill`. 0 only asks whether it is there. */
