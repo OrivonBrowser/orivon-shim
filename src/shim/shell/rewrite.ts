@@ -1,0 +1,172 @@
+// What just-bash does not do itself, taken out of a parsed script and handed to commands of the shell's own: a list
+// run in the background, a pipeline whose left side may never end, `trap`, `kill`, `jobs`, `wait`, `$!`, and the two
+// failures `sh` answers with status 2 (`cd`, `<`).
+
+import type { ShellNode } from './engine.generated.mjs'
+import type { Engine } from './engine.js'
+import { eachNode, literal, redirect, word } from './script.js'
+
+export const BACKGROUND = '__orivon_background'
+export const PIPELINE = '__orivon_pipeline'
+export const STATUS = '__orivon_status'
+export const SNAPSHOT = '__orivon_snapshot'
+export const CANNOT_OPEN = '__orivon_readable'
+/** The variable `$!` is read from: the engine keeps its own `$!` out of a command's reach. */
+export const LAST_JOB = '__orivon_last'
+
+const OWN: Readonly<Record<string, string>> = { trap: '__orivon_trap', kill: '__orivon_kill', jobs: '__orivon_jobs', wait: '__orivon_wait' }
+
+export interface Job {
+  readonly script: string
+  /** Whether it writes into the shell's own output, which the caller then waits to see closed. */
+  readonly holds: boolean
+}
+
+export interface Stage {
+  readonly script: string
+  /** The command's name and arguments where it is one plain command of literal words. */
+  readonly words?: readonly string[]
+  /** Whether its standard error goes down the pipe too (`|&`). */
+  readonly errors: boolean
+}
+
+export interface Tables { readonly jobs: Job[], readonly pipes: Stage[][] }
+
+const simple = (name: string, args: string[] = []): ShellNode => ({ type: 'SimpleCommand', name: word(name), args: args.map(word), assignments: [], redirections: [], line: 1 })
+
+const pipelineOf = (command: ShellNode, from?: ShellNode): ShellNode => ({ type: 'Pipeline', negated: false, timed: false, timePosix: false, ...from, commands: [command] })
+
+const statement = (pipelines: ShellNode[], operators: string[] = []): ShellNode => ({ type: 'Statement', pipelines, operators, background: false })
+
+/** `statements` as a script of their own. */
+export function serialize (engine: Engine, statements: readonly ShellNode[]): string {
+  const bash = new engine.Bash({ defenseInDepth: false })
+  bash.registerTransformPlugin({ name: 'serialize', transform: () => ({ ast: { type: 'Script', statements } }) })
+  return (bash.transform('true') as { script: string }).script
+}
+
+/** The definitions of the functions `statements` call, to run ahead of them in a shell of their own. */
+function definitions (ast: ShellNode, statements: readonly ShellNode[], engine: Engine): string {
+  const defined = new Map<string, ShellNode>()
+  eachNode(ast, (node) => { if (node.type === 'FunctionDef') defined.set(node.name as string, node) })
+  const called = new Set<string>()
+  const scan = (value: unknown): void => {
+    eachNode(value, (node) => {
+      const name = node.type === 'SimpleCommand' ? literal(node.name as ShellNode | null) : undefined
+      const body = name === undefined || called.has(name) ? undefined : defined.get(name)
+      if (body !== undefined) { called.add(name as string); scan(body.body) }
+    })
+  }
+  scan(statements)
+  return [...called].map((name) => `${serialize(engine, [statement([pipelineOf(defined.get(name) as ShellNode)])])}\n`).join('')
+}
+
+/** A `|` or `&&` with no command after it, which the engine takes as an empty one. */
+export function endsOpen (ast: ShellNode): boolean {
+  const empty = (command: ShellNode): boolean => command.type === 'SimpleCommand' && command.name === null &&
+    (command.assignments as ShellNode[]).length === 0 && (command.redirections as ShellNode[]).length === 0
+  let open = false
+  eachNode(ast, (node) => {
+    if (node.type === 'Statement') {
+      const pipelines = node.pipelines as ShellNode[]
+      open ||= pipelines.some((pipeline) => (pipelines.length > 1 || (pipeline.commands as ShellNode[]).length > 1) && (pipeline.commands as ShellNode[]).some(empty))
+    }
+  })
+  return open
+}
+
+/** Whether the job leaves neither output to the shell's own. */
+function holdsOutput (node: ShellNode): boolean {
+  const last = ((node.pipelines as ShellNode[]).at(-1)?.commands as ShellNode[] | undefined)?.at(-1)
+  const found = ((last?.redirections ?? []) as ShellNode[]).map(redirect)
+  const out = found.some((r) => r.operator.startsWith('&>') || (r.fd === 1 && r.operator.includes('>') && !(r.operator === '>&' && r.target === '2')))
+  const err = found.some((r) => r.operator.startsWith('&>') || (r.fd === 2 && r.operator.includes('>')))
+  return !(out && err)
+}
+
+/** Whether a stage may run without end: a program of the app's, `yes`, `tail -f` or a loop. */
+function endless (command: ShellNode, known: ReadonlySet<string>): boolean {
+  let found = false
+  eachNode(command, (node) => {
+    if (node.type === 'While' || node.type === 'Until') found = true
+    if (node.type !== 'SimpleCommand') return
+    const name = literal(node.name as ShellNode | null)
+    if (name === undefined) return
+    found ||= name === 'yes' || name === 'node' || name === 'sh' || name === 'bash' || !known.has(name) || (name === 'tail' && (node.args as ShellNode[]).some((arg) => literal(arg)?.startsWith('-f') === true))
+  })
+  return found
+}
+
+function wordsOf (command: ShellNode): string[] | undefined {
+  if (command.type !== 'SimpleCommand' || (command.assignments as ShellNode[]).length > 0 || (command.redirections as ShellNode[]).length > 0) return undefined
+  const words = [command.name as ShellNode | null, ...command.args as ShellNode[]].map(literal)
+  return words.every((entry) => entry !== undefined) ? words as string[] : undefined
+}
+
+export function rewriteShell (ast: ShellNode, engine: Engine, shell: 'sh' | 'bash', known: ReadonlySet<string>): Tables {
+  const tables: Tables = { jobs: [], pipes: [] }
+  const functions = new Set<string>()
+  let atEnd = false
+  eachNode(ast, (node) => {
+    if (node.type === 'FunctionDef') functions.add(node.name as string)
+    if (node.type === 'SimpleCommand' && literal(node.name as ShellNode | null) === 'trap') atEnd = true
+  })
+  const names = new Set([...known, ...functions])
+  // Outermost first: what a job or a stage holds is rewritten by the shell that runs it.
+  // `captured` is set where the output is not the shell's own (`$( )`, a redirected group, the left of a pipe): a job
+  // there runs in turn, since the reader waits for all of it either way.
+  const visit = (value: unknown, captured: boolean): void => {
+    if (Array.isArray(value)) { for (const item of value) visit(item, captured); return }
+    if (value === null || typeof value !== 'object') return
+    const node = value as ShellNode
+    if (node.type === 'FunctionDef') { visit(node.body, captured); return }
+    if (node.type === 'Statement' && node.background === true && !captured) {
+      const job = statement(node.pipelines as ShellNode[], node.operators as string[])
+      const id = tables.jobs.push({ script: definitions(ast, [job], engine) + serialize(engine, [job]), holds: holdsOutput(job) }) - 1
+      Object.assign(node, statement([pipelineOf(simple(BACKGROUND, [String(id)]))]))
+      return
+    }
+    if (node.type === 'Pipeline') {
+      const commands = node.commands as ShellNode[]
+      if (commands.length > 1 && commands.slice(0, -1).some((command) => endless(command, names))) {
+        const stages = commands.map((command, index): Stage => {
+          const alone = [statement([pipelineOf(command)])]
+          const words = wordsOf(command)
+          return { script: definitions(ast, alone, engine) + serialize(engine, alone), errors: (node.pipeStderr as boolean[] | undefined)?.[index] === true, ...(words === undefined ? {} : { words }) }
+        })
+        node.commands = [simple(PIPELINE, [String(tables.pipes.push(stages) - 1)])]
+        node.pipeStderr = []
+        return
+      }
+      // The inner commands first: what a guard adds is never visited.
+      commands.forEach((command, index) => { visit(command, captured || index < commands.length - 1) })
+      node.commands = commands.map((command) => guarded(command, shell, atEnd))
+      return
+    }
+    if (node.type === 'ParameterExpansion' && node.parameter === '!') node.parameter = LAST_JOB
+    if (node.type === 'SimpleCommand') {
+      const name = literal(node.name as ShellNode | null)
+      if (name !== undefined && Object.hasOwn(OWN, name) && !functions.has(name)) node.name = word(OWN[name] as string)
+    }
+    const inside = captured || node.type === 'CommandSubstitution' || node.type === 'ProcessSubstitution' ||
+      (node.type !== 'SimpleCommand' && ((node.redirections ?? []) as ShellNode[]).map(redirect).some((r) => r.fd === 1 && r.operator.includes('>')))
+    for (const item of Object.values(node)) visit(item, inside)
+  }
+  visit(ast, false)
+  return tables
+}
+
+/** The command, with what `sh` would refuse tried first. */
+function guarded (command: ShellNode, shell: 'sh' | 'bash', atEnd: boolean): ShellNode {
+  if (command.type !== 'SimpleCommand') return command
+  const name = literal(command.name as ShellNode | null)
+  const group = (first: ShellNode, operator: string, second: ShellNode): ShellNode =>
+    ({ type: 'Group', body: [statement([pipelineOf(first), pipelineOf(second)], [operator])], redirections: [] })
+  // `exit` leaves no variables behind for the command `trap` keeps for the end, so they are taken first.
+  if (name === 'exit' && atEnd) return { type: 'Group', body: [statement([pipelineOf(simple(SNAPSHOT))]), statement([pipelineOf(command)])], redirections: [] }
+  if (shell !== 'sh') return command
+  if (name === 'cd') return group(command, '||', simple(STATUS, ['2']))
+  const input = (command.redirections as ShellNode[]).find((entry) => entry.operator === '<' && entry.target.type === 'Word')
+  const path = input === undefined ? undefined : literal(input.target as ShellNode)
+  return path === undefined || path === '/dev/null' ? command : group(simple(CANNOT_OPEN, [path]), '&&', command)
+}

@@ -19,7 +19,8 @@ const report = (api) => ({
   className: api.MIMEParams.name,
   typeName: api.MIMEType.name,
   printed: api.inspect(new api.MIMEType('a/b;c=d').params),
-  printedType: api.inspect(type)
+  printedType: api.inspect(type),
+  deprecatedName: [api.deprecate(function first () {}, 'x').name, api.deprecate(() => {}, 'y').name].join()
 })
 console.log(JSON.stringify({ shim: report(util), node: report(real) }))
 `
@@ -55,5 +56,11 @@ describe('util in a bundle built without keepNames', () => {
     expect(out.node.printed).toBe('MIMEParams {}')
     expect(out.shim.printed).toBe('MIMEParams {}')
     expect(out.shim.printedType).toBe(out.node.printedType)
+  })
+})
+
+describe('util.deprecate in a bundle', () => {
+  it('names its wrapper as Node does', () => {
+    expect(out.shim.deprecatedName).toBe(out.node.deprecatedName)
   })
 })

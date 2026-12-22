@@ -12,7 +12,7 @@ import { codedError } from '../node-errors.js'
 import { hasBuiltin, loadBuiltin } from './cjs-builtins.js'
 import { makeRequire, parseJson, processOf, type CjsRequire } from './cjs-loader.js'
 import { debug, loaderState, Module, updateChildren, type ExtensionHandler } from './module-class.js'
-import { loadWithHooks, resolveWithHooks, type LoadResult } from './module-hooks.js'
+import { compileImports, loadWithHooks, resolveWithHooks, type LoadResult } from './module-hooks.js'
 import { readSource } from './module-resolve.js'
 import { appPathname } from './page-file-url.js'
 import { fileURLToPath } from './url.js'
@@ -140,7 +140,7 @@ function loadSource (filename: string, format: string): { format: string, text: 
 
 /** `.js` and any extension with no handler of its own: the file is evaluated as CommonJS. */
 function loadJs (module: Module, filename: string): void {
-  const { format, text } = loadSource(filename, filename.endsWith('.mjs') ? 'module' : 'commonjs')
+  const { format, text } = loadSource(filename, filename.endsWith('.mjs') || (filename.endsWith('.js') && inEsModulePackage(filename)) ? 'module' : 'commonjs')
   module._compile(text, filename, format)
 }
 
@@ -249,12 +249,17 @@ function inEsModulePackage (file: string): boolean {
   }
 }
 
-/** `runMain(main = process.argv[1])`: `main` loaded as the main module (`require.main`, `process.mainModule`). An ES module entry is refused: nothing here evaluates one. */
+/**
+ * `runMain(main = process.argv[1])`: `main` loaded as the main module (`require.main`, `process.mainModule`). An ES
+ * module entry is linked and run after this returns, as in Node, with `import.meta.main` true; what it throws is the
+ * program's uncaught exception.
+ */
 export function runMain (main: string = processOf()?.argv?.[1] as string): void {
   const resolved = Module._findPath(resolve(main), null, true)
   if (resolved !== false && !resolved.endsWith('.cjs') && (resolved.endsWith('.mjs') || (resolved.endsWith('.js') && inEsModulePackage(resolved)))) {
-    throw refuseShim('module.runMain', 'not-applicable',
-      `runMain loads a CommonJS entry, and '${resolved}' is an ES module (a .mjs file, or a file of a package of "type": "module"): import it instead`)
+    // module-import.ts sets it, and is loaded whenever `module` is.
+    compileImports.runEsm!(resolved)
+    return
   }
   Module._load(main, null, true)
 }

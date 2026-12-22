@@ -3,6 +3,7 @@
 // it, and `isProtocolHandled` answers from what `handle` was given, as an app that registers a scheme once checks it.
 // A request to such a scheme fails as it does in any web page. Any other member throws by name when called.
 
+import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 
 export interface ElectronProtocol {
@@ -20,5 +21,5 @@ export function createProtocol (): ElectronProtocol {
     unhandle: (scheme) => { handlers.delete(String(scheme)) },
     isProtocolHandled: (scheme) => handlers.has(String(scheme))
   }
-  return refusingProxy(known, (member) => notConsidered(`protocol.${member}`))
+  return refusingProxy(known, (member) => notConsidered(`protocol.${member}`), REFUSED_MEMBERS.protocol ?? [])
 }

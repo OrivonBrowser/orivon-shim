@@ -8,6 +8,7 @@ import { Buffer } from 'buffer'
 import { EventEmitter } from 'events'
 import { Readable, Writable } from 'stream'
 import { codedError } from '../node-errors.js'
+import { ChildInput } from './child-input.js'
 import { lineSink } from '../wasi/stdio.js'
 import { registerChild, releaseChild } from './pids.js'
 import { CHILD_PIPE, readFrom, writeTo, type Redirect } from './stdio.js'
@@ -23,6 +24,8 @@ export interface ChildOptions {
   readonly spawnargs: readonly string[]
   readonly stdio: readonly [StdioMode, StdioMode, StdioMode]
   readonly ipc: boolean
+  /** `'message'` carries what the Worker posts although the child has no channel of Node's: an Electron utility process. */
+  readonly hears?: boolean
   /** A descriptor or a stream a standard stream is wired to (stdio.ts); the matching mode is then `'ignore'`. */
   readonly redirects?: readonly [Redirect | undefined, Redirect | undefined, Redirect | undefined]
   readonly serialization: 'json' | 'advanced'
@@ -92,6 +95,8 @@ export class ChildProcess extends EventEmitter {
   channel?: { ref (): void, unref (): void, refCounted (): void, unrefCounted (): void } | null
   readonly #options: ChildOptions
   #worker: WorkerLike | undefined
+  /** What the child reads on descriptor 0: the launch says how it gets there (spawn.ts). */
+  readonly input: ChildInput
   #server: OrivonServer | undefined
   #queued: ToWorker[] = []
   #ended = false
@@ -111,6 +116,8 @@ export class ChildProcess extends EventEmitter {
     this.connected = options.ipc
     if (options.ipc) this.channel = { ref: () => {}, unref: () => {}, refCounted: () => {}, unrefCounted: () => {} }
     const [stdinMode, stdoutMode, stderrMode] = options.stdio
+    const source = options.redirects?.[0]
+    this.input = new ChildInput((message) => { this.#post(message) }, { inherit: stdinMode === 'inherit' && source === undefined, messages: options.thread === true })
     this.stdin = stdinMode === 'pipe' ? this.#stdinStream() : null
     this.stdout = stdoutMode === 'pipe' ? new OutputStream() : null
     this.stderr = stderrMode === 'pipe' ? new OutputStream() : null
@@ -124,9 +131,8 @@ export class ChildProcess extends EventEmitter {
     // already handed the caller this object with `pid` still unset.
     this.pid = options.thread === true ? undefined : registerChild(this)
     // A child with no input of its own reads an end; one wired to a descriptor or a stream reads that.
-    const source = options.redirects?.[0]
-    if (source !== undefined) readFrom(source, (data) => { this.#post({ type: 'stdin', data }) }, () => { this.#post({ type: 'stdin-end' }) })
-    else if (stdinMode !== 'pipe') this.#queued.push({ type: 'stdin-end' })
+    if (source !== undefined) readFrom(source, (data) => { this.input.write(data) }, () => { this.input.end() })
+    else if (stdinMode !== 'pipe' && !this.input.inherited) this.input.end()
   }
 
   /** The Worker is running the child: flush what was written before it existed. */
@@ -215,10 +221,9 @@ export class ChildProcess extends EventEmitter {
       emitClose: true,
       write: (chunk: Buffer | string, encoding: BufferEncoding, callback: (error?: Error | null) => void) => {
         const bytes = typeof chunk === 'string' ? Buffer.from(chunk, encoding) : chunk
-        this.#post({ type: 'stdin', data: new Uint8Array(bytes) })
-        callback()
+        this.input.write(new Uint8Array(bytes), () => { callback() })
       },
-      final: (callback: (error?: Error | null) => void) => { this.#post({ type: 'stdin-end' }); callback() }
+      final: (callback: (error?: Error | null) => void) => { this.input.end(() => { callback() }) }
     })
     return Object.assign(stream, { [CHILD_PIPE]: true })
   }
@@ -231,7 +236,7 @@ export class ChildProcess extends EventEmitter {
       if (isSignalReport(report)) { if (report.listening) this.#handled.add(report.signal); else this.#handled.delete(report.signal) }
       // A child made without a channel may still have `process.send` in its Worker: nobody here hears it.
       else if (isInternalMessage(report)) this.emit('internalMessage', report)
-      else if (this.#options.ipc) this.emit('message', report)
+      else if (this.#options.ipc || this.#options.hears === true) this.emit('message', report)
     }
     // No child_process listener names this: it exists so worker_threads.Worker (thread.ts), which wraps a ChildProcess, can relay an uncaught error as its own 'error' event.
     else if (message.type === 'crash') this.emit('crash', message.error)
@@ -276,6 +281,7 @@ export class ChildProcess extends EventEmitter {
     if (this.#ended) return
     this.#ended = true
     releaseChild(this.pid)
+    this.input.close()
     this.exitCode = code
     this.signalCode = signal
     const wasConnected = this.connected

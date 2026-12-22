@@ -108,7 +108,8 @@ export function createElectronRuntime (seed: RuntimeSeed, factories: RuntimeFact
 /** The module over `members`, given its own `remote`. A name not among them reads as a function that throws by name. */
 function electronModule (members: Readonly<Record<string, unknown>>): ElectronModule {
   const own = { ...members }
-  const electron = refusingProxy(own, notConsidered)
+  // Every export of Electron is a member, a stand-in where no part gives one, so no name is left to refuse.
+  const electron = refusingProxy(own, notConsidered, [])
   addRemote(own, electron)
   return electron
 }
@@ -128,7 +129,7 @@ function refusingCallable (name: string): unknown {
   // A `function`, never an arrow: an arrow has no prototype, so `new` and `extends` would fail with a bare TypeError.
   const callable = function (): never { throw notConsidered(name) }
   Object.defineProperty(callable, 'name', { value: name, configurable: true })
-  return refusingProxy(callable, (member) => notConsidered(`${name}.${member}`))
+  return refusingProxy(callable, (member) => notConsidered(`${name}.${member}`), 'any')
 }
 
 /** `RuntimeApi.process`: the realm's own `process` for every role but main, whose own object inherits from it. */

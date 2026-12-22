@@ -10,16 +10,9 @@
       "rows": [
         {
           "level": "full",
-          "members": ["close", "fsync", "ftruncate", "rename", "unlink"],
+          "members": ["close", "fsync", "ftruncate", "rename", "unlink", "read", "write"],
           "note": "",
           "report": "",
-          "absent": false
-        },
-        {
-          "level": "partial",
-          "members": ["readFile", "appendFile"],
-          "note": "`mode` is checked and not kept, as no file here has a mode. A descriptor from `openSync` fails `EBADF`: only one from `open` can be read or appended to.",
-          "report": "a descriptor from openSync fails EBADF",
           "absent": false
         },
         {
@@ -30,10 +23,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["rm", "rmdir"],
-          "note": "`maxRetries` and `retryDelay` are checked and used by nothing: nothing is retried.",
-          "report": "maxRetries and retryDelay are not used",
+          "note": "`maxRetries` and `retryDelay` work as in Node. A tree is removed by one broker call, so the retries are of the whole removal, where Node counts them for each entry.",
+          "report": "a recursive removal is retried as a whole",
           "absent": false
         },
         {
@@ -58,31 +51,24 @@
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["open", "write"],
-          "note": "Descriptors start at 4 and belong to the callback functions only: one from `openSync` fails `EBADF` here, except in `closeSync`, which takes either. `open` checks `mode` and keeps none, and refuses the `O_DIRECT` flag by name.",
-          "report": "descriptors are not shared with openSync",
+          "level": "different",
+          "members": ["open"],
+          "note": "`mode` is checked and not kept, as no file here has a mode. `O_DIRECT` fails `EINVAL`, as on a file system without direct I/O. A descriptor serves the callback, promise and `*Sync` calls with one position; descriptors 0, 1 and 2 are `process.stdin`, `process.stdout` and `process.stderr`. A child or thread of a site whose manifest sets `crossOriginIsolated` blocks in a synchronous read of descriptor 0 (or `/dev/stdin`) until input or its end arrives, as on a pipe; elsewhere a read with nothing arrived is `EAGAIN`. In a Worker of a site whose manifest sets `crossOriginIsolated`, `open` also opens the file for the `*Sync` calls, so it holds two handles of the browser.",
+          "report": "mode is checked and not kept, O_DIRECT fails EINVAL",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["writev"],
-          "note": "Works on a descriptor from `open`, not one from `openSync`. The buffers are joined into one write, so they are held in memory a second time.",
+          "note": "The buffers are joined into one write, so they are held in memory a second time.",
           "report": "the buffers are joined into one write",
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["read"],
-          "note": "Every argument form Node 24 takes works. Descriptors are in two tables: `read` takes only one from `open`, and `readSync` only one from `openSync`.",
-          "report": "descriptors are not shared with openSync",
-          "absent": false
-        },
-        {
-          "level": "partial",
-          "members": ["readdirSync"],
-          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. `recursive` is ignored, the root of the site's folder cannot be listed, and `withFileTypes` takes a `stat` per entry.",
-          "report": "recursive is ignored",
+          "level": "full",
+          "members": ["read", "write"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -111,38 +97,22 @@
         },
         {
           "level": "different",
+          "members": ["readdirSync"],
+          "note": "Lists as `readdir` does, `recursive` and `encoding` among its options. With `withFileTypes` an entry's kind is asked when it is first looked at (or is already known), so it is the kind on the disk then, not at the listing, and an entry gone by then is neither a file nor a folder. A call the origin's budget refuses is waited for, on the page too, so a large walk takes seconds. The site's root folder is listed from the names the shim has seen made or read there, at one `stat` a name, so a file another program put there is listed once something has read it. Works on the page, and in a Worker it needs `crossOriginIsolated`.",
+          "report": "a kind is asked when the entry is first looked at",
+          "absent": false
+        },
+        {
+          "level": "different",
           "members": ["readFileSync"],
-          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`. On the page a file over 2 MiB goes through a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`. The helper is forked at the first call that needs it and answers once the page has returned to its event loop. The plugin holds the entry of a program that names such a call until it answers, where the site is known to hold a file over 2 MiB (any realm's read or write of one records it); the first such read of a file the site has never read or written through this package is refused for its size (`limit`), and the next load has it. A page outside an app tab has no helper and is refused such a read. The limits of the callback form apply too.",
+          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`. On the page a file over 2 MiB goes through a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`. The helper is forked at the first call that needs it and answers once the page has returned to its event loop. The plugin holds the entry of a program that names such a call until it answers, where the site is known to hold a file over 2 MiB (any realm's read or write of one records it); the first such read of a file the site has never read or written through this package fails as Node's `ERR_FS_FILE_TOO_LARGE`, and the next load has it. A page outside an app tab has no helper and is refused such a read. The limits of the callback form apply too.",
           "report": "large files need the helper listed in assets",
-          "absent": false
-        },
-        {
-          "level": "partial",
-          "members": ["writeFileSync"],
-          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. On the page a write over 2 MiB goes through the helper (`orivon-shim-sync-agent.js`, listed in `assets`), and before it is up is posted to a temporary name and renamed once whole. A `flag` other than `w` needs a Worker. The limits of the callback form apply too.",
-          "report": "a flag other than w needs a Worker",
-          "absent": false
-        },
-        {
-          "level": "partial",
-          "members": [
-            "appendFileSync", "openSync", "readSync", "writeSync", "writevSync", "fstatSync", "fchmodSync"
-          ],
-          "note": "Works only in a Worker of a site whose manifest sets `crossOriginIsolated`. `writevSync` joins the buffers into one write.",
-          "report": "works only in a cross-origin isolated Worker",
-          "absent": false
-        },
-        {
-          "level": "partial",
-          "members": ["closeSync"],
-          "note": "Closes a descriptor from `open` on the page and in a Worker, at once: the descriptor is gone, and the file closes behind the calls already started on it. A failed close is raised later as an uncaught error, not thrown. A descriptor from `openSync` closes in a Worker of a site whose manifest sets `crossOriginIsolated`.",
-          "report": "a failed close is raised later, not thrown",
           "absent": false
         },
         {
           "level": "different",
           "members": ["opendir", "opendirSync", "Dir"],
-          "note": "The folder is listed whole when it opens, and each folder inside it when its entry is read, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive`, `bufferSize` and `encoding` work as Node's do, a link is listed and never opened, and the entries are `fs.Dirent` objects. `opendirSync` takes a `stat` per entry as `readdirSync` does: on the page's main thread the first one the origin's call budget refuses is thrown as `limit`, so a folder of more than about 200 entries fails there, where `opendir` waits for the budget. A `bufferSize` Node refuses raises an error there that nothing can catch and leaves the promise pending; here the promise is rejected. A read takes its entry when it is called, and `readSync` and `closeSync` answer at once, where Node refuses them while its handle is fetching the next batch from the folder; here they are refused only while a folder met by a recursive read is being listed. A read asked after a `close()` that is waiting is rejected `ERR_DIR_CLOSED`, where Node throws it from its queue and the promise never settles. `opendirSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does.",
+          "note": "The folder is listed whole when it opens, and each folder inside it when its entry is read, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive`, `bufferSize` and `encoding` work as Node's do, a link is listed and never opened, and the entries are `fs.Dirent` objects. `opendirSync` asks an entry's kind when it is looked at, as `readdirSync` does, and waits for the origin's call budget. A `bufferSize` Node refuses raises an error there that nothing can catch and leaves the promise pending; here the promise is rejected. A read takes its entry when it is called, and `readSync` and `closeSync` answer at once, where Node refuses them while its handle is fetching the next batch from the folder; here they are refused only while a folder met by a recursive read is being listed. A read asked after a `close()` that is waiting is rejected `ERR_DIR_CLOSED`, where Node throws it from its queue and the promise never settles. `opendirSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does.",
           "report": "the folder is listed whole when it opens",
           "absent": false
         },
@@ -169,16 +139,9 @@
         },
         {
           "level": "different",
-          "members": ["writeFile"],
-          "note": "Creates every missing parent folder, where Node fails `ENOENT`. `mode`, `flush` and `signal` are ignored, and the data must be a string, `TypedArray` or `DataView`.",
-          "report": "missing folders above {0} are created",
-          "absent": false
-        },
-        {
-          "level": "different",
           "members": ["readdir"],
-          "note": "Ignores `recursive`. `withFileTypes` stats each entry, a few at a time, and waits while the origin's call budget refills, so a folder of thousands of entries takes seconds; it answers the real kinds, or fails with `limit` if the browser stops admitting calls for several seconds.",
-          "report": "recursive is ignored: only one level is listed",
+          "note": "Lists as Node does, `recursive` and `encoding` among its options, in Node's order for the callback or the promise form. The site's root folder is listed from the names the shim has seen made or read there, at one `stat` a name, so a file another program put there is listed once something has read it. `withFileTypes` stats each entry, a few at a time, and waits while the origin's call budget refills, so a folder of thousands of entries takes seconds; it fails with `limit` only if the browser stops admitting calls for several seconds. With `recursive` and `encoding: 'buffer'` the callback is given the `TypeError` that Node throws where nothing can catch it.",
+          "report": "the site's root lists the names the shim has seen there",
           "absent": false
         },
         {
@@ -210,10 +173,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["createReadStream", "createWriteStream"],
-          "note": "Answer an `fs.ReadStream` or `fs.WriteStream`. The `fs` and `signal` options are ignored, and a `FileHandle` given as `fd` is read and written itself and kept open until the stream ends, as in Node.",
-          "report": "the fs and signal options are ignored",
+          "note": "Answer an `fs.ReadStream` or `fs.WriteStream`, with Node's `fs`, `signal` and `FileHandle` options. Without the `fs` option the file is opened and read directly, so a replaced `fs.open` or `fs.read` is not called, and `mode` is not kept, as no file here has a mode.",
+          "report": "a replaced fs.open is not used without the fs option",
           "absent": false
         },
         {
@@ -224,17 +187,10 @@
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["promises"],
-          "note": "The same object as `fs/promises`. Members it lacks refuse by name.",
-          "report": "fs.promises lacks some members",
-          "absent": false
-        },
-        {
           "level": "different",
-          "members": ["chown", "fchown", "lchown", "chownSync", "fchownSync", "lchownSync"],
-          "note": "Check their arguments and that the path or descriptor exists, then do nothing: no owner is stored, so a call that asks for another user succeeds where Node fails `EPERM`. `lchown` follows a link the shim keeps. `chownSync` and `lchownSync` work on the page, and `fchownSync` needs a descriptor from `openSync`, so a Worker of a site whose manifest sets `crossOriginIsolated`.",
-          "report": "the owner is checked, never set",
+          "members": ["promises"],
+          "note": "The same object as `fs/promises`, with every member Node's has, each answering as its `fs/promises` row says.",
+          "report": "see fs/promises",
           "absent": false
         },
         {
@@ -242,13 +198,6 @@
           "members": ["link", "linkSync"],
           "note": "Fail with `EPERM`, naming both paths, once the arguments are checked, the source exists and the destination is free, as on a volume with no hard links: no second name is made, and a library that falls back on a copy works. `linkSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `existsSync` does.",
           "report": "hard links cannot be made",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["utimes", "futimes", "lutimes", "utimesSync", "lutimesSync"],
-          "note": "The times are kept in a table of this page or Worker, not on the disk. A `stat` of the file answers them, with the change time set to the call, until the file is written, removed or replaced: the table then finds another size or modification time and drops them. `rename` moves them. Another realm of the site, a WASI program, a child process and the disk never see them, and a reload loses them. The table holds 100000 files. `lutimes` sets the times of a link the shim keeps, `futimes` takes a descriptor from `open`, and a time of `NaN` is left as it is. `utimesSync` and `lutimesSync` work on the page, and in a Worker they need `crossOriginIsolated`.",
-          "report": "times live in a table of this page or Worker",
           "absent": false
         },
         {
@@ -266,13 +215,6 @@
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["futimesSync"],
-          "note": "As `futimes`, over a descriptor from `openSync`: it works only in a Worker of a site whose manifest sets `crossOriginIsolated`, since the page has no descriptor of that kind.",
-          "report": "works only in a cross-origin isolated Worker",
-          "absent": false
-        },
-        {
           "level": "full",
           "members": ["truncate", "fdatasync", "exists"],
           "note": "",
@@ -284,13 +226,6 @@
           "members": ["truncateSync"],
           "note": "On the page the file is read, cut or padded with zeros and written back, and a length of 0 writes an empty file. On the page a file over 2 MiB goes through a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`. The helper is forked at the first call that needs it and answers once the page has returned to its event loop. The plugin holds the entry of a program that names such a call until it answers, where the site is known to hold a file over 2 MiB (any realm's read or write of one records it); the first such read of a file the site has never read or written through this package is refused for its size (`limit`), and the next load has it. A page outside an app tab has no helper and is refused such a read. In a Worker, which needs `crossOriginIsolated`, it truncates the opened file in place. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page.",
           "report": "large files need the helper listed in assets",
-          "absent": false
-        },
-        {
-          "level": "partial",
-          "members": ["ftruncateSync", "fsyncSync", "fdatasyncSync"],
-          "note": "Work on a descriptor from `openSync` only, so in a Worker of a site whose manifest sets `crossOriginIsolated`: on the page no such descriptor exists and they fail `EBADF`.",
-          "report": "works only in a cross-origin isolated Worker",
           "absent": false
         },
         {
@@ -308,31 +243,17 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["glob", "globSync"],
-          "note": "Walk as Node 24 does, through `lstat` and `readdir`, matched by `minimatch` with the options Node gives it, for `cwd`, `exclude` (a function or patterns), `withFileTypes` and a list of patterns. A pattern that has to list the site's root folder fails `EACCES`, as `readdir` of it does, where Node would list it. `globSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does; it fails `ENOSYS` in a picked folder, which `glob` walks.",
-          "report": "a pattern that lists the site's root fails EACCES",
-          "absent": false
-        },
-        {
-          "level": "partial",
-          "members": ["readv"],
-          "note": "Works on a descriptor from `open`, not one from `openSync`. The views are read as one `read` into a buffer as long as all of them, which is split across the views, so that buffer is held in memory a second time.",
-          "report": "the views are read as one read, then split",
-          "absent": false
-        },
-        {
-          "level": "partial",
-          "members": ["readvSync"],
-          "note": "Works only in a Worker of a site whose manifest sets `crossOriginIsolated`, on a descriptor from `openSync`. The views are read as one `readSync`, then split.",
-          "report": "works only in a cross-origin isolated Worker",
+          "note": "Walk as Node 24 does, through `lstat` and `readdir`, matched by `minimatch` with the options Node gives it, for `cwd` (the working folder by default), `exclude` (a function or patterns), `withFileTypes` and a list of patterns. The site's root folder is listed from the names the shim has seen made or read there, at one `stat` a name, so a file another program put there is listed once something has read it. `globSync` waits for the origin's call budget, works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does; it fails `ENOSYS` in a picked folder, which `glob` walks.",
+          "report": "the site's root lists the names the shim has seen there",
           "absent": false
         },
         {
           "level": "different",
           "members": ["ReadStream", "WriteStream", "FileReadStream", "FileWriteStream"],
-          "note": "`FileReadStream` and `FileWriteStream` are the same classes, as in Node. They are constructors that a library can call with `apply(this, arguments)` and subclass with its own `open()`, as graceful-fs and fs-extra do, and a `class` can extend them. They derive from the page's `stream`, which has no `_construct`, so a class opens its file itself (or waits for the `open()` that replaced its own) and destroys itself at the end, at `finish` and on an error. The `fs` and `signal` options are ignored, and a `FileHandle` given as `fd` is read and written itself and kept open until the stream ends, as in Node.",
-          "report": "built on the page's stream, which has no _construct",
+          "note": "`FileReadStream` and `FileWriteStream` are the same classes, as in Node. They are constructors that a library can call with `apply(this, arguments)` and subclass with its own `open()`, as graceful-fs and fs-extra do, and a `class` can extend them. The `fs`, `signal` and `FileHandle` options are Node's. Without the `fs` option the file is opened and read directly, so a replaced `fs.open` or `fs.read` is not called, `mode` is not kept, and calling `open()` warns of no deprecation.",
+          "report": "a replaced fs.open is not used without the fs option",
           "absent": false
         },
         {
@@ -350,17 +271,110 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["openAsBlob"],
-          "note": "The file is read when `openAsBlob` is called and the `Blob` holds its bytes, where Node's `Blob` reads the file when it is read and fails once the file has changed. A path with no file rejects with Node's `TypeError`, which Node throws; a folder rejects with the read's own error; the `Blob`'s `type` is the platform's, in lower case.",
-          "report": "the Blob holds the bytes read when it was called",
+          "note": "The file is read when `openAsBlob` is called, and reading the `Blob`, a slice or its stream first checks that its size and modification time are unchanged, failing `NotReadableError` as Node does; a rewrite of the same size within the clock's step goes unseen. Where the `Blob` is handed to the platform (`fetch`, `FormData`, another `Blob`) the bytes it holds are sent without the check, and `structuredClone` copies it where Node refuses. A path with no file throws Node's `TypeError` where the synchronous channel is, and rejects with it elsewhere. The `type` is the platform's, in lower case.",
+          "report": "the bytes are read when openAsBlob is called",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
+          "members": ["readFile", "appendFile"],
+          "note": "`mode` is checked and not kept, as no file here has a mode.",
+          "report": "mode is checked and not kept",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["open"],
+          "note": "`mode` is checked and not kept, as no file here has a mode. `O_DIRECT` is accepted and dropped: writes go through the browser's own cache. A descriptor serves the callback, promise and `*Sync` calls with one position; descriptors 0, 1 and 2 are `process.stdin`, `process.stdout` and `process.stderr`. In a Worker of a site whose manifest sets `crossOriginIsolated`, `open` also opens the file for the `*Sync` calls, so it holds two handles of the browser; on the page that second one is opened only when a `*Sync` call uses the descriptor.",
+          "report": "mode is checked and not kept",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["writev"],
+          "note": "The buffers are joined into one write, so they are held in memory a second time.",
+          "report": "the buffers are joined into one write",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["writeFileSync"],
+          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. On the page a write over 2 MiB goes through the helper (`orivon-shim-sync-agent.js`, listed in `assets`), and before it is up is posted to a temporary name and renamed once whole. A `flag` other than `w` writes through a descriptor, as `openSync`'s row says. The limits of the callback form apply too.",
+          "report": "large files and flags go through a helper",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": [
+            "appendFileSync", "openSync", "readSync", "writeSync", "writevSync", "fstatSync", "fchmodSync"
+          ],
+          "note": "On the page a descriptor's bytes are cached and each write is posted to a helper, a child the shim forks (`orivon-shim-sync-agent.js`, listed in `assets`), without waiting: `fsyncSync`, `closeSync` and `ftruncateSync` wait for it, and a write that fails is thrown by the next of those or by the next write after it, not by the `writeSync` that made it. Bytes another realm writes are seen from the next task of the event loop. Before the helper is up, and in a page outside an app tab, a file of 2 MiB or less is held whole and written back at the end of each microtask, and a larger one is refused. A Worker needs `crossOriginIsolated`. Descriptors 0, 1 and 2 are `process.stdin`, `process.stdout` and `process.stderr`. A call the origin's call budget refuses is waited for. `writevSync` joins the buffers into one write. No mode is kept.",
+          "report": "a failed write is thrown at the next fsync or close",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["closeSync"],
+          "note": "The descriptor is gone at once. A descriptor from `openSync` waits for what was written to reach the disk, and throws what failed; one from `open` alone closes behind the calls already started on it, and a failed close there is raised later as an uncaught error. A Worker's `openSync` descriptor needs `crossOriginIsolated`.",
+          "report": "a failed close can be raised later, not thrown",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["writeFile"],
+          "note": "Writes what Node writes, a path, a descriptor or a `FileHandle`, with `flag`, `signal` and `flush`, and fails `ENOENT` for a folder that is not there. `mode` is checked and not kept, as no file here has a mode.",
+          "report": "mode is checked and not kept",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["chown", "fchown", "lchown", "chownSync", "fchownSync", "lchownSync"],
+          "note": "Check their arguments and that the path or descriptor exists, then do nothing: no owner is stored, so a call that asks for another user succeeds where Node fails `EPERM`. `lchown` follows a link the shim keeps. `chownSync` and `lchownSync` work on the page, and `fchownSync` takes any open descriptor.",
+          "report": "the owner is checked, never set",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["utimes", "futimes", "lutimes", "utimesSync", "lutimesSync"],
+          "note": "The times are kept in a table of this page or Worker, not on the disk. A `stat` of the file answers them, with the change time set to the call, until the file is written, removed or replaced: the table then finds another size or modification time and drops them. `rename` moves them. Another realm of the site, a WASI program, a child process and the disk never see them, and a reload loses them. The table holds 100000 files. `lutimes` sets the times of a link the shim keeps, `futimes` takes any open descriptor, and a time of `NaN` is left as it is. `utimesSync` and `lutimesSync` work on the page, and in a Worker they need `crossOriginIsolated`.",
+          "report": "times live in a table of this page or Worker",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["futimesSync"],
+          "note": "As `futimes`, over a descriptor from `openSync` or `open`, on the page and in a Worker, which needs `crossOriginIsolated`.",
+          "report": "times are kept by the shim, not on the disk",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["ftruncateSync", "fsyncSync", "fdatasyncSync"],
+          "note": "Work on a descriptor on the page and in a Worker, which needs `crossOriginIsolated`. On the page they wait for the helper's answer, after every write posted before them; before the helper is up, `fsyncSync` writes the file by path, which is as far as the page can push it.",
+          "report": "the page waits for its helper",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["readv"],
+          "note": "The views are read as one `read` into a buffer as long as all of them, which is split across the views, so that buffer is held in memory a second time.",
+          "report": "the views are read as one read, then split",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["readvSync"],
+          "note": "On a descriptor from `openSync` or `open`, on the page and in a Worker, which needs `crossOriginIsolated`; the page's limits are `openSync`'s. The views are read as one `readSync`, then split.",
+          "report": "the page limits of openSync apply",
+          "absent": false
+        },
+        {
+          "level": "different",
           "members": ["Utf8Stream"],
-          "note": "Node 24.11.1's class over this shim's `open`, `write`, `fsync`, `close` and `mkdir`, and over `options.fs` as in Node. Descriptors 1 and 2 fail `EBADF`, since no descriptor of this shim names them. `sync: true` opens and writes with the `*Sync` calls, so it works only in a Worker of a cross-origin isolated site, and `fsync: true` and a synchronous flush call `fs.fsyncSync`, which works where that does. `contentMode: 'buffer'` fails as it does in Node 24.11.1.",
-          "report": "descriptors 1 and 2 fail EBADF; sync needs a Worker",
+          "note": "Node 24.11.1's class over this shim's `open`, `write`, `fsync`, `close` and `mkdir`, and over `options.fs` as in Node. Descriptors 1 and 2 are `process.stdout` and `process.stderr`. `sync: true` writes with the `*Sync` calls, with the limits of `openSync`'s row, and its pause between retries holds a page. `contentMode: 'buffer'` fails as it does in Node 24.11.1.",
+          "report": "sync writes on the page reach disk through a helper",
           "absent": false
         }
       ]
@@ -378,13 +392,6 @@
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["readFile", "appendFile"],
-          "note": "`mode` is checked and not kept, as no file here has a mode.",
-          "report": "mode is checked and not kept",
-          "absent": false
-        },
-        {
           "level": "different",
           "members": ["mkdir"],
           "note": "`mode` is checked and not kept, as no file here has a mode. The rest is Node's, including the first folder a `recursive` call made.",
@@ -392,10 +399,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["rm", "rmdir"],
-          "note": "`maxRetries` and `retryDelay` are checked and used by nothing: nothing is retried.",
-          "report": "maxRetries and retryDelay are not used",
+          "note": "`maxRetries` and `retryDelay` work as in Node. A tree is removed by one broker call, so the retries are of the whole removal, where Node counts them for each entry.",
+          "report": "a recursive removal is retried as a whole",
           "absent": false
         },
         {
@@ -449,16 +456,9 @@
         },
         {
           "level": "different",
-          "members": ["writeFile"],
-          "note": "Creates every missing parent folder, where Node fails `ENOENT`. `mode`, `flush` and `signal` are ignored, and the data must be a string, `TypedArray` or `DataView`.",
-          "report": "missing folders above {0} are created",
-          "absent": false
-        },
-        {
-          "level": "different",
           "members": ["readdir"],
-          "note": "Ignores `recursive`. `withFileTypes` stats each entry, a few at a time, and waits while the origin's call budget refills, so a folder of thousands of entries takes seconds; it answers the real kinds, or fails with `limit` if the browser stops admitting calls for several seconds.",
-          "report": "recursive is ignored: only one level is listed",
+          "note": "Lists as Node does, `recursive` and `encoding` among its options, in the order of Node's promise form. The site's root folder is listed from the names the shim has seen made or read there, at one `stat` a name, so a file another program put there is listed once something has read it. `withFileTypes` stats each entry, a few at a time, and waits while the origin's call budget refills, so a folder of thousands of entries takes seconds; it fails with `limit` only if the browser stops admitting calls for several seconds.",
+          "report": "the site's root lists the names the shim has seen there",
           "absent": false
         },
         {
@@ -532,17 +532,31 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["mkdtempDisposable"],
-          "note": "The folder is made as `mkdtemp` makes it, so its name and its errors are that row's. A template ending in `X` prints no warning, and `encoding: 'buffer'` rejects, as in Node 24.11.1.",
-          "report": "the folder is made as mkdtemp makes it",
+          "note": "The folder is made as `mkdtemp` makes it, and `remove` takes the folder that was made wherever `process.chdir` has gone since.",
+          "report": "",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["glob"],
-          "note": "An async generator over the walk of `fs.glob`, with its options. A pattern that has to list the site's root folder rejects `EACCES`, where Node would list it.",
-          "report": "a pattern that lists the site's root fails EACCES",
+          "note": "An async generator over the walk of `fs.glob`, with its options. The site's root folder is listed from the names the shim has seen made or read there, at one `stat` a name, so a file another program put there is listed once something has read it.",
+          "report": "the site's root lists the names the shim has seen there",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["readFile", "appendFile"],
+          "note": "`mode` is checked and not kept, as no file here has a mode.",
+          "report": "mode is checked and not kept",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["writeFile"],
+          "note": "Writes what Node writes, a path, a descriptor or a `FileHandle`, with `flag`, `signal` and `flush`, and fails `ENOENT` for a folder that is not there. `mode` is checked and not kept, as no file here has a mode. The data may be an iterable, as in Node.",
+          "report": "mode is checked and not kept",
           "absent": false
         }
       ]
@@ -659,7 +673,7 @@
             "platform", "type", "arch", "release", "hostname", "cpus", "uptime", "freemem", "totalmem",
             "loadavg", "networkInterfaces"
           ],
-          "note": "Answer fixed placeholders: platform `'linux'`, arch `'x64'`, memory `Number.MAX_VALUE`, `loadavg` `[]`, `networkInterfaces` `{}`. Only the count of `cpus` is real.",
+          "note": "Fixed answers in Node's shapes: platform `linux`, arch `x64`, release `6.8.0`, `loadavg` `[0, 0, 0]` (as Node on Windows), `networkInterfaces` the loopback `lo` only, and the computer's other addresses are not listed. `totalmem` and `freemem` are the engine's heap limit and what is left of it (the device's memory as the browser rounds it where the engine tells neither). `uptime` is the seconds since the page or Worker started, as `process.uptime()` counts them, not the computer's, and `hostname` is `localhost`. Only the count of `cpus` is real.",
           "report": "answers a fixed placeholder",
           "absent": false
         },
@@ -760,7 +774,7 @@
         {
           "level": "different",
           "members": ["createSocket", "Socket"],
-          "note": "`udp6` gives an IPv4 socket, and a send your permissions refuse is dropped silently. There is no multicast: `addMembership` and the other membership calls throw, and the options that tune delivery (`setTTL`, `setMulticastTTL`, `setMulticastLoopback`, `setBroadcast`, `setMulticastInterface` and the buffer sizes) do nothing. `connect` is missing.",
+          "note": "`udp6` gives an IPv4 socket, and a send your permissions refuse is dropped silently. There is no multicast: `addMembership` and the other membership calls throw, and the options that tune delivery (`setTTL`, `setMulticastTTL`, `setMulticastLoopback`, `setBroadcast`, `setMulticastInterface` and the buffer sizes) do nothing. `connect`, `disconnect` and `remoteAddress` are Node's, with the peer held by the shim: a datagram from anyone else is dropped. The `address()` of a socket connected to another device still says `0.0.0.0`, where Node says the address of the interface it uses, and a port the system picked is kept over `disconnect`, where Linux gives it up.",
           "report": "udp6 is IPv4, and a refused send is dropped",
           "absent": false
         },
@@ -807,26 +821,33 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": [
             "resolve", "resolveAny", "resolveCaa", "resolveCname", "resolveMx", "resolveNaptr", "resolveNs",
             "resolvePtr", "resolveSoa", "resolveSrv", "resolveTlsa", "resolveTxt", "reverse"
           ],
-          "note": "Ask the servers the app set, not the system's: Node's default list is the computer's resolver, which a page has no way to read, so the default list is empty and a call with no server set fails `UNKNOWN_ARES_ERROR` (`reverse`: `ENOTFOUND`). The query is a DNS message sent over `dgram` (a truncated answer is asked again over `net`), so the site's UDP and TCP permissions for each server's address apply, and a call the permissions refuse fails at once as the refusal says (`EACCES`, `orivonCode: 'denied'`, naming the permission that would cover it), not as a timeout, and no other server is asked. The sockets are IPv4, so a server named by an IPv6 address is never reached: the call ends `ETIMEOUT` (`ECONNREFUSED` where the browser reports the failed send), where Node's resolver reaches it. `tries`, `timeout` and `maxTimeout` are Node's options and the error codes are Node's. Each attempt goes to the server that has failed the fewest times in a row, the first of the list on a tie, and an answer clears a server's count, as c-ares chooses it; c-ares also asks a server that failed now and then once about five seconds have passed, and this resolver does not. The waits are not c-ares's: a call that a silent server never answers gives up after a different time than in Node (at the defaults, after about 22 s there and 30 s here). The answers have the shapes Node 24.11.1 gives, which are not all the ones its documentation shows: `resolveMx`, `resolveSrv` and `resolveCaa` put a `type` on every entry; `resolveSoa` answers the first SOA as one object whose intervals are signed 32-bit numbers (a refresh of 4294967295 reads `-1`); `resolveCaa`'s `critical` is the whole flags byte; `resolveTlsa` leaves a hole in its array for each record that stands before a TLSA one; `resolveCname` answers the target of the first CNAME of the response, or the name asked when it holds addresses and no CNAME; `resolveAny` joins the types in Node's fixed order, each entry with its own `type`; a TXT string and a CAA value read one character to a byte, so UTF-8 text arrives as its Latin-1 reading; and `{ ttl: true }` changes `resolve4` and `resolve6` only. A response with a record the resolver cannot read (an empty TXT, a class other than `IN`, `CH` or `HS`, ...) fails every call `EBADRESP`; one with nothing in its answer section fails `ENODATA`; one with records but none of the type is `ENODATA` for `A`, `AAAA`, `CNAME`, `NS` and `PTR`, `EBADRESP` for `SOA`, and an empty array for the other types. The shim reads a name and a CAA value through `dns-packet` first, so a name or a CAA value whose bytes are not UTF-8 arrives with U+FFFD in their place (three characters for each such byte in a CAA value, which is read one character to a byte), and a dot inside a name's label reads as a separator: the places a shape differs from Node's. No hosts file is read and no search domain is added. `resolve(name)`, `resolve(name, 'A')` and `resolve(name, 'AAAA')` follow the `resolve4` row: while no server is set they ask the browser's own name resolution, so every name it resolves answers, a `.eth` name included, and every other record type needs servers the app sets.",
+          "note": "Ask the servers the app set, not the system's: Node's default list is the computer's resolver, which a page has no way to read, so the default list is empty (`getServers()` is `[]`) and, until the app calls `setServers`, these calls fail `ECONNREFUSED`, Node's answer on a computer with no resolver (`reverse`: `ENOTFOUND`; after `setServers([])`, `UNKNOWN_ARES_ERROR`, as Node's). After `setServers` every record type answers. The query is a DNS message sent over `dgram` (a truncated answer is asked again over `net`), so the site's UDP and TCP permissions for each server's address apply, and a call the permissions refuse fails at once as the refusal says (`EACCES`, `orivonCode: 'denied'`, naming the permission that would cover it), not as a timeout, and no other server is asked. The sockets are IPv4, so a server named by an IPv6 address is never reached: the call ends `ETIMEOUT` (`ECONNREFUSED` where the browser reports the failed send), where Node's resolver reaches it. `tries`, `timeout` and `maxTimeout` are Node's options and the error codes are Node's. Each attempt goes to the server that has failed the fewest times in a row, the first of the list on a tie, and an answer clears a server's count, as c-ares chooses it; c-ares also asks a server that failed now and then once about five seconds have passed, and this resolver does not. The waits are not c-ares's: a call that a silent server never answers gives up after a different time than in Node (at the defaults, after about 22 s there and 30 s here). The answers have the shapes Node 24.11.1 gives, which are not all the ones its documentation shows: `resolveMx`, `resolveSrv` and `resolveCaa` put a `type` on every entry; `resolveSoa` answers the first SOA as one object whose intervals are signed 32-bit numbers (a refresh of 4294967295 reads `-1`); `resolveCaa`'s `critical` is the whole flags byte; `resolveTlsa` leaves a hole in its array for each record that stands before a TLSA one; `resolveCname` answers the target of the first CNAME of the response, or the name asked when it holds addresses and no CNAME; `resolveAny` joins the types in Node's fixed order, each entry with its own `type`; a TXT string and a CAA value read one character to a byte, so UTF-8 text arrives as its Latin-1 reading; and `{ ttl: true }` changes `resolve4` and `resolve6` only. A response with a record the resolver cannot read (an empty TXT, a class other than `IN`, `CH` or `HS`, ...) fails every call `EBADRESP`; one with nothing in its answer section fails `ENODATA`; one with records but none of the type is `ENODATA` for `A`, `AAAA`, `CNAME`, `NS` and `PTR`, `EBADRESP` for `SOA`, and an empty array for the other types. The shim reads a name and a CAA value through `dns-packet` first, so a name or a CAA value whose bytes are not UTF-8 arrives with U+FFFD in their place (three characters for each such byte in a CAA value, which is read one character to a byte), and a dot inside a name's label reads as a separator: the places a shape differs from Node's. No hosts file is read and no search domain is added. `resolve(name)`, `resolve(name, 'A')` and `resolve(name, 'AAAA')` follow the `resolve4` row: while no server is set they ask the browser's own name resolution, so every name it resolves answers, a `.eth` name included, and every other record type needs servers the app sets.",
           "report": "{0} asks the servers you set; none is set at first",
           "absent": false
         },
         {
           "level": "different",
-          "members": ["Resolver", "getServers", "setServers"],
+          "members": ["getServers", "setServers"],
           "note": "A resolver starts with no server (Node's starts with the system's list), so `getServers()` is `[]` until `setServers` is called. A server written with port `0` is the default port, 53, where Node's own call aborts the process. A server named by an IPv6 address is accepted, as Node accepts it, and never reached: the sockets are IPv4, so a query to it ends `ETIMEOUT` (`ECONNREFUSED` where the browser reports the failed send). `setLocalAddress` validates and keeps its addresses and uses neither: the browser binds the socket.",
           "report": "starts with no server; setLocalAddress does nothing",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
+          "members": ["Resolver"],
+          "note": "A new resolver has no server (Node's starts with the system's list, which a page cannot read), so until `setServers` is called only `resolve4` and `resolve6` answer, through the browser's lookup, and every other record type fails `ECONNREFUSED`. After `setServers` it works as Node's, except that a server named by an IPv6 address is never reached (the sockets are IPv4) and `setLocalAddress` validates and keeps its addresses and uses neither.",
+          "report": "has no server until setServers",
+          "absent": false
+        },
+        {
+          "level": "partial",
           "members": ["lookupService"],
-          "note": "The host name is the first `PTR` answer of the servers the app set (none set: `ENOTFOUND`, as `reverse`), and the service name comes from a fixed table of the common TCP port names written into the package, not the system's services file; a port the table lacks is named by its number.",
+          "note": "The host name is the first `PTR` answer of the servers the app set (none set: `ENOTFOUND`, as `reverse`, so it cannot answer until the app calls `setServers`), and the service name comes from a fixed table of the common TCP port names written into the package, not the system's services file; a port the table lacks is named by its number.",
           "report": "service names come from a fixed table",
           "absent": false
         },
@@ -871,26 +892,33 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
           "members": [
             "resolve", "resolveAny", "resolveCaa", "resolveCname", "resolveMx", "resolveNaptr", "resolveNs",
             "resolvePtr", "resolveSoa", "resolveSrv", "resolveTlsa", "resolveTxt", "reverse"
           ],
-          "note": "Ask the servers the app set, not the system's: Node's default list is the computer's resolver, which a page has no way to read, so the default list is empty and a call with no server set fails `UNKNOWN_ARES_ERROR` (`reverse`: `ENOTFOUND`). The query is a DNS message sent over `dgram` (a truncated answer is asked again over `net`), so the site's UDP and TCP permissions for each server's address apply, and a call the permissions refuse fails at once as the refusal says (`EACCES`, `orivonCode: 'denied'`, naming the permission that would cover it), not as a timeout, and no other server is asked. The sockets are IPv4, so a server named by an IPv6 address is never reached: the call ends `ETIMEOUT` (`ECONNREFUSED` where the browser reports the failed send), where Node's resolver reaches it. `tries`, `timeout` and `maxTimeout` are Node's options and the error codes are Node's. Each attempt goes to the server that has failed the fewest times in a row, the first of the list on a tie, and an answer clears a server's count, as c-ares chooses it; c-ares also asks a server that failed now and then once about five seconds have passed, and this resolver does not. The waits are not c-ares's: a call that a silent server never answers gives up after a different time than in Node (at the defaults, after about 22 s there and 30 s here). The answers have the shapes Node 24.11.1 gives, which are not all the ones its documentation shows: `resolveMx`, `resolveSrv` and `resolveCaa` put a `type` on every entry; `resolveSoa` answers the first SOA as one object whose intervals are signed 32-bit numbers (a refresh of 4294967295 reads `-1`); `resolveCaa`'s `critical` is the whole flags byte; `resolveTlsa` leaves a hole in its array for each record that stands before a TLSA one; `resolveCname` answers the target of the first CNAME of the response, or the name asked when it holds addresses and no CNAME; `resolveAny` joins the types in Node's fixed order, each entry with its own `type`; a TXT string and a CAA value read one character to a byte, so UTF-8 text arrives as its Latin-1 reading; and `{ ttl: true }` changes `resolve4` and `resolve6` only. A response with a record the resolver cannot read (an empty TXT, a class other than `IN`, `CH` or `HS`, ...) fails every call `EBADRESP`; one with nothing in its answer section fails `ENODATA`; one with records but none of the type is `ENODATA` for `A`, `AAAA`, `CNAME`, `NS` and `PTR`, `EBADRESP` for `SOA`, and an empty array for the other types. The shim reads a name and a CAA value through `dns-packet` first, so a name or a CAA value whose bytes are not UTF-8 arrives with U+FFFD in their place (three characters for each such byte in a CAA value, which is read one character to a byte), and a dot inside a name's label reads as a separator: the places a shape differs from Node's. No hosts file is read and no search domain is added. `resolve(name)`, `resolve(name, 'A')` and `resolve(name, 'AAAA')` follow the `resolve4` row: while no server is set they ask the browser's own name resolution, so every name it resolves answers, a `.eth` name included, and every other record type needs servers the app sets.",
+          "note": "Ask the servers the app set, not the system's: Node's default list is the computer's resolver, which a page has no way to read, so the default list is empty (`getServers()` is `[]`) and, until the app calls `setServers`, these calls fail `ECONNREFUSED`, Node's answer on a computer with no resolver (`reverse`: `ENOTFOUND`; after `setServers([])`, `UNKNOWN_ARES_ERROR`, as Node's). After `setServers` every record type answers. The query is a DNS message sent over `dgram` (a truncated answer is asked again over `net`), so the site's UDP and TCP permissions for each server's address apply, and a call the permissions refuse fails at once as the refusal says (`EACCES`, `orivonCode: 'denied'`, naming the permission that would cover it), not as a timeout, and no other server is asked. The sockets are IPv4, so a server named by an IPv6 address is never reached: the call ends `ETIMEOUT` (`ECONNREFUSED` where the browser reports the failed send), where Node's resolver reaches it. `tries`, `timeout` and `maxTimeout` are Node's options and the error codes are Node's. Each attempt goes to the server that has failed the fewest times in a row, the first of the list on a tie, and an answer clears a server's count, as c-ares chooses it; c-ares also asks a server that failed now and then once about five seconds have passed, and this resolver does not. The waits are not c-ares's: a call that a silent server never answers gives up after a different time than in Node (at the defaults, after about 22 s there and 30 s here). The answers have the shapes Node 24.11.1 gives, which are not all the ones its documentation shows: `resolveMx`, `resolveSrv` and `resolveCaa` put a `type` on every entry; `resolveSoa` answers the first SOA as one object whose intervals are signed 32-bit numbers (a refresh of 4294967295 reads `-1`); `resolveCaa`'s `critical` is the whole flags byte; `resolveTlsa` leaves a hole in its array for each record that stands before a TLSA one; `resolveCname` answers the target of the first CNAME of the response, or the name asked when it holds addresses and no CNAME; `resolveAny` joins the types in Node's fixed order, each entry with its own `type`; a TXT string and a CAA value read one character to a byte, so UTF-8 text arrives as its Latin-1 reading; and `{ ttl: true }` changes `resolve4` and `resolve6` only. A response with a record the resolver cannot read (an empty TXT, a class other than `IN`, `CH` or `HS`, ...) fails every call `EBADRESP`; one with nothing in its answer section fails `ENODATA`; one with records but none of the type is `ENODATA` for `A`, `AAAA`, `CNAME`, `NS` and `PTR`, `EBADRESP` for `SOA`, and an empty array for the other types. The shim reads a name and a CAA value through `dns-packet` first, so a name or a CAA value whose bytes are not UTF-8 arrives with U+FFFD in their place (three characters for each such byte in a CAA value, which is read one character to a byte), and a dot inside a name's label reads as a separator: the places a shape differs from Node's. No hosts file is read and no search domain is added. `resolve(name)`, `resolve(name, 'A')` and `resolve(name, 'AAAA')` follow the `resolve4` row: while no server is set they ask the browser's own name resolution, so every name it resolves answers, a `.eth` name included, and every other record type needs servers the app sets.",
           "report": "{0} asks the servers you set; none is set at first",
           "absent": false
         },
         {
           "level": "different",
-          "members": ["Resolver", "getServers", "setServers"],
+          "members": ["getServers", "setServers"],
           "note": "A resolver starts with no server (Node's starts with the system's list), so `getServers()` is `[]` until `setServers` is called. A server written with port `0` is the default port, 53, where Node's own call aborts the process. A server named by an IPv6 address is accepted, as Node accepts it, and never reached: the sockets are IPv4, so a query to it ends `ETIMEOUT` (`ECONNREFUSED` where the browser reports the failed send). `setLocalAddress` validates and keeps its addresses and uses neither: the browser binds the socket.",
           "report": "starts with no server; setLocalAddress does nothing",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "partial",
+          "members": ["Resolver"],
+          "note": "A new resolver has no server (Node's starts with the system's list, which a page cannot read), so until `setServers` is called only `resolve4` and `resolve6` answer, through the browser's lookup, and every other record type fails `ECONNREFUSED`. After `setServers` it works as Node's, except that a server named by an IPv6 address is never reached (the sockets are IPv4) and `setLocalAddress` validates and keeps its addresses and uses neither.",
+          "report": "has no server until setServers",
+          "absent": false
+        },
+        {
+          "level": "partial",
           "members": ["lookupService"],
-          "note": "The host name is the first `PTR` answer of the servers the app set (none set: `ENOTFOUND`, as `reverse`), and the service name comes from a fixed table of the common TCP port names written into the package, not the system's services file; a port the table lacks is named by its number.",
+          "note": "The host name is the first `PTR` answer of the servers the app set (none set: `ENOTFOUND`, as `reverse`, so it cannot answer until the app calls `setServers`), and the service name comes from a fixed table of the common TCP port names written into the package, not the system's services file; a port the table lacks is named by its number.",
           "report": "service names come from a fixed table",
           "absent": false
         },
@@ -938,10 +966,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["_connectionListener"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "note": "Serves HTTP on any duplex stream for the server it is called on, and is what an `http.Server` listens to `'connection'` with. The connection is read by this package's `http` parser: `socket.parser` is not set. On an emitter that is no `http.Server`, a missing `IncomingMessage` or `ServerResponse` class is `http`'s where Node throws, and its `insecureHTTPParser`, `maxHeadersCount` and `maxRequestsPerSocket` are not read.",
+          "report": "socket.parser is not set",
           "absent": false
         },
         {
@@ -1077,10 +1105,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["_connectionListener"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "note": "Serves HTTP on any duplex stream for the server it is called on, and is what an `http.Server` listens to `'connection'` with. The connection is read by this package's `http` parser: `socket.parser` is not set. On an emitter that is no `http.Server`, a missing `IncomingMessage` or `ServerResponse` class is `http`'s where Node throws, and its `insecureHTTPParser`, `maxHeadersCount` and `maxRequestsPerSocket` are not read.",
+          "report": "socket.parser is not set",
           "absent": false
         }
       ]
@@ -1103,23 +1131,16 @@
         {
           "level": "different",
           "members": ["kSkipPendingData"],
-          "note": "The symbol Node's parser marks a message with to drop its pending data. It exists and nothing reads it: there is no llhttp parser here.",
-          "report": "a symbol nothing reads",
+          "note": "The symbol Node marks a message with to drop its pending data. The callbacks of `parsers`' parsers read it; `http`'s own client and server, which have parsers of their own, do not.",
+          "report": "read by parsers' parsers, not by http",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["HTTPParser", "freeParser"],
-          "note": "Refuse by name when called: they stand on llhttp, Node's native parser, and `http` here reads messages with a parser of its own.",
-          "report": "not built: a call throws by name",
+          "level": "different",
+          "members": ["HTTPParser", "freeParser", "parsers"],
+          "note": "llhttp 9.3.0, the parser Node embeds, compiled to WebAssembly, with the binding's callbacks, limits and errors. `consume()` throws, as no socket here has a native handle, `kOnTimeout` is never called, and the position an already stopped parser answers is 0 where Node's is a meaningless number. A page whose engine will not compile a module of this size synchronously refuses the first use by name and loads it for the next. `parsers` and `freeParser` are Node's pool; `http` itself does not draw from it.",
+          "report": "a parser consumes no socket; kOnTimeout never fires",
           "absent": false
-        },
-        {
-          "level": "unsupported",
-          "members": ["parsers"],
-          "note": "Reads `undefined`: Node's pool of llhttp parsers has no counterpart here.",
-          "report": "not built: reads undefined",
-          "absent": true
         }
       ]
     },
@@ -1234,16 +1255,16 @@
     {
       "runtime": "node",
       "name": "http2",
-      "about": "Loads, so constants can be read, and SETTINGS frames can be packed and read",
+      "about": "HTTP/2 sessions, client and server, as Node's own code over nghttp2",
       "rows": [
         {
-          "level": "unsupported",
+          "level": "different",
           "members": [
             "connect", "createServer", "createSecureServer", "Http2ServerRequest", "Http2ServerResponse",
             "performServerHandshake"
           ],
-          "note": "The module itself loads, so a library that only reads its constants still works.",
-          "report": "no HTTP/2 session exists: a call throws by name",
+          "note": "Sessions run over the shim's `net` and `tls` sockets, so a server listens and a secure one refuses options as those do (`ALPNCallback` among them), `tlsClientError` is not emitted, and a plain socket given to a secure server by `emit('connection')` is not wrapped in TLS. No `perf_hooks` entries are recorded. What arrives in one packet is delivered without a tick between its events, so code that awaits one `data` event at a time can miss the next, and a server that closes its session as its response finishes may not get its GOAWAY to a client that closes at the same moment.",
+          "report": "tls limits, no perf entries, events of a packet run together",
           "absent": false
         },
         {
@@ -1275,51 +1296,65 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["randomFill", "randomFillSync"],
-          "note": "The platform's own random source. Only a `Buffer` or `Uint8Array` can be filled: a `Uint32Array` or an `ArrayBuffer` throws.",
-          "report": "only a Buffer or Uint8Array can be filled",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
           "level": "full",
-          "members": ["randomInt", "pbkdf2", "getCiphers"],
+          "members": ["randomInt"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["getCiphers"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["getHashes"],
           "note": "",
           "report": "",
           "absent": false
         },
         {
           "level": "different",
-          "members": ["getHashes"],
-          "note": "Names algorithms the page build of `createHash` refuses: `DSA` is one.",
-          "report": "lists algorithms that createHash refuses",
-          "absent": false
-        },
-        {
-          "level": "partial",
-          "members": ["Hash", "Hmac", "createHash", "createHmac"],
-          "note": "JavaScript, 10 to 55 times slower than Node. Works for md5, sha1, sha224, sha256, sha384, sha512 and ripemd160; the digests match Node's.",
+          "members": ["Hash", "createHash"],
+          "note": "JavaScript (`@noble/hashes`), 1.3 to 11 times slower than Node. Every digest `getHashes` lists, by every name Node knows it by, with Node's bytes and errors, `outputLength` for `shake128` and `shake256`, `copy` and the stream interface.",
           "report": "{0} is computed in JavaScript, slower than Node",
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["pbkdf2Sync"],
-          "note": "JavaScript, about 40 times slower than Node. The callback form, `pbkdf2`, runs natively.",
-          "report": "about 40 times slower than Node",
-          "absent": false
-        },
-        {
           "level": "security",
-          "members": ["Cipheriv", "Decipheriv", "createCipheriv", "createDecipheriv"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. Only the common ciphers work (AES in CBC, CTR, CFB, OFB and GCM, and triple DES), and single DES is accepted although Node refuses it.",
+          "members": ["Hmac", "createHmac"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL (`@noble/hashes`): do not assume constant-time behaviour with a secret key. Every digest Node makes a MAC with, with Node's bytes and errors, about 7 times slower. A `CryptoKey` of `crypto.webcrypto.subtle` is a key as a `KeyObject` is. A second `digest()` after the stream ended answers the MAC, where Node answers uninitialized bytes.",
           "report": "not constant-time: {0} runs as JavaScript",
           "absent": false
         },
         {
           "level": "security",
+          "members": ["pbkdf2", "pbkdf2Sync"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL (`@noble/hashes`): do not assume constant-time behaviour with a secret key. Every digest Node derives with, with Node's keys and errors, 5 to 10 times slower than Node. Only the callback form with sha1, sha256, sha384 or sha512 goes to Web Crypto; any other digest it derives in JavaScript too.",
+          "report": "not constant-time: {0} runs as JavaScript",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["Cipheriv", "Decipheriv", "createCipheriv", "createDecipheriv"],
+          "note": "OpenSSL 3.5.4's own ciphers, compiled to WebAssembly in the page: do not assume constant-time behaviour with a secret key. Every cipher `getCiphers` lists, with Node's bytes, chunking and errors. The AES-CBC-HMAC ciphers take whole blocks and no padding, as without TLS records they do in Node.",
+          "report": "not constant-time: {0} runs as WebAssembly",
+          "absent": false
+        },
+        {
+          "level": "security",
           "members": ["Sign", "Verify", "createSign", "createVerify"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. ECDSA signatures are deterministic, so their bytes differ from Node's. RSA-PSS is not supported, and `dsaEncoding: 'ieee-p1363'` in `sign` or `verify` is refused by name.",
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. The same keys, digests and options as `sign` and `verify`: RSA with PKCS#1 v1.5 or PSS and any `saltLength`, ECDSA in DER or `ieee-p1363`. ECDSA nonces are random, as OpenSSL's are. A `CryptoKey` of `crypto.webcrypto.subtle` is a key, one of the page's own `crypto.subtle` is refused. X9.31 padding and the SHAKE, MD4, MDC2 and Whirlpool digests are refused by name.",
           "report": "not constant-time: signing runs as JavaScript",
           "absent": false
         },
@@ -1341,10 +1376,17 @@
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["constants", "subtle", "webcrypto"],
-          "note": "`webcrypto` and `subtle` are the platform's own. `constants` holds the DH, RSA and point-conversion names only.",
-          "report": "crypto.constants holds only some names",
+          "level": "different",
+          "members": ["constants"],
+          "note": "Every name of Node's with Node 24's Linux x64 values. Assigning `defaultCipherList` is kept and changes the ciphers of no connection.",
+          "report": "assigning defaultCipherList changes no connection",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["subtle", "webcrypto"],
+          "note": "`subtle` takes Node's algorithms with Node's argument checks and errors. Chromium computes SHA-1 and SHA-2, RSA, ECDSA, ECDH, Ed25519, X25519, AES-128 and AES-256, HMAC, HKDF and PBKDF2. SHA-3 (alone and with HMAC, HKDF, PBKDF2, RSA and ECDSA), cSHAKE, KMAC, Argon2, ChaCha20-Poly1305, AES-OCB, AES-192, Ed448, X448, ML-DSA and ML-KEM run as JavaScript in the page: slower, and not constant-time with a secret key. A key that JavaScript computes with, and a `KeyObject.toCryptoKey` key of any algorithm, cannot be cloned, posted or stored in IndexedDB (`DataCloneError`), where Node clones it. An error is Node's in its name, message and `cause.code`; the `cause` of a failure inside Chromium has its words, not OpenSSL's. Chromium generates RSA keys with a public exponent of 3 or 65537 only, a modulus of a multiple of 8 bits up to 8192, and refuses a JWK number with a leading zero byte, all of which Node takes. These are not the page's global `crypto`, which stays Chromium's own: `KeyObject.from` takes a key of this `subtle`, not one of the page's. `subtle` needs a secure context.",
+          "report": "some algorithms run as JavaScript, not constant-time",
           "absent": false
         },
         {
@@ -1357,14 +1399,14 @@
         {
           "level": "security",
           "members": ["generateKey", "generateKeySync", "generateKeyPair", "generateKeyPairSync"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL: keys are made in page memory and nothing is constant-time. Makes HMAC and AES keys and RSA, RSA-PSS, EC (P-256, P-384, P-521, secp256k1), Ed25519 and X25519 key pairs, with Node's options, encodings (PEM, DER, JWK, a passphrase) and errors, and `util.promisify(generateKeyPair)` resolves with both keys as in Node. Ed448, X448, DSA, DH, the post-quantum key types, other curves and explicit curve parameters, an RSA-PSS digest other than SHA-1 and SHA-2, and an RSA key above 16384 bits are refused by name. RSA takes about 0.1 s at 2048 bits and 1 to 4 s at 4096 bits (a laptop), and the synchronous forms hold the page while they search; the callback forms give the page back between steps and ask the platform's Web Crypto for the primes where it takes the key.",
+          "note": "Runs as JavaScript in the page, not as OpenSSL: keys are made in page memory and nothing is constant-time. Makes HMAC and AES keys and RSA, RSA-PSS, EC (P-256, P-384, P-521, secp256k1), Ed25519, X25519, Ed448, X448, ML-DSA, ML-KEM and SLH-DSA key pairs, with Node's options, encodings (PEM, DER, JWK, a passphrase) and errors, and `util.promisify(generateKeyPair)` resolves with both keys as in Node. DSA, DH, other curves and explicit curve parameters, an RSA-PSS digest other than SHA-1 and SHA-2, and an RSA key above 16384 bits are refused by name. RSA takes about 0.1 s at 2048 bits and 1 to 4 s at 4096 bits (a laptop), and the synchronous forms hold the page while they search (as an SLH-DSA key of an `s` set does while it signs, for seconds); the callback forms give the page back between steps and ask the platform's Web Crypto for the primes where it takes the key.",
           "report": "not constant-time: keys are generated as JavaScript",
           "absent": false
         },
         {
           "level": "security",
           "members": ["KeyObject", "createSecretKey", "createPublicKey", "createPrivateKey"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL: keys sit in page memory and nothing is constant-time. Secret, RSA, RSA-PSS, EC (P-256, P-384, P-521, secp256k1), Ed25519 and X25519 keys are read and written as PEM, DER (PKCS#1, PKCS#8, SEC1, SPKI) and JWK, byte for byte as Node writes them, and a public key can come from an X.509 certificate. Other key types and curves (Ed448, X448, DSA, DH, P-224, Brainpool, JWK `AKP`) and a CryptoKey are refused by name, as are `KeyObject.from` and `toCryptoKey`, which the platform's asynchronous Web Crypto cannot serve. A protected private key is read with a PBES2 or traditional PEM passphrase under AES-CBC or 3DES-CBC and written under those ciphers only. The error of a key that fails to decode has Node's code and message but not OpenSSL's full error stack. A `KeyObject` is accepted wherever Node takes one in `createSign`, `createVerify`, `publicEncrypt`, `publicDecrypt`, `privateEncrypt`, `privateDecrypt`, `createCipheriv`, `createDecipheriv` and `createHmac`. A `KeyObject` does not survive `structuredClone` or `postMessage`: it arrives as an empty object, where Node's arrives as a working key of the same type. Send `key.export()` and read it back with `createSecretKey`, `createPublicKey` or `createPrivateKey`.",
+          "note": "Runs as JavaScript in the page, not as OpenSSL: keys sit in page memory and nothing is constant-time. Secret, RSA, RSA-PSS, EC (P-256, P-384, P-521, secp256k1), Ed25519, X25519, Ed448, X448, ML-DSA, ML-KEM and SLH-DSA keys are read and written as PEM, DER (PKCS#1, PKCS#8, SEC1, SPKI) and, where Node has one, JWK (with `AKP` for ML-DSA), byte for byte as Node writes them, and a public key can come from an X.509 certificate. Other key types and curves (DSA, DH, P-224, Brainpool) are refused by name. `KeyObject.from`, `createPublicKey` and `toCryptoKey` work with keys of `crypto.webcrypto.subtle`; a key of the page's own `crypto.subtle` is refused. A protected private key is read with a PBES2 or traditional PEM passphrase under AES-CBC or 3DES-CBC and written under those ciphers only. The error of a key that fails to decode has Node's code and message but not OpenSSL's full error stack. A `KeyObject` is accepted wherever Node takes one in `createSign`, `createVerify`, `publicEncrypt`, `publicDecrypt`, `privateEncrypt`, `privateDecrypt`, `createCipheriv`, `createDecipheriv` and `createHmac`. A `KeyObject` does not survive `structuredClone` or `postMessage`: it arrives as an empty object, where Node's arrives as a working key of the same type. Send `key.export()` and read it back with `createSecretKey`, `createPublicKey` or `createPrivateKey`.",
           "report": "not constant-time: keys are handled as JavaScript",
           "absent": false
         },
@@ -1378,15 +1420,15 @@
         {
           "level": "security",
           "members": ["hkdfSync"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL (`@noble/hashes`). Do not assume constant-time behaviour with a secret key. Takes md5, sha1, the sha2 and sha3 digests, ripemd160 and the blake2 digests, by every name Node knows them by; `sm3` and `md5-sha1` refuse by name. A length of 2^32 bytes or more is an error here, where Node's process aborts.",
+          "note": "Runs as JavaScript in the page, not as OpenSSL (`@noble/hashes`). Do not assume constant-time behaviour with a secret key. Every digest Node derives with, by every name Node knows it by. A length of 2^32 bytes or more is an error here, where Node's process aborts.",
           "report": "not constant-time: runs as JavaScript",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "security",
           "members": ["hkdf"],
-          "note": "SubtleCrypto derives with sha1, sha256, sha384 and sha512. Every other digest (md5, sha224, sha512-224, sha512-256, the sha3 digests, ripemd160 and the blake2 digests) runs as JavaScript (`@noble/hashes`), which is not constant-time with a secret key; `sm3` and `md5-sha1` refuse by name. A length of 2^32 bytes or more is an error here, where Node's process aborts.",
-          "report": "refuses sm3 and md5-sha1; sha224 and sha3 run as JavaScript",
+          "note": "SubtleCrypto derives with sha1, sha256, sha384 and sha512. Every other digest runs as JavaScript (`@noble/hashes`), which is not constant-time with a secret key. A length of 2^32 bytes or more is an error here, where Node's process aborts.",
+          "report": "not constant-time: other digests run as JavaScript",
           "absent": false
         },
         {
@@ -1399,36 +1441,36 @@
         {
           "level": "security",
           "members": ["sign", "verify", "diffieHellman"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key: a scalar multiplication takes the same number of steps whatever the scalar, so a signature's time does not grow with the bit length of its nonce, but BigInt arithmetic still takes a time that depends on its values. `sign` and `verify` take RSA keys (PKCS#1 v1.5 and, with `padding` and `saltLength`, PSS), ECDSA keys (P-256, P-384, P-521, secp256k1, with `dsaEncoding` `der` or `ieee-p1363`) and Ed25519 keys, as a `KeyObject`, a PEM, a DER or a JWK, with or without the callback; `diffieHellman` takes EC keys of one curve and X25519 keys. Their arguments and errors are Node's, and an RSA PKCS#1 v1.5 or Ed25519 signature has Node's bytes; an ECDSA or PSS signature differs from Node's by its random nonce or salt, as one of Node's does from the next. The digests are md5, sha1, sha224, sha256, sha384, sha512 and ripemd160: another digest Node has (SHA-3, SHA-512/t, SM3, BLAKE2, SHAKE), X9.31 padding and a CryptoKey are refused by name. The callback runs after the call has returned, on the page's own thread, not a pool's.",
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key: a scalar multiplication takes the same number of steps whatever the scalar, so a signature's time does not grow with the bit length of its nonce, but BigInt arithmetic still takes a time that depends on its values. `sign` and `verify` take RSA keys (PKCS#1 v1.5 and, with `padding` and `saltLength`, PSS), ECDSA keys (P-256, P-384, P-521, secp256k1, with `dsaEncoding` `der` or `ieee-p1363`), Ed25519 and Ed448 keys, and ML-DSA and SLH-DSA keys (with their `context`), as a `KeyObject`, a PEM, a DER or a JWK, with or without the callback; `diffieHellman` takes EC keys of one curve, X25519 keys and X448 keys. Their arguments and errors are Node's, and an RSA PKCS#1 v1.5, Ed25519 or Ed448 signature has Node's bytes; an ECDSA, PSS, ML-DSA or SLH-DSA signature differs from Node's by its random nonce or salt, as one of Node's does from the next. An SLH-DSA signature of an `s` set takes seconds, on the page's thread. The digests are md5, sha1, the SHA-2 and SHA-3 digests, ripemd160, sm3, md5-sha1 and, on an EC key, BLAKE2; SHAKE, X9.31 padding and a CryptoKey are refused by name. The callback runs after the call has returned, on the page's own thread, not a pool's.",
           "report": "not constant-time: signing runs as JavaScript",
           "absent": false
         },
         {
           "level": "security",
           "members": ["Certificate"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour. `exportChallenge`, `exportPublicKey` and `verifySpkac`, as static members and as members of an instance (`Certificate` is called with or without `new`), read a SPKAC as OpenSSL reads one: the base64 text, then a SEQUENCE of the public key and challenge, the signature algorithm and the signature. A text that is no SPKAC gives `''` from the two exports and `false` from `verifySpkac`, as in Node. `verifySpkac` checks RSA PKCS#1 v1.5 (md5, sha1, sha224, sha256, sha384, sha512, ripemd160), RSA-PSS with its parameters, ECDSA (sha1 to sha512) and Ed25519 signatures, and answers `false` for an algorithm OpenSSL does not verify. A signature with a SHA-3 or SHA-512/t digest, and a public key of a type the page does not hold (Ed448, X448, DSA, a curve other than P-256, P-384, P-521 and secp256k1, an EC key written with explicit parameters), are refused by name. A SPKAC written in BER with indefinite lengths, or with a challenge made of several pieces, is read as no SPKAC.",
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour. `exportChallenge`, `exportPublicKey` and `verifySpkac`, as static members and as members of an instance (`Certificate` is called with or without `new`), read a SPKAC as OpenSSL reads one: the base64 text, then a SEQUENCE of the public key and challenge, the signature algorithm and the signature. A text that is no SPKAC gives `''` from the two exports and `false` from `verifySpkac`, as in Node. `verifySpkac` checks RSA PKCS#1 v1.5 (md5, sha1, sha224, sha256, sha384, sha512, ripemd160), RSA-PSS with its parameters, ECDSA (sha1 to sha512), Ed25519, Ed448, ML-DSA and SLH-DSA signatures, and answers `false` for an algorithm OpenSSL does not verify. A signature with a SHA-3 or SHA-512/t digest, and a public key of a type the page does not hold (DSA, a curve other than P-256, P-384, P-521 and secp256k1, an EC key written with explicit parameters), are refused by name. A SPKAC written in BER with indefinite lengths, or with a challenge made of several pieces, is read as no SPKAC.",
           "report": "not constant-time: SPKAC checks run as JavaScript",
           "absent": false
         },
         {
           "level": "security",
           "members": ["encapsulate", "decapsulate"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. RSA keys use RSASVE (the shared key is a random value below the modulus, the ciphertext its power by the public exponent); P-256, P-384, P-521 and X25519 keys use the Diffie-Hellman KEM of RFC 9180 with HKDF over SHA-256, SHA-384, SHA-512 and SHA-256. A ciphertext and shared key made by one side is decapsulated by the other. The key is a `KeyObject`, a PEM, a DER or a JWK, as in Node, and the arguments, results and errors are Node's: secp256k1, Ed25519 and RSA-PSS keys fail with `ERR_CRYPTO_OPERATION_FAILED`, as they do there. So does `encapsulate` with an RSA public key OpenSSL runs no operation with (a modulus above 16384 bits, an exponent not below the modulus, or above 3072 bits of modulus an exponent of more than 64 bits): Node 24.11.1 gives such a key a random shared key and a ciphertext of zeros with no error, which this build does not copy. The callback runs after the call has returned, on the page's own thread, not a pool's. A key the page cannot read (X448, ML-KEM, and the other types `createPublicKey` refuses) cannot be used, and a CryptoKey is refused by name.",
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. RSA keys use RSASVE (the shared key is a random value below the modulus, the ciphertext its power by the public exponent); P-256, P-384, P-521, X25519 and X448 keys use the Diffie-Hellman KEM of RFC 9180 with HKDF over SHA-256, SHA-384, SHA-512, SHA-256 and SHA-512; ML-KEM keys use ML-KEM. A ciphertext and shared key made by one side is decapsulated by the other. The key is a `KeyObject`, a PEM, a DER or a JWK, as in Node, and the arguments, results and errors are Node's: secp256k1, Ed25519, Ed448, ML-DSA, SLH-DSA and RSA-PSS keys fail with `ERR_CRYPTO_OPERATION_FAILED`, as they do there. So does `encapsulate` with an RSA public key OpenSSL runs no operation with (a modulus above 16384 bits, an exponent not below the modulus, or above 3072 bits of modulus an exponent of more than 64 bits): Node 24.11.1 gives such a key a random shared key and a ciphertext of zeros with no error, which this build does not copy. The callback runs after the call has returned, on the page's own thread, not a pool's. A key the page cannot read (the types `createPublicKey` refuses) cannot be used, and a CryptoKey is refused by name.",
           "report": "not constant-time: key encapsulation runs as JavaScript",
           "absent": false
         },
         {
           "level": "security",
           "members": ["X509Certificate"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL: the certificate is read by this package's own DER reader and its signature checked by its own RSA, ECDSA and Ed25519 code, which is not constant-time. Node's class, over PEM or DER, with every property (subject, issuer, subjectAltName, infoAccess, the dates, the three fingerprints, keyUsage, serialNumber, raw, publicKey as a KeyObject, ca) and every method (checkHost, checkEmail, checkIP, checkIssued, checkPrivateKey, verify, toJSON, toString, toLegacyObject), its text forms byte for byte and its errors the OpenSSL ones, held to Node's own on the certificates `tls.rootCertificates` holds and on made ones. Left out, each refused by name: an attribute value that is a BIT STRING or a SEQUENCE (Node itself aborts on it), a certificate whose PEM is encrypted with a passphrase, `verify` of a signature by RSA with sha3 or sha512-224/256, DSA, Ed448 or SM2, of RSA-PSS whose mask digest is not its digest, `publicKey` and `toLegacyObject` of a key on a curve the page does not build (it has P-256, P-384, P-521 and secp256k1), a directory name written in BER (an indefinite length or a constructed string) inside the subjectAltName or the authority key identifier, which OpenSSL reads and the page cannot judge, so `subjectAltName`, `infoAccess`, `ca`, `checkHost`, `checkEmail`, `checkIP` and `checkIssued` of that certificate refuse, and `checkIssued` against an issuer whose key is Ed448, DSA, SM2, ML-DSA or SLH-DSA, or on a curve the page lacks, where the signature algorithm could suit it. An attribute value of a universal type that is no string (a REAL, an ObjectDescriptor, a RELATIVE-OID) is read by Node and refused by the page as no certificate. A name, algorithm or access method that OpenSSL has and the table of 276 this package carries lacks is printed by its dotted number. A KeyObject's text in an error message is the page's. A certificate is not structured-cloned or transferred.",
+          "note": "Runs as JavaScript in the page, not as OpenSSL: the certificate is read by this package's own DER reader and its signature checked by RSA, ECDSA, Ed25519, Ed448, ML-DSA and SLH-DSA code of this package's and its libraries', which is not constant-time. Node's class, over PEM or DER, with every property (subject, issuer, subjectAltName, infoAccess, the dates, the three fingerprints, keyUsage, serialNumber, raw, publicKey as a KeyObject, ca) and every method (checkHost, checkEmail, checkIP, checkIssued, checkPrivateKey, verify, toJSON, toString, toLegacyObject), its text forms byte for byte and its errors the OpenSSL ones, held to Node's own on the certificates `tls.rootCertificates` holds and on made ones. Left out, each refused by name: an attribute value that is a BIT STRING or a SEQUENCE (Node itself aborts on it), a certificate whose PEM is encrypted with a passphrase, `verify` of a signature by RSA with sha3 or sha512-224/256, DSA or SM2, of RSA-PSS whose mask digest is not its digest, `publicKey` and `toLegacyObject` of a key on a curve the page does not build (it has P-256, P-384, P-521 and secp256k1), a directory name written in BER (an indefinite length or a constructed string) inside the subjectAltName or the authority key identifier, which OpenSSL reads and the page cannot judge, so `subjectAltName`, `infoAccess`, `ca`, `checkHost`, `checkEmail`, `checkIP` and `checkIssued` of that certificate refuse, and `checkIssued` against an issuer whose key is DSA or SM2, or on a curve the page lacks, where the signature algorithm could suit it. An attribute value of a universal type that is no string (a REAL, an ObjectDescriptor, a RELATIVE-OID) is read by Node and refused by the page as no certificate. A name, algorithm or access method that OpenSSL has and the table of 276 this package carries lacks is printed by its dotted number. A KeyObject's text in an error message is the page's. A certificate is not structured-cloned or transferred.",
           "report": "not constant-time: certificate checks run as JavaScript",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["hash"],
-          "note": "Node 24's one-shot digest over `createHash`, with its output encodings, `outputLength` option and errors, and the algorithms and speed of `createHash`: md5, sha1, sha224, sha256, sha384, sha512 and ripemd160. Any other algorithm, sha3-256 and shake128 among them, throws `Digest method <name> is not supported`.",
-          "report": "{0} is computed in JavaScript, with fewer algorithms",
+          "note": "Node 24's one-shot digest, with its output encodings, `outputLength` option and errors, over the digests of `createHash` and at its speed.",
+          "report": "{0} is computed in JavaScript, slower than Node",
           "absent": false
         },
         {
@@ -1446,10 +1488,10 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["getCipherInfo"],
-          "note": "Node's answer, by name or number and with the `keyLength` and `ivLength` options, for the 35 cipher names `createCipheriv` takes: AES in ECB, CBC, CFB, OFB, CTR and GCM, and DES. Any other cipher gives `undefined`, where Node answers for about 130.",
-          "report": "undefined for ciphers createCipheriv does not take",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -1471,10 +1513,10 @@
     {
       "runtime": "node",
       "name": "zlib",
-      "about": "gzip and deflate",
+      "about": "Compression: gzip, deflate, Brotli and Zstd",
       "rows": [
         {
-          "level": "different",
+          "level": "full",
           "members": [
             "Deflate", "DeflateRaw", "Gunzip", "Gzip", "Inflate", "InflateRaw", "Unzip", "createDeflate",
             "createDeflateRaw", "createGunzip", "createGzip", "createInflate", "createInflateRaw",
@@ -1482,15 +1524,15 @@
             "deflateSync", "deflateRawSync", "gunzipSync", "gzipSync", "inflateSync", "inflateRawSync",
             "unzipSync"
           ],
-          "note": "`browserify-zlib` over `pako`, not Node's stream classes, so the family differs from Node in these measured ways. `maxOutputLength` is ignored, in the Sync and the callback forms, so nothing caps decompressed output (Node throws `ERR_BUFFER_TOO_LARGE`). `info: true` returns the compressed bytes alone, with no `buffer` or `engine`, and `bytesWritten` reads `undefined`. `params(level, strategy, cb)` never calls back and throws `deflateParams Not supported` as an uncaught error. An option out of range (`level`, `chunkSize`, `windowBits`, `strategy`) throws a plain `Error` with no `code` and the package's wording (`Invalid compression level: 99`), where Node throws a `RangeError` `ERR_OUT_OF_RANGE`; a number for the buffer is a `TypeError` with no `code`, where Node's is `ERR_INVALID_ARG_TYPE`. Zero bytes after a gzip member throw `incorrect header check`, where Node ignores them (other bytes after a member throw in both). The stream classes have no `ZlibBase` in their prototype chain. A stream that fails on bad input emits `error` and no `close`, where Node emits `error` and `close`.",
-          "report": "maxOutputLength, info, params, errors and events differ",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["codes"],
-          "note": "Present on the default export only. It has no `-4` or `-6` entry, and a key named `undefined` stands in for them.",
-          "report": "missing from named imports",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -1511,17 +1553,10 @@
           "level": "full",
           "members": [
             "BrotliCompress", "BrotliDecompress", "createBrotliCompress", "createBrotliDecompress",
-            "brotliCompress", "brotliDecompress"
+            "brotliCompress", "brotliDecompress", "brotliCompressSync", "brotliDecompressSync"
           ],
           "note": "",
           "report": "",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["brotliCompressSync", "brotliDecompressSync"],
-          "note": "Node's bytes and errors, from the reference Brotli library as WebAssembly. A page that does not compile a module of that size at once (the main thread of some engines) refuses the call by name until a stream or a callback form has loaded the engine; a Worker, a forked child and Node compile it at once.",
-          "report": "may refuse on a page that cannot compile it at once",
           "absent": false
         },
         {
@@ -1530,8 +1565,8 @@
             "ZstdCompress", "ZstdDecompress", "createZstdCompress", "createZstdDecompress", "zstdCompress",
             "zstdDecompress", "zstdCompressSync", "zstdDecompressSync"
           ],
-          "note": "The zstd 1.5.7 library Node embeds, compiled to WebAssembly: the bytes, the errors and every parameter, flush and pledgedSrcSize are the library's. The engine is 32-bit and has one thread: a windowLog of 31, a chainLog or searchLog of 30, an ldmHashRateLog of 25 and a decoder windowLogMax of 31 are taken and held at the highest value it holds, and nbWorkers, jobSize and overlapLog are taken and left at their defaults, so a frame split over workers is not made. A synchronous call needs a host that compiles WebAssembly synchronously; where it does not, it refuses by name until an asynchronous zstd call has loaded the engine, and a stream made there is built without the engine, so a parameter or a dictionary the library refuses is an `error` event at its first write, where Node throws ERR_ZLIB_INITIALIZATION_FAILED from the constructor.",
-          "report": "held limits and late refusals differ",
+          "note": "The zstd 1.5.7 library Node embeds, compiled to WebAssembly: the bytes, the errors and every parameter, flush and pledgedSrcSize are the library's. The engine is 32-bit and has one thread: a windowLog of 31, a chainLog or searchLog of 30, an ldmHashRateLog of 25 and a decoder windowLogMax of 31 are taken and held at the highest value it holds, and nbWorkers, jobSize and overlapLog are taken and left at their defaults, so a frame split over workers is not made. A page's main thread compiles the engine at the first call, a `Sync` one included; a page whose policy refuses WebAssembly has no engine, so every call refuses or fails. Where a host compiles only asynchronously, a stream made before the engine is loaded reports a parameter or dictionary the library refuses as an `error` event at its first write, where Node throws ERR_ZLIB_INITIALIZATION_FAILED from the constructor.",
+          "report": "some parameters are held at 32-bit limits",
           "absent": false
         }
       ]
@@ -1551,10 +1586,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["Buffer"],
-          "note": "Every static and prototype method of Node 24, with its argument checks, error codes and messages, the 8 KiB pool and the `base64url` encoding, on the `buffer` package's class. That class keeps its own `_isBuffer` and `TYPED_ARRAY_SUPPORT` and an `isBuffer` that reads `_isBuffer`. Its call form, `Buffer(...)` and `new Buffer(...)`, is the package's own function: it prints no `DEP0005` warning and keeps the package's checks, so an unknown encoding or a negative size throws an error with no `code` and the package's text, `Buffer(NaN)` answers an empty buffer where Node throws `ERR_OUT_OF_RANGE`, a size past 0x7fffffff is refused where Node's limit is `kMaxLength`, and a string or an array is not cut from the pool. A string longer than `kStringMaxLength` is the engine's `RangeError`, where Node throws `ERR_STRING_TOO_LONG`. `util.inspect` shows a buffer's extra properties in full only through Node's own inspector. A transfer through a call the shim does not wrap (the page's own `postMessage`, `structuredClone`, a byte stream) empties every Buffer cut from the pool where Node refuses it with `DataCloneError`; the next small allocation cuts a new pool. The shim's own `MessagePort` and `Worker` refuse it as Node does.",
-          "report": "the class is the buffer package's, with Node's methods",
+          "note": "Every static and prototype method of Node 24, with its argument checks, error codes and messages, the 8 KiB pool, the `base64url` encoding and `ERR_STRING_TOO_LONG`, and the call form `Buffer(...)` and `new Buffer(...)`, on the `buffer` package's prototype. The class keeps the package's `_isBuffer` and `TYPED_ARRAY_SUPPORT` and an `isBuffer` that reads `_isBuffer`. The call form warns `DEP0005` once, also for a call from a dependency where the bundle keeps no `node_modules` path. The class replaces the page's `Buffer` global when the `buffer` module loads, so a reference to the global taken earlier has the same methods and instances but is not `===` it and keeps the package's call form. `util.inspect` shows a buffer's extra properties in full only through Node's own inspector. A transfer through a call the shim does not wrap (the page's own `postMessage`, `structuredClone`, a byte stream) empties every Buffer cut from the pool where Node refuses it with `DataCloneError`; the next small allocation cuts a new pool. The shim's own `MessagePort` and `Worker` refuse it as Node does.",
+          "report": "a few package members, and a swapped page global",
           "absent": false
         },
         {
@@ -1595,8 +1630,8 @@
         {
           "level": "different",
           "members": ["Readable", "Writable", "Duplex", "Transform", "PassThrough"],
-          "note": "Node 18's streams from readable-stream 4, with Node 24's `Readable.from`, `fromWeb`, `toWeb`, `Symbol.asyncDispose` and 64 KiB default buffer added, and one object for every caller. A few refusals are worded as Node 18 worded them: a callback that is no function (`map('x')`) and a chunk of the wrong type. `setEncoding` and the `encoding` option decode through the shim's string_decoder, so its differences show: a byte order mark at the start of UTF-8 or UTF-16LE text is dropped, `readableEncoding` keeps `ucs2`, `utf-16le` and `binary` as given where Node says `utf16le` and `latin1`, and an odd last byte of UTF-16LE text becomes U+FFFD where Node drops it. A lone high surrogate at the end of UTF-16LE text becomes U+FFFD too, where Node keeps the surrogate, and a surrogate pair split across three chunks can arrive as one character where Node delivers its two halves as two strings. `_writev` hears `'utf8'` as the encoding of an object-mode chunk where Node's hears `undefined`.",
-          "report": "refusals worded as Node 18 did; string_decoder gaps",
+          "note": "Node 18's streams from readable-stream 4, with Node 24's `Readable.from`, `fromWeb`, `toWeb`, `Symbol.asyncDispose` and 64 KiB default buffer added, and one object for every caller. A few refusals are worded as Node 18 worded them: a callback that is no function (`map('x')`) and a chunk of the wrong type. `_writev` hears `'utf8'` as the encoding of an object-mode chunk where Node's hears `undefined`.",
+          "report": "refusals worded as Node 18 did",
           "absent": false
         },
         {
@@ -1662,7 +1697,7 @@
             "CountQueuingStrategy", "TextEncoderStream", "TextDecoderStream", "CompressionStream",
             "DecompressionStream"
           ],
-          "note": "The page's own classes, read from `globalThis` as the module loads, so a stream the page built is an instance of them. Node's differ in what an error carries and says: theirs have a `code` (`ERR_INVALID_STATE`, `ERR_INVALID_ARG_VALUE`, ...) and the engine's have none, and a few are another class (`new ReadableStream({ type: 'x' })` throws a RangeError in Chromium, a TypeError in Node). `CompressionStream` and `DecompressionStream` take the formats the engine has, where Node's also take `'brotli'`. Chromium has no `ReadableStream.from`. A class the engine lacks refuses by name.",
+          "note": "The page's own classes, read from `globalThis` as the module loads, so a stream the page built is an instance of them. Node's differ in what an error carries and says: theirs have a `code` (`ERR_INVALID_STATE`, `ERR_INVALID_ARG_VALUE`, ...) and the engine's have none, and a few are another class (`new ReadableStream({ type: 'x' })` throws a RangeError in Chromium, a TypeError in Node). Where the engine lacks them (Chromium does), loading `stream/web` adds `ReadableStream.from` to the page's class, and `CompressionStream` and `DecompressionStream` of the module also take `'brotli'`, over the shim's zlib. A file that names the global `ReadableStream.from` has it too, and one that names `brotli` and a global compression class is given the class that takes it; any other use of the globals has the engine's own. A class the engine lacks refuses by name.",
           "report": "the engine's own classes; errors carry no code",
           "absent": false
         }
@@ -1688,10 +1723,10 @@
       "about": "The module of stream's Readable",
       "rows": [
         {
-          "level": "partial",
+          "level": "different",
           "members": ["ReadableState", "_fromList"],
-          "note": "A static of the page's `stream` class, which is an older package's: see `stream`.",
-          "report": "the page's stream package, not Node's",
+          "note": "The statics of the page's `stream.Readable`, read and called as Node's are: see `stream`.",
+          "report": "see stream",
           "absent": false
         },
         {
@@ -1709,10 +1744,10 @@
       "about": "The module of stream's Writable",
       "rows": [
         {
-          "level": "partial",
+          "level": "different",
           "members": ["WritableState"],
-          "note": "A static of the page's `stream` class, which is an older package's: see `stream`.",
-          "report": "the page's stream package, not Node's",
+          "note": "The static of the page's `stream.Writable`, built and read as Node's is: see `stream`.",
+          "report": "see stream",
           "absent": false
         },
         {
@@ -1749,16 +1784,16 @@
       "rows": [
         {
           "level": "full",
-          "members": ["init", "defaultMaxListeners"],
+          "members": ["init", "defaultMaxListeners", "EventEmitterAsyncResource"],
           "note": "",
           "report": "",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["EventEmitter", "once"],
-          "note": "Both are Node's down to the errors, with two differences. The message of the error an `'error'` event with no listener throws for a value that is not an `Error` quotes the value as the page's `util.inspect` writes it, which is Node's for every value but those `util.inspect`'s row names: a settled `Promise`, for one, is written `Promise { <pending> }` where Node writes its value; the `code` and `context` are Node's. And the abort listener `once` puts on its `signal`, whatever the emitter, and its event listener on an `EventTarget`, are listeners like any other: they do not hear an abort, or an event, that an earlier listener stopped with `stopImmediatePropagation()`, which Node's still hear, and a `once` so stopped never settles.",
-          "report": "some error texts and a stopped abort or event differ",
+          "note": "Both are Node's down to the errors, with one difference. The message of the error an `'error'` event with no listener throws for a value that is not an `Error` quotes the value as the page's `util.inspect` writes it, which is Node's for every value but those `util.inspect`'s row names: a settled `Promise`, for one, is written `Promise { <pending> }` where Node writes its value; the `code` and `context` are Node's.",
+          "report": "some error texts differ",
           "absent": false
         },
         {
@@ -1776,17 +1811,17 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["on", "addAbortListener"],
-          "note": "The listener that ends `on` (its `signal`) or runs for `addAbortListener` is an ordinary `abort` listener, so an earlier listener that calls `stopImmediatePropagation()` on the event keeps it from running; Node's cannot be stopped.",
-          "report": "an abort listener can be stopped by an earlier one",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["getMaxListeners", "setMaxListeners"],
-          "note": "A platform `EventTarget` never warns of a leak: `setMaxListeners` keeps the number on the target and `getMaxListeners` reads it back (0 for an `AbortSignal`, else the default of every emitter), but nothing counts against it. An emitter is answered exactly.",
-          "report": "an EventTarget is never warned of a listener leak",
+          "note": "An emitter's, an `EventTarget`'s and an `AbortSignal`'s number is kept and read back as Node's is. An `EventTarget` with more listeners than that raises no leak warning, as nothing here can count them.",
+          "report": "no leak warning for an EventTarget",
           "absent": false
         },
         {
@@ -1794,13 +1829,6 @@
           "members": ["getEventListeners"],
           "note": "A platform `EventTarget` keeps its listeners where a page cannot read them, so a bundle whose code names `getEventListeners` records them from the moment that file loads: one added before then, by a module evaluated earlier or by the engine itself, is not listed. What is listed, and when a listener leaves the list, is Node's.",
           "report": "listeners added before it is recording are not listed",
-          "absent": false
-        },
-        {
-          "level": "partial",
-          "members": ["EventEmitterAsyncResource"],
-          "note": "Built on the shim's `AsyncResource`: its ids are the shim's own, its `asyncResource` has no hidden properties, and an async hook is never told of it. `emit` runs each listener in the context the emitter was made in, as Node's does.",
-          "report": "async ids are the shim's own, no async hooks",
           "absent": false
         }
       ]
@@ -1912,17 +1940,17 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["aborted"],
-          "note": "Resolves when the signal aborts while `resource` is alive, holding `resource` weakly. It stops listening when an earlier listener of the same abort event calls `stopImmediatePropagation()`, where Node's keeps listening.",
-          "report": "stopped by an earlier listener's stopImmediatePropagation",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["transferableAbortController", "transferableAbortSignal"],
-          "note": "The signal is marked and validated as Node does, but posting one through a `MessagePort` still throws the platform's `DataCloneError`: `postMessage` is the platform's, and its structured clone cannot carry an `AbortSignal`.",
-          "report": "posting the signal through a MessagePort still throws",
+          "note": "The signal is marked and validated as Node does, and this package's `MessagePort`, a `Worker`'s `transferList` with `workerData` and `postMessageToThread` carry it: it arrives as a signal that aborts with the source and its reason. The page's own `postMessage` and `structuredClone` refuse it with `DataCloneError`, where Node's `structuredClone` with it in the transfer list copies it.",
+          "report": "the page's own postMessage and structuredClone refuse it",
           "absent": false
         }
       ]
@@ -1940,7 +1968,7 @@
             "isDate", "isFloat32Array", "isFloat64Array", "isInt16Array", "isInt32Array", "isInt8Array",
             "isMap", "isNumberObject", "isRegExp", "isSet", "isSharedArrayBuffer", "isStringObject",
             "isSymbolObject", "isTypedArray", "isUint16Array", "isUint32Array", "isUint8Array",
-            "isUint8ClampedArray", "isWeakMap", "isWeakSet"
+            "isUint8ClampedArray", "isWeakMap", "isWeakSet", "isKeyObject"
           ],
           "note": "",
           "report": "",
@@ -1986,13 +2014,6 @@
           "members": ["isCryptoKey"],
           "note": "Asks the platform's `CryptoKey`, so a Proxy of a key is not one, where Node's check passes a Proxy through and answers `true`. `false` for every value in an engine that has no `CryptoKey`.",
           "report": "false for a Proxy of a key",
-          "absent": false
-        },
-        {
-          "level": "unsupported",
-          "members": ["isKeyObject"],
-          "note": "Refuses by name.",
-          "report": "not built: a call throws by name",
           "absent": false
         }
       ]
@@ -2092,15 +2113,15 @@
         {
           "level": "different",
           "members": ["aborted"],
-          "note": "Resolves when the signal aborts while `resource` is alive, holding `resource` weakly. It stops listening when an earlier listener of the same abort event calls `stopImmediatePropagation()`, where Node's keeps listening.",
-          "report": "stopped by an earlier listener's stopImmediatePropagation",
+          "note": "Node prints DEP0025 as the module loads and `process.on('warning')` hears it; this module prints nothing, because it is evaluated as an app loads and cannot tell who required it.",
+          "report": "no deprecation warning is printed",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["transferableAbortController", "transferableAbortSignal"],
-          "note": "The signal is marked and validated as Node does, but posting one through a `MessagePort` still throws the platform's `DataCloneError`: `postMessage` is the platform's, and its structured clone cannot carry an `AbortSignal`.",
-          "report": "posting the signal through a MessagePort still throws",
+          "note": "The signal is marked and validated as Node does, and this package's `MessagePort`, a `Worker`'s `transferList` with `workerData` and `postMessageToThread` carry it: it arrives as a signal that aborts with the source and its reason. The page's own `postMessage` and `structuredClone` refuse it with `DataCloneError`, where Node's `structuredClone` with it in the transfer list copies it.",
+          "report": "the page's own postMessage and structuredClone refuse it",
           "absent": false
         }
       ]
@@ -2202,10 +2223,10 @@
       "about": "Decoding bytes into strings",
       "rows": [
         {
-          "level": "different",
+          "level": "full",
           "members": ["StringDecoder"],
-          "note": "A UTF-8 or UTF-16LE byte order mark is stripped, where Node keeps it. `encoding` is not normalised, so `ucs2` stays `ucs2`, and `lastChar`, `lastNeed` and `lastTotal` read `undefined`.",
-          "report": "a byte order mark is stripped",
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]
@@ -2514,15 +2535,15 @@
         {
           "level": "different",
           "members": ["setTimeout", "setImmediate"],
-          "note": "Node's own code over the page's timer functions. An earlier listener of the signal's `abort` event that calls `stopImmediatePropagation()` stops the listener this adds, which Node's does not honour, and `ref: false` unrefs a handle that holds nothing open on a page.",
-          "report": "an earlier abort listener can stop the abort",
+          "note": "Node's own code over the page's timer functions. A `ref: false` timer unrefs a handle that holds nothing open on a page.",
+          "report": "ref: false holds nothing open either way",
           "absent": false
         },
         {
           "level": "different",
           "members": ["setInterval", "scheduler"],
-          "note": "Node's own code over the page's timer functions, `scheduler` an instance of Node's `Scheduler` class. An earlier listener of the signal's `abort` event that calls `stopImmediatePropagation()` stops the listener this adds, which Node's does not honour, and `ref: false` unrefs a handle that holds nothing open on a page.",
-          "report": "an earlier abort listener can stop the abort",
+          "note": "Node's own code over the page's timer functions, `scheduler` an instance of Node's `Scheduler` class. A `ref: false` timer unrefs a handle that holds nothing open on a page.",
+          "report": "ref: false holds nothing open either way",
           "absent": false
         }
       ]
@@ -2542,15 +2563,15 @@
         {
           "level": "different",
           "members": ["nextTick"],
-          "note": "Runs as a microtask, in order with promise continuations. `nextTick(nonFunction)` reports its `TypeError` later, where Node throws at once.",
-          "report": "runs as a microtask, in order with promises",
+          "note": "Runs after the promise reactions already chained and before the shim's next event, as in Node, so a listener attached after `await` hears an event sent on the next tick. A page cannot ask when its microtask queue is empty: the tick waits 64 microtasks, so a chain of more reactions than that lets it in early. At the top level of a script the order is an ES module's (reactions first), and in an event the browser delivers itself (a DOM event, a message of a port it was given) the reactions the listener chains run before the tick. A loop that awaits each tick is slower than Node's (tens of microseconds a tick); ticks queued by ticks are not.",
+          "report": "a promise chain longer than 64 reactions lets a tick in",
           "absent": false
         },
         {
           "level": "different",
           "members": ["emitWarning"],
-          "note": "The `'warning'` event comes in a microtask, in order with promise continuations, as `nextTick` does here: a continuation queued before the call runs before the listener, where Node, from a CommonJS script's top level, runs the listener first (an ES module runs the continuation first, as here). There is no once-per-code deduplication here, and none in Node's own `emitWarning` either: a warning with a code prints each time it is emitted.",
-          "report": "the event runs as a microtask, in order with promises",
+          "note": "The `'warning'` event comes on the next tick, ordered as `nextTick` is here: at the top level of a script a continuation queued before the call runs before the listener, where Node, from a CommonJS script, runs the listener first (an ES module runs the continuation first, as here). There is no once-per-code deduplication here, and none in Node's own `emitWarning` either: a warning with a code prints each time it is emitted.",
+          "report": "at a script's top level, promise reactions run first",
           "absent": false
         },
         {
@@ -2604,8 +2625,8 @@
         },
         {
           "level": "different",
-          "members": ["pid", "ppid", "argv", "execArgv", "execPath", "env"],
-          "note": "Fixed values: `pid` 1, `ppid` 0, `argv` and `execArgv` empty, `execPath` `'/usr/local/bin/node'`, which names Node though no file is there, and `env` holding only `HOME`, `USERPROFILE`, `APPDATA`, `TMPDIR`, `TMP`, `TEMP` and a `PATH` of the usual three folders.",
+          "members": ["pid", "ppid", "execArgv", "execPath", "env"],
+          "note": "`pid` is a number chosen at random for each tab, between 1000 and 4001000 (a forked child's is the one its parent holds, a thread's its parent's), `ppid` 1 (the parent's in a forked child), `execArgv` empty, `execPath` `'/usr/local/bin/node'`, which names Node though no file is there. `env` holds what a Linux login has: `HOME`, `USERPROFILE`, `APPDATA`, `TMPDIR`, `TMP`, `TEMP`, `PATH`, `USER`, `LOGNAME`, `SHELL`, `LANG` and `PWD`, and nothing of this device's.",
           "report": "answers a fixed value, not this device",
           "absent": false
         },
@@ -2661,7 +2682,7 @@
         {
           "level": "different",
           "members": ["kill", "_kill"],
-          "note": "Node's checks and errors (`ERR_INVALID_ARG_TYPE`, `ERR_UNKNOWN_SIGNAL`, `ESRCH`, `EINVAL`), signal 0 only asking whether the pid exists. Pid 1, the page itself, runs the signal's listeners later, as Node does; with none, a signal that ends a Node process ends the program: on a page that throws, in a forked child or a thread it ends the child with that signal and no `'exit'` event. A pid `child_process` handed out ends that child, whatever the signal (a Worker cannot handle one), and only in the realm that started it. No other pid exists, so `ESRCH`.",
+          "note": "Node's checks and errors (`ERR_INVALID_ARG_TYPE`, `ERR_UNKNOWN_SIGNAL`, `ESRCH`, `EINVAL`), signal 0 only asking whether the pid exists. The realm's own `pid` (and the group, 0) runs the signal's listeners later, as Node does; with none, a signal that ends a Node process ends the program: on a page that throws, in a forked child or a thread it ends the child with that signal and no `'exit'` event. A pid `child_process` handed out ends that child, whatever the signal (a Worker cannot handle one), and only in the realm that started it. Pid 1 is another user's, `EPERM`; no other pid exists, so `ESRCH`.",
           "report": "signals reach only this page's own children",
           "absent": false
         },
@@ -2710,8 +2731,15 @@
           "members": [
             "openStdin", "setUncaughtExceptionCaptureCallback", "hasUncaughtExceptionCaptureCallback"
           ],
-          "note": "`openStdin` resumes `process.stdin`, which ends at once on a page. On a page the capture callback takes what a `nextTick` or `setImmediate` callback throws, after the `'uncaughtExceptionMonitor'` event and in place of the `'uncaughtException'` listeners, as in Node; a timer callback's throw and an unhandled rejection reach the page's own handlers (window `error` and `unhandledrejection`), not the callback. A forked child or a thread routes uncaught errors and unhandled rejections to it too. An error the callback throws is reported to the page, where Node exits with code 7.",
+          "note": "`openStdin` resumes `process.stdin`, which ends at once on a page. An uncaught error (a tick, a timer, a DOM listener) reaches the capture callback, else the `'uncaughtException'` listeners, after `'uncaughtExceptionMonitor'`; a rejection nobody handled reaches `'unhandledRejection'`, else the same as an error, and `'rejectionHandled'` follows. A page's `error` event that carries no thrown value (a `ResizeObserver` loop notice, an error of a `Worker` the page itself started) reaches none of them. A page listens to its own `error` and `unhandledrejection` only while the program listens, and what nothing takes is the page's to print: the page goes on, where Node exits. A forked child or a thread routes uncaught errors and unhandled rejections to them too. An error the callback throws is reported to the page, where Node exits with code 7.",
           "report": "an unhandled error is reported to the page, not fatal",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["loadEnvFile"],
+          "note": "Reads the file from the site's folder with the synchronous `fs`, as `readFileSync` does, and parses it with `util.parseEnv`; the plugin adds both modules to a bundle whose code names it. A bundle built without the plugin imports `fs` and `util`, or gets the ENOENT of an unreadable path or a refusal that names the parser (`ERR_ORIVON_PROCESS_NO_PARSER`). A page with no synchronous channel gets the ENOENT.",
+          "report": "reads from the site's own folder",
           "absent": false
         },
         {
@@ -2726,13 +2754,6 @@
           "members": ["getBuiltinModule"],
           "note": "A bundle whose code names it holds every built-in, each evaluated when first asked for. `node:sqlite` is in it where the same file names `node:sqlite`, and opens a database once the app has imported `orivon-node-shim/sqlite-ready`, as with `require`.",
           "report": "",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["loadEnvFile"],
-          "note": "Reads the file from the site's folder with the synchronous `fs`, as `readFileSync` does, and parses it with `util.parseEnv`; the plugin adds both modules to a bundle whose own code names it. A bundle built without the plugin imports `fs` and `util`, or gets the ENOENT of an unreadable path or a refusal that names the parser (`ERR_ORIVON_PROCESS_NO_PARSER`). A page with no synchronous channel gets the ENOENT.",
-          "report": "reads from the site's own folder",
           "absent": false
         },
         {
@@ -2761,7 +2782,7 @@
           "members": [
             "_debugEnd", "_debugProcess", "_getActiveHandles", "_getActiveRequests", "_tickCallback"
           ],
-          "note": "`_debugProcess` checks that it was given a pid and signals nothing, and `_debugEnd` does nothing: there is no inspector. `_getActiveHandles` and `_getActiveRequests` return the owners of what a module registered, as `getActiveResourcesInfo` does, and no timer. `_tickCallback` does nothing: the tick queue is the microtask queue, which a script cannot drain by hand.",
+          "note": "`_debugProcess` checks that it was given a pid and signals nothing, and `_debugEnd` does nothing: there is no inspector. `_getActiveHandles` and `_getActiveRequests` return the owners of what a module registered, as `getActiveResourcesInfo` does, and no timer. `_tickCallback` runs the queued ticks, where Node's also runs the microtasks, which a script cannot do.",
           "report": "no inspector, and only what the shim started",
           "absent": false
         },
@@ -2824,8 +2845,8 @@
         {
           "level": "different",
           "members": ["finalization"],
-          "note": "`register`, `registerBeforeExit` and `unregister` over `FinalizationRegistry` and the process's `'exit'` and `'beforeExit'` events. A tab that is closing fires neither, so nothing runs then.",
-          "report": "a closing tab runs none of the callbacks",
+          "note": "`register`, `registerBeforeExit` and `unregister` over `FinalizationRegistry` and the process's `'exit'` and `'beforeExit'` events. A tab that closes is a terminal that closes: the `'SIGHUP'` listeners run, synchronously, and `'exit'` with these callbacks only if one calls `process.exit`. A tab kept for the back button, or a browser that ends without telling the page, runs nothing.",
+          "report": "a closing tab sends SIGHUP, not exit",
           "absent": false
         },
         {
@@ -2845,7 +2866,7 @@
         {
           "level": "partial",
           "members": ["fork"],
-          "note": "The module runs in a Web Worker with a Node-shaped `process`. orivon-sdk bundles it for Orivon, serves it at the address the fork writes and lists it in the manifest's assets. A site built without orivon-sdk needs an ES module already bundled for the browser, served at its path on the site and listed in the manifest's assets. `execArgv` is accepted and no flag has an effect, `execPath` may only name Node, `stdio` takes modes, descriptors and streams but nothing past stderr, `uid`/`gid` other than the program's own are `EPERM`. A `SIGTERM` (or `SIGINT`, `SIGHUP`, `SIGQUIT`, `SIGUSR2`) reaches a child that listens for it, when the child's bundle imports `fs`, `net`, `http` or `child_process` or the child host runs this runtime; any other signal, or a child with no listener, ends at once.",
+          "note": "The module runs in a Web Worker with a Node-shaped `process`. The plugin bundles a module whose path the build can read, under `orivon-child/`, and the site lists it in its manifest's assets. A path made only as the program runs is named in the plugin's `forks` option. `forks: false` leaves the bundling to a tool that already does it. Without the plugin, the site serves an ES module already bundled for the browser at its path. `execArgv` is accepted and no flag has an effect, `execPath` may only name Node, `stdio` takes modes, descriptors and streams but nothing past stderr, `uid`/`gid` other than the program's own are `EPERM`. A `SIGTERM` (or `SIGINT`, `SIGHUP`, `SIGQUIT`, `SIGUSR2`) reaches a child that listens for it, when the child's bundle imports `fs`, `net`, `http` or `child_process` or the child host runs this runtime; any other signal, or a child with no listener, ends at once. Where the site's manifest sets `crossOriginIsolated`, the child reads stdin synchronously (`readFileSync(0)`), `stdin.write` answers false while it is behind, and `'inherit'` gives it this process's own input; a child run by the site's child host reads synchronously from the browser release that carries this shim, with no backpressure. Without shared memory, input comes as messages. Where the site is cross-origin isolated, a thread the child starts runs even while the child waits for it in `Atomics.wait` (`synckit`), except in a child the browser runs for the app with an older shim. Node keeps a child running while a `MessagePort` or a child of its own has a listener; here neither does, so such a child can end early.",
           "report": "runs in a Web Worker, not in a process of its own",
           "absent": false
         },
@@ -2859,14 +2880,14 @@
         {
           "level": "different",
           "members": ["spawn", "execFile"],
-          "note": "Run `node` and WebAssembly programs the site ships; a program that is not installed is `ENOENT` and a native one `ENOEXEC`. `node` (`process.execPath`, `node.exe`, `/usr/bin/env node`) runs a script the site serves as `fork` does, and `-e`, `-p`, `-` and a file the program wrote in the site's folder in the site's `orivon-node.js` (one of `shimAssets()`, listed in the manifest's assets; `-e`, `-p` and stdin need `'unsafe-eval'`), where a file's further `require`s need a cross-origin isolated site. `stdio` takes modes, descriptors and streams, nothing past stderr; `options.shell`, `sh -c` and a utility by name run in the shell `exec` uses; `uid`/`gid` other than the program's own are `EPERM`. A `SIGTERM` reaches a child that listens for it, on the terms of `fork`.",
+          "note": "Run `node` and WebAssembly programs the site ships; a program that is not installed is `ENOENT` and a native one `ENOEXEC`. `node` (`process.execPath`, `node.exe`, `/usr/bin/env node`) runs a script the site serves as `fork` does, and `-e`, `-p`, `-` and a file the program wrote in the site's folder in the site's `orivon-node.js` (one of `shimAssets()`, listed in the manifest's assets; `-e`, `-p` and stdin need `'unsafe-eval'`), where a file's further `require`s need a cross-origin isolated site. `stdio` takes modes, descriptors and streams, nothing past stderr; `shell`, `sh -c` and a utility such as `ls` that the site ships no program for run in the shell `exec` uses; `uid`/`gid` other than the program's own are `EPERM`. A `SIGTERM` reaches a child that listens for it, on the terms of `fork`. In a cross-origin isolated site the child reads its stdin synchronously and `stdin.write` answers false while it is behind; a child run by the site's child host does the first from the browser release that carries this shim, and never the second. Without shared memory input comes as messages.",
           "report": "runs node, WebAssembly and a shell, not installed programs",
           "absent": false
         },
         {
           "level": "different",
           "members": ["exec"],
-          "note": "The line runs in a shell written in JavaScript, over the site's files, with `sh`'s builtins and the usual utilities (`ls`, `grep`, `sed`, `awk`, `find`, `xargs`, `tar`, `gzip` and the rest); `node` and the site's own programs run from it, and a program that is not there answers 127 as `/bin/sh` does. No operating-system program exists, so `git`, `curl` and the like are not found. A utility's own error words differ from GNU's in places, and a failed `cd` or `<` answers status 1 where `sh` answers 2. A pipeline passes a stage's whole output to the next, so `tail -f x | grep y` shows nothing until it ends, and a line with a function, `eval` or a command named by a variable delivers its output when it ends.",
+          "note": "The line runs in a shell written in JavaScript, over the site's files, with `sh`'s builtins and the usual utilities (`ls`, `grep`, `sed`, `awk`, `find`, `xargs`, `tar`, `gzip` and the rest); `node` and the site's own programs run from it, and a program that is not there answers 127 as `/bin/sh` does. No operating-system program exists, so `git`, `curl` and the like are not found. `&`, `$!`, `wait`, `jobs`, `kill` and `trap` work, with made-up process ids. A utility's own error words differ from GNU's in places. In a pipeline whose left side does not end, `sort`, `awk`, `wc` and `while read` still take all of their input first. `child.kill()` ends the shell and its jobs at once without running a `trap`, `'exit'` comes only when jobs writing to the pipes have ended, a `&` inside `eval`, `source`, `$( )`, a redirected group or the left side of a pipe runs in turn, and a line with a function, `eval` or a command named by a variable delivers its output when it ends.",
           "report": "a shell written in JavaScript; no installed programs",
           "absent": false
         },
@@ -2926,17 +2947,17 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["MessagePort"],
-          "note": "Node's shape over the platform's port. What reaches a port nobody listens to or reads goes with the port when it is handed on, as in Node; a message a started port, or one `receiveMessageOnPort` has read, had taken from the platform and not yet delivered stays behind. A port whose other end closed keeps what reached it and delivers it, then emits `'close'` once nothing unread is left, as in Node; a port whose other end is in another thread hears that the end closed only from the platform's own `close` event, which Chromium fires with its MessagePortCloseEvent feature (Electron turns it on), so where it is off that port delivers the messages and never emits `'close'`.",
-          "report": "undelivered messages of a started port stay when handed on",
+          "note": "Node's shape over the platform's port. What reached a port and was not read goes with it when it is handed on, as in Node, and the holder it left hears `'close'`. A started port that had already read messages cannot give them back to the platform, so it hands on a new channel's end, posts them into it and relays both ways: the thread that handed it on stays alive until one end closes, and ending that thread ends the port. A port whose other end closed keeps what reached it and delivers it, then emits `'close'` once nothing unread is left, as in Node; a port whose other end is in another thread hears that the end closed only from the platform's own `close` event, which Chromium fires with its MessagePortCloseEvent feature (Electron turns it on), so where it is off that port delivers the messages and never emits `'close'`.",
+          "report": "a port handed on with read messages keeps its thread",
           "absent": false
         },
         {
           "level": "different",
           "members": ["BroadcastChannel"],
-          "note": "The platform's, with a refusal of a value that holds an uncloneable object as Node's does. A message reaches every tab and worker of the same origin that opened the name, where Node's reaches the threads of one process (the reason `locks` is different), and it has no `ref()` or `unref()`, which Node's has to let a process end while it is open.",
-          "report": "reaches every tab of the origin, has no ref or unref",
+          "note": "The platform's, with a refusal of a value that holds an uncloneable object as Node's does. A message reaches every tab and worker of the same origin that opened the name, where Node's reaches the threads of one process (the reason `locks` is different). `ref()` and `unref()` answer the channel and change nothing: a page has no process for an open channel to keep from ending.",
+          "report": "reaches every tab of the origin",
           "absent": false
         },
         {
@@ -2956,7 +2977,7 @@
         {
           "level": "security",
           "members": ["Worker"],
-          "note": "`eval: true` runs the string with the engine's `eval` in the thread, so it needs your site to allow `'unsafe-eval'`, which weakens its own content security policy; where the site does not, the thread ends with the engine's `EvalError`. A thread may start threads of its own, and they end with it. A string run with `eval: true`, and a dependency's run-time `require` in a thread, can require `worker_threads`, `child_process`, `wasi` and `module`, as Node's can. A `data:` URL as the script is refused by name, where Node runs it as a module: pass a path, or the code as a string with `eval: true`. `execArgv` is checked against Node's flag names, but no flag has an effect. `resourceLimits` is reported and never enforced, so a thread over it is not stopped and `ERR_WORKER_OUT_OF_MEMORY` never comes. `getHeapStatistics` and `cpuUsage` are estimates, `getHeapSnapshot`, `startCpuProfile` and `startHeapProfile` refuse by name, and `worker.performance` and `worker[Symbol.asyncDispose]` are absent. A message a thread posts just before it ends can arrive after `'exit'`.",
+          "note": "`eval: true` runs the string with the engine's `eval` in the thread, so it needs your site to allow `'unsafe-eval'`, which weakens its own content security policy; where the site does not, the thread ends with the engine's `EvalError`. A thread may start threads of its own, and they end with it. A string run with `eval: true`, and a dependency's run-time `require` in a thread, can require `worker_threads`, `child_process`, `wasi` and `module`, as Node's can. A `data:` URL as the script is refused by name, where Node runs it as a module: pass a path, or the code as a string with `eval: true`. `execArgv` is checked against Node's flag names, but no flag has an effect. `resourceLimits` is reported and never enforced, so a thread over it is not stopped and `ERR_WORKER_OUT_OF_MEMORY` never comes. A thread's `fs` reads of descriptor 0 give the process's own input, as in Node, in a cross-origin isolated site; without shared memory they give what its `process.stdin` holds. `getHeapStatistics` and `cpuUsage` are estimates, `getHeapSnapshot`, `startCpuProfile` and `startHeapProfile` refuse by name, and `worker.performance` and `worker[Symbol.asyncDispose]` are absent. A message a thread posts just before it ends can arrive after `'exit'`.",
           "report": "eval needs 'unsafe-eval', which weakens the site's policy",
           "absent": false
         },
@@ -2975,10 +2996,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["workerData"],
-          "note": "`null` on the page and in a forked child; in a thread what the parent sent, `undefined` when it sent none, with a port in it in Node's shape at any depth. A `SharedArrayBuffer` or a shared `WebAssembly.Memory` in it is posted as the platform allows, which on the web is only from a cross-origin isolated site.",
-          "report": "a shared buffer needs a cross-origin isolated site",
+          "note": "`null` on the page and in a forked child; in a thread what the parent sent, `undefined` when it sent none, with a port in it in Node's shape at any depth. A `SharedArrayBuffer` or a shared `WebAssembly.Memory` in it is shared with the thread when your site is cross-origin isolated (`crossOriginIsolated` in its manifest).",
+          "report": "",
           "absent": false
         },
         {
@@ -3003,10 +3024,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["receiveMessageOnPort"],
-          "note": "Reads what has reached the port: a message posted from this realm at once, one from another thread only after the caller returns to its event loop, and from a port that crossed a realm only once a first call has started the reading, so a thread that waits in `Atomics.wait` and then reads a message another thread posted finds none.",
-          "report": "a message from another thread arrives after a wait",
+          "note": "Reads what has reached the port. Where the site is cross-origin isolated, what another thread posted is read at once, also by a thread that waits in `Atomics.wait` and never returns to its event loop. A message that holds a port, a `Blob`, shared memory or anything else `v8.serialize` cannot hold, or that transfers more than `ArrayBuffer`s, is read only after the caller returns to its event loop, and so are the messages behind it; where the site is not isolated, so is every message from another thread. The page's main thread waits too, where the bundle names `Atomics.wait`: it spins, using a processor, and a wait with no limit throws where no thread could ever end it, as when the thread was made in the same turn and the bundle gave no spare to start ahead.",
+          "report": "some messages from a thread arrive only after a wait ends",
           "absent": false
         },
         {
@@ -3040,7 +3061,7 @@
         {
           "level": "security",
           "members": ["runInThisContext", "Script"],
-          "note": "Runs in the page's own realm and is not a security boundary: code can reach the page and `orivon`; needs `'unsafe-eval'`, which weakens your site's own content security policy. `Script` also has `runInContext`, `runInNewContext`, `createCachedData`, `sourceURL` and `sourceMapURL`, and the constructor raises a syntax error as Node's does. `createCachedData` returns the shim's own marker, not engine data, so `cachedDataRejected` is `true` for data from anywhere else. `timeout` and `breakOnSigint` are checked and not enforced: a synchronous run cannot be interrupted. `displayErrors` is accepted and a stack trace is not headed with the source line. An `import()` in the text goes to the page's own loader and never asks `importModuleDynamically`, where Node 24 without `--experimental-vm-modules` rejects `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING` (no callback) or `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG` (a callback, never called).",
+          "note": "Runs in the page's own realm and is not a security boundary: code can reach the page and `orivon`; needs `'unsafe-eval'`, which weakens your site's own content security policy. `Script` also has `runInContext`, `runInNewContext`, `createCachedData`, `sourceURL` and `sourceMapURL`, and the constructor raises a syntax error as Node's does. `createCachedData` returns the shim's own marker, not engine data, so `cachedDataRejected` is `true` for data from anywhere else. With a `timeout`, the script's text gets a clock check in each loop and function, so loops and recursion throw `ERR_SCRIPT_EXECUTION_TIMEOUT` past the script's own `catch` and `finally`. What no check is in runs on: one call into the engine (a regular expression that backtracks, a sort of a huge array) ends first and the error follows it, and an endless loop never ends in code the run did not read (a function an earlier run defined, one of the page's, text given to the page's `Function` or to an indirect `eval`). Under a `timeout` a function's `toString()` shows the checks and a column moves. `breakOnSigint` is checked and does nothing: no signal reaches a page during a run. A loop inside an `async` function throws into that function's promise, which rejects, where Node leaves it pending; the run still throws. `displayErrors` is accepted and a stack trace is not headed with the source line. An `import()` in the text goes to the page's own loader and never asks `importModuleDynamically`, where Node 24 without `--experimental-vm-modules` rejects `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING` (no callback) or `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG` (a callback, never called).",
           "report": "needs 'unsafe-eval', which weakens the site's policy",
           "absent": false
         },
@@ -3061,7 +3082,7 @@
         {
           "level": "security",
           "members": ["createContext", "runInContext", "runInNewContext", "createScript"],
-          "note": "Runs in the page's own realm and is not a security boundary: code can reach the page and `orivon`; needs `'unsafe-eval'`. `createContext` contextifies the object: its properties are the code's globals. A name that is a property of the page's global (`window`, `fetch`, `orivon`, `process`) reads as `undefined` where Node throws ReferenceError, and a top-level `let`, `const` or `class` of a page script is found by name, with its value. `var` and function declarations become properties of the object; `let`, `const` and `class` stay in the context for later runs, without a temporal dead zone across runs. The intrinsics are the page's own, so `[] instanceof Array` is true inside a context and an `Error` thrown inside is the page's `Error`, where Node's are another realm's. A function called by name sees the context's global as `this`, a strict one too, and one called any other way with no receiver sees the page's global. A function declared inside a block, and a `var` in text passed to `eval`, stay local to the run. Text passed to `eval` is not read for assignments: one to a name nothing declares lands on the page's global. `contextCodeGeneration: { strings: false }` stops `eval` and `Function` by name only, and `{ wasm: false }` is accepted and stops nothing: `new WebAssembly.Module` still compiles, where Node throws a `CompileError`. An `import()` in a script's own text asks the `importModuleDynamically` callback and rejects `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING` with none, as Node does; with a callback Node 24 without `--experimental-vm-modules` rejects `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG` and never calls it, where it is called here. An `import()` in text passed to `eval`, or in a function the context's `Function` makes, goes to the page's own loader. `vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER` is refused, where Node loads through the main context's loader. `timeout` and `microtaskMode: 'afterEvaluate'` are checked and not enforced.",
+          "note": "Runs in the page's own realm and is not a security boundary: code can reach the page and `orivon`; needs `'unsafe-eval'`. `runInThisContext` refuses to declare a `let`, `const` or `class` again and keeps each for later runs, as Node does, by declaring it as a `var`: the name is then a property of the global object and a `const` can be assigned to; a name the global object already has, and a strict script's, stay in the script. `createContext` contextifies the object: its properties are the code's globals. A name that is a property of the page's global (`window`, `fetch`, `orivon`, `process`) reads as `undefined` where Node throws ReferenceError, and a top-level `let`, `const` or `class` of a page script is found by name, with its value. `var` and function declarations become properties of the object; `let`, `const` and `class` stay in the context for later runs, without a temporal dead zone across runs. The intrinsics are the page's own, so `[] instanceof Array` is true inside a context and an `Error` thrown inside is the page's `Error`, where Node's are another realm's. A function called by name sees the context's global as `this`, a strict one too, and one called any other way with no receiver sees the page's global. A function declared inside a block, and a `var` in text passed to `eval`, stay local to the run. Text passed to `eval` is not read for assignments: one to a name nothing declares lands on the page's global. `contextCodeGeneration: { strings: false }` stops `eval` and `Function` by name only, and `{ wasm: false }` is accepted and stops nothing: `new WebAssembly.Module` still compiles, where Node throws a `CompileError`. An `import()` in a script's own text asks the `importModuleDynamically` callback and rejects `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING` with none, as Node does; with a callback Node 24 without `--experimental-vm-modules` rejects `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG` and never calls it, where it is called here. An `import()` in text passed to `eval`, or in a function the context's `Function` makes, goes to the page's own loader. `vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER` is refused, where Node loads through the main context's loader. `timeout` works as the `runInThisContext` row says; `microtaskMode: 'afterEvaluate'` is checked and not enforced.",
           "report": "not a security boundary; needs 'unsafe-eval'",
           "absent": false
         },
@@ -3176,15 +3197,15 @@
         {
           "level": "different",
           "members": ["createRequire"],
-          "note": "Takes a file URL, a file URL string, an absolute path or a folder, and refuses anything else with Node's error. It also takes an `https:` or `http:` address, by its path below `/orivon/app`, which is where a bundle's `import.meta.url` points and which Node refuses. The `require` it returns loads the site's own CommonJS files, Node's modules and `.node` addons as their WebAssembly builds, and finds a package by `_resolveFilename`. In a bundle built through the plugin, a call of `createRequire(import.meta.url)` with one string is bundled, so it finds a package or a file beside the source; a request built at run time finds only what something wrote to the app's folder.",
+          "note": "Takes a file URL, a file URL string, an absolute path or a folder, and refuses anything else with Node's error. It also takes an `https:` or `http:` address, by its path below `/orivon/app`, which is where a bundle's `import.meta.url` points and which Node refuses. The `require` it returns loads the site's own CommonJS files, Node's modules and `.node` addons as their WebAssembly builds, and finds a package by `_resolveFilename`. In a bundle built through the plugin, a call of `createRequire(import.meta.url)` with one string is bundled, so it finds a package or a file beside the source; one the build cannot resolve stays a call at run time, and like a request built at run time finds only what something wrote to the app's folder.",
           "report": "also takes an https: address",
           "absent": false
         },
         {
           "level": "different",
           "members": ["runMain"],
-          "note": "Loads the file, or `process.argv[1]`, as the main module (`require.main`, `process.mainModule`, id `.`), and a file that does not exist throws `MODULE_NOT_FOUND`. An ES module, a `.mjs` file or a `.js` file of a package whose `package.json` says `\"type\": \"module\"`, is refused by name: nothing here evaluates one.",
-          "report": "an ES module entry is refused",
+          "note": "Loads the file, or `process.argv[1]`, as the main module (`require.main`, `process.mainModule`, id `.`), and a file that does not exist throws `MODULE_NOT_FOUND`. An ES module entry, a `.mjs` file or a `.js` file of a package whose `package.json` says `\"type\": \"module\"`, is linked and run after the call returns, as in Node, with `import.meta.main` true; what it throws is an uncaught exception. It runs through the shim's own loader, so it needs a policy with `'unsafe-eval'`, as `import()` of a file does.",
+          "report": "an ES module entry needs 'unsafe-eval'",
           "absent": false
         },
         {
@@ -3197,15 +3218,15 @@
         {
           "level": "different",
           "members": ["_extensions"],
-          "note": "Handlers for `.js`, `.json` and `.node`, called with the module and the file's name, and a handler added for another extension is called for a file of that name. `.js` reads the file as CommonJS and refuses an `.mjs` file; it does not read a `package.json` to find an ES module or a TypeScript file. `.node` loads the addon's WebAssembly build.",
-          "report": "no ES module or TypeScript handling",
+          "note": "Handlers for `.js`, `.json` and `.node`, called with the module and the file's name, and a handler added for another extension is called for a file of that name. `.js` reads the file as CommonJS, or evaluates it as an ES module when its name or its package says so; it does not strip types from a TypeScript file. `.node` loads the addon's WebAssembly build.",
+          "report": "no TypeScript handling",
           "absent": false
         },
         {
           "level": "different",
           "members": ["Module"],
-          "note": "Node's class: `new Module(id, parent)`, `load`, `require`, `_compile`, `parent`, `wrap` and `wrapper`, and `require('module') === Module`. It loads the site's own files only, evaluates them with `vm.compileFunction`, which needs the page's `'unsafe-eval'`, and cannot `require` an ES module.",
-          "report": "loads the site's own files, not ES modules",
+          "note": "Node's class: `new Module(id, parent)`, `load`, `require`, `_compile`, `parent`, `wrap` and `wrapper`, and `require('module') === Module`. It loads the site's own files only, and evaluates them with `vm.compileFunction`, which needs the page's `'unsafe-eval'`. `require` of an ES module answers its namespace, as in Node, over a rewrite of the module's text, so inspecting the namespace shows accessors.",
+          "report": "loads only the site's own files",
           "absent": false
         },
         {
@@ -3253,7 +3274,7 @@
         {
           "level": "different",
           "members": ["findSourceMap"],
-          "note": "Answers a `SourceMap` only for a file the shim's loader ran while source maps were on, and `undefined` for the page's own bundle and for every ES module.",
+          "note": "Answers a `SourceMap` only for a file the shim's loader ran while source maps were on, and `undefined` for the page's own bundle and for a module loaded by `import()`.",
           "report": "sees only files the shim's loader ran",
           "absent": false
         },
@@ -3286,17 +3307,17 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["register"],
-          "note": "Refuses by name when called: asynchronous hooks customise the engine's ES module loader, which a page cannot hook. The error names `registerHooks`.",
-          "report": "a call throws, and names registerHooks",
+          "note": "Runs Node's asynchronous hook chain (`initialize`, `resolve`, `load`) over the `import()` calls this package's loader serves, on the page itself and not on a thread of its own, so a hook shares the app's globals. A hook module that fails to load is reported by the next such `import()`. An import the bundler resolved and the engine's own imports meet no hook.",
+          "report": "hooks see only imports this package's loader serves",
           "absent": false
         },
         {
           "level": "different",
           "members": ["registerHooks"],
-          "note": "Node's own chain, with its context objects, checks and error codes: hooks run last registered first, and a request keeps the chain it began with. Only a `require` that this package's loader serves meets a hook; a native `import()` and an ES module graph never do. A load hook is not called for a builtin, and a hook's own `conditions` do not change which file is found.",
-          "report": "hooks see only requires this package's loader serves",
+          "note": "Node's own chain, with its context objects, checks and error codes: hooks run last registered first, and a request keeps the chain it began with. Only a `require` or an `import()` that this package's loader serves meets a hook; what the bundler resolved and the engine's own imports never do. A load hook is not called for a builtin, and a hook's own `conditions` do not change which file is found.",
+          "report": "hooks see only what this package's loader serves",
           "absent": false
         },
         {
@@ -3365,8 +3386,8 @@
         {
           "level": "different",
           "members": ["WASI"],
-          "note": "Runs preview1 programs, and its `start()` returns a promise.",
-          "report": "start() returns a promise",
+          "note": "Runs preview1 and unstable programs: on a page, and in a Worker of a cross-origin isolated site, `start()` returns the exit number and `initialize()` has run `_initialize` when it returns. In any other Worker both return promises, so declare `crossOriginIsolated`. `preopens` name paths in the site's own files, and a program cannot list their root. It cannot make or read links, set file times or use sockets. The default `stdin` of a forked child of a cross-origin isolated site waits for input, as Node's does; without shared memory it reads what has already arrived, then fails with `EAGAIN` until the parent ends it. No `ExperimentalWarning` is printed.",
+          "report": "no links, file times or sockets in a WASI program",
           "absent": false
         }
       ]
@@ -3416,7 +3437,7 @@
       "rows": [
         {
           "level": "full",
-          "members": ["tap"],
+          "members": ["tap", "lcov"],
           "note": "",
           "report": "",
           "absent": false
@@ -3426,13 +3447,6 @@
           "members": ["spec", "dot", "junit"],
           "note": "Write Node's bytes for the events of a run. Where they write differs: `process.stdout` is the page's console, so each write is one console line (`dot` prints its dots one per line), `columns` and `getColorDepth` are absent, and colour is on only when `FORCE_COLOR` is set in `process.env`; `junit`'s `hostname` attribute is the page's host, which is what `os.hostname()` answers.",
           "report": "each write is one console line; no columns or colour depth",
-          "absent": false
-        },
-        {
-          "level": "partial",
-          "members": ["lcov"],
-          "note": "The reporter exists; the runner collects no coverage, so no event reaches it.",
-          "report": "no coverage event arrives",
           "absent": false
         }
       ]
@@ -3701,15 +3715,15 @@
         {
           "level": "different",
           "members": ["start", "REPLServer"],
-          "note": "Node's lib/repl.js over the page's readline.Interface, so the prompt, the multi-line buffer and what makes an input unfinished, _ and _error, the dot commands (.break, .clear, .exit, .help, .save, .load, .editor), the editor mode, tab completion of commands, globals, properties, require and import paths, the history file, defineCommand, a custom eval and writer and top-level await are measured equal in a scripted session beside Node. What differs: code runs in the page's own realm through vm, so a context is a scope in front of that realm and global inside it is not the globalThis of the code; with useGlobal a second let, const or class of a name is not refused and the first value stays; in strict mode a var declaration prints the value it was given; an error thrown by a timer and an unhandled rejection reach the page and are not printed by the REPL; a syntax error is printed without the line and caret Node puts above it; a stack frame reads Proxy.eval (REPL1:1:1) where Node's reads REPL1:1:1; the inspector is absent, so there is no preview of an input and no names of the global lexical scope in a completion; breakEvalOnSigint is accepted and cannot interrupt a script; util.types.isProxy cannot tell a proxy, so completion can run a getter behind one; a REPL takes the streams it is given and never process.stdin. The text a value prints as is the page's util.inspect's, so a Promise prints `<pending>` and a Proxy as the object it stands for.",
-          "report": "runs in the page's realm; a timer's error is not printed",
+          "note": "Node's lib/repl.js over the page's readline.Interface, so the prompt, the multi-line buffer and what makes an input unfinished, _ and _error, the dot commands (.break, .clear, .exit, .help, .save, .load, .editor), the editor mode, tab completion of commands, globals, properties, require and import paths, the history file, defineCommand, a custom eval and writer and top-level await are measured equal in a scripted session beside Node. What differs: code runs in the page's own realm through vm, so a context is a scope in front of that realm; with useGlobal a let, const or class is kept as a property of the global object, so a const can be assigned to, and in strict mode it does not reach the next line; an error thrown by a timer, and an unhandled rejection, are printed when the value carries a stack that names the line (an Error does), and any other rejected value is left to the page; a syntax error is printed without the line and caret Node puts above it; a stack frame reads Proxy.eval (REPL1:1:1) where Node's reads REPL1:1:1; the inspector is absent, so there is no preview of an input and no names of the global lexical scope in a completion; breakEvalOnSigint is accepted and cannot interrupt a script; util.types.isProxy cannot tell a proxy, so completion can run a getter behind one; a REPL takes the streams it is given and never process.stdin. The text a value prints as is the page's util.inspect's, so a Promise prints `<pending>` and a Proxy as the object it stands for.",
+          "report": "runs in the page's realm",
           "absent": false
         },
         {
           "level": "different",
-          "members": ["writer"],
-          "note": "Prints with the page's `util.inspect`, with `showProxy` as Node's does, so it prints as Node's does except where `inspect` cannot read what the engine reads: a Promise prints `<pending>` where Node prints its value, and a Proxy prints as the object it stands for, since `util.types.isProxy` cannot tell one.",
-          "report": "a Promise or a Proxy prints differently",
+          "members": ["start", "REPLServer"],
+          "note": "Node's lib/repl.js over the page's readline.Interface, so the prompt, the multi-line buffer and what makes an input unfinished, _ and _error, the dot commands (.break, .clear, .exit, .help, .save, .load, .editor), the editor mode, tab completion of commands, globals, properties, require and import paths, the history file, defineCommand, a custom eval and writer and top-level await are measured equal in a scripted session beside Node. What differs: code runs in the page's own realm through vm, so a context is a scope in front of that realm and global inside it is not the globalThis of the code; with useGlobal a second let, const or class of a name is not refused and the first value stays; in strict mode a var declaration prints the value it was given; an error thrown by a timer and an unhandled rejection reach the page and are not printed by the REPL; a syntax error is printed without the line and caret Node puts above it; a stack frame reads Proxy.eval (REPL1:1:1) where Node's reads REPL1:1:1; the inspector is absent, so there is no preview of an input and no names of the global lexical scope in a completion; breakEvalOnSigint is accepted and cannot interrupt a script; util.types.isProxy cannot tell a proxy, so completion can run a getter behind one; a REPL takes the streams it is given and never process.stdin. The text a value prints as is the page's util.inspect's, so a Promise prints `<pending>` and a Proxy as the object it stands for.",
+          "report": "runs in the page's realm; a timer's error is not printed",
           "absent": false
         }
       ]
@@ -7422,12 +7436,12 @@
     {
       "runtime": "electron",
       "name": "electron.dialog",
-      "about": "The file pickers",
+      "about": "The file pickers and message boxes",
       "rows": [
         {
           "level": "partial",
           "members": ["showOpenDialog"],
-          "note": "Opens Orivon's picker, and needs a click or a key press just before. The paths it answers are stand-ins (`/orivon/picked/...`) that the asynchronous `fs` calls read and write. The synchronous ones throw `ENOSYS`, apart from `existsSync`, which says `true` for the picked path and `false` for any other, and `readlinkSync` of the picked path, which answers `EINVAL`, as Node does for a file, or `ENOENT` once the pick is gone, and `symlinkSync` on a picked path, which is `EPERM`, since a pick holds no links. `filters`, `defaultPath`, `title`, `buttonLabel` and `message` are not applied.",
+          "note": "Opens Orivon's picker, and needs a click or a key press just before. The paths it answers are stand-ins (`/orivon/picked/...`) that the asynchronous `fs` calls read and write. The synchronous ones throw `ENOSYS`, apart from `existsSync`, which says `true` for the picked path and `false` for any other, and `readlinkSync` of the picked path, which answers `EINVAL`, as Node does for a file, or `ENOENT` once the pick is gone, and `symlinkSync` on a picked path, which is `EPERM`, since a pick holds no links. A file whose extension is outside `filters` is said to be so, and the picker opens again. `defaultPath`, `title`, `buttonLabel` and `message` are not applied.",
           "report": "opens Orivon's picker; needs a click just before",
           "absent": false,
           "behaviour": "partial",
@@ -7445,60 +7459,60 @@
           "side": "main"
         },
         {
+          "level": "partial",
+          "members": ["showSaveDialogSync"],
+          "note": "Asks for a name with the browser's own box, which stops the page, and answers a stand-in path. What is written to it is kept in memory and saved to Downloads, once for each content; the person is not asked where. The synchronous `fs` calls throw `ENOSYS` on the path. `buttonLabel`, `filters` and the macOS options are not applied.",
+          "report": "asks for a name; what is written is saved to Downloads",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["showMessageBox"],
+          "note": "A box the page draws over itself, with the type's icon, the title, message, detail, buttons, checkbox and `icon`, closed by its `signal`, one at a time for each parent window. It is drawn in the tab, not in a window of the system.",
+          "report": "a box drawn in the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["showMessageBoxSync"],
+          "note": "The browser's own boxes, which stop the page: `alert` for one button, `confirm` for two with their labels named in the text, and `prompt` listing the buttons by number for three or more. There is no icon, and the browser may offer the person to stop further boxes, after which each answers as a cancel.",
+          "report": "the browser's alert, confirm and prompt",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["showErrorBox"],
+          "note": "A box the page draws, which does not stop the code that asked. Before the page is there to draw on it is the browser's `alert`, which does; in a realm with no page it is written to the console, as Electron on Linux does before `ready`.",
+          "report": "a box drawn in the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["showCertificateTrustDialog"],
+          "note": "Throws a `TypeError`, as Electron on Linux does, which has no such dialog.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "static",
+          "side": "main"
+        },
+        {
           "level": "unsupported",
           "members": ["showOpenDialogSync"],
-          "note": "Throw an error that names the function: a page cannot wait on a person. Use the promise forms.",
-          "report": "throws: a page cannot wait on a person",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "main"
-        },
-        {
-          "level": "unsupported",
-          "members": ["showSaveDialogSync"],
-          "note": "Throw an error that names the function: a page cannot wait on a person. Use the promise forms.",
-          "report": "throws: a page cannot wait on a person",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "main"
-        },
-        {
-          "level": "unsupported",
-          "members": ["showMessageBoxSync"],
-          "note": "Throw an error that names the function: a page cannot wait on a person. Use the promise forms.",
-          "report": "throws: a page cannot wait on a person",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "main"
-        },
-        {
-          "level": "unsupported",
-          "members": ["showMessageBox"],
-          "note": "Reject with an error that names the function: there is no system message box. Ask in the page.",
-          "report": "rejects: there is no system message box",
-          "absent": false,
-          "behaviour": "rejects",
-          "kind": "static",
-          "side": "main"
-        },
-        {
-          "level": "unsupported",
-          "members": ["showCertificateTrustDialog"],
-          "note": "Reject with an error that names the function: there is no system message box. Ask in the page.",
-          "report": "rejects: there is no system message box",
-          "absent": false,
-          "behaviour": "rejects",
-          "kind": "static",
-          "side": "main"
-        },
-        {
-          "level": "unsupported",
-          "members": ["showErrorBox"],
-          "note": "Throws an error that names it: there is no system message box. Show the error in the page.",
-          "report": "throws: there is no system message box",
+          "note": "Throws an error that names `showOpenDialog`: a page cannot wait for a pick.",
+          "report": "throws: a page cannot wait for a pick",
           "absent": false,
           "behaviour": "throws",
           "kind": "static",

@@ -67,7 +67,11 @@ describe('createSafeStorage -- the sync trio refuses by name (async-only orivon.
 })
 
 describe('createSafeStorage -- reading an unconsidered member is safe (A169); calling it refuses by name', () => {
-  it.each(['getSelectedStorageBackend', 'setUsePlainTextEncryption', 'somethingNotRealEither'])('safeStorage.%s', (method) => {
+  it('a name Electron does not have is undefined, as on Electron\'s', () => {
+    expect((createSafeStorage(fakeSecrets()) as unknown as Record<string, unknown>).somethingNotRealEither).toBeUndefined()
+  })
+
+  it.each(['getSelectedStorageBackend', 'setUsePlainTextEncryption'])('safeStorage.%s', (method) => {
     const storage = createSafeStorage(fakeSecrets()) as unknown as Record<string, () => unknown>
     expect(() => storage[method]).not.toThrow()
     expect(() => storage[method]!()).toThrow(ElectronShimError)

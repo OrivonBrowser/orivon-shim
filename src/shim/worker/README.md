@@ -29,6 +29,16 @@ carried across the page -> host hop: a compiled `WebAssembly.Module` does not su
 whatever started it (ADR-0046's amendment), so `thread.ts`'s `Worker` never asks for a host
 connection at all.
 
+**A page that waits** (`page-wait.ts`, `spares.ts`, `spare-slot.ts`, put in place of `Atomics.wait` by
+[`../polyfills/atomics-wait.ts`](../polyfills/atomics-wait.ts)). A page's main thread may not block, so the wait spins and
+the page is stopped, as Node's main thread is. A Web Worker starts only through its maker's event loop: a bundle that both
+waits and imports `worker_threads` is held until a spare Worker is up, and each `new Worker` takes it and starts another.
+A thread's `orivon.*` calls are served by that same stopped loop, so the thread also files each request in shared memory
+that the spin reads, and `orivon.fs` is answered there from the page's synchronous twin (a file it opens is held by the
+page's blocking side). What has no synchronous form waits for the page: the network, a `FileHandle`'s streams, a file
+opened before the wait, a thread started by a thread. A wait with no time limit throws where no thread could end it.
+A `notify` that changes no value is not seen.
+
 **What it depends on.** [`../../contracts/`](../../contracts/) (types), [`../wasi/`](../wasi/),
 [`../wasi-p2/`](../wasi-p2/), [`../child-process/program.ts`](../child-process/program.ts) (for
 `host.ts`'s own spawn loading), `../globals.ts`, `../virtual-root.ts`, `../untransferable.ts` (`node-port.ts`'s refusal of a marked object in a transfer list), and the `buffer` and
@@ -142,6 +152,13 @@ double-counted. `unref()`, `close()`, or the last listener going away all releas
 Node, a message a thread posts on `parentPort` just before it exits can reach the parent after
 `'exit'`: the two travel on separate channels, and nothing orders one against the other yet.
 
+**A port handed on takes what it had not delivered with it** (`node-port.ts`). A web port keeps what it has not
+dispatched when it is transferred, so a wrapper reads its port only once it is started or asked for a message. What it
+has read is out of the platform's reach: the wrapper then posts it into a new channel, hands that channel's other end
+on, and relays between the channel and the port it still holds, in both directions and with each side's close. A thread
+holding a relay stays alive until it ends, the relay being the port's only path. Messages are posted on a web port
+through `forward` or `#send` and read through `#next`, after arriving through `#arrive`.
+
 **A thread's working directory is the process's, as in Node** (`thread-hub.ts`): it starts in the directory
 of the realm that starts it (`process.cwd()` there), and the root, which holds a control port to every thread, posts
 the directory it is in when a thread is filed and each directory `process.chdir` moves it to after
@@ -168,9 +185,18 @@ thread has used half of what it holds, which it asks the root for over the contr
 order started, as Node does. A thread hands each thread it starts 16 ids of its own for the turns before
 the root's block reaches it. It tells the root of each thread it starts, so an id never repeats and the
 root can reach any thread by id. The ids last while the root answers: a root held in a synchronous wait
-(`Atomics.wait` on a thread) cannot, and then a nested thread has only its 16. A nested thread's `orivon.*` calls are served
-through the thread that started it, and it ends when that thread ends, whichever way: the
+(`Atomics.wait` on a thread) cannot, and then a nested thread has only its 16. A nested thread's `orivon.*` calls are served by
+whoever made its Web Worker, and it ends when that thread ends, whichever way: the
 `ParentChannel` `runtime-thread.ts` hands `setupChildProcess` stops the threads on its `'exit'`.
+
+**A forked child's threads are made outside it where the site is cross-origin isolated** (`hosted-workers.ts`
+on the making side, `child-threads.ts` on the asking side). A child may block right after `new Worker()`, so the realm that started it (the page, or the
+child host) holds the other end of the child's *maker port* and makes its Web Workers. Each Worker made that way
+gets a maker port of its own with its start, so a thread's threads never wait on a blocked realm either, and they
+end when that Worker does, whatever it was doing: terminating a blocked thread ends what it started. A child the
+child starts gets a port from the same maker (a `thread-maker` message), ended when it ends. A thread the root
+made itself asks over its control port as before, and the root ends what it asked for when it unregisters the
+thread. A host of an older shim version gives its children no maker port, and such a child makes its own threads.
 
 **A thread's run-time `require` answers `worker_threads`, `child_process` and `wasi` as well**
 (`runtime.ts`'s `loadThreadBuiltins`, run by `runtime-thread.ts` before the thread's code): the shared registry
@@ -232,6 +258,18 @@ file's own unit tests (`tests/host.test.ts`) run a `MessagePort` pair under -- o
 `addEventListener` ever fires it; `.onclose = ...` is silently never called. `addEventListener`
 is what both agree on, so that is the only form used here.
 
+**A blocked thread reads its ports through shared memory** (`port-mailbox.ts`). A web port delivers only by
+event, so where the site is cross-origin isolated and `worker_threads` is loaded, a port that leaves its realm takes
+two growable `SharedArrayBuffer`s with it, one for each direction. The sender files each message (in V8's serialized
+form, or as a record that only the web port carries) and then posts on the web port; `takeMessage()` takes records from
+the memory, and the web message is dropped if its record was taken. The web message names its record only once a
+receiver that knows the memory has taken the port; until then it is the value itself, so anything else that holds the
+port reads it as before. What a wrapper had queued and posts again as it hands its port on is counted, never filed.
+
+**A thread's own threads are made by the root** where the site is isolated (`hosted-workers.ts`): a Web Worker starts
+only through its maker's event loop, which a thread that then waits never turns. The root also serves that thread's
+`orivon.*`. A root offers this in the thread's start (`hostsThreads`); without it a thread makes its Workers itself.
+
 **A `NodeMessagePort` owns the queue of what has reached it and nobody has read** (`node-port.ts`).
 A started port delivers from the queue, one message to a task so what a listener awaits has run
 before the next one is called (every task of a realm rings one platform channel the realm keeps, `nextTask`, and the
@@ -283,3 +321,25 @@ transfer list ride along, and whoever runs the target's `process.on('workerMessa
 answers on the verdict port. The thread runtime sets its end up (`installThreadMessages`) and the
 root answers once per realm (`installRootRouter`, called when the `worker_threads` module loads
 there). A listener on `workerMessage` does not keep a thread alive, as in Node.
+
+## A transferable AbortSignal
+
+A web channel cannot carry an `AbortSignal`. A signal `util.transferableAbortSignal` marked
+(`../transferable-signal.ts`) is sent by `signal-transfer.ts` as a plain object holding the far end of a channel of its
+own, into which the source posts its abort and reason; the receiving end makes a signal from it, marked in turn.
+`node-port.ts`, `thread-messages.ts` and `../child-process/thread.ts` pass every message and transfer list through it.
+The platform's `structuredClone` and the page's own `postMessage` do not.
+
+## A child's stdin
+
+A web message reaches a thread only between turns, so a child blocked in `readFileSync(0)` would never see one. In a
+cross-origin isolated app a child's input is a ring in shared memory (`stdin-pipe.ts`), 64 KiB as a pipe holds:
+
+- **One writer:** the parent (`../child-process/child-input.ts`), or the child host for a child it runs, since a
+  `SharedArrayBuffer` cannot cross to it from the page. `write` calls back once the bytes are in the ring, so the
+  parent's stream answers false while the child is behind. The host's children get no such backpressure.
+- **Several readers, one position:** `process.stdin` (`stdin-stream.ts`) takes from the ring only when it is read, and
+  synchronous reads take what the stream already holds first. A child given `stdin: 'inherit'`, and every thread, gets
+  the same buffer as its descriptor 0 and takes from the same position.
+- **Without shared memory** input crosses as `stdin` and `stdin-end` messages, and a synchronous read with nothing
+  arrived is `EAGAIN`.

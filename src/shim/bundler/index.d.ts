@@ -57,6 +57,12 @@ export interface StandIn {
 /** Every option is off where it is left out; README.md says what each is for, and what the plugin does with none. */
 export interface ShimPluginOptions {
     /**
+     * `'node'`: a package with a Node build and a browser build gives the Node one, whatever `platform` says, as a page
+     * with Node integration takes it. `'browser'`: the browser one where `platform` is `'browser'`. Left out, it is
+     * `'node'` under `role: 'main'` and `'process'` and `'browser'` otherwise; `platform: 'node'` always takes Node's.
+     */
+    readonly builds?: 'node' | 'browser';
+    /**
      * `'bundled'`, the default: the shim's modules are in the bundle. `'shared'`: the bundle holds none of them. Each
      * built-in and `electron` is a stub that reads the module from the one runtime a built Electron app loads first
      * (`globalThis.__orivonElectron.runtime.require`), so main, the preload and the page share one instance of each,
@@ -79,6 +85,17 @@ export interface ShimPluginOptions {
      * stand-ins of the build that ran last, in order of file and line. In the app's own files both stay build errors.
      */
     readonly standIns?: StandIn[];
+    /**
+     * A `fork` of a file the build can read is bundled beside the output, under `orivon-child/`, for the site to list in
+     * its manifest (child-modules.ts). `false` leaves every child to the build that uses the plugin, where it bundles them
+     * itself; a list names, against the app's folder, the files a program forks by a path it makes only as it runs.
+     */
+    readonly forks?: false | readonly string[];
+    /** Given a list, the plugin fills it with each child bundle it wrote: its name below the output, and its path. */
+    readonly children?: Array<{
+        readonly name: string;
+        readonly path: string;
+    }>;
 }
 export declare function orivonShimPlugin(options?: ShimPluginOptions): Plugin;
 export {};

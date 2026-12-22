@@ -51,7 +51,9 @@ const CASES: Record<string, string> = {
   'noDeprecation and another type': "process.noDeprecation = true; process.emitWarning('x', 'Other')",
   'throwDeprecation, thrown later and not sent to a listener': "process.throwDeprecation = true; process.on('uncaughtException', (e, o) => log('uncaught', e.name, e.message, o)); process.on('warning', (w) => log('warning', w.name)); process.emitWarning('x', 'DeprecationWarning'); log('after')",
   'throwDeprecation and another type': "process.throwDeprecation = true; process.emitWarning('x', 'Other')",
-  'the event, its arguments and its tick': "process.on('warning', (...a) => { log('event', a.length, a[0].name, a[0].message, a[0].code, a[0].detail, a[0] instanceof Error) }); process.emitWarning('m', 'T', 'C'); log('sync-after'); process.nextTick(() => log('tick')); Promise.resolve().then(() => log('micro')); setImmediate(() => log('immediate'))",
+  // From a promise reaction, where Node runs what is chained before the tick; the top level of a script differs between
+  // a CommonJS one and an ES module, and the page's is an ES module's (process-ticks.test.ts).
+  'the event, its arguments and its tick': "process.on('warning', (...a) => { log('event', a.length, a[0].name, a[0].message, a[0].code, a[0].detail, a[0] instanceof Error) }); Promise.resolve().then(() => { process.emitWarning('m', 'T', 'C'); log('sync-after'); process.nextTick(() => log('tick')); Promise.resolve().then(() => log('micro')); setImmediate(() => log('immediate')) })",
   'the event object': "process.on('warning', (w) => { log(Object.getOwnPropertyNames(w), String(w), w.stack.split('\\n')[0]) }); process.emitWarning('m', 'T', 'C'); process.emitWarning('m2', { type: 'T2', detail: 'dd' })",
   'one default listener, named onWarning': "log(process.listenerCount('warning'), process.listeners('warning').map((f) => f.name))",
   'no listener, nothing printed': "process.removeAllListeners('warning'); process.emitWarning('silent')",
@@ -87,14 +89,14 @@ describe('process.emitWarning and the line it prints, beside Node 24', () => {
     const { process, chunks } = pageProcess()
     process.emitWarning('first', 'Custom', 'C1')
     await new Promise((resolve) => setTimeout(resolve, 5))
-    expect(chunks).toEqual(['(node:1) [C1] Custom: first\n(Use `node --trace-warnings ...` to show where the warning was created)\n'])
+    expect(chunks).toEqual([`(node:${process.pid}) [C1] Custom: first\n(Use \`node --trace-warnings ...\` to show where the warning was created)\n`])
   })
 
   it('prints the pid of the page process, and names the hint after the deprecation when the first warning is one', async () => {
     const { process, chunks } = pageProcess()
     process.emitWarning('old', 'DeprecationWarning')
     await new Promise((resolve) => setTimeout(resolve, 5))
-    expect(chunks).toEqual(['(node:1) DeprecationWarning: old\n(Use `node --trace-deprecation ...` to show where the warning was created)\n'])
+    expect(chunks).toEqual([`(node:${process.pid}) DeprecationWarning: old\n(Use \`node --trace-deprecation ...\` to show where the warning was created)\n`])
   })
 
   it('looks stderr.write up as each warning prints, so a patched one hears it, and a console.error does not', async () => {

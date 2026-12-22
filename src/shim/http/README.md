@@ -39,7 +39,8 @@ README's "What it must never import".
 | **Stored only:** `maxHeadersCount`, `maxRequestsPerSocket`, `connectionsCheckingInterval`, `insecureHTTPParser`, `joinDuplicateHeaders`, `highWaterMark` and the other options Node lists | No behaviour hangs on them: no header count or per-connection request cap is applied, and the timeouts below run on their own timers instead of a periodic sweep. |
 | `https.createServer([options][, listener])`, `new https.Server()` | The same server over `orivon.net.listenSecure`: its sockets are `TLSSocket`s, so `req.socket.encrypted` is `true`. The TLS options, and those it refuses by name, are in [`../net/README.md`](../net/README.md). |
 | `http.setMaxIdleHTTPParsers(max)` | Checks `max` as Node does and changes nothing: there is no pool of parsers. |
-| **Not built:** `http._connectionListener`, `Server[Symbol.asyncDispose]` | They refuse by name or are absent. |
+| `http._connectionListener` ([`foreign-server.ts`](foreign-server.ts) for an emitter that is no `http.Server`) | Serves HTTP on any duplex stream for the object it is called on, which is what `mitm` and `httpolyglot` do. A `Server` listens to `'connection'` with it. |
+| **Not built:** `Server[Symbol.asyncDispose]` | Absent. |
 
 ## Design notes
 

@@ -38,7 +38,8 @@ function installFakeOrivon (fake: { errno?: boolean } = {}): {
         return data
       },
       writeFile: async (path: string, data: Uint8Array) => { files.set(path, data) },
-      mkdir: async (path: string, opts?: unknown) => { mkdirCalls.push({ path, opts }) },
+      // The folder of the shim's index of the root's names (root-index.ts) is not a call of the app's.
+      mkdir: async (path: string, opts?: unknown) => { if (path !== '.orivon-shim-root') mkdirCalls.push({ path, opts }) },
       readdir: async (path: string) => (path === 'torrents' ? ['a.bin', 'b.bin'] : []),
       stat: async (path: string) => {
         const stat = stats.get(path)

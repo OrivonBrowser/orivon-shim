@@ -19,10 +19,10 @@
 // refused (`ERR_DIR_CONCURRENT_OPERATION`) and reads and closes asked meanwhile wait their turn, in order. A `close()` that waits
 // refuses every read asked after it, so a closed Dir hands out nothing.
 
-import { Buffer } from 'buffer'
 import { join } from 'path/posix'
 import { direntNamed, type NodeDirent } from './stats.js'
 import { doReaddir } from './core.js'
+import { nameIn } from './entry-name.js'
 import { doReaddirSync } from './core-sync.js'
 import { getOptions, validateInteger } from './arguments.js'
 import { validatedPath } from './argument-checks.js'
@@ -245,7 +245,7 @@ export class Dir {
     }
     const failure = this.#closed ? dirClosed() : null
     this.#shut()
-    queueMicrotask(() => { settled(failure) })
+    process.nextTick(() => { settled(failure) })
     return undefined
   }
 
@@ -297,14 +297,6 @@ function requestOf (path: unknown, options: unknown): OpenRequest {
   const read = getOptions(options, { encoding: 'utf8' }) as OpendirOptions
   const kept = checked instanceof URL ? pathText(checked) : checked
   return { path: checked, kept, options: options as OpendirOptions | string | null | undefined, encoding: read.encoding ?? 'utf8' }
-}
-
-/** A name as `encoding` reads it: the bytes themselves for `buffer`, text in that encoding for any other but UTF-8. */
-function nameIn (name: string, encoding: string): string | Uint8Array {
-  const lower = encoding.toLowerCase()
-  if (lower === 'utf8' || lower === 'utf-8') return name
-  const bytes = Buffer.from(name)
-  return lower === 'buffer' ? bytes : bytes.toString(encoding as BufferEncoding)
 }
 
 /** The entries of a listing as the folder was opened: the names in the encoding, the parent as it was written. */

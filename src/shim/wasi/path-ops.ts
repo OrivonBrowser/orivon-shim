@@ -5,6 +5,7 @@
 // PathError whose errno the call reports.
 
 import type { FileStat } from '../../contracts/handles.js'
+import { announce } from '../fs/notices.js'
 import { isRootPath } from '../fs/root.js'
 import type { HostContext } from './context.js'
 import { type Op, fsCall } from './effects.js'
@@ -67,7 +68,9 @@ export function * openPath (ctx: HostContext, resolved: ResolvedPath, intent: Op
   if (wantsDirectory) throw new PathError(existing === undefined ? Errno.NOENT : Errno.NOTDIR)
   if (existing === undefined && !intent.creat) throw new PathError(Errno.NOENT)
   if (existing === undefined && resolved.trailingSlash) throw new PathError(Errno.ISDIR)
-  return { kind: 'file', handle: yield * openFile(resolved.path, intent, existing !== undefined) }
+  const handle = yield * openFile(resolved.path, intent, existing !== undefined)
+  if (existing === undefined) announce(resolved.path, 'rename')
+  return { kind: 'file', handle }
 }
 
 export function * statPath (ctx: HostContext, resolved: ResolvedPath): Op<FileStat> {
@@ -79,6 +82,7 @@ export function * statPath (ctx: HostContext, resolved: ResolvedPath): Op<FileSt
 export function * createDirectory (resolved: ResolvedPath): Op<void> {
   refuseRoot(resolved, Errno.EXIST)
   yield * fsCall('mkdir', resolved.path)
+  announce(resolved.path, 'rename')
 }
 
 export function * removeDirectory (ctx: HostContext, resolved: ResolvedPath): Op<void> {
@@ -90,6 +94,7 @@ export function * removeDirectory (ctx: HostContext, resolved: ResolvedPath): Op
   // orivon.fs.rm is Node's fs.rm, which refuses any directory without
   // `recursive`; emptiness was checked above, as rmdir requires.
   yield * fsCall('rm', resolved.path, { recursive: true })
+  announce(resolved.path, 'rename', true)
 }
 
 export function * unlinkFile (ctx: HostContext, resolved: ResolvedPath): Op<void> {
@@ -98,6 +103,7 @@ export function * unlinkFile (ctx: HostContext, resolved: ResolvedPath): Op<void
   if (stat.isDirectory) throw new PathError(Errno.ISDIR)
   assertTrailingSlashFits(resolved, stat)
   yield * fsCall('rm', resolved.path)
+  announce(resolved.path, 'rename', true)
 }
 
 export function * renamePath (ctx: HostContext, from: ResolvedPath, to: ResolvedPath): Op<void> {
@@ -107,6 +113,8 @@ export function * renamePath (ctx: HostContext, from: ResolvedPath, to: Resolved
   assertTrailingSlashFits(from, source)
   if (to.trailingSlash && !source.isDirectory) throw new PathError(Errno.NOTDIR)
   yield * fsCall('rename', from.path, to.path)
+  announce(from.path, 'rename', true)
+  announce(to.path, 'rename')
 }
 
 /** orivon.fs has no symbolic links, so an existing name is never one: POSIX's EINVAL. */

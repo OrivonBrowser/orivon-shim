@@ -13,7 +13,6 @@ import { argon2d, argon2dAsync, argon2i, argon2iAsync, argon2id, argon2idAsync }
 import { hkdf as deriveHkdf } from '@noble/hashes/hkdf.js'
 import { scrypt as deriveScrypt, scryptAsync as deriveScryptAsync } from '@noble/hashes/scrypt.js'
 import { Buffer } from 'buffer'
-import { refuseShim } from '../errors.js'
 import { codedError } from '../node-errors.js'
 import { queueFromEventLoop } from '../uncaught.js'
 import {
@@ -58,14 +57,11 @@ function hkdfArguments (digest: unknown, key: unknown, salt: unknown, info: unkn
   return { digest, key: keyBytes, salt: saltBytes, info: infoBytes, length }
 }
 
-/** What Node's `HKDFJob` asks of the digest as it is made: that it has a name, can make that many bytes, and (here) can be computed. */
-function hkdfCall (api: string, given: HkdfArguments): HkdfCall {
+/** What Node's `HKDFJob` asks of the digest as it is made: that it has a name and can make that many bytes. */
+function hkdfCall (given: HkdfArguments): HkdfCall {
   const found = digestNamed(given.digest)
   if (found === undefined) throw codedError(TypeError, 'ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${given.digest.split('\0')[0] as string}`)
   if (given.length > 255 * found.size) throw codedError(RangeError, 'ERR_CRYPTO_INVALID_KEYLEN', 'Invalid key length')
-  if (found.hash === undefined && found.nodeAnswer === 'works') {
-    throw refuseShim(api, 'unimplemented', `${api} cannot compute the ${found.name} digest here: it takes md5, sha1, the sha2 and sha3 digests, ripemd160 and the blake2 digests.`)
-  }
   return { ...given, digest: found }
 }
 
@@ -89,13 +85,13 @@ async function hkdfBits (call: HkdfCall): Promise<ArrayBuffer> {
 }
 
 export function hkdfSync (digest: unknown, key: unknown, salt: unknown, info: unknown, length: unknown): ArrayBuffer {
-  return hkdfBytes(hkdfCall('crypto.hkdfSync', hkdfArguments(digest, key, salt, info, length)))
+  return hkdfBytes(hkdfCall(hkdfArguments(digest, key, salt, info, length)))
 }
 
 export function hkdf (digest: unknown, key: unknown, salt: unknown, info: unknown, length: unknown, callback: unknown): void {
   const given = hkdfArguments(digest, key, salt, info, length)
   validateFunction(callback, 'callback')
-  const call = hkdfCall('crypto.hkdf', given)
+  const call = hkdfCall(given)
   deliver(async () => await hkdfBits(call), callback as (error: Error | null, result?: ArrayBuffer) => void)
 }
 

@@ -7,8 +7,9 @@
 import { BROTLI_DECODE, BROTLI_ENCODE, BrotliHandle } from '../brotli/handle.js'
 import { invalidOption } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
+import { Zlib, type ZlibStream } from './zlib-classes.js'
 import {
-  checkRangesOrGetDefault, createConvenienceMethod, createProperty, deprecateInstantiation, processCallback, ZlibBase,
+  createConvenienceMethod, createProperty, deprecateInstantiation, processCallback, ZlibBase,
   type ZlibBaseOptions, type ZlibBaseStream
 } from './zlib-base.js'
 
@@ -22,44 +23,13 @@ const brotliDefaultOpts = {
   fullFlush: 1 // BROTLI_OPERATION_FLUSH
 }
 
-const Z_SYNC_FLUSH = 2
-const Z_MIN_LEVEL = -1
-const Z_MAX_LEVEL = 9
-const Z_DEFAULT_STRATEGY = 0
-const Z_FIXED = 4
 
 export interface BrotliOptions extends ZlibBaseOptions {
   params?: Record<string, unknown>
 }
 
-/** A Brotli stream: the base stream, and the `Zlib` fields `params()` keeps. */
-export type BrotliStream = ZlibBaseStream & { _level?: number, _strategy?: number }
-
-/** What `Zlib` is in Node: the class between a codec's stream and `ZlibBase`, which holds `params()`. A Brotli handle does nothing with it, as Node's binding does. */
-function Zlib (this: BrotliStream): void {}
-Object.setPrototypeOf(Zlib.prototype, ZlibBase.prototype)
-Object.setPrototypeOf(Zlib, ZlibBase)
-
-function paramsAfterFlushCallback (this: BrotliStream, level: number, strategy: number, callback: (() => void) | undefined): void {
-  if (this._handle === null) throw codedError(Error, 'ERR_INTERNAL_ASSERTION', 'zlib binding closed\nThis is caused by either a bug in Node.js or incorrect usage of Node.js internals.\nPlease open an issue with this stack trace at https://github.com/nodejs/node/issues\n')
-  ;(this._handle as unknown as BrotliHandle).params(level, strategy)
-  if (!this.destroyed) {
-    this._level = level
-    this._strategy = strategy
-    if (callback !== undefined) callback()
-  }
-}
-
-;(Zlib.prototype as unknown as Record<string, unknown>).params = function params (this: BrotliStream, level: number, strategy: number, callback?: () => void): void {
-  checkRangesOrGetDefault(level, 'level', Z_MIN_LEVEL, Z_MAX_LEVEL, undefined as never)
-  checkRangesOrGetDefault(strategy, 'strategy', Z_DEFAULT_STRATEGY, Z_FIXED, undefined as never)
-
-  if (this._level !== level || this._strategy !== strategy) {
-    this.flush(Z_SYNC_FLUSH, paramsAfterFlushCallback.bind(this, level, strategy, callback))
-  } else {
-    process.nextTick(callback as () => void)
-  }
-}
+/** A Brotli stream: a `Zlib`, whose `params()` a Brotli handle does nothing with, as Node's binding does. */
+export type BrotliStream = ZlibStream
 
 function Brotli (this: BrotliStream, opts: BrotliOptions | undefined, mode: number): void {
   brotliInitParamsArray.fill(-1)

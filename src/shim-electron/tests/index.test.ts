@@ -187,12 +187,10 @@ describe('the default export', () => {
     expect(() => new mod.BrowserView()).toThrow(mod.ElectronShimError)
   })
 
-  it('a name Electron does not have throws by name when called off the default export, and reads undefined off the namespace', async () => {
+  it('a name Electron does not have reads undefined off the default export and the namespace', async () => {
     vi.stubGlobal('orivon', fakeOrivon())
     const mod = await import('../index.js')
-    const asAny = mod.default as unknown as Record<string, () => unknown>
-    expect(() => asAny.notAnElectronExport).not.toThrow()
-    expect(() => asAny.notAnElectronExport!()).toThrow(mod.ElectronShimError)
+    expect((mod.default as unknown as Record<string, unknown>).notAnElectronExport).toBeUndefined()
     expect((mod as unknown as Record<string, unknown>).notAnElectronExport).toBeUndefined()
   })
 })

@@ -56,8 +56,7 @@ async function bothSides (): Promise<{ node: Side, shim: Side }> {
 }
 
 /**
- * Runs `scenario` once on each side, each case on a descriptor of its own, and holds the two outcomes equal. The shim keeps two
- * descriptor tables, so the callback calls run on a descriptor from `open` and the synchronous ones on one from `openSync`.
+ * Runs `scenario` once on each side, each case on a descriptor of its own, and holds the two outcomes equal. The callback calls run on a descriptor from `open` and the synchronous ones on one from `openSync`.
  */
 async function sameOnBoth (scenario: (side: Side, fd: number) => Promise<Outcome> | Outcome, family: 'sync' | 'async' = 'sync'): Promise<Outcome> {
   const { node, shim } = await bothSides()

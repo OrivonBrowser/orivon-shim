@@ -18,6 +18,8 @@ describe('an address of the page\'s own origin', () => {
     expect(fileURLToPath(new URL(`${ORIGIN}${VIRTUAL_ROOT}/main.js`))).toBe(`${VIRTUAL_ROOT}/main.js`)
     expect(String(fileURLToPathBuffer(`${ORIGIN}/main.js`))).toBe(`${VIRTUAL_ROOT}/main.js`)
     expect(createRequire(`${ORIGIN}/dist/main.js`).resolve.paths('./x')).toEqual([`${VIRTUAL_ROOT}/dist`])
+    // A page's own script sits at the root of its address, which is the app's folder and not the root of the disk.
+    expect(createRequire(`${ORIGIN}/page.js`).resolve.paths('./x')).toEqual([VIRTUAL_ROOT])
   })
 
   it('keeps Node\'s refusal for another origin and for an encoded slash', () => {

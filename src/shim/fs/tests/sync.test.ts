@@ -43,7 +43,8 @@ function installSyncTwin (fs: Record<string, (...args: never[]) => unknown>): Ar
   const calls: Array<{ member: string, args: unknown[] }> = []
   const recording: Record<string, (...args: unknown[]) => unknown> = {}
   for (const [member, run] of Object.entries(fs)) {
-    recording[member] = (...args: unknown[]) => { calls.push({ member, args }); return (run as (...a: unknown[]) => unknown)(...args) }
+    // The shim's index of the root's names (root-index.ts) is written beside the app's calls, and is not one of them.
+    recording[member] = (...args: unknown[]) => { if (!String(args[0]).startsWith('.orivon-shim-root')) calls.push({ member, args }); return (run as (...a: unknown[]) => unknown)(...args) }
   }
   ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({ [SYNCHRONOUS]: { fs: recording } } as unknown as Orivon)
   return calls
@@ -349,7 +350,7 @@ describe('the Worker-only *Sync calls, over the synchronous twin', () => {
 
   it('mkdtempSync appends six random characters and creates it through the twin', async () => {
     const created: string[] = []
-    installSyncTwin({ mkdir: (path: string) => { created.push(path) } })
+    installSyncTwin({ mkdir: (path: string) => { if (!path.startsWith('.orivon-shim-root')) created.push(path) }, writeFile: () => {} })
     const fs = await import('../fs.js')
     const path = fs.mkdtempSync('orivon-')
     expect(path.startsWith('orivon-')).toBe(true)
@@ -464,7 +465,7 @@ describe('every *Sync export creates os.tmpdir() on first use, like the async tw
 
 describe("on the page, whose synchronous twin has the path-based members and no `open`", () => {
   const page = (): Array<{ member: string, args: unknown[] }> => installSyncTwin({
-    stat: () => ({ size: 3, isFile: true, isDirectory: false, mtimeMs: 0 }),
+    stat: (path: string) => ({ size: 3, isFile: !/(^|\/)d$/.test(path), isDirectory: /(^|\/)d$/.test(path), mtimeMs: 0 }),
     readFile: () => new Uint8Array([1, 2, 3]),
     writeFile: () => {}, mkdir: () => {}, readdir: () => ['a'], rm: () => {}, rename: () => {}
   })
@@ -481,17 +482,16 @@ describe("on the page, whose synchronous twin has the path-based members and no 
     fs.renameSync('d/f', 'd/h')
     fs.rmSync('d', { recursive: true })
 
-    // `mkdir` with `recursive` first probes for the folders it will make, to answer the first one; copyFileSync looks at both ends first: the source and the destination.
-    expect(calls.map((c) => c.member)).toEqual(['stat', 'mkdir', 'writeFile', 'stat', 'stat', 'readFile', 'writeFile', 'stat', 'readdir', 'rename', 'rm'])
+    // `mkdir` with `recursive` first probes for the folders it will make, to answer the first one; writeFileSync looks at the folder above, which the host would make; copyFileSync looks at both ends.
+    expect(calls.map((c) => c.member)).toEqual(['stat', 'mkdir', 'stat', 'writeFile', 'stat', 'stat', 'readFile', 'writeFile', 'stat', 'readdir', 'rename', 'rm'])
   })
 
-  it('refuses a handle-based call by name, as an unsupported error and not a bare TypeError', async () => {
+  it('runs the handle-based calls over the path-based members (page-files.ts)', async () => {
     page()
     const fs = await import('../fs.js')
-    for (const run of [() => fs.openSync('f', 'r'), () => fs.writeFileSync('f', 'x', { flag: 'a' }), () => fs.appendFileSync('f', 'x')]) {
-      expect(run).toThrow(expect.objectContaining({ code: 'ERR_ORIVON_FS_SYNC_UNSUPPORTED' }))
-      expect(run).toThrow(/forked child or a worker_threads.Worker/)
-    }
+    expect(() => fs.closeSync(fs.openSync('f', 'r'))).not.toThrow()
+    expect(() => fs.writeFileSync('f', 'x', { flag: 'a' })).not.toThrow()
+    expect(() => fs.appendFileSync('f', 'x')).not.toThrow()
   })
 
   it('answers existsSync with a stat, never a whole-file read', async () => {

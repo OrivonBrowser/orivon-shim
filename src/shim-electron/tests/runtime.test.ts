@@ -128,10 +128,10 @@ describe('createElectronRuntime', () => {
     expect({} instanceof WebContentsView).toBe(false)
   })
 
-  it('a name Electron does not have reads as a function that throws by that name; then and __esModule read undefined', async () => {
+  it('a name Electron does not have reads undefined, and the module is what `await` answers', async () => {
     const electron = createElectronRuntime(boot().env, FAKE_FACTORIES).require('electron') as ElectronModule
-    expect(typeof electron.someLaterApi).toBe('function')
-    expect(thrown(() => electron.someLaterApi())).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'someLaterApi' })
+    expect(electron.someLaterApi).toBeUndefined()
+    expect('someLaterApi' in electron).toBe(false)
     expect(electron.then).toBeUndefined()
     expect(electron.__esModule).toBeUndefined()
     expect(await Promise.resolve(electron)).toBe(electron)

@@ -37,9 +37,9 @@ export function literal (word: ShellNode | null | undefined): string | undefined
   return text
 }
 
-const word = (value: string): ShellNode => ({ type: 'Word', parts: [{ type: 'SingleQuoted', value }] })
+export const word = (value: string): ShellNode => ({ type: 'Word', parts: [{ type: 'SingleQuoted', value }] })
 
-function eachNode (value: unknown, visit: (node: ShellNode) => void): void {
+export function eachNode (value: unknown, visit: (node: ShellNode) => void): void {
   if (Array.isArray(value)) for (const item of value) eachNode(item, visit)
   else if (value !== null && typeof value === 'object') {
     if (typeof (value as ShellNode).type === 'string') visit(value as ShellNode)
@@ -58,7 +58,7 @@ function rewritePaths (ast: ShellNode): void {
   })
 }
 
-function redirect (node: ShellNode): { fd: number, operator: string, target: string | undefined } {
+export function redirect (node: ShellNode): { fd: number, operator: string, target: string | undefined } {
   const operator = node.operator as string
   return { fd: (node.fd as number | null) ?? (operator.startsWith('<') ? 0 : 1), operator, target: node.target.type === 'Word' ? literal(node.target as ShellNode) : undefined }
 }
