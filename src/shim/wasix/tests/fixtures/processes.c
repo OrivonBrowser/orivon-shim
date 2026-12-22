@@ -163,6 +163,25 @@ int main(int argc, char **argv) {
     say("execvp", errno);
     return 1;
   }
+  if (!strcmp(mode, "handles")) {
+    // The older call: piped descriptors come back as the caller's lowest numbers, and a descriptor whose seek right was
+    // dropped is refused.
+    char args[] = "x\nchild\nexit\n0";
+    __wasi_process_handles_t handles;
+    say("spawn", __wasi_proc_spawn(self, 0, args, "", __WASI_STDIO_MODE_PIPED, __WASI_STDIO_MODE_PIPED, __WASI_STDIO_MODE_PIPED, ".", &handles));
+    unsigned char *raw = (unsigned char *)&handles;
+    int lowest = dup(0);
+    close(lowest);
+    printf("ends=%d %d %d lowest=%d\n", *(int *)(raw + 8), *(int *)(raw + 16), *(int *)(raw + 24), lowest);
+    write_file("rights.tmp", "abc");
+    int fd = open("rights.tmp", O_RDONLY);
+    __wasi_fdstat_t stat;
+    say("stat", __wasi_fd_fdstat_get(fd, &stat));
+    say("drop", __wasi_fd_fdstat_set_rights(fd, stat.fs_rights_base & ~(__WASI_RIGHTS_FD_SEEK | __WASI_RIGHTS_FD_TELL), 0));
+    say("seek", lseek(fd, 0, SEEK_SET) < 0 ? errno : 0);
+    say("regrow", __wasi_fd_fdstat_set_rights(fd, stat.fs_rights_base, 0));
+    return 0;
+  }
   if (!strcmp(mode, "wait")) {
     char *av[] = {"x", "child", "sleep", NULL};
     char *av3[] = {(char *)self, "child", "grandchild", NULL};
@@ -175,9 +194,8 @@ int main(int argc, char **argv) {
     status_of("child", pid);
     say("again", waitpid(pid, &status, 0) < 0 ? errno : 0);
     spawn(&pid, self, NULL, av, environ);
-    // Waits although asked not to, as it does under Wasmer.
-    say("nohang-any-is-child", waitpid(-1, &status, WNOHANG) == pid);
-    spawn(&pid, self, NULL, av, environ);
+    // Nothing has ended yet: asked not to wait, it answers 0, as POSIX says.
+    say("nohang-any", (int)waitpid(-1, &status, WNOHANG));
     say("any-is-child", waitpid(-1, &status, 0) == pid);
     spawn(&pid, self, NULL, av, environ);
     say("zero-is-child", waitpid(0, &status, 0) == pid);

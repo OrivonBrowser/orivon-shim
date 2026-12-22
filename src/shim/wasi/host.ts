@@ -38,6 +38,8 @@ export interface WasiHostOptions {
   readonly syncStderr?: SyncSink
   /** What a synchronous module's file calls reach. Without it, each refuses with NOSYS and a console line. */
   readonly syncFs?: SyncWasiFs
+  /** Whether a listing starts with `.` and `..`, as POSIX readdir, wasmtime and Wasmer do. Default true; Node's lists neither. */
+  readonly listsItself?: boolean
 }
 
 export interface WasiHost {
@@ -102,7 +104,7 @@ export function createWasiHost (options: WasiHostOptions): WasiHost {
   }
 
   const families: ImportFamily[] = [
-    environmentFunctions(ctx), fdFunctions(ctx), directoryFunctions(ctx), pathFunctions(ctx), refusedFunctions(ctx)
+    environmentFunctions(ctx), fdFunctions(ctx), directoryFunctions(ctx, options.listsItself ?? true), pathFunctions(ctx), refusedFunctions(ctx)
   ]
   const functions: Record<string, WasiFunction> = {}
   const suspending = new Set<string>()

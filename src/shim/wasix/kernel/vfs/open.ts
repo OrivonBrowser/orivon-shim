@@ -9,6 +9,7 @@ import { DeviceFile } from './devices.js'
 import { DIRECTORY_RIGHTS } from './directory.js'
 import { fail, isErrno } from './errno.js'
 import { BytesFile, RegularFile } from './file.js'
+import { Freshness, freshnessOf } from './fresh.js'
 import { ask, openHandleAt, statIfPresent } from './host.js'
 import { targetOf } from './links.js'
 import { intoExpected } from './names.js'
@@ -25,7 +26,7 @@ export interface OpenRequest {
   readonly fdflags: number
 }
 
-export async function openPath (vfs: Vfs, call: Call, request: OpenRequest): Promise<OpenFile> {
+export async function openPath (vfs: Vfs, call: Call | undefined, request: OpenRequest): Promise<OpenFile> {
   const exclusive = (request.oflags & Oflags.CREAT) !== 0 && (request.oflags & Oflags.EXCL) !== 0
   const follow = request.follow && !exclusive
   return await vfs.at(request.base, request.path, follow, async (found) => {
@@ -35,7 +36,7 @@ export async function openPath (vfs: Vfs, call: Call, request: OpenRequest): Pro
 }
 
 /** Undefined when the file turned out to be a link to follow. */
-async function openFound (vfs: Vfs, call: Call, request: OpenRequest, found: Found, follow: boolean): Promise<OpenFile | undefined> {
+async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest, found: Found, follow: boolean): Promise<OpenFile | undefined> {
   const { oflags, fdflags } = request
   const { place, path, trailingSlash } = found
   const creat = (oflags & Oflags.CREAT) !== 0
@@ -62,18 +63,18 @@ async function openFound (vfs: Vfs, call: Call, request: OpenRequest, found: Fou
     case 'device': {
       notDirectory()
       const fd = place.name === 'stdin' ? 0 : place.name === 'stdout' ? 1 : place.name === 'stderr' ? 2 : undefined
-      if (fd !== undefined) return call.process.fds.need(fd).file
+      if (fd !== undefined) return call?.process.fds.need(fd).file ?? fail('ENXIO')
       if (place.name === 'tty') return terminalOf(call)
       return new DeviceFile(place.name, fdflags, rights)
     }
     case 'descriptor': {
-      const descriptor = call.process.fds.get(place.fd) ?? fail('ENOENT')
+      const descriptor = call?.process.fds.get(place.fd) ?? fail('ENOENT')
       return descriptor.file
     }
     case 'exe': {
       notDirectory()
       if (write) fail('EACCES')
-      return new BytesFile(call.process.program.bytes, inodeFor(path), fdflags, rights)
+      return new BytesFile(call?.process.program.bytes ?? fail('ENOENT'), inodeFor(path), fdflags, rights)
     }
     case 'none': return fail('ENOENT')
     case 'memory': {
@@ -113,6 +114,14 @@ async function openFound (vfs: Vfs, call: Call, request: OpenRequest, found: Fou
     if (follow && await targetOf(key, stat) !== undefined) return undefined
     if (!stat.isDirectory) fail('ENOTDIR')
     return directory()
+  }
+
+  const served = await vfs.servedAt(path, key, call)
+  if (served !== undefined) {
+    // The site's files are read and never changed through a program.
+    if (exclusive) fail('EEXIST')
+    if (write) fail('EROFS')
+    return new BytesFile(served, inodeFor(path), fdflags, rights)
   }
 
   let handle: FileHandle
@@ -164,11 +173,16 @@ async function openFound (vfs: Vfs, call: Call, request: OpenRequest, found: Fou
     }
     vfs.rootNames.meet(key)
   }
-  return new RegularFile(handle, vfs.nodes.of(key), fdflags, rights, seen)
+  // With no call the host reads the file itself, once: a library being looked for.
+  const fresh = call === undefined ? new Freshness() : freshnessOf(call.kernel)
+  // What opening found is news to the other open files, and what this one holds starts here.
+  fresh.heard()
+  return new RegularFile(handle, vfs.nodes.of(key), fdflags, rights, fresh, seen)
 }
 
 /** `/dev/tty`: the terminal where the program has one, and otherwise its output, so what it writes there is seen. */
-function terminalOf (call: Call): OpenFile {
+function terminalOf (call: Call | undefined): OpenFile {
+  if (call === undefined) return fail('ENXIO')
   const standard = [0, 1, 2].map((fd) => call.process.fds.get(fd)?.file)
   return standard.find((file) => file?.kind === 'terminal') ?? call.process.fds.need(1).file
 }

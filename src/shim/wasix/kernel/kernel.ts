@@ -15,6 +15,7 @@ import { LEAVE_MS, LIMITS, REWAKE_MS } from './limits.js'
 import { createMemory, KernelProcess, KernelThread } from './process.js'
 import { findProgram } from './programs/index.js'
 import { providers } from './providers.js'
+import { answered, freshnessOf } from './vfs/fresh.js'
 import { deliver, SIGABRT, SIGCHLD, SIGKILL } from './signals.js'
 import { InputStream, OutputStream } from './stream.js'
 import { WorkerPool } from './workers.js'
@@ -211,7 +212,10 @@ class FamilyKernel implements RunningKernel {
     const settle = (result: number | typeof NEVER): void => {
       this.options.trace?.(describe(thread, pending, result))
       // A thread that ended meanwhile has been answered by its end.
-      if (result !== NEVER && !thread.ended) thread.channel.answer(result)
+      if (result !== NEVER && !thread.ended) {
+        answered(this.#callOf(thread), pending.name, pending.args, result)
+        thread.channel.answer(result)
+      }
     }
     if (answerer === undefined) {
       this.#warnOnce(pending.name, 'nothing here answers it, so it fails with ENOSYS')
@@ -361,10 +365,12 @@ class FamilyKernel implements RunningKernel {
   }
 
   sendSignal (process: Process, signal: number, thread?: Thread): void {
+    // A signal is news a program may act on without asking for anything.
+    freshnessOf(this).heard()
     deliver(this, process, signal, thread)
   }
 
-  async loadProgram (name: string, options: { readonly cwd: string, readonly searchPath?: string | undefined, readonly args: readonly string[] }): ReturnType<Kernel['loadProgram']> {
+  async loadProgram (name: string, options: { readonly cwd: string, readonly searchPath?: string | undefined, readonly args: readonly string[], readonly call?: Call | undefined }): ReturnType<Kernel['loadProgram']> {
     return await findProgram(this, name, options)
   }
 }

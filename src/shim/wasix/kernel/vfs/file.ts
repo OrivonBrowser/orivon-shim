@@ -7,6 +7,7 @@ import { msToNs } from '../../../wasi/time.js'
 import type { Call } from '../types.js'
 import { fail } from './errno.js'
 import { FILES_DEVICE, Filetypes, type FullFilestat } from './filestat.js'
+import type { Freshness, Stamp } from './fresh.js'
 import { ask } from './host.js'
 import { type Node, timesOf } from './nodes.js'
 import { Positioned } from './positioned.js'
@@ -16,23 +17,65 @@ export function fileStatOf (node: Node | undefined, ino: bigint, stat: FileStat,
   return { dev: FILES_DEVICE, ino, filetype: Filetypes.REGULAR_FILE, nlink, size: BigInt(stat.size), ...times, mtimNs: times.mtimNs }
 }
 
+/**
+ * How much a read that goes on from the last one asks for, so that a program reading a line at a time does not cross to the
+ * store for each. A read answering less than this was at the end of the file.
+ */
+export const READ_AHEAD = 1 << 16
+
+interface Ahead {
+  readonly start: number
+  readonly data: Uint8Array
+  /** True where `data` ends at the end of the file. */
+  readonly ended: boolean
+  readonly stamp: Stamp
+}
+
 export class RegularFile extends Positioned {
   readonly kind = 'file'
   readonly filetype = Filetypes.REGULAR_FILE
   readonly node: Node
   readonly #handle: FileHandle
-  /** What opening saw, which answers the `fstat` that follows it, until the kernel changes the file. */
-  #seen: { readonly stat: FileStat, readonly changes: number } | undefined
+  readonly #fresh: Freshness
+  #ahead: Ahead | undefined
+  /** Where the last read ended: a read from there goes on. */
+  #next = 0
+  /** The last stat of the handle; what opening saw answers the `fstat` that follows it. */
+  #seen: { readonly stat: FileStat, readonly stamp: Stamp } | undefined
 
-  constructor (handle: FileHandle, node: Node, flags: number, rightsBase: bigint, seen?: FileStat) {
+  constructor (handle: FileHandle, node: Node, flags: number, rightsBase: bigint, fresh: Freshness, seen?: FileStat) {
     super(flags, rightsBase)
     this.#handle = handle
     this.node = node
-    this.#seen = seen === undefined ? undefined : { stat: seen, changes: node.changes }
+    this.#fresh = fresh
+    this.#seen = seen === undefined ? undefined : { stat: seen, stamp: fresh.stamp(node.changes) }
   }
 
   protected async fetch (offset: number, max: number): Promise<Uint8Array> {
-    return await ask(async () => await this.#handle.read({ position: offset, length: max }))
+    const held = this.#heldFrom(offset, max)
+    if (held !== undefined) {
+      this.#next = offset + held.length
+      return held
+    }
+    const length = offset === this.#next && max < READ_AHEAD ? READ_AHEAD : max
+    const changes = this.node.changes
+    const data = await ask(async () => await this.#handle.read({ position: offset, length }))
+    this.#fresh.heard()
+    this.#ahead = length > READ_AHEAD ? undefined : { start: offset, data, ended: data.length < length, stamp: this.#fresh.stamp(changes) }
+    const answer = data.subarray(0, max)
+    this.#next = offset + answer.length
+    return answer
+  }
+
+  /** The bytes of a read that what was read before still answers whole. */
+  #heldFrom (offset: number, max: number): Uint8Array | undefined {
+    const ahead = this.#ahead
+    // A file opened to read through to the store's own copy is asked each time.
+    if (ahead === undefined || (this.flags & SYNC_FDFLAGS) !== 0 || !this.#fresh.holds(ahead.stamp, this.node.changes)) return undefined
+    const skip = offset - ahead.start
+    const left = ahead.data.length - skip
+    if (skip < 0 || left < 0 || (left < max && !ahead.ended)) return undefined
+    return ahead.data.subarray(skip, skip + max)
   }
 
   protected async store (offset: number, data: Uint8Array, append: boolean): Promise<{ written: number, end: number }> {
@@ -51,6 +94,8 @@ export class RegularFile extends Positioned {
       if (wrote <= 0) break
       written += wrote
     }
+    // Again, for a read that was on its way while this wrote.
+    this.node.changes++
     if (written === 0) fail('EIO')
     if ((this.flags & (SYNC_FDFLAGS | Fdflags.DSYNC)) !== 0) await this.sync()
     return { written, end: offset + written }
@@ -58,8 +103,12 @@ export class RegularFile extends Positioned {
 
   async #hostStat (): Promise<FileStat> {
     const seen = this.#seen
-    this.#seen = undefined
-    return seen !== undefined && seen.changes === this.node.changes ? seen.stat : await this.current()
+    if (seen !== undefined && this.#fresh.holds(seen.stamp, this.node.changes)) return seen.stat
+    const changes = this.node.changes
+    const stat = await this.current()
+    this.#fresh.heard()
+    this.#seen = { stat, stamp: this.#fresh.stamp(changes) }
+    return stat
   }
 
   async size (): Promise<number> {
@@ -73,6 +122,7 @@ export class RegularFile extends Positioned {
   async setSize (length: number): Promise<void> {
     this.node.changes++
     await ask(async () => { await this.#handle.truncate(length) })
+    this.node.changes++
   }
 
   async sync (): Promise<void> {

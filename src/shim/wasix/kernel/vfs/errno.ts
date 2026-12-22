@@ -6,7 +6,7 @@ import { PathError } from '../../../wasi/fds.js'
 
 export type ErrnoName =
   | 'EACCES' | 'EBADF' | 'EBUSY' | 'EEXIST' | 'EFBIG' | 'EILSEQ' | 'EINVAL' | 'EIO' | 'EISDIR' | 'ELOOP' | 'ENAMETOOLONG'
-  | 'ENOENT' | 'ENOSPC' | 'ENOTDIR' | 'ENOTEMPTY' | 'ENOTSUP' | 'ENXIO' | 'EPERM' | 'ERANGE' | 'ESPIPE' | 'EXDEV'
+  | 'ENOENT' | 'ENOSPC' | 'ENOTDIR' | 'ENOTEMPTY' | 'ENOTSUP' | 'ENXIO' | 'EPERM' | 'ERANGE' | 'EROFS' | 'ESPIPE' | 'EXDEV'
 
 export function errnoOf (name: ErrnoName): number {
   return errnoFor({ code: name })
