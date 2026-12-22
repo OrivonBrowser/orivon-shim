@@ -33,7 +33,7 @@ function specifiersOf (source: string, mask: string): string[] {
   return found
 }
 
-function fileAt (path: string): string | undefined {
+export function fileAt (path: string): string | undefined {
   // TypeScript writes `./x.js` for `./x.ts`.
   const bases = /\.[cm]?js$/.test(path) ? [path, path.replace(/js$/, 'ts')] : [path]
   for (const base of bases) {

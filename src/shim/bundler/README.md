@@ -126,6 +126,14 @@ it is the `Database` function itself, as the package's `module.exports = Databas
   is listed before `orivonShimPlugin()`: esbuild runs the `onLoad` callbacks in plugin order and the first to return
   contents takes the file, and with it the notice.
 
+## A forked module is bundled for the child
+
+A `fork` of a file the build can read (a literal path, `__dirname` or `import.meta.dirname` joins, `require.resolve`,
+`new URL(..., import.meta.url)`, or a constant holding one) is built as an ES module under `orivon-child/` beside the
+output ([`child-modules.ts`](child-modules.ts)); list each in the manifest's `assets` (the `children` option gives
+them). `forks` names the files a program forks by a path it makes as it runs, and `forks: false` leaves every child to
+a build tool that bundles them itself. A build with `dirname` (an Electron app's) makes none.
+
 ## A Node program gets the Node build of a package
 
 A package with a Node build and a browser build (`axios`, `node-fetch` 2, `agentkeepalive`, `ws`, `debug`, `uuid`)

@@ -86,6 +86,17 @@ export interface ShimPluginOptions {
      * stand-ins of the build that ran last, in order of file and line. In the app's own files both stay build errors.
      */
     readonly standIns?: StandIn[];
+    /**
+     * A `fork` of a file the build can read is bundled beside the output, under `orivon-child/`, for the site to list in
+     * its manifest (child-modules.ts). `false` leaves every child to the build that uses the plugin, where it bundles them
+     * itself; a list names, against the app's folder, the files a program forks by a path it makes only as it runs.
+     */
+    readonly forks?: false | readonly string[];
+    /** Given a list, the plugin fills it with each child bundle it wrote: its name below the output, and its path. */
+    readonly children?: Array<{
+        readonly name: string;
+        readonly path: string;
+    }>;
 }
 export declare function orivonShimPlugin(options?: ShimPluginOptions): Plugin;
 export {};
