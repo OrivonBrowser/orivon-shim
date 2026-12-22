@@ -483,11 +483,15 @@ export function socketOptionsFrom (options: ConnectTarget, dial: NetDialFn): Soc
 
 /** net.connect()/net.createConnection(): construct a Socket and connect it in one call, with Node's overloads, its `timeout` option and its `blockList`. */
 export function createConnectFactory (dial: NetDialFn): (...args: readonly unknown[]) => Socket {
-  return function connect (...args: readonly unknown[]): Socket {
+  const made = function connect (...args: readonly unknown[]): Socket {
     const { options, callback } = normalizeConnectArgs(args)
     // Not part of `socketOptionsFrom`: a TLS socket is built from the same options and takes no list, as in Node.
     const socket = new Socket({ ...socketOptionsFrom(options, dial), blockList: options.blockList })
     if (typeof options.timeout === 'number') socket.setTimeout(options.timeout)
     return socket.connect(options, callback)
   }
+  return Object.defineProperty(made, 'name', { value: 'connect' })
 }
+
+// Node's name, whatever a bundler calls the class beside another module's.
+Object.defineProperty(Socket, 'name', { value: 'Socket' })

@@ -29,8 +29,7 @@ type Message =
 interface Ask { readonly t: 'connect', readonly key: string, readonly id: string }
 
 interface Locks {
-  request: (name: string, options: { ifAvailable?: boolean, signal?: AbortSignal }, callback: (lock: unknown) => unknown) => Promise<unknown>
-  query: () => Promise<{ held?: Array<{ name?: string }> }>
+  request: (name: string, options: { mode?: 'shared', ifAvailable?: boolean, signal?: AbortSignal }, callback: (lock: unknown) => unknown) => Promise<unknown>
 }
 
 const locks = (): Locks | undefined => (globalThis as { navigator?: { locks?: Locks } }).navigator?.locks
@@ -54,11 +53,21 @@ async function hold (name: string): Promise<(() => void) | null> {
   })
 }
 
+/** Whether a part holds `name`: a shared ask is refused exactly while it is held, on every platform. */
 async function isHeld (name: string): Promise<boolean> {
   const all = locks()
   if (all === undefined) return true
-  const state = await all.query()
-  return (state.held ?? []).some((lock) => lock.name === name)
+  let held = false
+  await all.request(name, { mode: 'shared', ifAvailable: true }, (lock) => { held = lock === null })
+  return held
+}
+
+/** `hold`, asked once more when refused: a connect's `isHeld` may have had the name for an instant. */
+async function claim (name: string): Promise<(() => void) | null> {
+  const release = await hold(name)
+  if (release !== null) return release
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  return await hold(name)
 }
 
 const serverLock = (key: string): string => `${REGISTRY}:server:${key}`
@@ -208,7 +217,7 @@ function registryChannel (): BroadcastChannel {
 /** Takes `key` as a server, or `null` when a server of this app holds it. */
 export async function register (key: string): Promise<LocalRegistration | null> {
   if (owned.has(key)) return null
-  const release = await hold(serverLock(key))
+  const release = await claim(serverLock(key))
   if (release === null) return null
   if (owned.has(key)) { release(); return null }
   registryChannel()

@@ -336,3 +336,6 @@ export class Socket extends EventEmitter {
     options.dropSourceSpecificMembership(this.optionState(), sourceAddress, groupAddress)
   }
 }
+
+// Node's name, whatever a bundler calls the class beside `net`'s.
+Object.defineProperty(Socket, 'name', { value: 'Socket' })

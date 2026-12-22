@@ -334,11 +334,15 @@ export class Server extends EventEmitter implements ListenerOwner {
 
 /** net.createServer([options][, connectionListener]) -- real Node's own overload: the options object is optional. */
 export function createServerFactory (listenFn: NetListenFn): (...args: readonly unknown[]) => Server {
-  return function createServer (...args: readonly unknown[]): Server {
+  const made = function createServer (...args: readonly unknown[]): Server {
     const [first, second] = args
     if (typeof first === 'function') return new Server(listenFn, {}, first as (socket: Socket) => void)
     const opts = (first as ServerOptions | undefined) ?? {}
     const listener = typeof second === 'function' ? second as (socket: Socket) => void : undefined
     return new Server(listenFn, opts, listener)
   }
+  // Node's names, whatever a bundler calls them beside another module's.
+  return Object.defineProperty(made, 'name', { value: 'createServer' })
 }
+
+Object.defineProperty(Server, 'name', { value: 'Server' })
