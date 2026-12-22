@@ -557,7 +557,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     if (!entry.webSecurity) beside.openToOtherOrigins?.(frame.global, entry.contents)
     // What the page's own `window.close()` closes is its window, as in Electron.
     const owner = entry.owner as BrowserWindowLike & { close?: () => void }
-    if (owner.close !== undefined) (frame.global as { close?: () => void }).close = () => { if (!entry.owner.isDestroyed()) owner.close?.() }
+    if (owner.close !== undefined) (frame.global as { close?: () => void }).close = () => { if ((entry.owner as { isDestroyed?: () => boolean }).isDestroyed?.() !== true) owner.close?.() }
     beside.pageRealm?.(frame.global, entry.contents)
     entry.join(frame)
     return { window: entry.owner, ipcRenderer: sideOf(entry.contents).ipcRenderer }

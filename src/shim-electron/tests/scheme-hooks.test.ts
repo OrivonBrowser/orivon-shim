@@ -72,15 +72,15 @@ describe('a page of the app', () => {
       heard.push([details.url, details.resourceType, details.webContentsId])
       answer({ cancel: details.url.endsWith('/blocked') })
     })
-    const realm = { fetch: async () => new Response('site'), location: { origin: 'https://site.test', href: 'https://site.test/a' } }
+    const realm = { fetch: async (_input?: unknown) => new Response('site'), location: { origin: 'https://site.test', href: 'https://site.test/a' } }
     const pages = createPageRequests({
       schemes: () => schemeTable(protocol),
       tab: () => ({ realm: realm as never, contents: { id: 3 } }),
       network: () => ({ hooks: () => webRequestHooks(webRequest), deps: {} as never })
     })
     pages.arm()
-    expect(await (await realm.fetch('app://h/one' as never)).text()).toBe('body')
-    await expect(realm.fetch('app://h/blocked' as never)).rejects.toThrow('net::ERR_BLOCKED_BY_CLIENT')
+    expect(await (await realm.fetch('app://h/one')).text()).toBe('body')
+    await expect(realm.fetch('app://h/blocked')).rejects.toThrow('net::ERR_BLOCKED_BY_CLIENT')
     expect(heard).toEqual([['app://h/one', 'xhr', 3], ['app://h/blocked', 'xhr', 3]])
   })
 
