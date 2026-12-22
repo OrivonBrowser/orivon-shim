@@ -1,0 +1,42 @@
+// What the parts of a guest share. A guest is a Worker that runs one thread of a program: it builds the program's
+// imports, instantiates its module over the shared memory, and calls its entry. A function that needs nobody else (a
+// clock, a random number, a futex, a stack switch) is answered here; every other one is a call to the kernel.
+
+import type { GuestMemory } from '../../wasi/memory.js'
+import type { AnyCallName } from '../abi.js'
+import type { GuestChannel } from '../channel.js'
+import type { RunMessage } from '../messages.js'
+
+export type ImportFunction = (...args: never[]) => unknown
+/** The functions one part answers without the kernel, by the name a program imports them under. */
+export type LocalFamily = (guest: Guest) => Readonly<Partial<Record<AnyCallName, ImportFunction | object>>>
+
+export interface Guest {
+  readonly run: RunMessage
+  readonly channel: GuestChannel
+  readonly memory: GuestMemory
+  /** The namespace the program is instantiated with. */
+  readonly wasm: typeof WebAssembly
+  /** Set once the module is instantiated, before its entry runs. */
+  instance: WebAssembly.Instance
+  /**
+   * Makes a kernel call and answers its errno. Before it returns, attends to what the kernel has flagged: it runs the
+   * program's signal handlers, brings its libraries level, or ends the program (and then never returns).
+   */
+  call (name: AnyCallName, ...args: ReadonlyArray<number | bigint>): number
+  /** Attends to the flags without a call: after a futex wait, and before a wait begins. */
+  attend (): void
+  /**
+   * Leaves the program for good, past any handler of its own: a WebAssembly trap, because a program's `catch_all` catches a
+   * JavaScript exception thrown through it and never a trap.
+   */
+  end (): never
+  /** Set by the part that answers it; called by `attend`. */
+  onSignals: (signals: readonly number[]) => void
+  onLibraries: () => void
+  /**
+   * Set by a function that unwound the program's stack (`fork`, `setjmp`, `longjmp`): what to do once the entry function has
+   * returned with its frames saved. It answers how to go on: `again` calls the entry once more to rewind, `left` ends here.
+   */
+  onUnwound: (() => 'again' | 'left') | undefined
+}

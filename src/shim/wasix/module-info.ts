@@ -1,0 +1,215 @@
+// What the host has to know of a program that `WebAssembly.Module` does not say: the limits of the memory and table it
+// imports, the type of each function, which globals can change, and what its dynamic-linking section asks for. Read
+// straight from the module's bytes; code and data are skipped. Plain data, so it crosses to a guest's Worker.
+
+export type ValueKind = 'i32' | 'i64' | 'f32' | 'f64' | 'v128' | 'ref'
+
+export interface FunctionType {
+  readonly parameters: readonly ValueKind[]
+  readonly results: readonly ValueKind[]
+}
+
+export interface Limits {
+  readonly minimum: number
+  readonly maximum: number | undefined
+  readonly shared: boolean
+}
+
+export type ImportInfo =
+  | { readonly module: string, readonly name: string, readonly kind: 'function', readonly type: number }
+  | { readonly module: string, readonly name: string, readonly kind: 'table' | 'memory', readonly limits: Limits }
+  | { readonly module: string, readonly name: string, readonly kind: 'global', readonly value: ValueKind, readonly mutable: boolean }
+  | { readonly module: string, readonly name: string, readonly kind: 'tag', readonly type: number }
+
+export interface ExportInfo {
+  readonly name: string
+  readonly kind: 'function' | 'table' | 'memory' | 'global' | 'tag'
+  /** Its index in that kind's space, imports first. */
+  readonly index: number
+}
+
+/** The `dylink.0` section: present on a library and on a main program that can load one. */
+export interface DynamicLinking {
+  readonly memorySize: number
+  /** A power of two, as the section writes it. */
+  readonly memoryAlignment: number
+  readonly tableSize: number
+  readonly tableAlignment: number
+  readonly needed: readonly string[]
+  readonly runtimePath: readonly string[]
+  /** Symbol flags of exports and imports that carry one (weak, thread-local, ...). */
+  readonly exportFlags: Readonly<Record<string, number>>
+  readonly importFlags: Readonly<Record<string, number>>
+}
+
+export interface ModuleInfo {
+  readonly types: readonly FunctionType[]
+  readonly imports: readonly ImportInfo[]
+  readonly exports: readonly ExportInfo[]
+  /** The type index of every function, imported ones first. */
+  readonly functions: readonly number[]
+  /** Every global, imported ones first. */
+  readonly globals: ReadonlyArray<{ readonly value: ValueKind, readonly mutable: boolean }>
+  readonly dynamic: DynamicLinking | undefined
+}
+
+export class MalformedModule extends Error {}
+
+const SECTION = { CUSTOM: 0, TYPE: 1, IMPORT: 2, FUNCTION: 3, GLOBAL: 6, EXPORT: 7 } as const
+const EXTERNAL_KINDS = ['function', 'table', 'memory', 'global', 'tag'] as const
+const DYLINK = { MEMORY: 1, NEEDED: 2, EXPORTS: 3, IMPORTS: 4, RUNTIME_PATH: 5 } as const
+const HEADER_SIZE = 8
+
+class Reader {
+  readonly bytes: Uint8Array
+  at: number
+  readonly end: number
+
+  constructor (bytes: Uint8Array, at: number, end: number) {
+    if (end > bytes.length) throw new MalformedModule('a section runs past the end of the module')
+    this.bytes = bytes
+    this.at = at
+    this.end = end
+  }
+
+  byte (): number {
+    if (this.at >= this.end) throw new MalformedModule('a section ends in the middle of a value')
+    return this.bytes[this.at++] as number
+  }
+
+  /** An unsigned LEB128 of up to 64 bits, as a number: a 64-bit limit past 2^53 loses its low bits, which no caller reads. */
+  unsigned (): number {
+    let value = 0
+    for (let scale = 1; ; scale *= 128) {
+      const byte = this.byte()
+      value += (byte & 0x7f) * scale
+      if ((byte & 0x80) === 0) return value
+    }
+  }
+
+  skipLeb (): void {
+    while ((this.byte() & 0x80) !== 0) continue
+  }
+
+  name (): string {
+    const length = this.unsigned()
+    const from = this.at
+    this.at += length
+    if (this.at > this.end) throw new MalformedModule('a name runs past the end of its section')
+    return new TextDecoder().decode(this.bytes.slice(from, this.at))
+  }
+
+  list<T> (read: () => T): T[] {
+    return Array.from({ length: this.unsigned() }, read)
+  }
+
+  value (): ValueKind {
+    const byte = this.byte()
+    switch (byte) {
+      case 0x7f: return 'i32'
+      case 0x7e: return 'i64'
+      case 0x7d: return 'f32'
+      case 0x7c: return 'f64'
+      case 0x7b: return 'v128'
+      // (ref null ht) and (ref ht) name their heap type after the byte.
+      case 0x63: case 0x64: this.skipLeb(); return 'ref'
+      default: return 'ref'
+    }
+  }
+
+  limits (): Limits {
+    const flags = this.byte()
+    const minimum = this.unsigned()
+    return { minimum, maximum: (flags & 1) !== 0 ? this.unsigned() : undefined, shared: (flags & 2) !== 0 }
+  }
+}
+
+function functionType (reader: Reader): FunctionType {
+  const form = reader.byte()
+  // A type in a recursive group or marked as a subtype wraps the function type; the compilers these programs come from emit neither.
+  if (form !== 0x60) throw new MalformedModule(`type form 0x${form.toString(16)} is not a function's`)
+  return { parameters: reader.list(() => reader.value()), results: reader.list(() => reader.value()) }
+}
+
+function importEntry (reader: Reader): ImportInfo {
+  const module = reader.name()
+  const name = reader.name()
+  switch (EXTERNAL_KINDS[reader.byte()]) {
+    case 'function': return { module, name, kind: 'function', type: reader.unsigned() }
+    case 'table': reader.value(); return { module, name, kind: 'table', limits: reader.limits() }
+    case 'memory': return { module, name, kind: 'memory', limits: reader.limits() }
+    case 'global': return { module, name, kind: 'global', value: reader.value(), mutable: reader.byte() === 1 }
+    case 'tag': reader.byte(); return { module, name, kind: 'tag', type: reader.unsigned() }
+    default: throw new MalformedModule(`the import ${module}.${name} is of no kind this host knows`)
+  }
+}
+
+/** Skips a constant expression: what a global starts as. */
+function skipExpression (reader: Reader): void {
+  for (;;) {
+    const opcode = reader.byte()
+    if (opcode === 0x0b) return
+    if (opcode === 0x43) reader.at += 4 // f32.const
+    else if (opcode === 0x44) reader.at += 8 // f64.const
+    else if (opcode === 0xfd) { reader.skipLeb(); reader.at += 16 } // v128.const
+    else if (opcode === 0x41 || opcode === 0x42 || opcode === 0x23 || opcode === 0xd0 || opcode === 0xd2) reader.skipLeb()
+    // Anything left is an extended-constant operator (i32.add and its like), which has no immediate.
+  }
+}
+
+function dynamicSection (reader: Reader): DynamicLinking {
+  let memory = { memorySize: 0, memoryAlignment: 0, tableSize: 0, tableAlignment: 0 }
+  let needed: string[] = []
+  let runtimePath: string[] = []
+  const exportFlags: Record<string, number> = {}
+  const importFlags: Record<string, number> = {}
+  while (reader.at < reader.end) {
+    const kind = reader.byte()
+    const size = reader.unsigned()
+    const end = reader.at + size
+    if (kind === DYLINK.MEMORY) memory = { memorySize: reader.unsigned(), memoryAlignment: reader.unsigned(), tableSize: reader.unsigned(), tableAlignment: reader.unsigned() }
+    else if (kind === DYLINK.NEEDED) needed = reader.list(() => reader.name())
+    else if (kind === DYLINK.EXPORTS) reader.list(() => { const name = reader.name(); exportFlags[name] = reader.unsigned() })
+    else if (kind === DYLINK.IMPORTS) reader.list(() => { const module = reader.name(); const name = reader.name(); importFlags[`${module}.${name}`] = reader.unsigned() })
+    else if (kind === DYLINK.RUNTIME_PATH) runtimePath = reader.list(() => reader.name())
+    reader.at = end
+  }
+  return { ...memory, needed, runtimePath, exportFlags, importFlags }
+}
+
+export function readModuleInfo (bytes: Uint8Array): ModuleInfo {
+  let types: FunctionType[] = []
+  let imports: ImportInfo[] = []
+  let exports: ExportInfo[] = []
+  let own: number[] = []
+  let ownGlobals: Array<{ value: ValueKind, mutable: boolean }> = []
+  let dynamic: DynamicLinking | undefined
+  const file = new Reader(bytes, HEADER_SIZE, bytes.length)
+  while (file.at < file.end) {
+    const id = file.byte()
+    const size = file.unsigned()
+    const reader = new Reader(bytes, file.at, file.at + size)
+    file.at = reader.end
+    if (id === SECTION.TYPE) types = reader.list(() => functionType(reader))
+    else if (id === SECTION.IMPORT) imports = reader.list(() => importEntry(reader))
+    else if (id === SECTION.FUNCTION) own = reader.list(() => reader.unsigned())
+    else if (id === SECTION.GLOBAL) {
+      ownGlobals = reader.list(() => {
+        const value = reader.value()
+        const mutable = reader.byte() === 1
+        skipExpression(reader)
+        return { value, mutable }
+      })
+    } else if (id === SECTION.EXPORT) {
+      exports = reader.list(() => {
+        const name = reader.name()
+        const kind = EXTERNAL_KINDS[reader.byte()]
+        if (kind === undefined) throw new MalformedModule(`the export ${name} is of no kind this host knows`)
+        return { name, kind, index: reader.unsigned() }
+      })
+    } else if (id === SECTION.CUSTOM && reader.name() === 'dylink.0') dynamic = dynamicSection(reader)
+  }
+  const functions = [...imports.flatMap((entry) => entry.kind === 'function' ? [entry.type] : []), ...own]
+  const globals = [...imports.flatMap((entry) => entry.kind === 'global' ? [{ value: entry.value, mutable: entry.mutable }] : []), ...ownGlobals]
+  return { types, imports, exports, functions, globals, dynamic }
+}
