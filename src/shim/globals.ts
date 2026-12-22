@@ -698,8 +698,9 @@ export function installGlobals (
   }
 
   function onPageError (event: { error?: unknown, message?: unknown, preventDefault: () => void }): void {
-    // A resource that failed to load is no ErrorEvent; a script of another origin's tells nothing of what it threw.
-    if (reporting || !('error' in event) || (event.error === null && event.message === 'Script error.')) return
+    // A resource that failed to load is no ErrorEvent. A null `error` is a thrown null only under Chromium's message for
+    // one: a ResizeObserver's loop notice, a page Worker's error and another origin's script carry null and threw nothing here.
+    if (reporting || !('error' in event) || (event.error === null && event.message !== 'Uncaught null')) return
     if (fatalException(event.error, false)) event.preventDefault()
   }
 
