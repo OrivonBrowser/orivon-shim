@@ -16,6 +16,8 @@ const SIGKILL = 9
 /** `__WASI_DISPOSITION_DEFAULT`. */
 const DISPOSITION_DEFAULT = 0
 const INTR = 27
+/** What the first thread's `pthread_self` is: it names the thread the process began with. */
+const FIRST_THREAD = 0x3fffffff
 
 /** Signals whose default action ends the program. */
 const FATAL: ReadonlySet<number> = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 24, 25, 26, 27, 29, 30, 31])
@@ -104,7 +106,8 @@ export const signalsFunctions: LocalFamily = (guest: Guest) => {
       const running = delivering.at(-1)
       const result = guest.call('thread_signal', tid, signal)
       // `abort` raising SIGABRT from inside a fatal signal's delivery, and coming back: the default action.
-      if (signal === SIGABRT && unsigned(tid) === guest.run.tid && running !== undefined && FATAL.has(running)) guest.call('$signal_exit', running)
+      const self = unsigned(tid) === guest.run.tid || (unsigned(tid) === FIRST_THREAD && guest.run.tid === guest.run.pid)
+      if (signal === SIGABRT && self && running !== undefined && FATAL.has(running)) guest.call('$signal_exit', running)
       return result
     },
     thread_sleep: (nanoseconds: bigint) => sleep(nanoseconds, (left) => guest.call('thread_sleep', left)),

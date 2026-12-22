@@ -6,8 +6,8 @@ import { deliver, setSignalTimer, signalFromProgram, SIGNAL_MOST } from '../sign
 import type { Call, CallFamily } from '../types.js'
 import { NEVER } from '../types.js'
 
-/** What `pthread_kill` passes for a process rather than a thread of it. */
-const THE_PROCESS = 0x3fffffff
+/** What the first thread's `pthread_self` is, which `raise` and `pthread_kill` pass: the process's first thread. */
+const FIRST_THREAD = 0x3fffffff
 /** `__WASI_DISPOSITION_IGNORE`. */
 const IGNORE = 1
 
@@ -52,7 +52,7 @@ export const signalsCalls: CallFamily = {
     const { process } = call
     const thread = process.threads.get(unsigned(tid))
     if (thread !== undefined) deliver(call.kernel, process, signal, thread)
-    else if (unsigned(tid) === THE_PROCESS) deliver(call.kernel, process, signal)
+    else if (unsigned(tid) === FIRST_THREAD) deliver(call.kernel, process, signal)
     return E.SUCCESS
   },
   proc_raise_interval: (call, signal: number, interval: bigint, repeat: number) => {

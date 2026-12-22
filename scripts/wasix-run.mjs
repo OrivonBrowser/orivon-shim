@@ -86,6 +86,8 @@ const write = (stream) => (data) => new Promise((resolve) => { stream.write(data
 process.stdout.on('error', () => process.exit(141))
 
 const { module, guestSource } = await bundledHarness()
+// In a terminal the program's own line editing and Ctrl-C are what run, so this one passes each key as it is typed.
+if (options.terminal !== undefined && process.stdin.isTTY) process.stdin.setRawMode(true)
 const result = await module.runProgram(new Uint8Array(readFileSync(file)), {
   ...options,
   guestSource,
