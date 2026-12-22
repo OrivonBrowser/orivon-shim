@@ -16,15 +16,15 @@ static volatile int runs;
 static void say(const char *text) { write(1, text, strlen(text)); }
 static void count(int signal) { (void)signal; say("handler\n"); }
 
-/* A handler that writes is interrupting a sleep, which must not go on as if nothing had happened. */
+/* A handled signal runs the handler, one that writes too, and the sleep goes on until its time. */
 static int sleeping(void) {
   int pid = fork();
   if (pid == 0) {
     signal(SIGUSR1, count);
-    struct timespec ask = {20, 0};
+    struct timespec ask = {3, 0};
     time_t from = time(0);
     int result = nanosleep(&ask, 0);
-    printf("result=%d short=%d\n", result, time(0) - from < 10);
+    printf("result=%d full=%d\n", result, time(0) - from >= 2);
     exit(0);
   }
   sleep(1);

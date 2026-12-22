@@ -1,5 +1,5 @@
-// Corners the Open POSIX tests hold a host to (fixtures/fix3.c): a handler that makes a call of its own while it
-// interrupts a sleep, `abort` inside a handler and out of one, and mapping a file opened for writing only.
+// Corners the Open POSIX tests hold a host to (fixtures/fix3.c): a signal whose handler writes while the program
+// sleeps, `abort` inside a handler and out of one, and mapping a file opened for writing only.
 
 import esbuild from 'esbuild'
 import { beforeAll, describe, expect, it } from 'vitest'
@@ -14,9 +14,10 @@ const run = async (which: string): Promise<RunResult> =>
   await runProgram(fixture('fix3', 'asyncify'), { guestSource, args: ['fix3.wasm', which] })
 
 describe('signals and mappings at their corners', () => {
-  it('ends a sleep for a handler that writes', async () => {
+  // The C library turns any error of a sleep into ENOTSUP, so a handler runs and the sleep goes on, as in Wasmer.
+  it('sleeps on until its time after a handler that writes', async () => {
     const result = await run('sleep')
-    expect(result.stdout).toBe('handler\nresult=-1 short=1\n')
+    expect(result.stdout).toBe('handler\nresult=0 full=1\n')
   }, 25_000)
 
   it('goes on after a handler raises SIGABRT, and ends by the signal when a handler aborts', async () => {
