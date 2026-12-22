@@ -75,7 +75,9 @@ export function createLinker (toolkit: Toolkit, host: LinkHost): Linker {
 
   const fill = (record: Record_, getters: ReadonlyMap<string, () => unknown>): void => {
     if (Object.isFrozen(record.getters)) return
+    // orivon:locked-global -- a module namespace the linker made, never a page global
     for (const name of [...getters.keys()].sort()) Reflect.defineProperty(record.namespace, name, { enumerable: true, get: getters.get(name) as () => unknown })
+    // orivon:locked-global -- a module namespace the linker made, never a page global
     Reflect.defineProperty(record.namespace, Symbol.toStringTag, { value: 'Module' })
     Object.preventExtensions(record.namespace)
     Object.freeze(record.getters)

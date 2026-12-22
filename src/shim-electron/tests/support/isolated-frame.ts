@@ -69,6 +69,7 @@ export function openIsolatedFrames (tab: HeldPage, pages: HeldPage[]): IsolatedF
     // A port of Node's keeps the process open, which a page's does not.
     class Channel { constructor () { const made = new NodeChannel(); made.port1.unref(); made.port2.unref(); return made } }
     Object.assign(frame.view, { MessageChannel: Channel, fetch, reportError: (error: unknown) => { frames.errors.push(error) } })
+    // orivon:locked-global -- the window of a test DOM's frame; configurable
     Object.defineProperty(frame.view, 'parent', {
       configurable: true,
       value: {

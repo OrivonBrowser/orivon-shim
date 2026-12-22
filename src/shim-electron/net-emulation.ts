@@ -57,6 +57,7 @@ function paced (answer: Response, rate: number): Response {
     }
   }))
   const out = new Response(body, { status: answer.status, statusText: answer.statusText, headers: answer.headers })
+  // orivon:locked-global -- `out` is the `Response` an app is handed, never a page global; configurable
   for (const key of ['url', 'redirected', 'type'] as const) Object.defineProperty(out, key, { value: answer[key], configurable: true })
   return out
 }

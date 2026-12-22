@@ -133,14 +133,17 @@ describe('a pointer pressed in an isolated page', () => {
     await new Promise((resolve) => { setTimeout(resolve, 150) })
     expect([heard.mock.calls.length, BrowserWindow.getFocusedWindow() === two]).toEqual([0, false])
     const frame = [...tab.document.querySelectorAll('iframe')].at(-1) as HTMLElement
+    // orivon:locked-global -- a test DOM's document
     Object.defineProperty(tab.document, 'activeElement', { configurable: true, get: () => frame })
     await say({ say: 'pressed' })
     expect([tabFocus() === frame, BrowserWindow.getFocusedWindow() === two, heard.mock.calls.length]).toEqual([true, true, 1])
 
     // The tab may name another frame as the one with the keyboard: then a press somewhere, with the pointer over this frame, is one in it.
+    // orivon:locked-global -- a test DOM's document
     Object.defineProperty(tab.document, 'activeElement', { configurable: true, get: () => null })
     window.focus()
     let [isActive, over] = [true, false]
+    // orivon:locked-global -- a test DOM's navigator
     Object.defineProperty(tab.view.navigator, 'userActivation', { configurable: true, get: () => ({ isActive }) })
     Object.defineProperty(frame, 'matches', { value: (selector: string) => selector === ':hover' && over })
     await say({ say: 'pressed' })
