@@ -109,7 +109,9 @@ const writeJson = (path, data) => { writeFileSync(path, JSON.stringify(Object.fr
 
 async function build (programs) {
   const results = readJson(join(OUT, 'build.json'))
-  await pool(programs.filter(p => p.dir !== undefined), async (program) => {
+  // One whose every configuration Wasmer ignores is not worth a compiler.
+  const wanted = programs.filter(p => p.dir !== undefined && p.configs.some(c => c.ignored === undefined))
+  await pool(wanted, async (program) => {
     rmSync(program.dir, { recursive: true, force: true })
     // An upstream program includes its neighbours, so it compiles where it is.
     const upstream = program.source.kind === 'upstream'
@@ -134,8 +136,8 @@ async function build (programs) {
     if (!ok) console.log(`BUILD FAILED ${program.id}\n${(result.stdout + result.stderr).slice(-800)}`)
   })
   writeJson(join(OUT, 'build.json'), results)
-  const built = programs.filter(p => results[p.id]?.ok === true).length
-  console.log(`built ${built} of ${programs.filter(p => p.dir !== undefined).length}; rust not built: ${programs.filter(p => p.rust).length}`)
+  const built = wanted.filter(p => results[p.id]?.ok === true).length
+  console.log(`built ${built} of ${wanted.length}; rust not built: ${programs.filter(p => p.rust).length}`)
 }
 
 /** The mounts and the command line of one configuration, as the harness sets them. */
