@@ -58,7 +58,10 @@ export class MalformedModule extends Error {}
 const SECTION = { CUSTOM: 0, TYPE: 1, IMPORT: 2, FUNCTION: 3, GLOBAL: 6, EXPORT: 7 } as const
 const EXTERNAL_KINDS = ['function', 'table', 'memory', 'global', 'tag'] as const
 const DYLINK = { MEMORY: 1, NEEDED: 2, EXPORTS: 3, IMPORTS: 4, RUNTIME_PATH: 5 } as const
-const HEADER_SIZE = 8
+/** `\0asm`, version 1: a core module, not a script or a component. */
+const HEADER = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]
+/** The most bytes a 64-bit number takes. */
+const LEB_BYTES = 10
 
 class Reader {
   readonly bytes: Uint8Array
@@ -80,11 +83,12 @@ class Reader {
   /** An unsigned LEB128 of up to 64 bits, as a number: a 64-bit limit past 2^53 loses its low bits, which no caller reads. */
   unsigned (): number {
     let value = 0
-    for (let scale = 1; ; scale *= 128) {
+    for (let index = 0, scale = 1; index < LEB_BYTES; index++, scale *= 128) {
       const byte = this.byte()
       value += (byte & 0x7f) * scale
       if ((byte & 0x80) === 0) return value
     }
+    throw new MalformedModule('a number is longer than 64 bits')
   }
 
   skipLeb (): void {
@@ -100,7 +104,10 @@ class Reader {
   }
 
   list<T> (read: () => T): T[] {
-    return Array.from({ length: this.unsigned() }, read)
+    const length = this.unsigned()
+    // Every item takes a byte or more, so a longer list is a lie, refused before anything is made for it.
+    if (length > this.end - this.at) throw new MalformedModule('a list is longer than its section')
+    return Array.from({ length }, read)
   }
 
   value (): ValueKind {
@@ -167,11 +174,13 @@ function dynamicSection (reader: Reader): DynamicLinking {
     const kind = reader.byte()
     const size = reader.unsigned()
     const end = reader.at + size
-    if (kind === DYLINK.MEMORY) memory = { memorySize: reader.unsigned(), memoryAlignment: reader.unsigned(), tableSize: reader.unsigned(), tableAlignment: reader.unsigned() }
-    else if (kind === DYLINK.NEEDED) needed = reader.list(() => reader.name())
-    else if (kind === DYLINK.EXPORTS) reader.list(() => { const name = reader.name(); exportFlags[name] = reader.unsigned() })
-    else if (kind === DYLINK.IMPORTS) reader.list(() => { const module = reader.name(); const name = reader.name(); importFlags[`${module}.${name}`] = reader.unsigned() })
-    else if (kind === DYLINK.RUNTIME_PATH) runtimePath = reader.list(() => reader.name())
+    if (end > reader.end) throw new MalformedModule('a dylink.0 part runs past its section')
+    const part = new Reader(reader.bytes, reader.at, end)
+    if (kind === DYLINK.MEMORY) memory = { memorySize: part.unsigned(), memoryAlignment: part.unsigned(), tableSize: part.unsigned(), tableAlignment: part.unsigned() }
+    else if (kind === DYLINK.NEEDED) needed = part.list(() => part.name())
+    else if (kind === DYLINK.EXPORTS) part.list(() => { const name = part.name(); exportFlags[name] = part.unsigned() })
+    else if (kind === DYLINK.IMPORTS) part.list(() => { const module = part.name(); const name = part.name(); importFlags[`${module}.${name}`] = part.unsigned() })
+    else if (kind === DYLINK.RUNTIME_PATH) runtimePath = part.list(() => part.name())
     reader.at = end
   }
   return { ...memory, needed, runtimePath, exportFlags, importFlags }
@@ -184,7 +193,8 @@ export function readModuleInfo (bytes: Uint8Array): ModuleInfo {
   let own: number[] = []
   let ownGlobals: Array<{ value: ValueKind, mutable: boolean }> = []
   let dynamic: DynamicLinking | undefined
-  const file = new Reader(bytes, HEADER_SIZE, bytes.length)
+  if (HEADER.some((byte, index) => bytes[index] !== byte)) throw new MalformedModule('these bytes are not a WebAssembly module')
+  const file = new Reader(bytes, HEADER.length, bytes.length)
   while (file.at < file.end) {
     const id = file.byte()
     const size = file.unsigned()

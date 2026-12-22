@@ -3,14 +3,11 @@
 import type { Guest, ImportFunction } from '../types.js'
 import { byteLength, makeCaller, type Signature, signatureKey, SIZE } from '../trampoline.js'
 import type { ScalarKind } from '../wasm-writer.js'
+import { closureSlotsOf } from './closure-slots.js'
 import { mustSuspend } from './contexts.js'
 import { Errno } from './errnos.js'
 import { linkOf, signaturesOf, stackPointerOf, tableOf } from './functions.js'
-
-/** wasm_value_type_t: the order the C library writes the kinds in. */
-export const VALUE_TYPES: readonly ScalarKind[] = ['i32', 'i64', 'f32', 'f64', 'v128']
-
-export const isKind = (value: ScalarKind | undefined): value is ScalarKind => value !== undefined
+import { VALUE_TYPES } from './value-types.js'
 
 const align = (bytes: number): number => Math.ceil(bytes / 16) * 16
 
@@ -116,7 +113,7 @@ export function dynamicCallFunctions (guest: Guest): { call_dynamic: ImportFunct
     const found = signaturesOf(guest).of(index)
     const type = found.state === 'found' ? found.type : undefined
     // What a slot holds stays, unless it is a closure or past the end, where the table may grow.
-    const cacheable = found.state !== 'absent' && guest.closureStore?.has(index) !== true
+    const cacheable = found.state !== 'absent' && !closureSlotsOf(guest).has(index)
     try {
       const bytes = guest.memory.bytes(info >>> 0, 6)
       const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length)

@@ -3,7 +3,7 @@
 // or under this host. The tests are not in this repository.
 //
 //   ORIVON_WASIX_TESTS=<wasm_tests folder> node scripts/wasix-suite.mjs --out <folder> \
-//     [--build] [--run wasmer|host] [--host <checkout>] [--only <area or area/name>]... [--jobs <n>]
+//     [--build] [--run wasmer|host] [--host <checkout>] [--only <area or area/name>]... [--jobs <n>] [--resume]
 //
 // The same folder variable may name musl's libc-test or the Open POSIX Test
 // Suite instead (`wasix-suite-upstream.mjs`); give each its own `--out`.
@@ -12,7 +12,8 @@
 // <folder>/build. `--run` writes <folder>/wasmer.json or host.json and prints
 // the failures: the command, the first difference, the end of stderr. `--run
 // host` uses `scripts/wasix-run.mjs` of this checkout, or of `--host`, and
-// counts only what `--run wasmer` passed. A Rust test is not built.
+// counts only what `--run wasmer` passed. A Rust test is not built. A run that
+// was cut off goes on with `--resume`, which leaves the recorded results.
 
 import { spawn } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -40,7 +41,8 @@ const { values: options } = parseArgs({
     host: { type: 'string' },
     out: { type: 'string' },
     only: { type: 'string', multiple: true },
-    jobs: { type: 'string' }
+    jobs: { type: 'string' },
+    resume: { type: 'boolean' }
   }
 })
 
@@ -111,7 +113,8 @@ async function build (programs) {
   const results = readJson(join(OUT, 'build.json'))
   // One whose every configuration Wasmer ignores is not worth a compiler.
   const wanted = programs.filter(p => p.dir !== undefined && p.configs.some(c => c.ignored === undefined))
-  await pool(wanted, async (program) => {
+  const left = options.resume === true ? wanted.filter(p => results[p.id] === undefined) : wanted
+  await pool(left, async (program) => {
     rmSync(program.dir, { recursive: true, force: true })
     // An upstream program includes its neighbours, so it compiles where it is.
     const upstream = program.source.kind === 'upstream'
@@ -133,6 +136,7 @@ async function build (programs) {
     const result = await execute(command, args, { cwd: program.dir, env, stdin: '', timeout: BUILD_TIMEOUT })
     const ok = result.code === 0 && existsSync(join(program.dir, 'main'))
     results[program.id] = ok ? { ok, ms: result.ms } : { ok, ms: result.ms, log: (result.stdout + result.stderr).slice(-KEPT) }
+    writeJson(join(OUT, 'build.json'), results)
     if (!ok) console.log(`BUILD FAILED ${program.id}\n${(result.stdout + result.stderr).slice(-800)}`)
   })
   writeJson(join(OUT, 'build.json'), results)
@@ -226,8 +230,10 @@ async function run (programs, target) {
   const results = readJson(file)
   const built = readJson(join(OUT, 'build.json'))
   const jobs = programs.flatMap(program => (program.configs ?? [undefined]).map(config => ({ program, config, id: config === undefined ? program.id : `${program.id}:${config.name}` })))
-  for (const id of Object.keys(results)) if (programs.some(p => id.startsWith(`${p.id}:`))) delete results[id]
-  await pool(jobs, async ({ program, config, id }) => {
+  if (options.resume !== true) for (const id of Object.keys(results)) if (programs.some(p => id.startsWith(`${p.id}:`))) delete results[id]
+  // Written after each program, so a run that is killed keeps what it measured.
+  const record = () => writeJson(file, results)
+  await pool(jobs.filter(j => results[j.id] === undefined), async ({ program, config, id }) => {
     const skip = skipReason(program, config, built)
     if (skip !== undefined) { results[id] = { status: 'skip', reason: skip }; return }
     if (!built[program.id].ok) { results[id] = { status: 'fail', reason: 'does not build' }; return }
@@ -258,9 +264,10 @@ async function run (programs, target) {
       results[id] = { status: 'fail', reason: `the suite could not run it: ${error.message}` }
     } finally {
       for (const dir of temporary) rmSync(dir, { recursive: true, force: true })
+      record()
     }
   })
-  writeJson(file, results)
+  record()
   report(target, results, jobs.map(j => j.id))
 }
 

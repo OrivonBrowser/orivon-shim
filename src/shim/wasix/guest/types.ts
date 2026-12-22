@@ -12,21 +12,7 @@ export type ImportFunction = (...args: never[]) => unknown
 /** The functions one part answers without the kernel, by the name a program imports them under. */
 export type LocalFamily = (guest: Guest) => Readonly<Partial<Record<AnyCallName, ImportFunction | object>>>
 
-/**
- * The table slots that are closures. Every thread of a program has its own table, so a program with several needs one
- * store that lays them out alike and tells each thread what a slot holds (local/closures.ts, `applyClosure`).
- */
-export interface ClosureStore {
-  /** A free slot, growing the table when there is none; undefined when the table cannot grow. */
-  allocate(): number | undefined
-  /** Makes a slot reusable. A slot that is not an allocated closure is left as it is. */
-  free(slot: number): void
-  /** Whether the slot is one set aside for closures, used or not. */
-  has(slot: number): boolean
-  /** Told after a closure is prepared, so the other threads can prepare theirs. */
-  prepared(slot: number, closure: ClosureDescription): void
-}
-
+/** A function made at run time: what it calls, with what, and its type. */
 export interface ClosureDescription {
   readonly backing: number
   readonly environment: number
@@ -63,8 +49,10 @@ export interface Guest {
    */
   table?: WebAssembly.Table
   stackPointer?: WebAssembly.Global
-  /** How closures are shared between the threads of one program. Undefined keeps them in this thread's table. */
-  closureStore?: ClosureStore
+  /** Puts a closure another thread prepared into this one's table. */
+  onClosure?: (slot: number, closure: ClosureDescription) => void
+  /** Records a closure this thread prepared, for every other thread; the types are read from the program's memory. */
+  publishClosure?: (slot: number, backing: number, environment: number, argumentsAt: number, argumentCount: number, resultsAt: number, resultCount: number) => void
   /**
    * Set by a function that unwound the program's stack (`fork`, `setjmp`, `longjmp`): what to do once the entry function has
    * returned with its frames saved. It answers how to go on: `again` calls the entry once more to rewind, `left` ends here.

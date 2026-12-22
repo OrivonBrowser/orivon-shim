@@ -3,6 +3,7 @@
 // becomes an event.
 
 import { unsigned } from '../../../wasi/memory.js'
+import { fromMonotonic, fromRealtime } from '../clock.js'
 import { E, fail } from '../errno.js'
 import type { Call, OpenFile } from '../types.js'
 
@@ -31,9 +32,8 @@ type Subscription =
 /** When a clock subscription fires, on `performance.now()`'s clock. A zero timeout is now, as for `poll`. */
 function deadline (clock: number, timeout: bigint, absolute: boolean): number {
   if (clock !== 0 && clock !== 1) throw fail(E.INVAL)
-  const ms = Number(timeout) / 1e6
-  // Both clocks a program reads count from the epoch (guest/local/clocks.ts), so an absolute time is that of either.
-  return absolute ? ms - performance.timeOrigin : performance.now() + ms
+  if (!absolute) return performance.now() + Number(timeout) / 1e6
+  return clock === 0 ? fromRealtime(timeout) : fromMonotonic(timeout)
 }
 
 function read (call: Call, ptr: number, count: number): Subscription[] {

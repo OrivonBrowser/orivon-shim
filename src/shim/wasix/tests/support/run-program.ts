@@ -4,7 +4,7 @@
 
 import { lookup } from 'node:dns/promises'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { setFlagsFromString } from 'node:v8'
@@ -35,7 +35,10 @@ export function guestFile (source: string): string {
   const folder = join(tmpdir(), 'orivon-wasix-guest')
   mkdirSync(folder, { recursive: true })
   const file = join(folder, `${createHash('sha256').update(source).digest('hex').slice(0, 16)}.cjs`)
-  writeFileSync(file, DRESSED + source)
+  // Renamed into place: another process starting a Worker from it never reads half of it.
+  const writing = `${file}.${process.pid}`
+  writeFileSync(writing, DRESSED + source)
+  renameSync(writing, file)
   return file
 }
 
@@ -84,6 +87,10 @@ export interface RunOptions {
   readonly pid?: number
   readonly terminal?: TerminalSize
   readonly net?: boolean
+  /** The namespace the kernel compiles and makes memory with; a test passes one that runs out of memory. */
+  readonly wasm?: typeof WebAssembly
+  /** orivon.net as the site holds it, instead of this computer's: a test refuses what a site was not granted. */
+  readonly socketNet?: SocketNet
   readonly trace?: (line: string) => void
   /** Called once the program has started, to act on it while it runs. */
   readonly onStart?: (kernel: RunningKernel) => void
@@ -123,7 +130,7 @@ export async function runProgram (bytes: Uint8Array, options: RunOptions): Promi
   const disk = await createRealDiskFs(root)
   const kernel = createKernel({
     fs: disk.orivon.fs,
-    net: options.net === false ? undefined : realNet(),
+    net: options.net === false ? undefined : options.socketNet ?? realNet(),
     createWorker: () => new NodeGuestWorker(guest),
     fetchFile: async (path) => {
       const file = resolve(served, `.${path}`)
@@ -135,7 +142,7 @@ export async function runProgram (bytes: Uint8Array, options: RunOptions): Promi
     errors: sink('stderr'),
     terminal: options.terminal,
     pid: options.pid ?? 1,
-    wasm: WebAssembly,
+    wasm: options.wasm ?? WebAssembly,
     ...(options.trace === undefined ? {} : { trace: options.trace })
   })
   try {
