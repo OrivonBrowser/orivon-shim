@@ -244,7 +244,7 @@ describe('a program that only asks what is there', () => {
     const read = vi.fn()
     const handle = directoryHandle(folder())
     const orivon = { fs: { userSelected: async () => ({ ...handle, readFile: read }) } } as unknown as Pick<Orivon, 'fs'>
-    const dialog = createDialog(orivon, { readsSync: () => false, looksSync: () => true, warn: () => {} })
+    const dialog = createDialog(orivon, { saveFilePicker: () => undefined, readsSync: () => false, looksSync: () => true, warn: () => {} })
     const { filePaths } = await dialog.showOpenDialog({ properties: ['openDirectory'] })
     expect(fs.statSync(`${filePaths[0]}/sub/b.txt`).size).toBe(3)
     expect(read).not.toHaveBeenCalled()
