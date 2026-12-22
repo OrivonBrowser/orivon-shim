@@ -80,7 +80,7 @@ describe('dgram connect', () => {
       return seen
     })
     expect(shim).toEqual(node)
-  }, 30_000)
+  })
 
   it('refuses what Node refuses at the call, and a closed socket', async () => {
     const [shim, node] = await both(async (make) => {

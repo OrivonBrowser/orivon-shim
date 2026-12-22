@@ -13,7 +13,7 @@ import { buildGuest } from './support/guest-bundle.mjs'
 import { runProgram, type RunResult } from './support/run-program.js'
 
 let guestSource = ''
-beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
+beforeAll(async () => { guestSource = await buildGuest(esbuild) })
 
 const program = fixture('exec-and-end')
 const run = async (args: string[]): Promise<RunResult> =>
@@ -25,7 +25,7 @@ describe('sizes a program names', () => {
     const result = await runProgram(library, { guestSource, args: ['/exec-and-end.wasm', 'long-library-path'], files: { 'exec-and-end.wasm': library } })
     const refused = 'failed to load module: a name or a library path is too long\n'
     expect(result.stdout).toBe(refused + refused)
-  }, 30_000)
+  })
 
   it('are refused for the path of a spawn action', async () => {
     expect((await run(['long-action-path'])).stdout).toBe(`spawn ${E.NAMETOOLONG}\n`)
@@ -34,7 +34,7 @@ describe('sizes a program names', () => {
   it('stop an environment from growing past what a program may be started with', async () => {
     const result = await run(['grow-env', '0'])
     expect(result).toMatchObject({ stdout: 'round 0\nround 1\nround 2\n', code: E['2BIG'] })
-  }, 30_000)
+  })
 
   it('refuse a module with a longer list than an engine takes', () => {
     const count = 1_000_001

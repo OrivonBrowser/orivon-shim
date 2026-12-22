@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { shimEsbuildPlugin } from '../../tests/support/shim-esbuild-plugin.js'
 import { openRunPage, type RunPage } from './support/page-run.js'
+import { HOST_IS_LINUX } from '../../tests/support/linux-errno.js'
 
 // A first call compiles what it loads, which a loaded machine takes seconds over.
 vi.setConfig({ testTimeout: 30_000 })
@@ -58,7 +59,8 @@ function outcome (run: () => unknown): unknown {
   }
 }
 
-describe('execSync beside Node', () => {
+// Beside this machine's `/bin/sh` and utilities.
+describe.runIf(HOST_IS_LINUX)('execSync beside Node', () => {
   const lines = [
     'echo hi', 'cat a.txt', 'cat a.txt | sort', 'printf "%s-%s" a b', 'cd sub && cat b.txt', 'echo $((2+3))', 'true',
     'echo out; echo err >&2', 'exit 3', 'echo part; exit 2', 'cat missing.txt', 'no-such-program'
@@ -109,7 +111,7 @@ describe('execSync beside Node', () => {
   })
 })
 
-describe('spawnSync and execFileSync beside Node', () => {
+describe.runIf(HOST_IS_LINUX)('spawnSync and execFileSync beside Node', () => {
   it('runs a utility with its arguments as they are', () => {
     expect(cp.execFileSync('echo', ['a  b', '$HOME'], { encoding: 'utf8' })).toBe(nodeExecFileSync('echo', ['a  b', '$HOME'], { encoding: 'utf8' }))
   })

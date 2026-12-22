@@ -63,11 +63,11 @@ async function both (name: string, execArgv: string[], nodeOptions = ''): Promis
 }
 
 describe('the --test-* flags beside Node', () => {
-  it('only', async () => { await both('only', ['--test-only']) }, 30_000)
+  it('only', async () => { await both('only', ['--test-only']) })
   it('name and skip patterns, as a regexp and as text, from NODE_OPTIONS and the command line', async () => {
     await both('names', ['--test-name-pattern', '/ALPHA/i', '--test-skip-pattern=inner'], '--test-name-pattern="beta two"')
-  }, 30_000)
-  it('a timeout for every test', async () => { await both('timeout', ['--test-timeout=5']) }, 30_000)
+  })
+  it('a timeout for every test', async () => { await both('timeout', ['--test-timeout=5']) })
   it('the flags Node refuses in NODE_OPTIONS are not read from it, and a concurrency is not one of a plain file', () => {
     const flags = readTestFlags({ env: { NODE_OPTIONS: '--test-timeout=1 --test-force-exit --test_only' }, execArgv: ['--test-concurrency', '4'] })
     expect(flags).toMatchObject({ timeout: 0, forceExit: false, only: true, concurrency: 4 })

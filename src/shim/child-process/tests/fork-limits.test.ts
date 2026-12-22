@@ -94,9 +94,9 @@ describe('the Worker made for a fork', () => {
 describe('the synchronous forms', () => {
   it('say they work in a forked child or a worker_threads.Worker of a cross-origin isolated app, and name the asynchronous form to use', () => {
     const refusal = (run: () => unknown): Error => { try { run() } catch (error) { return error as Error } throw new Error('did not throw') }
-    expect(refusal(() => spawnSync('/bin/echo')).message).toContain('child_process.spawnSync works only in a forked child or a worker_threads.Worker of a cross-origin isolated app, over the synchronous channel -- use child_process.spawn and its callback')
-    expect(refusal(() => execSync('echo')).message).toContain('child_process.execSync works only in a forked child')
-    expect(refusal(() => execFileSync('/bin/echo')).message).toContain('child_process.execFileSync works only in a forked child')
+    expect(refusal(() => spawnSync('/bin/echo')).message).toContain('child_process.spawnSync works in a page of an app tab once the shim\'s synchronous helper has started, which the plugin\'s hold before an entry waits for, and in a forked child or a worker_threads.Worker of a cross-origin isolated app -- use child_process.spawn and its callback')
+    expect(refusal(() => execSync('echo')).message).toContain('child_process.execSync works in a page of an app tab')
+    expect(refusal(() => execFileSync('/bin/echo')).message).toContain('child_process.execFileSync works in a page of an app tab')
     for (const run of [() => spawnSync('/bin/echo'), () => execSync('echo'), () => execFileSync('/bin/echo')]) {
       expect(run).toThrow(expect.objectContaining({ name: 'OrivonShimError', reason: 'not-applicable' }))
     }

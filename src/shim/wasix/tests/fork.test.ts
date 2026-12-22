@@ -10,7 +10,7 @@ import { buildGuest } from './support/guest-bundle.mjs'
 import { runProgram } from './support/run-program.js'
 
 let guestSource = ''
-beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
+beforeAll(async () => { guestSource = await buildGuest(esbuild) })
 
 /** The calls of other parts of the kernel a case needs beside fork's. */
 const has = callTable()
@@ -69,7 +69,7 @@ describe.skipIf(needs('proc_join'))('fork', () => {
 
   it.skipIf(needs('proc_signal'))('leaves the child with its parent\'s signal handlers', async () => {
     expect(await run('fork-handlers')).toBe('handler\nhandler\nchild heard 2\nexited 1 code 2\n')
-  }, 30_000)
+  })
 
   it('forks twice in a row, and from a child', async () => {
     expect(await run('fork-twice')).toBe('1 2 1\n')
@@ -78,7 +78,7 @@ describe.skipIf(needs('proc_join'))('fork', () => {
 
   it('forks 200 times one after another without growing memory', async () => {
     expect(await run('fork-many')).toBe('ok 200 pages 130\n')
-  }, 30_000)
+  })
 
   it('keeps a setjmp taken before the fork good on both sides', async () => {
     expect(await run('fork-setjmp')).toBe('jumped in child\ncode 8\njumped in parent\n')

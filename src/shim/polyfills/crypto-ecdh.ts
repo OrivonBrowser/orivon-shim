@@ -1,3 +1,4 @@
+/// <reference path="./crypto-elliptic.d.ts" />
 // `crypto.ECDH`, `createECDH` and `getCurves` over `elliptic`: the class Node's `createECDH` makes, with its argument
 // checks, its point formats and its errors, for the six curves elliptic has. Node has OpenSSL's 82; a curve of those
 // the page lacks is refused by name, and any other name is Node's "Invalid EC curve name".

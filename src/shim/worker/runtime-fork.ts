@@ -159,6 +159,8 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
   setRealmsKnown(start.realms)
   if (start.pid !== undefined) Object.assign(proc, { pid: start.pid, ppid: start.ppid })
   proc.argv = [...start.argv]
+  // Read by the module the bundle plugin runs before a program's own (bundler/program-identity.ts).
+  if (start.type === 'fork') (scope as unknown as Record<symbol, unknown>)[Symbol.for('orivon.shim.forked')] = true
   proc.env = { ...start.env }
   proc.stdout.write = write('stdout') as typeof proc.stdout.write
   proc.stderr.write = write('stderr') as typeof proc.stderr.write

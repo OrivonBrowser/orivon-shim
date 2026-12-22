@@ -106,21 +106,31 @@ export interface Context {
   readonly step: SourceStep | undefined
   /** The same for one of the shim's own files, over the JavaScript the plugin compiled it to. */
   readonly shimFile: (code: string, file: string) => Promise<string>
+  /** Whether a file of the app's own graph names `Atomics.wait`. */
+  readonly waits: () => Promise<boolean>
 }
 
+/** `Atomics.wait` as a file writes it: the spellings esbuild's `inject` replaces. */
+const NAMES_ATOMICS_WAIT = /\bAtomics\s*(?:\??\.\s*wait\b|\[\s*["'`]wait["'`])/
+
 export function registerContext (build: PluginBuild, asked: boolean | 'auto', packageSources: string, shimNames: ReadonlySet<string>, isShimPlugin: (plugin: Plugin) => boolean): Context {
+  // One walk of the app's graph answers every question a build asks of it.
+  let scanned: Promise<Scanned> | undefined
+  const look = async (): Promise<Scanned> => await (scanned ??= scan(build, shimNames, isShimPlugin))
+  const waits = async (): Promise<boolean> => (await look()).waits
+  build.onStart(() => { scanned = undefined })
   // Without a bundle there is nowhere to put the carrier, and a call of it would end the program.
   if (asked === false || build.initialOptions.bundle !== true) {
     if (asked !== false) {
       build.onStart(async () => {
-        if (asked === true || await scan(build, shimNames, isShimPlugin)) await tell(build, [{ text: 'AsyncLocalStorage does not follow an await in what this build writes: only a bundle (`bundle: true`) can hold what carries it.' }])
+        if (asked === true || (await look()).context) await tell(build, [{ text: 'AsyncLocalStorage does not follow an await in what this build writes: only a bundle (`bundle: true`) can hold what carries it.' }])
       })
     }
-    return { step: undefined, shimFile: async (code) => code }
+    return { step: undefined, shimFile: async (code) => code, waits }
   }
   const maps = (): boolean => build.initialOptions.sourcemap !== undefined && build.initialOptions.sourcemap !== false
   let needed: Promise<boolean> | undefined
-  const isNeeded = async (): Promise<boolean> => await (needed ??= asked === true ? Promise.resolve(true) : scan(build, shimNames, isShimPlugin))
+  const isNeeded = async (): Promise<boolean> => await (needed ??= asked === true ? Promise.resolve(true) : look().then((found) => found.context))
   /** The files the step was given, and the ones it could not read. */
   const seen = new Set<string>()
   const unread = new Set<string>()
@@ -207,6 +217,7 @@ export function registerContext (build: PluginBuild, asked: boolean | 'auto', pa
   }
 
   return {
+    waits,
     step,
     async shimFile (code, file) {
       if (file.startsWith(CARRIER_FOLDER) || !mayCarry(code) || !await isNeeded()) return code
@@ -243,10 +254,17 @@ async function compile (build: PluginBuild, source: string, file: string, loader
   return one.outputFiles![0]!.text
 }
 
-/** Whether the app's own graph asks for a context module: a build of it alone, nothing written, what the shim provides left outside. */
-async function scan (build: PluginBuild, shimNames: ReadonlySet<string>, isShimPlugin: (plugin: Plugin) => boolean): Promise<boolean> {
+interface Scanned {
+  /** The graph asks for a context module. */
+  readonly context: boolean
+  readonly waits: boolean
+}
+
+/** What the app's own graph asks for: a build of it alone, nothing written, what the shim provides left outside. */
+async function scan (build: PluginBuild, shimNames: ReadonlySet<string>, isShimPlugin: (plugin: Plugin) => boolean): Promise<Scanned> {
   const { inject: _inject, plugins = [], ...options } = build.initialOptions
   let needed = false
+  let waits = false
   const quiet = (): void => {}
   const others: Plugin[] = plugins.filter((plugin) => !isShimPlugin(plugin)).map((plugin) => ({
     name: plugin.name,
@@ -262,6 +280,7 @@ async function scan (build: PluginBuild, shimNames: ReadonlySet<string>, isShimP
       b.onLoad({ filter: /\.node$/ }, () => ({ contents: '' }))
       b.onLoad({ filter: /\.(?:[cm]?[jt]s|[jt]sx)$/, namespace: 'file' }, ({ path }) => {
         const source = readFileSync(path, 'utf8')
+        if (NAMES_ATOMICS_WAIT.test(source)) waits = true
         // p-queue asks for the module by name at run time, which no import shows.
         if (CONTEXT_WORDS.test(source) || (source.includes('getBuiltinModule') && source.includes('async_hooks'))) needed = true
         return undefined
@@ -271,7 +290,7 @@ async function scan (build: PluginBuild, shimNames: ReadonlySet<string>, isShimP
   try {
     await build.esbuild.build({ ...options, plugins: [look, ...others], bundle: true, write: false, sourcemap: false, minify: false, metafile: false, treeShaking: false, splitting: false, logLevel: 'silent', ...(options.outfile === undefined && options.outdir === undefined ? { outdir: 'orivon-shim-scan' } : {}) })
   } catch {
-    return true // A graph the scan cannot follow is taken to need it.
+    return { context: true, waits: true } // A graph the scan cannot follow is taken to need both.
   }
-  return needed
+  return { context: needed, waits }
 }

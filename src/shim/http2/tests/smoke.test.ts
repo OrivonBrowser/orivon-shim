@@ -33,5 +33,5 @@ describe('smoke', () => {
     expect(Buffer.concat(got).equals(body)).toBe(true)
     client.close()
     await new Promise<void>((resolve) => server.close(() => resolve()))
-  }, 10000)
+  })
 })

@@ -28,7 +28,8 @@ function read (path: string): Uint8Array | string {
 }
 
 function load (): readonly string[] {
-  const path = globalThis.process?.env?.NODE_EXTRA_CA_CERTS
+  const env = globalThis.process?.env
+  const path = env?.NODE_EXTRA_CA_CERTS
   if (path === undefined || path === '') return []
   let text: string
   try {

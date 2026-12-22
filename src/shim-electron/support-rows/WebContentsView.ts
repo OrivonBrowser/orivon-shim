@@ -20,7 +20,7 @@ export const OWN: readonly SupportRow[] = [
     'request carries `Origin` as the page\'s origin in Electron (to another origin, and to its own with a method other than GET or HEAD), the ' +
     '`User-Agent` of the session (the browser\'s own until `setUserAgent`), `Accept: */*`, `Accept-Encoding: identity` and the headers the page ' +
     'set, and no `Referer`, `Sec-Fetch-*`, `Accept-Language` or client hints unless a hook adds them. Of `webPreferences` only `session`, ' +
-    '`partition`, `offscreen` and `webSecurity` are read: `sandbox`, `contextIsolation` and `backgroundThrottling` are not. A page of another site ' +
+    '`partition`, `webSecurity` and `offscreen` are read: `sandbox`, `contextIsolation` and `backgroundThrottling` are not. A page of another site ' +
     'is a `<webview>`, shown where `orivon.json` lists its origin under `web.embed`, with no Node, no preload and no script from main; else it ' +
     'is refused with an error that names the line to add. ' +
     `${VIEW_SHOWN} The \`webContents\` option throws.`,

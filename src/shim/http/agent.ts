@@ -14,6 +14,7 @@ import { AsyncResource } from '../polyfills/async-resource.js'
 import { invalidArgType, outOfRangeError } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
 import { isIP } from '../net/isip.js'
+import { pinNames } from '../pin-names.js'
 import { checkShouldUseProxy, kProxyConfig, parseProxyConfigFromEnv, type ProxyConfig } from './proxy.js'
 import type { ClientRequest, RequestSocket } from './client.js'
 
@@ -432,5 +433,16 @@ proto.destroy = function destroy (this: Agent): void {
 }
 
 Object.defineProperty(Agent, 'name', { value: 'Agent' })
+// A minified bundle drops a function expression's name, and a bundle renames one that collides, so each is pinned.
+pinNames({ Agent }, {
+  'Agent#addRequest': 'addRequest',
+  'Agent#createConnection': 'createConnection',
+  'Agent#createSocket': 'createSocket',
+  'Agent#destroy': 'destroy',
+  'Agent#getName': 'getName',
+  'Agent#keepSocketAlive': 'keepSocketAlive',
+  'Agent#removeSocket': 'removeSocket',
+  'Agent#reuseSocket': 'reuseSocket'
+})
 
 export const globalAgent: Agent = new Agent({ keepAlive: true, scheduling: 'lifo', timeout: 5000 })

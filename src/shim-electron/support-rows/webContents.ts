@@ -51,11 +51,11 @@ export const MEMBERS: readonly SupportRow[] = [
     '`history.pushState` and a `popstate` event, and rejects for any other address. A page that is not listed is refused by name, except one of a scheme `protocol` serves, whose handler\'s document runs in the frame with the preload and its scripts (see `protocol.handle`). A view\'s first load opens its frame (see `WebContentsView`), and a later one gives it another, but for a listed page, which a load moves by its history: a page ' +
     '`orivon.json` lists, `about:blank`, or a `data:` address of HTML; `loadFile` of a view takes a listed page, and any other ' +
     'address is refused. A page of a `data:` address has an origin of its own, as in Electron: a frame that reaches neither the app nor its ' +
-    'storage, with no preload and no Node. `executeJavaScript`, `insertCSS`, the title, the load events, printing, focus, `window.open`, links, ' +
+    'storage, with no preload and no Node. `executeJavaScript`, `insertCSS`, the title, the load events, printing, `printToPDF`, `capturePage`, focus, `window.open`, links, ' +
     'forms, `on...` attributes and `location` work there. The code of its scripts and attributes and what main runs is given a `location` of the shim\'s in the browser\'s place, so an `eval` or a ' +
     '`new Function` of the page\'s own reads the browser\'s (`about:srcdoc`) and moves the frame alone. Such a page takes its window to an address of the web or of a scheme `protocol` serves, never to `data:`, ' +
     '`file:` or `about:`; a form\'s fields go only to a handler, and a form that posts to another site or a window of its own is refused by name. The text of a script the app\'s own scheme serves can be read by the page that names it. ' +
-    '`capturePage`, `sendInputEvent`, `findInPage` and zoom of its text do not reach it, and a page no build gave the runtime runs no code of main\'s, nor does ' +
+    '`sendInputEvent`, `findInPage` and zoom of its text do not reach it, and a page no build gave the runtime runs no code of main\'s, nor does ' +
     'one of a Web3site served from `127.0.0.1`, where Chromium refuses the runtime to a frame of no origin. Of the options only `baseURLForDataURL` is read, for a `data:` address: it is the page\'s `<base>` and the origin its requests are sent as, never ' +
     'the page\'s own origin or address.',
     'loads the pages the build lists'),
@@ -174,11 +174,12 @@ export const MEMBERS: readonly SupportRow[] = [
     'by more than 16 of 255 on 14 and 1.2% on one (on a display of scale 2, up to 8%, all of it at the edges of letters). Not in the picture: a frame of another site and a ' +
     'closed shadow tree, which are blank; a font a script made from bytes; the highlight of selected text and the caret; the browser\'s own ' +
     'controls over a video; a WebGL canvas that is not being redrawn. A picture or a style sheet of another site is read through CORS or the ' +
-    'site\'s network permission, and is blank without. It rejects where the page\'s policy lets no image come from `data:`, and for a page of ' +
+    'site\'s network permission, and is blank without; a page with an origin of its own (a `data:` address, or one a handler of `http` or `https` makes) copies itself, so of ' +
+    'other addresses only what it may read through CORS is in its picture. It rejects where the page\'s policy lets no image come from `data:`, and for a page of ' +
     'another site. `stayHidden` and `stayAwake` are not read.', 'the page drawn again from its document'),
   ...each('webContents')('different', 'beginFrameSubscription endFrameSubscription', 'Hands the callback the page as `capturePage` draws it, and ' +
     'the part that differs from the frame before, at once and then as the page changes, up to 30 times a second. Drawing a frame takes the ' +
-    'page\'s own time, so at least as long as it took is left between two: about 20 frames a second for an ordinary page.',
+    'page\'s own time, so at least as long as it took is left between two: about 20 frames a second for an ordinary page, and 2 for one with an origin of its own (a `data:` address), whose changes the tab does not hear.',
     'fewer frames, each drawn from the document'),
   ...each('webContents')('different', 'startPainting stopPainting isPainting isOffscreen setFrameRate getFrameRate invalidate', 'A window made with ' +
     '`webPreferences.offscreen` fires `paint` with its frames, drawn as `beginFrameSubscription` draws them, up to the frame rate set (60 at first). ' +

@@ -4,6 +4,7 @@ import type { Alias } from 'vite'
 import { defineConfig } from 'vitest/config'
 import { aliasPattern, buildAliasEntries } from './src/shim/module-map.js'
 import { isShimSource } from './src/shim/is-shim-source.js'
+import { leftOut } from './src/shim/tests/support/linux-reference.js'
 
 const root = dirname(fileURLToPath(import.meta.url))
 const SHIM_SOURCE_DIRS = ['src/shim/', 'src/shim-electron/']
@@ -47,6 +48,12 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],
-    exclude: ['node_modules', 'out', 'dist']
+    // A file marked as comparing with Linux's own Node, shell or disk runs on Linux only (support/linux-reference.ts).
+    exclude: ['node_modules', 'out', 'dist', ...leftOut(root, process.platform)],
+    // The page the tests stand in for runs on Linux, whatever runs them.
+    setupFiles: [resolve(root, 'src/shim/tests/support/page-host.ts')],
+    // Many tests build whole bundles or start processes, which takes a slow or busy machine far past the default 5 s.
+    testTimeout: 60_000,
+    hookTimeout: 60_000
   }
 })

@@ -13,6 +13,7 @@ import { STATUS_CODES } from '../../http/status-codes.js'
 import { REFUSED_NAMES } from '../../refused-names.generated.js'
 import { refusingProxy } from '../../unimplemented.js'
 import { otherHttpServerMember } from './refusals.js'
+import { pinNames } from '../../pin-names.js'
 
 /** The key Node's server keeps the timer that sweeps its connections under; the shim's server never starts one. */
 export const kConnectionsCheckingInterval: unique symbol = Symbol('http.server.connectionsCheckingInterval')
@@ -179,6 +180,14 @@ export { STATUS_CODES, Server, ServerResponse, kServerResponse, _connectionListe
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/http-server.js'
 
-export default refusingProxy({
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames(refusingProxy({
   STATUS_CODES, Server, ServerResponse, _connectionListener, setupConnectionsTracking, storeHTTPOptions, kServerResponse, httpServerPreClose, kConnectionsCheckingInterval
-}, otherHttpServerMember, REFUSED_NAMES._http_server ?? [])
+}, otherHttpServerMember, REFUSED_NAMES._http_server ?? []), {
+  Server: 'Server',
+  ServerResponse: 'ServerResponse',
+  _connectionListener: 'connectionListener',
+  httpServerPreClose: 'httpServerPreClose',
+  setupConnectionsTracking: 'setupConnectionsTracking',
+  storeHTTPOptions: 'storeHTTPOptions'
+})

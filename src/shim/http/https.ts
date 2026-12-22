@@ -11,6 +11,7 @@ import { HttpsAgent as Agent, httpsGlobalAgent as globalAgent } from './https-ag
 import { REFUSED_NAMES } from '../refused-names.generated.js'
 import { refusingProxy } from '../unimplemented.js'
 import type { Agent as HttpAgent } from './agent.js'
+import { pinNames } from '../pin-names.js'
 
 export { Server, createServer, Agent, globalAgent }
 
@@ -33,5 +34,12 @@ export * from './generated/https.js'
 
 // A135: anything else read off this default export names the gap instead of
 // reading `undefined` -- see http/unsupported.ts.
-const moduleExports = refusingProxy({ request, get, Server, createServer, Agent, globalAgent }, otherHttpMember('https'), REFUSED_NAMES.https ?? [])
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+const moduleExports = pinNames(refusingProxy({ request, get, Server, createServer, Agent, globalAgent }, otherHttpMember('https'), REFUSED_NAMES.https ?? []), {
+  Agent: 'Agent',
+  Server: 'Server',
+  createServer: 'createServer',
+  get: 'get',
+  request: 'request'
+})
 export default moduleExports

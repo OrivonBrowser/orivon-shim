@@ -30,7 +30,7 @@ describe('the rows that say what a view\'s page is', () => {
       'A `data:` page has an origin of its own, as in Electron, and reaches nothing of the tab',
       '`window.top` and `window.parent` are the tab\'s',
       '`baseURLForDataURL` gives it a `<base>` and the origin its requests are sent as',
-      'Of `webPreferences` only `session`, `partition`, `offscreen` and `webSecurity` are read: `sandbox`, `contextIsolation` and `backgroundThrottling` are not',
+      'Of `webPreferences` only `session`, `partition`, `webSecurity` and `offscreen` are read: `sandbox`, `contextIsolation` and `backgroundThrottling` are not',
       'no `Referer`, `Sec-Fetch-*`, `Accept-Language` or client hints unless a hook adds them'
     ]) expect(note).toContain(text)
   })
@@ -101,7 +101,7 @@ async function tab (hosts: readonly Served[]): Promise<{ held: HeldPage, electro
 const PAGE = 'data:text/html,<!DOCTYPE html><html lang="en"><head><title></title></head><body></body></html>'
 
 describe('what the rows of a view say, run', () => {
-  it('reads only offscreen, session, partition and webSecurity of a view\'s webPreferences', async () => {
+  it('reads only session, partition, webSecurity and offscreen of a view\'s webPreferences', async () => {
     const { electron } = await tab([])
     const read = new Set<string>()
     const preferences = new Proxy({

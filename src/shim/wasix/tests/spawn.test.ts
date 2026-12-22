@@ -21,7 +21,7 @@ beforeAll(async () => {
   enableEngineFeatures()
   guest.file = guestFile(await buildGuest(esbuild))
   Object.assign(globalThis, { self: { location: { origin: 'https://app.test' } } })
-}, 30_000)
+})
 
 const bytes = fixture('program')
 
@@ -97,5 +97,5 @@ describe('child_process.spawn of such a program', () => {
     expect(args.out).toContain(`pid ${String(args.pid)}\n`)
     expect(await ran(['exit', '4'])).toMatchObject({ code: 4 })
     expect(await ran(['threads'])).toMatchObject({ out: 'sum 56\n', code: 0 })
-  }, 30_000)
+  })
 })
