@@ -38,7 +38,7 @@ const TRUNCATED = 0x20
 const LONGEST_NAME = 1024
 
 function socketOf (call: Call, fd: number): Socket {
-  const { file } = call.process.fds.need(fd)
+  const { file } = call.fds.need(fd)
   return file instanceof Socket ? file : fail('NOTSOCK')
 }
 
@@ -74,7 +74,7 @@ async function open (call: Call, family: number, type: number, protocol: number,
   const net = familyNet(call.kernel)
   const kind = family === Tag.UNIX ? 'unix' : family === Tag.INET4 ? 4 : 6
   const socket = type === STREAM ? new TcpSocket(net, kind) : new UdpSocket(net, kind)
-  call.memory.u32(fdPtr, call.process.fds.add(socket))
+  call.memory.u32(fdPtr, call.fds.add(socket))
   return E.SUCCESS as number
 }
 
@@ -84,20 +84,13 @@ async function accept (call: Call, fd: number, flags: number, fdPtr: number, add
   if (addressPtr !== undefined) call.memory.bytes(addressPtr, 20)
   const { file, peer } = await socket.accept(call)
   file.flags = (flags & NONBLOCK) !== 0 || (socket.flags & NONBLOCK) !== 0 ? NONBLOCK : 0
-  let accepted
-  try {
-    accepted = call.process.fds.add(file)
-  } catch (error) {
-    await file.release()
-    throw error
-  }
-  call.memory.u32(fdPtr, accepted)
+  call.memory.u32(fdPtr, call.fds.add(file))
   if (addressPtr !== undefined) writeEndpoint(call.memory, addressPtr, peer)
   return E.SUCCESS as number
 }
 
 async function receive (call: Call, fd: number, iovsPtr: number, count: number, flags: number, lengthPtr: number, flagsPtr: number, addressPtr: number | undefined): Promise<number> {
-  const { file } = call.process.fds.need(fd)
+  const { file } = call.fds.need(fd)
   const { iovecs, total } = buffers(call, iovsPtr, count)
   call.memory.bytes(lengthPtr, 4)
   call.memory.bytes(flagsPtr, 2)
@@ -126,7 +119,7 @@ function plain (file: OpenFile): OpenFile {
 }
 
 async function transmit (call: Call, fd: number, iovsPtr: number, count: number, flags: number, addressPtr: number | undefined, sentPtr: number): Promise<number> {
-  const { file } = call.process.fds.need(fd)
+  const { file } = call.fds.need(fd)
   const { iovecs, total, all } = buffers(call, iovsPtr, count)
   call.memory.bytes(sentPtr, 4)
   const dontWait = (flags & SEND_DONTWAIT) !== 0
@@ -148,7 +141,7 @@ async function transmit (call: Call, fd: number, iovsPtr: number, count: number,
 
 async function sendFile (call: Call, fd: number, inFd: number, offset: bigint, count: bigint, sentPtr: number): Promise<number> {
   const socket = socketOf(call, fd)
-  const source = call.process.fds.need(inFd).file
+  const source = call.fds.need(inFd).file
   call.memory.bytes(sentPtr, 8)
   if (source.kind === 'directory') failWith(E.ISDIR as number)
   // A file with positions is read from `offset`; a stream from where it is.
@@ -175,7 +168,7 @@ async function sendFile (call: Call, fd: number, inFd: number, offset: bigint, c
 
 function shutdown (call: Call, fd: number, how: number): number {
   if (how < SHUT_READ || how > (SHUT_READ | SHUT_WRITE)) fail('INVAL')
-  const { file } = call.process.fds.need(fd)
+  const { file } = call.fds.need(fd)
   const read = (how & SHUT_READ) !== 0
   const write = (how & SHUT_WRITE) !== 0
   if (file instanceof Socket) file.shutdown(read, write)

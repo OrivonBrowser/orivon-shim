@@ -40,8 +40,8 @@ shared `WebAssembly.Memory`/`Module` in its `workerData` never has to cross into
 **A child's pid is the number `process.kill` reaches it by** (`pids.ts`). The page is pid 1 and a child takes the next number from 2,
 given back when it ends; `process.kill(pid, signal)` and `process._kill` look the pid up in the realm that started the child (a
 forked child that starts children of its own sees those, never the page's or a sibling's) through the slot
-`Symbol.for('orivon.process.pids')`, since `globals.ts` may not import this folder. A Worker cannot be told to handle a signal, so
-any signal but `0` ends the child as `ChildProcess.kill` does; with no `child_process` loaded the slot is unset and every other pid
+`Symbol.for('orivon.process.pids')`, since `globals.ts` may not import this folder. Any signal but `0` does what
+`ChildProcess.kill` does with it: it ends a child, or is sent to a WASIX program, which handles signals itself (`../wasix/`); with no `child_process` loaded the slot is unset and every other pid
 is `ESRCH`. A `worker_threads` thread is no child (`ChildOptions.thread`): it takes no pid, and `process.getActiveResourcesInfo()` and
 `_getActiveHandles()` list the `Worker` as Node does, as one `'MessagePort'` while it is ref'd, running and has a `'message'` listener.
 
@@ -50,7 +50,7 @@ the app's own code holds them at, so a program given a path in either form finds
 (`spawn.ts`'s `preopensFor`).
 
 **What it depends on.** [`../../contracts/`](../../contracts/) (types), [`../worker/`](../worker/),
-[`../wasi/`](../wasi/), [`../wasi-p2/`](../wasi-p2/) (`run.ts`, to check a component's jco output), `../fs/paths.ts`, `../node-errors.ts`, `../errors.ts`,
+[`../wasi/`](../wasi/), [`../wasi-p2/`](../wasi-p2/) (`run.ts`, to check a component's jco output), [`../wasix/`](../wasix/) (which programs are its own), `../fs/paths.ts`, `../node-errors.ts`, `../errors.ts`,
 `../orivon-global.ts`, `../warn-once.ts`, `../untransferable.ts`, `../uncaught.ts`, `../polyfills/module-proxy.ts`, and the `buffer`,
 `events` and `stream` polyfills.
 
@@ -136,7 +136,7 @@ Node's `flushStdio` does; without it an unread `stderr` would hold `close` forev
 
 **A trap is reported as `exit` with `signalCode: 'SIGABRT'`** and the trap on `stderr`, as Node
 reports a crashed child; a revoked grant is `SIGKILL`. `kill()` terminates the Worker whatever the
-signal named, and `signalCode` reports the name passed.
+signal named, and `signalCode` reports the name passed; a WASIX program is sent the signal instead.
 
 **`fork`'s `execArgv` is accepted and ignored**: Node flags have nothing to configure in a Worker.
 

@@ -40,13 +40,18 @@ other way) or a `node:` module outside `tests/`.
   but the first keeps its C stack in pages the guest grows, 1 MiB for the first 32 and 128 KiB after. A closure
   and the loading of a call's arguments are small modules the guest writes (`guest/trampoline.ts`), so no
   JavaScript frame stands between them and the program. From a signal handler a switch answers ENOTSUP.
-  JavaScript frame stands between them and the program.
 - **Libraries** (`dlopen`, and a program linked with shared libraries) are linked in each thread, over the shared
   memory and its own table (`guest/dynamic/`). The kernel finds and reads the files and keeps a record of what was
   placed where; every thread repeats it in order, so all agree. A change to a table waits until every other thread
   that runs has repeated it, which a thread that only computes does at its next call. Nothing is ever unloaded.
 - **Waiting** in the kernel is one primitive, `call.wait`: a condition variable over `Waitable`s. A signal ends
   any wait with INTR, and the end of the process ends every wait.
+- **Work that goes on after an `await`** must not reach a program that came after: a `Call` holds the memory and the
+  descriptor table its program had (`exec` makes new ones, and a closed table releases what is added to it), and a
+  call asks `live()` before it starts a process, replaces a program or moves a folder.
+- **Output to the site** (`kernel/site-output.ts`) goes a piece of at most 64 KiB at a time: a write waits for the
+  site to take it, a signal or the end of the process ends the wait, and a program's end is told even when the site
+  never reads.
 - **Ending** a thread is a wasm trap, never a JavaScript exception: a program's `catch_all` catches the latter.
   A thread that only computes is terminated; one that waits in a futex is woken until it has left.
 - **Stacks** (the build without exceptions: `fork`, `vfork`, `setjmp`): asyncify's frames go in the free part of
@@ -60,7 +65,9 @@ other way) or a `node:` module outside `tests/`.
   that cannot be given one is refused with ENOMEM, and the family goes on.
 - **Signals**: the C library keeps the handlers and masks; the kernel marks a signal pending, ends the wait with
   INTR and wakes a futex (`kernel/signals.ts`), and the guest runs the handler and decides what goes on
-  (`guest/local/signals.ts`). The site sends one with `child.kill`.
+  (`guest/local/signals.ts`). The site sends one with `child.kill`. A thread takes a signal at its next call; where a
+  signal whose default action ends a program is still untaken after 3 seconds (provisional, `kernel/limits.ts`: what
+  real programs compute without a call would settle it), the program is ended by it, handler or not.
 - **The terminal** a site asks for (`spawn(..., { terminal })`) edits lines and echoes as a Unix one does
   (`kernel/terminal.ts`).
 - **Run it in plain Node**: `node scripts/wasix-run.mjs program.wasm` (`ORIVON_WASIX_TRACE=1` prints each call).

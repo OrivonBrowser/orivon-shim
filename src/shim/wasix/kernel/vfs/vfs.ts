@@ -153,7 +153,7 @@ export class Vfs {
         return { dev: FILES_DEVICE, ino: inodeFor(path), filetype: Filetypes.REGULAR_FILE, size: BigInt(bytes.length), mtimNs: 0n }
       }
       case 'descriptor': {
-        const descriptor = call?.process.fds.get(place.fd) ?? fail('ENOENT')
+        const descriptor = call?.fds.get(place.fd) ?? fail('ENOENT')
         return await descriptor.file.stat(call as Call)
       }
       case 'none': return fail('ENOENT')
@@ -254,6 +254,6 @@ export class Vfs {
     if (path === '/dev') return [...DEVICE_NAMES, 'fd', 'shm']
     if (path === '/proc') return ['self']
     if (path === '/proc/self') return ['exe', 'fd']
-    return [...call.process.fds.entries()].map(([fd]) => String(fd))
+    return [...call.fds.entries()].map(([fd]) => String(fd))
   }
 }

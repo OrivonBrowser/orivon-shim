@@ -22,8 +22,16 @@ const NATIVE_MAGICS: ReadonlyArray<readonly number[]> = [
   [0x23, 0x21] // #! script
 ]
 
-const compiled = new Map<string, Promise<WebAssembly.Module>>()
-const threaded = new Map<string, SpawnProgram>()
+/**
+ * What a program is, by the URL it was asked for: made before the fetch, so that a second spawn while the first is
+ * still loading waits for it. `undefined` where the origin serves none.
+ */
+const programs = new Map<string, Promise<Loaded | undefined>>()
+
+/** A program that runs, or why what is served does not; each caller words its own error from it. */
+type Loaded =
+  | { readonly program: SpawnProgram }
+  | { readonly refused: string, readonly excluded?: true }
 /** A component's jco output by its URL, or undefined where there is none. */
 const components = new Map<string, Promise<SpawnProgram | undefined>>()
 
@@ -54,17 +62,29 @@ export function programUrls (command: string, origin: string): string[] {
   return exact.endsWith('.wasm') ? [exact] : [exact, `${exact}.wasm`]
 }
 
-async function fetchProgram (urls: readonly string[], command: string, args: readonly string[]): Promise<{ url: string, bytes: Uint8Array } | undefined> {
+async function fetchProgram (urls: readonly string[]): Promise<{ url: string, bytes: Uint8Array, native: boolean } | undefined> {
   for (const url of urls) {
     const response = await fetch(url).catch(() => undefined)
     if (response?.ok !== true) continue
     const bytes = new Uint8Array(await response.arrayBuffer())
-    if (startsWith(bytes, WASM_MAGIC)) return { url, bytes }
-    if (NATIVE_MAGICS.some((magic) => startsWith(bytes, magic))) {
-      throw Object.assign(spawnError('ENOEXEC', command, args, `${command} is a native program, and an app runs only WebAssembly programs`), { reason: 'excluded' as const })
-    }
+    if (startsWith(bytes, WASM_MAGIC)) return { url, bytes, native: false }
+    if (NATIVE_MAGICS.some((magic) => startsWith(bytes, magic))) return { url, bytes, native: true }
   }
   return undefined
+}
+
+async function compileProgram (urls: readonly string[]): Promise<Loaded | undefined> {
+  const fetched = await fetchProgram(urls)
+  if (fetched === undefined) return undefined
+  const { url, bytes, native } = fetched
+  if (native) return { refused: 'is a native program, and an app runs only WebAssembly programs', excluded: true }
+  if (isComponent(bytes)) return { refused: `is a WASI 0.2 component, which runs here as jco's output beside it: ${transpileCommand(new URL(url).pathname)}` }
+  try {
+    const module = await WebAssembly.compile(bytes as Uint8Array<ArrayBuffer>)
+    return { program: threadedProgram(url, bytes) ?? { kind: 'core', module } }
+  } catch (error) {
+    return { refused: `is not a valid WebAssembly program: ${String(error)}` }
+  }
 }
 
 /** Where jco's output for the program at `url` is: `tool` and `tool.wasm` are run from `tool.p2/tool.js`. */
@@ -111,27 +131,17 @@ export async function loadProgram (command: string, args: readonly string[], ori
   if (urls.length === 0) throw spawnError('EACCES', command, args, 'a program must come from the app\'s own origin')
   const component = await loadComponent(componentGlueUrl(urls[0] as string), command, args)
   if (component !== undefined) return component
-  const known = urls.map((url) => threaded.get(url)).find((entry) => entry !== undefined)
-  if (known !== undefined) return known
-  const cached = urls.map((url) => compiled.get(url)).find((entry) => entry !== undefined)
-  if (cached !== undefined) return { kind: 'core', module: await cached }
-  const fetched = await fetchProgram(urls, command, args)
-  if (fetched === undefined) throw spawnError('ENOENT', command, args)
-  if (isComponent(fetched.bytes)) {
-    throw spawnError('ENOEXEC', command, args, `${command} is a WASI 0.2 component, which runs here as jco's output beside it: ${transpileCommand(new URL(fetched.url).pathname)}`)
+  const key = urls[0] as string
+  let found = programs.get(key)
+  if (found === undefined) {
+    found = compileProgram(urls)
+    programs.set(key, found)
+    // Only a program that runs is remembered: a request that failed, or served nothing, says so again.
+    found.then((loaded) => { if (loaded === undefined || !('program' in loaded)) programs.delete(key) }, () => { programs.delete(key) })
   }
-  const { url, bytes } = fetched
-  const module = WebAssembly.compile(bytes as Uint8Array<ArrayBuffer>)
-  compiled.set(url, module)
-  module.catch(() => compiled.delete(url))
-  try {
-    const ready = await module
-    const program = threadedProgram(url, ready, bytes)
-    if (program === undefined) return { kind: 'core', module: ready }
-    threaded.set(url, program)
-    compiled.delete(url)
-    return program
-  } catch (error) {
-    throw spawnError('ENOEXEC', command, args, `not a valid WebAssembly program: ${String(error)}`)
-  }
+  const loaded = await found
+  if (loaded === undefined) throw spawnError('ENOENT', command, args)
+  if ('program' in loaded) return loaded.program
+  const error = spawnError('ENOEXEC', command, args, `${command} ${loaded.refused}`)
+  throw loaded.excluded === true ? Object.assign(error, { reason: 'excluded' as const }) : error
 }

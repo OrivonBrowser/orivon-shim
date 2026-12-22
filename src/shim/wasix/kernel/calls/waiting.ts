@@ -15,7 +15,7 @@ const FOREVER = 0xffffffffffffffffn
 const MOST_EVENTS = 4096
 
 function epollOf (call: Call, fd: number): Epoll {
-  const { file } = call.process.fds.need(fd)
+  const { file } = call.fds.need(fd)
   if (!(file instanceof Epoll)) throw fail(E.INVAL)
   return file
 }
@@ -50,12 +50,12 @@ export const waitingCalls: CallFamily = {
   },
   epoll_create: (call, resultPtr: number) => {
     call.memory.bytes(resultPtr, 4)
-    call.memory.u32(resultPtr, call.process.fds.add(new Epoll()))
+    call.memory.u32(resultPtr, call.fds.add(new Epoll()))
     return E.SUCCESS
   },
   epoll_ctl: (call, epfd: number, op: number, fd: number, eventPtr: number) => {
     const epoll = epollOf(call, epfd)
-    const { file } = call.process.fds.need(fd)
+    const { file } = call.fds.need(fd)
     if (op === DELETE) {
       epoll.remove(fd, file)
       return E.SUCCESS

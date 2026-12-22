@@ -106,6 +106,8 @@ try {
   process.stderr.write(`wasix-run: ${file}: cannot execute: ${error.message}\n`)
   process.exitCode = 126
 }
+// The kernel reports the end without waiting for its output to be taken, and replacing this process below would drop it.
+await Promise.all([process.stdout, process.stderr].map((stream) => new Promise((resolve) => { stream.write('', () => resolve()) })))
 process.stdin.destroy()
 if (result !== undefined) process.exitCode = result.signal === null ? result.code : 128 + result.signal
 // Node joins its compiler threads before it ends, and the engine may still be optimising a large program that has

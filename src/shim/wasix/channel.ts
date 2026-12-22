@@ -179,6 +179,17 @@ export class KernelChannel extends Ends {
     this.raiseFlag(Flag.SIGNAL)
   }
 
+  /** Whether the thread has yet to take `signal`. */
+  isPending (signal: number): boolean {
+    const word = signal < 32 ? WORD.SIGNALS_LOW : WORD.SIGNALS_HIGH
+    return (Atomics.load(this.words, word) & (1 << (signal % 32))) !== 0
+  }
+
+  /** The signals the thread has not taken, lowest number first. */
+  untakenSignals (): number[] {
+    return Array.from({ length: 64 }, (_, signal) => signal).filter((signal) => this.isPending(signal))
+  }
+
   raiseFlag (flag: number): void {
     Atomics.or(this.words, WORD.FLAGS, flag)
   }

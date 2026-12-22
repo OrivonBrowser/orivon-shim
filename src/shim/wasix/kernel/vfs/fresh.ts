@@ -52,6 +52,6 @@ const QUIET: ReadonlySet<string> = new Set([
 export function answered (call: Call, name: string, args: readonly unknown[], errno: number): void {
   // Opening a file told the others itself (open.ts), before this one took its stamp; a failure to open is news too.
   if (QUIET.has(name) || (errno === 0 && (name === 'path_open' || name === 'path_open2'))) return
-  if ((name === 'fd_read' || name === 'fd_pread') && call.process.fds.get(args[0] as number)?.file.kind === 'file') return
+  if ((name === 'fd_read' || name === 'fd_pread') && call.fds.get(args[0] as number)?.file.kind === 'file') return
   freshnessOf(call.kernel).heard()
 }

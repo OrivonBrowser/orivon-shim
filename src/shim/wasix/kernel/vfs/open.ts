@@ -63,12 +63,12 @@ async function openFound (vfs: Vfs, call: Call, request: OpenRequest, found: Fou
     case 'device': {
       notDirectory()
       const fd = place.name === 'stdin' ? 0 : place.name === 'stdout' ? 1 : place.name === 'stderr' ? 2 : undefined
-      if (fd !== undefined) return call.process.fds.need(fd).file
+      if (fd !== undefined) return call.fds.need(fd).file
       if (place.name === 'tty') return terminalOf(call)
       return new DeviceFile(place.name, fdflags, rights)
     }
     case 'descriptor': {
-      const descriptor = call.process.fds.get(place.fd) ?? fail('ENOENT')
+      const descriptor = call.fds.get(place.fd) ?? fail('ENOENT')
       return descriptor.file
     }
     case 'exe': {
@@ -173,6 +173,6 @@ async function openFound (vfs: Vfs, call: Call, request: OpenRequest, found: Fou
 
 /** `/dev/tty`: the terminal where the program has one, and otherwise its output, so what it writes there is seen. */
 function terminalOf (call: Call): OpenFile {
-  const standard = [0, 1, 2].map((fd) => call.process.fds.get(fd)?.file)
-  return standard.find((file) => file?.kind === 'terminal') ?? call.process.fds.need(1).file
+  const standard = [0, 1, 2].map((fd) => call.fds.get(fd)?.file)
+  return standard.find((file) => file?.kind === 'terminal') ?? call.fds.need(1).file
 }

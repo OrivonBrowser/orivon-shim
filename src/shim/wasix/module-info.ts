@@ -60,6 +60,10 @@ const EXTERNAL_KINDS = ['function', 'table', 'memory', 'global', 'tag'] as const
 const DYLINK = { MEMORY: 1, NEEDED: 2, EXPORTS: 3, IMPORTS: 4, RUNTIME_PATH: 5 } as const
 /** `\0asm`, version 1: a core module, not a script or a component. */
 const HEADER = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]
+/** No engine takes more types, functions, imports, exports or globals than this, nor more sections. */
+export const MOST_ITEMS = 1_000_000
+/** The most parameters or results of one function type, as engines have it. */
+const MOST_VALUES = 1000
 /** The most bytes a 64-bit number takes. */
 const LEB_BYTES = 10
 
@@ -103,8 +107,9 @@ export class Reader {
     return new TextDecoder().decode(this.bytes.slice(from, this.at))
   }
 
-  list<T> (read: () => T): T[] {
+  list<T> (read: () => T, most: number = MOST_ITEMS): T[] {
     const length = this.unsigned()
+    if (length > most) throw new MalformedModule('a list is longer than an engine takes')
     // Every item takes a byte or more, so a longer list is a lie, refused before anything is made for it.
     if (length > this.end - this.at) throw new MalformedModule('a list is longer than its section')
     return Array.from({ length }, read)
@@ -135,7 +140,7 @@ function functionType (reader: Reader): FunctionType {
   const form = reader.byte()
   // A type in a recursive group or marked as a subtype wraps the function type; the compilers these programs come from emit neither.
   if (form !== 0x60) throw new MalformedModule(`type form 0x${form.toString(16)} is not a function's`)
-  return { parameters: reader.list(() => reader.value()), results: reader.list(() => reader.value()) }
+  return { parameters: reader.list(() => reader.value(), MOST_VALUES), results: reader.list(() => reader.value(), MOST_VALUES) }
 }
 
 function importEntry (reader: Reader): ImportInfo {

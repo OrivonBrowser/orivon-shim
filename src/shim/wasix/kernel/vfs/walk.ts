@@ -3,10 +3,11 @@
 
 import { fail } from './errno.js'
 import { type Place, placeOf } from './places.js'
+import { LIMITS } from '../limits.js'
 
 /** Linux's own bound on the links one path may pass through, and on a path's length. */
 const MAX_FOLLOWED = 40
-export const MAX_PATH = 4096
+export const MAX_PATH = LIMITS.pathBytes
 
 export interface Walked {
   /** Absolute, with no `.`, `..` or doubled slash. */

@@ -4,9 +4,9 @@
 import { PathError } from '../../../wasi/fds.js'
 import { type GuestMemory, unsigned } from '../../../wasi/memory.js'
 import { E } from '../errno.js'
+import { LIMITS } from '../limits.js'
 
-/** The bytes of a program's arguments and environment together, as Linux's ARG_MAX. */
-export const MAX_ARGUMENT_BYTES = 1 << 21
+export const MAX_ARGUMENT_BYTES = LIMITS.argumentBytes
 const MAX_STRINGS = 1 << 16
 
 const utf8 = new TextDecoder('utf-8', { fatal: true })
@@ -23,6 +23,19 @@ function decode (bytes: Uint8Array): string {
 export function text (memory: GuestMemory, ptr: number, length: number): string {
   if (unsigned(length) > MAX_ARGUMENT_BYTES) throw new PathError(E['2BIG'])
   return decode(memory.bytes(ptr, length))
+}
+
+/** A path or a program's name: too long a one is refused before a byte of it is read. */
+export function pathText (memory: GuestMemory, ptr: number, length: number): string {
+  if (unsigned(length) > LIMITS.pathBytes) throw new PathError(E.NAMETOOLONG)
+  return text(memory, ptr, length)
+}
+
+/** Refuses what a program may not be started with: its arguments and environment together, as `execve` does. */
+export function withinArgumentLimit (args: readonly string[], env: readonly string[]): void {
+  const budget = new Budget()
+  const utf8Encoder = new TextEncoder()
+  for (const list of [args, env]) for (const entry of list) budget.take(utf8Encoder.encode(entry).length + 1)
 }
 
 /** What is left of the room one call's strings share. */

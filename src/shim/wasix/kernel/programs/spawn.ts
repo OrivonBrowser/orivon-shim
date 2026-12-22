@@ -8,14 +8,14 @@ import { filesCalls } from '../calls/files.js'
 import type { Call, DescriptorTable } from '../types.js'
 import { answered, scratch } from './as-child.js'
 import { E } from '../errno.js'
-import { text } from './arguments.js'
+import { pathText } from './arguments.js'
+import { SIGNAL_MOST } from '../signals.js'
 
 const OP = { CLOSE: 0, DUP2: 1, OPEN: 2, CHDIR: 3, FCHDIR: 4 } as const
 const OP_SIZE = 56
 const MAX_ACTIONS = 4096
 const MAX_DISPOSITIONS = 256
 const DISPOSITION = { DEFAULT: 0, IGNORE: 1 } as const
-const MAX_SIGNAL = 63
 
 export interface FileAction {
   readonly op: number
@@ -43,7 +43,7 @@ export function fileActions (memory: GuestMemory, ptr: number, count: number): F
       op,
       fd: memory.readU32(at + 4),
       source: memory.readU32(at + 8),
-      path: named ? text(memory, memory.readU32(at + 12), memory.readU32(at + 16)) : '',
+      path: named ? pathText(memory, memory.readU32(at + 12), memory.readU32(at + 16)) : '',
       lookup: memory.readU32(at + 20),
       oflags: memory.readU16(at + 24),
       rightsBase: memory.readU64(at + 32),
@@ -63,7 +63,7 @@ export function ignoredSignals (memory: GuestMemory, ptr: number, count: number,
   for (let index = 0; index < many; index++) {
     const signal = memory.readU8(unsigned(ptr) + index * 2)
     const disposition = memory.readU8(unsigned(ptr) + index * 2 + 1)
-    if (signal > MAX_SIGNAL) throw new PathError(E.INVAL)
+    if (signal > SIGNAL_MOST) throw new PathError(E.INVAL)
     if (disposition === DISPOSITION.IGNORE) ignored.add(signal)
     else if (disposition === DISPOSITION.DEFAULT) ignored.delete(signal)
     else throw new PathError(E.INVAL)

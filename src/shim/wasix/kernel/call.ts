@@ -10,6 +10,15 @@ export class Gone extends Error {
   constructor () { super('the thread that asked is gone') }
 }
 
+/**
+ * The rule for work that goes on after an `await`: before it changes the family (starts a process, replaces a program,
+ * adds a descriptor, moves a folder), ask whether its thread still lives. A thread that was stopped meanwhile changes
+ * nothing, and what it got too late goes back through whoever owns it.
+ */
+export function live (call: { readonly thread: { readonly ended: boolean } }): void {
+  if (call.thread.ended) throw new Gone()
+}
+
 /** The state of one thread that a wait looks at. */
 export interface Waiter {
   readonly ended: boolean

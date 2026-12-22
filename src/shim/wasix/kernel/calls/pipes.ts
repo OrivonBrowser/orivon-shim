@@ -16,12 +16,12 @@ const UDP = 17
 async function openBoth (call: Call, files: readonly [OpenFile, OpenFile], firstPtr: number, secondPtr: number): Promise<number> {
   call.memory.bytes(firstPtr, 4)
   call.memory.bytes(secondPtr, 4)
-  const first = call.process.fds.add(files[0])
+  const first = call.fds.add(files[0])
   let second: number
   try {
-    second = call.process.fds.add(files[1])
+    second = call.fds.add(files[1])
   } catch (error) {
-    await call.process.fds.close(first)
+    await call.fds.close(first)
     throw error
   }
   call.memory.u32(firstPtr, first)
@@ -38,7 +38,7 @@ export const pipesCalls: CallFamily = {
   },
   fd_event: (call, initial: bigint, flags: number, resultPtr: number) => {
     call.memory.bytes(resultPtr, 4)
-    call.memory.u32(resultPtr, call.process.fds.add(new EventCounter(BigInt.asUintN(64, initial), flags)))
+    call.memory.u32(resultPtr, call.fds.add(new EventCounter(BigInt.asUintN(64, initial), flags)))
     return E.SUCCESS
   }
 }

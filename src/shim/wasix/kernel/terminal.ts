@@ -14,8 +14,10 @@ import { Filetype, type Filestat } from '../../wasi/memory.js'
 import { msToNs } from '../../wasi/time.js'
 import { Changes } from './changes.js'
 import { E, fail } from './errno.js'
+import { LIMITS } from './limits.js'
 import { providers } from './providers.js'
 import { SIGINT, SIGQUIT, SIGWINCH, deliver, signalFromProgram } from './signals.js'
+import { SiteOutput } from './site-output.js'
 import { FDFLAG_NONBLOCK } from './stream.js'
 import type { Call, Kernel, OpenFile, Readiness, TerminalSize } from './types.js'
 
@@ -39,6 +41,19 @@ const RIGHTS = 0x82000dbn
 
 const BYTE = { INTERRUPT: 3, END: 4, BACKSPACE: 0x7f, TAB: 9, NEWLINE: 10, RETURN: 13, KILL: 21, WORD: 23, QUIT: 28, SPACE: 32 } as const
 const encoder = new TextEncoder()
+
+/** What a program writes, as a terminal sends it: `\r\n` for each `\n`. */
+function withReturns (data: Uint8Array): Uint8Array {
+  let feeds = 0
+  for (const byte of data) if (byte === BYTE.NEWLINE) feeds++
+  const out = new Uint8Array(data.length + feeds)
+  let at = 0
+  for (const byte of data) {
+    if (byte === BYTE.NEWLINE) out[at++] = BYTE.RETURN
+    out[at++] = byte
+  }
+  return out
+}
 
 /** A queued line, or `undefined` for one end of input (Ctrl-D on an empty line). */
 type Queued = Uint8Array | undefined
@@ -66,13 +81,13 @@ export class Terminal extends Changes implements OpenFile {
   #line: number[] = []
   #edge = 0
   #pumping = false
-  /** Writes one after another, so that no two interleave and the end can wait for them. */
-  #tail: Promise<void> = Promise.resolve()
+  readonly #out: SiteOutput
   #echoing = 0
 
   constructor (kernel: Kernel, size: TerminalSize) {
     super()
     this.#kernel = kernel
+    this.#out = new SiteOutput(kernel.options.output)
     this.size = size
     kernel.options.input.onChange(() => { this.#pump() })
     this.#pump()
@@ -148,27 +163,21 @@ export class Terminal extends Changes implements OpenFile {
     return out
   }
 
-  async write (_call: Call | undefined, data: Uint8Array): Promise<number> {
-    let feeds = 0
-    for (const byte of data) if (byte === BYTE.NEWLINE) feeds++
-    const out = new Uint8Array(data.length + feeds)
-    let at = 0
-    for (const byte of data) {
-      if (byte === BYTE.NEWLINE) out[at++] = BYTE.RETURN
-      out[at++] = byte
-    }
-    await this.#send(out)
-    return data.length
+  async write (call: Call, data: Uint8Array): Promise<number> {
+    return await this.writeFrom(call, data.length, (from, to) => data.subarray(from, to))
   }
 
-  async #send (bytes: Uint8Array): Promise<void> {
-    const done = this.#tail.then(async () => { await this.#kernel.options.output(bytes) })
-    this.#tail = done.catch(() => {})
-    await done
+  async writeFrom (call: Call, length: number, slice: (from: number, to: number) => Uint8Array): Promise<number> {
+    // Half a piece at a time: each `\n` goes out as two bytes.
+    return await this.#out.write(call, length, (from, to) => withReturns(slice(from, to)), LIMITS.siteWriteBytes >> 1)
   }
 
-  async flushed (): Promise<void> {
-    await this.#tail
+  async post (data: Uint8Array): Promise<void> {
+    await this.#out.post(withReturns(data))
+  }
+
+  flush (): void {
+    this.#out.flush()
   }
 
   async stat (): Promise<Filestat> {
@@ -210,7 +219,7 @@ export class Terminal extends Changes implements OpenFile {
   #echo (bytes: number[]): void {
     if (bytes.length === 0 || this.#echoing >= ECHO_MOST) return
     this.#echoing += bytes.length
-    this.#send(new Uint8Array(bytes)).catch(() => {}).finally(() => { this.#echoing -= bytes.length })
+    void this.#out.post(new Uint8Array(bytes)).finally(() => { this.#echoing -= bytes.length })
   }
 
   #finishLine (): void {

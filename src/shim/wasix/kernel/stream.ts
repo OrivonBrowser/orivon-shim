@@ -1,5 +1,5 @@
-// The site's input and output as open files: stdin read from an `InputSource`, stdout and stderr written to a `Sink`,
-// which is awaited so that a slow reader slows the program. A program reads them as Wasmer presents its own.
+// The site's input and output as open files: stdin read from an `InputSource`, stdout and stderr written to a `Sink`
+// (site-output.ts), which is awaited so that a slow reader slows the program. A program reads them as Wasmer presents its own.
 
 import type { Filestat } from '../../wasi/memory.js'
 import { Filetype } from '../../wasi/memory.js'
@@ -7,6 +7,7 @@ import type { Sink } from '../../wasi/stdio.js'
 import { msToNs } from '../../wasi/time.js'
 import { Changes } from './changes.js'
 import { E, fail } from './errno.js'
+import { SiteOutput } from './site-output.js'
 import type { Call, InputSource, OpenFile, Readiness } from './types.js'
 
 /** preview1's fdflags. */
@@ -82,13 +83,11 @@ export class InputStream extends Stream {
 }
 
 export class OutputStream extends Stream {
-  readonly #sink: Sink
-  /** The writes under way, one after another, so that no two interleave and the end can wait for them. */
-  #tail: Promise<void> = Promise.resolve()
+  readonly #out: SiteOutput
 
   constructor (sink: Sink) {
     super(FDFLAG_APPEND, OUTPUT_RIGHTS)
-    this.#sink = sink
+    this.#out = new SiteOutput(sink)
   }
 
   readiness (): Readiness {
@@ -99,14 +98,19 @@ export class OutputStream extends Stream {
     throw fail(E.BADF)
   }
 
-  async write (_call: Call | undefined, data: Uint8Array): Promise<number> {
-    const done = this.#tail.then(async () => { await this.#sink(data) })
-    this.#tail = done.catch(() => {})
-    await done
-    return data.length
+  async write (call: Call, data: Uint8Array): Promise<number> {
+    return await this.writeFrom(call, data.length, (from, to) => data.subarray(from, to))
   }
 
-  async flushed (): Promise<void> {
-    await this.#tail
+  async writeFrom (call: Call, length: number, slice: (from: number, to: number) => Uint8Array): Promise<number> {
+    return await this.#out.write(call, length, slice)
+  }
+
+  async post (data: Uint8Array): Promise<void> {
+    await this.#out.post(data)
+  }
+
+  flush (): void {
+    this.#out.flush()
   }
 }

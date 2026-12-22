@@ -5,10 +5,10 @@
 import { Errno } from '../../../wasi/errno.js'
 import { PathError } from '../../../wasi/fds.js'
 import type { Entry } from '../../messages.js'
+import { E } from '../errno.js'
 import { NEVER, type Call, type CallFamily, type ExitStatus, type Process, type Program } from '../types.js'
 
 const PAGE = 65_536
-const NOMEM = 48
 
 /** A new shared memory with the pages of `memory` and the limit the program imports it with. */
 function copyMemory (call: Call, program: Program, memory: WebAssembly.Memory): WebAssembly.Memory {
@@ -19,7 +19,7 @@ function copyMemory (call: Call, program: Program, memory: WebAssembly.Memory): 
   try {
     copy = new call.kernel.options.wasm.Memory({ initial: pages, maximum: maximum ?? pages, shared: true })
   } catch {
-    throw new PathError(NOMEM)
+    throw new PathError(E.NOMEM)
   }
   new Uint8Array(copy.buffer).set(new Uint8Array(memory.buffer))
   return copy
@@ -35,7 +35,7 @@ function childEntry (entry: Entry, saved: Uint8Array): Entry {
 /** A child with copies of the descriptors, folder, environment and ignored signals of the process that makes it. */
 function startChild (call: Call, start: { memory: WebAssembly.Memory, entry?: Entry, threadless?: boolean }): Process {
   const { process, kernel } = call
-  const fds = process.fds.copy()
+  const fds = call.fds.copy()
   try {
     return kernel.startProcess({
       program: process.program,

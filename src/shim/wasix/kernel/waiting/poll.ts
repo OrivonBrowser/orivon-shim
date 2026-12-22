@@ -47,7 +47,7 @@ function read (call: Call, ptr: number, count: number): Subscription[] {
       return { type, userdata, at: deadline(view.readU32(at + 16), view.readU64(at + 24), absolute) }
     }
     if (type !== FD_READ && type !== FD_WRITE) throw fail(E.INVAL)
-    return { type, userdata, file: call.process.fds.get(view.readU32(at + 16))?.file }
+    return { type, userdata, file: call.fds.get(view.readU32(at + 16))?.file }
   })
 }
 

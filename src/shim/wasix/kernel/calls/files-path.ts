@@ -1,7 +1,8 @@
 // The calls that take a path, each from the folder a descriptor is, and the working folder.
 
 import { unsigned } from '../../../wasi/memory.js'
-import type { Call, CallFamily, OpenFile } from '../types.js'
+import { live } from '../call.js'
+import type { Call, CallFamily } from '../types.js'
 import { fail } from '../vfs/errno.js'
 import { Filetypes, writeFilestat } from '../vfs/filestat.js'
 import { vfsFor } from '../vfs/index.js'
@@ -22,18 +23,8 @@ async function open (call: Call, dirFd: number, lookup: number, pathPtr: number,
   const file = await openPath(vfsFor(call.kernel), call, {
     base: baseOf(call, dirFd), path, follow: (lookup & FOLLOW) !== 0, oflags, rights, fdflags
   })
-  try {
-    call.memory.u32(fdPtr, call.process.fds.add(file, { closeOnExec: (extended & CLOSE_ON_EXEC) !== 0 }))
-  } catch (error) {
-    await releaseUnheld(call, file)
-    throw error
-  }
+  call.memory.u32(fdPtr, call.fds.add(file, { closeOnExec: (extended & CLOSE_ON_EXEC) !== 0 }))
   return SUCCESS
-}
-
-/** A file that was opened and got no descriptor; `/dev/stdin` and its kind answer one that another descriptor holds. */
-async function releaseUnheld (call: Call, file: OpenFile): Promise<void> {
-  if (![...call.process.fds.entries()].some(([, descriptor]) => descriptor.file === file)) await file.release()
 }
 
 export const filePathCalls: CallFamily = {
@@ -110,7 +101,9 @@ export const filePathCalls: CallFamily = {
     const text = readPath(call.memory, path, pathLen)
     const stat = await vfs.stat(call.process.cwd, text, true, call)
     if (stat.filetype !== Filetypes.DIRECTORY) fail('ENOTDIR')
-    call.process.cwd = (await vfs.resolve(call.process.cwd, text, true)).path
+    const { path: resolved } = await vfs.resolve(call.process.cwd, text, true)
+    live(call)
+    call.process.cwd = resolved
     return SUCCESS
   }
 }

@@ -6,10 +6,12 @@ import { isRootPath, rootStat } from '../../../fs/root.js'
 import { orivonCode, type WasiFs } from '../../../wasi/context.js'
 import { PathError } from '../../../wasi/fds.js'
 import { E } from '../errno.js'
+import { LIMITS } from '../limits.js'
+import { isScript, isWasm } from './format.js'
 
 const APP_ROOT = '/orivon/app'
-/** A file larger than this is no program: WebAssembly engines refuse modules past 1 GiB. */
-const MAX_PROGRAM_BYTES = 1 << 30
+/** As much of a file as Linux reads to tell what runs it. */
+const HEAD_BYTES = 256
 
 export interface ProgramStat {
   readonly kind: 'file' | 'directory' | 'other'
@@ -43,6 +45,36 @@ export function programFiles (fs: WasiFs): ProgramFiles {
     }
   }
 
+  /** The whole file, refused from its first bytes when it is neither a module nor a script. */
+  async function readNow (path: string): Promise<Uint8Array> {
+    const handle = await fs.open(confined(path), 'r')
+    try {
+      const { size } = await handle.stat()
+      if (size > LIMITS.programBytes) throw new PathError(E.NOEXEC)
+      const head = await handle.read({ position: 0, length: Math.min(size, HEAD_BYTES) })
+      if (!isWasm(head) && !isScript(head)) throw new PathError(E.NOEXEC)
+      let bytes: Uint8Array
+      try {
+        bytes = new Uint8Array(size)
+      } catch {
+        throw new PathError(E.NOMEM)
+      }
+      let filled = 0
+      while (filled < size) {
+        const part = await handle.read({ position: filled, length: size - filled })
+        if (part.length === 0) break
+        bytes.set(part, filled)
+        filled += part.length
+      }
+      return bytes.subarray(0, filled)
+    } finally {
+      await handle.close()
+    }
+  }
+
+  /** The reads under way, so that many asking for one program hold it once. */
+  const reading = new Map<string, Promise<Uint8Array>>()
+
   return {
     async stat (path) {
       const found = await look(path)
@@ -57,22 +89,12 @@ export function programFiles (fs: WasiFs): ProgramFiles {
       return undefined
     },
     async read (path) {
-      const handle = await fs.open(confined(path), 'r')
-      try {
-        const { size } = await handle.stat()
-        if (size > MAX_PROGRAM_BYTES) throw new PathError(E.NOEXEC)
-        const bytes = new Uint8Array(size)
-        let filled = 0
-        while (filled < size) {
-          const part = await handle.read({ position: filled, length: size - filled })
-          if (part.length === 0) break
-          bytes.set(part, filled)
-          filled += part.length
-        }
-        return bytes.subarray(0, filled)
-      } finally {
-        await handle.close()
+      let found = reading.get(path)
+      if (found === undefined) {
+        found = readNow(path).finally(() => { reading.delete(path) })
+        reading.set(path, found)
       }
+      return await found
     }
   }
 }

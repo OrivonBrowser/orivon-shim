@@ -19,21 +19,21 @@ export interface Stdio {
 
 export async function startStdio (call: Call, modes: readonly number[], folder: string): Promise<Stdio> {
   const cwd = resolve(call.process.cwd, folder)
-  const fds = call.process.fds.copy()
+  const fds = call.fds.copy()
   const parentEnds: Array<number | undefined> = []
   try {
     for (const [target, mode] of modes.entries()) {
       if (mode === MODE.INHERIT) continue
       if (mode === MODE.PIPED) {
-        const inside = scratch(call, call.process.fds, cwd)
+        const inside = scratch(call, call.fds, cwd)
         const readAt = inside.place()
         const writeAt = inside.place()
         await answered(pipesCalls.fd_pipe, inside.call, readAt, writeAt)
         const childReads = target === 0
         const childEnd = inside.read(childReads ? readAt : writeAt)
         parentEnds[target] = inside.read(childReads ? writeAt : readAt)
-        await fds.set(target, call.process.fds.need(childEnd).file)
-        await call.process.fds.close(childEnd)
+        await fds.set(target, call.fds.need(childEnd).file)
+        await call.fds.close(childEnd)
       } else {
         await applyActions(call, [{
           op: 2, fd: target, source: 0, path: '/dev/null', lookup: 1, oflags: 0, rightsBase: RIGHTS, rightsInheriting: RIGHTS, fdflags: 0, fdflagsExt: 0
@@ -42,6 +42,7 @@ export async function startStdio (call: Call, modes: readonly number[], folder: 
     }
     return { fds, cwd, parentEnds }
   } catch (error) {
+    for (const fd of parentEnds) if (fd !== undefined) await call.fds.close(fd).catch(() => {})
     await fds.closeAll()
     throw error
   }

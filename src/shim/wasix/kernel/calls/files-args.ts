@@ -33,7 +33,7 @@ export function writeText (memory: GuestMemory, ptr: number, room: number, text:
 }
 
 export function fileOf (call: Call, fd: number): OpenFile {
-  return call.process.fds.need(fd).file
+  return call.fds.need(fd).file
 }
 
 /**
@@ -42,9 +42,9 @@ export function fileOf (call: Call, fd: number): OpenFile {
  * paths against the number.
  */
 export function baseOf (call: Call, fd: number): string {
-  const file = call.process.fds.get(fd)?.file
+  const file = call.fds.get(fd)?.file
   if (file instanceof DirectoryFile) return file.base()
-  const folder = call.process.fds.preopens.get(fd)?.file
+  const folder = call.fds.preopens.get(fd)?.file
   if (folder instanceof DirectoryFile) return folder.base()
   if (file === undefined) fail('EBADF')
   fail('ENOTDIR')

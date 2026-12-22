@@ -2,7 +2,8 @@
 
 import { PathError } from '../../../wasi/fds.js'
 import { unsigned } from '../../../wasi/memory.js'
-import { Budget, environment, execLines, listLines, merged, stringArray, text } from '../programs/arguments.js'
+import { Budget, environment, execLines, listLines, merged, pathText, stringArray, text, withinArgumentLimit } from '../programs/arguments.js'
+import { live } from '../call.js'
 import { E } from '../errno.js'
 import { applyActions, type FileAction, fileActions, ignoredSignals } from '../programs/spawn.js'
 import { DEFAULT_PATH } from '../programs/index.js'
@@ -26,8 +27,13 @@ interface Start {
 async function replace (call: Call, start: Start): Promise<number | typeof NEVER> {
   const { kernel, process, thread } = call
   const { name, searchPath } = start
-  const loaded = await kernel.loadProgram(name, { cwd: process.cwd, searchPath, args: start.args.length === 0 ? [name] : start.args })
-  await kernel.replaceProgram(process, loaded.program, loaded.args, start.env ?? process.env)
+  const env = start.env ?? process.env
+  const args = start.args.length === 0 ? [name] : start.args
+  withinArgumentLimit(args, env)
+  const loaded = await kernel.loadProgram(name, { cwd: process.cwd, searchPath, args, wanted: () => { live(call) } })
+  // Of two threads that exec, the one whose program is ready first stops the other here.
+  live(call)
+  await kernel.replaceProgram(process, loaded.program, loaded.args, env)
   if (thread.borrowed === undefined) return NEVER
   thread.borrowed = undefined
   return 0
@@ -39,6 +45,7 @@ async function replaceOrEnd (call: Call, start: () => Start): Promise<number | t
     return await replace(call, start())
   } catch (error) {
     if (!(error instanceof PathError)) throw error
+    live(call)
     call.kernel.endProcess(call.process, { code: error.errno })
     if (call.thread.borrowed === undefined) return NEVER
     call.thread.borrowed = undefined
@@ -51,7 +58,7 @@ function exec2 (call: Call, namePtr: number, nameLength: number, argsPtr: number
     const { memory, process } = call
     const changes = unsigned(envPtr) === 0 ? [] : environment(listLines(text(memory, envPtr, envLength)))
     return {
-      name: text(memory, namePtr, nameLength),
+      name: pathText(memory, namePtr, nameLength),
       args: execLines(text(memory, argsPtr, argsLength)),
       env: merged(process.env, changes),
       searchPath: undefined
@@ -72,16 +79,19 @@ interface Spawn extends Start {
 /** `posix_spawn`: a child of the caller running the program, its number written to `resultPtr`. */
 async function spawn (call: Call, start: Spawn, resultPtr: number): Promise<number> {
   const { kernel, process } = call
-  const fds = process.fds.copy()
+  const fds = call.fds.copy()
   try {
     const cwd = await applyActions(call, start.actions, fds, process.cwd)
     const args = start.args
-    const loaded = await kernel.loadProgram(start.name, { cwd, searchPath: start.searchPath, args })
+    const env = start.env ?? process.env
+    withinArgumentLimit(args, env)
+    const loaded = await kernel.loadProgram(start.name, { cwd, searchPath: start.searchPath, args, wanted: () => { live(call) } })
     await fds.closeForExec()
+    live(call)
     const child = kernel.startProcess({
       program: loaded.program,
       args: loaded.args,
-      env: start.env ?? process.env,
+      env,
       cwd,
       fds,
       parent: process,
@@ -104,7 +114,7 @@ async function spawnFrom (
   memory.bytes(resultPtr, 4)
   const { args, env } = read()
   return await spawn(call, {
-    name: text(memory, namePtr, nameLength),
+    name: pathText(memory, namePtr, nameLength),
     args,
     env,
     searchPath: searchFrom(call, searchPath, pathPtr, pathLength),
@@ -143,15 +153,19 @@ function writeStatus (call: Call, statusPtr: number, child: Process | undefined)
 async function join (call: Call, pidPtr: number, flags: number, statusPtr: number): Promise<number> {
   const { kernel, process, memory } = call
   memory.bytes(statusPtr, STATUS_SIZE)
+  memory.bytes(pidPtr, OPTION_SIZE)
   const tag = memory.readU8(pidPtr)
   if (tag > 1) return E.INVAL
   // Every child is in one process group here, so group 0 is any child.
   const wanted = tag === 1 ? memory.readU32(unsigned(pidPtr) + 4) || undefined : undefined
 
   const matching = (): Process[] => [...process.children].filter((child) => wanted === undefined || child.pid === wanted)
+  // The child is taken in the very check that finds it, so that no second wait finds it too.
   const ended = (): Process | 'none' | undefined => {
     const children = matching()
-    return children.length === 0 ? 'none' : children.find((child) => child.status !== undefined)
+    const child = children.find((one) => one.status !== undefined)
+    if (child !== undefined) kernel.collect(child)
+    return children.length === 0 ? 'none' : child
   }
 
   let found = ended()
@@ -185,7 +199,6 @@ async function join (call: Call, pidPtr: number, flags: number, statusPtr: numbe
   }
   writeChild(call, pidPtr, found.pid)
   writeStatus(call, statusPtr, found)
-  kernel.collect(found)
   return 0
 }
 
@@ -202,7 +215,7 @@ export const processesCalls: CallFamily = {
     const { memory } = call
     const budget = new Budget()
     return await replace(call, {
-      name: text(memory, namePtr, nameLength),
+      name: pathText(memory, namePtr, nameLength),
       args: stringArray(memory, argsPtr, argsCount, budget),
       env: unsigned(envPtr) === 0 ? undefined : environment(stringArray(memory, envPtr, envCount, budget)),
       searchPath: searchFrom(call, searchPath, pathPtr, pathLength)
@@ -229,11 +242,14 @@ export const processesCalls: CallFamily = {
     const { memory, process } = call
     if (chroot !== 0 || listLines(text(memory, preopenPtr, preopenLength)).length > 0) return E.NOTSUP
     memory.bytes(resultPtr, 28).fill(0)
-    const stdio = await startStdio(call, [stdin, stdout, stderr], text(memory, cwdPtr, cwdLength))
+    const name = pathText(memory, namePtr, nameLength)
+    const args = listLines(text(memory, argsPtr, argsLength))
+    const stdio = await startStdio(call, [stdin, stdout, stderr], pathText(memory, cwdPtr, cwdLength))
     try {
-      const args = listLines(text(memory, argsPtr, argsLength))
-      const loaded = await call.kernel.loadProgram(text(memory, namePtr, nameLength), { cwd: stdio.cwd, args })
+      withinArgumentLimit(args, process.env)
+      const loaded = await call.kernel.loadProgram(name, { cwd: stdio.cwd, args, wanted: () => { live(call) } })
       await stdio.fds.closeForExec()
+      live(call)
       const child = call.kernel.startProcess({
         program: loaded.program, args: loaded.args, env: process.env, cwd: stdio.cwd, fds: stdio.fds, parent: process, ignoredSignals: process.signals.ignored
       })
@@ -245,7 +261,7 @@ export const processesCalls: CallFamily = {
       })
       return 0
     } catch (error) {
-      await Promise.allSettled([stdio.fds.closeAll(), ...stdio.parentEnds.map(async (fd) => { if (fd !== undefined) await process.fds.close(fd) })])
+      await Promise.allSettled([stdio.fds.closeAll(), ...stdio.parentEnds.map(async (fd) => { if (fd !== undefined) await call.fds.close(fd) })])
       throw error
     }
   },

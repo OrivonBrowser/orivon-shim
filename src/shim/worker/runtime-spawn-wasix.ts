@@ -79,6 +79,7 @@ export async function runThreaded (start: SpawnStart, program: Extract<SpawnProg
   }
   parent.post({ type: 'started', takesSignals: true })
   const status = await kernel.ended
-  if ('code' in status) parent.post({ type: 'exit', code: status.code, signal: null })
+  // The low 8 bits, as Node on Linux reports a child's status.
+  if ('code' in status) parent.post({ type: 'exit', code: status.code & 0xff, signal: null })
   else parent.post({ type: 'exit', code: null, signal: signalName(status.signal) })
 }

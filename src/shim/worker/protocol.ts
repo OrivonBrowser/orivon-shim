@@ -11,7 +11,7 @@ export type SpawnProgram =
   /** `glue` is the output's JavaScript, `base` the URL its core modules are named against. */
   | { readonly kind: 'component', readonly glue: string, readonly base: string }
   /** A WASIX program, which imports a shared memory and runs on the kernel (../wasix/); `bytes` are the module's own. */
-  | { readonly kind: 'threaded', readonly module: WebAssembly.Module, readonly bytes: Uint8Array, readonly path: string }
+  | { readonly kind: 'threaded', readonly bytes: Uint8Array, readonly path: string }
 
 /** Runs a WASI program: a preview1 module compiled on the page, or a component's jco output the Worker imports. */
 export interface SpawnStart {

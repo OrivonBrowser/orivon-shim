@@ -30,11 +30,14 @@ export interface Request {
   readonly runtimePath: readonly string[]
   /** The folder of the module that asks, for `$ORIGIN`. */
   readonly origin: string
+  /** Throws when nobody waits for the answer any more. */
+  readonly wanted?: () => void
 }
 
-async function read (kernel: Kernel, path: string, cwd: string): Promise<Program | undefined> {
+async function read (kernel: Kernel, path: string, request: Request): Promise<Program | undefined> {
+  const { cwd, wanted } = request
   try {
-    return (await kernel.loadProgram(path, { cwd, args: [] })).program
+    return (await kernel.loadProgram(path, { cwd, args: [], ...(wanted === undefined ? {} : { wanted }) })).program
   } catch (error) {
     if (error instanceof PathError && (error.errno === E.NOENT || error.errno === E.NOTDIR)) return undefined
     throw error
@@ -55,7 +58,8 @@ async function locate (kernel: Kernel, name: string, request: Request): Promise<
   for (const path of tried) {
     const variants = path.endsWith('.so') ? [path, `${path.slice(0, -3)}.wasm`] : [path]
     for (const variant of variants) {
-      const program = await read(kernel, variant.startsWith('/') ? variant : `/${variant}`, request.cwd)
+      request.wanted?.()
+      const program = await read(kernel, variant.startsWith('/') ? variant : `/${variant}`, request)
       if (program !== undefined) return program
     }
   }

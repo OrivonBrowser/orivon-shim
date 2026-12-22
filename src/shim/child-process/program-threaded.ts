@@ -1,10 +1,10 @@
-// A module that imports a shared memory is a WASIX program: it is run by the kernel (../wasix/), which needs the
-// module's own bytes beside what was compiled from them.
+// A module that imports a shared memory is a WASIX program: it is run by the kernel (../wasix/), which takes the
+// module's own bytes and compiles them itself.
 
 import type { SpawnProgram } from '../worker/protocol.js'
 import { readModuleInfo } from '../wasix/module-info.js'
 
-export function threadedProgram (url: string, module: WebAssembly.Module, bytes: Uint8Array): SpawnProgram | undefined {
+export function threadedProgram (url: string, bytes: Uint8Array): SpawnProgram | undefined {
   let info
   try {
     info = readModuleInfo(bytes)
@@ -13,5 +13,5 @@ export function threadedProgram (url: string, module: WebAssembly.Module, bytes:
     return undefined
   }
   const shared = info.imports.some((entry) => entry.kind === 'memory' && entry.limits.shared)
-  return shared ? { kind: 'threaded', module, bytes, path: new URL(url).pathname } : undefined
+  return shared ? { kind: 'threaded', bytes, path: new URL(url).pathname } : undefined
 }
