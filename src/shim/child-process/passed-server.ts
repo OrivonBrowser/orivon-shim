@@ -7,7 +7,8 @@ import type { TcpServer, TcpSocket } from '../../contracts/handles.js'
 import { randomName } from '../cluster/relay-link.js'
 import { kHandleRef, ownLiveness, trackHandle } from '../net/handle-ref.js'
 import type { Listener } from '../net/listener.js'
-import { handleClass, kAdopt, kShare } from '../net/passable.js'
+import { callIn } from '../net/frames.js'
+import { handleClass, kAdopt, kRelease, kShare } from '../net/passable.js'
 import { Server, type ServerShare } from '../net/server.js'
 import { Socket } from '../net/socket.js'
 import { carriedHandle, carrySocket, type Held, type PassedSocket } from './passed-socket.js'
@@ -19,7 +20,10 @@ type Frame =
   | { readonly t: 'bye' }
   | { readonly t: 'conn', readonly socket: PassedSocket }
 
-interface Peer { readonly bus: BroadcastChannel, ready: boolean }
+/** A connection given to another process. */
+interface Given { readonly passed: PassedSocket, readonly held: Held, to: Peer }
+
+interface Peer { readonly bus: BroadcastChannel, ready: boolean, readonly given: Set<Given> }
 
 class Share implements ServerShare {
   readonly peers = new Set<Peer>()
@@ -35,10 +39,35 @@ class Share implements ServerShare {
     if (at >= ready.length) return false
     const socket = Socket.fromAccepted(handle, { allowHalfOpen: true })
     listener.track(socket)
-    socket.once('close', () => { void listener.untrack(socket) })
-    const { passed } = carrySocket(socket, false, () => {})
-    ready[at]!.bus.postMessage({ t: 'conn', socket: passed } satisfies Frame)
+    let given: Given | undefined
+    // What a detached socket still says when it closes (passed-socket.ts).
+    // orivon:locked-global -- a mark on a socket object, which is no page global
+    Object.defineProperty(socket, kRelease, { value: () => { if (given !== undefined) given.to.given.delete(given); void listener.untrack(socket) }, configurable: true })
+    const { passed, held } = carrySocket(socket, false, () => {})
+    given = { passed, held, to: ready[at]! }
+    this.#give(given, ready[at]!)
     return true
+  }
+
+  #give (given: Given, to: Peer): void {
+    given.to = to
+    to.given.add(given)
+    to.bus.postMessage({ t: 'conn', socket: given.passed } satisfies Frame)
+  }
+
+  /**
+   * What `peer`, which takes no more, was given and never opened: Node leaves a connection nobody accepted in the queue,
+   * so another that listens takes it, here `server` itself when no other process does. With none, its client is closed.
+   */
+  pass (peer: Peer, server: Server): void {
+    for (const given of [...peer.given]) {
+      if (given.held.waiting?.() !== true) continue
+      peer.given.delete(given)
+      const next = [...this.peers].find((other) => other.ready)
+      if (next !== undefined) this.#give(given, next)
+      else if (server.listening && server.listenerCount('connection') > 0) callIn(server.listenedIn, () => { server.accept(carriedHandle(given.passed, () => {})) })
+      else given.held.peerGone()
+    }
   }
 
   keep (listener: Listener): boolean {
@@ -66,14 +95,24 @@ export function carryServer (server: Server): { passed: PassedServer, held: Held
   const share = host[kShare] ?? new Share()
   host[kShare] = share
   const channel = `orivon-handle:${randomName()}`
-  const peer: Peer = { bus: new BroadcastChannel(channel), ready: false }
+  const peer: Peer = { bus: new BroadcastChannel(channel), ready: false, given: new Set() }
   share.peers.add(peer)
   peer.bus.onmessage = (event: MessageEvent<Frame>) => {
     if (event.data.t === 'hello') peer.ready = true
-    else if (event.data.t === 'bye') share.drop(peer)
+    else if (event.data.t === 'bye') {
+      share.drop(peer)
+      // What it opened before it closed says so on a channel of its own, which is let through first.
+      setTimeout(() => { share.pass(peer, server) }, 50)
+    }
+  }
+  // The other process is over: what it had not opened goes on to another, what it held is closed.
+  const peerGone = (): void => {
+    share.drop(peer)
+    share.pass(peer, server)
+    for (const given of [...peer.given]) given.held.peerGone()
   }
   const { address, port } = server.address() as { address: string, port: number }
-  return { passed: { channel, address, port }, held: { id: channel, peerGone: () => { share.drop(peer) } } }
+  return { passed: { channel, address, port }, held: { id: channel, peerGone } }
 }
 
 /** The listening `net.Server` of a server the other end holds. */

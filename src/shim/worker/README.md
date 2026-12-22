@@ -140,7 +140,9 @@ fetch, `orivon.*` call or open handle is pending, it emits
 the unwrapped `setTimeout` that `trackScope` returns.
 
 **What holds a forked child or a thread** is one count, its `Liveness`, published under `FORK_LIVENESS_SYMBOL`.
-It takes a reference for a pending timer, immediate or `fetch`; an `orivon.*` call in flight; a socket or server until
+It takes a reference for a pending timer, immediate or `fetch`; a pending read of a body `fetch` answered
+(its reader, iteration, `pipeTo`, and what `tee` or `pipeThrough` make of it), never a body nobody reads; a WebCrypto
+call, a WebAssembly compile or a body read by `text()` and the like; an `orivon.*` call in flight; a socket or server until
 it closes or is unref'd (`../net/handle-ref.ts`, an open file holding nothing, as in Node); a referenced message port
 or `BroadcastChannel`; a `Worker`; the IPC channel while something listens on it; standard input while it is read; a
 watcher; and a `ChildProcess` (`../child-process/child-hold.ts`). The child ends two turns after the count reaches

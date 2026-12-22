@@ -37,7 +37,7 @@ import { adoptable, callable } from '../callable-class.js'
 import { born, callIn, gone, inFrame, inThisFrame, rootFrame } from './frames.js'
 import { holdHandle, ownLiveness, trackHandle } from './handle-ref.js'
 import { OnRead, onReadOption } from './onread.js'
-import { registerHandleClass } from './passable.js'
+import { kFailed, registerHandleClass } from './passable.js'
 
 export type NetDialFn = (opts: ConnectOptions) => Promise<TcpSocket>
 
@@ -446,9 +446,11 @@ class NetSocket extends adoptable(Duplex) {
     }, (error: unknown) => {
       if (this.reader !== reader) return
       this.pumping = false
-      callIn(this.made, () => { this.destroy(toNodeError(error, { syscall: 'read' })) })
+      callIn(this.made, () => { this[kFailed](toNodeError(error, { syscall: 'read' })) })
     })
   }
+
+  [kFailed] (error: Error): void { this.destroy(error) }
 
   override pause (): this {
     if (this.onRead !== undefined) this.onRead.stopped = true

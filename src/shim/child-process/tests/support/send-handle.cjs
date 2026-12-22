@@ -33,11 +33,29 @@ function child (proc, mods) {
     } else if (message === 'http') {
       kept.http ??= mods.http.createServer((request, response) => response.end(`served ${request.url}`))
       kept.http.emit('connection', handle)
+    } else if (message === 'watch') {
+      watch(proc, handle)
+    } else if (message === 'watch-server') {
+      handle.on('connection', (socket) => watch(proc, socket))
+      proc.send({ got: 'server' })
+    } else if (message === 'after-end') {
+      handle.on('end', () => proc.send('child-saw-end'))
+      handle.resume()
+      handle.end('answer')
     } else if (message === 'plain') {
       proc.send({ plain: handle === undefined })
     }
   })
   proc.send('ready')
+}
+
+/** Reports what a connection the child holds says until it closes, and what a write on it answers then. */
+function watch (proc, socket) {
+  const events = []
+  socket.on('error', (error) => events.push(`error ${error.code}`))
+  socket.on('end', () => events.push('end'))
+  socket.on('data', () => socket.write('answer'))
+  socket.on('close', () => socket.write('later', (error) => proc.send({ events, write: error?.code, destroyed: socket.destroyed })))
 }
 
 const next = (emitter, want) => new Promise((resolve) => {
@@ -48,6 +66,12 @@ const next = (emitter, want) => new Promise((resolve) => {
   }
   emitter.on('message', listener)
 })
+/** Sends a request, and resets the connection once it is answered. */
+const askAndReset = (client, port) => {
+  const socket = client.connect(port, '127.0.0.1', () => socket.write('ask'))
+  socket.on('error', () => {})
+  socket.once('data', () => socket.resetAndDestroy())
+}
 const listening = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)))
 const read = (client, port, first) => new Promise((resolve) => {
   const socket = client.connect(port, '127.0.0.1')
@@ -161,6 +185,83 @@ const scenarios = {
     const got = next(forked, (m) => m.plain !== undefined)
     forked.send('plain', undefined)
     return { codes, plain: (await got).message.plain }
+  },
+
+  async reset (forked, { net }, client) {
+    const server = net.createServer({ pauseOnConnect: true }, (socket) => forked.send('watch', socket))
+    const port = await listening(server)
+    const told = next(forked, (m) => m.events !== undefined)
+    askAndReset(client, port)
+    const childSide = (await told).message
+    await new Promise((resolve) => server.close(resolve))
+    return childSide
+  },
+
+  async resetShared (forked, { net }, client) {
+    const server = net.createServer()
+    const port = await listening(server)
+    const got = next(forked, (m) => m.got === 'server')
+    forked.send('watch-server', server)
+    await got
+    const told = next(forked, (m) => m.events !== undefined)
+    askAndReset(client, port)
+    const childSide = (await told).message
+    await new Promise((resolve) => server.close(resolve))
+    return childSide
+  },
+
+  async killedServing (forked, { net }, client) {
+    const server = net.createServer()
+    const port = await listening(server)
+    const got = next(forked, (m) => m.got === 'server')
+    forked.send('watch-server', server)
+    await got
+    const result = await new Promise((resolve) => {
+      const socket = client.connect(port, '127.0.0.1', () => socket.write('ask'))
+      socket.once('data', () => forked.kill())
+      socket.on('error', () => {})
+      socket.on('close', () => resolve('closed'))
+    })
+    await new Promise((resolve) => server.close(resolve))
+    return { result }
+  },
+
+  async portFreed (forked, { net }, client) {
+    const server = net.createServer()
+    const port = await listening(server)
+    const got = next(forked, (m) => m.got === 'server')
+    forked.send('server', server)
+    await got
+    const replies = [await read(client, port), await read(client, port), await read(client, port)]
+    const closed = next(forked, (m) => m === 'server-closed')
+    forked.send('close-server')
+    await closed
+    await new Promise((resolve) => server.close(resolve))
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    const after = await new Promise((resolve) => {
+      const socket = client.connect(port, '127.0.0.1')
+      socket.on('error', (error) => resolve(error.code))
+      socket.on('connect', () => { socket.destroy(); resolve('still listening') })
+    })
+    return { replies, after }
+  },
+
+  async endThenSent (forked, { net }, client) {
+    const server = net.createServer({ allowHalfOpen: true }, (socket) => {
+      socket.resume()
+      socket.on('end', () => forked.send('after-end', socket))
+    })
+    const port = await listening(server)
+    const saw = next(forked, (m) => m === 'child-saw-end')
+    const reply = await new Promise((resolve) => {
+      const socket = client.connect({ port, host: '127.0.0.1', allowHalfOpen: true }, () => socket.end('request'))
+      let text = ''
+      socket.on('data', (data) => { text += data })
+      socket.on('end', () => resolve(text))
+    })
+    await saw
+    await new Promise((resolve) => server.close(resolve))
+    return { reply }
   },
 
   async killed (forked, { net }, client) {
