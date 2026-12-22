@@ -221,7 +221,7 @@ describe('os.constants and os.devNull', () => {
   })
 
   it('agrees with the errno numbers node-errors.ts and the flat `constants` module use', async () => {
-    const { constants: flat } = await import('../constants.js')
+    const { default: flat } = await import('../constants.js')
     for (const group of ['errno', 'signals', 'priority', 'dlopen'] as const) {
       for (const [name, value] of Object.entries(os.constants[group])) expect([group, name, flat[name]]).toEqual([group, name, value])
     }

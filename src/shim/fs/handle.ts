@@ -34,7 +34,7 @@ import { invalidArgType, outOfRangeError, receivedText } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
 import { validatedOwner } from './argument-checks.js'
 import { ReadStream, WriteStream, type ReadStreamOptions, type WriteStreamOptions } from './streams.js'
-import { Interface as LineInterface } from './lines.js'
+import { BaseInterface, type ReadlineInterface } from '../polyfills/readline-interface.js'
 import { webStreamOf } from './web-stream.js'
 import { isAppendFlag, LocalCursor, SyncLocalCursor } from './cursor.js'
 import { toUnixTimestamp } from './timestamp.js'
@@ -496,11 +496,17 @@ export class NodeFileHandle extends EventEmitter {
     return new WriteStream(undefined, { ...options, fd: this })
   }
 
-  /** The lines of the handle's read stream (lines.ts), which is made as `createReadStream` makes it. */
-  readLines (options?: ReadStreamOptions): LineInterface {
-    return new LineInterface(this.createReadStream(options))
+  /**
+   * The lines of the handle's read stream, made as `createReadStream` makes it, in the class Node's internal readline module
+   * names `Interface` with `crlfDelay: Infinity`: the prompt and the events, and no `question`, as Node's.
+   */
+  readLines (options?: ReadStreamOptions): ReadlineInterface {
+    return new BaseInterface({ input: this.createReadStream(options), crlfDelay: Infinity }) as ReadlineInterface
   }
 }
+
+// Node's class is `FileHandle`; the bundler renames a class that names itself in its own body (`class _NodeFileHandle`).
+Object.defineProperty(NodeFileHandle, 'name', { value: 'FileHandle', configurable: true })
 
 // ---- fs.promises.open --------------------------------------------------
 

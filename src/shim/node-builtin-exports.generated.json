@@ -1273,6 +1273,421 @@
         "promises"
       ]
     },
+    "readline/promises": {
+      "functions": [
+        "Interface",
+        "Readline",
+        "createInterface"
+      ],
+      "data": []
+    },
+    "assert/strict": {
+      "functions": [
+        "Assert",
+        "AssertionError",
+        "CallTracker",
+        "deepEqual",
+        "deepStrictEqual",
+        "doesNotMatch",
+        "doesNotReject",
+        "doesNotThrow",
+        "equal",
+        "fail",
+        "ifError",
+        "match",
+        "notDeepEqual",
+        "notDeepStrictEqual",
+        "notEqual",
+        "notStrictEqual",
+        "ok",
+        "partialDeepStrictEqual",
+        "rejects",
+        "strict",
+        "strictEqual",
+        "throws"
+      ],
+      "data": []
+    },
+    "path/win32": {
+      "functions": [
+        "_makeLong",
+        "basename",
+        "dirname",
+        "extname",
+        "format",
+        "isAbsolute",
+        "join",
+        "matchesGlob",
+        "normalize",
+        "parse",
+        "relative",
+        "resolve",
+        "toNamespacedPath"
+      ],
+      "data": [
+        "delimiter",
+        "posix",
+        "sep",
+        "win32"
+      ]
+    },
+    "stream/consumers": {
+      "functions": [
+        "arrayBuffer",
+        "blob",
+        "buffer",
+        "json",
+        "text"
+      ],
+      "data": []
+    },
+    "sea": {
+      "functions": [
+        "getAsset",
+        "getAssetAsBlob",
+        "getAssetKeys",
+        "getRawAsset",
+        "isSea"
+      ],
+      "data": []
+    },
+    "sys": {
+      "functions": [
+        "MIMEParams",
+        "MIMEType",
+        "TextDecoder",
+        "TextEncoder",
+        "_errnoException",
+        "_exceptionWithHostPort",
+        "_extend",
+        "aborted",
+        "callbackify",
+        "debug",
+        "debuglog",
+        "deprecate",
+        "diff",
+        "format",
+        "formatWithOptions",
+        "getCallSites",
+        "getSystemErrorMap",
+        "getSystemErrorMessage",
+        "getSystemErrorName",
+        "inherits",
+        "inspect",
+        "isArray",
+        "isDeepStrictEqual",
+        "parseArgs",
+        "parseEnv",
+        "promisify",
+        "setTraceSigInt",
+        "stripVTControlCharacters",
+        "styleText",
+        "toUSVString",
+        "transferableAbortController",
+        "transferableAbortSignal"
+      ],
+      "data": [
+        "types"
+      ]
+    },
+    "punycode": {
+      "functions": [
+        "decode",
+        "encode",
+        "toASCII",
+        "toUnicode"
+      ],
+      "data": [
+        "ucs2",
+        "version"
+      ]
+    },
+    "stream/web": {
+      "functions": [
+        "ByteLengthQueuingStrategy",
+        "CompressionStream",
+        "CountQueuingStrategy",
+        "DecompressionStream",
+        "ReadableByteStreamController",
+        "ReadableStream",
+        "ReadableStreamBYOBReader",
+        "ReadableStreamBYOBRequest",
+        "ReadableStreamDefaultController",
+        "ReadableStreamDefaultReader",
+        "TextDecoderStream",
+        "TextEncoderStream",
+        "TransformStream",
+        "TransformStreamDefaultController",
+        "WritableStream",
+        "WritableStreamDefaultController",
+        "WritableStreamDefaultWriter"
+      ],
+      "data": []
+    },
+    "_http_agent": {
+      "functions": [
+        "Agent"
+      ],
+      "data": [
+        "globalAgent"
+      ]
+    },
+    "_http_client": {
+      "functions": [
+        "ClientRequest"
+      ],
+      "data": []
+    },
+    "_http_incoming": {
+      "functions": [
+        "IncomingMessage",
+        "readStart",
+        "readStop"
+      ],
+      "data": []
+    },
+    "_http_outgoing": {
+      "functions": [
+        "OutgoingMessage",
+        "parseUniqueHeadersOption",
+        "validateHeaderName",
+        "validateHeaderValue"
+      ],
+      "data": [
+        "kHighWaterMark",
+        "kUniqueHeaders"
+      ]
+    },
+    "_http_server": {
+      "functions": [
+        "Server",
+        "ServerResponse",
+        "_connectionListener",
+        "httpServerPreClose",
+        "setupConnectionsTracking",
+        "storeHTTPOptions"
+      ],
+      "data": [
+        "STATUS_CODES",
+        "kConnectionsCheckingInterval",
+        "kServerResponse"
+      ]
+    },
+    "_http_common": {
+      "functions": [
+        "HTTPParser",
+        "_checkInvalidHeaderChar",
+        "_checkIsHttpToken",
+        "freeParser",
+        "isLenient",
+        "prepareError"
+      ],
+      "data": [
+        "CRLF",
+        "chunkExpression",
+        "continueExpression",
+        "kIncomingMessage",
+        "kSkipPendingData",
+        "methods",
+        "parsers"
+      ]
+    },
+    "_stream_duplex": {
+      "functions": [
+        "from",
+        "fromWeb",
+        "toWeb"
+      ],
+      "data": []
+    },
+    "_stream_readable": {
+      "functions": [
+        "ReadableState",
+        "_fromList",
+        "from",
+        "fromWeb",
+        "toWeb",
+        "wrap"
+      ],
+      "data": []
+    },
+    "_stream_writable": {
+      "functions": [
+        "WritableState",
+        "fromWeb",
+        "toWeb"
+      ],
+      "data": []
+    },
+    "_stream_passthrough": {
+      "functions": [],
+      "data": []
+    },
+    "_stream_transform": {
+      "functions": [],
+      "data": []
+    },
+    "_stream_wrap": {
+      "functions": [],
+      "data": []
+    },
+    "_tls_common": {
+      "functions": [
+        "SecureContext",
+        "createSecureContext",
+        "translatePeerCertificate"
+      ],
+      "data": []
+    },
+    "_tls_wrap": {
+      "functions": [
+        "Server",
+        "TLSSocket",
+        "connect",
+        "createServer"
+      ],
+      "data": []
+    },
+    "v8": {
+      "functions": [
+        "DefaultDeserializer",
+        "DefaultSerializer",
+        "Deserializer",
+        "GCProfiler",
+        "Serializer",
+        "cachedDataVersionTag",
+        "deserialize",
+        "getCppHeapStatistics",
+        "getHeapCodeStatistics",
+        "getHeapSnapshot",
+        "getHeapSpaceStatistics",
+        "getHeapStatistics",
+        "isStringOneByteRepresentation",
+        "queryObjects",
+        "serialize",
+        "setFlagsFromString",
+        "setHeapSnapshotNearHeapLimit",
+        "stopCoverage",
+        "takeCoverage",
+        "writeHeapSnapshot"
+      ],
+      "data": [
+        "promiseHooks",
+        "startupSnapshot"
+      ]
+    },
+    "trace_events": {
+      "functions": [
+        "createTracing",
+        "getEnabledCategories"
+      ],
+      "data": []
+    },
+    "cluster": {
+      "functions": [
+        "Worker",
+        "disconnect",
+        "fork",
+        "setupMaster",
+        "setupPrimary"
+      ],
+      "data": [
+        "SCHED_NONE",
+        "SCHED_RR",
+        "_events",
+        "_eventsCount",
+        "_maxListeners",
+        "isMaster",
+        "isPrimary",
+        "isWorker",
+        "schedulingPolicy",
+        "settings",
+        "workers"
+      ]
+    },
+    "inspector": {
+      "functions": [
+        "Session",
+        "close",
+        "open",
+        "url",
+        "waitForDebugger"
+      ],
+      "data": [
+        "Network",
+        "NetworkResources",
+        "console"
+      ]
+    },
+    "inspector/promises": {
+      "functions": [
+        "Session",
+        "close",
+        "open",
+        "url",
+        "waitForDebugger"
+      ],
+      "data": [
+        "Network",
+        "NetworkResources",
+        "console"
+      ]
+    },
+    "repl": {
+      "functions": [
+        "REPLServer",
+        "Recoverable",
+        "isValidSyntax",
+        "start",
+        "writer"
+      ],
+      "data": [
+        "REPL_MODE_SLOPPY",
+        "REPL_MODE_STRICT"
+      ]
+    },
+    "domain": {
+      "functions": [
+        "Domain",
+        "create",
+        "createDomain"
+      ],
+      "data": [
+        "_stack",
+        "active"
+      ]
+    },
+    "test": {
+      "functions": [
+        "after",
+        "afterEach",
+        "before",
+        "beforeEach",
+        "describe",
+        "it",
+        "only",
+        "run",
+        "skip",
+        "suite",
+        "test",
+        "todo"
+      ],
+      "data": [
+        "assert",
+        "mock",
+        "snapshot"
+      ]
+    },
+    "test/reporters": {
+      "functions": [
+        "dot",
+        "junit",
+        "lcov",
+        "spec",
+        "tap"
+      ],
+      "data": []
+    },
     "http2": {
       "functions": [
         "Http2ServerRequest",

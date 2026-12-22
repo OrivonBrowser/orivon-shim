@@ -99,7 +99,7 @@ export function existsError (to: string): Error {
   return cpError('ERR_FS_CP_EEXIST', 'Target already exists', 'EEXIST', `${to} already exists`, to)
 }
 
-/** `path` as an absolute guest path: a relative one is read against the app's folder, which is where a program's working directory is. */
+/** `path` as an absolute guest path: a relative one is read against the app's root, not against the directory `process.chdir` set, so a `cp` after a `chdir` compares its two paths from the root (the fs README says so). */
 export function guestResolve (...segments: string[]): string {
   return resolve(VIRTUAL_ROOT, ...segments)
 }

@@ -21,7 +21,7 @@ import { orivonShimPlugin } from '../../bundler/esbuild-plugin.js'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
 import type { FromWorker } from '../../worker/protocol.js'
 import { createUtilityLaunch, startScript } from '../utility.js'
-import { endAll, once, utilityPage, type UtilityPage } from './utility-page.js'
+import { endAll, once, stubPageProcess, utilityPage, type UtilityPage } from './utility-page.js'
 
 const ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
 const APP = '/orivon/app/.orivon/install/app'
@@ -54,7 +54,7 @@ node.on('unhandledRejection', (reason) => { tell('unhandledrejection', { reason 
 /** The process: about twenty lines of an app's own code. */
 const SERVER = `import fs from 'node:fs'
 import { basename } from 'node:path'
-import { brotliDecompressSync } from 'node:zlib'
+import { connect } from 'node:http2'
 
 process.parentPort.on('message', async ({ data, ports }) => {
   if (data.exit !== undefined) process.exit(data.exit)
@@ -68,7 +68,7 @@ process.parentPort.on('message', async ({ data, ports }) => {
   const kept = fs.readFileSync('/orivon/app/data/said.txt', 'utf8')
   if (ports.length > 0) ports[0].postMessage('through the port: ' + kept)
   let refused
-  try { brotliDecompressSync(kept) } catch (error) { refused = error.api }
+  try { connect('https://example.org') } catch (error) { refused = error.api }
   process.parentPort.postMessage({ said: kept, type: process.type, file: basename(__filename), home: process.env.HOME, mode: process.env.MODE, argv: process.argv.slice(2), refused, location: String(self.location) })
 })
 `
@@ -184,6 +184,7 @@ afterAll(() => { rmSync(scratch, { recursive: true, force: true }) })
 beforeEach(async () => {
   disk = await createRealDiskFs()
   vi.stubGlobal('orivon', disk.orivon as Orivon)
+  stubPageProcess()
   registerUtilityLaunch(createUtilityLaunch((url, options) => {
     expect(url).toBe(pathToFileURL(script).href)
     return new ThreadWorker(options.type === 'module' ? module : classic) as unknown as Worker
@@ -220,7 +221,7 @@ describe('a utility process in a thread of its own', () => {
   it('answers a message, a port and a listed file it imports by path, writes a file synchronously, and exits with its code', async () => {
     expect(await converse('server.js')).toEqual({
       // HOME is the Worker's own, under the variables fork gave. A member the shim refuses, imported by name, is a function that throws by name here too.
-      reply: { said: 'HELLO!', type: 'utility', file: 'server.js', home: '/orivon/app', mode: 'real', argv: ['--flag'], refused: 'zlib.brotliDecompressSync', location: pathToFileURL(script).href },
+      reply: { said: 'HELLO!', type: 'utility', file: 'server.js', home: '/orivon/app', mode: 'real', argv: ['--flag'], refused: 'http2.connect', location: pathToFileURL(script).href },
       throughPort: 'through the port: HELLO!',
       code: 7
     })
@@ -229,7 +230,7 @@ describe('a utility process in a thread of its own', () => {
 
   it('runs a process built as an ES module from the same script, imported as a module', async () => {
     expect(await converse('module-server.js')).toEqual({
-      reply: { said: 'HELLO!', type: 'utility', file: 'module-server.js', home: '/orivon/app', mode: 'real', argv: ['--flag'], refused: 'zlib.brotliDecompressSync', location: pathToFileURL(script).href },
+      reply: { said: 'HELLO!', type: 'utility', file: 'module-server.js', home: '/orivon/app', mode: 'real', argv: ['--flag'], refused: 'http2.connect', location: pathToFileURL(script).href },
       throughPort: 'through the port: HELLO!',
       code: 7
     })
@@ -239,7 +240,8 @@ describe('a utility process in a thread of its own', () => {
     const carried = [...readFileSync(join(ROOT, 'src/shim/bundler/shared-runtime.ts'), 'utf8').matchAll(/runtime\.define\('([^']+)'/g)].map((match) => match[1] as string)
     expect(carried.length).toBeGreaterThan(30)
     const child = (page as UtilityPage).utilityProcess.fork(`${APP}/server.js`)
-    child.postMessage({ builtins: [...carried, ...carried.map((name) => `node:${name}`), 'electron', 'electron/utility', 'no-such-module'] })
+    // A name carried with its prefix (`node:sea`, `node:` only in Node) has no other form: `node:node:sea` is no module.
+    child.postMessage({ builtins: [...carried, ...carried.filter((name) => !name.startsWith('node:')).map((name) => `node:${name}`), 'electron', 'electron/utility', 'no-such-module'] })
     expect(await once(child, 'message')).toEqual([['no-such-module']])
   }, 60_000)
 

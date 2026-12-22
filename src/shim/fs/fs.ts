@@ -107,10 +107,7 @@ import {
   type StatfsOptions
 } from './statfs.js'
 import { mkdtempDisposableSync } from './disposable.js'
-import {
-  FSWatcher,
-  watch
-} from './watch.js'
+import { watch } from './watch.js'
 import {
   unwatchFile,
   watchFile
@@ -121,7 +118,7 @@ import {
   useFsMembers,
   type Utf8StreamMembers
 } from './utf8-stream.js'
-import { promises } from './promises.js'
+import promises from './promises.js'
 import {
   doCopyFile,
   doMkdtemp
@@ -186,11 +183,10 @@ import { pathText, toLinkedConfinedPath, type PathLike } from './paths.js'
 import { isRootPath, rootIsDirectoryError } from './root.js'
 import { guardedSync, retriedSync } from './sync-orivon.js'
 import { refusingProxy } from '../unimplemented.js'
-import { refuseShim } from '../errors.js'
+import { otherFsMember } from './unsupported.js'
 import { toNodeError } from '../node-errors.js'
 import { invalidArgType } from '../arg-errors.js'
 import { fromEventLoop } from '../uncaught.js'
-import { pinNames } from '../pin-names.js'
 
 export {
   close,
@@ -248,10 +244,7 @@ export {
 export { exists } from './exists.js'
 export { statfs } from './statfs.js'
 export { mkdtempDisposableSync } from './disposable.js'
-export {
-  FSWatcher,
-  watch
-} from './watch.js'
+export { watch } from './watch.js'
 export {
   glob,
   globSync
@@ -270,7 +263,7 @@ export {
   createReadStream,
   createWriteStream
 } from './streams.js'
-export { promises } from './promises.js'
+export { default as promises } from './promises.js'
 // Named as well as on the default export below: a bundled `require('fs')`
 // reads named exports only, so data living solely on `default` is undefined.
 export { FS_CONSTANTS as constants } from './constants.js'
@@ -724,21 +717,12 @@ export function statfsSync (path: PathLike, options?: StatfsOptions): ReturnType
   return statfsSyncWith(existsSync, path, options)
 }
 
-export function otherFsMember (prop: string) {
-  return refuseShim(
-    `fs.${prop}`, 'unimplemented',
-    `fs.${prop} is real Node fs surface this shim has not implemented and has not decided ` +
-    'whether it will. See docs/planning/compatibility-matrix.md Table 3.'
-  )
-}
-
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/fs.js'
 
 const fsMembers = refusingProxy({
   Dir,
   Dirent,
-  FSWatcher,
   FileReadStream: ReadStream,
   FileWriteStream: WriteStream,
   ReadStream,
@@ -849,122 +833,12 @@ const fsMembers = refusingProxy({
 // A `Utf8Stream` calls the members of `fs` as they are when it is made, those of a branch that adds one included.
 useFsMembers(() => fsMembers as unknown as Partial<Utf8StreamMembers>)
 
-// Gives each function the name Node has for it: a bundle renames the bindings the names come from. fs.promises is pinned in promises.ts.
-export default pinNames(fsMembers, {
-  Dir: 'Dir',
-  Dirent: 'Dirent',
-  'FileReadStream#_destroy': '_destroy',
-  'FileReadStream#_read': '_read',
-  'FileReadStream#close': 'close',
-  'FileReadStream#open': 'open',
-  'FileWriteStream#_destroy': '_destroy',
-  'FileWriteStream#_write': '_write',
-  'FileWriteStream#close': 'close',
-  'FileWriteStream#destroySoon': 'destroySoon',
-  'FileWriteStream#open': 'open',
-  'ReadStream#_destroy': '_destroy',
-  'ReadStream#_read': '_read',
-  'ReadStream#close': 'close',
-  'ReadStream#open': 'open',
-  Stats: 'Stats',
-  Utf8Stream: 'Utf8Stream',
-  'WriteStream#_destroy': '_destroy',
-  'WriteStream#_write': '_write',
-  'WriteStream#close': 'close',
-  'WriteStream#destroySoon': 'destroySoon',
-  'WriteStream#open': 'open',
-  _toUnixTimestamp: '_toUnixTimestamp',
-  access: 'access',
-  accessSync: 'accessSync',
-  appendFile: 'appendFile',
-  appendFileSync: 'appendFileSync',
-  chmod: 'chmod',
-  chmodSync: 'chmodSync',
-  chown: 'chown',
-  chownSync: 'chownSync',
-  close: 'close',
-  closeSync: 'closeSync',
-  copyFile: 'copyFile',
-  copyFileSync: 'copyFileSync',
-  cp: 'cp',
-  cpSync: 'cpSync',
-  createReadStream: 'createReadStream',
-  createWriteStream: 'createWriteStream',
-  exists: 'exists',
-  existsSync: 'existsSync',
-  fchmod: 'fchmod',
-  fchmodSync: 'fchmodSync',
-  fchown: 'fchown',
-  fchownSync: 'fchownSync',
-  fdatasync: 'fdatasync',
-  fdatasyncSync: 'fdatasyncSync',
-  fstat: 'fstat',
-  fstatSync: 'fstatSync',
-  fsync: 'fsync',
-  fsyncSync: 'fsyncSync',
-  ftruncate: 'ftruncate',
-  ftruncateSync: 'ftruncateSync',
-  futimes: 'futimes',
-  futimesSync: 'futimesSync',
-  glob: 'glob',
-  globSync: 'globSync',
-  lchown: 'lchown',
-  lchownSync: 'lchownSync',
-  link: 'link',
-  linkSync: 'linkSync',
-  lstat: 'lstat',
-  lstatSync: 'lstatSync',
-  lutimes: 'lutimes',
-  lutimesSync: 'lutimesSync',
-  mkdir: 'mkdir',
-  mkdirSync: 'mkdirSync',
-  mkdtemp: 'mkdtemp',
-  mkdtempDisposableSync: 'mkdtempDisposableSync',
-  mkdtempSync: 'mkdtempSync',
-  open: 'open',
-  openAsBlob: 'openAsBlob',
-  openSync: 'openSync',
-  opendir: 'opendir',
-  opendirSync: 'opendirSync',
-  read: 'read',
-  readFile: 'readFile',
-  readFileSync: 'readFileSync',
-  readSync: 'readSync',
-  readdir: 'readdir',
-  readdirSync: 'readdirSync',
-  readlink: 'readlink',
-  readlinkSync: 'readlinkSync',
-  readv: 'readv',
-  readvSync: 'readvSync',
-  realpath: 'realpath',
-  'realpath.native': 'native',
-  realpathSync: 'realpathSync',
-  'realpathSync.native': 'native',
-  rename: 'rename',
-  renameSync: 'renameSync',
-  rm: 'rm',
-  rmSync: 'rmSync',
-  rmdir: 'rmdir',
-  rmdirSync: 'rmdirSync',
-  stat: 'stat',
-  statSync: 'statSync',
-  statfs: 'statfs',
-  statfsSync: 'statfsSync',
-  symlink: 'symlink',
-  symlinkSync: 'symlinkSync',
-  truncate: 'truncate',
-  truncateSync: 'truncateSync',
-  unlink: 'unlink',
-  unlinkSync: 'unlinkSync',
-  unwatchFile: 'unwatchFile',
-  utimes: 'utimes',
-  utimesSync: 'utimesSync',
-  watch: 'watch',
-  watchFile: 'watchFile',
-  write: 'write',
-  writeFile: 'writeFile',
-  writeFileSync: 'writeFileSync',
-  writeSync: 'writeSync',
-  writev: 'writev',
-  writevSync: 'writevSync'
-})
+// The registered slot `Symbol.for('orivon.process.fs')` on the realm's global object: the synchronous calls `process.chdir`,
+// `process.report.writeReport` and `process.loadEnvFile` make, which globals.ts may not import. Unset until this module loads.
+;(globalThis as Record<symbol, unknown>)[Symbol.for('orivon.process.fs')] = { statSync, readFileSync, writeFileSync }
+// `process.binding('constants').fs`: the table of `fs.constants`, in the object of parts polyfills/process-slots.ts describes,
+// which this folder may not import.
+const PARTS = Symbol.for('orivon.process.parts')
+;((globalThis as Record<symbol, Record<string, unknown> | undefined>)[PARTS] ??= Object.create(null) as Record<string, unknown>)['constants.fs'] = FS_CONSTANTS
+
+export default fsMembers

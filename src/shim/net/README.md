@@ -203,9 +203,9 @@ a symbol (`isSocketAddress` and `isBlockList` ask for it), a rule list is read n
 Neither survives `postMessage`, `structuredClone` or `workerData`: the browser copies an object's own string-keyed
 properties and drops its prototype and its symbols, so a copy is a plain object. An IPv6 flow label above 20 bits is a
 RangeError, where Node ends the process on an assertion. [`inspect-value.ts`](inspect-value.ts) writes the values an error
-message quotes as `util.inspect` writes them, for the shapes the messages hold, because the page's `util.inspect` runs no
-custom inspector and breaks lines differently; the classes' own `nodejs.util.inspect.custom` methods use the `inspect` the
-caller passes, so Node's `util.inspect` prints them as Node prints its own.
+message quotes as `util.inspect` writes them, for the shapes the messages hold; the classes' own `nodejs.util.inspect.custom`
+methods use the `inspect` the caller passes, so the page's `util.inspect`, which is Node's own engine, prints them as Node
+prints its own.
 `normalizeArgs` in [`args.ts`](args.ts) is Node's `net._normalizeArgs`: the `[options, callback]` pair of `connect`,
 `Socket#connect` and `listen`, marked with a symbol so that `Socket#connect` takes a pair it made as it is, as Node's does.
 A string that reads as a negative number names a pipe there, as in Node.
@@ -338,3 +338,11 @@ are not the ones the documentation shows, and the file follows what Node 24.11.1
   call, in whichever section of the message it stands; an answer section with nothing in it is `ENODATA`; an answer with
   records but none of the type is `ENODATA` for `A`, `AAAA`, `CNAME`, `NS` and `PTR` (an answer of CNAMEs alone is an empty
   array for `A` and `AAAA`), `EBADRESP` for `SOA`, and an empty array for the rest.
+
+### A cluster worker's `listen`
+
+**[`cluster-hook.ts`](cluster-hook.ts) is a registry and nothing more.** `Server#listen` asks it, at call time, for a function that answers the
+listen in place of `orivon.net.listen`; the `cluster` module registers one while a worker is set up
+([`../cluster/`](../cluster/)), so `net/` imports nothing of it and a page that never forks a worker never calls one. The function returns a
+`TcpServer` whose connections are the ones the primary relays, which the server accepts as it accepts its own: a listen of a worker is the
+primary's listen, with the port shared between the workers, and the answer to `address()` is the primary's.

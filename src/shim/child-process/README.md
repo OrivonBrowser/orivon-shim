@@ -10,7 +10,11 @@ app module with `process.send` and an IPC channel. Durable: no Electron API.
 
 Also `thread.ts`'s `Worker`, `worker_threads`' target (`../polyfills/worker-threads.ts`), not
 `child_process`'s: it lives beside `fork` because it wraps the same `ChildProcess` and reuses
-`spawn.ts`'s `launchChild()`, minus IPC and plus its own `parentPort` `MessageChannel`.
+`spawn.ts`'s `launchChild()`, minus IPC and plus its own `parentPort` `MessageChannel`. It checks its
+arguments in Node's order and with Node's messages (`worker-exec-argv.ts` holds the flag names `execArgv`
+may carry, `worker-resource-limits.ts` the limits it reports), numbers each thread through the thread hub
+(`../worker/thread-hub.ts`), starts `eval: true` strings and threads nested in a thread, and has the
+members of Node's `Worker` prototype.
 
 Also the halves of an Electron utility process that need the Node layer, which
 [`../../shim-electron/`](../../shim-electron/) may not import: `utility.ts`, the page's launch,
@@ -33,13 +37,21 @@ host for a host-routed one ([`../worker/host.ts`](../worker/host.ts)) -- since a
 host connection at all: a thread stays local to whatever created it, so a `SharedArrayBuffer` or a
 shared `WebAssembly.Memory`/`Module` in its `workerData` never has to cross into another process.
 
+**A child's pid is the number `process.kill` reaches it by** (`pids.ts`). The page is pid 1 and a child takes the next number from 2,
+given back when it ends; `process.kill(pid, signal)` and `process._kill` look the pid up in the realm that started the child (a
+forked child that starts children of its own sees those, never the page's or a sibling's) through the slot
+`Symbol.for('orivon.process.pids')`, since `globals.ts` may not import this folder. A Worker cannot be told to handle a signal, so
+any signal but `0` ends the child as `ChildProcess.kill` does; with no `child_process` loaded the slot is unset and every other pid
+is `ESRCH`. A `worker_threads` thread is no child (`ChildOptions.thread`): it takes no pid, and `process.getActiveResourcesInfo()` and
+`_getActiveHandles()` list the `Worker` as Node does, as one `'MessagePort'` while it is ref'd, running and has a `'message'` listener.
+
 **A spawned program's directories.** The app's files are its `/` and also `/orivon/app`, the path
 the app's own code holds them at, so a program given a path in either form finds the same file
 (`spawn.ts`'s `preopensFor`).
 
 **What it depends on.** [`../../contracts/`](../../contracts/) (types), [`../worker/`](../worker/),
 [`../wasi/`](../wasi/), [`../wasi-p2/`](../wasi-p2/) (`run.ts`, to check a component's jco output), `../fs/paths.ts`, `../node-errors.ts`, `../errors.ts`,
-`../orivon-global.ts`, `../warn-once.ts`, `../uncaught.ts`, `../polyfills/module-proxy.ts`, and the `buffer`,
+`../orivon-global.ts`, `../warn-once.ts`, `../untransferable.ts`, `../uncaught.ts`, `../polyfills/module-proxy.ts`, and the `buffer`,
 `events` and `stream` polyfills.
 
 **What it must never import.** `electron`, or [`../../broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker): see the parent
@@ -146,3 +158,8 @@ again does so the way its own code already would, by the port a daemon it starte
 `worker_threads` thread's lifetime is not this rule's: a thread lives and dies with whatever
 started it (the page, or a forked child already covered by it), the way a Node thread lives and
 dies with its process.
+
+**A fork's internal messages.** A message that is an object whose `cmd` is longer than `NODE_` and starts with it is Node's own: it
+reaches `internalMessage` listeners on either end of the channel (`ChildProcess` in the page, `process` in the Worker), never `message`
+ones, as in Node. [`../cluster/`](../cluster/) talks to its workers this way. A child that ends emits `disconnect` before `exit` when its
+channel was open, as Node does.

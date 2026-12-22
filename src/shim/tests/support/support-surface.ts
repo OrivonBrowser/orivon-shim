@@ -15,7 +15,7 @@ const require = createRequire(import.meta.url)
 /** What a build is handed for a module: the default export, and the namespace a bundler's named import reads. */
 export interface Surface {
   readonly def: Record<string, unknown>
-  /** Undefined for a module that is an unwrapped package (`stream`, `events`), which has no namespace of its own. */
+  /** Undefined for a module that is an unwrapped package, which has no namespace of its own. */
   readonly ns: Record<string, unknown> | undefined
   /** `console` is judged by its namespace: its default export is the host's own console. */
   readonly judgedBy: 'default' | 'namespace'
@@ -28,8 +28,7 @@ export async function loadSurface (specifier: string): Promise<Surface> {
   const entry = SHIM_MODULE_MAP.find((candidate) => candidate.specifier === specifier)
   if (entry === undefined || entry.implementation === undefined) throw new Error(`module-map.ts has no row for ${specifier}`)
   if (entry.kind === 'package') {
-    // `events` is read with the trailing slash a bundler's alias uses, so the package and not Node's own is loaded.
-    return { def: require(specifier === 'events' ? 'events/' : entry.implementation) as Record<string, unknown>, ns: undefined, judgedBy: 'default' }
+    return { def: require(entry.implementation) as Record<string, unknown>, ns: undefined, judgedBy: 'default' }
   }
   const ns = await import(/* @vite-ignore */ `../../${entry.implementation.slice(2)}`) as Record<string, unknown>
   if (specifier === 'process') {
@@ -99,6 +98,9 @@ export function notARefusal (value: unknown, member: string): string | undefined
 /** Whether a forked child's runtime sets the member on its process: it reads `undefined` on the page. */
 const setInForkedChild = (member: string): boolean => FORK_RUNTIME.includes(`proc.${member} =`)
 
+/** Members that Node itself holds as `undefined` (measured): they are keys of the module that read undefined, and the table files them present. */
+const UNDEFINED_IN_NODE: ReadonlySet<string> = new Set(['cluster._maxListeners'])
+
 /** What is wrong with one member of a Node row, against the surface of its module. */
 export function memberProblems (surface: Surface, module: string, member: string, level: SupportLevel, absent: boolean): string[] {
   const where = `${module}.${member}`
@@ -119,7 +121,7 @@ export function memberProblems (surface: Surface, module: string, member: string
     return problems
   }
   if (absent) return [`${where} is marked absent on a ${level} row`]
-  const exists = member in target && (value !== undefined || module === 'process')
+  const exists = member in target && (value !== undefined || module === 'process' || UNDEFINED_IN_NODE.has(where))
   if (!exists && !(module === 'process' && setInForkedChild(member))) return [`${where} is marked ${level} but reads undefined`]
   if (bodyIsRefusal(value)) return [`${where} is marked ${level} but it is a refusal`]
   return []

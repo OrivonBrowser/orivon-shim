@@ -8,7 +8,11 @@ export const {
   isBigUint64Array, isBooleanObject, isBoxedPrimitive, isDataView, isDate, isFloat32Array, isFloat64Array,
   isGeneratorFunction, isGeneratorObject, isInt8Array, isInt16Array, isInt32Array, isMap, isMapIterator,
   isNativeError, isNumberObject, isPromise, isRegExp, isSet, isSetIterator, isSharedArrayBuffer, isStringObject,
-  isSymbolObject, isProxy, isExternal, isModuleNamespaceObject, isTypedArray, isUint8Array, isUint8ClampedArray, isUint16Array, isUint32Array, isWeakMap, isWeakSet
+  isSymbolObject, isProxy, isExternal, isModuleNamespaceObject, isTypedArray, isUint8Array, isUint8ClampedArray, isUint16Array, isUint32Array, isWeakMap, isWeakSet,
+  isCryptoKey,
+  isFloat16Array,
+  isBigIntObject,
+  isKeyObject
 } = types
 
 export default types

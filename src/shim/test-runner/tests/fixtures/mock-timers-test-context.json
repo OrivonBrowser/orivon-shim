@@ -1,0 +1,9 @@
+{
+ "during": true,
+ "fired": true,
+ "runnerStillRuns": true,
+ "afterTest": [
+  true,
+  true
+ ]
+}

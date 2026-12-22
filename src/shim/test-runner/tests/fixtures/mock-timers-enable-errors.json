@@ -1,0 +1,108 @@
+{
+ "tickBefore": {
+  "threw": {
+   "name": "Error",
+   "code": "ERR_INVALID_STATE",
+   "message": "Invalid state: You should enable MockTimers first by calling the .enable function"
+  }
+ },
+ "runAllBefore": {
+  "threw": {
+   "name": "Error",
+   "code": "ERR_INVALID_STATE",
+   "message": "Invalid state: You should enable MockTimers first by calling the .enable function"
+  }
+ },
+ "setTimeBefore": {
+  "threw": {
+   "name": "Error",
+   "code": "ERR_INVALID_STATE",
+   "message": "Invalid state: You should enable MockTimers first by calling the .enable function"
+  }
+ },
+ "resetBefore": {},
+ "nanNow": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_VALUE",
+   "message": "The argument 'now' epoch must be a positive integer received NaN. Received NaN"
+  }
+ },
+ "negativeNow": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_VALUE",
+   "message": "The argument 'time' -1. Received 'positive integer'"
+  }
+ },
+ "stringNow": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_TYPE",
+   "message": "The \"initialTime\" argument must be of type number. Received type string ('soon')"
+  }
+ },
+ "objectNow": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_TYPE",
+   "message": "The \"initialTime\" argument must be of type number. Received an instance of Object"
+  }
+ },
+ "appsString": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_TYPE",
+   "message": "The \"options.apis\" property must be an instance of Array. Received type string ('setTimeout')"
+  }
+ },
+ "appsNumber": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_TYPE",
+   "message": "The \"options.apis[0]\" property must be of type string. Received type number (1)"
+  }
+ },
+ "appsUnknown": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_VALUE",
+   "message": "The property 'options.apis' option queueMicrotask is not supported. Received 'queueMicrotask'"
+  }
+ },
+ "optionsNull": {
+  "returned": "enabled"
+ },
+ "enabledAfterNull": {
+  "returned": "enabled"
+ },
+ "secondEnable": {
+  "threw": {
+   "name": "Error",
+   "code": "ERR_INVALID_STATE",
+   "message": "Invalid state: MockTimers is already enabled!"
+  }
+ },
+ "tickNegative": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_VALUE",
+   "message": "The argument 'time' -1. Received 'positive integer'"
+  }
+ },
+ "setTimeNegative": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_VALUE",
+   "message": "The argument 'time' -1. Received 'positive integer'"
+  }
+ },
+ "setTimeString": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_TYPE",
+   "message": "The \"time\" argument must be of type number. Received type string ('x')"
+  }
+ },
+ "setTimeNaN": {}
+}

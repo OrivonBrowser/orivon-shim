@@ -18,8 +18,8 @@ import {
   setDefaultAutoSelectFamily, setDefaultAutoSelectFamilyAttemptTimeout
 } from './auto-select-family.js'
 import { refusingProxy } from '../unimplemented.js'
-import { refuseShim } from '../errors.js'
 import { pinNames } from '../pin-names.js'
+import { otherNetMember } from './module-refusals.js'
 
 export { Socket } from './socket.js'
 export { Server } from './server.js'
@@ -40,15 +40,6 @@ const createServer = createServerFactory(async (opts) => await retryLimitedListe
 
 export { connect, createServer }
 export const createConnection = connect
-
-/** A135: every OTHER net member -- `_createServerHandle`, ... -- is real Node net surface this shim has not implemented and has not decided whether it will (compatibility-matrix.md Table 3). `connect`/`createServer`/`Socket`/`Server` above are the decided, built surface; this is everything else. */
-export function otherNetMember (prop: string) {
-  return refuseShim(
-    `net.${prop}`, 'unimplemented',
-    `net.${prop} is real Node net surface this shim has not implemented and has not decided ` +
-    'whether it will. See docs/planning/compatibility-matrix.md Table 3.'
-  )
-}
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs
 // (esbuild's CJS interop hands require() the namespace, not this default).

@@ -6,6 +6,6 @@
 
 import table from './constants.generated.json'
 
-export const constants: Readonly<Record<string, string | number>> = Object.freeze({ ...table.constants })
+const constants: Readonly<Record<string, string | number>> = Object.freeze({ ...table.constants })
 
 export default constants

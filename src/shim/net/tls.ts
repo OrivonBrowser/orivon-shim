@@ -21,6 +21,7 @@ import { getOrivon } from '../orivon-global.js'
 import { isIP } from './isip.js'
 import { refusedConnect } from './refused.js'
 import { refuseShim, type OrivonShimError } from '../errors.js'
+import { otherTlsMember } from './module-refusals.js'
 import { throwUncaught } from '../uncaught.js'
 import { refusingProxy } from '../unimplemented.js'
 import { pinNames } from '../pin-names.js'
@@ -243,7 +244,7 @@ export function secureListener (options: Record<string, unknown>, api: string): 
 }
 
 /** The options of `net.createServer` that reach an accepted socket, as `net.Server` passes them. */
-export function acceptedSocketOptions (options: Record<string, unknown>): SocketOptions {
+function acceptedSocketOptions (options: Record<string, unknown>): SocketOptions {
   const picked: SocketOptions = {}
   if (typeof options.allowHalfOpen === 'boolean') picked.allowHalfOpen = options.allowHalfOpen
   if (options.noDelay === true) picked.noDelay = true
@@ -289,13 +290,6 @@ export function createServer (optionsOrListener?: Record<string, unknown> | Secu
 export { checkServerIdentity }
 export { getCACertificates, setDefaultCACertificates }
 export { ROOT_CERTIFICATES as rootCertificates }
-
-export function otherTlsMember (prop: string): OrivonShimError {
-  return refuseShim(`tls.${prop}`, 'unimplemented',
-    `tls.${prop} is real Node tls surface this shim has not implemented; tls.connect, TLSSocket and ` +
-    'checkServerIdentity are built over orivon.net.connectSecure, and tls.createServer and tls.Server over ' +
-    'orivon.net.listenSecure. See docs/planning/compatibility-matrix.md Table 3.')
-}
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/tls.js'

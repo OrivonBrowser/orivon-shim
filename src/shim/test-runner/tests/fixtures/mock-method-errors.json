@@ -1,0 +1,176 @@
+{
+ "nameNumber": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_TYPE",
+   "message": "The \"methodName\" argument must be one of type string or symbol. Received type number (1)"
+  }
+ },
+ "nameMissing": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_TYPE",
+   "message": "The \"methodName\" argument must be one of type string or symbol. Received undefined"
+  }
+ },
+ "objectString": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_TYPE",
+   "message": "The \"object\" argument must be of type object. Received type string ('text')"
+  }
+ },
+ "objectNull": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_TYPE",
+   "message": "The \"object\" argument must be of type object. Received null"
+  }
+ },
+ "objectUndefined": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_TYPE",
+   "message": "The \"object\" argument must be of type object. Received undefined"
+  }
+ },
+ "objectArray": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_TYPE",
+   "message": "The \"object\" argument must be of type object. Received an instance of Array"
+  }
+ },
+ "notAMethod": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_VALUE",
+   "message": "The argument 'methodName' must be a method. Received 1"
+  }
+ },
+ "missing": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_VALUE",
+   "message": "The argument 'methodName' must be a method. Received undefined"
+  }
+ },
+ "getterOnData": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_VALUE",
+   "message": "The argument 'methodName' must be a method. Received undefined"
+  }
+ },
+ "setterOnMethod": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_VALUE",
+   "message": "The argument 'methodName' must be a method. Received undefined"
+  }
+ },
+ "getterAndSetter": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_VALUE",
+   "message": "The property 'options.setter' cannot be used with 'options.getter'. Received true"
+  }
+ },
+ "implNotFunction": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_TYPE",
+   "message": "The \"implementation\" argument must be of type function. Received type string ('x')"
+  }
+ },
+ "implNull": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_TYPE",
+   "message": "The \"implementation\" argument must be of type function. Received null"
+  }
+ },
+ "optionsNull": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_TYPE",
+   "message": "The \"options\" argument must be of type object. Received null"
+  }
+ },
+ "optionsString": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_TYPE",
+   "message": "The \"options\" argument must be of type object. Received type string ('x')"
+  }
+ },
+ "getterBoolean": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_TYPE",
+   "message": "The \"options.getter\" property must be of type boolean. Received type string ('yes')"
+  }
+ },
+ "setterBoolean": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_TYPE",
+   "message": "The \"options.setter\" property must be of type boolean. Received type number (1)"
+  }
+ },
+ "timesZero": {
+  "threw": {
+   "name": "RangeError",
+   "code": "ERR_OUT_OF_RANGE",
+   "message": "The value of \"options.times\" is out of range. It must be >= 1 && <= 9007199254740991. Received 0"
+  }
+ },
+ "frozen": {
+  "threw": {
+   "name": "TypeError",
+   "message": "Cannot redefine property: method"
+  }
+ },
+ "getterFalse": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_VALUE",
+   "message": "The property 'options.getter' cannot be false. Received false"
+  }
+ },
+ "setterFalse": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_VALUE",
+   "message": "The property 'options.setter' cannot be false. Received false"
+  }
+ },
+ "getterOptionsNull": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_TYPE",
+   "message": "The \"options\" argument must be of type object. Received null"
+  }
+ },
+ "getterOnMethod": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_VALUE",
+   "message": "The argument 'methodName' must be a method. Received undefined"
+  }
+ },
+ "setterOnData": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_VALUE",
+   "message": "The argument 'methodName' must be a method. Received undefined"
+  }
+ },
+ "getterImplNull": {
+  "threw": {
+   "name": "TypeError",
+   "code": "ERR_INVALID_ARG_TYPE",
+   "message": "The \"implementation\" argument must be of type function. Received null"
+  }
+ }
+}

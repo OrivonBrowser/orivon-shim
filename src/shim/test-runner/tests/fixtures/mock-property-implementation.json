@@ -1,0 +1,33 @@
+{
+ "replaced": [
+  "replaced"
+ ],
+ "once": [
+  "once",
+  "replaced"
+ ],
+ "later": [
+  "replaced",
+  "replaced",
+  "later",
+  "replaced"
+ ],
+ "errors": {
+  "onAccessPast": {
+   "threw": {
+    "name": "RangeError",
+    "code": "ERR_OUT_OF_RANGE",
+    "message": "The value of \"onAccess\" is out of range. It must be >= 8 && <= 9007199254740991. Received 0"
+   }
+  },
+  "onAccessString": {
+   "threw": {
+    "name": "TypeError",
+    "code": "ERR_INVALID_ARG_TYPE",
+    "message": "The \"onAccess\" argument must be of type number. Received type string ('a')"
+   }
+  }
+ },
+ "accessCount": 8,
+ "afterReset": "original"
+}

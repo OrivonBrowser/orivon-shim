@@ -148,8 +148,8 @@ describe('modules: shared', () => {
   }, 60_000)
 
   it('fails on an unmapped built-in of the app\'s own, in the words it has without the option', async () => {
-    const root = app('shared-unmapped', { 'main.js': "import 'cluster'\n" })
-    expect(await failure(root, 'main.js', { modules: 'shared' })).toEqual([`'cluster' is a Node builtin the Orivon shim has no module for (imported from ${join(root, 'main.js')}); see src/shim/module-map.ts`])
+    const root = app('shared-unmapped', { 'main.js': "import 'node:no-such-builtin-a'\n" })
+    expect(await failure(root, 'main.js', { modules: 'shared' })).toEqual([`'node:no-such-builtin-a' is a Node builtin the Orivon shim has no module for (imported from ${join(root, 'main.js')}); see src/shim/module-map.ts`])
   })
 })
 
@@ -269,47 +269,47 @@ describe('dirname', () => {
 
 describe('standIns', () => {
   const PACKAGE = {
-    'node_modules/clustered/index.js': "exports.load = () => require('cluster')\nexports.native = () => require('./build/Release/addon.node')\nexports.sea = () => require(\"node:sea\")\n",
+    'node_modules/clustered/index.js': "exports.load = () => require('node:no-such-builtin-a')\nexports.native = () => require('./build/Release/addon.node')\nexports.other = () => require(\"node:no-such-builtin-b\")\n",
     'node_modules/clustered/build/Release/addon.node': '\u007fELF'
   }
   const CAUGHT = "const caught = (run) => { try { run(); return 'no throw' } catch (error) { return [error.code, error.message] } }\n"
 
   it.each(FORMATS)('makes a package\'s unmapped built-in or native addon a module that throws by name when required, and lists each (%s)', async (format) => {
-    const root = app(`stand-ins-${format}`, { ...PACKAGE, 'main.js': `import pkg from 'clustered'\n${CAUGHT}globalThis.out = { load: caught(pkg.load), native: caught(pkg.native), sea: caught(pkg.sea) }\n` })
+    const root = app(`stand-ins-${format}`, { ...PACKAGE, 'main.js': `import pkg from 'clustered'\n${CAUGHT}globalThis.out = { load: caught(pkg.load), native: caught(pkg.native), other: caught(pkg.other) }\n` })
     const standIns: StandIn[] = []
     const { text } = await bundle(root, 'main.js', { standIns }, format)
     const file = join(root, 'node_modules', 'clustered', 'index.js')
     expect(standIns).toEqual([
-      { kind: 'builtin', name: 'cluster', file, line: 1 },
+      { kind: 'builtin', name: 'node:no-such-builtin-a', file, line: 1 },
       { kind: 'addon', name: './build/Release/addon.node', file, line: 2 },
-      { kind: 'builtin', name: 'node:sea', file, line: 3 }
+      { kind: 'builtin', name: 'node:no-such-builtin-b', file, line: 3 }
     ])
     expect(text).not.toContain(dir)
     const ran = runBundles(dir, [{ text, format }])
     expect(ran.status, ran.stderr).toBe(0)
     expect(ran.out).toEqual({
-      load: ['MODULE_NOT_FOUND', "'cluster' is a Node builtin the Orivon shim has no module for"],
+      load: ['MODULE_NOT_FOUND', "'node:no-such-builtin-a' is a Node builtin the Orivon shim has no module for"],
       native: ['MODULE_NOT_FOUND', "'clustered/build/Release/addon.node' is a native addon, which a bundle does not hold"],
-      sea: ['MODULE_NOT_FOUND', "'node:sea' is a Node builtin the Orivon shim has no module for"]
+      other: ['MODULE_NOT_FOUND', "'node:no-such-builtin-b' is a Node builtin the Orivon shim has no module for"]
     })
   })
 
   it('throws as the importing module loads when a package imports one, whatever names it asks for', async () => {
     const root = app('stand-ins-import', {
       'node_modules/imports/package.json': '{ "name": "imports", "main": "index.mjs" }',
-      'node_modules/imports/index.mjs': "import { isPrimary } from 'node:cluster'\nexport const primary = isPrimary\n",
+      'node_modules/imports/index.mjs': "import { isPrimary } from 'node:no-such-builtin-a'\nexport const primary = isPrimary\n",
       'main.js': "globalThis.out = 'before'\nimport('imports').then(() => { globalThis.out = 'loaded' }, (error) => { globalThis.out = error.message })\n"
     })
     const standIns: StandIn[] = []
     const { text } = await bundle(root, 'main.js', { standIns }, 'esm')
-    expect(standIns).toEqual([{ kind: 'builtin', name: 'node:cluster', file: join(root, 'node_modules', 'imports', 'index.mjs'), line: 1 }])
-    expect(runBundles(dir, [{ text, format: 'esm' }]).out).toBe("'node:cluster' is a Node builtin the Orivon shim has no module for")
+    expect(standIns).toEqual([{ kind: 'builtin', name: 'node:no-such-builtin-a', file: join(root, 'node_modules', 'imports', 'index.mjs'), line: 1 }])
+    expect(runBundles(dir, [{ text, format: 'esm' }]).out).toBe("'node:no-such-builtin-a' is a Node builtin the Orivon shim has no module for")
   })
 
   it('leaves the app\'s own unmapped built-in the build error it is, in the same words, and its own .node file esbuild\'s error', async () => {
-    const root = app('stand-ins-own', { 'builtin.js': "import 'cluster'\n", 'native.js': "require('./addon.node')\n", 'addon.node': '\u007fELF' })
+    const root = app('stand-ins-own', { 'builtin.js': "import 'node:no-such-builtin-a'\n", 'native.js': "require('./addon.node')\n", 'addon.node': '\u007fELF' })
     const standIns: StandIn[] = []
-    expect(await failure(root, 'builtin.js', { standIns })).toEqual([`'cluster' is a Node builtin the Orivon shim has no module for (imported from ${join(root, 'builtin.js')}); see src/shim/module-map.ts`])
+    expect(await failure(root, 'builtin.js', { standIns })).toEqual([`'node:no-such-builtin-a' is a Node builtin the Orivon shim has no module for (imported from ${join(root, 'builtin.js')}); see src/shim/module-map.ts`])
     const native = await failure(root, 'native.js', { standIns })
     expect(native).toEqual(await failure(root, 'native.js', undefined))
     expect(native[0]).toContain('No loader is configured for ".node" files')
@@ -319,7 +319,7 @@ describe('standIns', () => {
   it('fails on a package\'s unmapped built-in where the option is not given, as before', async () => {
     const root = app('stand-ins-off', { ...PACKAGE, 'main.js': "import pkg from 'clustered'\nglobalThis.out = pkg\n" })
     const errors = await failure(root, 'main.js', undefined)
-    expect(errors).toContain(`'cluster' is a Node builtin the Orivon shim has no module for (imported from ${join(root, 'node_modules', 'clustered', 'index.js')}); see src/shim/module-map.ts`)
+    expect(errors).toContain(`'node:no-such-builtin-a' is a Node builtin the Orivon shim has no module for (imported from ${join(root, 'node_modules', 'clustered', 'index.js')}); see src/shim/module-map.ts`)
   })
 
   it('holds the stand-ins of the build that ran last', async () => {

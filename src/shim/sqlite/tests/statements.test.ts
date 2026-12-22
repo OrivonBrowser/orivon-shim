@@ -186,11 +186,7 @@ it('constants are Node\'s, value for value', () => {
   expect({ ...constants }).toEqual({ ...nodeConstants })
 })
 
-describe('members not built refuse by name', () => {
-  it.each(['aggregate', 'createSession', 'applyChangeset', 'createTagStore', 'loadExtension', 'enableLoadExtension'] as const)('%s', (member) => {
-    const db = new DatabaseSync(':memory:') as unknown as Record<string, () => void>
-    expect(() => db[member]?.()).toThrow(expect.objectContaining({ name: 'OrivonShimError', reason: 'not-built', api: expect.stringContaining('sqlite.DatabaseSync') as string }))
-  })
+describe('what is not built refuses by name', () => {
   it('allowExtension', () => {
     expect(() => new DatabaseSync(':memory:', { allowExtension: true })).toThrow(expect.objectContaining({ name: 'OrivonShimError' }))
   })

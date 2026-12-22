@@ -1,0 +1,145 @@
+[
+ {
+  "outcomes": [
+   {"nesting":0,"name":"one","ok":true}
+  ],
+  "log": [
+   ["read",{"ok":true}]
+  ],
+  "files": {
+   "suite.mjs.snapshot": "exports[`one 1`] = `\n\"value\"\n`;\n"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"one","ok":true}
+  ],
+  "log": [
+   ["read",{"ok":true}]
+  ],
+  "files": {
+   "suite.mjs.snapshot": "exports['one 1'] = '\\n\"value\"\\n';"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"one","ok":true}
+  ],
+  "log": [
+   ["read",{"ok":true}]
+  ],
+  "files": {
+   "suite.mjs.snapshot": "exports[\"one 1\"] = \"\\n\\\"value\\\"\\n\";\n"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"one","ok":true}
+  ],
+  "log": [
+   ["read",{"ok":true}]
+  ],
+  "files": {
+   "suite.mjs.snapshot": "// header\r\n/* block\r\ncomment */\r\n\r\nexports[`one 1`] = `\r\n\"value\"\r\n`;\r\n\r\n"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"one","ok":true}
+  ],
+  "log": [
+   ["read",{"ok":true}]
+  ],
+  "files": {
+   "suite.mjs.snapshot": "exports[`one 1`] = `\\n\\x22value\\u0022\\n`;"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"one","ok":true}
+  ],
+  "log": [
+   ["read",{"ok":true}]
+  ],
+  "files": {
+   "suite.mjs.snapshot": "exports[`one 1`] = `\\n\\u{22}value\\u{000022}\\n`;"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"one","ok":true}
+  ],
+  "log": [
+   ["read",{"ok":true}]
+  ],
+  "files": {
+   "suite.mjs.snapshot": "exports[`one 1`] = `a`;\nexports[`one 1`] = `\n\"value\"\n`;\n"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"one","ok":true}
+  ],
+  "log": [
+   ["read",{"ok":true}]
+  ],
+  "files": {
+   "suite.mjs.snapshot": "exports[`one 1`] = `\n\"value\"\n`"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"one","ok":true}
+  ],
+  "log": [
+   ["read",{"ok":true}]
+  ],
+  "files": {
+   "suite.mjs.snapshot": "exports[`one 1`] = `\n\"value\"\n`;;\n"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"one","ok":true}
+  ],
+  "log": [
+   ["read",{"threw":{"name":"Error","code":"ERR_INVALID_STATE","message":"Invalid state: Cannot read snapshot file '<dir>/suite.mjs.snapshot.'","keys":["code","cause","filename"],"filename":"<dir>/suite.mjs.snapshot","cause":{"name":"Error","code":"ERR_INVALID_STATE","message":"Invalid state: Malformed snapshot file '<dir>/suite.mjs.snapshot'.","keys":["code"]}}}]
+  ],
+  "files": {
+   "suite.mjs.snapshot": "exports = 5;"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"one","ok":true}
+  ],
+  "log": [
+   ["read",{"threw":{"name":"Error","code":"ERR_INVALID_STATE","message":"Invalid state: Cannot read snapshot file '<dir>/suite.mjs.snapshot.'","keys":["code","cause","filename"],"filename":"<dir>/suite.mjs.snapshot","cause":{"name":"Error","code":"ERR_INVALID_STATE","message":"Invalid state: Malformed snapshot file '<dir>/suite.mjs.snapshot'.","keys":["code"]}}}]
+  ],
+  "files": {
+   "suite.mjs.snapshot": "exports = null;"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"one","ok":true}
+  ],
+  "log": [
+   ["read",{"threw":{"name":"Error","code":"ERR_INVALID_STATE","message":"Invalid state: Cannot read snapshot file '<dir>/suite.mjs.snapshot.'","keys":["code","cause","filename"],"filename":"<dir>/suite.mjs.snapshot","cause":{"name":"SyntaxError","keys":[]}}}]
+  ],
+  "files": {
+   "suite.mjs.snapshot": "exports[`one 1` = ;"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"one","ok":true}
+  ],
+  "log": [
+   ["read",{"threw":{"name":"Error","code":"ERR_INVALID_STATE","message":"Invalid state: Cannot read snapshot file '<dir>/suite.mjs.snapshot.'","keys":["code","cause","filename"],"filename":"<dir>/suite.mjs.snapshot","cause":{"name":"SyntaxError","keys":[]}}}]
+  ],
+  "files": {
+   "suite.mjs.snapshot": "exports[`one 1`] = `unterminated;"
+  }
+ }
+]

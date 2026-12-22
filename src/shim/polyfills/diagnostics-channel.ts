@@ -109,6 +109,9 @@ export class Channel {
   }
 }
 
+// Node's class is called by this name; a minified bundle renames it.
+Object.defineProperty(Channel, 'name', { value: 'Channel', configurable: true })
+
 export function channel (name: string | symbol): Channel {
   assertName(name)
   let found = channels.get(name)?.deref()
@@ -137,7 +140,7 @@ type TraceEvent = (typeof TRACE_EVENTS)[number]
 type TraceContext = Record<string, unknown>
 type TraceHandlers = Partial<Record<TraceEvent, Subscriber>>
 
-export class TracingChannel {
+class TracingChannel {
   readonly start: Channel
   readonly end: Channel
   readonly asyncStart: Channel
@@ -253,6 +256,9 @@ export class TracingChannel {
     return this.traceSync(fn, context, thisArg, ...args)
   }
 }
+
+// Likewise.
+Object.defineProperty(TracingChannel, 'name', { value: 'TracingChannel', configurable: true })
 
 export function tracingChannel (nameOrChannels: string | Record<TraceEvent, Channel>): TracingChannel {
   return new TracingChannel(nameOrChannels)

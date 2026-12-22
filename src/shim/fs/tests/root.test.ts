@@ -67,20 +67,20 @@ describe('isRootPath', () => {
 describe('fs.promises.mkdir(root, ...) -- never reaches orivon.fs', () => {
   it('recursive:true succeeds locally, without calling orivon.fs.mkdir', async () => {
     const { mkdirCalls } = installRootRefusingOrivon()
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     await expect(promises.mkdir('.', { recursive: true })).resolves.toBeUndefined()
     expect(mkdirCalls).toEqual([])
   })
 
   it('no recursive option fails EEXIST, matching Node for an existing directory', async () => {
     installRootRefusingOrivon()
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     await expect(promises.mkdir('.')).rejects.toMatchObject({ code: 'EEXIST' })
   })
 
   it('recursive:false fails EEXIST too', async () => {
     installRootRefusingOrivon()
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     await expect(promises.mkdir('.', { recursive: false })).rejects.toMatchObject({ code: 'EEXIST' })
   })
 
@@ -101,7 +101,7 @@ describe('fs.promises.mkdir(root, ...) -- never reaches orivon.fs', () => {
 describe('fs.promises.open(root, ...) -- a local directory handle, never orivon.fs.open', () => {
   it("opens with flags 'r' and returns a working fd, without calling orivon.fs.open", async () => {
     const { openCalls } = installRootRefusingOrivon()
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     const handle = await promises.open('.', 'r')
     expect(typeof handle.fd).toBe('number')
     expect(openCalls).toEqual([])
@@ -109,13 +109,13 @@ describe('fs.promises.open(root, ...) -- a local directory handle, never orivon.
 
   it.each(['w', 'a', 'r+', 'w+', 'a+'])('any other flag (%s) fails EISDIR immediately', async (flags) => {
     installRootRefusingOrivon()
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     await expect(promises.open('.', flags)).rejects.toMatchObject({ code: 'EISDIR' })
   })
 
   it("sync()/datasync()/close() succeed", async () => {
     installRootRefusingOrivon()
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     const handle = await promises.open('.', 'r')
     await expect(handle.sync()).resolves.toBeUndefined()
     await expect(handle.datasync()).resolves.toBeUndefined()
@@ -124,28 +124,28 @@ describe('fs.promises.open(root, ...) -- a local directory handle, never orivon.
 
   it('read fails EISDIR -- checked against real Node on Linux, not assumed', async () => {
     installRootRefusingOrivon()
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     const handle = await promises.open('.', 'r')
     await expect(handle.read(new Uint8Array(4))).rejects.toMatchObject({ code: 'EISDIR' })
   })
 
   it('write fails EBADF -- the fd itself is read-only, checked against real Node, not EISDIR as might be assumed', async () => {
     installRootRefusingOrivon()
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     const handle = await promises.open('.', 'r')
     await expect(handle.write(new Uint8Array([1]))).rejects.toMatchObject({ code: 'EBADF' })
   })
 
   it('truncate fails EINVAL -- checked against real Node, not EISDIR as might be assumed', async () => {
     installRootRefusingOrivon()
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     const handle = await promises.open('.', 'r')
     await expect(handle.truncate(0)).rejects.toMatchObject({ code: 'EINVAL' })
   })
 
   it('stat SUCCEEDS on a directory fd -- checked against real Node, corrects the naive "everything is EISDIR" assumption', async () => {
     installRootRefusingOrivon()
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     const handle = await promises.open('.', 'r')
     const stat = await handle.stat()
     expect(stat.isDirectory()).toBe(true)
@@ -172,7 +172,7 @@ describe('fs.promises.open(root, ...) -- a local directory handle, never orivon.
 describe('stat(\'.\')/readdir(\'.\') -- answered locally, never the broker\'s refusal', () => {
   it('stat is a directory', async () => {
     installRootRefusingOrivon()
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     const stat = await promises.stat('.')
     expect(stat.isDirectory()).toBe(true)
   })
@@ -181,19 +181,19 @@ describe('stat(\'.\')/readdir(\'.\') -- answered locally, never the broker\'s re
     (globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
       fs: { readdir: async (path: string) => { if (isRootPath(path)) throw deniedIsRoot(); return [] } }
     } as unknown as Orivon)
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     await expect(promises.readdir('.')).rejects.toMatchObject({ code: 'EACCES', syscall: 'scandir' })
   })
 
   it('readFile is EISDIR, as Node gives for a directory', async () => {
     installRootRefusingOrivon()
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     await expect(promises.readFile('.')).rejects.toMatchObject({ code: 'EISDIR' })
   })
 
   it('rm, rmdir, unlink and rename of the root fail EACCES', async () => {
     installRootRefusingOrivon()
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     await expect(promises.rm('.', { recursive: true })).rejects.toMatchObject({ code: 'EACCES', syscall: 'rm' })
     await expect(promises.rmdir('.')).rejects.toMatchObject({ code: 'EACCES', syscall: 'rmdir' })
     await expect(promises.unlink('.')).rejects.toMatchObject({ code: 'EACCES', syscall: 'unlink' })
@@ -202,7 +202,7 @@ describe('stat(\'.\')/readdir(\'.\') -- answered locally, never the broker\'s re
 
   it('realpath(root) resolves to the virtual root locally, without ever calling orivon.fs', async () => {
     installRootRefusingOrivon()
-    const { promises } = await import('../promises.js')
+    const { default: promises } = await import('../promises.js')
     await expect(promises.realpath('.')).resolves.toBe(VIRTUAL_ROOT)
   })
 })

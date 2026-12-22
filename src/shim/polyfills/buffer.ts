@@ -4,13 +4,16 @@
 // alias map puts at 'buffer' itself.
 
 import bufferPackage from 'buffer/'
-import { pinNames } from '../pin-names.js'
+import { validateNumber } from './buffer-errors.js'
+import { getInspectMaxBytes, installNodeBuffer, K_MAX_LENGTH, K_STRING_MAX_LENGTH, setInspectMaxBytes } from './buffer-node.js'
 import { nodeModule } from './module-proxy.js'
+import { createTranscode } from './buffer-transcode.js'
+import { resolveObjectURL } from './buffer-object-url.js'
 
-/** The package declares only Buffer; the other three are real exports it leaves untyped. */
-interface BufferPackage { Buffer: typeof bufferPackage.Buffer, SlowBuffer: unknown, INSPECT_MAX_BYTES: number, kMaxLength: number }
+/** The package declares only Buffer; its INSPECT_MAX_BYTES is a real export it leaves untyped. */
+interface BufferPackage { Buffer: typeof bufferPackage.Buffer, INSPECT_MAX_BYTES: number }
 
-const { Buffer: packageBuffer, SlowBuffer: packageSlowBuffer, INSPECT_MAX_BYTES, kMaxLength } = bufferPackage as unknown as BufferPackage
+const { Buffer: packageBuffer, INSPECT_MAX_BYTES } = bufferPackage as unknown as BufferPackage
 
 /**
  * The page's `Buffer` global when it is this package's class, which an app
@@ -26,15 +29,29 @@ function pageGlobalBuffer (): typeof packageBuffer | undefined {
 const adopted = pageGlobalBuffer()
 
 export const Buffer = adopted ?? packageBuffer
-/** The package's own SlowBuffer, over whichever class Buffer is. */
-export const SlowBuffer = adopted === undefined
-  ? packageSlowBuffer
-  : (size: unknown) => adopted.alloc(Number(size) == size ? Number(size) : 0) // eslint-disable-line eqeqeq
-export { INSPECT_MAX_BYTES, kMaxLength }
+
+installNodeBuffer(Buffer as unknown as Parameters<typeof installNodeBuffer>[0])
+/** Node 24's `SlowBuffer(size)`: a number between 0 and `kMaxLength`, as `Buffer.allocUnsafeSlow` checks it, else Node's error; the memory is the buffer's own, never the pool's. */
+export function SlowBuffer (size: unknown): InstanceType<typeof Buffer> {
+  validateNumber(size, 'size', 0, K_MAX_LENGTH)
+  return (Buffer as unknown as { allocUnsafeSlow: (size: number) => InstanceType<typeof Buffer> }).allocUnsafeSlow(size)
+}
+export { INSPECT_MAX_BYTES }
+/** The largest size of a Buffer and the longest string a Buffer makes, as Node 24 reports them. */
+export const kMaxLength = K_MAX_LENGTH
+export const kStringMaxLength = K_STRING_MAX_LENGTH
+/** `buffer.constants`: both limits, read-only and permanent, as Node defines them. */
+export const constants: { readonly MAX_LENGTH: number, readonly MAX_STRING_LENGTH: number } = Object.create(Object.prototype) as never
+// orivon:locked-global -- `constants` is the table of numbers `require('buffer').constants` hands an app, never a page global; Node defines every one read-only and permanent
+Object.defineProperty(constants, 'MAX_LENGTH', { value: K_MAX_LENGTH, writable: false, enumerable: true, configurable: false })
+// orivon:locked-global -- `constants` is the table of numbers `require('buffer').constants` hands an app, never a page global; Node defines every one read-only and permanent
+Object.defineProperty(constants, 'MAX_STRING_LENGTH', { value: K_STRING_MAX_LENGTH, writable: false, enumerable: true, configurable: false })
 export const Blob = globalThis.Blob
 export const atob = globalThis.atob
 export const btoa = globalThis.btoa
 export const File = globalThis.File
+export const transcode = createTranscode(Buffer)
+export { resolveObjectURL }
 
 function bytesOf (input: unknown, api: string): Uint8Array {
   if (input instanceof ArrayBuffer || (typeof SharedArrayBuffer !== 'undefined' && input instanceof SharedArrayBuffer)) return new Uint8Array(input)
@@ -63,94 +80,18 @@ export function isAscii (input: unknown): boolean {
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/buffer.js'
 
-// A bundle renames a binding (`Buffer` becomes `Buffer3`) and a minified one drops a method's name, so the class, its
-// methods and the module's functions are pinned as Node names them; an alias (`readUint8`) takes its target's name.
-export default pinNames(nodeModule('buffer', { Buffer, SlowBuffer, INSPECT_MAX_BYTES, kMaxLength, Blob, atob, btoa, File, isUtf8, isAscii }), {
-  Buffer: 'Buffer',
-  'Buffer#compare': 'compare',
-  'Buffer#copy': 'copy',
-  'Buffer#equals': 'equals',
-  'Buffer#fill': 'fill',
-  'Buffer#includes': 'includes',
-  'Buffer#indexOf': 'indexOf',
-  'Buffer#inspect': 'inspect',
-  'Buffer#lastIndexOf': 'lastIndexOf',
-  'Buffer#readBigInt64BE': 'readBigInt64BE',
-  'Buffer#readBigInt64LE': 'readBigInt64LE',
-  'Buffer#readBigUInt64BE': 'readBigUInt64BE',
-  'Buffer#readBigUInt64LE': 'readBigUInt64LE',
-  'Buffer#readDoubleBE': 'readDoubleBE',
-  'Buffer#readDoubleLE': 'readDoubleLE',
-  'Buffer#readFloatBE': 'readFloatBE',
-  'Buffer#readFloatLE': 'readFloatLE',
-  'Buffer#readInt16BE': 'readInt16BE',
-  'Buffer#readInt16LE': 'readInt16LE',
-  'Buffer#readInt32BE': 'readInt32BE',
-  'Buffer#readInt32LE': 'readInt32LE',
-  'Buffer#readInt8': 'readInt8',
-  'Buffer#readIntBE': 'readIntBE',
-  'Buffer#readIntLE': 'readIntLE',
-  'Buffer#readUInt16BE': 'readUInt16BE',
-  'Buffer#readUInt16LE': 'readUInt16LE',
-  'Buffer#readUInt32BE': 'readUInt32BE',
-  'Buffer#readUInt32LE': 'readUInt32LE',
-  'Buffer#readUInt8': 'readUInt8',
-  'Buffer#readUIntBE': 'readUIntBE',
-  'Buffer#readUIntLE': 'readUIntLE',
-  'Buffer#readUint16BE': 'readUInt16BE',
-  'Buffer#readUint16LE': 'readUInt16LE',
-  'Buffer#readUint32BE': 'readUInt32BE',
-  'Buffer#readUint32LE': 'readUInt32LE',
-  'Buffer#readUint8': 'readUInt8',
-  'Buffer#readUintBE': 'readUIntBE',
-  'Buffer#readUintLE': 'readUIntLE',
-  'Buffer#slice': 'slice',
-  'Buffer#swap16': 'swap16',
-  'Buffer#swap32': 'swap32',
-  'Buffer#swap64': 'swap64',
-  'Buffer#toJSON': 'toJSON',
-  'Buffer#toLocaleString': 'toString',
-  'Buffer#toString': 'toString',
-  'Buffer#write': 'write',
-  'Buffer#writeBigInt64BE': 'writeBigInt64BE',
-  'Buffer#writeBigInt64LE': 'writeBigInt64LE',
-  'Buffer#writeBigUInt64BE': 'writeBigUInt64BE',
-  'Buffer#writeBigUInt64LE': 'writeBigUInt64LE',
-  'Buffer#writeDoubleBE': 'writeDoubleBE',
-  'Buffer#writeDoubleLE': 'writeDoubleLE',
-  'Buffer#writeFloatBE': 'writeFloatBE',
-  'Buffer#writeFloatLE': 'writeFloatLE',
-  'Buffer#writeInt16BE': 'writeInt16BE',
-  'Buffer#writeInt16LE': 'writeInt16LE',
-  'Buffer#writeInt32BE': 'writeInt32BE',
-  'Buffer#writeInt32LE': 'writeInt32LE',
-  'Buffer#writeInt8': 'writeInt8',
-  'Buffer#writeIntBE': 'writeIntBE',
-  'Buffer#writeIntLE': 'writeIntLE',
-  'Buffer#writeUInt16BE': 'writeUInt16BE',
-  'Buffer#writeUInt16LE': 'writeUInt16LE',
-  'Buffer#writeUInt32BE': 'writeUInt32BE',
-  'Buffer#writeUInt32LE': 'writeUInt32LE',
-  'Buffer#writeUInt8': 'writeUInt8',
-  'Buffer#writeUIntBE': 'writeUIntBE',
-  'Buffer#writeUIntLE': 'writeUIntLE',
-  'Buffer#writeUint16BE': 'writeUInt16BE',
-  'Buffer#writeUint16LE': 'writeUInt16LE',
-  'Buffer#writeUint32BE': 'writeUInt32BE',
-  'Buffer#writeUint32LE': 'writeUInt32LE',
-  'Buffer#writeUint8': 'writeUInt8',
-  'Buffer#writeUintBE': 'writeUIntBE',
-  'Buffer#writeUintLE': 'writeUIntLE',
-  'Buffer.alloc': 'alloc',
-  'Buffer.allocUnsafe': 'allocUnsafe',
-  'Buffer.allocUnsafeSlow': 'allocUnsafeSlow',
-  'Buffer.byteLength': 'byteLength',
-  'Buffer.compare': 'compare',
-  'Buffer.concat': 'concat',
-  'Buffer.from': 'from',
-  'Buffer.isBuffer': 'isBuffer',
-  'Buffer.isEncoding': 'isEncoding',
-  SlowBuffer: 'SlowBuffer',
-  isAscii: 'isAscii',
-  isUtf8: 'isUtf8'
+const known = { Buffer, SlowBuffer, kMaxLength, kStringMaxLength, Blob, atob, btoa, File, isUtf8, isAscii, transcode, resolveObjectURL }
+// Node defines `constants` as a permanent, read-only member and `INSPECT_MAX_BYTES` as an accessor that checks what it is set to.
+// orivon:locked-global -- `known` is the `buffer` module object an app imports, never a page global; Node defines `buffer.constants` read-only and permanent
+Object.defineProperty(known, 'constants', { value: constants, writable: false, enumerable: true, configurable: false })
+Object.defineProperty(known, 'INSPECT_MAX_BYTES', {
+  enumerable: true,
+  configurable: true,
+  get: getInspectMaxBytes,
+  set: (value: unknown) => {
+    validateNumber(value, 'INSPECT_MAX_BYTES', 0)
+    setInspectMaxBytes(value)
+  }
 })
+
+export default nodeModule('buffer', known as typeof known & { constants: typeof constants, INSPECT_MAX_BYTES: number })

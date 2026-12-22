@@ -2,41 +2,70 @@
 // members Node takes from the platform's Web Crypto (webcrypto, subtle,
 // getRandomValues, randomUUID), which crypto-browserify predates, and a
 // pbkdf2 that reaches SubtleCrypto without `process.browser`, and a Sign and a
-// Verify that refuse `dsaEncoding: 'ieee-p1363'` by name (crypto-signature.ts).
+// Verify that refuse `dsaEncoding: 'ieee-p1363'` by name (crypto-signature.ts), and KeyObject with the three
+// create*Key functions, which the package's sign, verify, RSA, cipher and HMAC functions accept (crypto-key-args.ts), and the
+// four generateKey* functions (crypto-keygen.ts), and the one-shot sign, verify and diffieHellman (crypto-sign-oneshot.ts,
+// crypto-key-agreement.ts), the four prime functions (crypto-prime.ts), and the key derivation functions hkdf, scrypt and
+// argon2 (crypto-kdf.ts), Certificate (crypto-certificate.ts) with the key encapsulation functions (crypto-kem.ts), and the certificate
+// class (crypto-x509.ts).
 // README.md's Design notes on T26 say what grade of primitive this is and is not.
 
 import cryptoBrowserify from 'crypto-browserify'
-import { pinNames } from '../pin-names.js'
+import { getCipherInfo } from './crypto-cipher-info.js'
+import { Certificate } from './crypto-certificate.js'
+import { createECDH, ECDH, getCurves } from './crypto-ecdh.js'
+import { hash } from './crypto-hash.js'
+import { argon2, argon2Sync, hkdf, hkdfSync, scrypt, scryptSync } from './crypto-kdf.js'
+import { diffieHellman } from './crypto-key-agreement.js'
+import { createCipheriv, createDecipheriv, createHmac, privateDecrypt, privateEncrypt, publicDecrypt, publicEncrypt } from './crypto-key-args.js'
+import { decapsulate, encapsulate } from './crypto-kem.js'
+import { createPrivateKey, createPublicKey, createSecretKey, KeyObject } from './crypto-key-object.js'
+import { generateKey, generateKeyPair, generateKeyPairSync, generateKeySync } from './crypto-keygen.js'
+import { getFips, secureHeapUsed, setEngine, setFips } from './crypto-openssl.js'
+import { checkPrime, checkPrimeSync, generatePrime, generatePrimeSync } from './crypto-prime.js'
+import { timingSafeEqual } from './crypto-timing-safe-equal.js'
+import { X509Certificate } from './crypto-x509.js'
 import { createSign, createVerify, Sign, Verify } from './crypto-signature.js'
+import { sign, verify } from './crypto-sign-oneshot.js'
 import { nodeModule } from './module-proxy.js'
 import { pbkdf2 } from './pbkdf2-native.js'
+import { registerPart } from './process-slots.js'
 import { randomInt } from './random-int.js'
 
 export const {
-  createHash, createHmac, getHashes, pbkdf2Sync, randomBytes, randomFill, randomFillSync, createCipheriv,
-  createDecipheriv, getCiphers, createDiffieHellman, createDiffieHellmanGroup, getDiffieHellman, createECDH,
-  publicEncrypt, privateEncrypt, publicDecrypt, privateDecrypt, constants
+  createHash, getHashes, pbkdf2Sync, randomBytes, randomFill, randomFillSync,
+  getCiphers, createDiffieHellman, createDiffieHellmanGroup, getDiffieHellman,
+  constants, Hash, Hmac,
+  Cipheriv, Decipheriv, DiffieHellman, DiffieHellmanGroup
 } = cryptoBrowserify
 
-/**
- * A function of its own that calls `target` and shares its prototype. crypto-browserify exports one function under
- * two names (`Hash` and `createHash`), and a function has one `name`, which Node gives each export separately.
- */
-function ownCopy<F extends object> (target: F): F {
-  const call = target as unknown as (...args: unknown[]) => unknown
-  const copy = function (this: unknown, ...args: unknown[]): unknown { return Reflect.apply(call, this, args) }
-  copy.prototype = (target as { prototype?: unknown }).prototype
-  return copy as unknown as F
-}
-
-export const Hash = ownCopy(cryptoBrowserify.Hash)
-export const Hmac = ownCopy(cryptoBrowserify.Hmac)
-export const Cipheriv = ownCopy(cryptoBrowserify.Cipheriv)
-export const Decipheriv = ownCopy(cryptoBrowserify.Decipheriv)
-export const DiffieHellman = ownCopy(cryptoBrowserify.DiffieHellman)
-export const DiffieHellmanGroup = ownCopy(cryptoBrowserify.DiffieHellmanGroup)
-
 export { createSign, createVerify, Sign, Verify, pbkdf2, randomInt }
+// Keys (crypto-key-object.ts), and the functions that take one as their key (crypto-key-args.ts).
+export { KeyObject, createSecretKey, createPublicKey, createPrivateKey }
+export { createHmac, createCipheriv, createDecipheriv, publicEncrypt, privateEncrypt, publicDecrypt, privateDecrypt }
+// Key generation (crypto-keygen.ts).
+export { generateKey, generateKeySync, generateKeyPair, generateKeyPairSync }
+// The one-shot signatures (crypto-sign-oneshot.ts) and the key agreement of two KeyObjects (crypto-key-agreement.ts).
+export { sign, verify, diffieHellman }
+
+// The one-shot, comparison, ECDH and OpenSSL-state members, each in a file of its own (crypto-*.ts).
+export { timingSafeEqual }
+export { hash }
+export { ECDH, createECDH, getCurves }
+export { getCipherInfo }
+export { getFips, setFips, setEngine, secureHeapUsed }
+// Primes (crypto-prime.ts).
+export { checkPrime, checkPrimeSync, generatePrime, generatePrimeSync }
+// Key derivation (crypto-kdf.ts).
+export { argon2, argon2Sync, hkdf, hkdfSync, scrypt, scryptSync }
+// SPKAC (crypto-certificate.ts) and key encapsulation (crypto-kem.ts).
+export { Certificate }
+export { encapsulate, decapsulate }
+// Certificates (crypto-x509.ts).
+export { X509Certificate }
+
+// `process.binding('constants').crypto` is the module's `constants`.
+registerPart('constants.crypto', constants)
 
 export const webcrypto = globalThis.crypto
 export const subtle = globalThis.crypto.subtle
@@ -46,44 +75,20 @@ export function randomUUID (): string { return globalThis.crypto.randomUUID() }
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/crypto.js'
 
-// A bundle renames a binding (`createHash` becomes `createHash2`, minified `a`), so each function and class is pinned
-// as Node names it; an alias (`rng`, `getDiffieHellman`) takes the name of what it aliases.
-export default pinNames(nodeModule('crypto', {
+export default nodeModule('crypto', {
   ...cryptoBrowserify, createSign, createVerify, Sign, Verify, pbkdf2, webcrypto, subtle, getRandomValues, randomUUID, randomInt,
-  Hash, Hmac, Cipheriv, Decipheriv, DiffieHellman, DiffieHellmanGroup
-}), {
-  Cipheriv: 'Cipheriv',
-  Decipheriv: 'Decipheriv',
-  DiffieHellman: 'DiffieHellman',
-  DiffieHellmanGroup: 'DiffieHellmanGroup',
-  Hash: 'Hash',
-  Hmac: 'Hmac',
-  Sign: 'Sign',
-  Verify: 'Verify',
-  createCipheriv: 'createCipheriv',
-  createDecipheriv: 'createDecipheriv',
-  createDiffieHellman: 'createDiffieHellman',
-  createDiffieHellmanGroup: 'createDiffieHellmanGroup',
-  createECDH: 'createECDH',
-  createHash: 'createHash',
-  createHmac: 'createHmac',
-  createSign: 'createSign',
-  createVerify: 'createVerify',
-  getCiphers: 'getCiphers',
-  getDiffieHellman: 'createDiffieHellmanGroup',
-  getRandomValues: 'getRandomValues',
-  pbkdf2: 'pbkdf2',
-  pbkdf2Sync: 'pbkdf2Sync',
-  privateDecrypt: 'privateDecrypt',
-  privateEncrypt: 'privateEncrypt',
-  prng: 'randomBytes',
-  pseudoRandomBytes: 'randomBytes',
-  publicDecrypt: 'publicDecrypt',
-  publicEncrypt: 'publicEncrypt',
-  randomBytes: 'randomBytes',
-  randomFill: 'randomFill',
-  randomFillSync: 'randomFillSync',
-  randomInt: 'randomInt',
-  randomUUID: 'randomUUID',
-  rng: 'randomBytes'
+  sign, verify, diffieHellman,
+  KeyObject, createSecretKey, createPublicKey, createPrivateKey,
+  createHmac, createCipheriv, createDecipheriv, publicEncrypt, privateEncrypt, publicDecrypt, privateDecrypt,
+  generateKey, generateKeySync, generateKeyPair, generateKeyPairSync,
+  timingSafeEqual,
+  hash,
+  ECDH, createECDH, getCurves,
+  getCipherInfo,
+  getFips, setFips, setEngine, secureHeapUsed,
+  checkPrime, checkPrimeSync, generatePrime, generatePrimeSync,
+  argon2, argon2Sync, hkdf, hkdfSync, scrypt, scryptSync,
+  Certificate,
+  encapsulate, decapsulate,
+  X509Certificate
 })

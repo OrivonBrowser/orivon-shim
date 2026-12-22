@@ -1,0 +1,481 @@
+[
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "passes",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "passes",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "throws",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "rejects",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "assertion fails",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "callback style",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "callback with error",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "callback and promise",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "callback twice",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "throws a string",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "passes",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "passes"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "passes",
+  "testNumber": 1,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "throws",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "throws",
+  "testNumber": 2,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "boom",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": {
+    "name": "Error",
+    "message": "boom"
+   }
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "throws"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "throws",
+  "testNumber": 2,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "boom",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": {
+    "name": "Error",
+    "message": "boom"
+   }
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "rejects",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "rejects",
+  "testNumber": 3,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "async boom",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": {
+    "name": "TypeError",
+    "message": "async boom"
+   }
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "rejects"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "rejects",
+  "testNumber": 3,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "async boom",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": {
+    "name": "TypeError",
+    "message": "async boom"
+   }
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "assertion fails",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "assertion fails",
+  "testNumber": 4,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "Expected values to be strictly equal:\n\n1 !== 2\n",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": {
+    "name": "AssertionError",
+    "message": "Expected values to be strictly equal:\n\n1 !== 2\n",
+    "code": "ERR_ASSERTION"
+   }
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "assertion fails"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "assertion fails",
+  "testNumber": 4,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "Expected values to be strictly equal:\n\n1 !== 2\n",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": {
+    "name": "AssertionError",
+    "message": "Expected values to be strictly equal:\n\n1 !== 2\n",
+    "code": "ERR_ASSERTION"
+   }
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "callback style",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "callback style",
+  "testNumber": 5,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "callback style"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "callback style",
+  "testNumber": 5,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "callback with error",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "callback with error",
+  "testNumber": 6,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "from callback",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": {
+    "name": "Error",
+    "message": "from callback"
+   }
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "callback with error"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "callback with error",
+  "testNumber": 6,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "from callback",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": {
+    "name": "Error",
+    "message": "from callback"
+   }
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "callback and promise",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "callback and promise",
+  "testNumber": 7,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "passed a callback but also returned a Promise",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "callbackAndPromisePresent",
+   "cause": "passed a callback but also returned a Promise"
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "callback and promise"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "callback and promise",
+  "testNumber": 7,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "passed a callback but also returned a Promise",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "callbackAndPromisePresent",
+   "cause": "passed a callback but also returned a Promise"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "callback twice",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "callback twice",
+  "testNumber": 8,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "callback invoked multiple times",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "multipleCallbackInvocations",
+   "cause": "callback invoked multiple times"
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "callback twice"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "callback twice",
+  "testNumber": 8,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "callback invoked multiple times",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "multipleCallbackInvocations",
+   "cause": "callback invoked multiple times"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "throws a string",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "throws a string",
+  "testNumber": 9,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "plain string",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": "plain string"
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "throws a string"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "throws a string",
+  "testNumber": 9,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "plain string",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": "plain string"
+  }
+ },
+ {
+  "type": "test:plan",
+  "nesting": 0,
+  "count": 9
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "tests 9"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "suites 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "pass 2"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "fail 7"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "cancelled 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "skipped 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "todo 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "duration_ms"
+ },
+ {
+  "type": "test:summary",
+  "success": false,
+  "counts": {
+   "tests": 9,
+   "failed": 7,
+   "passed": 2,
+   "cancelled": 0,
+   "skipped": 0,
+   "todo": 0,
+   "topLevel": 9,
+   "suites": 0
+  }
+ }
+]

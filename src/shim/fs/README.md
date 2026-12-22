@@ -61,8 +61,17 @@ absolute path beside the root (`/orivon/other`, `/etc`), still meets `toConfined
 existence for every mode, so `W_OK` on an ancestor succeeds where Node fails `EACCES`, as it does for the root. **Open:** whether
 `readFile` of an ancestor should be `EISDIR`; nothing has asked.
 
-**An asynchronous call the limiter refuses is asked again** (`../limit-retry.ts`, used by `paths.ts`'s `guarded`: pauses from 10 ms to 800 ms, thirteen retries, about five seconds)
-the same way, for the same reason.
+**An asynchronous call the limiter refuses is asked again, in one line for the whole realm** (`../limit-retry.ts`'s
+`retryLimitedInLine`, used by `paths.ts`'s `guarded`): the first ask is made at once, and a refused call then asks again
+one at a time in the order the calls were refused, pausing 10 ms growing to 800 ms, thirteen retries, about five seconds.
+Each calling on its own pauses would let the calls that have waited longest ask least often, while the ones just refused
+take every call the budget admits, so a call could outlast its retries while the budget kept admitting others, and a
+listing of thousands of entries would starve the app's own calls. A turn in the line ends when its ask is answered or
+refused for good, or when the ask has run past 25 ms (the limiter refuses before anything runs, so one still running was
+let in: a large read is one) and the line goes on to the next call. When a call has been refused through every pause
+the limiter is stuck, and the calls refused before it ask once more and fail rather than each waiting out its own pauses.
+What `guarded` runs must not call `guarded`: the inner call would wait in the line for the turn that waits for it, and
+`guarded` throws when it is called as the outer one starts.
 
 **Asynchronous calls queue in the shim, under half the broker's in-flight bound** (`../limit-retry.ts`'s `fsQueue`,
 used by `guarded`). The broker holds an origin to `LIMITS.inFlightOperations` calls at once plus as many waiting
@@ -76,6 +85,20 @@ limiter refuses before anything runs, so asking again cannot repeat an effect, a
 cannot wait and ask again itself -- a program that starts with a burst of file calls would otherwise fail
 the first call past the bucket. `existsSync`'s own probe asks again the same way, so a refused stat is never read
 as a missing file.
+
+**A listing's kinds wait for the origin's call budget** ([`entry-kinds.ts`](entry-kinds.ts)). `orivon.fs.readdir` answers
+names, so `readdir` with `withFileTypes` (and `opendir`, `glob` and every walk built on them) makes one `stat` per entry,
+and the broker's budget of control calls (a bucket of 200, refilled at 100 a second) is spent by a folder of a few hundred
+entries. Only an entry that vanished since the listing (`ENOENT`) reads as neither a file nor a folder; a stat the limiter
+refuses is asked again, and any other failure is thrown as Node's error for the stat, never turned into an entry of no kind.
+At most 32 entries of one listing are stat-ed at a time, in order, each through `guarded`, so a refused stat joins the
+line above with the app's other calls; it fails with the refusal (`code` `limit`) only when the limiter refuses it
+through all of its pauses, about five seconds, and when one stat has failed the listing's others give their turns back
+and the names not yet started are never asked. A listing of 6,000 entries therefore takes about a minute against a spent
+budget and answers every kind, and listings running at once, or beside the app's own calls, share the budget in the order
+the calls were refused. The synchronous twin asks one entry at a time with `guardedSync`; on a thread that cannot block
+(the page's main thread) the first refusal is thrown at once, so a folder of more than about 200 entries fails there with
+`limit`, where the names listing already throws it.
 
 **Every path-based `fs` `*Sync` export, including `realpathSync`, works on the page and in a Worker of a
 cross-origin isolated app** ([`ADR-0016`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0016-synchronous-file-reads-are-permitted.md)'s
@@ -135,8 +158,8 @@ paths, never the confined ones.
 **`fs.ReadStream` and `fs.WriteStream` are functions, not classes** (`streams.ts`). graceful-fs, and so fs-extra, takes `fs.ReadStream`,
 makes `Object.create(ReadStream.prototype)` its own class, replaces `open()` and starts the base with `ReadStream.apply(this, arguments)`;
 an ES `class` cannot be called that way, so each is a function that may be called with or without `new`, and an ES `class` may still
-extend it. `FileReadStream` and `FileWriteStream` are the same objects, as in Node. The page's `stream` (readable-stream 3) has no
-`_construct`, which is where Node opens the file, so the constructor starts `begin`: it opens the file itself, or, when `open` is not the
+extend it. `FileReadStream` and `FileWriteStream` are the same objects, as in Node. A function constructor called with `apply` cannot
+give its class a `_construct`, which is where Node opens the file, so the constructor starts `begin`: it opens the file itself, or, when `open` is not the
 one the class has, calls the replaced one and waits for its `open` or `error` event, one microtask later so a subclass has finished its own
 constructor. The same stream has `autoDestroy` off, so each class destroys itself at the end, at `finish` and on an error unless
 `autoClose` is false. `tests/streams-constructors.test.ts` runs the graceful-fs shape, an ES `class`, and the fields, events and
@@ -159,15 +182,15 @@ of a folder a recursive read met, and until it ends they throw `ERR_DIR_CONCURRE
 their turn. Once `close()` has been asked, a read made after it is rejected `ERR_DIR_CLOSED` (Node's queued read throws it from its queue
 and the promise never settles). Node also refuses the synchronous calls while its handle fetches a batch from the folder, which this does not.
 
-**A `FileHandle` is kept open by the calls and streams that use it** (`handle.ts`, `web-stream.ts`, `lines.ts`). As in Node, each call on a
+**A `FileHandle` is kept open by the calls and streams that use it** (`handle.ts`, `web-stream.ts`). As in Node, each call on a
 handle holds a claim on it, and so does a stream made over it; `close()` gives up the handle's own claim and the file closes when the last one
 goes, so a write begun before the close is on disk when it resolves. `fd` is `-1` from then on, and any later call fails `EBADF` with the name of
 the call (`Error('file closed')`, as Node words it). `close` is an own property of the handle, as Node's is, so it works taken off the handle,
 and a second `close` resolves. `createReadStream` and `createWriteStream` make the page's `ReadStream` and `WriteStream` over the handle
 (`fd` is the handle, `autoClose` as the option says), `readableWebStream` is a byte `ReadableStream` that reads the handle's position in
-16 KiB chunks, and `readLines` is the lines of that read stream in a small `readline.Interface` look-alike (`on('line')`, `on('close')`,
-`close`, `pause`, `resume`, `for await`, `input`, `closed`), split at `\n`, `\r\n` and a lone `\r` and ending the last line without a
-newline. It has no prompt, history, `question` or terminal. `readv` is `fs.readv`'s one read split across the views; `chown` and `chmod`
+16 KiB chunks, and `readLines` is `new Interface({ input: this.createReadStream(options), crlfDelay: Infinity })` of the class Node's internal readline module
+names `Interface`, as Node's is: the readline module's own interface over the handle's read stream, with its prompt and events and no
+`question`, which splits at `\n`, `\r\n` and a lone `\r` and ends the last line without a newline. `readv` is `fs.readv`'s one read split across the views; `chown` and `chmod`
 check their arguments and set nothing, `utimes` keeps the times as `futimes` does, `datasync` is `sync`, and `getAsyncId` is a count of
 handles, since there are no async hooks behind it. `tests/handle-members.test.ts`, `handle-closed.test.ts`, `handle-web-stream.test.ts`,
 `handle-streams.test.ts` and `handle-read-lines.test.ts` run each member beside Node's.
@@ -426,3 +449,8 @@ synchronous stream's descriptor lives in the table `fs.close` does not read, so 
 an `fsync` error there. `fsync: true` and a synchronous `flushSync` call `fs.fsyncSync`. What Node 24.11.1 does wrong is kept:
 `contentMode: 'buffer'` loses its first chunk and then stops with a `TypeError`, and `periodicFlush` flushes with a null callback,
 which throws on every beat; both are the version's own, and the tests run Node's class beside this one to hold them equal.
+
+**A relative path is read from the working directory `process.chdir` set** (`paths.ts`'s `againstWorkingDirectory`), made absolute
+and confined as any other path, so `..` after a `chdir('sub')` can never leave the app's files. The directory is `process.cwd()`
+when that names a folder below the root; at the root, or outside it (a `process` that is not the shim's, as under Node's own test
+runner), a relative path is read from the root. `watch-file.ts` takes the directory from `paths.ts`'s `workingDirectory`, so `watchFile` and `unwatchFile` follow a `chdir` as `path.resolve` does in Node. `glob.ts` and `cp-options.ts` resolve a relative path from the root themselves, so a `glob` pattern and `cp`'s check of a folder copied into itself do not follow a `chdir`.

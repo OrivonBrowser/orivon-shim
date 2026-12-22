@@ -59,26 +59,39 @@ export const REFUSAL_TARGETS: readonly RefusalTarget[] = [
     specifier: 'tty',
     sourceModule: 'polyfills/tty.js',
     generatedFile: 'polyfills/generated/tty.ts',
-    classifyModule: 'polyfills/tty.js',
+    classifyModule: 'polyfills/module-refusals.js',
     classifyImportName: 'otherTtyMember',
     classifyExpr: 'otherTtyMember'
   },
-  {
-    specifier: 'readline',
-    sourceModule: 'polyfills/readline.js',
-    generatedFile: 'polyfills/generated/readline.ts',
-    classifyModule: 'polyfills/readline.js',
-    classifyImportName: 'otherReadlineMember',
-    classifyExpr: 'otherReadlineMember'
-  },
+  generic('readline', 'polyfills/readline.js', 'polyfills/generated/readline.ts'),
   {
     specifier: 'http2',
     sourceModule: 'polyfills/http2.js',
     generatedFile: 'polyfills/generated/http2.ts',
-    classifyModule: 'polyfills/http2.js',
+    classifyModule: 'polyfills/module-refusals.js',
     classifyImportName: 'otherHttp2Member',
     classifyExpr: 'otherHttp2Member'
   },
+  generic('assert/strict', 'polyfills/assert-strict.js', 'polyfills/generated/assert-strict.ts'),
+  {
+    specifier: '_http_common',
+    sourceModule: 'polyfills/legacy/http-common.js',
+    generatedFile: 'polyfills/legacy/generated/http-common.ts',
+    classifyModule: 'polyfills/legacy/refusals.js',
+    classifyImportName: 'otherHttpCommonMember',
+    classifyExpr: 'otherHttpCommonMember'
+  },
+  {
+    specifier: '_http_server',
+    sourceModule: 'polyfills/legacy/http-server.js',
+    generatedFile: 'polyfills/legacy/generated/http-server.ts',
+    classifyModule: 'polyfills/legacy/refusals.js',
+    classifyImportName: 'otherHttpServerMember',
+    classifyExpr: 'otherHttpServerMember'
+  },
+  generic('cluster', 'cluster/index.js', 'cluster/generated/cluster.ts'),
+  generic('inspector', 'inspector/index.js', 'inspector/generated/inspector.ts'),
+  generic('inspector/promises', 'inspector/promises.js', 'inspector/generated/inspector-promises.ts'),
   generic('child_process', 'child-process/index.js', 'child-process/generated/child-process.ts'),
   generic('wasi', 'wasi/node-wasi.js', 'wasi/generated/wasi.ts'),
   generic('dgram', 'net/dgram.js', 'net/generated/dgram.ts'),
@@ -87,7 +100,7 @@ export const REFUSAL_TARGETS: readonly RefusalTarget[] = [
     specifier: 'net',
     sourceModule: 'net/net.js',
     generatedFile: 'net/generated/net.ts',
-    classifyModule: 'net/net.js',
+    classifyModule: 'net/module-refusals.js',
     classifyImportName: 'otherNetMember',
     classifyExpr: 'otherNetMember'
   },
@@ -95,7 +108,7 @@ export const REFUSAL_TARGETS: readonly RefusalTarget[] = [
     specifier: 'dns',
     sourceModule: 'net/dns.js',
     generatedFile: 'net/generated/dns.ts',
-    classifyModule: 'net/dns.js',
+    classifyModule: 'net/module-refusals.js',
     classifyImportName: 'otherDnsMember',
     classifyExpr: 'otherDnsMember'
   },
@@ -103,7 +116,7 @@ export const REFUSAL_TARGETS: readonly RefusalTarget[] = [
     specifier: 'tls',
     sourceModule: 'net/tls.js',
     generatedFile: 'net/generated/tls.ts',
-    classifyModule: 'net/tls.js',
+    classifyModule: 'net/module-refusals.js',
     classifyImportName: 'otherTlsMember',
     classifyExpr: 'otherTlsMember'
   },
@@ -111,7 +124,7 @@ export const REFUSAL_TARGETS: readonly RefusalTarget[] = [
     specifier: 'fs',
     sourceModule: 'fs/fs.js',
     generatedFile: 'fs/generated/fs.ts',
-    classifyModule: 'fs/fs.js',
+    classifyModule: 'fs/unsupported.js',
     classifyImportName: 'otherFsMember',
     classifyExpr: 'otherFsMember'
   },

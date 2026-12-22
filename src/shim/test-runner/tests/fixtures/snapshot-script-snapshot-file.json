@@ -1,0 +1,35 @@
+[
+ {
+  "outcomes": [
+   {"nesting":0,"name":"one","ok":true}
+  ],
+  "log": [
+   ["read",{"ok":true}]
+  ],
+  "files": {
+   "suite.mjs.snapshot": "const v = '\\n\"value\"\\n';\nexports[`one 1`] = v;\n"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"one","ok":true}
+  ],
+  "log": [
+   ["read",{"ok":true}]
+  ],
+  "files": {
+   "suite.mjs.snapshot": "exports[`one ${1}`] = `\n\"value\"\n`;\n"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"one","ok":true}
+  ],
+  "log": [
+   ["read",{"ok":true}]
+  ],
+  "files": {
+   "suite.mjs.snapshot": "exports[`one 1`] = `\n\"va` + `lue\"\n`;\n"
+  }
+ }
+]

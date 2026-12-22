@@ -3,6 +3,8 @@
 // MessagePort that carries the Worker's orivon.* calls to the page
 // (orivon-server.ts, orivon-client.ts).
 
+import type { ThreadIdBlock } from './thread-hub.js'
+
 /** What a Worker is handed to run: a compiled preview1 module, or where a component's jco output is. */
 export type SpawnProgram =
   | { readonly kind: 'core', readonly module: WebAssembly.Module }
@@ -31,6 +33,14 @@ export interface ForkStart {
   readonly orivon: MessagePort
 }
 
+/** The four limits Node reports a running thread under (`worker_threads.resourceLimits`). */
+export interface ThreadResourceLimits {
+  readonly maxYoungGenerationSizeMb: number
+  readonly maxOldGenerationSizeMb: number
+  readonly codeRangeSizeMb: number
+  readonly stackSizeMb: number
+}
+
 /** Imports an app module as a `worker_threads` thread: Node's `process`, minus IPC, plus `parentPort` and `workerData`. */
 export interface ThreadStart {
   readonly type: 'thread'
@@ -40,15 +50,29 @@ export interface ThreadStart {
   readonly env: Readonly<Record<string, string>>
   readonly cwd: string
   readonly threadId: number
-  readonly workerData: unknown
-  readonly name: string
-  /** The thread's end of a `MessageChannel` whose other end is the `Worker` instance. */
-  readonly parentPort: MessagePort
   readonly orivon: MessagePort
   /** Whether the matching `Worker` option was set: false routes that stream to the parent's own instead of piping it. */
   readonly stdin: boolean
   readonly stdout: boolean
   readonly stderr: boolean
+  /** The code of a thread started with `eval: true`, which runs as a CommonJS script in place of the module at `url`. */
+  readonly evalSource?: string
+  /** The thread's end of its control channel to the process's thread hub (`./thread-hub.ts`). */
+  readonly control?: MessagePort
+  /** The ids this thread may give the threads it starts, where the site is not cross-origin isolated. */
+  readonly idBlock?: ThreadIdBlock
+  /** The counter every thread of the process takes ids from, where the site is cross-origin isolated. */
+  readonly idCounter?: SharedArrayBuffer
+
+  readonly workerData: unknown
+  /** What `threadName` reads in the thread: the `name` option, trimmed, or `WorkerThread`. */
+  readonly name: string
+  /** What `resourceLimits` reads in the thread: Node's defaults under the limits the `Worker` was given. Never enforced. */
+  readonly resourceLimits: ThreadResourceLimits
+  /** A copy of the creator's environment data (`getEnvironmentData`) taken when the `Worker` was constructed. */
+  readonly environmentData: ReadonlyMap<unknown, unknown>
+  /** The thread's end of a `MessageChannel` whose other end is the `Worker` instance. */
+  readonly parentPort: MessagePort
 }
 
 export type StreamName = 'stdout' | 'stderr'
@@ -107,6 +131,15 @@ export interface WorkerLike {
   onerror: ((event: ErrorEvent) => void) | null
   postMessage (message: ToWorker): void
   terminate (): void
+}
+
+const INTERNAL_PREFIX = 'NODE_'
+
+/** A message Node keeps for its own use: an object whose `cmd` is longer than `NODE_` and starts with it reaches `internalMessage` listeners, never `message` ones (cluster talks this way). */
+export function isInternalMessage (message: unknown): boolean {
+  if (message === null || typeof message !== 'object') return false
+  const cmd = (message as { cmd?: unknown }).cmd
+  return typeof cmd === 'string' && cmd.length > INTERNAL_PREFIX.length && cmd.startsWith(INTERNAL_PREFIX)
 }
 
 export function toWireError (error: unknown): WireError {

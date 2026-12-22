@@ -1,0 +1,76 @@
+[32m.[0m[31mX[0m[32m.[0m[32m.[0m[32m.[0m[31mX[0m[32m.[0m[31mX[0m[32m.[0m[32m.[0m[31mX[0m[32m.[0m[31mX[0m[32m.[0m[32m.[0m[32m.[0m[31mX[0m[31mX[0m[32m.[0m[32m.[0m
+
+
+[31mFailed tests:[39m
+
+[31m✖ failing strictEqual [90m(2.736849ms)[39m[39m
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  1 !== 2
+  
+      at TestContext.<anonymous> [90m(/fx/[39msuite.test.js:6:44[90m)[39m
+  [90m    at Test.runInAsyncScope (node:async_hooks:214:14)[39m
+  [90m    at Test.run (node:internal/test_runner/test:1106:25)[39m
+  [90m    at Test.processPendingSubtests (node:internal/test_runner/test:788:18)[39m
+  [90m    at Test.postRun (node:internal/test_runner/test:1235:19)[39m
+  [90m    at Test.run (node:internal/test_runner/test:1163:12)[39m
+  [90m    at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)[39m {
+    generatedMessage: [33mtrue[39m,
+    code: [32m'ERR_ASSERTION'[39m,
+    actual: [33m1[39m,
+    expected: [33m2[39m,
+    operator: [32m'strictEqual'[39m,
+    diff: [32m'simple'[39m
+  }
+[31m✖ todo with reason that throws [90m(0.157404ms)[39m # later[39m
+  Error: boom
+      at TestContext.<anonymous> [90m(/fx/[39msuite.test.js:10:71[90m)[39m
+  [90m    at Test.runInAsyncScope (node:async_hooks:214:14)[39m
+  [90m    at Test.run (node:internal/test_runner/test:1106:25)[39m
+  [90m    at Test.processPendingSubtests (node:internal/test_runner/test:788:18)[39m
+  [90m    at Test.postRun (node:internal/test_runner/test:1235:19)[39m
+  [90m    at Test.run (node:internal/test_runner/test:1163:12)[39m
+  [90m    at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)[39m
+[31m✖ sub b [90m(0.425672ms)[39m[39m
+  Error: sub failure
+      at TestContext.<anonymous> [90m(/fx/[39msuite.test.js:13:39[90m)[39m
+  [90m    at Test.runInAsyncScope (node:async_hooks:214:14)[39m
+  [90m    at Test.run (node:internal/test_runner/test:1106:25)[39m
+  [90m    at Test.start (node:internal/test_runner/test:1003:17)[39m
+  [90m    at TestContext.test (node:internal/test_runner/test:378:20)[39m
+      at TestContext.<anonymous> [90m(/fx/[39msuite.test.js:13:11[90m)[39m
+  [90m    at async Test.run (node:internal/test_runner/test:1113:7)[39m
+  [90m    at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)[39m
+[31m✖ with subtests [90m(2.186948ms)[39m[39m
+  [32m'1 subtest failed'[39m
+[31m✖ second [90m(1.663108ms)[39m[39m
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+  +   a: 1
+  -   a: 2
+    }
+  
+      at TestContext.<anonymous> [90m(/fx/[39msuite.test.js:25:31[90m)[39m
+  [90m    at Test.runInAsyncScope (node:async_hooks:214:14)[39m
+  [90m    at Test.run (node:internal/test_runner/test:1106:25)[39m
+  [90m    at async Suite.processPendingSubtests (node:internal/test_runner/test:788:7)[39m {
+    generatedMessage: [33mtrue[39m,
+    code: [32m'ERR_ASSERTION'[39m,
+    actual: { a: [33m1[39m },
+    expected: { a: [33m2[39m },
+    operator: [32m'deepStrictEqual'[39m,
+    diff: [32m'simple'[39m
+  }
+[31m✖ suite [90m(14.88255ms)[39m[39m
+  [32m'1 subtest failed'[39m
+[31m✖ async rejection [90m(0.151097ms)[39m[39m
+  TypeError: async boom
+      at TestContext.<anonymous> [90m(/fx/[39msuite.test.js:31:45[90m)[39m
+  [90m    at Test.runInAsyncScope (node:async_hooks:214:14)[39m
+  [90m    at Test.run (node:internal/test_runner/test:1106:25)[39m
+  [90m    at Test.processPendingSubtests (node:internal/test_runner/test:788:18)[39m
+  [90m    at Suite.postRun (node:internal/test_runner/test:1235:19)[39m
+  [90m    at Suite.run (node:internal/test_runner/test:1533:10)[39m
+  [90m    at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)[39m
