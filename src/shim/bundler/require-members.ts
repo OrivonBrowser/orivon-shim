@@ -7,6 +7,10 @@
 // wrapper cannot do. In a build whose files read it, each CommonJS file is wrapped in a factory the cache runs, and a
 // literal `require` of such a file reads it from the cache. A build that names none of this is left as it was.
 //
+// Node also gives a CommonJS module two things esbuild's wrapper does not. A direct `eval` of a string that names
+// `require` sees the module's own. And a file that names `module.paths`, `filename`, `id`, `path`, `loaded`, `children`
+// or `require` is run as a `Module` of its own, as above, whose literal requires are its children.
+//
 // Like the plugin, this file is erasable TypeScript that imports only `node:` modules.
 
 import { readFileSync, statSync } from 'node:fs'
@@ -25,6 +29,12 @@ const RUNTIME = 'orivon-node-shim/bundle-require'
 const BUILTINS = new Set(builtinModules)
 /** A request at run time, or a member of `require` the stand-in does not have. */
 const WANTS = /(?<![\w$.])require\s*(?:\(\s*(?!(?:'[^'\n]*'|"[^"\n]*")\s*\))|\.\s*(?:resolve|cache|extensions)(?![\w$])|\[\s*['"](?:resolve|cache|extensions)['"])/
+/** An `eval` of a string that names `require`, which the module's wrapper gives in Node. */
+const EVAL_REQUIRE = /(?<![\w$.])eval\s*\(\s*(['"`])(?:(?!\1)[^\n])*?(?<![\w$.])require(?![\w$])/
+/** One that compares `require.main`, which answers for a module only where it is a `Module` of its own. */
+const EVAL_MAIN = /(?<![\w$.])eval\s*\(\s*(['"`])(?:(?!\1)[^\n])*?(?<![\w$.])require\s*\.\s*main(?![\w$])/
+/** A field of `module` that esbuild's own module object, `{ exports }`, does not have. */
+const MODULE_FIELDS = /(?<![\w$.])module\s*\.\s*(?:paths|filename|id|path|loaded|children|require)(?![\w$])|\{[^{}]*\}\s*=\s*module(?![\w$.])/g
 const META_RESOLVE = /(?:import\s*\.\s*meta|__orivonImportMeta)\s*\.\s*resolve\s*\(/
 const READS_CACHE = /(?<![\w$.])require\s*(?:\.\s*cache(?![\w$])|\[\s*['"]cache['"]\s*\])/g
 /** A request written as a string, in any of the forms that name a file. */
@@ -78,6 +88,9 @@ const stringOf = (node: AnyNode | undefined): string | undefined =>
   node?.type === 'Literal' && typeof node.value === 'string'
     ? node.value
     : node?.type === 'TemplateLiteral' && node.expressions.length === 0 ? node.quasis[0].value.cooked as string : undefined
+
+/** Whether the code, outside its strings and comments, names a field of `module` of a wrapped file. */
+const namesModuleFields = (source: string, mask: string): boolean => [...source.matchAll(MODULE_FIELDS)].some((match) => mask[match.index] !== ' ')
 
 /** Whether the file has a `require` of its own, which is then not the one this is about. */
 function declaresRequire (nodes: readonly AnyNode[]): boolean {
@@ -159,7 +172,7 @@ export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packag
     return changes
   }
 
-  const requireChanges = async (source: string, file: string, wrap: boolean): Promise<Change[] | undefined> => {
+  const requireChanges = async (source: string, file: string, wrap: boolean, ownModule: boolean): Promise<Change[] | undefined> => {
     const program = parseJavaScript(source)
     if (program === undefined) return undefined
     const nodes = [...nodesOf(program)]
@@ -170,20 +183,34 @@ export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packag
     const member = (node: AnyNode): string | undefined =>
       node.type === 'MemberExpression' && isRequire(node.object as AnyNode) ? (node.computed === true ? stringOf(node.property as AnyNode) : node.property.name as string) : undefined
     const replace = (node: AnyNode, text: string): void => { changes.push({ start: node.start, end: node.end, text }) }
+    const insert = (at: number, text: string): void => { changes.push({ start: at, end: at, text }) }
+    /** Makes what a literal call loads a child of the module, where the build wraps files. */
+    const child = async (call: AnyNode, request: string): Promise<void> => {
+      if (!wrap) return
+      const target = await bundledFile(request, file, 'require-call')
+      if (target === undefined || extname(target) === '.json' || shimTree(target)) return
+      insert(call.start, `${HELPER}.use(`)
+      insert(call.end, `, ${placeOf(target).filename}, module)`)
+    }
     // Outer nodes first, so a call claims the member expression it is made of before that one is met.
     for (const node of nodes.sort((a, b) => a.start - b.start || b.end - a.end)) {
       if (node.type === 'CallExpression') {
         const callee = node.callee as AnyNode
         const argument = (node.arguments as AnyNode[])[0]
         const request = stringOf(argument)
-        if (isRequire(callee) && argument !== undefined) {
+        const ofModule = !ownModule && callee.type === 'MemberExpression' && callee.computed !== true && callee.object.name === 'module' && callee.property.name === 'require'
+        if ((isRequire(callee) || ofModule) && argument !== undefined) {
           if (request === undefined) {
-            if (!esbuildBundles(argument)) replace(callee, `${HELPER}.require`)
-          } else if (wrap) {
-            const target = await bundledFile(request, file, 'require-call')
-            if (target === undefined || extname(target) === '.json' || shimTree(target)) continue
-            changes.push({ start: node.start, end: node.start, text: `${HELPER}.use(` }, { start: node.end, end: node.end, text: `, ${placeOf(target).filename}, module)` })
+            if (ofModule || !esbuildBundles(argument)) replace(callee, `${HELPER}.require`)
+          } else {
+            if (ofModule) replace(callee, 'require')
+            await child(node, request)
           }
+        } else if (callee.type === 'Identifier' && callee.name === 'eval' && node.arguments.length === 1 && request !== undefined &&
+          /(?<![\w$.])require(?![\w$])/.test(request) && !/(?<![\w$.])var\s/.test(request)) {
+          // The parameter is what the string's `require` names; a name, not `(`, leads, so no line before it is called.
+          insert(node.start, `${HELPER}.seen((require) => `)
+          insert(node.end, ')')
         } else if (member(callee) === 'resolve' && request !== undefined && node.arguments.length <= 2) {
           const found = await resolvedChanges(node, request, source, file)
           if (found.length === 0) continue
@@ -198,24 +225,25 @@ export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packag
   }
 
   return {
-    wants: (source) => build.initialOptions.bundle === true && (cached || WANTS.test(source) || META_RESOLVE.test(source) || CREATED_RESOLVE.test(source)),
+    wants: (source) => build.initialOptions.bundle === true && (cached || WANTS.test(source) || EVAL_REQUIRE.test(source) || source.search(MODULE_FIELDS) !== -1 || META_RESOLVE.test(source) || CREATED_RESOLVE.test(source)),
     apply: async (source, file, loader) => {
       if (shimTree(file) || extname(file) === '.json') return undefined
       const compiled = loader === 'js' ? source : await toJavaScript(build, source, file, loader)
       const mask = maskSource(compiled)
       const esm = isEsm(mask, file)
-      const wrap = cached && !esm && !OWN_MODULE.test(mask) && !/\b(?:const|let|class)\s+exports(?![\w$])/.test(mask)
+      const ownModule = OWN_MODULE.test(mask)
+      const wrap = !esm && (cached || namesModuleFields(compiled, mask) || EVAL_MAIN.test(compiled)) && !ownModule && !/\b(?:const|let|class)\s+exports(?![\w$])/.test(mask)
       const changes = await metaChanges(compiled, mask, file)
-      if (!esm && (wrap || WANTS.test(compiled))) changes.push(...await requireChanges(compiled, file, wrap) ?? [])
+      if (!esm && (wrap || WANTS.test(compiled) || EVAL_REQUIRE.test(compiled))) changes.push(...await requireChanges(compiled, file, wrap, ownModule) ?? [])
       if (CREATED_RESOLVE.test(compiled)) changes.push(...await createdChanges(compiled, file))
-      const usesHelper = changes.some((change) => change.text.startsWith(HELPER))
+      const usesHelper = changes.some((change) => change.text.includes(HELPER))
       const wraps = wrap && parseJavaScript(compiled) !== undefined
       if (changes.length === 0 && !wraps) return undefined
       let contents = compiled
       for (const change of changes.sort((a, b) => b.start - a.start || b.end - a.end)) contents = contents.slice(0, change.start) + change.text + contents.slice(change.end)
       const own = placeOf(file).filename
       const head = `var ${HELPER} = require(${JSON.stringify(RUNTIME)}).bundleRequire(${own});`
-      if (wraps) contents = `${head}module.exports = ${HELPER}.define(${own}, function (exports, module) {${contents.replace(/^#!/, '//')}\n})`
+      if (wraps) contents = `${head}module.exports = ${HELPER}.define(${own}, module, function (exports, module) {${contents.replace(/^#!/, '//')}\n})`
       else if (usesHelper) contents = afterPrologue(contents, head)
       return { contents, loader: 'js' }
     }
