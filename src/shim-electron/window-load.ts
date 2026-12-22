@@ -197,6 +197,8 @@ export interface LoadTarget {
   before?: (() => Promise<void> | undefined) | undefined
   /** The bundles of the session's preload scripts, asked for as a held page is let go. */
   preloads?: (() => readonly BundleRef[]) | undefined
+  /** Whether the page runs the preload the build gave the app's windows. */
+  readonly windowPreload?: (() => boolean) | undefined
   /** Called just before `dom-ready` is emitted: what the parsed document says of itself comes first. */
   ready?: (() => void) | undefined
 }
@@ -353,6 +355,7 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
       }
       try { target.starting?.() } catch (error) { env.report(error) }
       if (target.preloads !== undefined) page.preloads = target.preloads
+      if (target.windowPreload?.() === false) page.windowPreload = false
       page.release()
       await unlessGone(run, page.whenDomReady())
       if (turn !== at) { byPage = true; continue }

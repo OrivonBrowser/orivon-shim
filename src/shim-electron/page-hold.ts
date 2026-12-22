@@ -297,7 +297,7 @@ function holdingHost (env: HostEnv & { readonly config: BootConfig }, document: 
       for (const bundle of host.preloads?.() ?? []) {
         try { await loadBundle(env.global, bundle) } catch (error) { env.report(error) }
       }
-      if (env.config.preload !== null) await loadBundle(env.global, env.config.preload)
+      if (env.config.preload !== null && host.windowPreload !== false) await loadBundle(env.global, env.config.preload)
     },
     releaseScripts,
     () => {

@@ -10,6 +10,7 @@
 
 import { createAppCore } from './app.js'
 import { addSessionMembers } from './app-session-members.js'
+import type { BootConfig, BundleRef } from './boot-contract.js'
 import { createWindowModel, placesOf, viewsOf, windowOptions } from './browser-window.js'
 import { createServedPages } from './served-page.js'
 import { ClipboardItem } from './clipboard-item.js'
@@ -312,6 +313,14 @@ function sessionNetwork (global: RealmGlobal, electron: RuntimeEnv['electron'], 
   }
 }
 
+/** The bundle the build of `config` made of the preload script at `path`, which `api` was given; throws, naming both, where it made none. */
+function preloadBundle (config: BootConfig, api: string, path: string): BundleRef {
+  const listed = { ...config, processes: config.preloads ?? {} }
+  const found = listedProcesses(listed, path)
+  if (found.length !== 1) throw refuse(api, 'desktop-shell', unlistedPreload(api, path, listed, found))
+  return listed.processes[found[0]!]!
+}
+
 /** What each runtime's pages do for the app's sessions. */
 const sessionPages = new WeakMap<object, SessionPages>()
 
@@ -346,6 +355,7 @@ const windowModel: CreateWindowModel = (env) => {
     served: createServedPages(env, identityStep),
     pageRealm: (realm, contents) => { pages.add(realm, contents); of.add(realm, contents) },
     schemes: () => schemesOf(env.electron),
+    ...(env.config === null ? {} : { preload: (path: string) => preloadBundle(env.config!, '<webview preload>', path) }),
     openToOtherOrigins: (realm, contents, page) => {
       // A view's empty page joins here and nowhere else.
       if (page !== undefined && page.apart !== true) of.add(realm, contents)
@@ -389,12 +399,7 @@ const sessionModule: ModuleFactory = ({ global, config, electron, app, windows, 
     sessionData,
     preload: config === null
       ? undefined
-      : (api, path) => {
-          const listed = { ...config, processes: config.preloads ?? {} }
-          const found = listedProcesses(listed, path)
-          if (found.length !== 1) throw refuse(api, 'desktop-shell', unlistedPreload(api, path, listed, found))
-          return listed.processes[found[0]!]!
-        },
+      : (api, path) => preloadBundle(config, api, path),
     pages: () => sessionPages.get(global),
     ownOrigin: () => global.location?.origin,
     report,

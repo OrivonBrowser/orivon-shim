@@ -199,6 +199,15 @@ takes a view's frame away and destroys its `webContents`. Of the DevTools protoc
 `webContents.debugger` carries out `Emulation.setDeviceMetricsOverride` (the frame's size) and its clear, and refuses
 every other command by name (`web-contents-debugger.ts`).
 
+**A page's `<webview>` (`webview-tag.ts`, `webview-guests.ts`, `webview-box.ts`, `webview-events.ts`).** The browser defines the
+element in the tab's top document and nowhere else. In a page shown in a frame, of a window or a view whose
+`webPreferences` say `webviewTag: true`, the page's own element is given Electron's members, and its guest is a page of the
+tab laid over it: another site's in the browser's `<webview>` under `web.embed`, a page of the app's own in a frame, a
+`data:` address apart, each through the seat a window's page has (`tab-page.ts`). At every frame the guest takes the
+element's box, its scrolling ancestors' clip, its opacity and `pointer-events`, and is cut out where the page draws
+something over it, at 25 points of the element; it is stacked over its page, under the window's views and every window
+above. Main is asked first (`will-attach-webview`), and has the guest's `webContents` from `did-attach-webview` on.
+
 **Saving, copying, printing, dragging and ending a page.** `savePage` is `save-page.ts` (`save-mhtml.ts` writes
 MHTML); it and the pictures of `copyImageAt` (`picture-at.ts`) read addresses through `page-read.ts`. `print` puts its
 options on the page as a print style for one job (`print-page.ts`). `startDrag` fills the drag the browser is making

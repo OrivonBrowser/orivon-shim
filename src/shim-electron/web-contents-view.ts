@@ -61,6 +61,8 @@ export interface ViewDeps {
   readonly listed: ReadonlyArray<{ readonly path: string }>
   /** A new `webContents` over `seat`, with the next id, in the session `preferences` name. */
   readonly contents: (seat: PageSeat, preferences: ViewPreferences | undefined) => WebContents
+  /** The `webContents` that are neither a window's nor a view's. */
+  readonly others?: (() => readonly WebContents[]) | undefined
   /** Waits for the boot of a listed page's frame to join the app, as a later window's does. */
   readonly join: (frame: ListedFrame) => Promise<FrameJoin>
   /** Called with the realm of a page no boot holds, before any of it is written: the origin it has in Electron, and whether it keeps web security. */
@@ -135,8 +137,10 @@ export interface Views {
   setContentViewOf: (window: BrowserWindowLike, view: ViewLike) => void
   /** Places every view's frame anew, after a window moved. */
   layout: () => void
-  /** The `webContents` of every view made, in order. */
+  /** The `webContents` of every view made, in order, then the guests' (`webview-guests.ts`). */
   contents: () => readonly WebContents[]
+  /** Where the page of the view that holds `contents` stands in the tab, as it was last placed; `undefined` for one placed nowhere. */
+  areaOf: (contents: WebContents) => Area | undefined
 }
 
 export function createViews (deps: ViewDeps): Views {
@@ -144,6 +148,8 @@ export function createViews (deps: ViewDeps): Views {
   /** Views with no page that paint a colour, each with its element. */
   const painters = new Map<ViewLike, HTMLElement>()
   const coloured = new Set<ViewLike>()
+  /** Where each view stands, as `layout` left them. */
+  let placed = new Map<ViewLike, FramePlace>()
   const made: WebContents[] = []
   const contentViews = new WeakMap<BrowserWindowLike, ViewLike>()
 
@@ -162,7 +168,7 @@ export function createViews (deps: ViewDeps): Views {
 
   /** Places every view's frame: where it is in a window's content view, shown and stacked, or hidden at its own bounds. */
   const layout = (): void => {
-    const places = new Map<ViewLike, FramePlace>()
+    const places = placed = new Map<ViewLike, FramePlace>()
     for (const window of deps.windows()) {
       const root = contentViews.get(window as BrowserWindowLike)
       const area = root === undefined ? undefined : deps.area(window)
@@ -409,11 +415,18 @@ export function createViews (deps: ViewDeps): Views {
     layout()
   }
 
-  return { View, WebContentsView, contentViewOf, setContentViewOf, layout, contents: () => made }
+  const areaOf = (contents: WebContents): Area | undefined => {
+    const place = [...placed].find(([view]) => (view as Partial<WebContentsView>).webContents === contents)?.[1]
+    if (place === undefined) return undefined
+    const { x, y, width, height, shown, z = 0, opacity = 1, inert = false } = place
+    return { x, y, width, height, shown, z, opacity, inert }
+  }
+
+  return { View, WebContentsView, contentViewOf, setContentViewOf, layout, contents: () => [...made, ...deps.others?.() ?? []], areaOf }
 }
 
 /** What `getCurrentWindow()` answers in the page of a view the build lists: a window whose `webContents` is the view's. */
-class ViewWindow extends EventEmitter implements BrowserWindowLike {
+export class ViewWindow extends EventEmitter implements BrowserWindowLike {
   readonly id: number
   readonly webContents: WebContents
   constructor (webContents: WebContents) {
