@@ -696,7 +696,10 @@ export function chmodSync (path: PathLike, mode: unknown): void {
   chmodSyncWith(existsSync, path, mode)
 }
 
-export const lchmodSync = chmodSync
+/** As `chmodSync`; a function of its own, so it carries Node's name, `lchmodSync`, where Node has it (macOS). */
+export function lchmodSync (path: PathLike, mode: unknown): void {
+  chmodSyncWith(existsSync, path, mode)
+}
 
 /** Nothing is set (ownership.ts): the arguments are checked and the path must exist, as for `chmodSync`, so it works on a page too. */
 export function chownSync (path: PathLike, uid: number, gid: number): void {
@@ -869,6 +872,8 @@ export default pinNames(fsMembers, {
   appendFileSync: 'appendFileSync',
   chmod: 'chmod',
   chmodSync: 'chmodSync',
+  lchmod: 'lchmod',
+  lchmodSync: 'lchmodSync',
   chown: 'chown',
   chownSync: 'chownSync',
   close: 'close',
