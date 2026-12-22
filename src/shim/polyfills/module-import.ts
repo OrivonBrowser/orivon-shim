@@ -12,6 +12,7 @@ import { refuseShim } from '../errors.js'
 import { readFileSync } from '../fs/fs.js'
 import fsPromises from '../fs/promises.js'
 import { codedError } from '../node-errors.js'
+import { FORK_LIVENESS_SYMBOL } from '../worker/symbols.js'
 import { hasBuiltin, loadBuiltin } from './cjs-builtins.js'
 import { parseJson, stripBOM } from './cjs-loader.js'
 import { Module } from './module-class.js'
@@ -701,8 +702,27 @@ async function load (loader: Loader, root: ModuleRecord): Promise<Record<string,
   return root.namespace
 }
 
+/**
+ * A forked child or a thread ends once nothing holds it, and a load on its way is what Node's own event loop waits for:
+ * without a hold, a child exits 0 before a refused `import()` is heard. The hold is let go a task later, after the
+ * platform has reported a rejection nothing handled.
+ */
+async function held<T> (load: () => Promise<T>): Promise<T> {
+  const liveness = (globalThis as unknown as Record<symbol, { ref: () => void, unref: () => void } | undefined>)[FORK_LIVENESS_SYMBOL]
+  liveness?.ref()
+  try {
+    return await load()
+  } finally {
+    if (liveness !== undefined) setTimeout(() => { liveness.unref() }, 0)
+  }
+}
+
 /** `import(specifier, options)` as the module at `parentURL` writes it. */
 async function importModule (loader: Loader, specifier: unknown, parentURL: string, options: unknown): Promise<unknown> {
+  return await held(async () => await importAs(loader, specifier, parentURL, options))
+}
+
+async function importAs (loader: Loader, specifier: unknown, parentURL: string, options: unknown): Promise<unknown> {
   const request = `${specifier as string}`
   if (ENGINE_SPECIFIER.test(request)) return await import(request)
   const attributes = attributesOf(options)
@@ -720,6 +740,10 @@ function directoryUrl (): string {
  * path or a bare name that names none of the app's files, since the site or an import map may serve it.
  */
 export async function importFromBundle (native: Native, specifier: unknown, options?: unknown): Promise<unknown> {
+  return await held(async () => await fromBundle(native, specifier, options))
+}
+
+async function fromBundle (native: Native, specifier: unknown, options: unknown): Promise<unknown> {
   const request = `${specifier as string}`
   const engine = async (): Promise<unknown> => await (options === undefined ? native(request) : native(request, options))
   if (ENGINE_SPECIFIER.test(request) || /^\.\.?(?:\/|$)/.test(request)) return await engine()
