@@ -126,6 +126,12 @@ to open (a limit on open handles) keeps that error for the `*Sync` call that nee
 which waits for the claims below), which is how a write begun before the close is on disk when the handle goes. A close that fails
 there cannot be thrown by a call that has returned, so it is the process's uncaught exception, as `fs.close` with no callback raises
 it. Without a blocking side `closeSync` needs no synchronous channel, so it works on the page too.
+**Calls at the cursor run in the order they were made** ([`cursor.ts`](cursor.ts)): a `write` claims its bytes when it is made and a
+`read` waits for the calls before it, so unawaited calls on one descriptor land one after another. A file opened `a+` reads from its
+start and writes at its end. **A descriptor stays with its file** ([`open-paths.ts`](open-paths.ts)): a `rename` made in this realm
+moves the path its times and modes are kept under, and after an `unlink` or a `rename` over it they are kept for the descriptor alone.
+A rename made by another realm is not followed.
+
 **Descriptors 0, 1 and 2** ([`std-descriptors.ts`](std-descriptors.ts)) are `process.stdin`, `process.stdout` and `process.stderr`
 on the same table, a character device each, on the page and in a Worker. A synchronous read of stdin that has nothing yet is
 `EAGAIN`, a callback read waits, and `fsync` and `ftruncate` of the three are `EINVAL`.
@@ -317,8 +323,9 @@ after it is made in memory and told to the site's other realms (`notices.ts`), w
 **`utimes`, `lutimes` and `futimes` keep their times in the store** ([`times.ts`](times.ts)). A record holds the `atime`, the `mtime`
 and the size and `mtimeMs` the host reported then: the first stat that meets another size or `mtimeMs` forgets the times, so a write
 gives back the host's, as in Node. The mode and the birth time stay. `rename` moves the records, those inside a folder too, and `rm`,
-`unlink` and `rmdir` drop them. A time within 2 s of now also moves the disk's own time ([`touch.ts`](touch.ts)), so a lock refreshed
-with `utimes` is seen to move by another tab or program. A time is cut to whole microseconds as libuv cuts it; `NaN` leaves it as it
+`unlink` and `rmdir` drop them. A time within 2 s of now also moves a folder's time on the disk ([`touch.ts`](touch.ts)), so a lock folder
+refreshed with `utimes` is seen to move by another program; a file's time is kept in the record only, since moving it on the disk would
+write the file's bytes. A time is cut to whole microseconds as libuv cuts it; `NaN` leaves it as it
 is; a magnitude from 2^63 seconds is `EINVAL`. A picked path and the folders above the app's files keep their times in this realm only.
 A record file another realm has not yet been told of (a thread blocked in a synchronous call) is read the next time the store is read.
 

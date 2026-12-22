@@ -153,8 +153,8 @@ function handleOps (held: NodeFileHandle | undefined): FileOps {
     return handle
   }
   return {
-    open: (path, flags, _mode, callback) => {
-      answer(async () => await openHandle(path as string, flags as string), (handle) => { callback(null, handle.fd) }, callback)
+    open: (path, flags, mode, callback) => {
+      answer(async () => await openHandle(path as string, flags as string, mode), (handle) => { callback(null, handle.fd) }, callback)
     },
     close: (fd, callback) => {
       answer(async () => {

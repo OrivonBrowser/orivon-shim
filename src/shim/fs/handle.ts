@@ -22,7 +22,7 @@ import { Buffer } from 'buffer'
 import { EventEmitter } from 'events'
 import type { FileHandle, FileStat } from '../../contracts/handles.js'
 import { getOrivon } from '../orivon-global.js'
-import { statsFor, toNodeStats, wantsBigInt, type NodeBigIntStats, type NodeStats, type StatOptions } from './stats.js'
+import { inodeOf, statsFor, toNodeStats, wantsBigInt, type NodeBigIntStats, type NodeStats, type StatOptions } from './stats.js'
 import { decode, encode } from '../encoding.js'
 import { toBytesJoined } from '../stream-bytes.js'
 import { announce, canCreate, watchersExist } from './notices.js'
@@ -43,6 +43,8 @@ import { checkTimes, keepTimes } from './times.js'
 import { changeMode, creationMode, keepNewMode } from './modes.js'
 import { flushRecords, flushRecordsSync, loadRecord } from './records.js'
 import { keyOf } from './store-keys.js'
+import { identityOf } from './open-paths.js'
+import { refuseLink, refuseLinkSync } from './open-links.js'
 import { touch, touches, touchSync } from './touch.js'
 import {
   assertRootOpenAllowed, isRootPath, rootDirectoryHandle, rootDirectoryHandleSync, rootReadError, rootTruncateError, rootWriteError
@@ -62,10 +64,18 @@ export interface NodeFsWriteResult { bytesWritten: number, buffer: ArrayBufferVi
 export interface NodeFsWritevResult { bytesWritten: number, buffers: readonly ArrayBufferView[] }
 
 
-async function initialCursor (handle: FileHandle, flags: string): Promise<number> {
-  if (!isAppendFlag(flags)) return 0
-  return (await handle.stat()).size
+/** A cursor for a file just opened: an append writes at the end; `a+` still reads from the start, as `O_APPEND` leaves the offset at 0. */
+function cursorFor (flags: string, size: number): LocalCursor {
+  if (!isAppendFlag(flags)) return new LocalCursor(0)
+  return new LocalCursor(flags.includes('+') ? 0 : size, true, size)
 }
+
+async function openCursor (handle: FileHandle, flags: string): Promise<LocalCursor> {
+  return cursorFor(flags, isAppendFlag(flags) ? (await handle.stat()).size : 0)
+}
+
+/** Whether a write leaves the cursor at an end only the file knows: `a+`, where others append and the next read starts there. */
+const readsAfterAppend = (file: OpenFile): boolean => isAppendFlag(file.flags) && file.flags.includes('+')
 
 function badFd (syscall: string): Error & { code: string } {
   return fsError('EBADF', 'bad file descriptor', syscall)
@@ -140,8 +150,6 @@ export class NodeFileHandle extends EventEmitter {
   private readonly cursor: LocalCursor
   /** True only for the root-directory handle fs/root.ts builds -- read/write/truncate short-circuit before ever reaching `this.handle`'s own (unreachable in practice) versions of them, so their fabricated Node errno codes reach the caller unmangled by guarded()'s toNodeError, which only knows how to translate a real OrivonError. */
   private readonly isRoot: boolean
-  /** The confined path, which `stat()` derives `ino` from so it agrees with a stat of the same path. */
-  private readonly identity: string
   private readonly asyncId = nextAsyncId++
   /** False once the file is closed, or on its way to be: what makes `fd` read `-1`. */
   private live = true
@@ -157,12 +165,11 @@ export class NodeFileHandle extends EventEmitter {
   /** The table's entry: the descriptor's blocking side and what else is kept of the file. */
   private file!: OpenFile
 
-  private constructor (fd: number, handle: FileHandle, cursor: LocalCursor, identity: string, isRoot = false) {
+  private constructor (fd: number, handle: FileHandle, cursor: LocalCursor, isRoot = false) {
     super()
     this.descriptor = fd
     this.handle = handle
     this.cursor = cursor
-    this.identity = identity
     this.isRoot = isRoot
   }
 
@@ -176,12 +183,15 @@ export class NodeFileHandle extends EventEmitter {
   }): OpenFile {
     const { asynchronous, blocking, refused, cursor, path, flags, isRoot = false, device = false } = opened
     const fd = opened.fd ?? takeDescriptor()
-    const handle = new NodeFileHandle(fd, asynchronous ?? handleOverBlocking(blocking as SyncFileHandleWire), cursor, path, isRoot)
+    const handle = new NodeFileHandle(fd, asynchronous ?? handleOverBlocking(blocking as SyncFileHandleWire), cursor, isRoot)
     const file: OpenFile = { fd, path, flags, cursor, handle, blocking, refused, blockingClosed: false, device }
     handle.file = file
     openFiles.set(fd, file)
     return file
   }
+
+  /** What the file's times and modes are kept under, and what watchers are told: its path, while it has one (open-paths.ts). */
+  private get identity (): string { return identityOf(this.file) }
 
   /** `closeSync` on a file with a blocking side: the side closes now, then the handle behind the calls already started on it. */
   static closeNow (handle: NodeFileHandle, report: (closing: Promise<void>) => void): void {
@@ -198,7 +208,8 @@ export class NodeFileHandle extends EventEmitter {
   static isSynchronous (handle: NodeFileHandle): boolean { return handle.synchronous }
 
   /** `openFile`, then what the flags ask beside the string orivon.fs takes (flags.ts): a sync after every write (O_SYNC), a folder and nothing else (O_DIRECTORY). */
-  static async open (path: PathLike, flags: string, request: Pick<OpenRequest, 'synchronous' | 'directory'> = { synchronous: false, directory: false }, mode?: unknown): Promise<NodeFileHandle> {
+  static async open (path: PathLike, flags: string, request: Pick<OpenRequest, 'synchronous' | 'directory' | 'noFollow'> = { synchronous: false, directory: false }, mode?: unknown): Promise<NodeFileHandle> {
+    await refuseLink(path, { flags, noFollow: request.noFollow })
     const opened = await NodeFileHandle.openFile(path, flags, mode)
     if (request.directory && !(await opened.stat()).isDirectory()) {
       await opened.close().catch(() => {})
@@ -214,7 +225,7 @@ export class NodeFileHandle extends EventEmitter {
     const picked = pickedTarget(path, 'open')
     if (picked !== undefined) {
       const handle = await pickedOpen(picked, flags)
-      const cursor = new LocalCursor(await guarded(async () => await initialCursor(handle, flags), { syscall: 'open', path }))
+      const cursor = await guarded(async () => await openCursor(handle, flags), { syscall: 'open', path })
       return NodeFileHandle.register({ asynchronous: handle, cursor, path: picked.path, flags, isRoot: picked.rel === '' }).handle
     }
     const confined = await confine(path, 'open')
@@ -227,7 +238,7 @@ export class NodeFileHandle extends EventEmitter {
     const existed = !(canCreate(flags) && (kept !== undefined || watchersExist())) || await getOrivon().fs.stat(confined).then(() => true, () => false)
     const made = await guarded(async () => {
       const handle = await openFlagged(async (at, mode) => await getOrivon().fs.open(at, mode), confined, flags)
-      const cursor = new LocalCursor(await initialCursor(handle, flags))
+      const cursor = await openCursor(handle, flags)
       const { blocking, refused } = openBlockingSide(confined, flags)
       const file = NodeFileHandle.register({ asynchronous: besidePageFile(handle, blocking), blocking, refused, cursor, path: confined, flags })
       if (!existed) announce(confined, 'rename')
@@ -244,7 +255,7 @@ export class NodeFileHandle extends EventEmitter {
       let stat = await read()
       checkTimes(atime, mtime, 'futime')
       await loadRecord(keyOf(handle.identity))
-      if (touches(handle.identity, mtime) && await touch(handle.identity, stat)) stat = await read()
+      if (stat.isDirectory && touches(handle.identity, mtime) && await touch(handle.identity)) stat = await read()
       keepTimes(handle.identity, stat, atime, mtime, 'futime')
       await flushRecords()
     })
@@ -338,12 +349,13 @@ export class NodeFileHandle extends EventEmitter {
       if (this.isRoot) rootWriteError()
       const { bytes } = request
       const data = request.offset === 0 && request.length === bytes.length ? bytes : bytes.subarray(request.offset, request.offset + request.length)
-      const bytesWritten = await guarded(async () => await this.cursor.run(request.position, async (at) => await this.handle.write({ position: at, data }).then((written) => {
+      const bytesWritten = await guarded(async () => await this.cursor.run(request.position, async (at) => {
+        const written = await this.handle.write({ position: at, data })
         if (at + written > PAGE_CAP) noteLarge()
-        return written
-      }), data.length), { syscall: 'write' })
+        return readsAfterAppend(this.file) ? { bytes: written, end: (await this.handle.stat()).size } : written
+      }, data.length), { syscall: 'write' })
       if (this.synchronous) await this.sync()
-      if (!this.file.device) announce(this.identity, 'change')
+      if (!this.file.device && this.file.detached !== true) announce(this.identity, 'change')
       return { __proto__: null, bytesWritten, buffer: request.given }
     })
   }
@@ -439,7 +451,7 @@ export class NodeFileHandle extends EventEmitter {
     await this.call('ftruncate', async () => {
       if (this.isRoot) rootTruncateError()
       await guarded(async () => { await this.handle.truncate(length) }, { syscall: 'ftruncate' })
-      announce(this.identity, 'change')
+      if (this.file.detached !== true) announce(this.identity, 'change')
     })
   }
 
@@ -564,7 +576,9 @@ Object.defineProperty(NodeFileHandle, 'name', { value: 'FileHandle', configurabl
 const S_IFCHR = 0o020000
 
 function statsOfFile (file: OpenFile, stat: FileStat): NodeStats {
-  const stats = toNodeStats(stat, file.path)
+  const stats = toNodeStats(stat, identityOf(file))
+  // The file keeps its number when its name is gone.
+  if (file.detached === true) (stats as { ino: number }).ino = inodeOf(file.path)
   // `mode` is read-only to a program's types and set here, on the object just made.
   if (file.device) (stats as { mode: number }).mode = S_IFCHR | 0o620
   return stats
@@ -894,7 +908,7 @@ export function fchmodSync (fd: number, mode: unknown): void {
   if (isRootPath(file.path)) return
   // A file with no blocking side is stat by its path: the mode needs no handle.
   const stat = guardedSync(() => file.blocking === undefined ? syncFs('fs.fchmodSync').stat(file.path) : file.blocking.stat(), { syscall: 'fchmod' })
-  changeMode(file.path, stat, mode)
+  changeMode(identityOf(file), stat, mode)
   flushRecordsSync('fs.fchmodSync')
 }
 
@@ -907,10 +921,9 @@ export function fsync (fd: number, callback: NodeCallback<void>): void {
 // ---- openSync/readSync/writeSync/fstatSync/closeSync: the blocking sides of the table's files (open-files.ts),
 // over sync-orivon.ts's twin of orivon.fs.open. ----------------------------------------------
 
-/** initialCursor's synchronous twin: seeds the cursor at the file's current size for an append flag, 0 otherwise. */
-function initialCursorSync (handle: SyncFileHandleWire, flags: string): number {
-  if (!isAppendFlag(flags)) return 0
-  return handle.stat().size
+/** openCursor's synchronous twin. */
+function openCursorSync (handle: SyncFileHandleWire, flags: string): LocalCursor {
+  return cursorFor(flags, isAppendFlag(flags) ? handle.stat().size : 0)
 }
 
 /** The root's blocking side, where there is a blocking channel: the root is held by nothing, so a page's needs no helper. */
@@ -931,7 +944,8 @@ export class SyncNodeFileHandle {
   get fd (): number { return this.file.fd }
 
   /** `openFile`, then what the flags ask beside the string orivon.fs takes (flags.ts): a sync after every write (O_SYNC), a folder and nothing else (O_DIRECTORY). */
-  static open (path: PathLike, flags: string, request: Pick<OpenRequest, 'synchronous' | 'directory'> = { synchronous: false, directory: false }, mode?: unknown): SyncNodeFileHandle {
+  static open (path: PathLike, flags: string, request: Pick<OpenRequest, 'synchronous' | 'directory' | 'noFollow'> = { synchronous: false, directory: false }, mode?: unknown): SyncNodeFileHandle {
+    refuseLinkSync(path, { flags, noFollow: request.noFollow })
     const opened = SyncNodeFileHandle.openFile(path, flags, mode)
     if (request.directory && !opened.stat().isDirectory()) {
       try { opened.close() } catch { /* the original error is the one that matters */ }
@@ -951,7 +965,7 @@ export class SyncNodeFileHandle {
     const existed = !(canCreate(flags) && (kept !== undefined || watchersExist())) || tryStatSync(confined) !== false
     const made = guardedSync(() => {
       const blocking = openFlaggedSync((at, mode) => syncFsForFiles('fs.openSync').open(at, mode), confined, flags)
-      const cursor = new LocalCursor(initialCursorSync(blocking, flags))
+      const cursor = openCursorSync(blocking, flags)
       const file = NodeFileHandle.register({ blocking, cursor, path: confined, flags })
       if (!existed) announce(confined, 'rename')
       return new SyncNodeFileHandle(file)
@@ -976,9 +990,12 @@ export class SyncNodeFileHandle {
   write (buffer: Uint8Array, offset = 0, length: number = buffer.length - offset, position: number | null = null): NodeFsWriteResult {
     if (this.isRoot) rootWriteError()
     const data = offset === 0 && length === buffer.length ? buffer : buffer.subarray(offset, offset + length)
-    const bytesWritten = guardedSync(() => this.file.cursor.runSync(position, (at) => this.handle.write({ position: at, data })), { syscall: 'write' })
+    const bytesWritten = guardedSync(() => this.file.cursor.runSync(position, (at) => {
+      const written = this.handle.write({ position: at, data })
+      return readsAfterAppend(this.file) ? { bytes: written, end: this.handle.stat().size } : written
+    }, data.length), { syscall: 'write' })
     if (NodeFileHandle.isSynchronous(this.file.handle)) guardedSync(() => { this.handle.sync() }, { syscall: 'fsync' })
-    if (!this.file.device) announce(this.file.path, 'change')
+    if (!this.file.device && this.file.detached !== true) announce(this.file.path, 'change')
     return { bytesWritten, buffer }
   }
 
@@ -989,15 +1006,16 @@ export class SyncNodeFileHandle {
     const read = (): FileStat => guardedSync(() => handle.handle.stat(), { syscall: 'futime' })
     let stat = read()
     checkTimes(atime, mtime, 'futime')
-    if (touches(handle.file.path, mtime) && touchSync(syncFsForFiles('fs.futimesSync'), handle.file.path, stat)) stat = read()
-    keepTimes(handle.file.path, stat, atime, mtime, 'futime')
+    const identity = identityOf(handle.file)
+    if (stat.isDirectory && touches(identity, mtime) && touchSync(syncFsForFiles('fs.futimesSync'), identity)) stat = read()
+    keepTimes(identity, stat, atime, mtime, 'futime')
     flushRecordsSync('fs.futimesSync')
   }
 
   truncate (length: number): void {
     if (this.isRoot) rootTruncateError()
     guardedSync(() => { this.handle.truncate(length) }, { syscall: 'ftruncate' })
-    announce(this.file.path, 'change')
+    if (this.file.detached !== true) announce(this.file.path, 'change')
   }
 
   /** `syscall` is the call Node names in the error: `fsync`, or `fdatasync`, which the one durability primitive of the handle answers too. */
