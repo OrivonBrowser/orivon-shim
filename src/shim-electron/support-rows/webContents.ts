@@ -158,7 +158,8 @@ export const MEMBERS: readonly SupportRow[] = [
     'with the count and the active match. Text inside form fields is not searched.', 'finds in visible text, not in form fields'),
   ...each('webContents')('different', 'insertText', 'Types the text at the focus. The page gets `input` and no `beforeinput`, which Electron fires first.', 'no beforeinput'),
   ...each('webContents')('different', 'sendInputEvent', 'Dispatches the events on the page and does what the browser does with them: types, deletes, moves the ' +
-    'focus, clicks, scrolls. The events are untrusted, so what needs a person\'s gesture stays refused, and ' +
+    'focus, clicks, scrolls. A key is heard by `before-input-event` and runs the menu\'s accelerator, as in Electron. The events are untrusted, so what needs a ' +
+    'person\'s gesture stays refused, and ' +
     '`:hover` does not follow.', 'untrusted events on the page'),
   ...each('webContents')('partial', 'print', 'Opens the browser\'s print dialog. `pageSize`, `landscape`, `margins`, `scaleFactor`, `color`, ' +
     '`printBackground`, `header` and `footer` are put on the page as a print style for that job. The printer, the copies, the page ranges and ' +

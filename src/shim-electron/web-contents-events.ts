@@ -5,6 +5,7 @@
 //
 // The events of a load (`did-start-navigation`, `did-navigate`, `did-fail-load`) are fired by `window-load.ts`.
 
+import { isSent } from './input-events.js'
 import { inEveryFrame, type FramePlace } from './page-frames.js'
 import { OWN_FRAMES } from './web-frame-main.js'
 import { APP_ADDRESS, electronEvent, type ElectronEvent, type PageSeat, type PageWindow } from './window-load.js'
@@ -195,7 +196,7 @@ export function createContentsEvents (to: EventTargets): ContentsEvents {
 
   const keys = (page: Page): Undo => inEveryFrame(page, (window) => {
     const listener = (event: any): void => {
-      if (event.isTrusted === false) return
+      if (event.isTrusted === false && !isSent(event)) return
       const input = {
         type: event.type === 'keydown' ? 'keyDown' : 'keyUp',
         key: event.key,

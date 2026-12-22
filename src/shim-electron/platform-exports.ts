@@ -10,7 +10,7 @@ export const SYSTEM_PREFERENCES_ABSENT = [
   'isAeroGlassEnabled', 'isDarkMode', 'isHighContrastColorScheme', 'isSwipeTrackingFromScrollEventsEnabled', 'isTrustedAccessibilityClient',
   'postLocalNotification', 'postNotification', 'postWorkspaceNotification', 'promptTouchID', 'registerDefaults', 'removeUserDefault', 'setUserDefault',
   'subscribeLocalNotification', 'subscribeNotification', 'subscribeWorkspaceNotification', 'unsubscribeLocalNotification',
-  'unsubscribeNotification', 'unsubscribeWorkspaceNotification'
+  'unsubscribeNotification', 'unsubscribeWorkspaceNotification', 'accessibilityDisplayShouldReduceTransparency', 'effectiveAppearance'
 ] as const
 
 export interface PlatformRealm {
@@ -48,6 +48,12 @@ export function createPlatformExports (realm: PlatformRealm, View: (new () => ob
     return { shouldRenderRichAnimation: !prefersReducedMotion, scrollAnimationsEnabledBySystem: !prefersReducedMotion, prefersReducedMotion }
   }
 
+  // Linux has these three of the store's: no payment can be made and there is no receipt.
+  const inAppPurchase = emitterWithout(['finishAllTransactions', 'finishTransactionByDate', 'getProducts', 'restoreCompletedTransactions'])
+  inAppPurchase.canMakePayments = () => false
+  inAppPurchase.getReceiptURL = () => ''
+  inAppPurchase.purchaseProduct = async () => { throw new Error('The inAppPurchase module can only be used on macOS') }
+
   class ShareMenu {
     popup (_options?: unknown): void {}
     closePopup (_window?: unknown): void {}
@@ -61,8 +67,8 @@ export function createPlatformExports (realm: PlatformRealm, View: (new () => ob
 
   const exports: Record<string, unknown> = {
     systemPreferences,
-    inAppPurchase: emitterWithout([]),
-    pushNotifications: emitterWithout([]),
+    inAppPurchase,
+    pushNotifications: emitterWithout(['registerForAPNSNotifications', 'unregisterForAPNSNotifications']),
     ShareMenu,
     TouchBar,
     WebSocket: realm.WebSocket ?? (globalThis as { WebSocket?: unknown }).WebSocket,

@@ -84,6 +84,7 @@ interface State {
   started: number
   ended: number
   gesture: boolean
+  initiator: string
   state: DownloadState
   paused: boolean
   savePath: string
@@ -111,6 +112,8 @@ export class DownloadItem extends EventEmitter {
   getURLChain (): string[] { return [...this[STATE].chain] }
   getFilename (): string { return this[STATE].filename }
   getMimeType (): string { return this[STATE].mime }
+  /** The origin of the page whose link asked for it; `''` for a download main asked for. */
+  getInitiatorOrigin (): string { return this[STATE].initiator }
   getContentDisposition (): string { return this[STATE].disposition }
   getETag (): string { return this[STATE].etag }
   getLastModifiedTime (): string { return this[STATE].modified }
@@ -239,6 +242,7 @@ export async function download (deps: DownloadDeps, session: EventEmitter, conte
     started: clock() / 1000,
     ended: 0,
     gesture: request.userGesture,
+    initiator: request.userGesture ? request.document()?.location?.origin ?? '' : '',
     state: 'progressing',
     paused: false,
     savePath: '',

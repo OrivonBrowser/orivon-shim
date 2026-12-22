@@ -90,6 +90,8 @@ interface ViewState {
   visible: boolean
   background: string | undefined
   radius: number
+  /** What `setBackgroundBlur` was given: how far what lies behind the view is blurred. */
+  blur?: number
   /** The window whose content view this is. */
   window: BrowserWindowLike | undefined
   /** The frame of a `WebContentsView`'s page, once its first load made one. */
@@ -124,6 +126,7 @@ export interface ViewLike extends EventEmitter {
   getVisible (): boolean
   setBackgroundColor (color: string): void
   setBorderRadius (radius: number): void
+  setBackgroundBlur (radius: number): void
 }
 
 export interface Views {
@@ -170,10 +173,10 @@ export function createViews (deps: ViewDeps): Views {
       let order = 0
       const whole = { x: area.x, y: area.y, width: area.width, height: area.height }
       const put = (view: ViewLike, x: number, y: number, size: { width: number, height: number }, shown: boolean): void => {
-        const { background, radius } = view[VIEW]
+        const { background, radius, blur } = view[VIEW]
         order++
         places.set(view, {
-          x, y, ...size, shown, order, z: area.z + Math.min(order, 29), background, radius, opacity: area.opacity, inert: area.inert,
+          x, y, ...size, shown, order, z: area.z + Math.min(order, 29), background, radius, blur, opacity: area.opacity, inert: area.inert,
           clip: clipTo({ x, y, ...size }, whole)
         })
       }
@@ -192,14 +195,14 @@ export function createViews (deps: ViewDeps): Views {
       walk(root, area.x, area.y, shown)
     }
     for (const view of framed) {
-      const { frame, bounds, background, radius, emulated } = view[VIEW]
+      const { frame, bounds, background, radius, blur, emulated } = view[VIEW]
       if (frame === undefined) continue
       const size = { width: emulated?.width || bounds.width, height: emulated?.height || bounds.height }
-      placeFrame(frame, places.get(view) ?? { ...bounds, ...size, shown: false, order: 0, background, radius })
+      placeFrame(frame, places.get(view) ?? { ...bounds, ...size, shown: false, order: 0, background, radius, blur })
     }
     for (const view of coloured) {
       const place = places.get(view)
-      const element = place?.shown === true && view[VIEW].background !== undefined && view[VIEW].frame === undefined ? painter(view) : painters.get(view)
+      const element = place?.shown === true && (view[VIEW].background !== undefined || (view[VIEW].blur ?? 0) > 0) && view[VIEW].frame === undefined ? painter(view) : painters.get(view)
       if (element === undefined) continue
       if (place?.shown === true && view[VIEW].frame === undefined) placeFrame(element, { ...place, inert: false })
       else {
@@ -269,6 +272,13 @@ export function createViews (deps: ViewDeps): Views {
     setBackgroundColor (color: string): void {
       this[VIEW].background = String(color)
       // The window's own view is its body: the window paints that.
+      if (this[VIEW].window === undefined) coloured.add(this)
+      layout()
+    }
+
+    /** Blurs what is drawn behind the view, seen where the view is see-through. */
+    setBackgroundBlur (radius: number): void {
+      this[VIEW].blur = typeof radius === 'number' && radius > 0 && Number.isFinite(radius) ? radius : 0
       if (this[VIEW].window === undefined) coloured.add(this)
       layout()
     }

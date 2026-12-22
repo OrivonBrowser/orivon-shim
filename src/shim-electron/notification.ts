@@ -99,6 +99,8 @@ export function createNotification (deps: NotificationDeps) {
     static remove (_id?: unknown): void {}
     static removeAll (): void {}
     static removeGroup (_group?: unknown): void {}
+    /** macOS and Windows only. */
+    static handleActivation: undefined = undefined
 
     readonly id: string
     readonly groupId: string

@@ -124,7 +124,7 @@ export function drawBar (
     const title = labelled(document, 'title', item.label)
     title.setAttribute('role', 'menuitem')
     title.tabIndex = -1
-    if (item.submenu !== undefined) {
+    if (item.submenu !== null) {
       title.setAttribute('aria-haspopup', 'menu')
       title.setAttribute('aria-expanded', 'false')
     }
@@ -194,7 +194,7 @@ function drawItem (document: Document, item: ElectronMenuItem): HTMLElement {
   row.setAttribute('role', radio ? 'menuitemradio' : check ? 'menuitemcheckbox' : 'menuitem')
   if (radio || check) row.setAttribute('aria-checked', String(item.checked))
   if (!item.enabled) row.setAttribute('aria-disabled', 'true')
-  if (item.submenu !== undefined) {
+  if (item.submenu !== null) {
     row.setAttribute('aria-haspopup', 'menu')
     row.setAttribute('aria-expanded', 'false')
   }
@@ -215,8 +215,8 @@ function drawItem (document: Document, item: ElectronMenuItem): HTMLElement {
     row.appendChild(icon)
   }
   row.appendChild(labelled(document, 'name', item.sublabel === '' ? item.label : `${item.label}  ${item.sublabel}`))
-  const accelerator = item.accelerator === undefined ? undefined : parseAccelerator(item.accelerator)
-  if (item.submenu !== undefined) row.appendChild(unread(element(document, 'hint', '\u25B8')))
+  const accelerator = item.accelerator === null ? undefined : parseAccelerator(item.accelerator)
+  if (item.submenu !== null) row.appendChild(unread(element(document, 'hint', '\u25B8')))
   else if (accelerator !== undefined) row.appendChild(element(document, 'hint', acceleratorText(accelerator)))
   return row
 }
@@ -239,7 +239,7 @@ export function drawDropdown (layer: PageLayer, document: Document, menu: Electr
   const closeFrom = (depth: number): void => {
     for (const level of levels.splice(depth)) level.element.remove()
     const row = levels[depth - 1]?.rows[levels[depth - 1]?.active ?? -1]
-    if (row?.item.submenu !== undefined) row.element.setAttribute('aria-expanded', 'false')
+    if (row?.item.submenu != null) row.element.setAttribute('aria-expanded', 'false')
   }
 
   const activate = (level: Level, index: number, fromKeys = false): void => {
@@ -260,7 +260,7 @@ export function drawDropdown (layer: PageLayer, document: Document, menu: Electr
 
   const openSub = (depth: number, index: number, fromKeys: boolean): void => {
     const row = levels[depth]?.rows[index]
-    if (row?.item.submenu === undefined || !usable(row.item)) return
+    if (row?.item.submenu == null || !usable(row.item)) return
     closeFrom(depth + 1)
     const box = row.element.getBoundingClientRect()
     add(row.item.submenu, box.right - 2, box.top - 5, undefined, box.left + 2)
@@ -272,7 +272,7 @@ export function drawDropdown (layer: PageLayer, document: Document, menu: Electr
   const choose = (depth: number, index: number, event: object): void => {
     const row = levels[depth]?.rows[index]
     if (row === undefined || !usable(row.item)) return
-    if (row.item.submenu !== undefined) openSub(depth, index, false)
+    if (row.item.submenu !== null) openSub(depth, index, false)
     else options.pick(row.item, event)
   }
 
@@ -334,7 +334,7 @@ export function drawDropdown (layer: PageLayer, document: Document, menu: Electr
       if (level === undefined) return false
       const row = level.rows[level.active]
       const enter = (): void => {
-        if (row?.item.submenu !== undefined) openSub(depth, level.active, true)
+        if (row?.item.submenu != null) openSub(depth, level.active, true)
         else choose(depth, level.active, { triggeredByAccelerator: false })
       }
       if (key === 'ArrowDown') step(level, level.active, 1)
@@ -343,7 +343,7 @@ export function drawDropdown (layer: PageLayer, document: Document, menu: Electr
       else if (key === 'End') step(level, 0, -1)
       else if (key === 'Enter' || key === ' ') enter()
       else if (key === 'ArrowRight') {
-        if (row?.item.submenu === undefined || !usable(row.item)) return false
+        if (row?.item.submenu == null || !usable(row.item)) return false
         openSub(depth, level.active, true)
       } else if (key === 'ArrowLeft' || key === 'Escape') {
         if (depth === 0) {
@@ -358,7 +358,7 @@ export function drawDropdown (layer: PageLayer, document: Document, menu: Electr
         const found = level.rows.findIndex(({ item }) => usable(item) && labelParts(item.label).access === key.toLowerCase())
         if (found === -1) return true
         activate(level, found, true)
-        if (level.rows[found]?.item.submenu !== undefined) openSub(depth, found, true)
+        if (level.rows[found]?.item.submenu != null) openSub(depth, found, true)
         else choose(depth, found, { triggeredByAccelerator: false })
       }
       return true

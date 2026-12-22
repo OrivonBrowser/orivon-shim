@@ -7,6 +7,7 @@ export const ABOUT = 'Images in memory: PNG and JPEG, at each scale factor'
 
 /** The rows of its members. */
 export const MEMBERS: readonly SupportRow[] = [
+  ...of('nativeImage', 'both')('works', 'createMenuSymbol', 'Answers an empty image, as Electron on Linux does.', ''),
   ...of('nativeImage', 'both')('works', 'createEmpty', 'As in Electron.', 'as in Electron'),
   ...of('nativeImage', 'both')('different', 'createFromBitmap createFromBuffer createFromDataURL',
     'PNG and JPEG are read and written in JavaScript: the bytes `toPNG` and `toJPEG` write are not Electron\'s, and `resize` is close to ' +

@@ -525,6 +525,7 @@ const viewsModule: ModuleFactory = ({ windows }) => {
 
 /** `unlisted.ts`: what `electron` has that no other file builds, added to the app, the windows and the `webContents`. */
 const unlistedModule: ModuleFactory = ({ global, app, windows, electron, task, report }) => createUnlisted({
+  BaseWindow: windows.BaseWindow as unknown as { readonly prototype: object },
   app: app.app,
   views: viewsOf(windows),
   BrowserWindow: windows.BrowserWindow,

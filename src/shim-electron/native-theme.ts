@@ -18,7 +18,8 @@ export interface ElectronNativeTheme extends EventEmitter {
   readonly inForcedColorsMode: boolean
   readonly prefersReducedTransparency: boolean
   /** `false`: the setting is one of macOS, and no media query tells it. */
-  readonly shouldDifferentiateWithoutColor: boolean
+  /** macOS only. */
+  readonly shouldDifferentiateWithoutColor: undefined
 }
 
 interface MediaQuery {
@@ -70,7 +71,7 @@ export function createNativeTheme (realm: ThemeRealm): ElectronNativeTheme {
     get shouldUseInvertedColorScheme (): boolean { return media.inverted?.matches === true }
     get inForcedColorsMode (): boolean { return media.forced?.matches === true }
     get prefersReducedTransparency (): boolean { return media.transparency?.matches === true }
-    get shouldDifferentiateWithoutColor (): boolean { return false }
+    get shouldDifferentiateWithoutColor (): undefined { return undefined }
   }
 
   const theme = new NativeTheme()
