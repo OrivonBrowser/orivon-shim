@@ -54,7 +54,9 @@ export const PRIVATE_SIGNATURES = {
   /** fork: (where the child's number goes, the saved stack's address, its length). */
   $fork_copy: 'iii',
   /** vfork: (where the child's number goes); the thread is the child until it leaves. */
-  $fork_borrow: 'i'
+  $fork_borrow: 'i',
+  /** A signal's default action ran and the program ends by it: (signal). */
+  $signal_exit: 'i'
 } as const satisfies Readonly<Record<string, string>>
 
 export type CallName = keyof typeof SIGNATURES
