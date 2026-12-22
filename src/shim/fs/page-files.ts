@@ -103,6 +103,15 @@ function statOf (path: string): Stat | undefined {
   }
 }
 
+/** The host's whole-file write makes the folders above a file, where Node fails `ENOENT`. */
+function assertParent (path: string): void {
+  const slash = path.lastIndexOf('/')
+  if (slash <= 0) return
+  const folder = statOf(path.slice(0, slash))
+  if (folder === undefined) throw failure('notFound', 'no such file or directory', 'ENOENT')
+  if (!folder.isDirectory) throw failure('invalid', 'not a directory', 'ENOTDIR')
+}
+
 const under = (path: string, folder: string | undefined): boolean => folder === undefined || path === folder || path.startsWith(`${folder}/`)
 const sharedUnder = (folder: string | undefined): Shared[] => [...registry.values()].filter((shared) => under(shared.path, folder))
 
@@ -576,6 +585,7 @@ export function openPageFile (twin: SyncOrivonFs, path: string, flags: string): 
   const helper = readyAgent()
   // Only the helper can make a file that must not exist, or one a second writer may be making now.
   const made = helper !== undefined && (flags.includes('x') || (stat === undefined && flags.includes('a')))
+  if (stat === undefined) assertParent(path)
   if (!made && (stat === undefined || flags.includes('w'))) channel.writeFile(path, new Uint8Array(0))
   const shared = sharedOf(path, false)
   if (flags.includes('w') || stat === undefined) {

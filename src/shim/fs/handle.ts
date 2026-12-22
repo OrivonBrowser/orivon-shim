@@ -548,11 +548,6 @@ function statsOfFile (file: OpenFile, stat: FileStat): NodeStats {
 
 // ---- fs.promises.open --------------------------------------------------
 
-/** O_DIRECT asks for aligned, unbuffered I/O: the open answers as a tmpfs without it does. */
-function refuseDirect (path: PathLike, request: OpenRequest): void {
-  if (request.direct === true) throw fsError('EINVAL', 'invalid argument', 'open', pathText(path))
-}
-
 /** What `writeFile` writes at a time when it looks at a signal between the pieces. */
 const WRITE_PIECE = 512 * 1024
 
@@ -584,7 +579,6 @@ export async function openHandle (path: PathLike, flags: string | number | null 
   pathText(path)
   const request = openRequest(flags)
   parseFileMode(mode, 'mode', 0o666)
-  refuseDirect(path, request)
   return await NodeFileHandle.open(path, request.flags, request)
 }
 
@@ -977,7 +971,6 @@ export function openHandleSync (path: PathLike, flags: string | number | null = 
   pathText(path)
   const request = openRequest(flags)
   parseFileMode(mode, 'mode', 0o666)
-  refuseDirect(path, request)
   return SyncNodeFileHandle.open(path, request.flags, request)
 }
 

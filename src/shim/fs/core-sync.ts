@@ -91,8 +91,17 @@ export function doWriteFileSync (path: PathLike, data: unknown, options: WriteFi
   const confined = confineSync(path, 'open', 'fs.writeFileSync')
   if (isRootPath(confined)) rootIsDirectoryError('open')
   const existed = !watchersExist() || tryStatSync(confined) !== false
+  assertParentFolderSync(syncFs('fs.writeFileSync'), confined, path)
   guardedSync(() => { syncFs('fs.writeFileSync').writeFile(confined, bytes) }, { syscall: 'open', path })
   announceWrite(confined, existed)
+}
+
+/** The host's whole-file write makes the folders above a file, where Node fails `ENOENT`: a nested path's folder is asked for first. */
+export function assertParentFolderSync (fs: SyncOrivonFs, confined: string, path: PathLike): void {
+  const folder = dirname(confined)
+  if (folder === '.' || folder === '/' || isRootPath(folder)) return
+  const stat = guardedSync(() => fs.stat(folder), { syscall: 'open', path })
+  if (!stat.isDirectory) throw fsError('ENOTDIR', 'not a directory', 'open', pathText(path))
 }
 
 export function doAppendFileSync (path: PathLike, data: unknown, options: WriteFileOptions | string | null | undefined): void {

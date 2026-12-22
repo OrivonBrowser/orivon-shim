@@ -27,7 +27,7 @@ afterEach(async () => {
 
 type Fs = typeof import('../fs.js')
 
-async function load (helper: boolean, options: { readonly dies?: string } = {}): Promise<{ fs: Fs, agent: typeof import('../sync-agent.js') }> {
+async function load (helper: boolean, options: { readonly dies?: string, readonly full?: string } = {}): Promise<{ fs: Fs, agent: typeof import('../sync-agent.js') }> {
   page = openPage(root, options)
   const fs = await import('../fs.js')
   const agent = await import('../sync-agent.js')
@@ -140,6 +140,16 @@ describe.each([['with the helper up', true], ['before the helper is up', false]]
     expect(got).toEqual(expected)
   })
 
+  it('fails ENOENT in a folder that is not there, though the host\'s write would make it', async () => {
+    const { fs } = await load(helper)
+    const calls = [
+      () => { fs.writeFileSync('no/file', 'x') }, () => { fs.appendFileSync('no/file', 'x') }, () => { fs.openSync('no/file', 'w') },
+      () => { fs.writeFileSync('from', 'x'); fs.copyFileSync('from', 'no/file') }
+    ]
+    for (const call of calls) expect(call).toThrow(expect.objectContaining({ code: 'ENOENT' }))
+    expect(node.existsSync(join(root, 'no'))).toBe(false)
+  })
+
   it('leaves on the disk what fsyncSync, closeSync and an uncaught error leave in Node', async () => {
     const { fs } = await load(helper)
     const synced = fs.openSync('synced', 'w')
@@ -218,6 +228,16 @@ describe('with the helper up', () => {
     expect(buffer.subarray(0, 7).toString()).toBe('ONETWO!')
   })
 
+  it('takes the synchronous calls on a descriptor the callback family opened', async () => {
+    const { fs } = await load(true)
+    node.writeFileSync(join(root, 'opened'), 'abc')
+    const fd = await new Promise<number>((resolve, reject) => { fs.open('opened', 'r+', (error, opened) => { if (error !== null) reject(error); else resolve(opened as number) }) })
+    fs.writeSync(fd, 'XY', 1)
+    fs.fsyncSync(fd)
+    expect(onDisk('opened')).toBe('aXY')
+    fs.closeSync(fd)
+  })
+
   it('shares one file with the callback family', async () => {
     const { fs } = await load(true)
     const handle = await fs.promises.open('both', 'w+')
@@ -267,16 +287,14 @@ describe('with the helper up', () => {
     expect(() => { fs.fsyncSync(fd) }).toThrow(expect.objectContaining({ code: 'EIO' }))
   })
 
-  it('throws a write the disk refused at the next call that waits', async () => {
-    const { fs } = await load(true)
+  it('throws a write the disk refused at the next call that waits, and once', async () => {
+    const { fs } = await load(true, { full: 'refused' })
     const fd = fs.openSync('refused', 'w')
-    node.rmSync(join(root, 'refused'))
-    node.mkdirSync(join(root, 'refused'))
-    // The helper's handle was opened on the file, or refused to open the folder: either way no byte is silently gone.
-    fs.writeSync(fd, 'x')
-    let thrown: unknown
-    try { fs.closeSync(fd) } catch (error) { thrown = error }
-    expect((thrown as { code?: string } | undefined)?.code ?? 'written').toMatch(/EISDIR|written/)
+    expect(fs.writeSync(fd, 'x')).toBe(1)
+    expect(() => { fs.fsyncSync(fd) }).toThrow(expect.objectContaining({ code: 'ENOSPC', syscall: 'fsync' }))
+    fs.fsyncSync(fd)
+    fs.writeSync(fd, 'y')
+    expect(() => { fs.closeSync(fd) }).toThrow(expect.objectContaining({ code: 'ENOSPC', syscall: 'close' }))
   })
 
   it('writes a synchronous Utf8Stream on the page', async () => {

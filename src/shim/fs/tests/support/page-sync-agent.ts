@@ -3,7 +3,7 @@
 
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { open, readdir, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import type { FromWorker, ToWorker, WorkerLike } from '../../../worker/protocol.js'
 import { SYNCHRONOUS } from '../../../worker/sync-channel.js'
@@ -37,6 +37,7 @@ globalThis.orivon = { fs: {
     return {
       read: async ({ position, length }) => { const b = new Uint8Array(length); const { bytesRead } = await handle.read(b, 0, length, position); return b.subarray(0, bytesRead) },
       write: async ({ position, data }) => {
+        if (workerData.full !== undefined && path.endsWith(workerData.full)) throw Object.assign(new Error('no space left'), { code: 'ENOSPC' })
         const dies = workerData.dies
         if (dies !== undefined && path.endsWith(dies)) {
           // The process is killed part way through a write: half of it is in, and nothing is answered.
@@ -70,8 +71,8 @@ export interface Page {
   close (): Promise<void>
 }
 
-export function openPage (root: string, options: { readonly dies?: string } = {}): Page {
-  const thread = new Worker(THREAD, { eval: true, workerData: { root, helper: readFileSync(HELPER, 'utf8'), dies: options.dies } })
+export function openPage (root: string, options: { readonly dies?: string, readonly full?: string } = {}): Page {
+  const thread = new Worker(THREAD, { eval: true, workerData: { root, helper: readFileSync(HELPER, 'utf8'), dies: options.dies, full: options.full } })
   let heard: WorkerLike | undefined
   const calls: string[] = []
   const at = (path: string): string => join(root, path)
@@ -105,6 +106,8 @@ export function openPage (root: string, options: { readonly dies?: string } = {}
     readFile,
     writeFile: (path: string, data: Uint8Array) => call('writeFile', () => {
       if (data.length > CAP) throw fail('limit', 'the data exceeds the synchronous write size cap')
+      // As the browser's whole-file write does, the folders above the file are made.
+      mkdirSync(dirname(at(path)), { recursive: true })
       writeFileSync(at(path), data)
     }),
     mkdir: (path: string, opts?: { recursive?: boolean }) => call('mkdir', () => { mkdirSync(at(path), opts) }),
