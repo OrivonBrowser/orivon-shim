@@ -1,7 +1,7 @@
 // link, linkSync and fs.promises.link over the store (links.ts). orivon.fs has no hard link, so the bytes move to a
 // hidden file in the store's folder, and each name becomes an empty file whose entry leads there: a write through one name
-// is seen through the others, `lstat` answers the data file with the number of names, and the last removal takes the
-// bytes. A symbolic link linked again gets a second name with the same target.
+// is seen through the others and `lstat` answers the data file with the number of names. A removal that leaves one name
+// moves the bytes back under it (links.ts). A symbolic link linked again gets a second name with the same target.
 //
 // The order keeps the bytes reachable if the tab dies in the middle: the source's entry is written first (it leads
 // nowhere while the source still holds its bytes), then the file is renamed to the hidden one (which the entry leads to),
@@ -74,9 +74,17 @@ export async function doLink (existingPath: PathLike, newPath: PathLike): Promis
     if (!parent.isDirectory) throw fsError('ENOTDIR', 'not a directory', 'link', from, to)
   }
   if (found === undefined || found.isDirectory) throw refusal(from, to)
-  const group = await convert(keyOf(source), found, statOf, call)
   const name = keyOf(target)
-  if (!await makeLink(name, group.target, group)) throw taken(from, to)
+  for (let attempt = 0, at: FileStat | undefined = found; ; attempt += 1, at = await statOf(source)) {
+    if (at === undefined) throw missing(from, to)
+    const group = await convert(keyOf(source), at, statOf, call)
+    if (!await makeLink(name, group.target, group)) throw taken(from, to)
+    if (group.soft === true || await statOf(dataKeyOf(group.hard as string)) !== undefined) break
+    // Another realm removed the other name and moved the bytes back while this one was linking.
+    dropLink(name)
+    await flushTable()
+    if (attempt === 2) throw missing(from, to)
+  }
   try {
     await guarded(async () => { await (await getOrivon().fs.open(target, 'wx')).close() }, call)
   } catch (error) {
@@ -169,9 +177,16 @@ export function linkSync (existingPath: PathLike, newPath: PathLike): void {
     if (!parent.isDirectory) throw fsError('ENOTDIR', 'not a directory', 'link', from, to)
   }
   if (found === undefined || found.isDirectory) throw refusal(from, to)
-  const group = convertSync(keyOf(source), found, statOf, call)
   const name = keyOf(target)
-  if (!makeLinkSync(api, name, group.target, group)) throw taken(from, to)
+  for (let attempt = 0, at: FileStat | undefined = found; ; attempt += 1, at = statOf(source)) {
+    if (at === undefined) throw missing(from, to)
+    const group = convertSync(keyOf(source), at, statOf, call)
+    if (!makeLinkSync(api, name, group.target, group)) throw taken(from, to)
+    if (group.soft === true || statOf(dataKeyOf(group.hard as string)) !== undefined) break
+    dropLink(name)
+    flushTableSync(api)
+    if (attempt === 2) throw missing(from, to)
+  }
   try {
     makeEmpty(syncFs(api), target, call)
   } catch (error) {

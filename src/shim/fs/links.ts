@@ -12,7 +12,8 @@
 
 import { normalize } from 'path/posix'
 import { announceStore, listenStore, onStore } from './notices.js'
-import { flushRecords, flushRecordsSync, noteListed, setRecord } from './records.js'
+import { flushRecords, flushRecordsSync, loadRecords, noteListed, setRecord } from './records.js'
+import { moveTimes } from './times.js'
 import { dataIdOf, dataKeyOf, keyOf, under } from './store-keys.js'
 import type { FileStat } from '../../contracts/handles.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
@@ -288,34 +289,80 @@ function applyOpSync (twin: SyncOrivonFs, op: Change): void {
   }
 }
 
-/** Whether a name of the group `id` is left. */
-function referenced (id: string): boolean {
-  return [...entries.values(), ...stale.values()].some((link) => link.hard === id)
+/** The names left of the group `id`, as key and whether it leads to the data. */
+function namesOf (id: string): Array<{ readonly key: string, readonly link: Link, readonly leads: boolean }> {
+  return [entries, stale].flatMap((links) => [...links].filter(([, link]) => link.hard === id).map(([key, link]) => ({ key, link, leads: links === entries })))
 }
 
-/** The groups the removals left with no name: their data goes, once the folder, read again, names none of them either. */
+/** The one name left of the group `id`, when the bytes can go back under it. */
+function soleName (id: string): string | undefined {
+  const names = namesOf(id)
+  const [only] = names
+  return names.length === 1 && only?.leads === true && only.link.soft !== true ? only.key : undefined
+}
+
+/**
+ * The last name of a hard link gets its bytes back, as an ordinary file with no entry, so a reader that does not go through
+ * this store sees them. One `rename` over the empty file: a tab that dies after it leaves an entry for a file that is not
+ * empty, which leads nowhere.
+ */
+async function collapse (id: string, key: string): Promise<void> {
+  const fs = storeFs()
+  const data = dataKeyOf(id)
+  const [name, bytes] = await Promise.all([fs.stat(key), fs.stat(data)])
+  if (!isEmptyFile(name) || !bytes.isFile) return
+  await loadRecords()
+  await fs.rename(data, key)
+  moveTimes(data, key)
+  dropLink(key)
+  orphaned.delete(id)
+  await applyPending()
+}
+
+function collapseSync (twin: SyncOrivonFs, id: string, key: string): void {
+  const data = dataKeyOf(id)
+  if (!isEmptyFile(twin.stat(key)) || !twin.stat(data).isFile) return
+  twin.rename(data, key)
+  moveTimes(data, key)
+  dropLink(key)
+  orphaned.delete(id)
+  applyPendingSync(twin)
+}
+
+/** The groups a removal took a name of, once the folder is read again: with no name left the data goes, with one it goes back under it. */
 async function sweep (): Promise<void> {
   if (orphaned.size === 0) return
-  const gone = [...orphaned].filter((id) => !referenced(id))
+  const short = [...orphaned].filter((id) => namesOf(id).length < 2)
   orphaned.clear()
-  if (gone.length === 0) return
+  if (short.length === 0) return
   learn(await readNew())
-  for (const id of gone.filter((id) => !referenced(id))) {
-    await storeFs().rm(dataKeyOf(id)).catch(() => {})
-    setRecord(dataKeyOf(id), null)
+  for (const id of short) {
+    const sole = soleName(id)
+    if (namesOf(id).length === 0) {
+      await storeFs().rm(dataKeyOf(id)).catch(() => {})
+      setRecord(dataKeyOf(id), null)
+    } else if (sole !== undefined) {
+      // A failure leaves the name an entry that leads to the data, which reads the same through this store.
+      await collapse(id, sole).catch(() => {})
+    }
   }
   await flushRecords()
 }
 
 function sweepSync (twin: SyncOrivonFs): void {
   if (orphaned.size === 0) return
-  const gone = [...orphaned].filter((id) => !referenced(id))
+  const short = [...orphaned].filter((id) => namesOf(id).length < 2)
   orphaned.clear()
-  if (gone.length === 0) return
+  if (short.length === 0) return
   learn(readNewSync(twin))
-  for (const id of gone.filter((id) => !referenced(id))) {
-    try { twin.rm(dataKeyOf(id)) } catch { /* a soft group has no data */ }
-    setRecord(dataKeyOf(id), null)
+  for (const id of short) {
+    const sole = soleName(id)
+    if (namesOf(id).length === 0) {
+      try { twin.rm(dataKeyOf(id)) } catch { /* a soft group has no data */ }
+      setRecord(dataKeyOf(id), null)
+    } else if (sole !== undefined) {
+      try { collapseSync(twin, id, sole) } catch { /* as sweep */ }
+    }
   }
   flushRecordsSync('fs.unlinkSync')
 }
