@@ -112,5 +112,5 @@ if (result !== undefined) process.exitCode = result.signal === null ? result.cod
 // already ended: seconds of nothing. Replacing this process drops them.
 if (typeof process.execve === 'function' && process.platform !== 'win32') {
   process.removeAllListeners('warning')
-  process.execve('/bin/sh', ['sh', '-c', `exit ${process.exitCode ?? 0}`], {})
+  process.execve('/bin/sh', ['sh', '-c', `exit ${(process.exitCode ?? 0) & 255}`], {})
 }
