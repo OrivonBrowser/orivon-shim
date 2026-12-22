@@ -77,6 +77,9 @@ function place (frame: HeldPage, box: { x: number, y: number, width: number, hei
   tag.getBoundingClientRect = () => ({ ...box, left: box.x, top: box.y, right: box.x + box.width, bottom: box.y + box.height, toJSON: () => {} })
 }
 
+/** What the page of a guest has in Electron only where its element asks for Node. */
+const NODES = ['orivon', 'process', 'Buffer', 'global', 'setImmediate', 'clearImmediate', 'require', 'module']
+
 const LISTEN = `
   const tag = document.createElement('webview')
   tag.id = 'made'
@@ -140,7 +143,10 @@ describe('the <webview> of a framed page', () => {
     const tag = frame.document.querySelector('webview') as HTMLElement
     const over = frame.document.getElementById('over') as HTMLElement
     over.getBoundingClientRect = () => ({ left: 5, top: 40, width: 50, height: 20 }) as DOMRect
-    ;(frame.document as any).elementFromPoint = (x: number, y: number) => x < 55 && y < 60 ? over : tag
+    // In the tab's own page a guest is in the page's document, over what covers its element.
+    const ours = frame.document.createElement('iframe')
+    ours.setAttribute(GUEST_MARK, '9')
+    ;(frame.document as any).elementsFromPoint = (x: number, y: number) => x < 55 && y < 60 ? [ours, over, tag] : [ours, tag]
     await until('the cover', () => read('clip-path') !== '')
     expect(read('clip-path')).toBe('path(evenodd, "M0 0h300v100h-300zM0 0h50v20h-50z")')
 
@@ -214,7 +220,7 @@ describe('a guest that is a page of the app\'s own', () => {
   it('is a listed page in a frame over the element, with its own preload, that talks to its host and to main', async () => {
     const preload = `(() => {
       const { ipcRenderer } = ${RUNTIME_GLOBAL}.runtime.require('electron')
-      log('guest preload ' + location.pathname)
+      log('guest preload ' + location.pathname + ' ' + [typeof orivon, typeof process].join())
       ipcRenderer.on('to-guest', (event, value) => { log('guest heard ' + JSON.stringify(value)); ipcRenderer.sendToHost('to-host', { back: value }, 2) })
     })()`
     const { app, tab, frame, log } = await open(page('', `${LISTEN}
@@ -228,7 +234,9 @@ describe('a guest that is a page of the app\'s own', () => {
     expect((tab.view as any).asked.preferences.preload).toBe(`${APP}/src/guest.js`)
     const guest = await loadFrame(app, tab, 2, '<!doctype html><html><head><title>Guest</title></head><body></body></html>', GUEST_MARK)
     await until('its load', () => log.includes('page did-finish-load '))
-    expect(log.filter((line) => /preload/.test(line))).toEqual(['window preload /main.html', 'guest preload /guest.html'])
+    expect(log.filter((line) => /preload/.test(line))).toEqual(['window preload /main.html', 'guest preload /guest.html object,object'])
+    expect(NODES.map((name) => (guest.global as any)[name])).toEqual(NODES.map(() => undefined))
+    expect((frame.view as any).process).toBeDefined()
     expect([view.tag.getURL(), view.tag.getTitle(), await view.tag.executeJavaScript('1 + 1')]).toEqual([`file://${APP}/guest.html`, 'Guest', 2])
     const element = frameOf(tab, 2, GUEST_MARK) as HTMLElement
     await until('its place', () => element.style.getPropertyValue('width') === '200px')

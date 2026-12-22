@@ -154,6 +154,8 @@ function heldUntil (host: PageHost, ready: Promise<void>): PageHost {
     get preloads () { return host.preloads },
     set windowPreload (given) { host.windowPreload = given },
     get windowPreload () { return host.windowPreload },
+    set bare (given) { host.bare = given },
+    get bare () { return host.bare },
     release: () => { void ready.then(() => { host.release() }) },
     whenDomReady: () => host.whenDomReady(),
     whenPainted: () => host.whenPainted(),

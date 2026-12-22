@@ -23,12 +23,15 @@ import { otherSite } from './tab-page.js'
 import type { WebContents } from './web-contents.js'
 import { clipPath, inTab, meet, pageScale, type TagBox } from './webview-box.js'
 import { TAG_EVENTS, TAG_SAID } from './webview-events.js'
-import { installTags, type TagGuest, type TagParams, type Tags } from './webview-tag.js'
+import { TAG_METHODS, installTags, reflecting, type TagGuest, type TagParams, type Tags, type View } from './webview-tag.js'
 import { arrivedAddress, electronEvent, type PageSeat } from './window-load.js'
 import type { Area } from './window-stack.js'
 
 /** The attribute of the element that holds a guest, its value the id of its `webContents`. */
 export const GUEST_MARK = 'data-orivon-electron-guest'
+/** What the attributes of the shim's own elements in the tab begin with. */
+const OWN_MARKS = 'data-orivon-electron-'
+const RELAY_MARK = `${OWN_MARKS}relay`
 
 export type Preferences = Readonly<Record<string, unknown>>
 
@@ -52,8 +55,8 @@ export interface GuestDeps {
   readonly focused: (host: WebContents) => void
   /** The bundle the build made of the preload script at `path`; throws, naming it, where it made none. */
   readonly preload: (path: string) => BundleRef
-  /** Has `contents` run `bundles` before its page's scripts, in the place of the window's own preload. */
-  readonly preloadWith: (contents: WebContents, bundles: readonly BundleRef[]) => void
+  /** Has `contents` run `bundles` before its page's scripts, in the place of the window's own preload; `bare` scripts have nothing of Node and no `orivon`. */
+  readonly preloadWith: (contents: WebContents, bundles: readonly BundleRef[], bare: boolean) => void
   readonly created: (contents: WebContents) => void
   readonly report: (error: unknown) => void
 }
@@ -162,6 +165,7 @@ export function createGuests (deps: GuestDeps): Guests {
     let begun = false
     let gone = false
     let place: { box: TagBox, last: string } | undefined
+    let unlisted = (): void => {}
     const popups = preferences.disablePopups !== true
 
     const lay = (): void => {
@@ -203,6 +207,7 @@ export function createGuests (deps: GuestDeps): Guests {
       if (made === undefined) return
       // A guest is not a window's page, and what reads the frames of the tab knows it by its own mark.
       made.removeAttribute(FRAME_MARK)
+      if (native === undefined) made.setAttribute(GUEST_MARK, String(contents.id))
       if (made.nodeName === 'WEBVIEW') follow(made)
       if (place !== undefined) place.last = ''
       lay()
@@ -213,11 +218,11 @@ export function createGuests (deps: GuestDeps): Guests {
     const contents = deps.contents(seat, preferences, popups)
     dress(contents, host, popups, () => element, () => ready)
     if (typeof params.useragent === 'string' && params.useragent !== '') contents.setUserAgent(params.useragent)
+    let bundles: BundleRef[] = []
     if (typeof preferences.preload === 'string') {
-      let bundles: BundleRef[] = []
       try { bundles = [deps.preload(preferences.preload)] } catch (error) { deps.report(error) }
-      deps.preloadWith(contents, bundles)
-    } else deps.preloadWith(contents, [])
+    }
+    deps.preloadWith(contents, bundles, preferences.nodeIntegration !== true || preferences.contextIsolation !== false)
     guests.add(contents)
     deps.created(contents)
 
@@ -235,12 +240,13 @@ export function createGuests (deps: GuestDeps): Guests {
         })
       }
       emitter.on('focus', () => { if (element?.nodeName !== 'WEBVIEW') deps.focused(host) })
-    } else (native as unknown as { getWebContentsId: () => number }).getWebContentsId = () => contents.id
+    } else unlisted = renumber(native, contents.id)
 
     const close = (): void => {
       if (gone) return
       gone = true
       guests.delete(contents)
+      unlisted()
       contents.close()
       tell('destroyed', {})
     }
@@ -290,59 +296,94 @@ export function createGuests (deps: GuestDeps): Guests {
     if (document?.documentElement == null || Observer === undefined) return undefined
     /** The elements the browser shows a guest in. */
     const live = new Map<HTMLElement, TagGuest>()
-    /** The elements it is to show nothing in, with the `partition` the page gave each. */
-    const kept = new Map<Element, string | null>()
+    /** The elements the browser is to show nothing in, with the `partition` the page gave each. */
+    const quiet = new Map<Element, string | null>()
+    /** Those whose guest is a page of the app's own. */
+    const taken = new WeakSet<Element>()
     /** Those just put back in the document here, which their page did not move. */
     const back = new WeakSet<Element>()
+    /** Those main was asked about in this turn. */
+    const asked = new Set<Element>()
     let tags: Tags | undefined
+    let starting = false
     let stopped = false
     const srcOf = (tag: Element): string => { try { return new URL(tag.getAttribute('src') ?? '', document.baseURI).href } catch { return tag.getAttribute('src') ?? '' } }
     /** Whether the shim made `tag`, to show a page in. */
-    const ours = (tag: Element): boolean => Array.from(tag.attributes).some(({ name }) => name.startsWith('data-orivon-electron-'))
+    const ours = (tag: Element): boolean => Array.from(tag.attributes).some(({ name }) => name.startsWith(OWN_MARKS))
     /** Puts `tag` in its place anew, changed by `change` while it is out: the browser reads its attributes as it goes in. */
     const again = (tag: HTMLElement, change: () => void): void => {
       const { parentNode, nextSibling } = tag
-      if (parentNode === null) return
+      if (parentNode === null) { change(); return }
       back.add(tag)
       tag.remove()
       change()
       parentNode.insertBefore(tag, nextSibling)
     }
-    /** An element whose partition has no name shows nothing in Electron, whatever its address; and its address cannot be taken off it. */
-    const withhold = (tag: HTMLElement): void => {
-      if (!kept.has(tag)) kept.set(tag, tag.getAttribute('partition'))
-      again(tag, () => { tag.removeAttribute('partition'); tag.setAttribute('partition', 'persist:') })
+    /** Has the browser show nothing in `tag`, which its page does not see: an element whose partition has no name has no guest in Electron, whatever its address. */
+    const quieten = (tag: HTMLElement, defined: boolean): void => {
+      if (quiet.has(tag)) return
+      const element = Object.getPrototypeOf(tag) as HTMLElement
+      quiet.set(tag, tag.getAttribute('partition'))
+      const mine = (name: unknown): boolean => quiet.has(tag) && String(name).toLowerCase() === 'partition'
+      Object.assign(tag, {
+        getAttribute: (name: string) => mine(name) ? quiet.get(tag) ?? null : element.getAttribute.call(tag, name),
+        hasAttribute: (name: string) => mine(name) ? quiet.get(tag) != null : element.hasAttribute.call(tag, name),
+        setAttribute: (name: string, value: string) => {
+          if (mine(name)) { quiet.set(tag, String(value)); return }
+          // One the shim makes to show a page in is not the page's: the browser forgets as it leaves the document that it was to show nothing.
+          if (quiet.has(tag) && !tag.isConnected && String(name).startsWith(OWN_MARKS)) {
+            document.documentElement.appendChild(tag)
+            tag.remove()
+            wake(tag)
+          }
+          element.setAttribute.call(tag, name, value)
+        },
+        removeAttribute: (name: string) => { if (mine(name)) quiet.set(tag, null); else element.removeAttribute.call(tag, name) }
+      })
+      const mute = (): void => { element.removeAttribute.call(tag, 'partition'); element.setAttribute.call(tag, 'partition', 'persist:') }
+      if (defined) again(tag, mute)
+      else mute()
+    }
+    /** The browser may show a guest in `tag`, of the partition the page gave it. */
+    const wake = (tag: HTMLElement): void => {
+      const partition = quiet.get(tag)
+      if (partition === undefined) return
+      quiet.delete(tag)
+      tag.removeAttribute('partition')
+      if (partition !== null) tag.setAttribute('partition', partition)
     }
     const native = (tag: HTMLElement): boolean => {
       if (ours(tag)) return true
-      if (back.delete(tag) || live.has(tag)) return !kept.has(tag) || !taken.has(tag)
+      if (back.delete(tag) || live.has(tag) || asked.has(tag)) return !taken.has(tag)
       if (!tag.isConnected || !tag.hasAttribute('src')) return true
-      if (kept.has(tag)) {
-        withhold(tag)
-        return !taken.has(tag)
-      }
       const src = srcOf(tag)
-      if (!allowed) {
-        withhold(tag)
+      const own = !otherSite(realm, src) || typeof (tag as { loadURL?: unknown }).loadURL !== 'function'
+      if (!allowed || own) {
+        quieten(tag, true)
+        if (allowed) taken.add(tag)
+        return !allowed
+      }
+      asked.add(tag)
+      queueMicrotask(() => { asked.delete(tag) })
+      const params: TagParams = { ...Object.fromEntries(tag.getAttributeNames().filter((name) => tag.hasAttribute(name)).map((name) => {
+        const value = tag.getAttribute(name) ?? ''
+        return [name, value === '' ? true : value]
+      })), src }
+      const guest = attach(host, realm, tag, params, () => {})
+      if (guest === undefined) {
+        quieten(tag, true)
         return true
       }
-      if (!otherSite(realm, src) || typeof (tag as { loadURL?: unknown }).loadURL !== 'function') {
-        taken.add(tag)
-        withhold(tag)
-        return false
-      }
-      const params: TagParams = { ...Object.fromEntries(Array.from(tag.attributes, ({ name, value }) => [name, value === '' ? true : value])), src }
-      const guest = attach(host, realm, tag, params, () => {})
-      if (guest === undefined) withhold(tag)
-      else {
-        live.set(tag, guest)
-        // One that was there before its page was let go has begun already, and what it said then is gone.
-        if (starting || params.src !== src) again(tag, () => { if (params.src !== src) tag.setAttribute('src', String(params.src)) })
+      live.set(tag, guest)
+      // One that was there before its page was let go has begun already, and what it said then is gone.
+      if (starting || quiet.has(tag) || params.src !== src) {
+        again(tag, () => {
+          wake(tag)
+          if (params.src !== src) tag.setAttribute('src', String(params.src))
+        })
       }
       return true
     }
-    const taken = new WeakSet<Element>()
-    let starting = false
     const leaving = new Observer(() => {
       for (const [tag, guest] of live) {
         if (tag.isConnected) continue
@@ -354,12 +395,24 @@ export function createGuests (deps: GuestDeps): Guests {
       document.removeEventListener('readystatechange', wait)
       if (stopped) return
       starting = true
-      tags = installTags(realm, { attach: (_tag, params, tell) => attach(host, realm, undefined, params, tell), native, partition: (tag) => kept.get(tag) ?? null, report: deps.report })
+      tags = installTags(realm, { attach: (_tag, params, tell) => attach(host, realm, undefined, params, tell), native, report: deps.report })
       starting = false
       leaving.observe(document, { childList: true, subtree: true })
     }
+    const createElement = document.createElement
+    let Undefined: typeof HTMLElement | undefined
     // The browser defines its element as the document is parsed, which a held page is told of only when it is let go.
-    const defined = (): boolean => typeof (document.createElement('webview') as { loadURL?: unknown }).loadURL === 'function'
+    const defined = (): boolean => typeof (createElement.call(document, 'webview') as { loadURL?: unknown }).loadURL === 'function'
+    // Main is asked before the browser has begun anything, but for an element that `innerHTML` made.
+    if (!defined()) for (const tag of Array.from(document.querySelectorAll<HTMLElement>('webview'))) quieten(tag, false)
+    document.createElement = function (this: Document, ...args: Parameters<Document['createElement']>) {
+      const made = createElement.apply(this, args)
+      if (made.nodeName !== 'WEBVIEW' || stopped) return made
+      // One made before the browser defines its own would lose what its page sets on it by name.
+      if (typeof (made as { loadURL?: unknown }).loadURL !== 'function') Object.setPrototypeOf(made, (Undefined ??= reflecting(realm as unknown as View)).prototype)
+      quieten(made, false)
+      return made
+    } as Document['createElement']
     const wait = (): void => { if (defined() || document.readyState === 'complete') begin() }
     if (defined()) begin()
     else document.addEventListener('readystatechange', wait)
@@ -379,6 +432,44 @@ export function createGuests (deps: GuestDeps): Guests {
     join,
     contents: () => [...guests]
   }
+}
+
+/**
+ * Has the browser's own `element` answer `id`, by which main finds the guest here. The browser's methods find it by the
+ * browser's number, which each reads off the element as it begins; and the browser's word of a window or a download the
+ * guest asks for goes to the `<webview>` of the document that answers that number, which is one out of the page's sight
+ * that passes it on. Returns what takes that one away.
+ */
+function renumber (element: HTMLElement, id: number): () => void {
+  const members = element as unknown as Members
+  const theirs = Object.getPrototypeOf(element) as Members
+  let inside = false
+  members.getWebContentsId = () => inside ? theirs.getWebContentsId?.call(element) : id
+  for (const name of TAG_METHODS) {
+    const method = theirs[name]
+    if (method === undefined) continue
+    members[name] = (...args: unknown[]) => {
+      const outer = inside
+      inside = true
+      try { return method.apply(element, args) } finally { inside = outer }
+    }
+  }
+  const document = element.ownerDocument
+  const holder = document.createElement('div')
+  holder.setAttribute(RELAY_MARK, '')
+  holder.style.display = 'none'
+  const relay = document.createElementNS('http://www.w3.org/1999/xhtml', 'webview') as HTMLElement
+  ;(relay as unknown as Members).getWebContentsId = () => theirs.getWebContentsId?.call(element)
+  for (const name of ['orivon-popup', 'orivon-download']) {
+    relay.addEventListener(name, (event) => {
+      event.stopPropagation()
+      const { CustomEvent } = document.defaultView as Window & typeof globalThis
+      element.dispatchEvent(new CustomEvent(name, { detail: (event as CustomEvent<unknown>).detail, bubbles: true, composed: true }))
+    })
+  }
+  holder.attachShadow({ mode: 'open' }).appendChild(relay)
+  document.documentElement.appendChild(holder)
+  return () => { holder.remove() }
 }
 
 /** Where a guest lies in the tab: the value of its place, what is cut off it, and whether a modal window keeps it from input. */

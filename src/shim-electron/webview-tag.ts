@@ -12,7 +12,7 @@ import { copyPacket } from './ipc-copy.js'
 import type { RealmGlobal } from './seams.js'
 import { tagBox, type TagBox } from './webview-box.js'
 
-type View = RealmGlobal & Window & typeof globalThis
+export type View = RealmGlobal & Window & typeof globalThis
 type Member = (...args: any[]) => unknown
 
 /** The attributes of the element, as `will-attach-webview` gets them: `src` whole, a boolean as one. */
@@ -32,8 +32,6 @@ export interface TagHost {
   readonly attach: (tag: HTMLElement, params: TagParams, tell: (name: string, details: object) => void) => TagGuest | undefined
   /** `true` for an element that is left to the browser. */
   readonly native?: ((tag: HTMLElement) => boolean) | undefined
-  /** The `partition` the page gave `tag`, where the element no longer has it. */
-  readonly partition?: ((tag: Element) => string | null) | undefined
   readonly report: (error: unknown) => void
 }
 
@@ -63,7 +61,50 @@ const METHODS = 'adjustSelection canGoBack canGoForward canGoToOffset centerSele
 /** Those that answer a promise. */
 const PROMISES = 'capturePage executeJavaScript insertCSS insertText loadURL print printToPDF removeInsertedCSS send sendInputEvent sendToFrame setVisualZoomLevelLimits'
 
+/** Every method of the element that is asked of its guest. */
+export const TAG_METHODS: readonly string[] = `${METHODS} ${PROMISES}`.split(' ')
+
 const STYLE = ':where(webview){display:flex}:where(webview)::before{content:"";flex:1 1 auto;height:150px}'
+
+const wholeIn = (document: Document, address: string): string => { try { return new URL(address, document.baseURI).href } catch { return address } }
+/** The address the attribute `name` of `tag` gives, whole; `''` where it gives none. */
+const namedBy = (tag: Element, name: string): string => {
+  const given = tag.getAttribute(name) ?? ''
+  return given === '' ? '' : wholeIn(tag.ownerDocument, given)
+}
+const setFlag = (tag: Element, name: string, on: unknown): void => { if (Boolean(on)) tag.setAttribute(name, ''); else tag.removeAttribute(name) }
+
+/** The class of an element whose properties are its attributes, as those of Electron's `<webview>` are. */
+export function reflecting (view: View): typeof HTMLElement {
+  return class extends view.HTMLElement {
+    get src (): string { return namedBy(this, 'src') }
+    set src (value: string) { this.setAttribute('src', String(value)) }
+    get partition (): string { return this.getAttribute('partition') ?? '' }
+    set partition (value: string) { this.setAttribute('partition', String(value)) }
+    get preload (): string { return namedBy(this, 'preload') }
+    set preload (value: string) { this.setAttribute('preload', String(value)) }
+    get useragent (): string { return this.getAttribute('useragent') ?? '' }
+    set useragent (value: string) { this.setAttribute('useragent', String(value)) }
+    get httpreferrer (): string { return namedBy(this, 'httpreferrer') }
+    set httpreferrer (value: string) { this.setAttribute('httpreferrer', String(value)) }
+    get enableblinkfeatures (): string { return this.getAttribute('enableblinkfeatures') ?? '' }
+    set enableblinkfeatures (value: string) { this.setAttribute('enableblinkfeatures', String(value)) }
+    get disableblinkfeatures (): string { return this.getAttribute('disableblinkfeatures') ?? '' }
+    set disableblinkfeatures (value: string) { this.setAttribute('disableblinkfeatures', String(value)) }
+    get webpreferences (): string { return this.getAttribute('webpreferences') ?? '' }
+    set webpreferences (value: string) { this.setAttribute('webpreferences', String(value)) }
+    get allowpopups (): boolean { return this.hasAttribute('allowpopups') }
+    set allowpopups (value: boolean) { setFlag(this, 'allowpopups', value) }
+    get disablewebsecurity (): boolean { return this.hasAttribute('disablewebsecurity') }
+    set disablewebsecurity (value: boolean) { setFlag(this, 'disablewebsecurity', value) }
+    get nodeintegration (): boolean { return this.hasAttribute('nodeintegration') }
+    set nodeintegration (value: boolean) { setFlag(this, 'nodeintegration', value) }
+    get nodeintegrationinsubframes (): boolean { return this.hasAttribute('nodeintegrationinsubframes') }
+    set nodeintegrationinsubframes (value: boolean) { setFlag(this, 'nodeintegrationinsubframes', value) }
+    get plugins (): boolean { return this.hasAttribute('plugins') }
+    set plugins (value: boolean) { setFlag(this, 'plugins', value) }
+  }
+}
 
 export function installTags (page: RealmGlobal, host: TagHost): Tags | undefined {
   const view = page as View
@@ -105,50 +146,18 @@ export function installTags (page: RealmGlobal, host: TagHost): Tags | undefined
     })
   }
 
-  const whole = (address: string): string => { try { return new URL(address, document.baseURI).href } catch { return address } }
-  const srcOf = (tag: Element): string => {
-    const given = tag.getAttribute('src') ?? ''
-    return given === '' ? '' : whole(given)
-  }
-  const paramsOf = (tag: Element): TagParams => {
-    const read = (name: string): string | null => name === 'partition' && host.partition !== undefined ? host.partition(tag) : tag.getAttribute(name)
-    return {
-      src: srcOf(tag),
-      ...Object.fromEntries(BOOLEANS.map((name) => [name, tag.hasAttribute(name)])),
-      ...Object.fromEntries(STRINGS.map((name) => [name, read(name)] as const).filter((each): each is readonly [typeof each[0], string] => each[1] !== null)
-        .map(([name, value]) => [name, name === 'preload' || name === 'httpreferrer' ? whole(value) : value]))
-    }
-  }
-  const setFlag = (tag: Element, name: string, on: unknown): void => { if (Boolean(on)) tag.setAttribute(name, ''); else tag.removeAttribute(name) }
+  const whole = (address: string): string => wholeIn(document, address)
+  const srcOf = (tag: Element): string => namedBy(tag, 'src')
+  const paramsOf = (tag: Element): TagParams => ({
+    src: srcOf(tag),
+    ...Object.fromEntries(BOOLEANS.map((name) => [name, tag.hasAttribute(name)])),
+    ...Object.fromEntries(STRINGS.filter((name) => tag.hasAttribute(name)).map((name) => {
+      const value = tag.getAttribute(name) ?? ''
+      return [name, name === 'preload' || name === 'httpreferrer' ? whole(value) : value]
+    }))
+  })
 
-  class WebViewElement extends view.HTMLElement {
-    get src (): string { return srcOf(this) }
-    set src (value: string) { this.setAttribute('src', String(value)) }
-    get partition (): string { return this.getAttribute('partition') ?? '' }
-    set partition (value: string) { this.setAttribute('partition', String(value)) }
-    get preload (): string { return this.hasAttribute('preload') ? whole(this.getAttribute('preload') ?? '') : '' }
-    set preload (value: string) { this.setAttribute('preload', String(value)) }
-    get useragent (): string { return this.getAttribute('useragent') ?? '' }
-    set useragent (value: string) { this.setAttribute('useragent', String(value)) }
-    get httpreferrer (): string { return this.hasAttribute('httpreferrer') ? whole(this.getAttribute('httpreferrer') ?? '') : '' }
-    set httpreferrer (value: string) { this.setAttribute('httpreferrer', String(value)) }
-    get enableblinkfeatures (): string { return this.getAttribute('enableblinkfeatures') ?? '' }
-    set enableblinkfeatures (value: string) { this.setAttribute('enableblinkfeatures', String(value)) }
-    get disableblinkfeatures (): string { return this.getAttribute('disableblinkfeatures') ?? '' }
-    set disableblinkfeatures (value: string) { this.setAttribute('disableblinkfeatures', String(value)) }
-    get webpreferences (): string { return this.getAttribute('webpreferences') ?? '' }
-    set webpreferences (value: string) { this.setAttribute('webpreferences', String(value)) }
-    get allowpopups (): boolean { return this.hasAttribute('allowpopups') }
-    set allowpopups (value: boolean) { setFlag(this, 'allowpopups', value) }
-    get disablewebsecurity (): boolean { return this.hasAttribute('disablewebsecurity') }
-    set disablewebsecurity (value: boolean) { setFlag(this, 'disablewebsecurity', value) }
-    get nodeintegration (): boolean { return this.hasAttribute('nodeintegration') }
-    set nodeintegration (value: boolean) { setFlag(this, 'nodeintegration', value) }
-    get nodeintegrationinsubframes (): boolean { return this.hasAttribute('nodeintegrationinsubframes') }
-    set nodeintegrationinsubframes (value: boolean) { setFlag(this, 'nodeintegrationinsubframes', value) }
-    get plugins (): boolean { return this.hasAttribute('plugins') }
-    set plugins (value: boolean) { setFlag(this, 'plugins', value) }
-
+  class WebViewElement extends reflecting(view) {
     /** The id by which main finds the guest: `webContents.fromId`. */
     getWebContentsId (): number { return (guestOf(this) as unknown as { id: number }).id }
     override focus (): void { states.get(this)?.guest?.focus() }

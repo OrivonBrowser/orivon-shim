@@ -31,6 +31,8 @@ export function dressGuest (element: HTMLElement, view: HeldPage['view']): Guest
   const asked: string[] = []
   const method = <T>(answer: (...args: string[]) => T) => (...args: string[]): T => {
     if (!ready) throw new Error('The WebView must be attached to the DOM and the dom-ready event emitted before this method can be called.')
+    // The browser's number of the guest, which it looks the guest up by.
+    if ((element as unknown as { getWebContentsId: () => number }).getWebContentsId() !== 70) throw new Error('Invalid guestInstanceId')
     return answer(...args)
   }
   const says = (name: string, details: { readonly url?: string } = {}): void => {
@@ -39,6 +41,7 @@ export function dressGuest (element: HTMLElement, view: HeldPage['view']): Guest
   }
   // The methods are of the browser's class for the element, over the element's own.
   Object.setPrototypeOf(element, Object.assign(Object.create(Object.getPrototypeOf(element) as object) as object, {
+    getWebContentsId: () => 70,
     loadURL: method(async (url) => { asked.push(`loadURL ${String(url)}`) }),
     getURL: method(() => at ?? element.getAttribute('src') ?? ''),
     getTitle: method(() => 'theirs'),

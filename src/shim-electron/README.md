@@ -207,6 +207,12 @@ tab laid over it: another site's in the browser's `<webview>` under `web.embed`,
 element's box, its scrolling ancestors' clip, its opacity and `pointer-events`, and is cut out where the page draws
 something over it, at 25 points of the element; it is stacked over its page, under the window's views and every window
 above. Main is asked first (`will-attach-webview`), and has the guest's `webContents` from `did-attach-webview` on.
+In the tab's own page the browser's element stays the one that shows another site, and any other guest is laid over it as
+above. There an element is kept from the browser from the moment a script makes it until main has agreed: its `partition`
+is one with no name, with which Electron makes no guest, and the page reads what it gave. One that `innerHTML` puts in the
+document has begun by then, and begins again. A guest's page has no `orivon` and nothing of Node, which its preload has,
+unless its preferences give it Node (`RuntimeGlobal.bare`). A page of the app's own runs the guest's preload and not the
+window's; `ipcRenderer.sendToHost` reaches the element through the guest's `webContents`.
 
 **Saving, copying, printing, dragging and ending a page.** `savePage` is `save-page.ts` (`save-mhtml.ts` writes
 MHTML); it and the pictures of `copyImageAt` (`picture-at.ts`) read addresses through `page-read.ts`. `print` puts its

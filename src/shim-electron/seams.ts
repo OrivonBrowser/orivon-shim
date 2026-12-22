@@ -171,6 +171,8 @@ export interface PageHost {
   preloads?: (() => readonly BundleRef[]) | undefined
   /** `false`: `config.preload` is not this page's. Set before `release`. */
   windowPreload?: boolean | undefined
+  /** `true`: the page's scripts have none of Node's globals and no `orivon`, which its preloads had. Set before `release`. */
+  bare?: boolean | undefined
   /** Ends the hold with nothing run: the first window's page is a frame over this document, which stays as it is. */
   discard?: (() => void) | undefined
   /** Resolves once the replayed `DOMContentLoaded` has been dispatched (step 4). The same promise on every call. */

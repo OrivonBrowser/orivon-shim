@@ -40,15 +40,19 @@ const around = (element: Element): Element | null => element.parentElement ?? (e
 const holds = (outer: Box, inner: Box): boolean =>
   outer.x <= inner.x && outer.y <= inner.y && outer.x + outer.width >= inner.x + inner.width && outer.y + outer.height >= inner.y + inner.height
 
+/** What is on top at a point of the page's own: a guest of the tab's page is in the same document, and so is a window's page. */
+const topAt = (document: Document, x: number, y: number): Element | undefined =>
+  document.elementsFromPoint(x, y).find((each) => !Array.from(each.attributes).some(({ name }) => name.startsWith('data-orivon-electron-')))
+
 /** What the page draws over `tag`: of each element found on top, the largest box round it that is not round `tag` too. */
 function coversOf (tag: Element, box: Box): Box[] {
   const document = tag.ownerDocument
-  if (typeof document.elementFromPoint !== 'function') return []
+  if (typeof document.elementsFromPoint !== 'function') return []
   const found = new Map<Element, Box>()
   for (const across of SAMPLES) {
     for (const down of SAMPLES) {
-      let top = document.elementFromPoint(box.x + box.width * across, box.y + box.height * down)
-      if (top === null || top === tag || tag.contains(top) || top.contains(tag)) continue
+      let top = topAt(document, box.x + box.width * across, box.y + box.height * down)
+      if (top === undefined || top === tag || tag.contains(top) || top.contains(tag)) continue
       let own = boxOf(top)
       for (let next = around(top); next !== null && !next.contains(tag); next = around(next)) {
         const wider = boxOf(next)

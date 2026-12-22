@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import EXPORT_DATA from '../generated/electron-exports.json'
 import { REMOTE_MAIN_SPECIFIER } from '../remote.js'
-import { LEVEL_OF_BEHAVIOUR, MODULE_ABOUT, REMOTE_MAIN_MODULE, SUPPORT_ROWS, levelOf, type SupportRow } from '../support-rows.js'
+import { LEVEL_OF_BEHAVIOUR, MODULE_ABOUT, REMOTE_MAIN_MODULE, SUPPORT_ROWS, WEBVIEW_MODULE, levelOf, type SupportRow } from '../support-rows.js'
 
 const row = (fields: Partial<SupportRow>): SupportRow => ({
   api: 'app.dock', kind: 'static', behaviour: 'inert', note: 'There is no dock.', report: 'does nothing', side: 'main', ...fields
@@ -35,7 +35,7 @@ describe('the Electron support rows', () => {
   it('writes every note and report line as support.json takes them', () => {
     const isAscii = (text: string): boolean => /^[\x20-\x7e]*$/.test(text)
     const wrong: string[] = []
-    for (const each of [...SUPPORT_ROWS, ...REMOTE_MAIN_MODULE.rows]) {
+    for (const each of [...SUPPORT_ROWS, ...REMOTE_MAIN_MODULE.rows, ...WEBVIEW_MODULE.rows]) {
       const silent = levelOf(each) === 'full'
       if (!isAscii(each.note) || (!silent && each.note === '')) wrong.push(`${each.api}: note`)
       if (!isAscii(each.report) || (!silent && each.report === '')) wrong.push(`${each.api}: report`)

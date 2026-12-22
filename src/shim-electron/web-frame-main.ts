@@ -57,7 +57,7 @@ const refused = {
 }
 
 /** The elements of a page's frames that are the app's own, not the shim's hidden windows and views. */
-export const OWN_FRAMES = 'iframe:not([data-orivon-electron-window]):not([data-orivon-electron-view]), frame'
+export const OWN_FRAMES = 'iframe:not([data-orivon-electron-window]):not([data-orivon-electron-view]):not([data-orivon-electron-guest]), frame'
 
 interface FrameElement {
   readonly contentWindow?: (RealmGlobal & { readonly name?: string }) | null
