@@ -32,7 +32,8 @@ beforeEach(async () => {
   net = await import('../net.js')
   fs = await import('../../fs/fs.js')
   http = await import('../../http/http.js')
-})
+// The shim's fs and http are loaded afresh for each case, which on a loaded machine takes longer than the default.
+}, 60_000)
 
 afterEach(async () => {
   vi.restoreAllMocks()
@@ -72,22 +73,25 @@ async function connectFails (side: Side, path: string): Promise<Coded> {
 
 describe('a local server and its clients', () => {
   it('answers address() with the path, leaves a socket entry at it and removes it on close, as Node does', async () => {
-    const node = await listening(real(), real().at('a.sock'))
-    const mine = await listening(shimmed(), 'a.sock')
-    expect(node.address()).toBe(real().at('a.sock'))
-    expect(mine.address()).toBe('a.sock')
+    // In a folder: orivon.fs does not list the app's root itself.
+    nodeFs.mkdirSync(real().at('d'))
+    await fs.promises.mkdir('d')
+    const node = await listening(real(), real().at('d/a.sock'))
+    const mine = await listening(shimmed(), 'd/a.sock')
+    expect(node.address()).toBe(real().at('d/a.sock'))
+    expect(mine.address()).toBe('d/a.sock')
 
-    const nodeStat = nodeFs.statSync(real().at('a.sock'))
-    const mineStat = await fs.promises.stat('a.sock')
+    const nodeStat = nodeFs.statSync(real().at('d/a.sock'))
+    const mineStat = await fs.promises.stat('d/a.sock')
     expect([mineStat.isSocket(), mineStat.isFile(), mineStat.size]).toEqual([nodeStat.isSocket(), nodeStat.isFile(), nodeStat.size])
-    const [entry] = await fs.promises.readdir('.', { withFileTypes: true })
+    const [entry] = await fs.promises.readdir('d', { withFileTypes: true })
     expect([entry?.name, entry?.isSocket(), entry?.isFile()]).toEqual(['a.sock', true, false])
-    expect((await fs.promises.lstat('a.sock')).isSocket()).toBe(true)
+    expect((await fs.promises.lstat('d/a.sock')).isSocket()).toBe(true)
 
     await closed(node)
     await closed(mine)
-    expect(nodeFs.existsSync(real().at('a.sock'))).toBe(false)
-    await expect(fs.promises.stat('a.sock')).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(nodeFs.existsSync(real().at('d/a.sock'))).toBe(false)
+    await expect(fs.promises.stat('d/a.sock')).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('carries bytes both ways, ends both sides and names no address at either end, as Node does', async () => {
