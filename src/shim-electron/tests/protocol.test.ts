@@ -113,8 +113,8 @@ describe('protocol, as Electron answers', () => {
     expect(asked).toEqual(['/own'])
   })
 
-  it('any other member throws by name when called', () => {
-    const protocol = createProtocol() as unknown as Record<string, (...args: unknown[]) => unknown>
-    expect(() => protocol.notAMember!()).toThrow(expect.objectContaining({ name: 'ElectronShimError', api: 'protocol.notAMember' }))
+  it('a name Electron does not have is undefined, as on Electron', () => {
+    const protocol = createProtocol() as unknown as Record<string, unknown>
+    expect(protocol.notAMember).toBeUndefined()
   })
 })
