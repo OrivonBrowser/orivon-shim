@@ -114,7 +114,7 @@ describe('_http_server', () => {
     expect(httpServerNs._connectionListener).toBe(httpServer._connectionListener)
   })
 
-  it('reads a name Node\'s module lacks as undefined, as Node does', () => {
+  it('reads a name Node\'s module lacks as undefined, as in Node', () => {
     expect(read(httpServer, 'noSuchMember')).toBeUndefined()
   })
 })
@@ -130,7 +130,7 @@ describe('_http_common', () => {
     }
   })
 
-  it('reads a name Node\'s module lacks as undefined, as Node does', () => {
+  it('reads a name Node\'s module lacks as undefined, as in Node', () => {
     expect(read(httpCommon, 'noSuchMember')).toBeUndefined()
   })
 

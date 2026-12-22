@@ -199,6 +199,8 @@ export interface LoadTarget {
   preloads?: (() => readonly BundleRef[]) | undefined
   /** Whether the page runs the preload the build gave the app's windows. */
   readonly windowPreload?: (() => boolean) | undefined
+  /** Whether the page's preloads are not sandboxed. */
+  readonly nodeModules?: (() => boolean) | undefined
   /** Whether the page's scripts have none of Node's globals and no `orivon`. */
   readonly bare?: (() => boolean) | undefined
   /** Called just before `dom-ready` is emitted: what the parsed document says of itself comes first. */
@@ -362,6 +364,7 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
       try { target.starting?.() } catch (error) { env.report(error) }
       if (target.preloads !== undefined) page.preloads = target.preloads
       if (target.windowPreload?.() === false) page.windowPreload = false
+      if (target.nodeModules?.() === true) page.nodeModules = true
       if (target.bare?.() === true) page.bare = true
       page.release()
       await unlessGone(run, page.whenDomReady())

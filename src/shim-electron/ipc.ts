@@ -255,7 +255,11 @@ function joinSide (env: BusEnv, ipcMain: IpcMain, sender: WebContentsLike, realm
     }, failed)
   }
 
+  /** A destroyed window's page is gone in Electron: where its scripts still run here, main hears nothing more of them. */
+  const gone = (): boolean => (sender as { isDestroyed?: () => boolean }).isDestroyed?.() === true
+
   const sendSync = (channel: string, ...args: unknown[]): unknown => {
+    if (gone()) return undefined
     const { args: copies } = toMain({ args, ports: [] })
     for (let run = waiting.shift(); run !== undefined; run = waiting.shift()) run()
     const listeners = [...ipc.listeners(channel), ...ipcMain.listeners(channel)]
@@ -281,6 +285,7 @@ function joinSide (env: BusEnv, ipcMain: IpcMain, sender: WebContentsLike, realm
 
   const ipcRenderer: ElectronIpcRenderer = Object.assign(new EventEmitter(), {
     send (channel: string, ...args: unknown[]): void {
+      if (gone()) return
       const { args: copies } = toMain({ args, ports: [] })
       const run = (): void => { deliver('ipc-message', channel, mainEvent(sender, reply, []), copies) }
       if (!draggingNow()) { post(run); return }
@@ -289,11 +294,13 @@ function joinSide (env: BusEnv, ipcMain: IpcMain, sender: WebContentsLike, realm
       run()
     },
     async invoke (channel: string, ...args: unknown[]): Promise<unknown> {
+      if (gone()) return await new Promise(() => {})
       const { args: copies } = toMain({ args, ports: [] })
       return await new Promise((resolve, reject) => { post(() => { answerInvoke(channel, copies, resolve, reject) }) })
     },
     sendSync,
     postMessage (channel: string, message: unknown, transfer?: readonly MessagePort[]): void {
+      if (gone()) return
       const packet = toMain({ args: [message], ports: pagePorts(transfer) })
       post(() => { deliver(null, channel, mainEvent(sender, reply, packet.ports.map((port) => new MessagePortMain(port as MessagePort))), packet.args) })
     },

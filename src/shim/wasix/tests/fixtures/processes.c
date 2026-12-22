@@ -21,14 +21,26 @@ static void on_child(int s) { (void)s; chld_count++; }
 
 static void say(const char *what, int err) { printf("%s=%d\n", what, err); fflush(stdout); }
 
-static void status_of(const char *what, pid_t pid) {
-  int status = -1;
-  pid_t got = waitpid(pid, &status, 0);
-  if (got < 0) { printf("%s=wait errno %d\n", what, errno); fflush(stdout); return; }
+static void print_status(const char *what, int lost, int status) {
+  if (lost) { printf("%s=wait errno %d\n", what, lost); fflush(stdout); return; }
   if (WIFEXITED(status)) printf("%s=exit %d\n", what, WEXITSTATUS(status));
   else if (WIFSIGNALED(status)) printf("%s=signal %d\n", what, WTERMSIG(status));
   else printf("%s=status %d\n", what, status);
   fflush(stdout);
+}
+
+static void status_of(const char *what, pid_t pid) {
+  int status = -1;
+  int lost = waitpid(pid, &status, 0) < 0 ? errno : 0;
+  print_status(what, lost, status);
+}
+
+// For a child that prints: what the spawn answered is said once the child has ended, or their lines would race.
+static void spawned(const char *what, int err, pid_t pid) {
+  int status = -1;
+  int lost = waitpid(pid, &status, 0) < 0 ? errno : 0;
+  say(what, err);
+  print_status("child", lost, status);
 }
 
 static int spawn(pid_t *pid, const char *path, posix_spawn_file_actions_t *fa, char *const argv[], char *const envp[]) {
@@ -102,7 +114,8 @@ int main(int argc, char **argv) {
   if (!strcmp(mode, "args")) {
     char *av[] = {"x", "child", "args", "with\nnewline", "", "sp ace", NULL};
     pid_t pid;
-    say("spawn", spawn(&pid, self, NULL, av, environ)); status_of("child", pid);
+    int err = spawn(&pid, self, NULL, av, environ);
+    spawned("spawn", err, pid);
     execv(self, av);
     say("execv", errno);
     return 1;
@@ -140,7 +153,8 @@ int main(int argc, char **argv) {
     write_file("script.tmp", line);
     char *av[] = {"given", "tail", NULL};
     pid_t pid;
-    say("spawn", spawn(&pid, "./script.tmp", NULL, av, environ)); status_of("child", pid);
+    int err = spawn(&pid, "./script.tmp", NULL, av, environ);
+    spawned("spawn", err, pid);
     write_file("loop.tmp", "#!./loop.tmp\n");
     say("loop", spawn(&pid, "./loop.tmp", NULL, av, environ));
     return 0;
@@ -157,7 +171,8 @@ int main(int argc, char **argv) {
     setenv("PATH", paths, 1);
     char *av[] = {"tool", NULL};
     pid_t pid;
-    say("spawnp", posix_spawnp(&pid, "tool.tmp", NULL, NULL, av, environ)); status_of("child", pid);
+    int err = posix_spawnp(&pid, "tool.tmp", NULL, NULL, av, environ);
+    spawned("spawnp", err, pid);
     say("spawn-no-search", posix_spawn(&pid, "tool.tmp", NULL, NULL, av, environ));
     execvp("tool.tmp", av);
     say("execvp", errno);

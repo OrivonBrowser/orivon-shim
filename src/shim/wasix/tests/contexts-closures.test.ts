@@ -15,7 +15,7 @@ it('calls a closure in a thread that was running, one started after, and the thr
   expect(result).toEqual({
     code: 0,
     signal: null,
-    stdout: 'a thread already running: 22\nreflected there: 0 0 1 1\na thread started after: 11\nmade in a thread, called here: 23\n',
+    stdout: 'a thread already running: 22\nreflected there: 0 0 1 1\na thread started after: 11\nmade in a thread, called here: 23\nfreed elsewhere, used again: 1 1\n',
     stderr: ''
   })
 })

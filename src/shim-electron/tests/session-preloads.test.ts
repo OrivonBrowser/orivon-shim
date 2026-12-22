@@ -13,7 +13,8 @@ import type { BootConfig } from '../boot-contract.js'
 import { REAL_FACTORIES } from '../factories.js'
 import { startSharedRuntime } from '../runtime.js'
 import { createSession } from '../session.js'
-import { RUNTIME_GLOBAL, type ProcessLike } from '../seams.js'
+import { preloadFile, runPreloadFile } from '../preload-file.js'
+import { RUNTIME_GLOBAL, type ProcessLike, type RealmGlobal } from '../seams.js'
 import type { Orivon } from '../../contracts/capability-api.js'
 import { openPage, until, type HeldPage } from './support/held-page.js'
 import { realPage } from './support/real-page.js'
@@ -103,7 +104,8 @@ const { app, BrowserWindow, session } = require('electron')
 app.whenReady().then(() => {
   session.defaultSession.registerPreloadScript({ type: 'frame', id: 'one', filePath: '${APP}/first.js' })
   session.defaultSession.registerPreloadScript({ type: 'frame', filePath: '${APP}/second.js' })
-  try { session.defaultSession.registerPreloadScript({ type: 'frame', filePath: '${APP}/not-listed.js' }) } catch (error) { window.refused = error.message }
+  session.defaultSession.registerPreloadScript({ type: 'frame', filePath: '/home/data/late.js' })
+  session.defaultSession.registerPreloadScript({ type: 'frame', filePath: '/home/data/gone.js' })
   new BrowserWindow().loadFile('index.html')
 })`
 const mark = (name: string): string => `require('electron'); (window.__order ||= []).push('${name}')`
@@ -123,6 +125,8 @@ beforeAll(async () => {
     built[name] = result.outputFiles[0]!.text
   }
   await bundle('main', MAIN, 'main')
+  await bundle('windowed', `const { app, BrowserWindow } = require('electron')
+app.whenReady().then(() => { new BrowserWindow({ webPreferences: { preload: '/home/data/own.js', sandbox: false } }).loadFile('index.html') })`, 'main')
   for (const name of ['first', 'second', 'preload']) await bundle(name, mark(name), 'preload')
 }, 120_000)
 
@@ -139,29 +143,69 @@ function orivon (): Orivon {
   return { version: 0, app, fs } as unknown as Orivon
 }
 
-describe('an app whose main registers preload scripts', () => {
-  it('runs them in the window\'s page, in order, before its own preload', async () => {
-    const files = {
-      'orivon-electron/runtime.js': `startRuntime()
-;globalThis.${RUNTIME_GLOBAL}.runtime.define('path', { join: (...p) => p.join('/'), dirname: (f) => f })`,
-      'orivon-electron/main.js': built.main!,
-      'orivon-electron/preload.js': built.preload!,
-      'orivon-electron/first.js': built.first!,
-      'orivon-electron/second.js': built.second!,
-      'classic.js': "(window.__order ||= []).push('page')"
+// What the app wrote at run time, by path.
+const LATE = `#!/usr/bin/env node
+const { contextBridge } = require('electron')
+window.__order.push('late')
+window.__late = [typeof contextBridge.exposeInMainWorld, __filename, __dirname, typeof process.versions, require('events') !== undefined, module.exports === exports]
+try { require('fs') } catch (error) { window.__late.push(error.message) }`
+
+async function start (config: BootConfig, main: string, written: Record<string, string>, extra: Record<string, string> = {}): Promise<{ view: any, errors: string[] }> {
+  const files = {
+    'orivon-electron/runtime.js': `startRuntime()
+;globalThis.${RUNTIME_GLOBAL}.runtime.define('path', { join: (...p) => p.join('/'), dirname: (f) => f })
+;globalThis.${RUNTIME_GLOBAL}.runtime.define('fs', { readFileSync: readWritten })
+;globalThis.${RUNTIME_GLOBAL}.runtime.define('events', {})`,
+    'orivon-electron/main.js': main,
+    'orivon-electron/preload.js': built.preload!,
+    'classic.js': "(window.__order ||= []).push('page')",
+    ...extra
+  }
+  const held = await openPage({ html: '<!doctype html><script type="orivon/held" data-orivon-type="classic" src="classic.js"></script>', files })
+  pages.push(held)
+  held.global.orivon = orivon()
+  held.global.process = { version: 'v24.11.1', versions: { node: '24.11.1' }, argv: [], execPath: '/x', env: {}, platform: 'linux', nextTick: (run: () => void) => { queueMicrotask(run) } } as ProcessLike
+  const errors: string[] = []
+  const view = held.view as any
+  Object.assign(view, {
+    structuredClone,
+    startRuntime: () => { startSharedRuntime(REAL_FACTORIES, held.global) },
+    readWritten: (path: string) => {
+      const text = written[path]
+      if (text === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+      return new TextEncoder().encode(text)
     }
-    const held = await openPage({ html: '<!doctype html><script type="orivon/held" data-orivon-type="classic" src="classic.js"></script>', files })
-    pages.push(held)
-    held.global.orivon = orivon()
-    held.global.process = { version: 'v24.11.1', versions: { node: '24.11.1' }, argv: [], execPath: '/x', env: {}, platform: 'linux', nextTick: (run: () => void) => { queueMicrotask(run) } } as ProcessLike
-    Object.assign(held.view, { structuredClone, startRuntime: () => { startSharedRuntime(REAL_FACTORIES, held.global) } })
-    startBoot(held.global, CONFIG)
-    held.parsed()
-    held.loaded()
-    const view = held.view as unknown as { __order?: string[], refused?: string }
-    await until('the page\'s script', () => view.__order?.includes('page') === true)
-    expect(view.__order).toEqual(['first', 'second', 'preload', 'page'])
-    expect(view.refused).toContain('not-listed.js')
-    expect(view.refused).toContain('not one of the preload scripts the build listed')
+  })
+  held.global.console = { ...console, error: (...parts: unknown[]) => { errors.push(parts.map((part) => part instanceof Error ? part.message : String(part)).join(' ')) } }
+  startBoot(held.global, config)
+  held.parsed()
+  held.loaded()
+  await until('the page\'s script', () => view.__order?.includes('page') === true)
+  return { view, errors }
+}
+
+describe('an app whose main registers preload scripts', () => {
+  it('runs them in the window\'s page, in order, before its own preload, the ones written at run time among them', async () => {
+    const { view, errors } = await start(CONFIG, built.main!, { '/home/data/late.js': LATE }, {
+      'orivon-electron/first.js': built.first!,
+      'orivon-electron/second.js': built.second!
+    })
+    expect(view.__order).toEqual(['first', 'second', 'late', 'preload', 'page'])
+    expect(view.__late).toEqual(['function', '/home/data/late.js', '/home/data', 'object', true, true, "Cannot find module 'fs'"])
+    expect(errors.filter((line) => line.startsWith('Unable to load preload script'))).toEqual(['Unable to load preload script: /home/data/gone.js'])
+    expect(errors.join('\n')).toContain('not one of the preload scripts the build listed')
+  })
+
+  it('runs a window preload written at run time in the place of the build\'s, with Node\'s modules where it is not sandboxed', async () => {
+    const { view } = await start({ ...CONFIG, preloads: {} }, built.windowed!, { '/home/data/own.js': "(window.__order ||= []).push(typeof require('path').join)" })
+    expect(view.__order).toEqual(['function', 'page'])
+  })
+
+  it('says so where the page\'s policy refuses to evaluate the file, and the page goes on', async () => {
+    const errors: string[] = []
+    const global = { console: { error: (...parts: unknown[]) => { errors.push(parts.map(String).join(' ')) } }, eval: () => { throw new EvalError('refused') } } as unknown as RealmGlobal
+    runPreloadFile(global, preloadFile('/home/data/late.js', () => '1', ''), false)
+    expect(errors[0]).toBe('Unable to load preload script: /home/data/late.js')
+    expect(errors[1]).toContain('Content-Security-Policy')
   })
 })

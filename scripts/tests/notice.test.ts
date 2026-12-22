@@ -17,7 +17,7 @@ const OWN_HOLDERS = ['Davide Martinico']
  * Files that hold copies of other files' notices, built from the files a section covers (NOTICE says so): their
  * copyright lines are checked against NOTICE's text, and they need no section of their own.
  */
-const BUILT_FROM_COVERED_FILES = new Set(['src/shim/worker/runtime.generated.json'])
+const BUILT_FROM_COVERED_FILES = new Set(['src/shim/worker/runtime.generated.json', 'src/shim/worker/runtime-wasix.generated.json'])
 const TEXT_EXTENSIONS = new Set(['.ts', '.js', '.mjs', '.cjs', '.json', '.md', '.txt', '.zstd'])
 
 const squash = (text: string): string => text.replace(/\s+/g, ' ').trim()
@@ -111,6 +111,8 @@ describe('the notices of the third-party code the package ships', () => {
     for (const section of sections) {
       expect(section.covers.length, section.title).toBeGreaterThan(0)
       for (const cover of section.covers) expect(existsSync(join(ROOT, cover)), `${section.title} covers ${cover}, which the package does not hold`).toBe(true)
+      // Mozilla's root store states no copyright line: the notice its licence asks for is the whole text.
+      if (/^This Source Code Form is subject to the terms of the Mozilla Public\s+License, v\. 2\.0\./m.test(section.body)) continue
       expect(section.body, section.title).toMatch(/Copyright/)
       expect(section.body, section.title).toMatch(/Permission is hereby granted|Redistribution and use|Copying and\s+distribution of this file|Apache License\s+Version 2\.0/)
     }

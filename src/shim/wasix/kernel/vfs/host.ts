@@ -2,12 +2,12 @@
 // opens thousands of files waits for the broker's call budget, it never sees a refusal for it.
 
 import type { FileHandle, FileStat } from '../../../../contracts/handles.js'
-import { fsQueue, retryLimited } from '../../../limit-retry.js'
+import { fsQueue, retryLimitedInLine } from '../../../limit-retry.js'
 import type { WasiFs } from '../../../wasi/context.js'
 import { isErrno } from './errno.js'
 
 export async function ask<T> (run: () => Promise<T>): Promise<T> {
-  return await fsQueue(async () => await retryLimited(run))
+  return await fsQueue(async () => await retryLimitedInLine(run))
 }
 
 /** The entry at `key`, or undefined when nothing is there. */

@@ -136,6 +136,9 @@ describe.skipIf(!hasJspi)('runSpawn', () => {
 
   it('runs a component\'s jco output: stdin to stdout, a file through the page\'s orivon.fs, stderr, and its exit', async () => {
     const fixture = tourFixture()
+    // A Worker waits for the page to write the mark of a new first-level name (fs/root-index.ts). Page and Worker are one
+    // thread here, where that wait would never end: with a document the mark is written behind the call.
+    vi.stubGlobal('document', {})
     vi.stubGlobal('fetch', async (url: string) => {
       const core = fixture.cores.get(new URL(url).pathname.replace('/bin/tour.p2/', ''))
       return core === undefined ? new Response(null, { status: 404 }) : new Response(core as Uint8Array<ArrayBuffer>)

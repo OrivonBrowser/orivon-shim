@@ -53,8 +53,12 @@ export interface Guest {
   stackPointer?: WebAssembly.Global
   /** Puts a closure another thread prepared into this one's table. */
   onClosure?: (slot: number, closure: ClosureDescription) => void
+  /** Another thread freed a closure slot: the thread that reserved it may hand it out again. */
+  onClosureFree?: (slot: number) => void
   /** Records a closure this thread prepared, for every other thread; the types are read from the program's memory. */
   publishClosure?: (slot: number, backing: number, environment: number, argumentsAt: number, argumentCount: number, resultsAt: number, resultCount: number) => number
+  /** Records that this thread freed a slot it did not reserve, for the one that did. */
+  publishClosureFree?: (slot: number) => number
   /**
    * Set by a function that unwound the program's stack (`fork`, `setjmp`, `longjmp`): what to do once the entry function has
    * returned with its frames saved. The entry is called once more after it, to rewind.

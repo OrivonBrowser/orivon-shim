@@ -127,12 +127,13 @@ export const MEMBERS: readonly SupportRow[] = [
     'developer tools, which are the browser\'s, and `chrome.webRequest` does not hear the loads of elements.',
     'extensions run in the app\'s own pages only'),
   ...each('session')('partial', 'registerPreloadScript', 'A `frame` script runs in every window and view page of the session before the window\'s own ' +
-    'preload, in the order registered. Its file is one the build bundled, listed by its path as the app\'s processes are; another path is refused ' +
-    'by name, since a tab bundles nothing at run time. A `service-worker` script is refused: the browser loads a worker\'s script itself and ' +
+    'preload, in the order registered. A file the build listed runs as its bundle. Any other is read from the app\'s own files as each page ' +
+    'loads and runs as CommonJS, with `require` of `electron` and, out of the sandbox, of Node\'s modules; a page whose own policy leaves ' +
+    '`\'unsafe-eval\'` out runs none of it, and a missing file is reported in the page\'s console in Electron\'s words. A `service-worker` script is refused: the browser loads a worker\'s script itself and ' +
     'it never passes through the shim, and the shim starts no worker for a scheme the app serves with `allowServiceWorkers`.',
-    'frame scripts the build listed; no service-worker scripts'),
+    'an unlisted file is evaluated; no service-worker scripts'),
   ...each('session')('different', 'unregisterPreloadScript getPreloadScripts setPreloads getPreloads', 'As Electron\'s, over the session\'s list; ' +
-    '`setPreloads` replaces the `frame` scripts, and refuses a path as `registerPreloadScript` does.', 'the session\'s preload list'),
+    '`setPreloads` replaces the `frame` scripts, and takes a path as `registerPreloadScript` does.', 'the session\'s preload list'),
   ...each('session')('different', 'addWordToSpellCheckerDictionary removeWordFromSpellCheckerDictionary listWordsInSpellCheckerDictionary',
     'The words of a persistent session are kept in the app\'s private files and listed back after a restart; a session kept in memory takes ' +
     'none, as in Electron. The browser\'s spell checker learns none of them.', 'kept; the browser learns no word'),

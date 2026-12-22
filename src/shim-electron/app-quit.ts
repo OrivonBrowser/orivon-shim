@@ -7,7 +7,7 @@
 // window or browser that is closed runs no script at all, so none of these fire then.
 
 import type { EventEmitter } from './emitter.js'
-import { drawQuit, keepQuit } from './quit-screen.js'
+import { clearQuit, drawQuit, keepQuit } from './quit-screen.js'
 import type { BrowserWindowLike, RealmGlobal } from './seams.js'
 import { ASK_PAGE, askedByShim } from './unload-ask.js'
 import { electronEvent } from './window-load.js'
@@ -33,8 +33,10 @@ export interface AppQuit {
   quit (): void
   exit (code?: number): void
   relaunch (): void
+  /** A window was made: one opened after the last closed takes the place of the screen that said so. */
+  windowOpened (): void
   /** A window was destroyed. */
-  windowClosed (window: QuitWindow): void
+  windowClosed (): void
 }
 
 /** How long after `quit` the page ends: what the app started in its last listeners gets to leave. */
@@ -140,7 +142,9 @@ export function createAppQuit (deps: AppQuitDeps): AppQuit {
       return true
     }
   }
+  let saidClosed = false
   const sayClosed = (): void => {
+    saidClosed = true
     if (view.document !== undefined) drawQuit(view.document, { title: `${deps.name()} closed its window.`, button: 'Reload', press: reload })
   }
 
@@ -224,11 +228,15 @@ export function createAppQuit (deps: AppQuitDeps): AppQuit {
     quit,
     exit,
     relaunch: () => { relaunching = true },
-    windowClosed: (window) => {
-      if (quitting || ended) return
-      // The first window is the tab, which stays: it shows that the app closed it.
-      if (window.id === 1) sayClosed()
-      if (live().length > 0) return
+    windowOpened: () => {
+      if (!saidClosed || ended) return
+      saidClosed = false
+      if (view.document !== undefined) clearQuit(view.document)
+    },
+    windowClosed: () => {
+      if (quitting || ended || live().length > 0) return
+      // The tab stays: it shows that the app has no window left.
+      sayClosed()
       if (deps.app().listenerCount('window-all-closed') > 0) emit('window-all-closed')
       else quit()
     }

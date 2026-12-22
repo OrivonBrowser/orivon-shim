@@ -133,6 +133,9 @@ const LINES: readonly string[] = [
   'cd nowhere; echo $?', 'cd nowhere', 'set -e; cd nowhere; echo never', 'cat < nothing; echo $?', 'echo a |', 'echo a &&', 'echo a a | tr " " "\n" | uniq -c'
 ]
 
+/** Whether this machine's tools are GNU coreutils, whose words the shell answers: some Linux systems ship a rewrite that words its errors otherwise. */
+const GNU = /GNU coreutils/.test(spawnSync('ls', ['--version'], { encoding: 'utf8' }).stdout)
+const GNU_WORDS = new Set(['env --bogus; echo $?', 'env -u; echo $?', 'env -z; echo $?', 'env A=1 nosuch; echo $?', 'ls --bogus; echo $?'])
 /** Lines whose error words the engine cannot give as `dash` does: these compare what is written out and the status alone. */
 const OWN_WORDS = new Set<string>(['if true; then'])
 
@@ -243,7 +246,7 @@ describe('exec beside /bin/sh', () => {
     const node = realShell(line, folder)
     const ours = await shim(line)
     const expected = { stdout: node.stdout, stderr: node.stderr, code: node.status ?? 0 }
-    if (OWN_WORDS.has(line)) expect({ ...ours, stderr: '' }).toEqual({ ...expected, stderr: '' })
+    if (OWN_WORDS.has(line) || (!GNU && GNU_WORDS.has(line))) expect({ ...ours, stderr: '' }).toEqual({ ...expected, stderr: '' })
     else expect(ours, line).toEqual(expected)
     // tar archives carry times, so they are compared by name alone.
     const listed = (entries: string[]): string[] => entries.map((entry) => entry.replace(/^(.*\.(?:tar|tgz))=.*$/, '$1'))
