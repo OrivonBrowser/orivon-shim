@@ -57,7 +57,9 @@ async function shared (name: string, source: string, role: BundleRole): Promise<
   mkdirSync(root, { recursive: true })
   writeFileSync(join(root, 'entry.js'), source)
   const built = await esbuild.build({ entryPoints: [join(root, 'entry.js')], absWorkingDir: root, bundle: true, platform: 'node', format: 'iife', write: false, metafile: true, logLevel: 'silent', plugins: [orivonShimPlugin({ modules: 'shared', role })] })
-  expect(Object.keys(built.metafile.inputs).filter((input) => input !== 'entry.js' && !input.startsWith('orivon-shim-'))).toEqual([])
+  expect(Object.keys(built.metafile.inputs).filter((input) => input !== 'entry.js' && !input.startsWith('orivon-shim-')
+    // The wait before a held program (sync-hold.ts) is put in each bundle and imports nothing of the shim.
+    && !input.endsWith('src/shim/fs/sync-hold.ts'))).toEqual([])
   return built.outputFiles[0]?.text ?? ''
 }
 
