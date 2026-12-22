@@ -1,7 +1,7 @@
 // `orivon.net.connectSecure` and `listenSecure` over real `node:tls` on loopback, as ../../../tests/support/real-tcp-*.ts
 // give `connect` and `listen`: the handshake happens here, and the shim sees the plaintext streams and what it established.
 
-import { connect as connectReal, createServer as createRealServer, type TLSSocket } from 'node:tls'
+import { connect as connectReal, createServer as createRealServer, type ConnectionOptions, type TLSSocket } from 'node:tls'
 import type { TcpServer, TcpSocket } from '../../../../contracts/handles.js'
 
 function socketOf (raw: TLSSocket): TcpSocket {
@@ -52,10 +52,12 @@ function handshakeOf (raw: TLSSocket): object {
 }
 
 export async function connectSecureViaReal (options: { host: string, port: number, ca?: string | string[], rejectUnauthorized?: boolean, servername?: string, alpnProtocols?: string[] }): Promise<TcpSocket> {
-  const raw = connectReal({
+  // `allowHalfOpen` is a socket option `tls.connect` passes on and its types leave out.
+  const asked: ConnectionOptions & { allowHalfOpen: boolean } = {
     host: options.host, port: options.port, allowHalfOpen: true, ca: options.ca, rejectUnauthorized: options.rejectUnauthorized ?? true,
     servername: options.servername, ALPNProtocols: options.alpnProtocols
-  })
+  }
+  const raw = connectReal(asked)
   await new Promise<void>((resolve, reject) => {
     raw.once('secureConnect', resolve)
     raw.once('error', reject)
