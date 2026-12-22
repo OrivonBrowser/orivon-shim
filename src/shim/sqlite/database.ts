@@ -14,7 +14,7 @@ import { applyChangesetTo, createSessionOn, deleteSessionsOf, type Session } fro
 import { constructCallRequired, exposeMethods, illegalInvocation, nativeConstructor } from './shape.js'
 import { createTagStore, type SQLTagStore } from './tagstore.js'
 import { checkCStack } from './stack.js'
-import { failureOf, finalizeStatement, prepareStatement, type DatabaseState, type StatementSync, tidyLogs } from './statement.js'
+import { failureOf, finalizeStatement, prepareStatement, type DatabaseState, type StatementSync } from './statement.js'
 
 export interface DatabaseSyncOptions {
   open?: boolean
@@ -275,7 +275,6 @@ class DatabaseSyncClass {
     checkCStack(state.sqlite3)
     state.thrown = undefined
     if (state.sqlite3.capi.sqlite3_exec(state.pointer, sql, 0, 0, 0) !== 0) throw failureOf(state)
-    tidyLogs(state)
   }
 
   prepare (sql: string): StatementSync {

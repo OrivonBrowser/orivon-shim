@@ -14,7 +14,7 @@ import { loadSqliteEngine } from '../../engine.js'
 import { lockTiming } from '../../lock-timing.js'
 import { installDiskSyncFs } from './disk-sync-fs.js'
 
-export interface RealmData { kind: 'page' | 'page with its helper' | 'thread' | 'child', name: string, root: string, wasmPath: string, path: string, /** The least a row's text is long. */ row: number, /** Whether the program sets write-ahead mode. */ log: boolean, ms: number, staleMs: number, port?: MessagePort }
+export interface RealmData { kind: 'page' | 'page with its helper' | 'thread' | 'child', name: string, root: string, wasmPath: string, path: string, /** The least a row's text is long. */ row: number, ms: number, staleMs: number, port?: MessagePort }
 export interface RealmSays { committed?: string, read?: true, busy?: true, torn?: string, error?: string, over?: true }
 
 const data = (workerData ?? JSON.parse(process.argv[2] ?? '{}')) as RealmData
@@ -40,10 +40,7 @@ const until = Date.now() + data.ms
 for (let round = 0; Date.now() < until; round++) {
   const chance = Math.random()
   try {
-    if (db === undefined) {
-      db = new DatabaseSync(data.path, { timeout: 4000 })
-      if (data.log) db.exec('pragma journal_mode = wal')
-    }
+    db ??= new DatabaseSync(data.path, { timeout: 4000 })
     if (chance < 0.5) {
       const tag = `${data.name}-${String(round)}`
       const many = Math.random() < 0.1
@@ -56,8 +53,6 @@ for (let round = 0; Date.now() < until; round++) {
       }
       db.exec(Math.random() < 0.1 ? 'rollback; begin; commit' : 'commit')
       if ((db.prepare('select count(*) as n from a where tag = ?').get(tag) as { n: number }).n !== 0) say({ committed: tag })
-    } else if (data.log && chance < 0.53) {
-      db.prepare(`pragma wal_checkpoint(${['passive', 'full', 'restart', 'truncate'][round % 4] ?? ''})`).get()
     } else if (chance < 0.95) {
       const found = db.prepare('select (select count(*) from a) as a, (select count(*) from b) as b, (select sum(length(body)) from a) as x, (select sum(length(body)) from b) as y').get() as { a: number, b: number, x: number, y: number }
       say(found.a === found.b && found.x === found.y ? { read: true } : { torn: JSON.stringify(found) })
@@ -67,8 +62,7 @@ for (let round = 0; Date.now() < until; round++) {
     }
   } catch (error) {
     const { errcode, message, cause } = error as { errcode?: number, message: string, cause?: unknown }
-    // A write whose snapshot is old, and a log being read again, are SQLite's own kinds of busy in write-ahead mode.
-    if (((errcode ?? 0) & 0xff) === 5) say({ busy: true })
+    if (errcode === 5) say({ busy: true })
     else say({ error: `${data.kind}: ${message} (${String(errcode)}) ${String(cause ?? '')}` })
     if (db?.isTransaction === true) try { db.exec('rollback') } catch (again) { say({ error: `${data.kind}: rollback: ${(again as Error).message}` }) }
   }

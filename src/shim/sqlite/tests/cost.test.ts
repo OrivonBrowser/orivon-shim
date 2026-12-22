@@ -65,23 +65,6 @@ describe('the cost of a statement, in synchronous file calls', () => {
     }
   })
 
-  it('in write-ahead mode, one committed INSERT and a SELECT on a warm cache', () => {
-    const db = seeded()
-    db.exec('pragma journal_mode = wal')
-    db.prepare(INSERT).run('n', '#c', 999, 'message', 'warm')
-    const select = db.prepare('select msg from messages where network = ? and channel = ? and time = ?')
-    fs.calls.length = 0
-    db.prepare(INSERT).run('n', '#c', 999, 'message', 'hello')
-    expect(tally(fs.calls)).toEqual({ write: 7, read: 3, rename: 2, sync: 1 })
-    // The writers' mutex taken and given back.
-    expect(byPath(fs.calls)).toBe(2)
-    select.get('n', '#c', 150)
-    fs.calls.length = 0
-    select.get('n', '#c', 150)
-    expect(fs.calls).toEqual(['write', 'read', 'write'])
-    db.close()
-  })
-
   it('one committed INSERT with the connection\'s locking mode exclusive', () => {
     const db = seeded()
     db.exec('pragma locking_mode = exclusive')

@@ -7,11 +7,8 @@
 // acknowledged is there at the end, no snapshot is torn, and the only error is
 // "database is locked".
 
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { DatabaseSync as NodeDatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SyncOrivonFs } from '../../fs/sync-orivon.js'
 import { createMemorySyncFs, type MemorySyncFs } from './support/memory-sync-fs.js'
@@ -179,11 +176,6 @@ function snapshot (db: Database): { n: number, total: number } | undefined {
   }
 }
 
-const copyBack = (realm: Realm, how: string): void => {
-  const db = realm.open()
-  try { realm.run(() => { db.prepare(`pragma wal_checkpoint(${how})`).get() }) } catch (error) { refused(error) }
-}
-
 const WORK: Record<string, Work> = {
   write: (realm) => { const db = realm.open(); realm.run(() => { transaction(db, 'begin immediate') }) },
   'read, then write': (realm) => { const db = realm.open(); realm.run(() => { transaction(db, 'begin; select * from t') }) },
@@ -192,11 +184,7 @@ const WORK: Record<string, Work> = {
     if (found !== undefined) expect(found.n).toBe(found.total)
   },
   'open, write and close': (realm) => { realm.close(); WORK['write']!(realm); realm.close() },
-  close: (realm) => { realm.close() },
-  // The answer says whether it could, which is no error.
-  checkpoint: (realm) => { copyBack(realm, 'passive') },
-  'checkpoint and restart': (realm) => { copyBack(realm, 'restart') },
-  'checkpoint and truncate': (realm) => { copyBack(realm, 'truncate') }
+  close: (realm) => { realm.close() }
 }
 
 const whole = (realm: Realm, where: string): void => {
@@ -215,13 +203,8 @@ const emptied = (realm: Realm): void => {
 }
 
 const KINDS: ReadonlyArray<[Kind, Kind]> = [['thread', 'thread'], ['page', 'thread'], ['thread', 'page'], ['page', 'page']]
-/** A page that holds its database whole keeps no write-ahead log. */
-const PAIRS: ReadonlyArray<[Kind, Kind, string]> = [...KINDS.map(([a, b]): [Kind, Kind, string] => [a, b, 'a journal']), ['thread', 'thread', 'a write-ahead log']]
-const COPIES = ['checkpoint', 'checkpoint and restart', 'checkpoint and truncate']
 const FIRST = ['write', 'read, then write', 'read', 'open, write and close', 'close']
 const SECOND = ['write', 'read', 'open, write and close']
-const ofBoth = (mode: string, work: string[]): string[] => mode === 'a journal' ? work : [...work, ...COPIES]
-const schemaIn = (mode: string): string => mode === 'a journal' ? SCHEMA : `pragma journal_mode = wal; ${SCHEMA}`
 
 /** Runs `first` in `a`, and `overtake` before its k-th call, for each k until `first` makes fewer. */
 function atEveryCall (prepare: () => void, a: () => Realm, first: string, overtake: () => void, check: (where: string) => void): number {
@@ -245,14 +228,6 @@ function atEveryCall (prepare: () => void, a: () => Realm, first: string, overta
     check(`${first}, overtaken at call ${String(k)}`)
     if (!done) return k
   }
-}
-
-/** Keeps a log short, which grows by each write here: every other time it is left with frames that are copied already. */
-let rounds = 0
-const trimmed = (mode: string, realm: Realm): void => {
-  if (mode === 'a journal' || ++rounds % 5 !== 0) return
-  copyBack(realm, rounds % 2 === 0 ? 'truncate' : 'passive')
-  WORK['write']!(realm)
 }
 
 const attempt = (realm: Realm, sql: string): unknown => realm.run(() => {
@@ -303,6 +278,31 @@ describe.each(KINDS)('a %s beside a %s', (one, two) => {
       expect(a.run(() => a.open().prepare('select body from t').all())).toEqual([{ body: 'a' }])
     }
   })
+
+  it('a write-ahead log is one realm\'s until it closes the database', async () => {
+    const [a, b] = [await realm(one), await realm(two)]
+    expect(attempt(a, SCHEMA)).toBe('done')
+    expect(attempt(b, 'select * from t')).toBe('done')
+    const { journal_mode: mode } = a.run(() => a.open().prepare('pragma journal_mode = wal').get()) as { journal_mode: string }
+    // A page that holds the database whole keeps no log.
+    expect(mode).toBe(one === 'thread' ? 'wal' : 'delete')
+    if (mode !== 'wal') return
+    expect(attempt(a, "insert into t (body) values ('a')")).toBe('done')
+    expect(attempt(b, "insert into t (body) values ('b')")).toEqual(LOCKED)
+    a.close()
+    b.close()
+    if (two !== 'thread') return
+    expect(attempt(b, "insert into t (body) values ('b')")).toBe('done')
+    expect(attempt(a, 'select * from t')).toEqual(LOCKED)
+    b.close()
+    expect(a.run(() => a.open().prepare('select body from t').all())).toEqual([{ body: 'a' }, { body: 'b' }])
+    // The index one realm made of a log is not one of the log another made since.
+    for (const [realm, body] of [[a, 'c'], [b, 'd'], [a, 'e'], [b, 'f']] as const) {
+      expect(attempt(realm, `pragma journal_mode = wal; insert into t (body) values ('${body}')`)).toBe('done')
+      expect(attempt(realm, 'pragma journal_mode = delete; select * from t')).toBe('done')
+    }
+    expect(a.run(() => a.open().prepare('select group_concat(body, \'\') as all_of_it from t').get())).toEqual({ all_of_it: 'abcdef' })
+  })
 })
 
 it('a page that holds the database whole is told by name when another realm has made it larger than it can hold', async () => {
@@ -315,197 +315,17 @@ it('a page that holds the database whole is told by name when another realm has 
   expect(thread.run(() => thread.open().prepare('select body from t').all())).toEqual([{ body: 'p' }])
 })
 
-/** The rows' texts in one string, or the error. */
-const bodies = (realm: Realm): unknown => realm.run(() => {
-  try {
-    return (realm.open().prepare("select group_concat(body, '') as all_of_it from (select body from t order by id)").get() as { all_of_it: string }).all_of_it
-  } catch (error) {
-    const { message, errcode } = error as { message: string, errcode?: number }
-    return { message, errcode }
-  }
-})
-const add = (realm: Realm, body: string): unknown => attempt(realm, `insert into t (body) values ('${body}')`)
-/** What `PRAGMA wal_checkpoint` answers: whether something kept it from finishing. */
-const checkpoint = (realm: Realm, how: string): unknown => realm.run(() => (realm.open().prepare(`pragma wal_checkpoint(${how})`).get() as { busy: number }).busy)
-
-/** What two connections are asked in turn, the second one's statements marked. */
-const IN_TURN = [
-  [1, SCHEMA], [0, 'pragma journal_mode = wal'], [1, 'pragma journal_mode'], [0, "insert into t (body) values ('a')"], [1, 'select * from t'],
-  [1, "insert into t (body) values ('b')"], [0, 'select * from t'],
-  // A reader keeps what it reads, and its write comes too late.
-  [1, 'begin'], [1, 'select * from t'], [0, "insert into t (body) values ('c')"], [1, 'select * from t'],
-  [0, 'pragma wal_checkpoint(truncate)'], [0, 'pragma wal_checkpoint(restart)'], [1, "insert into t (body) values ('late')"], [1, 'commit'], [1, 'select * from t'],
-  // One writer at a time, beside readers.
-  [0, 'begin immediate'], [0, "insert into t (body) values ('d')"], [1, 'select * from t'], [1, 'begin immediate'], [1, "insert into t (body) values ('e')"], [1, 'pragma wal_checkpoint'],
-  [0, 'commit'], [1, 'select * from t'], [1, 'begin; delete from t; rollback'], [0, 'select * from t'],
-  [0, 'pragma wal_checkpoint(truncate)'], [1, 'pragma wal_checkpoint(full)'], [1, "insert into t (body) values ('f')"], [0, 'select * from t'],
-  [0, 'pragma journal_mode = delete'], [1, 'pragma journal_mode'], [0, 'vacuum'], [1, 'select count(*) as n from t']
-] as const
-type Sql = Pick<Database, 'exec' | 'prepare'>
-const answers = (ask: (which: 0 | 1, work: (db: Sql) => unknown) => unknown): unknown[] => IN_TURN.map(([which, sql]) => ask(which, (db) => {
-  try {
-    // How much of the log a checkpoint could copy is not compared: a realm copies nothing while another reads or writes.
-    if (sql.startsWith('pragma wal_checkpoint')) return { sql, answered: db.prepare(sql).all().length }
-    if (/^(?:select|pragma)/.test(sql)) return { sql, rows: db.prepare(sql).all() }
-    db.exec(sql)
-    return { sql }
-  } catch (error) {
-    const { message, errcode } = error as { message: string, errcode?: number }
-    return { sql, message, errcode }
-  }
-}))
-
-describe('a write-ahead log set by one realm', () => {
-  it('gives two realms the rows and the errors that two connections have in Node', async () => {
-    const [a, b] = [await realm('thread'), await realm('thread')]
-    const scratch = mkdtempSync(join(tmpdir(), 'orivon-sqlite-wal-'))
-    const [first, second] = [new NodeDatabaseSync(join(scratch, DB)), new NodeDatabaseSync(join(scratch, DB))]
-    try {
-      const mine = answers((which, work) => { const own = which === 0 ? a : b; return own.run(() => work(own.open())) })
-      expect(JSON.parse(JSON.stringify(mine))).toEqual(JSON.parse(JSON.stringify(answers((which, work) => work((which === 0 ? first : second) as unknown as Sql)))))
-    } finally {
-      first.close()
-      second.close()
-      rmSync(scratch, { recursive: true, force: true })
-    }
-  })
-
-  const both = async (): Promise<[Realm, Realm]> => {
-    const [a, b] = [await realm('thread'), await realm('thread')]
-    expect(attempt(b, SCHEMA)).toBe('done')
-    expect(attempt(a, "pragma journal_mode = wal; insert into t (body) values ('a')")).toBe('done')
-    return [a, b]
-  }
-
-  it('is read and written by the other, which had the database open before', async () => {
-    const [a, b] = await both()
-    expect(bodies(b)).toBe('a')
-    expect(add(b, 'b')).toBe('done')
-    expect(bodies(a)).toBe('ab')
-    expect(add(a, 'c')).toBe('done')
-    expect(add(b, 'd')).toBe('done')
-    expect([bodies(a), bodies(b)]).toEqual(['abcd', 'abcd'])
-    a.close()
-    expect(add(b, 'e')).toBe('done')
-    expect(bodies(a)).toBe('abcde')
-    a.close()
-    b.close()
-    expect([...disk.files.keys()]).toEqual([DB])
-    // As beside another process: the mode is changed by the only connection.
-    expect([bodies(a), bodies(b)]).toEqual(['abcde', 'abcde'])
-    expect(attempt(a, 'pragma journal_mode = delete')).toEqual(LOCKED)
-    b.close()
-    expect(attempt(a, 'pragma journal_mode = delete')).toBe('done')
-    expect(attempt(b, "pragma journal_mode = wal; insert into t (body) values ('f')")).toBe('done')
-    expect([bodies(a), bodies(b)]).toEqual(['abcdef', 'abcdef'])
-  })
-
-  it('is out of reach of a page that holds the database whole, until the journal mode is another', async () => {
-    const [a, b] = await both()
-    const page = await realm('page')
-    for (const refused of [bodies(page), add(page, 'p')] as Array<{ message: string }>) expect(refused.message).toContain('is in write-ahead log mode and the page\'s synchronous helper is not running')
-    expect(add(a, 'b')).toBe('done')
-    page.close()
-    b.close()
-    expect(attempt(a, 'pragma journal_mode = delete')).toBe('done')
-    expect([bodies(page), add(page, 'p'), bodies(a)]).toEqual(['ab', 'done', 'abp'])
-  })
-
-  it('keeps what a transaction reads while the other commits, and a checkpoint gives up with no error', async () => {
-    const [a, b] = await both()
-    expect(attempt(b, 'begin; select * from t')).toBe('done')
-    for (let i = 0; i < 40; i++) expect(add(a, 'x')).toBe('done')
-    expect(bodies(b)).toBe('a')
-    for (const how of ['passive', 'full', 'restart', 'truncate']) expect({ how, busy: checkpoint(a, how) }).toEqual({ how, busy: how === 'passive' ? 0 : 1 })
-    expect(add(a, 'y')).toBe('done')
-    // As in one realm: what it read is not the last any more.
-    expect(add(b, 'z')).toEqual({ message: 'database is locked', errcode: 517 })
-    expect([bodies(b), attempt(b, 'commit')]).toEqual(['a', 'done'])
-    expect(checkpoint(a, 'truncate')).toBe(0)
-    expect(bodies(b)).toBe(`a${'x'.repeat(40)}y`)
-  })
-
-  it('is started again by a long transaction beside readers', async () => {
-    const [a, b] = await both()
-    // Copied into the database, and left where it is: nobody else had it open.
-    expect(checkpoint(a, 'passive')).toBe(0)
-    expect(bodies(b)).toBe('a')
-    expect(attempt(a, "begin immediate; insert into t (body) values ('b')")).toBe('done')
-    expect(bodies(b)).toBe('a')
-    expect(attempt(a, 'rollback')).toBe('done')
-    expect([bodies(b), add(b, 'c'), bodies(a), add(a, 'd'), bodies(b)]).toEqual(['a', 'done', 'ac', 'done', 'acd'])
-  })
-
-  it('is one log for two connections of a realm beside another realm', async () => {
-    const [a, b] = await both()
-    const second = Object.assign(new Realm('thread', a.DatabaseSync, a.orivon), { token: a.token })
-    const all = [a, b, second]
-    let sum = 'a'
-    for (let round = 0; round < 60; round++) {
-      const body = String.fromCharCode(98 + round % 24)
-      expect(add(all[round % 3]!, body)).toBe('done')
-      sum += body
-      expect({ round, read: all.map(bodies) }).toEqual({ round, read: [sum, sum, sum] })
-      if (round % 7 === 6) expect(checkpoint(all[round % 2]!, ['passive', 'full', 'restart', 'truncate'][round % 4]!)).toBe(0)
-    }
-    // One of them reading keeps the log for all.
-    expect(attempt(second, 'begin; select * from t')).toBe('done')
-    expect([add(b, 'x'), add(a, 'y'), checkpoint(b, 'truncate'), checkpoint(a, 'truncate')]).toEqual(['done', 'done', 1, 1])
-    expect([bodies(second), attempt(second, 'commit'), checkpoint(b, 'truncate')]).toEqual([sum, 'done', 0])
-    expect(all.map(bodies)).toEqual([`${sum}xy`, `${sum}xy`, `${sum}xy`])
-    for (const each of all) each.close()
-    expect([...disk.files.keys()]).toEqual([DB])
-  })
-
-  it('is written again after a commit cut short, which nobody reads', async () => {
-    const [a, b] = await both()
-    expect(add(a, 'b')).toBe('done')
-    const log = disk.files.get(`${DB}-wal`)!
-    const before = log.length
-    expect(add(a, 'torn')).toBe('done')
-    // Killed before the end of its page was in the file.
-    a.dead = true
-    log.length = before + 4000
-    skew += ASLEEP_MS
-    expect(bodies(b)).toBe('ab')
-    const c = await realm('thread')
-    expect(add(b, 'c')).toBe('done')
-    expect([bodies(b), bodies(c)]).toEqual(['abc', 'abc'])
-    expect(checkpoint(c, 'truncate')).toBe(0)
-    expect(add(c, 'd')).toBe('done')
-    expect([bodies(b), bodies(c)]).toEqual(['abcd', 'abcd'])
-    a.buried()
-  })
-
-  it.each(['begin; select * from t', "begin immediate; insert into t (body) values ('lost')"])('started again while the other slept after "%s" is not written by it', async (begun) => {
-    const [a, b] = await both()
-    expect(bodies(b)).toBe('a')
-    expect(attempt(a, begun)).toBe('done')
-    expect(checkpoint(b, 'truncate')).toBe(1)
-    skew += ASLEEP_MS
-    expect(checkpoint(b, 'truncate')).toBe(0)
-    expect(add(b, 'b')).toBe('done')
-    const before = disk.contents(`${DB}-wal`)
-    expect(attempt(a, "insert into t (body) values ('late'); commit")).toMatchObject({ message: 'disk I/O error' })
-    expect(disk.contents(`${DB}-wal`)).toEqual(before)
-    a.close()
-    expect([bodies(b), bodies(a)]).toEqual(['ab', 'ab'])
-    expect(add(a, 'c')).toBe('done')
-    expect(bodies(b)).toBe('abc')
-  })
-})
-
-describe.each(PAIRS)('a %s overtaken by a %s, with %s', (one, two, mode) => {
+describe.each(KINDS)('a %s overtaken by a %s', (one, two) => {
   it('at any file call, loses nothing and tears nothing', async () => {
     const [a, b] = [await realm(one), await realm(two)]
-    a.run(() => { a.open().exec(schemaIn(mode)) })
-    for (const first of ofBoth(mode, FIRST)) {
-      for (const second of ofBoth(mode, SECOND)) {
-        const calls = atEveryCall(() => { a.open(); b.open(); trimmed(mode, b) }, () => a, first, () => { WORK[second]!(b) }, (where) => {
+    a.run(() => { a.open().exec(SCHEMA) })
+    for (const first of FIRST) {
+      for (const second of SECOND) {
+        const calls = atEveryCall(() => { a.open(); b.open() }, () => a, first, () => { WORK[second]!(b) }, (where) => {
           whole(b, `${where} by ${second}`)
           whole(a, `${where} by ${second}`)
         })
-        expect(calls).toBeGreaterThan(first === 'close' ? 0 : mode === 'a journal' ? 3 : 1)
+        expect(calls).toBeGreaterThan(first === 'close' ? 0 : 3)
         emptied(b)
       }
     }
@@ -516,10 +336,10 @@ describe.each(PAIRS)('a %s overtaken by a %s, with %s', (one, two, mode) => {
 
   it('asleep for a minute at any file call, writes nothing of what it had begun', async () => {
     const [a, b] = [await realm(one), await realm(two)]
-    a.run(() => { a.open().exec(schemaIn(mode)) })
-    for (const first of ofBoth(mode, FIRST)) {
-      for (const second of ofBoth(mode, SECOND)) {
-        atEveryCall(() => { a.open(); b.open(); trimmed(mode, b); WORK['read']!(a) }, () => a, first, () => {
+    a.run(() => { a.open().exec(SCHEMA) })
+    for (const first of FIRST) {
+      for (const second of SECOND) {
+        atEveryCall(() => { a.open(); b.open(); WORK['read']!(a) }, () => a, first, () => {
           skew += ASLEEP_MS
           const own = allowed
           allowed = [5]
@@ -539,8 +359,8 @@ describe.each(PAIRS)('a %s overtaken by a %s, with %s', (one, two, mode) => {
 
   it('killed at any file call, leaves what was committed', async () => {
     const [a, b] = [await realm(one), await realm(two)]
-    b.run(() => { b.open().exec(schemaIn(mode)) })
-    for (const first of ofBoth(mode, ['write', 'open, write and close'])) {
+    b.run(() => { b.open().exec(SCHEMA) })
+    for (const first of ['write', 'open, write and close']) {
       for (let k = 0, over = false; !over; k++) {
         if (k > 500) throw new Error(`${first} makes no end of calls`)
         disk.calls.length = 0
@@ -555,12 +375,6 @@ describe.each(PAIRS)('a %s overtaken by a %s, with %s', (one, two, mode) => {
         a.dead = true
         skew += ASLEEP_MS
         whole(b, `${first}, killed at call ${String(k)}`)
-        if (mode !== 'a journal') {
-          // It reads the log again once it has the dead writer's lock: what it read before may not be all of it, and SQLite says "busy", once.
-          allowed = [5]
-          WORK['write']!(b)
-          allowed = []
-        }
         WORK['write']!(b)
         whole(b, `${first}, killed at call ${String(k)}, then a write`)
         a.buried()
