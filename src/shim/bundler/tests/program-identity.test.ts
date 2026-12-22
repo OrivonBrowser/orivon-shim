@@ -145,7 +145,7 @@ describe('the program identity step', () => {
     const after = (boot: string): unknown => runBundles(dir, [{ text: boot, format: 'iife' }, { text: built.outputFiles[0]!.text, format: 'iife' }], 'none').out
     const said = (script: string, beside: string): unknown[] => [script, script, script, `${beside}a.wasm`, `${beside}b`, 'node:fs', '/orivon/app/main.mjs', '/orivon/app', true, null]
     expect(after("globalThis.document = { currentScript: { src: 'https://app.test/js/main.js' } }")).toEqual(said('https://app.test/js/main.js', 'https://app.test/js/'))
-    expect(after("globalThis.location = { href: 'https://app.test/w/main.js', origin: 'https://app.test' }")).toEqual(said('https://app.test/w/main.js', 'https://app.test/w/'))
+    expect(after("globalThis.location = { href: 'https://app.test/w/main.js', origin: 'https://app.test' }; process.argv = ['node']")).toEqual(said('https://app.test/w/main.js', 'https://app.test/w/'))
     expect(after("globalThis.location = { href: 'https://app.test/runtime.js', origin: 'https://app.test' }; process.argv = ['node', '/dist/child.js']")).toEqual(said('https://app.test/dist/child.js', 'https://app.test/dist/'))
   })
 

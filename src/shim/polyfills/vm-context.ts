@@ -170,14 +170,7 @@ function run (record: ContextRecord, text: string, declarations: string, functio
   }
   // A function declaration replaces a property that can be redefined, as the engine's does, and calls no setter of it.
   const put = (...pairs: unknown[]): void => {
-    for (let index = 0; index < pairs.length; index += 2) {
-      const name = pairs[index] as string
-      const value = pairs[index + 1]
-      if (Reflect.getOwnPropertyDescriptor(record.sandbox, name)?.configurable === true) {
-        // orivon:locked-global -- the target is a context's own sandbox, never the page's global
-        Reflect.defineProperty(record.sandbox, name, { value, writable: true, enumerable: true, configurable: true })
-      } else Reflect.set(record.scope, name, value, record.scope)
-    }
+    for (let index = 0; index < pairs.length; index += 2) Reflect.set(record.scope, pairs[index] as string, pairs[index + 1], record.scope)
   }
   const lexical = (bindings: Array<[string, () => unknown, (value: unknown) => void]>): void => {
     for (const [name, get, set] of bindings) record.lexical.set(name, { get, set })

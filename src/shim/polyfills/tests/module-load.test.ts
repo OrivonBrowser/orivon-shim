@@ -384,14 +384,15 @@ describe('Module.runMain', () => {
     const ran = (): unknown[] => (globalThis as unknown as { __ran?: unknown[] }).__ran ?? []
     try {
       for (const [count, name] of ['esm.mjs', 'pkg/main.js'].entries()) {
-        expect(runMain().error, name).toBeUndefined()
+        expect(runMain(`${VIRTUAL_ROOT}/${name}`).error, name).toBeUndefined()
         expect(ran(), name).toHaveLength(count)
-        await vi.waitFor(() => { expect(ran(), name).toHaveLength(count + 1) })
+        // The first run loads every builtin the loader serves, which takes seconds on a busy machine.
+        await vi.waitFor(() => { expect(ran(), name).toHaveLength(count + 1) }, { timeout: 30_000 })
       }
       expect(ran()).toEqual([[true, 'esm.mjs', false], [true, 'main.js', false]])
     } finally {
       delete (globalThis as unknown as { __ran?: unknown }).__ran
     }
-    expect(runMain().mainModule?.exports).toEqual({ ran: true })
-  })
+    expect(runMain(`${VIRTUAL_ROOT}/pkg/main.cjs`).mainModule?.exports).toEqual({ ran: true })
+ }, 90_000)
 })

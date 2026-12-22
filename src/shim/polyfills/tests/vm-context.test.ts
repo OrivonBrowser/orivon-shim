@@ -203,7 +203,7 @@ describe('what a context shows', () => {
     vm.runInContext('"use strict"; var sv = 1; function sf() {}', sandbox)
     return [Object.keys(sandbox).sort(), vm.runInContext('"use strict"; let sl = 1; typeof sl', sandbox)]
   })
-  same('a property that holds the sandbox reads as the context's global', (vm) => {
+  same("a property that holds the sandbox reads as the context's global", (vm) => {
     const sandbox = vm.createContext({}) as Record<string, unknown>
     sandbox.global = sandbox
     return vm.runInContext('[global === globalThis, global === this, globalThis.global === this]', sandbox)
@@ -213,10 +213,13 @@ describe('what a context shows', () => {
     const values = ['var a = 1', 'var b', 'var c = 2, d = 3', 'var { p, q: [r] } = { p: 4, q: [5] }', 'if (true) var w = 6', 'for (var i = 0; i < 2; i++) i'].map((line) => vm.runInContext('"use strict"; void 0;\n' + line, sandbox))
     return [values, vm.runInContext('[a, b, c, d, p, r, w, i]', sandbox)]
   })
-  same('a function declaration replaces an accessor and calls no setter', (vm) => {
+  same('a function declared over a property writes it as an assignment does, and is silent when that is refused', (vm) => {
     const written: unknown[] = []
-    const sandbox = vm.createContext(Object.defineProperty({}, 'held', { configurable: true, enumerable: true, get: () => 1, set: (value) => { written.push(value) } })) as Record<string, unknown>
-    return ['', '"use strict"; void 0;\n'].map((prologue) => [vm.runInContext(prologue + 'function held () {} typeof held', sandbox), written.length])
+    const held: PropertyDescriptor[] = [{ get: () => 1, set: (value) => { written.push(typeof value) } }, { get: () => 1 }, { value: 1, writable: false }]
+    return ['', '"use strict"; void 0;\n'].flatMap((prologue) => held.map((descriptor) => {
+      const sandbox = vm.createContext(Object.defineProperty({}, 'held', { configurable: true, enumerable: true, ...descriptor }))
+      return [vm.runInContext(prologue + 'function held () {} typeof held', sandbox), written.length]
+    }))
   })
   same('a for loop var and a var in a block', (vm) => {
     const sandbox = vm.createContext({})

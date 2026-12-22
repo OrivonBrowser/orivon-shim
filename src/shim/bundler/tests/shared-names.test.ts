@@ -386,6 +386,8 @@ describe('a module of the runtime, in a shared bundle', () => {
     const source = "import EventEmitter, { once } from 'events'\nimport { StringDecoder } from 'string_decoder'\nimport { argv, env } from 'process'\nimport { join } from 'path'\nglobalThis.out = [typeof EventEmitter, typeof once, typeof StringDecoder, argv.length, typeof env, typeof join]\n"
     const text = await bundle('stub-alone', { 'main.js': source }, 'main.js', SHARED)
     expect([...text.matchAll(/^ {2}\/\/ (orivon-shim-[a-z-]+:\S+)$/gm)].map((match) => match[1]).sort()).toEqual([
+      // The program's name, which a single entry is given (program-identity.ts).
+      'orivon-shim-entry:only',
       'orivon-shim-free:process', 'orivon-shim-shared:events', 'orivon-shim-shared:path', 'orivon-shim-shared:process', 'orivon-shim-shared:string_decoder'
     ])
     const ran = run([[text, 'iife']])

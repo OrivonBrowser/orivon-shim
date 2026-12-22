@@ -7,7 +7,7 @@ import { inNode, inShim, withoutFrames, type Context } from './repl-support.js'
 interface Fired { error?: unknown, reason?: unknown, filename?: string, preventDefault: () => void, stopImmediatePropagation: () => void }
 
 /** A page's listeners, on the global object for as long as `run` takes. */
-async function withEvents<T> (run: (fire: (type: string, fields: Partial<Fired>) => boolean, listening: () => number) => Promise<T>): Promise<T> {
+async function withEvents<T> (run: (fire: (type: string, fields: Partial<Fired>) => boolean, listening: (type: string) => number) => Promise<T>): Promise<T> {
   const listeners = new Map<string, Set<(event: Fired) => void>>()
   const page = globalThis as unknown as Record<string, unknown>
   const before = { add: page.addEventListener, remove: page.removeEventListener }
@@ -18,7 +18,7 @@ async function withEvents<T> (run: (fire: (type: string, fields: Partial<Fired>)
       let prevented = false
       for (const listener of listeners.get(type) ?? []) listener({ ...fields, preventDefault: () => { prevented = true }, stopImmediatePropagation: () => {} })
       return prevented
-    }, () => [...listeners.values()].reduce((sum, set) => sum + set.size, 0))
+    }, (type) => listeners.get(type)?.size ?? 0)
   } finally {
     page.addEventListener = before.add
     page.removeEventListener = before.remove
@@ -45,7 +45,8 @@ describe('a REPL, and what a line throws later', () => {
       await ctx.send('3\n')
       server.close()
       await ctx.wait(10)
-      expect(listening()).toBe(0)
+      // `error` keeps the one listener `domain` adds for good.
+      expect([listening('unhandledrejection'), listening('error')]).toEqual([0, 1])
       expect(fire('error', { error: late })).toBe(false)
     }))
     const printed = (out: string): string[] => out.split('\n').filter((line) => line.includes('Uncaught'))
