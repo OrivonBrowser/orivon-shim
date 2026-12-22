@@ -4,10 +4,7 @@
 
 export const REFUSED_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   '@electron/remote/main': ['isInitialized'],
-  nativeImage: ['createMenuSymbol'],
   net: ['WebSocket'],
-  protocol: ['getSource', 'registerSource'],
-  'session.instance': ['addWordToSpellCheckerDictionary', 'allowNTLMCredentialsForDomains', 'availableSpellCheckerLanguages', 'createInterruptedDownload', 'disableNetworkEmulation', 'enableNetworkEmulation', 'flushStorageData', 'getPreloadScripts', 'getPreloads', 'getSpellCheckerLanguages', 'isSpellCheckerEnabled', 'preconnect', 'registerPreloadScript', 'removeWordFromSpellCheckerDictionary', 'serviceWorkers', 'setBluetoothPairingHandler', 'setCertificateVerifyProc', 'setCodeCachePath', 'setDevicePermissionHandler', 'setDisplayMediaRequestHandler', 'setPreloads', 'setSSLConfig', 'setSpellCheckerDictionaryDownloadURL', 'setSpellCheckerEnabled', 'setSpellCheckerLanguages', 'setUSBProtectedClassesHandler', 'spellCheckerEnabled', 'unregisterPreloadScript'],
-  webContents: ['fromDevToolsTargetId', 'fromFrame'],
-  webFrame: ['findFrameByName', 'findFrameByRoutingId', 'findFrameByToken', 'firstChild', 'frameToken', 'getFrameForSelector', 'getWordSuggestions', 'insertText', 'isWordMisspelled', 'nextSibling', 'opener', 'parent', 'routingId', 'setIsolatedWorldInfo', 'setVisualZoomLevelLimits', 'top']
+  'session.instance': ['allowNTLMCredentialsForDomains', 'flushStorageData', 'getSpellCheckerLanguages', 'preconnect', 'setBluetoothPairingHandler', 'setCertificateVerifyProc', 'setDevicePermissionHandler', 'setDisplayMediaRequestHandler', 'setSSLConfig', 'setSpellCheckerLanguages', 'setUSBProtectedClassesHandler'],
+  webFrame: ['setVisualZoomLevelLimits']
 }

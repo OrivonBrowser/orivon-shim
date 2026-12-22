@@ -1,6 +1,6 @@
 // Writes the Electron modules of src/shim/support.json from src/shim-electron/support-rows.ts, and keeps the file in
-// one canonical layout: the `electron.*` modules from `SUPPORT_ROWS`, then `@electron/remote/main` from
-// `REMOTE_MAIN_MODULE` under its own name. The Node half of the file is written by hand and held to the real modules
+// one canonical layout: the `electron.*` modules from `SUPPORT_ROWS`, then `webview` (the `<webview>` element) from
+// `WEBVIEW_MODULE` and `@electron/remote/main` from `REMOTE_MAIN_MODULE`, under their own names. The Node half of the file is written by hand and held to the real modules
 // by src/shim/tests/support-table.test.ts; this script never changes it.
 //
 //   node scripts/build-support.ts            write the file
@@ -13,7 +13,7 @@
 // src/shim-electron/generated/electron-exports.json that no row names, neither the export nor a member of it.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { MODULE_ABOUT, REMOTE_MAIN_MODULE, SUPPORT_ROWS, levelOf, type ModuleRows, type SupportRow } from '../src/shim-electron/support-rows.ts'
+import { MODULE_ABOUT, REMOTE_MAIN_MODULE, SUPPORT_ROWS, WEBVIEW_MODULE, levelOf, type ModuleRows, type SupportRow } from '../src/shim-electron/support-rows.ts'
 import type { SupportModule, SupportTable, SupportTableRow } from '../src/shim/support-table.ts'
 
 export const SUPPORT_FILE = fileURLToPath(new URL('../src/shim/support.json', import.meta.url))
@@ -74,8 +74,8 @@ function ownModule ({ name, about, rows }: ModuleRows): SupportModule {
   return { runtime: 'electron', name, about, rows: rows.map((row) => tableRow(row, row.api)) }
 }
 
-/** The modules of a specifier of their own that a write puts after the `electron.*` ones. */
-const OWN_MODULES: readonly ModuleRows[] = [REMOTE_MAIN_MODULE]
+/** The modules under a name of their own, the `<webview>` element among them, that a write puts after the `electron.*` ones. */
+const OWN_MODULES: readonly ModuleRows[] = [WEBVIEW_MODULE, REMOTE_MAIN_MODULE]
 
 /**
  * The table a write produces: the file's Node modules, then the Electron modules the rows give and the modules of

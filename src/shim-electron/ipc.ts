@@ -35,7 +35,7 @@ export type ElectronIpcMain = IpcMainLike
 export interface ElectronIpcRenderer extends IpcRendererLike {
   /** As `send`, with one message and the page `MessagePort`s it moves, which main reads off `event.ports`. Reaches no `ipc-message` listener, as Electron's does not. */
   postMessage (channel: string, message: unknown, transfer?: readonly MessagePort[]): void
-  /** Does nothing: only a `<webview>` guest's host hears it, and no page here is one. */
+  /** From a `<webview>`'s guest, reaches the page that holds it: `ipc-message` on the element. From any other page nobody hears it, as in Electron. */
   sendToHost (channel: string, ...args: unknown[]): void
 }
 /** A side as this bus makes it: `IpcSide`, and `webContents.postMessage`, which reaches the page as `send` does, with `MessagePortMain`s turned back into the page's ports. */
@@ -297,7 +297,10 @@ function joinSide (env: BusEnv, ipcMain: IpcMain, sender: WebContentsLike, realm
       const packet = toMain({ args: [message], ports: pagePorts(transfer) })
       post(() => { deliver(null, channel, mainEvent(sender, reply, packet.ports.map((port) => new MessagePortMain(port as MessagePort))), packet.args) })
     },
-    sendToHost (): void {}
+    sendToHost (channel: string, ...args: unknown[]): void {
+      const { args: copies } = toMain({ args, ports: [] })
+      post(() => { guard(sender, 'ipc-message-host', mainEvent(sender, reply, []), channel, copies) })
+    }
   })
 
   return {

@@ -40,7 +40,7 @@ import { STATE, createBaseWindow, readSettings, type BaseWindow, type State } fr
 import { keepPictureOptions } from './contents-picture-options.js'
 import { createFullScreen } from './full-screen.js'
 import type { LayerTheme } from './page-layer.js'
-import { WindowStack, type PaintedWindow, type Rectangle } from './window-stack.js'
+import { WindowStack, type Area, type PaintedWindow, type Rectangle } from './window-stack.js'
 import { tabFocusMoved } from './tab-window-events.js'
 import { addStyle } from './insert-css.js'
 import { siteUrl } from './page-hold.js'
@@ -48,11 +48,13 @@ import { createReplaceableSeat } from './page-seat.js'
 import { heardBy } from './scheme-hooks.js'
 import type { ServedPages } from './served-page.js'
 import { webRequestHooks } from './web-request.js'
+import type { BundleRef } from './boot-contract.js'
 import type { BrowserWindowLike, CreateWindowModel, FrameJoin, FrameSeat, PageHost, RealmGlobal, WindowModel } from './seams.js'
 import type { SchemeTable } from './protocol.js'
 import { createFramedSeat, listedPage, otherSite, written } from './tab-page.js'
-import { WebContents, chooseSession, destroyContents, sideOf, type WindowEnv } from './web-contents.js'
-import { createViews, type ViewLike, type Views } from './web-contents-view.js'
+import { WebContents, choosePreloads, chooseSession, destroyContents, sideOf, type WindowEnv } from './web-contents.js'
+import { createViews, ViewWindow, type ViewLike, type Views } from './web-contents-view.js'
+import { createGuests, type Guests, type Preferences } from './webview-guests.js'
 import { arrivedAddress, electronEvent, failedLoad, matchPage, type PageSeat, type PageWindow } from './window-load.js'
 import { createPageOpens } from './window-open.js'
 import { ASK_PAGE, pageRefuses } from './unload-ask.js'
@@ -81,6 +83,8 @@ interface WindowOptions {
     readonly nodeIntegration?: unknown
     readonly contextIsolation?: unknown
     readonly sandbox?: unknown
+    /** `true`: the page's `<webview>` elements have guests (`webview-guests.ts`). */
+    readonly webviewTag?: unknown
   } | null
   /** Its page's pictures keep what the page leaves clear (`contents-pictures.ts`). */
   readonly transparent?: unknown
@@ -102,6 +106,8 @@ export interface WindowModelOptions {
   readonly schemes?: () => SchemeTable | undefined
   /** Puts a document a handler of `protocol` serves in a frame. */
   readonly served?: ServedPages
+  /** The bundle the build made of the preload script at `path`, for a `<webview>` that names one; throws where it made none. */
+  readonly preload?: (path: string) => BundleRef
 }
 
 /** Whether `preferences` give the page itself `require`, as Electron decides it: isolation from the preload, or a sandbox, leaves it none. */
@@ -439,6 +445,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       this.webContents = ordinal === 1 ? tab : new WebContents(pageEnv, ++contentsMade, seat)
       chooseSession(this.webContents, given.webPreferences)
       keepPictureOptions(this.webContents, given.webPreferences, given.transparent === true)
+      guests.host(this.webContents, given.webPreferences as Preferences | null | undefined)
       Object.assign(this, {
         [STATE]: {
           seat: ordinal === 1 ? seat : refusable(this, seat),
@@ -465,6 +472,11 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       if (ordinal === 1 && env.global.document !== undefined) (env.global as { close?: () => void }).close = () => { if (!this.isDestroyed()) this.close() }
       if (!webSecurity && ordinal === 1) beside.openToOtherOrigins?.(env.global, this.webContents)
       if (ordinal === 1) beside.pageRealm?.(env.global, this.webContents)
+      // A page with no boot was not built from an app whose windows say what their pages have.
+      if (ordinal === 1 && (env.config !== null || given.webPreferences?.webviewTag === true)) {
+        // Main has its listeners by the time its page is let go.
+        this.webContents.once('did-start-loading', () => { if (tabFrame === undefined) guests.join(env.global, this.webContents) })
+      }
       if (typeof given.backgroundColor === 'string') this.setBackgroundColor(given.backgroundColor)
       env.app.windowCreated(this)
     }
@@ -568,6 +580,65 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
   Object.defineProperty(BaseWindow, 'name', { value: 'BaseWindow' })
   Object.defineProperty(BrowserWindow, 'name', { value: 'BrowserWindow' })
 
+  /** Where the page of `window` stands in the tab; `undefined` for a later window painted nowhere. */
+  const areaOf = (window: BaseWindow): Area | undefined => {
+    const { id, [STATE]: state } = window
+    if (id === 1) {
+      const view = env.global as { innerWidth?: number, innerHeight?: number }
+      return { x: 0, y: 0, width: view.innerWidth ?? 0, height: view.innerHeight ?? 0, shown: true, z: 2147483000, opacity: 1, inert: stack.blocked('tab') }
+    }
+    const half = state.painted
+    return half === undefined ? undefined : stack.area(half)
+  }
+
+  const windowOf = (contents: WebContents): BrowserWindow | undefined => BrowserWindow.getAllWindows().find((window) => window.webContents === contents)
+
+  const guests: Guests = createGuests({
+    tab: env.global,
+    contents: (seat, preferences, popups) => {
+      const contents = new WebContents(popups ? pageEnv : { ...pageEnv, openPage: () => ({ view: null }) }, ++contentsMade, seat)
+      chooseSession(contents, preferences)
+      guests.host(contents, preferences)
+      return contents
+    },
+    seat: ({ contents, preferences, framed, closed }) => createFramedSeat({
+      tab: env.global,
+      orivon: env.orivon,
+      id: contentsMade + 1,
+      full: false,
+      pages: listed,
+      same: tabPage,
+      window: () => undefined,
+      schemes: beside.schemes,
+      served: beside.served,
+      runtime: runtimeAddress,
+      ipc: () => pageHasNode(preferences) ? sideOf(contents()) : undefined,
+      network: (page, origin) => { beside.openToOtherOrigins?.(page, contents(), { origin, cors: preferences.webSecurity !== false, apart: true }) },
+      register: (element, path, join) => {
+        frames.set(element, { owner: new ViewWindow(contents()), contents: contents(), webSecurity: preferences.webSecurity !== false, path, join })
+        return () => { frames.delete(element) }
+      },
+      framed,
+      closed,
+      failed: (address) => { failedLoad(contents(), address, contents().mainFrame, env.report) },
+      report: env.report
+    }),
+    area: (host) => {
+      const window = windowOf(host)
+      return window === undefined ? views.areaOf(host) : areaOf(window)
+    },
+    focused: (host) => { stack.focus(windowOf(host)?.[STATE].painted ?? null) },
+    preload: (path) => {
+      if (beside.preload === undefined) throw refuse('<webview preload>', 'desktop-shell', `'${path}': this page was not built from an app's main process, so no file of it was bundled as a preload script.`)
+      return beside.preload(path)
+    },
+    preloadWith: choosePreloads,
+    created: (contents) => { announce(contents) },
+    report: env.report
+  })
+
+  const announce = (contents: WebContents): void => { try { env.app.app.emit('web-contents-created', electronEvent(), contents) } catch (error) { env.report(error) } }
+
   const views = createViews({
     orivon: env.orivon,
     tab: env.global,
@@ -576,8 +647,10 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       const contents = new WebContents(pageEnv, ++contentsMade, seat)
       chooseSession(contents, preferences)
       keepPictureOptions(contents, preferences as { offscreen?: unknown } | undefined)
+      guests.host(contents, preferences as Preferences | undefined)
       return contents
     },
+    others: () => guests.contents(),
     join: async ({ element, path, contents, owner, webSecurity }) => await new Promise<FrameJoin>((resolve) => {
       waiting.push({ owner, contents, webSecurity, path, element, join: resolve })
       watchFrame(element, `the view of webContents ${String(contents.id)}`, path, () => !waiting.some((entry) => entry.element === element),
@@ -585,15 +658,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     }),
     openPage: beside.openToOtherOrigins === undefined ? undefined : (realm, contents, page) => { beside.openToOtherOrigins?.(realm, contents, page) },
     windows: () => windows,
-    area: (window) => {
-      const { id, [STATE]: state } = window as BaseWindow
-      if (id === 1) {
-        const view = env.global as { innerWidth?: number, innerHeight?: number }
-        return { x: 0, y: 0, width: view.innerWidth ?? 0, height: view.innerHeight ?? 0, shown: true, z: 2147483000, opacity: 1, inert: stack.blocked('tab') }
-      }
-      const half = state.painted
-      return half === undefined ? undefined : stack.area(half)
-    },
+    area: (window) => areaOf(window as BaseWindow),
     runtime: runtimeAddress,
     schemes: beside.schemes,
     first: () => windows[0] as BrowserWindowLike | undefined,
@@ -603,7 +668,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     },
     task: env.task,
     report: env.report,
-    created: (contents) => { try { env.app.app.emit('web-contents-created', electronEvent(), contents) } catch (error) { env.report(error) } }
+    created: announce
   })
 
   /**
@@ -634,6 +699,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     const opener = opens.openerOf(entry.owner)
     if (opener !== undefined) Object.defineProperty(frame.global, 'opener', { configurable: true, enumerable: true, writable: true, value: opener })
     beside.pageRealm?.(frame.global, entry.contents)
+    guests.join(frame.global, entry.contents)
     entry.join(frame)
     return { window: entry.owner, ipcRenderer: sideOf(entry.contents).ipcRenderer }
   }
