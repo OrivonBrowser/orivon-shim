@@ -451,6 +451,8 @@ class HttpOutgoingMessage extends adoptable(Stream) {
       if (callback !== undefined) queueFromEventLoop(() => { callback(codedError(Error, 'ERR_STREAM_DESTROYED', 'Cannot call write after a stream was destroyed')) })
       return false
     }
+    // The socket has ended: what comes now goes nowhere, and the message closes with it instead of finishing.
+    if (socket.writable === false) return this.hold(bytes, callback)
     this.pendingWrites++
     const flushed = socket.write(bytes, (error?: Error | null) => {
       this.pendingWrites--

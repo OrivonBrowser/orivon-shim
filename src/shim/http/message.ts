@@ -152,7 +152,7 @@ class HttpIncomingMessage extends adoptable(Readable) {
       this.aborted = true
       this.emit('aborted')
       // With the error, as Node's: the socket reports it, and so the request.
-      if (this.socket !== null && !this.socket.destroyed) this.socket.destroy(error ?? undefined)
+      if (this.socket && !this.socket.destroyed) this.socket.destroy(error ?? undefined)
     }
     // A tick later, as Node's, which waits for its socket first: `closed` is still false right after destroy().
     queueMicrotask(() => { callback(this.listenerCount('error') > 0 ? error : null) })

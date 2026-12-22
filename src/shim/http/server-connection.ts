@@ -280,7 +280,8 @@ export class HttpConnection {
     const at = this.exchanges.indexOf(exchange)
     if (at !== -1) this.exchanges.splice(at, 1)
     gone(exchange.message)
-    if (!req._consuming) req._dump()
+    // A small body arrives with its head, and may be read before a first `_read`: its reader keeps it all the same.
+    if (!req._consuming && req.readableFlowing !== true && !req.readableDidRead) req._dump()
     res.detachSocket()
     if (res._last) { this.destroySoon(); return }
     const next = this.waiting.shift()

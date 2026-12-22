@@ -4,6 +4,7 @@
 import * as nodeHttp from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, expect, it } from 'vitest'
+import { IncomingMessage } from '../message.js'
 import { createServer, kListen } from '../server.js'
 import { listenViaRealSocket } from '../../tests/support/real-tcp-listen.js'
 import { rawExchange } from '../../tests/support/http-server-harness.js'
@@ -122,6 +123,29 @@ const cases: readonly Case[] = [
     serve: (server, told) => { server.on('request', (req: Any, res: Any) => { told.push(req.url); setTimeout(() => res.end(req.url), 60) }) }
   },
   {
+    name: 'a reader that paused itself keeps its body when the response finishes',
+    script: 'POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 1\r\n\r\na',
+    serve: (server, told) => {
+      server.on('request', (req: Any, res: Any) => {
+        res.on('close', () => told.push('close'))
+        res.on('finish', () => told.push('finish', req._dumped))
+        req.once('data', () => { req.pause(); res.end('x') })
+      })
+    }
+  },
+  {
+    name: 'a response written after the socket ended never finishes',
+    script: GET('/'),
+    serve: (server, told) => {
+      server.on('request', (req: Any, res: Any) => {
+        res.on('close', () => told.push('close'))
+        res.on('finish', () => told.push('finish'))
+        req.socket.end()
+        setImmediate(() => { res.end('late') })
+      })
+    }
+  },
+  {
     name: 'early hints with a link, and none for hints without',
     script: GET('/', 'Connection: close\r\n'),
     serve: (server, told) => {
@@ -188,6 +212,11 @@ describe('http.Server beside Node\'s', () => {
   it.each(cases.map((one) => [one.name, one] as const))('%s', async (_name, one) => {
     const node = await play(one, (options) => nodeHttp.createServer(options))
     expect(await play(one, (options) => createServer({ ...options, [kListen]: listenViaRealSocket() }))).toEqual(node)
+  })
+
+  it('destroys a request made with no socket', () => {
+    const message = new IncomingMessage()
+    expect(message.destroy()).toBe(message)
   })
 
   it('checks the options as Node does', () => {
