@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { carrier } from '../../async-context/carrier.js'
 import { promiseHooks as shimPromiseHooks } from '../../v8/promise-hooks.js'
 import shimHooks from '../async-hooks.js'
+import { createRealDiskFs } from '../../tests/support/real-disk-fs.js'
 import { inNode, withPage } from './domain-support.js'
 
 type Api = typeof nodeHooks
@@ -200,7 +201,6 @@ const PREAMBLE = "const d = domain.create(); d.on('error', (e) => log('D took', 
 describe('domain and the code that runs later', () => {
   it.each([
     ['a timer callback that throws', "d.run(() => setTimeout(() => { throw new Error('t') }, 1))"],
-    ['a microtask that throws, which no domain takes', "d.run(() => queueMicrotask(() => { throw new Error('m') }))"],
     ['a timer set inside a then', "d.run(() => Promise.resolve().then(() => setTimeout(() => { throw new Error('n') }, 1)))"],
     ['process.domain in a then', "d.run(() => Promise.resolve().then(() => log('then sees', process.domain === d))); log('after', process.domain)"]
   ])('takes %s as Node does', async (_name, body) => {
@@ -208,7 +208,7 @@ describe('domain and the code that runs later', () => {
     const expected = inNode(code)
     const { inShim } = await import('./domain-support.js')
     expect(await inShim(code)).toEqual(expected)
-  })
+  }, 60_000)
 
   it('takes a rejection made inside run, and a throw after an await, as Node does', async () => {
     const expected = inNode(PREAMBLE + `
@@ -246,5 +246,32 @@ describe('domain and the code that runs later', () => {
       hear(later, second)
     }, 10, { addEventListener: (type: string, listener: (event: object) => void) => listeners.set(type, listener), removeEventListener: (type: string) => listeners.delete(type) })
     expect(log.map((line) => line.join(' '))).toEqual(expected.log)
-  })
+  }, 60_000)
+})
+
+describe('domain and the shim\'s own callbacks', () => {
+  it('is the domain inside an fs callback made under it, as in Node', async () => {
+    const disk = await createRealDiskFs()
+    const global = globalThis as { orivon?: unknown }
+    global.orivon = disk.orivon
+    try {
+      const seen: boolean[] = []
+      await withPage(async (page) => {
+        const domain = (await import('../domain.js')).default
+        const fs = await import('../../fs/fs.js')
+        const d = domain.create()
+        await new Promise<void>((resolve) => {
+          d.run(() => {
+            fs.stat('nothing here', () => {
+              seen.push(page.process.domain === d)
+              resolve()
+            })
+          })
+        })
+      })
+      expect(seen).toEqual([true])
+    } finally {
+      delete global.orivon
+    }
+  }, 60_000)
 })

@@ -16,10 +16,10 @@ type One = (promise: object) => void
 type Init = (promise: object, parent: object | undefined) => void
 
 export interface PromiseHookCallbacks {
-  init?: Init
-  before?: One
-  after?: One
-  settled?: One
+  init?: Init | undefined
+  before?: One | undefined
+  after?: One | undefined
+  settled?: One | undefined
 }
 
 const ASYNC: ReadonlySet<string> = new Set(['[object AsyncFunction]', '[object AsyncGeneratorFunction]'])
@@ -34,21 +34,19 @@ function watch (callbacks: PromiseHookCallbacks): Stop {
   const { init, before, after, settled } = callbacks
   // The promise an id is, for the calls that name it by id. Weak, so that the engine can still collect it.
   const promises = new Map<number, WeakRef<object>>()
-  const one = (tell: One | undefined) => tell === undefined
-    ? undefined
-    : (id: number): void => {
-        const promise = promises.get(id)?.deref()
-        if (promise !== undefined) tell(promise)
-      }
+  const one = (tell: One) => (id: number): void => {
+    const promise = promises.get(id)?.deref()
+    if (promise !== undefined) tell(promise)
+  }
   const hook = createHook({
     init (asyncId, type, _trigger, resource) {
       if (type !== 'PROMISE') return
       promises.set(asyncId, new WeakRef(resource))
       init?.(resource, carrier.parents.get(resource))
     },
-    before: one(before),
-    after: one(after),
-    promiseResolve: one(settled),
+    ...(before && { before: one(before) }),
+    ...(after && { after: one(after) }),
+    ...(settled && { promiseResolve: one(settled) }),
     destroy (asyncId) { promises.delete(asyncId) }
   })
   hook.enable()

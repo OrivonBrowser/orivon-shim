@@ -55,7 +55,7 @@ export interface Run {
   /** The id `before` was told for and `after` was not yet, or 0. */
   open: number
   /** The function's own promise, told to the hooks: its resource is a stand-in, as the function cannot reach it. */
-  own?: Frame
+  own?: Frame | undefined
 }
 
 type Callable = (this: unknown, ...args: unknown[]) => unknown

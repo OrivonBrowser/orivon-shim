@@ -1785,8 +1785,8 @@
         {
           "level": "different",
           "members": ["Domain", "create", "createDomain", "active", "_stack"],
-          "note": "Names are Node's lib/domain.js, and run, bind, intercept, add, remove, enter, exit and the 'error' event of a domain, the properties it puts on an error (domain, domainThrown, domainEmitter, domainBound) and an emitter made inside a domain keeping it as emitter.domain are measured equal. A domain follows what the page's async_hooks tells: an AsyncResource, a tick, an immediate, a timer and a microtask made inside run carry it, and an error thrown from a tick, an immediate or an event handler reaches its 'error' event. It does not follow a native promise's continuation, an await or an I/O callback (fs, net, http, child_process), and a throw from a timer's callback is the page's uncaught error, not the domain's, because the page's timers do not hand it to process._fatalException (the page's error event does end any domain such a throw left entered, as Node does for every uncaught error, so the next uncaught error is the program's). An error thrown inside AsyncResource#runInAsyncScope is the program's, as in Node. Nothing is installed when the module loads: process.domain stays null and EventEmitter.usingDomains false until the first Domain is made, so an app that never makes one pays nothing; an app that took process.setUncaughtExceptionCaptureCallback first hears the error from new Domain(), where Node throws it from require. The DEP0097 warning of MakeCallback has no counterpart.",
-          "report": "promises, I/O callbacks and a timer's throw are not carried",
+          "note": "Names are Node's lib/domain.js, and run, bind, intercept, add, remove, enter, exit and the 'error' event of a domain, the properties it puts on an error (domain, domainThrown, domainEmitter, domainBound) and an emitter made inside a domain keeping it as emitter.domain are measured equal. A domain follows what the page's async_hooks tells: an AsyncResource, a tick, an immediate, a timer, a microtask, a then and, in code the plugin reads, an await; an error thrown from a tick, an immediate, an event handler or a timer callback, and a rejection nobody handled that was made inside it, reach its 'error' event, and process.domain is the domain after an await. A promise made in another realm (vm) carries none, and an I/O callback carries one only where the shim's handle keeps its context. An async function that never awaits and throws is not attributed to a domain. An error thrown inside AsyncResource#runInAsyncScope or a queueMicrotask callback is the program's, as in Node. Nothing is installed when the module loads: process.domain stays null and EventEmitter.usingDomains false until the first Domain is made, so an app that never makes one pays nothing; an app that took process.setUncaughtExceptionCaptureCallback first hears the error from new Domain(), where Node throws it from require. The DEP0097 warning of MakeCallback has no counterpart.",
+          "report": "a few errors inside a domain are the program's",
           "absent": false
         }
       ]
@@ -3097,10 +3097,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["promiseHooks"],
-          "note": "Data in Node, but it reads as a function that refuses when called, and each of its hooks refuses too.",
-          "report": "reads a function, not the value",
+          "note": "`createHook`, `onInit`, `onBefore`, `onAfter` and `onSettled` with Node's argument checks and stop functions, told of a `then`, `Promise.resolve`, `Promise.reject` and, in code the plugin reads, `new Promise`, an `await` and the promise of a function that awaits. Those last three are stand-in promises: the hooks agree with each other about them, not with the promise the caller holds. A function with no `await` is not told.",
+          "report": "some promises are stand-ins or not told",
           "absent": false
         }
       ]
@@ -3410,8 +3410,8 @@
         {
           "level": "different",
           "members": ["createHook"],
-          "note": "Tells `init`, `before`, `after` and `destroy` for an `AsyncResource` and, while a hook holds a callback, for the page's timers, immediates, ticks and microtasks (their global functions are wrapped, so one an app took earlier is not seen). A native promise, an `await` and every I/O resource are never reported and `promiseResolve` never fires. `destroy` arrives from a microtask. A hook that throws is reported as an uncaught error and the operation goes on, where Node ends the process.",
-          "report": "never reports a promise or an I/O resource",
+          "note": "Tells `init`, `before`, `after`, `destroy` and `promiseResolve` for an `AsyncResource`, for the page's timers, immediates, ticks and microtasks (their global functions are wrapped, so one an app took earlier is not seen), and for promises: a `then`, `Promise.resolve`, `Promise.reject` and, in code the plugin reads, `new Promise`, an `await` and the promise of a function that awaits. The resource of those last three is a stand-in promise, not the one the caller holds, and a function with no `await`, or a `Promise.all` and its like by themselves, adds none of Node's inner promises, so ids and counts differ while each `before` keeps its `init`, `after` and trigger. An I/O resource is told only where the shim's handle keeps one. `destroy` arrives from a microtask, and for a promise when the engine collects it. A hook that throws is reported as an uncaught error and the operation goes on, where Node ends the process.",
+          "report": "some promises are stand-ins or not told",
           "absent": false
         },
         {

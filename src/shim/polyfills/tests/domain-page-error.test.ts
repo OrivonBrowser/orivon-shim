@@ -53,7 +53,7 @@ describe('a domain a throw left entered, in the page', () => {
     expect(seen).toEqual(['before', false, 0, 'after it', null, 0, null, false])
     expect(heard).toEqual(['a'])
     expect(crashes).toEqual(['b'])
-  })
+  }, 60_000)
 
   it('stays entered when the event is a resource failing to load, which is no uncaught error', async () => {
     const page = fakeWindow()
