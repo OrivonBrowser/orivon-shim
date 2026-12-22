@@ -33,6 +33,7 @@ import './frame-globals.js'
 // The app's bundles hold no built-in, so what a file of theirs would add for its own words is loaded here.
 import '../polyfills/cjs-builtins-all.js'
 import '../polyfills/process-bindings.js'
+import { registerLazyBuiltin } from '../polyfills/cjs-builtins.js'
 import { REAL_FACTORIES } from '../../shim-electron/factories.js'
 import { startSharedRuntime } from '../../shim-electron/runtime.js'
 import type { RuntimeApi } from '../../shim-electron/seams.js'
@@ -115,5 +116,15 @@ function carry (runtime: RuntimeApi): void {
 }
 
 // `utilityProcess.fork` starts its Worker through the Node layer, which the Electron runtime cannot import: this script holds both.
+/**
+ * `require` made at run time (`module.createRequire`, a preload chosen at run time and the files it requires) answers
+ * `electron` under each of its names, as Electron's does in any file.
+ */
+function answerElectron (runtime: RuntimeApi): void {
+  for (const name of ['electron', 'electron/main', 'electron/renderer', 'electron/common']) registerLazyBuiltin(name, () => runtime.require(name))
+}
+
 registerUtilityLaunch(launchUtilityProcess)
-carry(startSharedRuntime(REAL_FACTORIES))
+const runtime = startSharedRuntime(REAL_FACTORIES)
+carry(runtime)
+answerElectron(runtime)
