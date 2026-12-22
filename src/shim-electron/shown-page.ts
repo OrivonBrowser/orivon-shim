@@ -51,6 +51,9 @@ export function openShownPage (tab: RealmGlobal, address: string, lay: (element:
       `the window cannot load '${address}': it is a page of another site, shown in a <webview>, and this page has none that loads.`)
   }
   lay(element)
+  // Until its first `dom-ready` a `<webview>` throws from every method.
+  let answers = false
+  element.addEventListener('dom-ready', () => { answers = true }, { once: true })
   const once = async (type: string): Promise<void> => await new Promise<void>((resolve, reject) => {
     element.addEventListener(type, () => { resolve() }, { once: true })
     element.addEventListener('did-fail-load', (event) => {
@@ -63,7 +66,7 @@ export function openShownPage (tab: RealmGlobal, address: string, lay: (element:
   const loaded = once('did-finish-load')
   ready.catch(() => {})
   loaded.catch(() => {})
-  const at = (): URL => new URL(element.getURL?.() || address)
+  const at = (): URL => new URL((answers ? element.getURL?.() : undefined) || address)
   const open = (tab as { open?: (...args: unknown[]) => unknown }).open
   const global = {
     location: {
@@ -72,8 +75,8 @@ export function openShownPage (tab: RealmGlobal, address: string, lay: (element:
       get search () { return at().search },
       get hash () { return at().hash }
     },
-    document: { get title () { return element.getTitle?.() ?? '' } },
-    eval: async (code: string) => await element.executeJavaScript?.(code),
+    document: { get title () { return answers ? element.getTitle?.() ?? '' : '' } },
+    eval: async (code: string) => { await ready; return await element.executeJavaScript?.(code) },
     open: (...args: unknown[]) => open?.apply(tab, args),
     focus: () => { element.focus() }
   } as unknown as RealmGlobal
@@ -95,10 +98,11 @@ export function openShownPage (tab: RealmGlobal, address: string, lay: (element:
       paint: () => {},
       showError: (error) => { console.error(error) }
     },
-    reload: () => { element.reload?.() },
+    reload: () => { if (answers) element.reload?.() },
     style: (css) => {
-      const key = element.insertCSS?.(css)
-      return () => { void key?.then(async (made) => { await element.removeInsertedCSS?.(made) }) }
+      const key = ready.then(async () => await element.insertCSS?.(css))
+      key.catch(() => {})
+      return () => { void key.then(async (made) => { if (made !== undefined) await element.removeInsertedCSS?.(made) }).catch(() => {}) }
     }
   }
 }

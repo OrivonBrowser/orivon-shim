@@ -23,7 +23,24 @@ const MAIN = `(() => {
   })
 })()`
 
-/** The app whose first window loads `first`, its schemes answered by `answer`, allowed to show the sites `embed` names, in a tab with a `<webview>` that loads unless `live` is false. */
+/** `element` with the methods of Electron's `<webview>`, which throw until its first `dom-ready`. */
+function guest (element: HTMLElement): HTMLElement {
+  let ready = false
+  element.addEventListener('dom-ready', () => { ready = true })
+  const method = <T>(answer: (...args: string[]) => T) => (...args: string[]): T => {
+    if (!ready) throw new Error('The WebView must be attached to the DOM and the dom-ready event emitted before this method can be called.')
+    return answer(...args)
+  }
+  return Object.assign(element, {
+    loadURL: method(async () => {}),
+    getURL: method(() => element.getAttribute('src')),
+    getTitle: method(() => 'theirs'),
+    executeJavaScript: method(async (code) => `ran ${code}`),
+    insertCSS: method(async () => 'key')
+  })
+}
+
+/** The app whose first window loads `first`, its schemes answered by `answer`, allowed to show the sites `embed` names, in a tab whose browser defines `<webview>` as Electron does, at the first `readystatechange` that does not read `loading`, unless `live` is false. */
 async function load (first: string, answer: (request: Request) => Response, embed?: readonly string[], live = true): Promise<{ tab: HeldPage, log: string[], frames: IsolatedFrames, settled: () => Promise<void> }> {
   const site: Site = { config: CONFIG, files: { 'orivon-electron/main.js': MAIN }, log: [], pages: opened }
   let frames: IsolatedFrames | undefined
@@ -31,10 +48,17 @@ async function load (first: string, answer: (request: Request) => Response, embe
     Object.assign(held.view, { first, answerOf: answer })
     frames = openIsolatedFrames(held, opened)
     const createElement = held.document.createElement.bind(held.document) as (name: string) => HTMLElement
-    if (live) held.document.createElement = ((name: string) => Object.assign(createElement(name), name === 'webview' ? { loadURL: async () => {} } : {})) as typeof held.document.createElement
+    let defined = false
+    if (live) held.view.addEventListener('readystatechange', () => { defined ||= held.document.readyState !== 'loading' }, true)
+    held.document.createElement = ((name: string) => name === 'webview' && defined ? guest(createElement(name)) : createElement(name)) as typeof held.document.createElement
     const { app } = held.global.orivon as unknown as { app: { manifest: () => Promise<Record<string, unknown>> } }
     const { manifest } = app
-    if (embed !== undefined) app.manifest = async () => ({ ...await manifest(), capabilities: { web: { embed: { origins: embed } } } })
+    if (embed === undefined) return
+    // The answer comes from another process, so the window is waiting for its page by then.
+    app.manifest = async () => {
+      await new Promise((resolve) => { setTimeout(resolve, 20) })
+      return { ...await manifest(), capabilities: { web: { embed: { origins: embed } } } }
+    }
   })
   return { tab, log: site.log, frames: frames as IsolatedFrames, settled: async () => { await until('the load', () => site.log.some((line) => /^(loaded|failed) /.test(line))) } }
 }
@@ -79,6 +103,11 @@ describe('the address a window loads', () => {
     await until('the page of the site', () => shown(granted.tab).length > 0)
     expect(granted.tab.document.querySelector('webview')?.getAttribute('src')).toBe(site)
     expect(granted.tab.document.querySelector('iframe')).toBe(null)
+    const { webContents } = (granted.tab.view as unknown as { win: { webContents: { executeJavaScript: (code: string) => Promise<unknown>, getTitle: () => string } } }).win
+    const early = webContents.executeJavaScript('1')
+    for (const type of ['dom-ready', 'did-finish-load']) granted.tab.document.querySelector('webview')?.dispatchEvent(new granted.tab.view.Event(type))
+    await granted.settled()
+    expect([granted.log.at(-1), webContents.getTitle(), await early]).toEqual([expect.stringMatching(/^loaded /), 'theirs', 'ran 1'])
   })
 
   it('the page of another site in a tab whose <webview> loads nothing: refused, and never waited for', async () => {

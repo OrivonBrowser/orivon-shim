@@ -42,8 +42,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'the address the window was loaded with'),
   ...each('webContents')('different', 'loadURL loadFile',
     `A load shows a page the build lists, matched by the path the address ends with, or an empty \`about:blank\`, or a \`data:\` HTML document, or ` +
-    'shows another site\'s page in a `<webview>` under the `web.embed` grant (with no preload and no Node), and fires the load events; where the ' +
-    'page has no `<webview>` that loads, which is so in Orivon today for a page that starts with the boot, it refuses by name. ' + FRAMED +
+    'shows another site\'s page in a `<webview>` under the `web.embed` grant (with no preload and no Node), and fires the load events. ' + FRAMED +
     ' There a load of another page, or the same one again, opens a new document, whose preload and scripts run anew, and only a change of hash keeps ' +
     'it. The tab\'s own page cannot be replaced: a later load there moves it to another path, query or hash under the same scheme and host, with ' +
     '`history.pushState` and a `popstate` event, and rejects for any other address. A page that is not listed is refused by name, except one of a scheme `protocol` serves, whose handler\'s document runs in the frame with the preload and its scripts (see `protocol.handle`). A view\'s first load opens its frame (see `WebContentsView`): a page ' +

@@ -145,11 +145,13 @@ that gives one back is known; one that reads the text and answers a text of its 
 | `about:blank` | an empty document of the app's | the browser's own frame |
 | one the page gives `window.open` | the app's `setWindowOpenHandler`, else a tab of the browser | |
 
-Where the page has no `<webview>` that loads, the load is refused by name. That is so today in Orivon for a page that starts
-with the boot, though a page of the same tab without it has one; what the boot's hold of the page (`page-hold.ts`) keeps from
-the browser's own setup of the element is not known yet. A sandboxed frame is the page's own `<iframe>` with a `sandbox` that never holds `allow-same-origin`, whatever the page
-writes there (`scheme-elements.ts`). A `blob:` or `data:` document in an `<iframe>` has the policy of the site, so none of its
-inline scripts run. An isolated frame (`isolated-page.ts`) is such a frame that the window's `webContents`
+The browser gives the tab of an installed app its `<webview>` at the first `readystatechange` that does not read `loading`,
+so the hold of the tab's page tells that event again when it ends (`page-hold.ts`), and the window waits for it. In a tab
+with no `<webview>`, the load is refused by name.
+
+A sandboxed frame is the page's own `<iframe>` with a `sandbox` that never holds `allow-same-origin`, whatever the page
+writes there (`scheme-elements.ts`). A `blob:` or `data:` document in an `<iframe>` has the policy of the site, so none of
+its inline scripts run. An isolated frame (`isolated-page.ts`) is such a frame that the window's `webContents`
 drives: the first script of its document is the runtime script, whose first module (`isolated-start.ts`) starts an agent
 and evaluates nothing else. The agent runs the page's scripts and main's `executeJavaScript`, and tells the tab the title,
 the loads, the windows and links the page asks for, and its requests, all over one `MessagePort`. A site served from
