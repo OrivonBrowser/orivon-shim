@@ -36,11 +36,9 @@ describe('os', () => {
     expect(os.arch()).toBe('x64')
   })
 
-  it('has every name Node\'s os has, and a name Node\'s os lacks still refuses by name when called', () => {
+  it('has every name Node\'s os has, and a name Node\'s os lacks is undefined, as in Node', () => {
     expect(Object.keys(nodeOs).filter((name) => !(name in os))).toEqual([])
-    const { notAnOsMember } = os as unknown as { notAnOsMember: () => unknown }
-    expect(typeof notAnOsMember).toBe('function')
-    expect(() => notAnOsMember()).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'os.notAnOsMember' }))
+    expect((os as unknown as { notAnOsMember?: unknown }).notAnOsMember).toBeUndefined()
   })
 })
 
