@@ -91,7 +91,15 @@ let queue = Promise.resolve()
 process.on('message', (request) => {
   queue = queue.then(async () => {
     if (request.op === 'hello') {
-      await hello(request.name)
+      try {
+        await hello(request.name)
+      } catch (error) {
+        // Said, and ended: the page waits for one of the two.
+        console.error('orivon shim sync helper:', error)
+        process.send({ ready: false })
+        setTimeout(() => process.exit(1), 100)
+        return
+      }
       process.send({ ready: true })
       return
     }

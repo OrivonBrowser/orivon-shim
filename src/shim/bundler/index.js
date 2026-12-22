@@ -813,6 +813,8 @@ function registerSyncHold(build, options) {
   build.onResolve({ filter: /^orivon-node-shim\/sync-(?:slot|hold)$/ }, (args) => ({ path: join2(SHIM_DIR, MODULES[args.path]), sideEffects: true }));
   build.onLoad({ filter: /.*/, namespace: BEGIN_NAMESPACE }, (args) => ({
     contents: [
+      // Where the helper is looked for: a module script has no `document.currentScript` to say where it is.
+      "globalThis[Symbol.for('orivon.shim.sync-script')] = import.meta.url",
       ...options.shared ? [] : ["import 'orivon-node-shim/sync-slot'"],
       "import { begin } from 'orivon-node-shim/sync-hold'",
       `const held = begin(${JSON.stringify(args.path)})`,

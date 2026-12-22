@@ -127,3 +127,52 @@ describe('before the helper is up', () => {
     wait.mockRestore()
   })
 })
+
+describe('a helper that fails', () => {
+  const worker = (): { made: Array<{ onmessage: ((event: MessageEvent) => void) | null }>, create: () => never } => {
+    const made: Array<{ onmessage: ((event: MessageEvent) => void) | null }> = []
+    const create = (): never => {
+      const one = { onmessage: null, onerror: null, postMessage: () => {}, terminate: () => {} }
+      made.push(one)
+      return one as never
+    }
+    return { made, create }
+  }
+
+  it('lets the wait go on where its first file call is refused', async () => {
+    node.writeFileSync(join(root, '.orivon-shim-sync'), 'a file where its folder goes')
+    page = openPage(root)
+    const agent = await import('../sync-agent.js')
+    agent.startSyncAgent(page.create)
+    await agent.syncAgentReady()
+    expect((await import('../fs.js')).existsSync('.orivon-shim-sync')).toBe(true)
+  }, 8_000)
+
+  it('lets the wait go on where it says nothing, and is not forked again', async () => {
+    const agent = await import('../sync-agent.js')
+    const { made, create } = worker()
+    vi.useFakeTimers()
+    try {
+      agent.startSyncAgent(create)
+      let settled = false
+      void agent.syncAgentReady().then(() => { settled = true })
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(settled).toBe(true)
+      agent.startSyncAgent()
+      expect(made).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  }, 60_000)
+
+  it('is replaced at the next call where it ended after it was up', async () => {
+    const agent = await import('../sync-agent.js')
+    const { made, create } = worker()
+    agent.startSyncAgent(create)
+    made[0]!.onmessage!({ data: { type: 'ipc', message: { ready: true } } } as MessageEvent)
+    await agent.syncAgentReady()
+    made[0]!.onmessage!({ data: { type: 'exit', code: 1 } } as MessageEvent)
+    agent.startSyncAgent()
+    expect(made).toHaveLength(2)
+  }, 60_000)
+})
