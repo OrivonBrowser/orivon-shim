@@ -65,13 +65,14 @@ describe('the call form of Buffer', () => {
   })
 
   it('cuts what it makes from the class\'s own pool, whose size a program can set', () => {
-    const before = Buffer.poolSize
-    Buffer.poolSize = 128 * 1024
+    const pool = Buffer as unknown as { poolSize: number }
+    const before = pool.poolSize
+    pool.poolSize = 128 * 1024
     try {
       Buffer.from(new Array(60000).fill(1))
       expect(shim('pooled').buffer.byteLength).toBe(128 * 1024)
     } finally {
-      Buffer.poolSize = before
+      pool.poolSize = before
     }
   })
 
