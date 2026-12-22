@@ -1,5 +1,5 @@
 // Programs that load libraries: dlopen, dlsym, needed libraries, what each thread sees, and what happens when a name has
-// no definition. The expected output is what `wasmer run` 7.6.0 prints for the same build.
+// no definition. The expected output is what `wasmer run` 7.6.0 prints for the same build, save where a test says it traps.
 
 import esbuild from 'esbuild'
 import { beforeAll, describe, expect, it } from 'vitest'
@@ -48,6 +48,23 @@ describe('a program that loads libraries', () => {
       'one: constructed', 'computing thread calls: 8', 'main bump: 11', 'thread bump: 11 12', 'thread sees: 5',
       'main bump: 12, value 9', ''
     ].join('\n'))
+  })
+
+  it('lays a closure in every thread\'s table, whoever made it and whenever', async () => {
+    // The reference traps here: it lays a closure in the preparing thread's table only.
+    const result = await run('closures')
+    expect(result.stderr).toBe('')
+    expect(result.stdout).toBe([
+      'main: 15', 'thread calls the one made before it: 11', 'thread calls the one made while it ran: 102',
+      'main calls the one the thread made: 1003', 'free: 0', ''
+    ].join('\n'))
+  })
+
+  it('keeps a signal for a thread that is still linking its libraries', async () => {
+    const result = await run('signal')
+    expect(result.stderr).toBe('')
+    expect(result.stdout).toBe('caught while starting: 1\n')
+    expect(result.code).toBe(0)
   })
 
   it('ends a program that calls a function nothing defines, as the reference does', async () => {

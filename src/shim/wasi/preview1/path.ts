@@ -94,7 +94,8 @@ export function pathFunctions (ctx: HostContext): ImportFamily {
       * path_link (oldFd: number, oldFlags: number, oldPtr: number, oldLen: number, newFd: number, newPtr: number, newLen: number) {
         const from = yield * resolve(oldFd, oldPtr, oldLen, Rights.PATH_LINK_SOURCE, (oldFlags & SYMLINK_FOLLOW) !== 0)
         const to = yield * resolve(newFd, newPtr, newLen, Rights.PATH_LINK_TARGET)
-        return yield * createHardLink(ctx, from, to)
+        yield * createHardLink(ctx, from, to)
+        return Errno.SUCCESS
       },
       * path_readlink (dirFd: number, pathPtr: number, pathLen: number, bufPtr: number, bufLen: number, usedPtr: number) {
         const resolved = yield * resolve(dirFd, pathPtr, pathLen, Rights.PATH_READLINK)

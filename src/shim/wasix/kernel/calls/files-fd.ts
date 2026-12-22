@@ -130,6 +130,8 @@ export const fileDescriptorCalls: CallFamily = {
   },
   async fd_pread (call: Call, fd: number, iovsPtr: number, iovsLen: number, offset: bigint, nreadPtr: number) {
     const file = positioned(call, fd)
+    // Wasmer refuses this one with EACCES, which is what the C library's `mmap` of a write-only file answers with.
+    if (!file.readable) fail('EACCES')
     const iovecs = iovecsOf(call.memory, iovsPtr, iovsLen)
     const data = await file.readAt(offsetOf(offset), iovecs.reduce((sum, iov) => sum + iov.len, 0))
     call.memory.u32(nreadPtr, call.memory.scatter(iovecs, data))

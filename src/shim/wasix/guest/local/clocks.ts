@@ -22,16 +22,28 @@ export const clocksFunctions: LocalFamily = (guest) => {
   // Every Worker shares this: its own origin plus its own time since. It never goes back.
   const now = (): number => performance.timeOrigin + performance.now()
 
+  // What `clock_time_set` added, in nanoseconds: an offset for this process, not the machine's clock (the reference's way).
+  const offsets = new BigInt64Array(guest.run.clockOffsets)
+  const read = (id: number): bigint | undefined => {
+    // The processor time of a program cannot be read here: the time it has existed stands for it.
+    if (id === REALTIME || id === MONOTONIC) return nanoseconds(now())
+    if (id === PROCESS_CPUTIME) return nanoseconds(now() - guest.run.startedAt)
+    if (id === THREAD_CPUTIME) return nanoseconds(now() - threadStarted)
+    return undefined
+  }
+
   return {
     clock_time_get: (id: number, _precision: bigint, resultPtr: number) => {
       guest.memory.bytes(resultPtr, 8)
-      let time: number
-      if (id === REALTIME || id === MONOTONIC) time = now()
-      // The processor time of a program cannot be read here: the time it has existed stands for it.
-      else if (id === PROCESS_CPUTIME) time = now() - guest.run.startedAt
-      else if (id === THREAD_CPUTIME) time = now() - threadStarted
-      else return E.INVAL
-      guest.memory.u64(resultPtr, nanoseconds(time))
+      const time = read(id)
+      if (time === undefined) return E.INVAL
+      guest.memory.u64(resultPtr, BigInt.asUintN(64, time + Atomics.load(offsets, id)))
+      return Errno.SUCCESS
+    },
+    clock_time_set: (id: number, time: bigint) => {
+      const at = read(id)
+      if (at === undefined) return E.INVAL
+      Atomics.store(offsets, id, BigInt.asIntN(64, time - at))
       return Errno.SUCCESS
     },
     clock_res_get: (id: number, resultPtr: number) => {

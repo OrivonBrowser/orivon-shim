@@ -226,10 +226,10 @@ export function * createSymlink (ctx: HostContext, at: ResolvedPath, target: str
 }
 
 /**
- * `link(from, to)`: orivon.fs has no hard links, so this refuses as fs.link does, and as a volume without them does,
- * after the failures that come before it: EPERM.
+ * `link(from, to)`, and the one place that makes a second name for a file. The failures that come first are checked
+ * here; orivon.fs has no hard links, so what is left refuses as fs.link does, and as a volume without them does: EPERM.
  */
-export function * createHardLink (ctx: HostContext, from: ResolvedPath, to: ResolvedPath): Op<never> {
+export function * createHardLink (ctx: HostContext, from: ResolvedPath, to: ResolvedPath): Op<void> {
   yield * statPath(ctx, from)
   if ((yield * ctx.statIfExists(to.path)) !== undefined || isRootPath(to.path)) throw new PathError(Errno.EXIST)
   if (to.trailingSlash) throw new PathError(Errno.NOENT)

@@ -9,7 +9,6 @@ import type { SavedStack } from '../../messages.js'
 import { contextStack, inFirstContext } from './contexts.js'
 import { deliverSignals, stackState, switcher } from '../reentry.js'
 import { decodeState, encodeState } from '../saved.js'
-import { contextStack, inFirstContext } from './contexts.js'
 import { SNAPSHOT_STRUCT } from '../snapshots.js'
 import type { Guest, LocalFamily } from '../types.js'
 
@@ -173,7 +172,15 @@ export const stackFunctions: LocalFamily = (guest) => {
     })
   }
 
+  /** An exit that `abort` made of a signal ends the program by that signal. */
+  const ending = (name: 'proc_exit' | 'proc_exit2', code: number): void => {
+    const signal = guest.endedBy?.(code)
+    if (signal === undefined) guest.call(name, code)
+    else guest.call('$signal_exit', signal)
+  }
+
   const leave = (code: number): void => {
+    if (state.borrowed === undefined) { ending('proc_exit2', code); return }
     guest.call('proc_exit2', code)
     backToParent()
   }
@@ -192,7 +199,7 @@ export const stackFunctions: LocalFamily = (guest) => {
     proc_exit: (code: number): void => {
       // A vfork child that calls exit leaves like one that calls _exit; in any other program this ends it.
       if (state.borrowed !== undefined) leave(code)
-      else guest.call('proc_exit', code)
+      else ending('proc_exit', code)
     },
     proc_exec: exec('proc_exec'),
     proc_exec2: exec('proc_exec2'),
