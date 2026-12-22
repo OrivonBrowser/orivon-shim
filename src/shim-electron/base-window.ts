@@ -51,8 +51,6 @@ export interface BaseDeps {
   readonly parentOf: (window: BaseWindow) => BaseWindow | null
   readonly childrenOf: (window: BaseWindow) => BaseWindow[]
   readonly setParentOf: (window: BaseWindow, parent: BaseWindow | null) => void
-  /** The height a menu bar takes off the first window's page, and whether the page's frame is what gave it. */
-  readonly tabInset: () => { readonly height: number, readonly framed: boolean }
   /** The title of a window that has none of its own: the option's, else the app's name. */
   readonly defaultTitle: (options: object) => string
   /** Takes the window out of the app's list, with what waits for it. */
@@ -93,7 +91,6 @@ export function readSettings (given: Record<string, unknown>): WindowSettings {
     aspectRatio: 0,
     color: typeof given.backgroundColor === 'string' ? given.backgroundColor : undefined,
     transparent: given.transparent === true,
-    useContentSize: given.useContentSize === true
   }
 }
 
@@ -157,8 +154,7 @@ export function createBaseWindow (deps: BaseDeps) {
       const state = this[STATE]
       if (state.painted !== undefined) return state.painted.bounds()
       const page = this.page()
-      const inset = deps.tabInset()
-      const bounds = { x: whole(page?.screenX), y: whole(page?.screenY), width: whole(page?.innerWidth), height: whole(page?.innerHeight) + (inset.framed ? inset.height : 0) }
+      const bounds = { x: whole(page?.screenX), y: whole(page?.screenY), width: whole(page?.innerWidth), height: whole(page?.innerHeight) }
       if (!this.isMaximized() && !this.isFullScreen()) state.normal = { ...bounds }
       return bounds
     }
@@ -171,13 +167,10 @@ export function createBaseWindow (deps: BaseDeps) {
       return { ...this[STATE].normal ?? bounds }
     }
 
-    /** The bounds less the menu bar. */
+    /** The bounds: a tab has no frame, and a painted window's title bar is above them. */
     getContentBounds (): Rectangle {
       const { painted } = this[STATE]
-      if (painted !== undefined) return painted.contentBounds()
-      const bounds = this.getBounds()
-      const { height } = deps.tabInset()
-      return { ...bounds, y: bounds.y + height, height: Math.max(0, bounds.height - height) }
+      return painted !== undefined ? painted.contentBounds() : this.getBounds()
     }
 
     getSize (): number[] {
@@ -198,11 +191,8 @@ export function createBaseWindow (deps: BaseDeps) {
     setBounds (bounds: Partial<Rectangle>): void { this[STATE].painted?.setBounds(bounds) }
     setSize (width: number, height: number): void { this.setBounds({ width, height }) }
     setPosition (x: number, y: number): void { this.setBounds({ x, y }) }
-    setContentSize (width: number, height: number): void { this.setBounds({ width, height: height + (this[STATE].painted?.inset ?? 0) }) }
-    setContentBounds (bounds: Rectangle): void {
-      const inset = this[STATE].painted?.inset ?? 0
-      this.setBounds({ x: bounds.x, y: bounds.y - inset, width: bounds.width, height: bounds.height + inset })
-    }
+    setContentSize (width: number, height: number): void { this.setBounds({ width, height }) }
+    setContentBounds (bounds: Rectangle): void { this.setBounds(bounds) }
 
     center (): void { this[STATE].painted?.center() }
 
@@ -240,14 +230,21 @@ export function createBaseWindow (deps: BaseDeps) {
       state.painted.hide()
     }
 
+    // The menu bar members a `BrowserWindow` is given by `menu-host.ts`. A window with no page draws no bar.
+    setMenu (_menu: unknown): void {}
+    removeMenu (): void {}
+    setMenuBarVisibility (_visible: boolean): void {}
+    isMenuBarVisible (): boolean { return false }
+    setAutoHideMenuBar (_hide: boolean): void {}
+    isMenuBarAutoHide (): boolean { return false }
+
     focus (): void {
-      const { painted, seat } = this[STATE]
+      const { painted } = this[STATE]
       if (painted !== undefined) {
         painted.stack.focus(painted)
         return
       }
       deps.focusTab()
-      ;(seat?.realm() as { focus?: () => void } | undefined)?.focus?.()
     }
 
     blur (): void {

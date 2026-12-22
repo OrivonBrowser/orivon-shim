@@ -5,7 +5,7 @@
 // Here the page of a view runs in a frame of the tab (`view-frame.ts` says which pages it can be), and the view is
 // drawn over the tab's page at its bounds while it is shown: added, through its parents, to the content view of the
 // first window, which is the tab, with it and every view above it visible. A view anywhere else (unattached, removed,
-// hidden, or in a later window, which runs hidden) keeps its page laid out at its bounds and never painted. Views are
+// hidden, or in a later window that is not painted) keeps its page laid out at its bounds and never painted. Views are
 // stacked as Electron stacks them: a later child over an earlier one, a child over its parent.
 //
 // A window's `contentView` is a `WebContentsView` whose `webContents` is the window's, as in Electron; it is laid out

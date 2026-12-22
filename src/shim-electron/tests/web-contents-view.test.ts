@@ -113,14 +113,15 @@ describe('WebContentsView', () => {
 
   it('refuses by name a page of another site, a data: address that is not HTML, and an address that is none of the pages the app lists', async () => {
     const { held, electron } = await tab()
-    const refused = async (address: string): Promise<Record<string, unknown>> => {
+    const refused = async (address: string, keeps = ''): Promise<Record<string, unknown>> => {
       const view = new electron.WebContentsView()
       const error = await view.webContents.loadURL(address).catch((thrown: unknown) => thrown) as Record<string, unknown>
       expect(frameOf(held, view.webContents.id)).toBeNull()
-      expect(view.webContents.getURL()).toBe('')
+      expect(view.webContents.getURL()).toBe(keeps)
       return error
     }
-    const other = await refused('https://www.example.com/watch')
+    // Another site is refused once the grants are read, so the address asked for is the one it answers.
+    const other = await refused('https://www.example.com/watch', 'https://www.example.com/watch')
     expect(other).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'webContents.loadURL' })
     expect(String(other.message)).toContain('another site')
     expect(String((await refused('data:image/png;base64,iVBORw0KGgo=')).message)).toContain('a data: address of HTML')

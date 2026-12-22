@@ -154,18 +154,6 @@ describe('a later window', () => {
     expect([chromes().length, second.isVisible()]).toEqual([0, false])
   })
 
-  it('has a menu bar of its own under its title bar, unless frameless', async () => {
-    const { electron, inside, settle } = page()
-    electron.Menu.setApplicationMenu(electron.Menu.buildFromTemplate([{ label: 'File', submenu: [{ label: 'Open' }] }]))
-    const second = new electron.BrowserWindow({ width: 400, height: 300, useContentSize: false })
-    await settle()
-    expect(inside(2, '.menu-slot .title').textContent).toBe('File')
-    expect([second.getSize(), second.getContentSize()]).toEqual([[400, 300], [400, 272]])
-    second.setMenu(null)
-    await settle()
-    expect([inside(2, '.menu-slot .title'), second.getContentSize()]).toEqual([null, [400, 300]])
-  })
-
   it('a BaseWindow draws its views, and a view with no page paints its colour in it', async () => {
     const { electron, window, settle } = page()
     const base = new electron.BaseWindow({ width: 400, height: 300 })

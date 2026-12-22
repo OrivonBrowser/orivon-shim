@@ -53,7 +53,7 @@ describe('the Electron support rows', () => {
     expect(reports('static app.getVersion', 'static app.getName')).toEqual(['answers from the manifest', 'answers from package.json, else from the manifest'])
     expect(reports('instance BrowserWindow.getSize', 'instance BrowserWindow.getPosition')).toEqual(['the page\'s inner size', 'the browser window\'s place on the screen'])
     expect(reports('instance BrowserWindow.show', 'instance BrowserWindow.focus', 'instance BrowserWindow.setBackgroundColor'))
-      .toEqual(['the tab is already on screen', 'focuses the page as far as a browser lets it', 'paints the page until it runs'])
+      .toEqual(['paints a later window; the tab is on screen', 'focuses the window as far as a browser lets it', 'paints behind the page'])
     expect(reports('instance webContents.focus', 'instance webContents.reload')).toEqual(['focuses the page as far as a browser lets it', 'the tab\'s own page starts the app over'])
     expect(reports('instance webContents.executeJavaScript', 'instance webContents.insertCSS', 'instance webContents.removeInsertedCSS'))
       .toEqual(['a window\'s one world; a view\'s page has a world of its own', 'a style the page\'s policy does not drop', 'a style the page\'s policy does not drop'])

@@ -1,9 +1,9 @@
-// What a painted window looks like around its page: a title bar, a menu bar's place, the body behind the page, and
+// What a painted window looks like around its page: a title bar, the body behind the page, and
 // the edges a pointer drags. It is one element with a closed shadow root, a plain box under the page's frame, which
 // stays where it was made in the document (moving an `iframe` reloads it). Where it stands and what it does is
 // `window-stack.ts`'s; this draws and reports the pointer.
 
-import type { LayerTheme, PageLayer } from './page-layer.js'
+import type { LayerTheme } from './page-layer.js'
 import type { RealmGlobal } from './seams.js'
 
 /** The attribute a window's chrome carries, its value the window's id. */
@@ -46,8 +46,6 @@ export interface WindowChrome {
   place (box: { readonly x: number, readonly y: number, readonly width: number, readonly height: number }, z: number, opacity: number, through: boolean): void
   /** Takes the chrome out of the document, keeping what it holds, while the window is not painted. */
   hide (): void
-  /** A layer for a menu bar of `height` pixels under the title bar, for `menu-draw.ts`. */
-  menuLayer (): PageLayer
   remove (): void
 }
 
@@ -70,8 +68,6 @@ const CSS = `
 .head > .button:hover { background: var(--hover); }
 .head > .button[hidden] { display: none; }
 .head > .button:disabled { color: var(--faint); background: transparent; }
-.menu-slot { flex: none; position: relative; }
-.menu-slot .bar { position: absolute; }
 .win > .body { flex: 1; min-height: 0; }
 .edge { position: absolute; touch-action: none; }
 .win:not([data-resizable]) .edge { display: none; }
@@ -142,9 +138,8 @@ export function createWindowChrome (tab: RealmGlobal, id: number, theme: LayerTh
     buttons.set(name, button)
     head.appendChild(button)
   }
-  const menu = div('menu-slot')
   const body = div('body')
-  win.append(head, menu, body)
+  win.append(head, body)
   for (const edge of EDGES) {
     const handle = div('edge')
     handle.setAttribute('data-edge', edge)
@@ -173,7 +168,6 @@ export function createWindowChrome (tab: RealmGlobal, id: number, theme: LayerTh
       icon.hidden = look.icon === undefined
       if (look.icon !== undefined && icon.getAttribute('src') !== look.icon) icon.setAttribute('src', look.icon)
       head.hidden = !look.titled
-      menu.hidden = look.minimized
       body.style.background = look.color
       body.hidden = look.minimized
       for (const [name, button] of buttons) {
@@ -196,25 +190,6 @@ export function createWindowChrome (tab: RealmGlobal, id: number, theme: LayerTh
       win.style.pointerEvents = through ? 'none' : ''
     },
     hide () { element.remove() },
-    menuLayer: () => ({
-      open (content, { css }) {
-        if (css !== undefined) adopt(css)
-        const root = document.createElement('div')
-        root.className = 'layer'
-        const paint = (): void => { root.setAttribute('data-theme', theme.shouldUseDarkColors ? 'dark' : 'light') }
-        paint()
-        theme.on('updated', paint)
-        if (content !== undefined) root.appendChild(content)
-        menu.appendChild(root)
-        return {
-          root,
-          close: () => {
-            theme.removeListener('updated', paint)
-            root.remove()
-          }
-        }
-      }
-    }),
     remove () {
       theme.removeListener('updated', paintTheme)
       element.remove()

@@ -10,7 +10,7 @@
 import { layFrame, PLACE_ATTRIBUTE, SIZE_ATTRIBUTE_NAME } from './frame-box.js'
 import { electronEvent } from './window-load.js'
 import { createWindowChrome, CHROME_MARK, TITLE_HEIGHT, type ChromeButton, type ResizeEdge, type WindowChrome } from './window-frame.js'
-import type { LayerTheme, PageLayer } from './page-layer.js'
+import type { LayerTheme } from './page-layer.js'
 import type { RealmGlobal } from './seams.js'
 
 export interface Rectangle { x: number, y: number, width: number, height: number }
@@ -62,8 +62,6 @@ export interface WindowSettings {
   aspectRatio: number
   color: string | undefined
   transparent: boolean
-  /** `height` is the page's, and a menu bar adds to it. */
-  useContentSize: boolean
 }
 
 export interface StackDeps {
@@ -111,8 +109,6 @@ export class PaintedWindow {
   destroyed = false
   /** `true` once a first load was refused: nothing is painted until one is taken. */
   refused = false
-  /** The height a menu bar takes off the top of the window. */
-  inset = 0
   raised = 0
   minimizedAt = 0
   frame: HTMLElement | undefined
@@ -158,11 +154,9 @@ export class PaintedWindow {
     return { x: box.x + origin.x, y: box.y + origin.y, width: box.width, height: box.height }
   }
 
-  /** The page's box: the bounds less a menu bar. */
+  /** The page's box, which is the window's: its title bar is above the bounds, and nothing takes room inside them. */
   contentBounds (): Rectangle {
-    const box = this.bounds()
-    const inset = this.fullScreen ? 0 : this.inset
-    return { x: box.x, y: box.y + inset, width: box.width, height: Math.max(0, box.height - inset) }
+    return this.bounds()
   }
 
   normalBounds (): Rectangle {
@@ -327,16 +321,6 @@ export class PaintedWindow {
     this.stack.remove(this)
   }
 
-  /** A layer in the window for its menu bar, `height` tall; `undefined` where the window has no chrome to hold one. */
-  menu (height: number): PageLayer | undefined {
-    if (this.inset !== height) {
-      if (this.settings.useContentSize) this.settings.height += height - this.inset
-      this.inset = height
-      this.stack.paint()
-    }
-    return height === 0 ? undefined : this.ownChrome()?.menuLayer()
-  }
-
   private ownChrome (): WindowChrome | undefined {
     this.chrome ??= createWindowChrome(this.stack.tab, this.source.id, this.stack.theme(), {
       pointer: (event, what) => { this.drag(event, what) },
@@ -350,12 +334,11 @@ export class PaintedWindow {
   /** Where the page stands, for its views. */
   area (z: number): Area {
     const box = this.local()
-    const inset = this.fullScreen ? 0 : this.inset
     return {
       x: box.x,
-      y: box.y + inset,
+      y: box.y,
       width: box.width,
-      height: Math.max(0, box.height - inset),
+      height: box.height,
       shown: this.visible && !this.minimized,
       z: z + 1,
       opacity: this.settings.opacity,
@@ -377,7 +360,7 @@ export class PaintedWindow {
         this.frame.removeAttribute('tabindex')
       } else {
         this.frame.removeAttribute(PLACE_ATTRIBUTE)
-        this.frame.setAttribute(SIZE_ATTRIBUTE_NAME, `${String(Math.max(1, this.settings.width))}x${String(Math.max(1, this.settings.height - this.inset))}`)
+        this.frame.setAttribute(SIZE_ATTRIBUTE_NAME, `${String(Math.max(1, this.settings.width))}x${String(Math.max(1, this.settings.height))}`)
         this.frame.setAttribute('aria-hidden', 'true')
         this.frame.setAttribute('tabindex', '-1')
       }

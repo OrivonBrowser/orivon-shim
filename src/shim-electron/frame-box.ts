@@ -7,8 +7,6 @@ export const FRAME_SIZE_ATTRIBUTE = 'data-orivon-electron-size'
 export const SIZE_ATTRIBUTE_NAME = FRAME_SIZE_ATTRIBUTE
 /** Where a painted window's page stands (`window-stack.ts`): `x,y,width,height,z,opacity,clickThrough`. */
 export const PLACE_ATTRIBUTE = 'data-orivon-electron-place'
-/** The height a menu bar takes off the top of the first window's page (`menu-host.ts`). */
-export const TOP_ATTRIBUTE = 'data-orivon-electron-top'
 const ZOOM_ATTRIBUTE = 'data-orivon-electron-zoom'
 const COLOR_ATTRIBUTE = 'data-orivon-electron-color'
 
@@ -24,7 +22,6 @@ export function layFrame (element: HTMLElement): void {
   const size = element.getAttribute(FRAME_SIZE_ATTRIBUTE) ?? 'full'
   const zoom = frameZoom(element)
   const full = size === 'full'
-  const top = Number(element.getAttribute(TOP_ATTRIBUTE) ?? 0) || 0
   const placed = element.getAttribute(PLACE_ATTRIBUTE)?.split(',').map(Number)
   const [width = 800, height = 600] = full ? [] : size.split('x').map(Number)
   const declarations: Record<string, string> = {
@@ -32,9 +29,9 @@ export function layFrame (element: HTMLElement): void {
     display: element.nodeName === 'WEBVIEW' ? 'flex' : 'block',
     position: 'fixed',
     left: '0',
-    top: full ? `${String(top)}px` : '0',
+    top: '0',
     width: full ? `${String(100 / zoom)}%` : `${String(width / zoom)}px`,
-    height: full ? (top === 0 ? `${String(100 / zoom)}%` : `calc((100% - ${String(top)}px) / ${String(zoom)})`) : `${String(height / zoom)}px`,
+    height: full ? `${String(100 / zoom)}%` : `${String(height / zoom)}px`,
     border: '0',
     ...(zoom === 1 ? {} : { transform: `scale(${String(zoom)})`, 'transform-origin': '0 0' }),
     ...(full ? { 'z-index': LAYER } : { visibility: 'hidden', 'pointer-events': 'none' })

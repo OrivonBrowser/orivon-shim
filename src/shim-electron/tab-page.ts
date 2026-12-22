@@ -206,8 +206,8 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     const paths = options.pages.map((listed) => listed.path).join(', ')
     throw refuse('BrowserWindow.loadURL', 'desktop-shell', full
       ? `window ${String(options.id)} cannot load '${url}': that is none of the pages this app lists (${paths}). A page is shown when the build lists it, in orivon.json.`
-      : `window ${String(options.id)} cannot load '${url}': that is none of the pages this app lists for its later windows (${paths}). ` +
-        'The first window is the tab and has the first listed page; a later one runs hidden, in a listed page of its own.')
+      : `window ${String(options.id)} cannot load '${url}': ${paths === '' ? 'this app lists no page for its later windows' : `that is none of the pages this app lists for its later windows (${paths})`}. ` +
+        'The first window is the tab and has the first listed page; a later one needs a page of its own, listed hidden in orivon.json\'s "electron" pages.')
   }
 
   const open = (url: string, next: Target): void => {

@@ -10,11 +10,14 @@
 // another site's. It is then a frame over the tab (`tab-page.ts`), which every later load and every navigation of the
 // page's own replaces, and the tab's own page stays held, main running behind it.
 //
-// A later window needs a page of its own, one of the pages the boot config lists hidden after the first. With no
-// such page its constructor throws. With some, the window is matched to its page when it loads, by the path its
-// address ends with. The page is then given a hidden frame in the tab's document, and the window waits for it: the
-// frame's boot joins through `adopt`, and the window's load then runs on the frame's page. Such a window is never
-// visible.
+// A later window that loads a page needs one of its own, one of the pages the boot config lists hidden after the
+// first. The window is matched to its page when it loads, by the path its address ends with. The page is then given
+// a frame in the tab's document, and the window waits for it: the frame's boot joins through `adopt`, and the
+// window's load then runs on the frame's page. With no such page the load is refused.
+//
+// A later window that is shown is painted over the tab (`window-stack.ts`); one made with `show: false` is not until
+// `show`, and one whose first load is refused never is. `BaseWindow` (`base-window.ts`) is the same window with no
+// page, which draws its views.
 //
 // A window constructed with `webPreferences.webSecurity: false` has a page without the same-origin policy, as in
 // Electron: the model hands that page's realm, with the window's `webContents`, to `openToOtherOrigins`, which it is
@@ -31,9 +34,8 @@
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
 import { STATE, createBaseWindow, readSettings, type BaseWindow, type State } from './base-window.js'
-import { layFrame, TOP_ATTRIBUTE } from './frame-box.js'
 import { createFullScreen } from './full-screen.js'
-import type { LayerTheme, PageLayer } from './page-layer.js'
+import type { LayerTheme } from './page-layer.js'
 import { WindowStack, type PaintedWindow } from './window-stack.js'
 import { addStyle } from './insert-css.js'
 import { createReplaceableSeat } from './page-seat.js'
@@ -85,17 +87,9 @@ export function windowOptions (window: unknown): object | undefined {
   return (window as { [STATE]?: State } | null | undefined)?.[STATE]?.options
 }
 
-/** The window model's own answers beside `WindowModel`: its windows of either class, and where a menu bar goes. */
+/** The window model's own answers beside `WindowModel`: its windows of either class. */
 export interface PaintedModel {
-  /** Every window of either class, in the order constructed: the first is the tab. */
-  frames: () => readonly object[]
   readonly BaseWindow: new (options?: object) => object
-  /** Takes `height` pixels off the top of the first window's page; `true` where its frame gave them. */
-  tabMenu: (height: number) => boolean
-  /** A layer in a painted window for a menu bar of `height`; `undefined` where the window has no chrome. */
-  windowMenu: (window: unknown, height: number) => PageLayer | undefined
-  /** Where a painted window's page stands in the tab, while it is on screen. */
-  contentOrigin: (window: unknown) => { readonly x: number, readonly y: number } | undefined
 }
 
 export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = {}) => {
@@ -183,8 +177,6 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     framed: full
       ? (element) => {
           tabElement = element
-          inset = { height: inset.height, framed: element !== undefined }
-          giveInset()
           stack.paint()
         }
       : (element) => { window[STATE].painted?.attach(element) },
@@ -214,16 +206,8 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     })
   }
 
-  /** The height a menu bar takes off the first window's page, and whether that page is in a frame. */
-  let inset = { height: 0, framed: false }
   /** The first window's frame, once its page is in one. */
   let tabElement: HTMLElement | undefined
-
-  const giveInset = (): void => {
-    if (tabElement === undefined || typeof tabElement.setAttribute !== 'function') return
-    tabElement.setAttribute(TOP_ATTRIBUTE, String(inset.height))
-    layFrame(tabElement)
-  }
 
   const stack = new WindowStack({
     tab: env.global,
@@ -243,7 +227,6 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
   const BaseWindow = createBaseWindow({
     tab: env.global,
     views: () => views,
-    tabInset: () => inset,
     tabBlurred: () => stack.active !== null,
     focusTab: () => { stack.focus(null) },
     parentOf: (window) => {
@@ -478,7 +461,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       const { id, [STATE]: state } = window as BaseWindow
       if (id === 1) {
         const view = env.global as { innerWidth?: number, innerHeight?: number }
-        return { x: 0, y: inset.height, width: view.innerWidth ?? 0, height: Math.max(0, (view.innerHeight ?? 0) - (inset.framed ? 0 : inset.height)), shown: true, z: 2147483000, opacity: 1, inert: stack.blocked('tab') }
+        return { x: 0, y: 0, width: view.innerWidth ?? 0, height: view.innerHeight ?? 0, shown: true, z: 2147483000, opacity: 1, inert: stack.blocked('tab') }
       }
       const half = state.painted
       return half === undefined ? undefined : stack.area(half)
@@ -528,18 +511,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     ipcRenderer: sideOf(tab).ipcRenderer,
     all: (): readonly BrowserWindow[] => BrowserWindow.getAllWindows(),
     adopt,
-    frames: (): readonly object[] => windows,
-    tabMenu: (height: number): boolean => {
-      inset = { height, framed: tabElement !== undefined }
-      giveInset()
-      views.layout()
-      return inset.framed
-    },
-    windowMenu: (window: unknown, height: number): PageLayer | undefined => (window as BaseWindow)[STATE]?.painted?.menu(height),
-    contentOrigin: (window: unknown) => {
-      const half = (window as BaseWindow | undefined)?.[STATE]?.painted
-      return half === undefined || !half.visible || half.minimized ? undefined : stack.area(half)
-    }
+
   }
   VIEWS.set(model, views)
   return model

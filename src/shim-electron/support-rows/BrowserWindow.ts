@@ -43,10 +43,14 @@ export const MEMBERS: readonly SupportRow[] = [
     'for a window created with `show: false` until `show()`), `isFocused` whether the document has the focus and no painted window does, ' +
     '`isMaximized` whether the browser window fills the screen, `isFullScreen` whether the document shows an element full screen, and ' +
     '`isMinimized` `false`, because a page cannot tell a minimized window from a hidden tab.', 'reads the tab, or the painted window'),
-  ...each('BrowserWindow')('different', 'getBounds getContentBounds getSize getContentSize getPosition', 'The first window answers the page\'s ' +
+  ...each('BrowserWindow')('different', 'getBounds getContentBounds getSize getContentSize', 'The first window answers the page\'s ' +
     'inner size at the browser window\'s place on the screen; a later one its own bounds, the title bar outside them as a window manager\'s is, ' +
     'at the tab\'s place plus its place in the tab. A window that would not fit the tab is fitted to it while shown; one placed wholly off ' +
-    'the screen stays there.', 'the page\'s inner size, or the painted window\'s bounds'),
+    'the screen stays there.', 'the page\'s inner size'),
+  ...each('BrowserWindow')('different', 'getPosition', 'The first window answers the page\'s ' +
+    'inner size at the browser window\'s place on the screen; a later one its own bounds, the title bar outside them as a window manager\'s is, ' +
+    'at the tab\'s place plus its place in the tab. A window that would not fit the tab is fitted to it while shown; one placed wholly off ' +
+    'the screen stays there.', 'the browser window\'s place on the screen'),
   ...each('BrowserWindow')('different', 'show', 'A later window is painted and takes the focus, and `show` fires. The tab is on screen ' +
     'already: a first window created with `show: false` turns visible and emits `show`.', 'paints a later window; the tab is on screen'),
   ...each('BrowserWindow')('different', 'focus', 'A later window comes to the front with the keyboard. The first window\'s page is focused as ' +
@@ -65,10 +69,9 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('BrowserWindow')('different', 'setContentView', 'Takes the views of the old content view off the window and draws the new one\'s over ' +
     'its page; a view with a page given as the content fills the window, over the window\'s own page.', 'draws over the window\'s page'),
   ...each('BrowserWindow')('different', 'setMenu removeMenu setMenuBarVisibility isMenuBarVisible setAutoHideMenuBar isMenuBarAutoHide ' +
-    'menuBarVisible autoHideMenuBar', 'The menu bar is drawn in the page, as `Menu`\'s row says, for a menu the app set, at the top of the tab ' +
-    'for the first window and under the title bar of a later one: `setMenu` gives a window one of its own, `removeMenu` takes it away, and ' +
-    '`autoHideMenuBar` shows it on Alt. A frameless window, or one with a `titleBarStyle`, has none. A window never painted keeps what it is ' +
-    'told and draws nothing.', 'a menu bar drawn in the page'),
+    'menuBarVisible autoHideMenuBar', 'The menu bar of the first window is drawn in the page, as `Menu`\'s row says, for a menu the app set: ' +
+    '`setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` shows it over the page on Alt. A frameless ' +
+    'window, or one with a `titleBarStyle`, has none. A later window keeps what it is told and draws no bar.', 'a menu bar drawn in the page'),
   ...each('BrowserWindow')('different', 'hide showInactive blur center maximize unmaximize minimize restore moveTop moveAbove flashFrame',
     `${PAINTED} A minimised window is a strip at the bottom of the tab, a maximised one fills the tab, and \`moveAbove\` raises to the top.`,
     'a later window only'),

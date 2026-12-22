@@ -71,7 +71,8 @@ describe('REAL_FACTORIES', () => {
     expect(electron.app.getVersion()).toBe('1.2.3')
     const window = new electron.BrowserWindow({ show: false })
     expect(electron.BrowserWindow.getAllWindows()).toEqual([window])
-    expect(thrown(() => new electron.BrowserWindow())).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'BrowserWindow' })
+    const later = new electron.BrowserWindow({ show: false })
+    await expect(later.loadURL('app://bundle/index.html')).rejects.toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell' })
     expect(global.__orivonElectron).toBeUndefined()
   })
 
