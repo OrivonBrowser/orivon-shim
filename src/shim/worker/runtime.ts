@@ -31,9 +31,7 @@ const loadThreadBuiltins: LoadThreadBuiltins = async () => {
 
 scope.onmessage = (event) => {
   const message = event.data
-  // A spare started ahead of the thread it will run says it is up (page-wait.ts).
-  if ((message as { type: string }).type === 'warm') scope.postMessage({ type: 'warm' }, [])
-  else if (message.type === 'spawn') void runSpawn(message, parent).finally(() => { scope.close() })
+  if (message.type === 'spawn') void runSpawn(message, parent).finally(() => { scope.close() })
   else if (message.type === 'fork') void runFork(message, parent, scope, async (url) => await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ url))
   else if (message.type === 'thread') void runThread(message, parent, scope, async (url) => await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ url), loadThreadBuiltins)
   else for (const handler of handlers) handler(message)

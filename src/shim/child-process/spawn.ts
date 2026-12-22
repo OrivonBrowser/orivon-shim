@@ -12,6 +12,7 @@ import { getOrivon } from '../orivon-global.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { createChildWorker } from '../worker/launch.js'
 import { childThreads, type HostedWorker } from '../worker/hosted-workers.js'
+import type { LinkedWorker } from '../worker/linked-worker.js'
 import { serveOrivon } from '../worker/orivon-server.js'
 import { createPageMail, pageWaits, type PageMail } from '../worker/page-wait.js'
 import type { ToWorker } from '../worker/protocol.js'
@@ -146,7 +147,7 @@ export async function launchChild (
   localStart: () => Promise<Omit<ToWorker, 'orivon'>> | Omit<ToWorker, 'orivon'>,
   extraTransfer: readonly Transferable[] = [],
   viaHost = true,
-  createWorker: (name: string) => Worker | HostedWorker = createChildWorker,
+  createWorker: (name: string) => Worker | LinkedWorker | HostedWorker = createChildWorker,
   immediate = false
 ): Promise<void> {
   if (child.stopped) return
@@ -166,7 +167,7 @@ export async function launchChild (
   }
   if (child.stopped) return
 
-  let worker: Worker | HostedWorker
+  let worker: Worker | LinkedWorker | HostedWorker
   let server: ReturnType<typeof serveOrivon>
   const channel = new MessageChannel()
   let mail: PageMail | undefined
