@@ -9,6 +9,7 @@
 // events fire again.
 
 import { refuse } from './errors.js'
+import type { ShownListener } from './shown-events.js'
 import type { Emitter, PageHost, RealmGlobal, RuntimeEnv } from './seams.js'
 
 /**
@@ -52,6 +53,8 @@ export interface PageSeat {
   close?: (() => void) | undefined
   /** Lays the page out at a size other than its bounds, or back at them: a view's (`webContents.debugger`). */
   emulate?: ((size: { readonly width: number, readonly height: number } | undefined) => void) | undefined
+  /** Calls `listener` with what a page of another site tells of where it goes (`shown-events.ts`). */
+  onShown?: ((listener: ShownListener) => void) | undefined
   /** Calls `listener` each time the page moves to another realm. */
   onMove?: ((listener: () => void) => void) | undefined
   /**
@@ -371,6 +374,12 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     void settled.then(() => { if (last === settled) last = undefined })
     return await run
   }
+
+  seat.onShown?.((name, args) => {
+    // The page's own address from here on, which the load under way names in its `did-navigate` too.
+    if ((name === 'address' || name === 'did-navigate' || name === 'did-navigate-in-page') && typeof args[0] === 'string') address = args[0]
+    if (name !== 'address') fire(contents, name, ...args)
+  })
 
   seat.onLeave?.(() => {
     turn++

@@ -13,6 +13,7 @@ import { refuse } from './errors.js'
 import { FRAME_SIZE_ATTRIBUTE, layFrame, paintFrame, zoomFrame } from './frame-box.js'
 import { FRAME_MARK, FRAME_SIZE, openHiddenFrame } from './hidden-frame.js'
 import type { Emitter, FrameJoin, PageHost, RealmGlobal } from './seams.js'
+import type { ShownListener } from './shown-events.js'
 import { openShownPage, refuseUnlisted, type ShownPage } from './shown-page.js'
 import { mirrorPage } from './tab-mirror.js'
 import type { SchemeTable } from './protocol.js'
@@ -103,6 +104,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   let joined: Promise<PageHost>
   const moves: Array<() => void> = []
   const leaving: Array<() => void> = []
+  const heard: ShownListener[] = []
 
   const expectDocument = (): void => {
     current = undefined
@@ -306,6 +308,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     void refuseUnlisted(options.orivon, next.url).then(() => {
       if (closed || target !== next) return
       const page = openShownPage(tab, next.url, (made) => { dress(made); layFrame(made) })
+      page.listen((name, args) => { if (shown === page) for (const listener of heard) listener(name, args) })
       shown = page
       element = page.element
       seated(page.global, page.host)
@@ -358,6 +361,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     },
     style: (css) => shown?.style(css),
     answered: () => served === undefined ? undefined : [served.status, served.statusText],
+    onShown: (listener) => { heard.push(listener) },
     onMove: (listener) => { moves.push(listener) },
     onLeave: (listener) => { leaving.push(listener) },
     close: () => {

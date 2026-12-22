@@ -3,6 +3,8 @@
 
 import { refuse } from './errors.js'
 import type { PageHost, RealmGlobal } from './seams.js'
+import { hearShown, type ShownListener } from './shown-events.js'
+import { APP_ADDRESS } from './window-load.js'
 import type { Orivon } from '../contracts/capability-api.js'
 
 interface WebviewLike extends HTMLElement {
@@ -20,6 +22,8 @@ export interface ShownPage {
   readonly host: PageHost
   reload (): void
   style (css: string): () => void
+  /** Calls `listener` with each event the element tells of (`shown-events.ts`). */
+  listen (listener: ShownListener): void
 }
 
 /** Whether `origin` is one the grant lists: exactly, `*`, or a `*.` pattern of a `localhost` name. */
@@ -54,9 +58,12 @@ export function openShownPage (tab: RealmGlobal, address: string, lay: (element:
   const loaded = once('did-finish-load')
   ready.catch(() => {})
   loaded.catch(() => {})
-  const at = (): URL => new URL(element.getURL?.() || address)
+  // The element answers only once it is ready.
+  const current = (): string => { try { return element.getURL?.() || address } catch { return address } }
+  const at = (): URL => new URL(current())
   const open = (tab as { open?: (...args: unknown[]) => unknown }).open
   const global = {
+    [APP_ADDRESS]: (href: string) => href,
     location: {
       get href () { return at().href },
       get pathname () { return at().pathname },
@@ -86,6 +93,7 @@ export function openShownPage (tab: RealmGlobal, address: string, lay: (element:
       paint: () => {},
       showError: (error) => { console.error(error) }
     },
+    listen: (listener) => { hearShown(element, listener) },
     reload: () => { element.reload?.() },
     style: (css) => {
       const key = element.insertCSS?.(css)
