@@ -535,7 +535,7 @@ describe('a name the browser dials, under a list: the address it picked is check
     install({ 'dual.test': [v4('93.184.216.34')] })
     const { dial, dials } = pickingBroker(() => '10.0.0.7')
     const socket = createConnectFactory(dial)({ host: 'dual.test', port: 8080 })
-    expect(names(await record(socket))).toEqual(['connect'])
+    expect(names(await record(socket))).toEqual(['lookup', 'connect'])
     expect(dials).toEqual(['dual.test'])
     expect(socket.remoteAddress).toBe('10.0.0.7')
   })

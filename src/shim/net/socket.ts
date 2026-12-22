@@ -28,6 +28,7 @@ import { getOrivon } from '../orivon-global.js'
 import { isIP } from './isip.js'
 import { blockListOption, ipBlocked, isBlocked, type AddressScreen } from './block-list-option.js'
 import { refusedConnect } from './refused.js'
+import { lookup as shimLookup } from './dns-lookup.js'
 import { connectPort, normalizeConnectArgs, type ConnectTarget } from './args.js'
 import { ConnectAbandoned, ConnectFailure, dialResolved, planConnect, type ConnectContext, type LookupPlan } from './connect-lookup.js'
 import { frameHere, fromEventLoop } from '../uncaught.js'
@@ -186,7 +187,7 @@ class NetSocket extends adoptable(Duplex) {
     const promise = plan === undefined
       ? this.dialHost(host, port, abandon.signal, screen)
       : dialResolved(this.connectContext(host, port, options.port, abandon.signal, screen), plan)
-    this.settle(promise, host, port, attempt, resolving)
+    this.settle(promise, host, port, attempt, resolving, plan === undefined && isIP(host) === 0)
     return this
   }
 
@@ -227,7 +228,7 @@ class NetSocket extends adoptable(Duplex) {
   }
 
   /** What happens to the socket when the dial in `promise` answers. */
-  private settle (promise: Promise<TcpSocket>, host: string, port: number, attempt?: object, resolving?: object): void {
+  private settle (promise: Promise<TcpSocket>, host: string, port: number, attempt?: object, resolving?: object, named = false): void {
     const resolved = (): void => {
       inFrame(resolving, () => {})
       gone(resolving)
@@ -242,7 +243,12 @@ class NetSocket extends adoptable(Duplex) {
       this.attachHandle(handle)
       this.connecting = false
       this.refreshIdleTimer()
-      callIn(attempt ?? frameHere(), () => { this.onConnected() })
+      callIn(attempt ?? frameHere(), () => {
+        // Node's 'lookup' of a name the browser resolved: the address it dialled is known once connected.
+        const address: unknown = handle.remoteAddress
+        if (named && typeof address === 'string' && isIP(address) !== 0) this.emit('lookup', null, address, isIP(address), host)
+        if (!this.destroyed) this.onConnected()
+      })
       gone(attempt)
     }, (error: unknown) => {
       this.dialAbort = undefined
@@ -251,10 +257,34 @@ class NetSocket extends adoptable(Duplex) {
       callIn(attempt ?? frameHere(), () => {
         if (error instanceof ConnectFailure) this.destroy(error.error)
         else if (error instanceof ConnectAbandoned) this.destroy()
+        else if (named) void this.failNamed(error, host, port)
         else this.failDial(error, host, port)
       })
       gone(attempt)
     })
+  }
+
+  /**
+   * A dial by name that failed, with Node's 'lookup' first: a name that did not resolve is `getaddrinfo`'s error, and
+   * any other failure follows the address the name has, asked for only when someone listens.
+   */
+  private async failNamed (error: unknown, host: string, port: number): Promise<void> {
+    const code: unknown = (error as { platformCode?: unknown } | null | undefined)?.platformCode
+    if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') {
+      const failure = Object.assign(systemError(code, 'getaddrinfo'), { message: `getaddrinfo ${code} ${host}`, hostname: host })
+      this.emit('lookup', failure, undefined, undefined, host)
+      this.destroy(failure)
+      return
+    }
+    if (this.listenerCount('lookup') > 0) {
+      await new Promise<void>((resolve) => {
+        shimLookup(host, {}, (failed, address, family) => {
+          if (!this.destroyed && failed === null) this.emit('lookup', null, address, family, host)
+          resolve()
+        })
+      })
+    }
+    if (!this.destroyed) this.failDial(error, host, port)
   }
 
   /**
