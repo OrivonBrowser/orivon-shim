@@ -87,6 +87,7 @@ export function installExtensions (deps: ExtensionModuleDeps): ExtensionModel | 
     getExtension (this: unknown, id: string) { return api(this).getExtension(id) },
     getAllExtensions (this: unknown) { return api(this).getAllExtensions() }
   }
+  // orivon:locked-global -- `shared` is the module's own object, never a page global
   for (const [name, member] of Object.entries(members)) Object.defineProperty(shared, name, { configurable: true, writable: true, value: member })
   return model
 }

@@ -697,7 +697,8 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     const owner = entry.owner as BrowserWindowLike & { close?: () => void }
     if (owner.close !== undefined) (frame.global as { close?: () => void }).close = () => { if ((entry.owner as { isDestroyed?: () => boolean }).isDestroyed?.() !== true) owner.close?.() }
     const opener = opens.openerOf(entry.owner)
-    if (opener !== undefined) Object.defineProperty(frame.global, 'opener', { configurable: true, enumerable: true, writable: true, value: opener })
+    const realm = frame.global
+    if (opener !== undefined) Object.defineProperty(realm, 'opener', { configurable: true, enumerable: true, writable: true, value: opener })
     beside.pageRealm?.(frame.global, entry.contents)
     guests.join(frame.global, entry.contents)
     entry.join(frame)
