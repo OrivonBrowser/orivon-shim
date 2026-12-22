@@ -103,7 +103,7 @@ export abstract class Socket implements OpenFile {
   abstract release (): void | Promise<void>
 
   async listen (_call: Call, _backlog: number): Promise<void> { fail('NOTSUP') }
-  async accept (_call: Call): Promise<{ readonly file: Socket, readonly peer: Endpoint }> { return fail('NOTSUP') }
+  async accept (_call: Call, _dontWait?: boolean): Promise<{ readonly file: Socket, readonly peer: Endpoint }> { return fail('NOTSUP') }
   shutdown (_read: boolean, _write: boolean): void { fail('NOTCONN') }
   localEndpoint (): Endpoint { return { address: anyAddress(this.family === 6 ? 6 : 4), port: 0 } }
   peerEndpoint (): Endpoint { return fail('NOTCONN') }

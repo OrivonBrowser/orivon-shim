@@ -378,7 +378,7 @@ class FamilyKernel implements RunningKernel {
     deliver(this, process, signal, thread)
   }
 
-  async loadProgram (name: string, options: { readonly cwd: string, readonly searchPath?: string | undefined, readonly args: readonly string[] }): ReturnType<Kernel['loadProgram']> {
+  async loadProgram (name: string, options: { readonly cwd: string, readonly searchPath?: string | undefined, readonly args: readonly string[], readonly call?: Call | undefined }): ReturnType<Kernel['loadProgram']> {
     return await findProgram(this, name, options)
   }
 }
