@@ -125,7 +125,8 @@ describe('the window model in the reference run of tests/seams.test.ts', () => {
     expect(events[0]?.sender).toBe(parts.windows.tab)
     expect(events[0]?.senderFrame.url).toBe('app://bundle/index.html')
     expect(parts.windows.all()).toHaveLength(1)
-    expect(() => new BrowserWindow({})).toThrow(expect.objectContaining({ name: 'ElectronShimError' }))
+    // A later window has no page of its own here: its load is refused, by name.
+    await expect(new BrowserWindow({ show: false }).loadURL('app://bundle/index.html')).rejects.toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell' })
   })
 
   it('is electron.BrowserWindow in the composed runtime, whose other exports its webContents reads at each use', async () => {
@@ -263,20 +264,19 @@ describe('the first BrowserWindow', () => {
 })
 
 describe('a second BrowserWindow, with one page', () => {
-  it('throws by name, saying which window it was and that a tab is one window', () => {
+  it('is constructed and listed, and refuses by name a load, as there is no page for it', async () => {
     for (const config of [ONE_PAGE, null]) {
       const { windows, app, BrowserWindow } = make({ config })
       const created: unknown[] = []
       app.app.on('browser-window-created', (_event: unknown, window: unknown) => { created.push(window) })
       const first = new BrowserWindow({ title: 'Main' })
-      let thrown: { name?: string, reason?: string, api?: string, message?: string } = {}
-      try { void new BrowserWindow({ title: 'Preferences' }) } catch (error) { thrown = error as typeof thrown }
-      expect([thrown.name, thrown.reason, thrown.api]).toEqual(['ElectronShimError', 'desktop-shell', 'BrowserWindow'])
-      expect(thrown.message).toContain('window 2')
-      expect(thrown.message).toContain("'Preferences'")
-      expect(thrown.message).toContain('a tab is one window')
-      expect([windows.all(), created]).toEqual([[first], [first]])
-      expect(() => new BrowserWindow()).toThrow('window 2 (no title)')
+      const second = new BrowserWindow({ title: 'Preferences' })
+      expect([windows.all(), created]).toEqual([[first, second], [first, second]])
+      const refused = await second.loadURL('app://bundle/index.html').then(() => undefined, (error: unknown) => error as { name: string, reason: string, message: string })
+      expect([refused?.name, refused?.reason]).toEqual(['ElectronShimError', 'desktop-shell'])
+      expect(refused?.message).toContain('window 2')
+      expect(refused?.message).toContain('a later one needs a page of its own')
+      expect(second.isVisible()).toBe(false)
     }
   })
 })
@@ -315,7 +315,7 @@ describe('a later BrowserWindow, with several pages', () => {
     // With no page listed hidden, a second window has none at all, as with one page.
     const none = make({ config: { ...ONE_PAGE, pageFrames: false, pages: [...ONE_PAGE.pages, shown] } })
     void new none.BrowserWindow()
-    expect(() => new none.BrowserWindow({ title: 'Preferences' })).toThrow("window 2 ('Preferences') cannot open")
+    await expect(new none.BrowserWindow({ title: 'Preferences' }).loadURL('app://bundle/preferences.html')).rejects.toThrow('lists no page for its later windows')
   })
 
   it('loads in the frame that joins for its page: the load events, its messages, its title and its hash are the frame\'s', async () => {
@@ -369,7 +369,7 @@ describe('a later BrowserWindow, with several pages', () => {
     expect(senders).toEqual([worker.webContents, `file://${APP}/static/worker.html#/busy`])
     expect([worker.webContents.getTitle(), worker.getTitle(), worker.isVisible()]).toEqual(['Worker page', 'Worker page', false])
     worker.show()
-    expect(worker.isVisible()).toBe(false)
+    expect(worker.isVisible()).toBe(true)
     // One frame for the window, and nothing to say of its load: its page joined.
     frames[0]?.listeners.load?.()
     expect([frames.length, env.reported]).toEqual([1, []])
@@ -431,5 +431,22 @@ describe('a later BrowserWindow, with several pages', () => {
     expect(() => windows.adopt({ global: stray, page: fakePageHost(tasks) })).toThrow(expect.objectContaining({ name: 'ElectronShimError', api: 'BrowserWindow' }))
     expect(() => windows.adopt({ global: stray, page: fakePageHost(tasks) })).toThrow('/static/worker.html')
     expect(windows.adopt({ global: fakeWindow('https://app.example/about.html'), page: fakePageHost(tasks) }).window).toBe(about)
+  })
+})
+
+describe('a window closed before its page loads', () => {
+  it('raises nothing, as in Electron, with a listener that waits for the page', async () => {
+    const unhandled: unknown[] = []
+    const note = (reason: unknown): void => { unhandled.push(reason) }
+    process.on('unhandledRejection', note)
+    try {
+      const { BrowserWindow, tasks } = make()
+      const window = new BrowserWindow({ show: false })
+      window.webContents.on('before-input-event', () => {})
+      window.close()
+      expect(window.isDestroyed()).toBe(true)
+      await tasks.drain()
+      expect(unhandled).toEqual([])
+    } finally { process.off('unhandledRejection', note) }
   })
 })

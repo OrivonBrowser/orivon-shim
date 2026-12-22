@@ -10,6 +10,10 @@ module; the boot a built Electron app's pages start with (`boot.ts`); and the id
 builds can be imported and passed around, and refuses as `'unimplemented'` when it is used (`runtime.ts`). Beside
 them it has `getOrivon` ([`get-orivon.ts`](get-orivon.ts)), the page's `window.orivon`, and `ElectronShimError`.
 
+`extensions/` is `session.extensions`: the Chrome extensions of the app's own files, whose content scripts run in the app's pages,
+whose background runs in a hidden frame and whose pages are written into a frame. The app's extensions only: the browser's own are
+the person's.
+
 It is the second of the matrix's adapter families, a sibling of [`src/shim/`](../shim/README.md)
 (the Node stdlib family), not part of it. `src/shim/` imports a few files of this folder directly, and the reverse
 must not happen:
@@ -91,9 +95,9 @@ answers, and the rule by which a path names a listed file. The launch and the Wo
 `src/shim/child-process/`, because they run the Node layer, which this folder cannot import; the runtime script
 (`src/shim/bundler/shared-runtime.ts`) registers the launch as it composes the runtime (`registerUtilityLaunch`).
 
-**A window after the first runs hidden, with a runtime of its own.** The tab is the first window. A later one loads a
-page the build lists hidden, and `hidden-frame.ts` adds that page to the tab's document as an `<iframe>` that is laid
-out and never painted. As in Electron, where each window is a renderer with a Node environment of its own, the boot in
+**A window after the first is painted inside the tab, with a runtime of its own.** The tab is the first window. A later
+one loads a page the build lists hidden, and `hidden-frame.ts` adds that page to the tab's document as an `<iframe>` that
+is laid out and, until the window is shown, never painted. As in Electron, where each window is a renderer with a Node environment of its own, the boot in
 the frame's page loads the runtime script there: its first module (`src/shim/bundler/frame-globals.ts`) gives the frame
 Node's globals of its own (`process`, whose `env` begins as a copy of the tab's, `Buffer`, the timer functions
 (`setTimeout`, `setInterval`, `setImmediate` and their clear functions), and `global`, the frame's window) and the tab's `orivon`, and the runtime it composes there answers
@@ -113,6 +117,15 @@ original does (the browser takes a call's `signal` by its own realm's class, so 
 function or another object is a stand-in of the receiver's realm whose calls reach the original, each argument and
 answer crossing in turn.
 
+**What is painted (`base-window.ts`, `window-stack.ts`, `window-frame.ts`).** A later window is painted while it is
+shown, inside the tab and never as a tab of the browser's: a tab cannot be sized, placed, hidden or stacked, and
+`window.open` needs a click. Its chrome is a box of its own under the page's frame, since moving an `iframe` reloads it:
+the frame stays where it was made, `frame-box.ts` places it, and stacking is `z-index` alone, a band for each window
+(chrome, page, then its views), above the first window's views. `window-stack.ts` holds the geometry, the order, the
+focus, `parent` and `modal`, and what a pointer does; a window with `show: false` that is never shown is painted
+nowhere and takes no pointer. A window whose first address is refused is not painted either: it has no page to show.
+Bounds are the window's without its title bar, which stands above them.
+
 **The first window's page is the tab's, or a frame over it (`tab-page.ts`, `shown-page.ts`, `window-load.ts`).** With one
 page, main and the page share the tab's document. Where the build lists more than one page that is not hidden, sets
 `pageFrames`, or the first load asks for another page, main keeps the tab's realm with no page and each page of the
@@ -123,15 +136,46 @@ icon, hash and focus to the tab, `frame-box.ts` lays the element out and zooms i
 `<webview>` under `web.embed`, with no preload and no Node (`shown-page.ts`). What only a browser shows (navigation of
 the element, layout, focus, history) is not in the unit tests.
 
+**Which address goes which way (`answer-source.ts`).** A document has the Web3site's origin, and with it the app, its
+`orivon`, its storage and the preload's bridge, only where its bytes are the app's own and the app serves them under a
+scheme of its own. One whose bytes came from another site, one a handler of `http` or `https` makes, and one of a `data:`
+address never has. The shim's client marks each answer it gets from another site and the stream of its body, so a handler
+that gives one back is known; one that reads the text and answers a text of its own has made the app's document, as in Electron.
+
+| Address | In a window | In an `<iframe>` of a page |
+|---|---|---|
+| a page the build lists, or another file of the site | the app's document | the browser's own frame |
+| a scheme of the app, the handler's own answer | the app's document, with the preload (`served-page.ts`) | a `blob:` of the app's origin |
+| a scheme of the app, answered with another site's bytes or a redirect to it | that site's page in a `<webview>`, under the `web.embed` grant | a sandboxed frame |
+| `http` or `https` with no handler, a `webRequest` listener or none | that site's page in a `<webview>`, under the grant | the browser's own frame; a listener may cancel or redirect it and hears no more |
+| `http` or `https` with a handler that makes the page | an isolated frame | a sandboxed frame |
+| `http` or `https` with a handler that gives back the site's answer | that site's page in a `<webview>`, under the grant | the browser's own frame |
+| `data:` | an isolated frame | the browser's own frame, whose origin is `null` |
+| `about:blank` | an empty document of the app's | the browser's own frame |
+| one the page gives `window.open` | the app's `setWindowOpenHandler`, else a tab of the browser | |
+
+The browser gives the tab of an installed app its `<webview>` at the first `readystatechange` that does not read `loading`,
+so the hold of the tab's page tells that event again when it ends (`page-hold.ts`), and the window waits for it. In a tab
+with no `<webview>`, the load is refused by name.
+
+A sandboxed frame is the page's own `<iframe>` with a `sandbox` that never holds `allow-same-origin`, whatever the page
+writes there (`scheme-elements.ts`). A `blob:` or `data:` document in an `<iframe>` has the policy of the site, so none of
+its inline scripts run. An isolated frame (`isolated-page.ts`) is such a frame that the window's `webContents`
+drives: the first script of its document is the runtime script, whose first module (`isolated-start.ts`) starts an agent
+and evaluates nothing else. The agent runs the page's scripts and main's `executeJavaScript`, and tells the tab the title,
+the loads, the windows and links the page asks for, and its requests, all over one `MessagePort`. A site served from
+`127.0.0.1` shows the page without its agent: Chromium keeps a frame of no origin from that address. An `<embed>` cannot be
+sandboxed, so another site's document in one fails; a picture, a video or a PDF is given as it is.
+
 **A view's page runs in a frame of the tab too (`web-contents-view.ts`, `view-frame.ts`).** `View` and
 `WebContentsView` are the window model's: a view's `webContents` is a `webContents` as a window's is, numbered after
 the windows' and in the session its `webPreferences` name, and a window's `contentView` is a `WebContentsView` over the
 window's own `webContents`. A view's first load opens its frame. A page the build lists loads there with its boot and
 joins through `adopt`, as a later window's does, with a runtime of its own; `about:blank` is the frame's empty document;
-a `data:` address of HTML is written into that empty document, with `baseURLForDataURL` as its `<base>`, so main
-scripts it as Electron's main scripts any view. Any other address is refused by name: the site's policy frames only
-its own pages, and the tab could not script a page of another site if it did. A page with no boot has no Node, as a
-sandboxed view has none; before it is written the window model hands it to `openToOtherOrigins` with the origin the page
+a `data:` address of HTML is a frame with an origin of its own (below), with `baseURLForDataURL` as its `<base>`, which main
+scripts as Electron's main scripts any view. A page of another site is a `<webview>` under `web.embed`
+(`shown-page.ts`), and any other address is refused by name. A page with no boot has no Node, as a
+sandboxed view has none; before any of it runs the window model hands it to `openToOtherOrigins` with the origin the page
 has in Electron (`null`, or the origin of `baseURLForDataURL`), so its `fetch` and `XMLHttpRequest` reach other
 origins through the shim's client in the view's session, with its cookies and hooks, and read another origin's answer
 only where CORS allows that origin, unless the view was made with `webSecurity: false`. A view added, through its
@@ -209,6 +253,13 @@ with what Chromium escapes written `%XX`), and `fromPath` answers a persistent s
 with `webPreferences.session`, or else `webPreferences.partition`, is in that session: its `webContents.session` is
 that one, and its page's requests to another origin go with that session's cookies and pass its hooks.
 
+**`netLog`, `contentTracing` and `app.importCertificate` work from what the app itself does.** `net-log.ts` records
+through `net-observer.ts`, a global the shim's `http` client and `net` socket call while a log runs, and wraps the pages'
+`fetch`, `XMLHttpRequest` and `WebSocket` for that time. `content-tracing.ts` reads the pages' performance entries.
+`client-certificates.ts` keeps an imported PKCS#12 file (`pkcs12.ts` checks its password and lists its certificates) and
+the shim's `tls` asks it for one where a connection brings none. None of the three reaches the browser's own network log,
+tracing or certificate store.
+
 **What a page gets from its session (`session-pages.ts`).** Every page passes through it as it joins: the tab's, and a
 window's or a view's.
 
@@ -269,7 +320,8 @@ answer's, in Electron's order and with Electron's details: a cancelled one fails
 request the shim's client sends passes them: `net.fetch`, `session.fetch`, `net.request`, the page of a window without
 web security, and, once a first listener is set, the other-origin requests of every page that a filter takes
 (`page-requests.ts`): `fetch` and `XMLHttpRequest` under the browser's CORS rule, judged after `onHeadersReceived`, and
-the elements that load an address. A request to the site's own origin, a navigation, a stylesheet's `url()` and a
+the elements that load an address. Of an element the browser's parser made, and of a frame of another site, only
+`onBeforeRequest` hears: the browser has asked for it, or loads it itself. A request to the site's own origin, a navigation, a stylesheet's `url()` and a
 WebSocket pass no hook. The client speaks HTTP/1.1, so `requestHeaders` names are written as HTTP/1.1 writes them,
 `responseHeaders` names in lower case as Chromium shows an HTTP/2 answer, and what a hook gives back is read without
 regard to case.
@@ -281,14 +333,22 @@ wrapped, and an element whose `src`, `href`, `poster` or `srcset` names a served
 the same task it was written (a browser would fire `error` for an unknown scheme), is given a `blob:` of the answer, and
 still reads back what the page wrote. A `file:` answer of the app's own files keeps the site's address, which answers
 ranges, so a long video streams. Nothing is wrapped until a first scheme is served or a first listener set, so an app
-that uses neither pays nothing. A worker's script of a scheme address is not served.
+that uses neither pays nothing.
 
-**A window that loads an address of a scheme is `served-page.ts`.** A page the build lists is shown from the site.
+A `Worker` at a scheme's address (`scheme-worker.ts`) is a worker of a small boot that holds what the page posts, is given
+the script the handler answers and runs it: from the site where the bytes are its file's, so its imports work, else by
+`eval`, where a relative import and `self.location` are not the app's. A page of the scheme asks the same for a path of its
+own that the site has no file at. A `SharedWorker` there is not served.
+
+**A window that loads an address of a scheme is `served-page.ts`.** A page the build lists is shown from the site, and the handler is not asked for it.
 Any other address is a frame that first loads an empty `blob:` document, which the tab then writes: it has the site's
 origin, the address's path and a navigation history, so `navigation`'s `navigate` catches its links and reloads (the
 initial `about:blank` has none). The handler's HTML is written with its scripts held, the frame boots the runtime as a
 listed page's frame does, and the page host runs each script: from the site where its bytes are the site's file at that
-path, else by `eval`, since the site's policy runs no inline or `blob:` script.
+path, else by `eval`, since the site's policy runs no inline or `blob:` script. `eval` takes no module, so a module the
+handler makes, and an inline one, is linked from its source by `esm-link.ts` with the rewrite of the shim's
+`node:module`, which the extensions' modules use too. A form the page posts is a load of its own:
+the `navigate` event has its fields, which reach the handler as a `POST` in the form's encoding.
 
 **`net.request` is `net-request.ts`,** Electron's `ClientRequest` and `IncomingMessage` over the realm's `Writable` and
 `Readable` and the shim's client, in the request's session. The body is read whole before it leaves.

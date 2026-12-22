@@ -83,7 +83,8 @@ export function createElectronRuntime (seed: RuntimeSeed, factories: RuntimeFact
     app: app.app,
     ipcMain: ipc.ipcMain,
     ipcRenderer: windows.ipcRenderer,
-    BrowserWindow: windows.BrowserWindow
+    BrowserWindow: windows.BrowserWindow,
+    ...(windows.BaseWindow === undefined ? {} : { BaseWindow: windows.BaseWindow })
   }
   for (const module of factories.modules) Object.assign(members, module(parts))
 
@@ -139,7 +140,10 @@ function roleProcesses (parts: RuntimeParts): RuntimeApi['process'] {
   return (role) => {
     const own = realmProcess(parts.global)
     if (role !== 'main') return own
-    main ??= mainProcess(own, parts)
+    if (main === undefined) {
+      main = mainProcess(own, parts)
+      boxUncaughtOfMain(main, parts)
+    }
     return main
   }
 }
@@ -164,6 +168,28 @@ function mainProcess (own: ProcessLike, parts: RuntimeParts): ProcessLike {
   main.resourcesPath = appPath.slice(0, appPath.lastIndexOf('/'))
   if (parts.config?.identity.identify !== false) main.type = 'browser'
   return main
+}
+
+/**
+ * Electron shows a box for a throw of main's that no listener takes. Main and the page are one realm here, so a throw
+ * is main's where it names main's bundle. While the page is held the boot shows the error itself. A rejection shows
+ * none, as in Electron's main.
+ */
+function boxUncaughtOfMain (main: ProcessLike, parts: RuntimeParts): void {
+  const url = parts.config?.main.url
+  const { global } = parts
+  const listen = global.addEventListener as ((type: 'error', listener: (event: ErrorEvent) => void) => void) | undefined
+  if (url === undefined || global.location === undefined || listen === undefined) return
+  const file = new URL(url, `${global.location.origin}/`).href
+  const asked = main as ProcessLike & { listenerCount?: (event: string) => number, hasUncaughtExceptionCaptureCallback?: () => boolean }
+  listen.call(global, 'error', (event) => {
+    if (parts.page.held || event.filename !== file) return
+    if ((asked.listenerCount?.('uncaughtException') ?? 0) > 0 || asked.hasUncaughtExceptionCaptureCallback?.() === true) return
+    const error = event.error as { stack?: string, name?: string, message?: string } | null | undefined
+    const shown = error?.stack ?? (error == null ? event.message : `${error.name}: ${error.message}`)
+    const dialog = parts.electron().dialog as { showErrorBox: (title: string, content: string) => void }
+    dialog.showErrorBox('A JavaScript error occurred in the main process', `Uncaught Exception:\n${shown}`)
+  })
 }
 
 /** The members of `ipcRenderer` that copy what they are sent, as Electron's IPC copies a message. */
@@ -229,6 +255,19 @@ export function startSharedRuntime (factories: RuntimeFactories, global: RealmGl
 /** The runtime each realm started for a page with no boot. */
 const pageRuntimes = new WeakMap<object, RuntimeApi>()
 
+/** The step a page with no boot takes between its app being loaded and made ready, as the boot takes its own. */
+const readySteps = new WeakMap<object, (runtime: RuntimeApi) => Promise<void>>()
+
+/** Has `step` run before `ready` in a page with no boot; called as the page's modules are evaluated, before `ready` can fire. */
+export function beforePageReady (step: (runtime: RuntimeApi) => Promise<void>, global: RealmGlobal = realm()): void {
+  readySteps.set(global, step)
+}
+
+/** The runtime started for a page with no boot, or `undefined` in one a boot started. */
+export function pageRuntimeOf (global: RealmGlobal = realm()): RuntimeApi | undefined {
+  return pageRuntimes.get(global)
+}
+
 /**
  * The runtime of a page that imports `electron` and has no boot. Answers the boot's where one runs, and the one it
  * started before in this realm. Otherwise builds an env with no config over a page host that holds nothing, composes
@@ -247,7 +286,10 @@ export function startPageRuntime (factories: RuntimeFactories, createPageHost: C
   const runtime = createElectronRuntime({ ...base, page }, factories)
   pageRuntimes.set(global, runtime)
   const { app, report } = runtime.parts
-  void app.load().then(() => { app.ready() }).catch(report)
+  void app.load()
+    .then(async () => { await readySteps.get(global)?.(runtime).catch(report) })
+    .then(() => { app.ready() })
+    .catch(report)
   return runtime
 }
 

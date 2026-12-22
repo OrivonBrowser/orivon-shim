@@ -58,6 +58,12 @@ function informationOf (head: ParsedResponseHead): Record<string, unknown> {
   }
 }
 
+function pairsOf (raw: readonly string[]): Array<[string, string]> {
+  const pairs: Array<[string, string]> = []
+  for (let at = 0; at + 1 < raw.length; at += 2) pairs.push([raw[at] as string, raw[at + 1] as string])
+  return pairs
+}
+
 /** 100 and 102 to 199: a final response follows. */
 const informational = (status: number): boolean => status >= 100 && status < 200 && status !== 101
 
@@ -74,6 +80,7 @@ export function attachSocket (request: ClientRequest, socket: PooledSocket): voi
 
   const emitError = (error: Error): void => {
     hadError = true
+    request.observed?.done(error)
     request.emit('error', error)
   }
 
@@ -86,6 +93,7 @@ export function attachSocket (request: ClientRequest, socket: PooledSocket): voi
       detachData()
       socket.destroy()
       hadError = true
+      request.observed?.done(parsed)
       request.emit('error', parsed)
       return
     }
@@ -144,6 +152,7 @@ export function attachSocket (request: ClientRequest, socket: PooledSocket): voi
       request.emit('close')
     }
     request.outputData.length = 0
+    request.observed?.done()
     finishParser()
   })
 
@@ -207,7 +216,10 @@ export function attachSocket (request: ClientRequest, socket: PooledSocket): voi
     response._setHead(head)
     response.req = request
     current = response
+    const answered = (): void => { request.observed?.answered(head.statusCode, head.statusMessage, head.httpVersion, pairsOf(head.rawHeaders)) }
     if (upgradeHead || request.method === 'CONNECT') {
+      answered()
+      request.observed?.done()
       response.upgrade = true
       upgraded = true
       request.res = response
@@ -220,6 +232,7 @@ export function attachSocket (request: ClientRequest, socket: PooledSocket): voi
       return 1
     }
     request.res = response
+    answered()
     if (request.shouldKeepAlive && !keepAlive && !request.upgradeOrConnect) request.shouldKeepAlive = false
     response.on('end', onResponseEnd)
     request.on('finish', onRequestFinish)
@@ -268,13 +281,14 @@ export function attachSocket (request: ClientRequest, socket: PooledSocket): voi
     if (limit > 0) pairs = pairs.slice(0, limit)
     return onResponse(headOf(major, minor, pairs, status, text, request.joinDuplicateHeaders), keepAlive, upgradeHead)
   }
-  hooks[HTTPParser.kOnBody] = (chunk: Buffer): void => { if (current !== null && !current._pushBody(chunk)) socket.pause() }
+  hooks[HTTPParser.kOnBody] = (chunk: Buffer): void => { request.observed?.body(chunk); if (current !== null && !current._pushBody(chunk)) socket.pause() }
   hooks[HTTPParser.kOnMessageComplete] = (): void => {
     const response = current
     if (response === null || upgraded) return
     if (pending.length > 0) response._setTrailers(pending)
     pending = []
     complete = true
+    request.observed?.done()
     response._pushEnd()
   }
 

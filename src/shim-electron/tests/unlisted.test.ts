@@ -83,7 +83,7 @@ describe('the names of macOS and Windows', () => {
     await expect(electron.app.getApplicationInfoForProtocol('nosuchscheme://')).rejects.toThrow('Unable to retrieve installation path to app')
     const imported = vi.fn()
     electron.app.importCertificate({}, imported)
-    expect(imported).toHaveBeenCalledWith(-2)
+    await vi.waitFor(() => { expect(imported).toHaveBeenCalledWith(-1) })
   })
 })
 

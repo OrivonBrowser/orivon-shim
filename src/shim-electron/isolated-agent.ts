@@ -1,0 +1,194 @@
+// The first script of an isolated frame's document (`isolated-page.ts`): it runs the page's own scripts, answers main's
+// `executeJavaScript`, and hands on to the tab what a page of a window asks of its browser.
+//
+// The frame's document has an origin of its own, so it reaches nothing of the app's, and the policy it inherits from the
+// site lets a script of the site load there and `eval` run. So the runtime script, which is a file of the site, is the
+// document's first script, and in such a frame its first module (`isolated-start.ts`) starts this agent and stops: none
+// of the runtime is evaluated. The page's scripts are held by type and run by the page host in their order, an inline one
+// by `eval`, one with an address by the code the tab gets for it.
+//
+// Requests to an http or https address or a scheme of the app's go to the tab, which sends them as a page of the
+// frame's origin; `data:` and `blob:` are the frame's own.
+
+import { ISOLATED_ATTRIBUTE, HELLO, type AgentOptions, type AskedAnswer, type FromFrame, type FromTab } from './isolated-channel.js'
+import { evaluateHeld } from './held-script.js'
+import { addStyle } from './insert-css.js'
+import { otherOriginXhr } from './other-origins-xhr.js'
+import { createPageHost, freshScript } from './page-hold.js'
+import type { BootConfig } from './boot-contract.js'
+import type { RealmGlobal, RuntimeSeed } from './seams.js'
+
+type View = Window & typeof globalThis
+
+/** The tag that starts the agent, where `view` is running it. */
+export function isolatedTag (view: View): HTMLScriptElement | undefined {
+  const tag = view.document?.currentScript
+  return tag?.hasAttribute(ISOLATED_ATTRIBUTE) === true ? tag as HTMLScriptElement : undefined
+}
+
+export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
+  const { document } = view
+  const { based } = JSON.parse(tag.getAttribute(ISOLATED_ATTRIBUTE) ?? '{}') as AgentOptions
+  tag.remove()
+  const { port1: port, port2 } = new view.MessageChannel()
+  view.parent.postMessage({ [HELLO]: true }, '*', [port2])
+  const tell = (message: FromFrame, transfer: Transferable[] = []): void => { port.postMessage(message, transfer) }
+
+  let asked = 0
+  const waiting = new Map<number, { resolve: (value: unknown) => void, reject: (error: unknown) => void }>()
+  const answerTo = (id: number): Promise<unknown> => new Promise((resolve, reject) => { waiting.set(id, { resolve, reject }) })
+  const styles = new Map<number, () => void>()
+
+  const run = async (id: number, code: string): Promise<void> => {
+    try {
+      const value = await (view.eval as (code: string) => unknown)(code)
+      try { tell({ say: 'answer', id, value }) } catch { tell({ say: 'answer', id, error: new Error('An object could not be cloned.') }) }
+    } catch (error) {
+      try { tell({ say: 'answer', id, error }) } catch { tell({ say: 'answer', id, error: new Error(String(error)) }) }
+    }
+  }
+
+  port.onmessage = ({ data }: MessageEvent<FromTab>): void => {
+    if (data.say === 'run') void run(data.id, data.code)
+    else if (data.say === 'style') {
+      const remove = addStyle(view as unknown as RealmGlobal, data.css)
+      if (remove !== undefined) styles.set(data.key, remove)
+    } else if (data.say === 'unstyle') {
+      styles.get(data.key)?.()
+      styles.delete(data.key)
+    } else if (data.say === 'print') {
+      view.print()
+      tell({ say: 'printed' })
+    } else if (data.say === 'focus') view.focus()
+    else if (data.say === 'answer') {
+      const held = waiting.get(data.id)
+      waiting.delete(data.id)
+      if ('error' in data) held?.reject(data.error)
+      else held?.resolve(data.value)
+    }
+  }
+
+  // ---- what the page asks of its window
+
+  // Plain assignments, as the window model's own are: the page may replace them.
+  view.open = ((url?: unknown, name?: unknown, features?: unknown) => {
+    const text = (value: unknown): string => value === undefined || value === null ? '' : String(value)
+    let address = text(url)
+    if (address !== '') { try { address = new view.URL(address, document.baseURI).href } catch {} }
+    tell({ say: 'open', url: address, name: text(name), features: text(features) })
+    return null
+  }) as typeof view.open
+  view.close = () => { tell({ say: 'close' }) }
+
+  const follow = (event: Event, address: string, target: string): void => {
+    let url: URL
+    try { url = new view.URL(address, document.baseURI) } catch { return }
+    if (/^(javascript|data|blob|about):$/.test(url.protocol)) return
+    event.preventDefault()
+    if (/^(|_self|_top|_parent)$/i.test(target)) tell({ say: 'go', url: url.href })
+    else tell({ say: 'open', url: url.href, name: target, features: '' })
+  }
+  // On the window, in the bubble phase: after every listener of the page, so a click the page handled is its own.
+  view.addEventListener('click', (event) => {
+    if (event.defaultPrevented || event.button !== 0) return
+    const link = (event.composedPath()[0] as Element | undefined)?.closest?.('a[href], area[href]') as HTMLAnchorElement | null | undefined
+    if (link === null || link === undefined || link.hasAttribute('download')) return
+    const written = link.getAttribute('href') ?? ''
+    if (written.trim().startsWith('#')) {
+      // Under a `<base>` the browser would leave the page for the base's address.
+      if (!based) return
+      event.preventDefault()
+      view.location.hash = written.trim()
+      return
+    }
+    follow(event, written, link.target)
+  })
+  view.addEventListener('submit', (event) => {
+    const form = event.target as HTMLFormElement
+    if (event.defaultPrevented || form.method.toLowerCase() !== 'get') return
+    const url = new view.URL(form.getAttribute('action') ?? '', document.baseURI)
+    url.search = new view.URLSearchParams(new view.FormData(form) as unknown as Record<string, string>).toString()
+    follow(event, url.href, form.target)
+  })
+  view.addEventListener('hashchange', () => { tell({ say: 'hash', hash: view.location.hash }) })
+
+  // ---- the page's requests
+
+  /** Whether the tab sends a request to `url`. */
+  const takes = (url: URL): boolean => !/^(data|blob|about):$/.test(url.protocol)
+  const resolve = (input: unknown): URL | undefined => {
+    try { return new view.URL(input instanceof view.Request ? input.url : String(input), document.baseURI) } catch { return undefined }
+  }
+  const native = view.fetch
+  const send = async (request: Request): Promise<Response> => {
+    const { url, method, mode, credentials, redirect, signal } = request
+    if (signal.aborted) throw signal.reason
+    const body = method === 'GET' || method === 'HEAD' ? undefined : await request.arrayBuffer()
+    const id = ++asked
+    const stop = (): void => { tell({ say: 'stop', id }) }
+    const stopped = new Promise<never>((_resolve, reject) => { signal.addEventListener('abort', () => { stop(); reject(signal.reason) }, { once: true }) })
+    stopped.catch(() => {})
+    const answered = answerTo(id)
+    tell({ say: 'ask', id, request: { url, method, headers: [...request.headers], body, mode, credentials, redirect } })
+    let answer: AskedAnswer
+    try { answer = await Promise.race([answered, stopped]) as AskedAnswer } catch (error) { throw signal.aborted ? signal.reason : new view.TypeError((error as Error).message) }
+    if (answer.native === true) return await native.call(view, new view.Request(url, { method, headers: [...request.headers], body: body ?? null, mode, credentials, redirect, signal }))
+    const hidden = answer.status === 0
+    const response = new view.Response(answer.body, hidden ? {} : { status: answer.status, statusText: answer.statusText, headers: answer.headers.map(([name, value]): [string, string] => [name, value]) })
+    const fields: Record<string, unknown> = { url: answer.url, redirected: answer.redirected, type: answer.type, ...(hidden ? { status: 0, ok: false } : {}) }
+    for (const [name, value] of Object.entries(fields)) Object.defineProperty(response, name, { configurable: true, value })
+    return response
+  }
+  view.fetch = function fetch (input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    const url = resolve(input)
+    if (url === undefined || !takes(url)) return native.call(view, input, init)
+    return (async () => await send(new view.Request(input instanceof view.Request ? input : url.href, init)))()
+  }
+  view.XMLHttpRequest = otherOriginXhr(view.XMLHttpRequest, { resolve, takes, send, realm: view })
+
+  // ---- the page's scripts, and how far it has loaded
+
+  const runScript = async (held: HTMLScriptElement): Promise<void> => {
+    const fire = (type: 'load' | 'error'): void => { held.dispatchEvent(new view.Event(type)) }
+    const src = held.getAttribute('src')
+    try {
+      if (src === null) { evaluateHeld(view, held, held.textContent ?? '', 'inline'); return }
+      const url = resolve(src)
+      if (url === undefined) { fire('error'); return }
+      const id = ++asked
+      const code = takes(url) ? await (tell({ say: 'ask', id, script: url.href }), answerTo(id)) : undefined
+      if (typeof code === 'string') {
+        evaluateHeld(view, held, code, url.href)
+        fire('load')
+        return
+      }
+      // Nothing the tab could get: the browser asks for it, under the site's policy.
+      const fresh = freshScript(document, held)
+      const ran = new Promise<void>((resolve) => { for (const type of ['load', 'error']) fresh.addEventListener(type, () => { resolve() }, { once: true }) })
+      held.replaceWith(fresh)
+      await ran
+    } catch (error) {
+      view.reportError(error)
+      if (src !== null) fire('error')
+    }
+  }
+
+  const seed = { orivon: undefined, config: { preload: null } as BootConfig, global: view, task: (then: () => void) => { view.setTimeout(then, 0) }, report: (error: unknown) => { view.reportError(error) } }
+  const host = createPageHost(seed as unknown as Omit<RuntimeSeed, 'page'>, { runScript })
+  let shown = ''
+  const title = (): void => {
+    const { title } = document
+    const icon = document.querySelector<HTMLLinkElement>('link[rel~="icon" i]')?.href
+    if (shown === `${title}\n${icon ?? ''}`) return
+    shown = `${title}\n${icon ?? ''}`
+    tell({ say: 'title', title, icon })
+  }
+  void host.whenDomReady().then(() => {
+    title()
+    new view.MutationObserver(title).observe(document.head ?? document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['href', 'rel'] })
+    tell({ say: 'dom' })
+  })
+  void host.whenPainted().then(() => { tell({ say: 'painted' }) })
+  void host.whenLoaded().then(() => { title(); tell({ say: 'loaded' }) })
+  host.release()
+}

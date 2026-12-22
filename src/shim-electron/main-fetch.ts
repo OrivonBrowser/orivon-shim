@@ -12,6 +12,7 @@
 
 import { clientFetch, type NodeLayer } from './client-fetch.js'
 import type { Connections } from './connections.js'
+import { netObserver } from './net-observer.js'
 import type { CookieAccess } from './session-cookies.js'
 import type { SchemeTable } from './protocol.js'
 import type { RequestHooks } from './web-request.js'
@@ -38,6 +39,22 @@ export interface MainFetchDeps {
   readonly schemes?: (() => SchemeTable | undefined) | undefined
 }
 
+/** The page's own `fetch`, told to `netLog` where one is logging: it was taken before `netLog` wraps the page's. */
+async function observed (page: MainFetchDeps['page'], input: any, init?: any): Promise<any> {
+  const seen = netObserver(globalThis)?.request()
+  if (seen === undefined) return await page(input, init)
+  seen.sent(String(init?.method ?? input?.method ?? 'GET').toUpperCase(), String(input?.url ?? input), [...new Headers(init?.headers ?? input?.headers)])
+  try {
+    const response = await page(input, init)
+    seen.answered(response.status, response.statusText, '1.1', [...response.headers] as Array<[string, string]>)
+    seen.done()
+    return response
+  } catch (error) {
+    seen.done(error)
+    throw error
+  }
+}
+
 const parse = (text: string): URL | undefined => { try { return new URL(text) } catch { return undefined } }
 
 export function createMainFetch (deps: MainFetchDeps): (input: any, init?: any) => Promise<Response> {
@@ -45,7 +62,8 @@ export function createMainFetch (deps: MainFetchDeps): (input: any, init?: any) 
   return async function mainFetch (input, init) {
     const address = typeof input === 'string' ? input : input instanceof URL ? input.href : typeof input?.url === 'string' ? input.url : undefined
     const url = address === undefined ? undefined : parse(address)
-    if (url === undefined || (url.protocol !== 'http:' && url.protocol !== 'https:') || url.origin === deps.origin()) return await deps.page(input, init)
+    if (url === undefined || (url.protocol !== 'http:' && url.protocol !== 'https:')) return await deps.page(input, init)
+    if (url.origin === deps.origin()) return await observed(deps.page, input, init)
     const node = deps.node()
     if (node === undefined) {
       if (!said) {
@@ -53,7 +71,7 @@ export function createMainFetch (deps: MainFetchDeps): (input: any, init?: any) 
         deps.warn('net.fetch: this page has no Node layer to send a request to another origin with, so the request leaves as the page\'s own fetch, ' +
           'under the browser\'s cross-site rule, and carries no cookie of the session.')
       }
-      return await deps.page(input, init)
+      return await observed(deps.page, input, init)
     }
     const request = new Request(typeof input === 'object' && input !== null && 'url' in input ? input : url.href, init)
     // A header a page would drop (`Cookie`, `Origin`, `Referer`) is read from the app's own headers, which a `Headers` of no guard keeps whole.

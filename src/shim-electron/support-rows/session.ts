@@ -5,8 +5,12 @@ import { LISTEN, each, of, type SupportRow } from '../support-row.ts'
 /** What every `session.webRequest` row says first: which requests a listener hears. */
 const HOOKED = 'Once a listener is set, a request for another origin than the site\'s that a filter takes is shown to it: the pages\' `fetch` ' +
   'and `XMLHttpRequest` (under the browser\'s CORS rule, judged after `onHeadersReceived`), the elements that load an address (images, media, ' +
-  'frames, scripts, stylesheets, each with its own `resourceType`), and `net.fetch`, `session.fetch` and `net.request`. Those requests go through ' +
+  'scripts, stylesheets, each with its own `resourceType`), and `net.fetch`, `session.fetch` and `net.request`. So are those of a view in it: its `about:blank` or `data:` page\'s. Those requests go through ' +
   'the shim\'s client, so they need the site\'s network permission for the host; an element whose host has none loads as the browser loads it. ' +
+  'An element is asked for once and a cancelled one never, where a script sets its address or writes or copies its markup, and where it is a ' +
+  'script of the page\'s own file that the build holds. An image, stylesheet or medium in the page\'s own file is asked for by the browser as it ' +
+  'reads the file: only `onBeforeRequest` hears it, and a cancelled one is taken off the page, already fetched. A frame of another site is ' +
+  'loaded by the browser in its own origin: only `onBeforeRequest` hears it, and may cancel or redirect it. ' +
   'Never shown: one to the site\'s own origin, a navigation, a stylesheet\'s `url()` and a WebSocket. The filter\'s `urls`, `excludeUrls` and ' +
   '`types` apply; the details are Electron\'s, without `frame` and `ip`.'
 
@@ -20,7 +24,9 @@ export const MEMBERS: readonly SupportRow[] = [
     '`indexedDB` and `caches`, under a prefix on every name; the same name answers the same session, and `\'\'` answers `defaultSession`. The ' +
     'session of the first window, which is the tab, keeps the plain names, and `defaultSession` shares them where the tab is in another session. A ' +
     '`persist:` partition is back at the next start and any other starts empty. Cookies the site itself sets, service workers, files in the ' +
-    'origin private file system and a `<webview>` of another site are not split by session. Once the app has a partition, the tab\'s session lists, ' +
+    'origin private file system and a `<webview>` of another site are not split by session. A frame of a window\'s page of the same ' +
+    'origin shares its storage and cookies from the frame\'s `load` (a script of it that runs as it is parsed sees the plain names), and a worker ' +
+    'sees the plain names. Once the app has a partition, the tab\'s session lists, ' +
     'reads and clears its own names alone; a `localStorage` or `sessionStorage` object the page took before then still lists the others\' prefixed ' +
     'keys, and `Storage.prototype` methods other than `clear` called on the replacing object throw. The `cache` option is not read.',
     'own cookies, hooks and page storage'),
@@ -52,7 +58,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'that names it, so that nobody believes a proxy is in use when it is not.', 'direct and system resolve; a proxy rejects'),
   ...each('session')('different', 'cookies.get cookies.set cookies.remove cookies.flushStore', 'A store of the session\'s own, never the person\'s ' +
     'browser cookies: in the default session and a `persist:` partition a cookie with an expiry is kept in the app\'s private files and is back at ' +
-    'the next start, one without lasts until the page closes, and in another partition every cookie lasts the run; `changed` fires. The app\'s own ' +
+    'the next start (a window\'s first script already reads it in `document.cookie`), one without lasts until the page closes, and in another partition every cookie lasts the run; `changed` fires. The app\'s own ' +
     'pages read and write it through `document.cookie`, `httpOnly` cookies hidden, and every request the shim sends in the session (its `fetch` and ' +
     'the page of a window in it without web security) carries it and keeps the `Set-Cookie` of the answers. In the tab\'s session the browser\'s ' +
     'own cookies of the site are read beside it and written with it, and a cookie taken out of the store is taken out of them; a request to the ' +
@@ -109,5 +115,13 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('session')('different', 'getCacheSize getSharedDictionaryInfo getSharedDictionaryUsageInfo listWordsInSpellCheckerDictionary', 'Answer `0` and empty lists: what the browser keeps is not told to a page.', 'answers empty'),
   ...each('session')('different', 'resolveProxy', 'Answers `DIRECT`: a page does not know the route its requests take.', 'always DIRECT'),
   ...each('session')('works', 'getBlobData', 'Rejects as Electron does for an unknown identifier: no request body of the app\'s is a blob here.', ''),
-  ...each('session')('rejects', 'loadExtension', 'Rejects with an error that names it: the browser\'s extensions are the person\'s.', 'rejects: extensions are the person\'s')
+  ...each('session')('different', 'extensions getExtension getAllExtensions removeExtension', 'Answer for the extensions `loadExtension` loaded into the app\'s own pages.', 'extensions run in the app\'s own pages only'),
+  ...each('session')('partial', 'loadExtension', 'Loads an extension of the app\'s ' +
+    'own files into the app\'s own pages, with Electron\'s manifest checks and messages. Content scripts run at their `run_at` in a scope of ' +
+    'their own, but the page\'s `window` is the same object, so what one writes there the page reads; a frame takes them once it has loaded. ' +
+    'The background runs in a hidden frame with `chrome.runtime`, `storage.local`, `tabs` and `scripting`; module service workers, module ' +
+    'scripts and `import()` run. A version 2 extension\'s `chrome.webRequest` hears the requests the app\'s `webRequest` hears, and a version ' +
+    '3 service worker\'s hears none, as in Electron. A `<webview>` of another site takes no content script, a `devtools_page` waits for ' +
+    'developer tools, which are the browser\'s, and `chrome.webRequest` does not hear the loads of elements.',
+    'extensions run in the app\'s own pages only')
 ]

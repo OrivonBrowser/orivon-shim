@@ -35,7 +35,7 @@ const BUILT = [
   'webFrame', 'net', 'screen', 'powerMonitor', 'crashReporter', 'globalShortcut', 'autoUpdater', 'nativeImage', 'View', 'WebContentsView', 'BaseWindow',
   'BrowserView', 'webUtils', 'Notification', 'systemPreferences', 'inAppPurchase', 'pushNotifications', 'netLog', 'contentTracing',
   'sharedTexture', 'ShareMenu', 'TouchBar', 'ImageView', 'WebSocket', 'parentPort', 'IpcMainServiceWorker',
-  'utilityProcess'
+  'utilityProcess', 'webFrameMain'
 ]
 
 function thrown (run: () => unknown): { name?: string, reason?: string, api?: string } {
@@ -74,7 +74,8 @@ describe('REAL_FACTORIES', () => {
     expect(electron.app.getVersion()).toBe('1.2.3')
     const window = new electron.BrowserWindow({ show: false })
     expect(electron.BrowserWindow.getAllWindows()).toEqual([window])
-    expect(thrown(() => new electron.BrowserWindow())).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'BrowserWindow' })
+    const later = new electron.BrowserWindow({ show: false })
+    await expect(later.loadURL('app://bundle/index.html')).rejects.toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell' })
     expect(global.__orivonElectron).toBeUndefined()
   })
 
@@ -132,10 +133,11 @@ describe('REAL_FACTORIES', () => {
   it('a member no code gives throws by name, or rejects by name where Electron answers a promise, and a member Linux has not reads undefined', async () => {
     const { electron } = realPage()
     const window = new electron.BrowserWindow()
-    expect(thrown(() => window.webContents.startDrag({ file: '/x', icon: '' }))).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'webContents.startDrag' })
+    // `startDrag` is implemented: an icon it cannot load throws Electron's own `Error`.
+    expect(() => window.webContents.startDrag({ file: '/x', icon: '' })).toThrow("Failed to load image from path ''")
     await expect(window.capturePage()).rejects.toMatchObject({ reason: 'desktop-shell', api: 'BrowserWindow.capturePage' })
     await expect(window.webContents.printToPDF({})).rejects.toMatchObject({ reason: 'desktop-shell', api: 'webContents.printToPDF' })
-    await expect(electron.session.defaultSession.loadExtension('/x')).rejects.toMatchObject({ reason: 'desktop-shell', api: 'session.loadExtension' })
+    await expect(electron.session.defaultSession.loadExtension('/x')).rejects.toThrow('Extension directory not found: /x')
     expect([electron.app.showEmojiPanel, window.addTabbedWindow]).toEqual([undefined, undefined])
     expect([window.neverAMemberOfElectron, electron.app.neverAMemberOfElectron]).toEqual([undefined, undefined])
   })
@@ -254,6 +256,7 @@ describe('the modules a tab backs, over the real parts', () => {
         fs: { promises: {
           readFile: async (path: string) => { const text = files.get(path); if (text === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); return text },
           writeFile: async (path: string, text: string) => { files.set(path, text) },
+          rename: async (from: string, to: string) => { files.set(to, files.get(from)!); files.delete(from) },
           mkdir: async () => undefined
         } }
       }

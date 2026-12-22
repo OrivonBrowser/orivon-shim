@@ -4,6 +4,9 @@
 // The factor is kept on the element, which the page in it reaches as `frameElement`.
 
 export const FRAME_SIZE_ATTRIBUTE = 'data-orivon-electron-size'
+export const SIZE_ATTRIBUTE_NAME = FRAME_SIZE_ATTRIBUTE
+/** Where a painted window's page stands (`window-stack.ts`): `x,y,width,height,z,opacity,clickThrough`. */
+export const PLACE_ATTRIBUTE = 'data-orivon-electron-place'
 const ZOOM_ATTRIBUTE = 'data-orivon-electron-zoom'
 const COLOR_ATTRIBUTE = 'data-orivon-electron-color'
 
@@ -19,6 +22,7 @@ export function layFrame (element: HTMLElement): void {
   const size = element.getAttribute(FRAME_SIZE_ATTRIBUTE) ?? 'full'
   const zoom = frameZoom(element)
   const full = size === 'full'
+  const placed = element.getAttribute(PLACE_ATTRIBUTE)?.split(',').map(Number)
   const [width = 800, height = 600] = full ? [] : size.split('x').map(Number)
   const declarations: Record<string, string> = {
     all: 'initial',
@@ -31,6 +35,19 @@ export function layFrame (element: HTMLElement): void {
     border: '0',
     ...(zoom === 1 ? {} : { transform: `scale(${String(zoom)})`, 'transform-origin': '0 0' }),
     ...(full ? { 'z-index': LAYER } : { visibility: 'hidden', 'pointer-events': 'none' })
+  }
+  if (!full && placed !== undefined) {
+    const [x = 0, y = 0, w = 0, h = 0, z = 0, opacity = 1, through = 0] = placed
+    Object.assign(declarations, {
+      left: `${String(x)}px`,
+      top: `${String(y)}px`,
+      width: `${String(w / zoom)}px`,
+      height: `${String(h / zoom)}px`,
+      'z-index': String(z),
+      opacity: String(opacity),
+      visibility: 'visible',
+      'pointer-events': through === 1 ? 'none' : 'auto'
+    })
   }
   const color = element.getAttribute(COLOR_ATTRIBUTE)
   if (color !== null) declarations['background-color'] = color

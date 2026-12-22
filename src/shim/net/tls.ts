@@ -74,7 +74,12 @@ interface HandshakeState {
 function secureDial (dial: SecureDialFn, plan: TlsPlan | OrivonShimError, state: HandshakeState, servernameNow: () => unknown): NetDialFn {
   return async ({ host, port, signal }) => {
     if (plan instanceof Error) throw plan
-    const handle = await dial({ ...plan.broker, host, port, ...(signal === undefined ? {} : { signal }) })
+    // `app.importCertificate`'s choice (`src/shim-electron/client-certificates.ts`), for a connection that brings none.
+    const choose = plan.broker.cert === undefined && plan.broker.pfx === undefined
+      ? (globalThis as { [key: symbol]: ((host: string, port: number) => Promise<{ pfx: Uint8Array, passphrase: string } | undefined>) | undefined })[Symbol.for('orivon.tls.clientCertificate')]
+      : undefined
+    const chosen = choose === undefined ? undefined : await choose(typeof servername === 'string' && servername !== '' ? servername : host, port)
+    const handle = await dial({ ...plan.broker, ...chosen, host, port, ...(signal === undefined ? {} : { signal }) })
     // Node checks identity against `servername || host`.
     const servername = servernameNow()
     const identity = typeof servername === 'string' && servername !== '' ? servername : host

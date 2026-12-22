@@ -7,6 +7,10 @@ export const ABOUT = 'The browser\'s network log'
 
 /** The rows of its members. */
 export const MEMBERS: readonly SupportRow[] = [
-  ...of('netLog')('different', 'currentlyLogging currentlyLoggingPath', 'Read `false` and `\'\'`: nothing is logged.', 'never logging'),
-  ...of('netLog')('rejects', 'startLogging stopLogging', 'Reject with an error that names the function: the network log is the browser\'s.', 'rejects: the log is the browser\'s')
+  ...of('netLog')('partial', 'startLogging stopLogging currentlyLogging currentlyLoggingPath',
+    'Write a NetLog file (`constants`, `events`) of the app\'s own requests: the shim\'s `http`, `https`, `net` and `tls` (and so `net.request` ' +
+    'and `net.fetch`), its pages\' `fetch`, `XMLHttpRequest` and `WebSocket`, and their other loads from resource timing. `Cookie`, `Set-Cookie` and ' +
+    '`Authorization` are stripped unless `captureMode` asks for them. Fewer kinds of event than Chromium\'s, written whole when logging stops, and a ' +
+    'request is not told apart by its session.',
+    'logs the requests the app makes')
 ]

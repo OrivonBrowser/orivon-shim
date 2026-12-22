@@ -68,6 +68,9 @@ const EMPTY_MODULE = `${HERE}empty.cjs`
  */
 const REMOTE_MAIN = '@electron/remote/main'
 const REMOTE_MAIN_MODULE = `${HERE}remote-main.cjs`
+/** The table's row for `electron`, and the module the plugin answers it with (`page-electron.ts`). */
+const ELECTRON_ROW = '../shim-electron/index.js'
+const PAGE_ELECTRON_MODULE = `${HERE}page-electron.ts`
 const PACKAGE_RESOLVE_MARK = 'orivon-shim-package-resolve'
 const REQUIRE_NAMESPACE = 'orivon-shim-require'
 const PACKAGE_SOURCES = `${join(realpathSync(PACKAGE_ROOT), 'src')}${sep}`
@@ -484,7 +487,8 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
         const stub = optional.shared?.(entry.prefixOnly === true ? `node:${entry.specifier}` : entry.specifier, args)
         if (stub !== undefined) return stub
         if (entry.kind === 'local') {
-          const path = join(SHIM_DIR, entry.implementation.replace(/\.js$/, '.ts'))
+          // A bundle that holds its own modules gets the `electron` that carries what the boot gives a built app's.
+          const path = entry.implementation === ELECTRON_ROW ? PAGE_ELECTRON_MODULE : join(SHIM_DIR, entry.implementation.replace(/\.js$/, '.ts'))
           // A CommonJS `require('assert')` is the module object itself in Node, and `require('process')` is the global: esbuild would hand it a copy of the ES module's namespace.
           return args.kind === 'require-call' ? requireWrapper(path) : { path }
         }
