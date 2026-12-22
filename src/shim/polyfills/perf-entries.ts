@@ -4,6 +4,7 @@
 
 import { fromEventLoop } from '../uncaught.js'
 import { setImmediate } from './timers.js'
+import { pinNames } from '../pin-names.js'
 
 const NODE_TYPES = new Set(['http2'])
 const Native = globalThis.PerformanceObserver as typeof globalThis.PerformanceObserver | undefined
@@ -91,4 +92,5 @@ function withNodeTypes (Base: typeof globalThis.PerformanceObserver): typeof glo
   }
 }
 
-if (Native !== undefined) globalThis.PerformanceObserver = withNodeTypes(Native)
+// A minified bundle drops the class's name, so it is pinned as Node has it.
+if (Native !== undefined) globalThis.PerformanceObserver = pinNames(withNodeTypes(Native), { '(default)': 'PerformanceObserver' })
