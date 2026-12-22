@@ -80,7 +80,7 @@ async function sharedOut (name: string, source: string, entry = 'main.js'): Prom
 
 describe('a name the shim refuses, imported by name in a shared bundle', () => {
   it('is a function as the importing module starts, as in a bundle that carries the module', async () => {
-    const source = "import { _createServerHandle, isIP } from 'net'\nglobalThis.out = [typeof _createServerHandle, typeof isIP]\n"
+    const source = "import { _forkChild, fork } from 'child_process'\nglobalThis.out = [typeof _forkChild, typeof fork]\n"
     for (const out of await sharedOut('refused', source)) expect(out).toEqual(['function', 'function'])
     const carried = run([[await bundle('refused-carried', { 'main.js': source }, 'main.js', undefined), 'iife']])
     expect(carried.out).toEqual(['function', 'function'])
@@ -88,29 +88,28 @@ describe('a name the shim refuses, imported by name in a shared bundle', () => {
 
   it('lets a main that promisifies one at its top load, and the call rejects by name', async () => {
     const source = [
-      "import { _createServerHandle as connect } from 'net'",
+      "import { _forkChild as connect } from 'child_process'",
       "import { promisify } from 'util'",
       'const connectAsync = promisify(connect)',
       'globalThis.out = { loaded: typeof connectAsync }',
       'connectAsync("https://example.org").then(() => { globalThis.out.called = "resolved" }, (error) => { globalThis.out.called = [error.name, error.api, error.reason] })'
     ].join('\n')
     for (const out of await sharedOut('promisified', source)) {
-      expect(out).toEqual({ loaded: 'function', called: ['OrivonShimError', 'net._createServerHandle', 'unimplemented'] })
+      expect(out).toEqual({ loaded: 'function', called: ['OrivonShimError', 'child_process._forkChild', 'unimplemented'] })
     }
   }, 60_000)
 
   it('throws by name where it is called, and is the function the module object answers', async () => {
     const source = [
-      "import { _createServerHandle as connect } from 'node:net'",
-      "import { _createSocketHandle as create } from 'node:dgram'",
-      "import net from 'net'",
+      "import { _forkChild as connect } from 'node:child_process'",
+      "import childProcess from 'child_process'",
       'const caught = (run) => { try { run(); return "no throw" } catch (error) { return [error.name, error.api] } }',
-      'globalThis.out = { sync: caught(() => connect("https://example.org")), create: caught(() => create()), made: caught(() => new create()), name: connect.name, same: connect === net._createServerHandle }'
+      'globalThis.out = { sync: caught(() => connect("https://example.org")), made: caught(() => new connect()), name: connect.name, same: connect === childProcess._forkChild }'
     ].join('\n')
     for (const out of await sharedOut('refused-called', source)) {
       expect(out).toEqual({
-        sync: ['OrivonShimError', 'net._createServerHandle'], create: ['OrivonShimError', 'dgram._createSocketHandle'], made: ['OrivonShimError', 'dgram._createSocketHandle'],
-        name: '_createServerHandle', same: true
+        sync: ['OrivonShimError', 'child_process._forkChild'], made: ['OrivonShimError', 'child_process._forkChild'],
+        name: '_forkChild', same: true
       })
     }
   }, 60_000)
@@ -173,7 +172,7 @@ describe('shared-names.generated.json', () => {
     const fresh = `{\n  "read": ${table(read)},\n  "none": ${table(none)}\n}\n`
     if (process.env.ORIVON_WRITE_SHARED_NAMES === '1') writeFileSync(GENERATED, fresh)
     expect(readFileSync(GENERATED, 'utf8'), 'stale: rerun with ORIVON_WRITE_SHARED_NAMES=1').toBe(fresh)
-    expect(JSON.parse(fresh)).toMatchObject({ read: { net: expect.arrayContaining(['_createServerHandle']) } })
+    expect(JSON.parse(fresh)).toMatchObject({ read: { child_process: expect.arrayContaining(['_forkChild']) } })
     // Every `zlib` member is Node's: the module object owns each (`constants` and `crc32` among them), so none is listed as a name to read or one with no value.
     expect(JSON.parse(fresh).read).not.toHaveProperty('zlib')
     expect(JSON.parse(fresh).none).not.toHaveProperty('zlib')
