@@ -2062,10 +2062,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["transferableAbortController", "transferableAbortSignal"],
-          "note": "The signal is marked and validated as Node does, but posting one through a `MessagePort` still throws the platform's `DataCloneError`: `postMessage` is the platform's, and its structured clone cannot carry an `AbortSignal`.",
-          "report": "posting the signal through a MessagePort still throws",
+          "note": "The signal is marked and validated as Node does, and this package's `MessagePort`, a `Worker`'s `transferList` with `workerData` and `postMessageToThread` carry it: it arrives as a signal that aborts with the source and its reason. The page's own `postMessage` and `structuredClone` refuse it with `DataCloneError`, where Node's `structuredClone` with it in the transfer list copies it.",
+          "report": "the page's own postMessage and structuredClone refuse it",
           "absent": false
         }
       ]
