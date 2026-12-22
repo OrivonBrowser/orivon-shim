@@ -50,7 +50,11 @@ export const SIGNATURES = {
  */
 export const PRIVATE_SIGNATURES = {
   /** The entry function returned: (kind of ending, value). */
-  $ended: 'ii'
+  $ended: 'ii',
+  /** fork: (where the child's number goes, the saved stack's address, its length). */
+  $fork_copy: 'iii',
+  /** vfork: (where the child's number goes); the thread is the child until it leaves. */
+  $fork_borrow: 'i'
 } as const satisfies Readonly<Record<string, string>>
 
 export type CallName = keyof typeof SIGNATURES

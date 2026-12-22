@@ -1,0 +1,97 @@
+// What one guest keeps about its stack, and how a signal handler's frames come into a saved stack. A handler runs from
+// inside an import: the kernel's answer flags a signal and the guest calls __wasm_signal. A fork or a setjmp in the
+// handler, or a longjmp out of it, unwinds the handler's frames into JavaScript and on through the frames below the
+// import. The import notes which handlers were running, and rewinding calls them again, outermost first.
+
+import { asyncifyOf, State, type Asyncify, type Globals } from './asyncify.js'
+import { Snapshots } from './snapshots.js'
+import type { Guest, ImportFunction } from './types.js'
+
+/** An import that was running signal handlers when the stack was unwound: the signals left, and what it was to answer. */
+export interface HandlerFrame {
+  readonly signals: readonly number[]
+  readonly result: number
+}
+
+/** A vfork under way in this thread: where the parent goes on once the child has left. */
+export interface Borrowed {
+  readonly frames: Uint8Array
+  readonly globals: Globals
+  readonly handlers: readonly HandlerFrame[]
+  readonly pidAt: number
+  readonly pid: number
+}
+
+export interface StackState {
+  /** Innermost first: unwinding pushes, rewinding pops. */
+  handlers: HandlerFrame[]
+  /** Signals that came while the stack was off the machine, run once it is back. */
+  deferred: number[]
+  busy: boolean
+  /** What the import that the rewind lands on answers. */
+  answer: bigint
+  snapshots: Snapshots
+  borrowed: Borrowed | undefined
+}
+
+const states = new WeakMap<Guest, StackState>()
+
+export function stackState (guest: Guest): StackState {
+  let state = states.get(guest)
+  if (state === undefined) {
+    state = { handlers: [], deferred: [], busy: false, answer: 0n, snapshots: new Snapshots(), borrowed: undefined }
+    states.set(guest, state)
+  }
+  return state
+}
+
+const switchers = new WeakMap<Guest, Asyncify | null>()
+
+export function switcher (guest: Guest): Asyncify | undefined {
+  let found = switchers.get(guest)
+  if (found === undefined) {
+    found = asyncifyOf(guest.instance) ?? null
+    switchers.set(guest, found)
+  }
+  return found ?? undefined
+}
+
+export function unwinding (guest: Guest): boolean {
+  return switcher(guest)?.state() === State.UNWINDING
+}
+
+/**
+ * Runs the program's handlers for `signals`, one at a time, for an import that answers `result`. A handler that unwound
+ * leaves the rest for when its frames are back.
+ */
+export function deliverSignals (guest: Guest, signals: readonly number[], result: number): number {
+  const state = stackState(guest)
+  if (state.busy) {
+    state.deferred.push(...signals)
+    return result
+  }
+  for (let index = 0; index < signals.length; index++) {
+    guest.onSignals([signals[index] as number])
+    if (unwinding(guest)) {
+      state.handlers.push({ signals: signals.slice(index), result })
+      break
+    }
+  }
+  return result
+}
+
+/**
+ * Every import goes through this: while a stack is rewound, an import that was running handlers calls them again instead
+ * of doing its work a second time.
+ */
+export function reentrant (guest: Guest, fn: ImportFunction): ImportFunction {
+  const call = fn as (...args: unknown[]) => unknown
+  return (...args: never[]) => {
+    const state = states.get(guest)
+    if (state !== undefined && state.handlers.length > 0 && switcher(guest)?.state() === State.REWINDING) {
+      const frame = state.handlers.pop() as HandlerFrame
+      return deliverSignals(guest, frame.signals, frame.result)
+    }
+    return call(...args)
+  }
+}
