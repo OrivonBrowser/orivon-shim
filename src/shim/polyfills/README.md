@@ -11,7 +11,7 @@ loads: `tty`, `readline`, `http2`, `diagnostics_channel`, `async_hooks`, `perf_h
 
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
 [`../unimplemented.ts`](../unimplemented.ts), [`../uncaught.ts`](../uncaught.ts) (the callbacks of `pbkdf2` and
-`randomInt`) and [`../virtual-root.ts`](../virtual-root.ts)
+`randomInt`, and a hook that throws), [`../virtual-root.ts`](../virtual-root.ts)
 (`os.ts`'s `homedir()`/`tmpdir()`) and [`../untransferable.ts`](../untransferable.ts) (the pool of `buffer-node.ts`, and the marks of `worker-threads.ts`); `module.ts` also on [`../addon/`](../addon/), which installs
 `process.dlopen` when it loads, and on [`../module-map.ts`](../module-map.ts) for
 `builtinModules`; `worker-threads.ts` also on [`../child-process/`](../child-process/)'s
@@ -209,14 +209,53 @@ that is not root, with the virtual root as its home). `getPriority()` and `setPr
 Node does and keep no priority. `os.constants` and `os.devNull` are Node 24's Linux x64 values, written out as data in
 [`os-constants.ts`](os-constants.ts) and built with Node's own attributes, never read from the host.
 
-**`async_hooks` cannot follow an `await`.** A page has no per-continuation context, so
-[`async-hooks.ts`](async-hooks.ts) keeps one table of current stores. `AsyncLocalStorage#run`
-sets its store for the synchronous run of the callback, and `AsyncResource` captures the table
-when it is made and restores it in `runInAsyncScope` and `bind`: a callback bound inside `run`
-sees the store when it is called later, and a continuation after `await` or a timer that nothing
-bound sees `undefined`. `createHook` returns a hook that never fires, since no resource is
-reported; `express`'s `on-finished` wraps every response in an `AsyncResource` and needs no
-more. Provisional: what would settle it is the platform's `AsyncContext`, which no engine ships.
+**`async_hooks` reports what a page can see, and cannot follow an `await`.**
+[`async-hooks.ts`](async-hooks.ts) holds `AsyncLocalStorage` and the ids of the running code,
+[`async-resource.ts`](async-resource.ts) `AsyncResource`, [`async-hooks-registry.ts`](async-hooks-registry.ts) the
+enabled hooks, the id counter, the context a callback runs in and the functions that tell the hooks, and
+[`async-hooks-timers.ts`](async-hooks-timers.ts) the wrappers of the page's timer functions. A page has no
+per-continuation context, so there is one table of current stores. `AsyncLocalStorage#run` and `enterWith` follow
+Node 24's rules over it (`disable` empties the table of the scope it is called in, for every callback scheduled
+there); `AsyncResource` captures the table when it is made and restores it in `runInAsyncScope` and `bind`, which answers
+Node's function: with a `thisArg` a bound `runInAsyncScope`, and an `asyncResource` accessor that warns DEP0172 once. Neither
+class names itself in its body, because a bundler renames such a class (`_AsyncResource`) and the name is Node's.
+`createHook` tells `init`, `before`, `after` and `destroy` for an `AsyncResource` and, while a hook holds a callback,
+for what `setTimeout`, `setInterval`, `setImmediate`, `process.nextTick` and `queueMicrotask` schedule (a `Timeout`, an
+`Immediate`, a `TickObject`, a `Microtask`). The same wrappers carry a store into those callbacks and answer
+`executionAsyncId`, `triggerAsyncId` and `executionAsyncResource` inside them.
+
+The wrappers are plain assignments on the global object and on `process`, made only while a hook holds a callback or
+an `AsyncLocalStorage` holds a store, never at import. The last disable puts each function back, and only where the
+global still holds the wrapper: what another party installed since stays, and the wrapper under it passes every call
+through. A function an app took before (`const { setTimeout } = globalThis`) is never seen, nor is a timer scheduled
+before the wrappers went on, nor are the shim's own calls on the originals it holds (`globals.ts`), and a `Timeout`
+ended by `close()` reports no `destroy`. A native
+promise, an `await` and every I/O resource are never reported, `promiseResolve` never fires, and a store does not
+follow an `await`, a `.then` or the callback of an event, a fetch, a stream or a worker message. `destroy` reaches the
+hooks from a microtask after the call that ended the resource, where Node's comes from a later turn of its loop, and for a
+collected `AsyncResource` through a `FinalizationRegistry`. A hook that throws is reported as an uncaught
+error ([`../uncaught.ts`](../uncaught.ts)) in a later tick and the operation goes on, where Node ends the process.
+`express`'s `on-finished` wraps every response in an `AsyncResource` and needs no more. Provisional: what would
+settle the `await` limit is the platform's `AsyncContext`, which no engine ships.
+
+**`perf_hooks` is the page's own `performance`, plus what Node adds to it.** The entry classes and `performance` are the platform's;
+`Performance`, `PerformanceObserverEntryList` and `PerformanceResourceTiming` are the platform's classes too. The unit suite runs
+under Node and cannot show a Chromium fact, so the last two were measured in headless Chromium 151 on Linux (Electron's own Chromium was not run) and differ
+from Node's: their misuse errors carry no `code` and Chromium's message, `list.getEntriesByName(name, null)` answers no entry where Node ignores a null type, a resource
+entry's `toJSON` has Chromium's 34 keys where Node has 23, and neither prints as Node's does in `util.inspect`. `createHistogram`
+([`perf-histogram.ts`](perf-histogram.ts)) is Node's `RecordableHistogram` over a JavaScript port of the bucket arithmetic of HdrHistogram_c, the
+library Node's native histogram is: a value counts in the bucket that keeps `figures` significant digits, `min`, `max`, the percentiles and the
+mean read the lowest, highest or middle value of that bucket, and `percentiles` walks the library's percentile iterator (a recorded 123456 reads back as
+123519). Counts live in a `Float64Array`, and the arithmetic that can pass 2^53 (the sum behind the mean, which wraps as Node's 64-bit sum does) runs in BigInt, so a histogram as
+wide as Node's answers as Node's does. `tests/perf-histogram.test.ts` holds every read, option and argument error to Node's own histogram on seeded corpora. A layout the library
+cannot hold (a `lowest` and `figures` that leave no room) throws a `RangeError` where Node ends its process, and a histogram posted to a Worker is refused by the
+page's structured clone where Node's arrives as a histogram. `monitorEventLoopDelay` ([`perf-event-loop.ts`](perf-event-loop.ts)) is Node's `ELDHistogram` filled by a
+repeating timer that records the time since its last tick in nanoseconds, never keeping the page alive; the engine clamps a page's timers, so it measures the
+page's timers and not a loop's. `eventLoopUtilization` is an estimate: the first call starts one low-rate timer whose lateness beyond four milliseconds counts as
+active time, the rest of the time since that call as idle, and lateness while the tab is hidden, which is throttling and not work, as idle, so it never reads busier
+than the loop was. The timers of both and of `loopStart` are scheduled outside what `async_hooks` tracks: no hook hears them and none captures an `AsyncLocalStorage` store, as Node's libuv timers are neither. The four members Node adds to `performance` ([`perf-timing.ts`](perf-timing.ts)) are defined on the platform's `Performance` class when
+`perf_hooks` loads, each only where absent: `timerify` records into its histogram but no platform `PerformanceObserver` receives its `function` entries,
+`nodeTiming` reads its milestones from the page's time origin and the time the shim loaded (its `loopStart` is -1 until the first task after its first read has run, so loading `perf_hooks` schedules no timer; `nodeStart` and `v8Start` are 0, and `idleTime` is 0 until `eventLoopUtilization` is first called). `performance.toJSON()` stays Chromium's, `timeOrigin`, `timing` and `navigation`, where Node's answers `nodeTiming`, `timeOrigin` and `eventLoopUtilization`. And `markResourceTiming` asserts as Node does, then adds no entry and answers `undefined`: a page's resource-timing buffer belongs to the browser, and a fetch implementation that calls it when each response body ends (undici does) goes on working.
 
 **`diagnostics_channel` is real JavaScript** ([`diagnostics-channel.ts`](diagnostics-channel.ts)):
 one channel per name held by a `WeakRef`, `bindStore`/`runStores` over `AsyncLocalStorage`, and
@@ -639,6 +678,29 @@ strings and every one-byte and two-byte input.
 the one call that answers within the call is a synchronous `XMLHttpRequest`. A Window reads the bytes as
 `x-user-defined` text, since it refuses a binary response type to a synchronous request; a Worker asks for an
 `ArrayBuffer`. A URL the platform cannot read answers `undefined`, as Node does for a URL it does not know.
+
+**A stream's chunks and the callbacks of its writes are Node 24.11.1's** ([`stream-chunks.ts`](stream-chunks.ts)):
+readable-stream 4 keeps Node 18's rules, so `Writable#write`, `end`, `Readable#push` and `unshift` are wrapped on the package's own
+classes (`Duplex` holds copies of `write` and `end`, which are wrapped too). A stream that is not in object mode takes a
+string, a Buffer, or any view of an ArrayBuffer (a TypedArray or a DataView, written as the Buffer over the same memory) and
+refuses the rest with Node's `ERR_INVALID_ARG_TYPE` and its words, thrown by a write and reported through the stream's error path by
+a push. The callback of a write, and the one of `end`, is called with `null` where the package calls it with nothing. The
+package's other errors stay its own class (`error.constructor.name` is `NodeError`), which the `stream` row of
+[`../support.json`](../support.json) states. `tests/stream-chunk-checks.test.ts` runs Node's streams beside the page's, and
+`tests/stream-chunk-bundle.test.ts` does it from a page bundle, plain and minified.
+
+**`setTimeout` and `setImmediate` carry `util.promisify`'s form, as Node's do.** Under `Symbol.for('nodejs.util.promisify.custom')`
+each has an enumerable getter that answers the `timers/promises` function of the same name, so `promisify(setTimeout)(20, 'v')`
+resolves with `'v'` and is `timers/promises`' own `setTimeout`. The page's own functions ([`../globals.ts`](../globals.ts)) read it
+from a slot that `timers/promises` fills as it loads ([`process-slots.ts`](process-slots.ts)), which `util` imports for that reason; the
+forwarders of `require('timers')` ([`timers.ts`](timers.ts)) carry the getter directly. A realm that loaded neither module answers
+`undefined`, and `promisify` then wraps the function as it wraps any other. `tests/timers-promisify.test.ts` holds both to Node's descriptor and
+answers.
+
+**A console context is an object shaped as V8's.** [`console.ts`](console.ts) answers the page console's own `context(name)`
+when it has one, which in Chromium is Node's 22 members in Node's order (`dirXml` spelled as Node spells it). A console with none gets an
+object of the same members whose prototype is an empty object of its own, each a method of length 1 with no `prototype`, calling the
+global console (`tests/console-global.test.ts`).
 
 **`worker_threads.moveMessagePortToContext` is a port of a context over the channel of another.**
 [`vm-port.ts`](vm-port.ts) takes the channel of the port with `detach()` ([`../worker/node-port.ts`](../worker/node-port.ts)) and
