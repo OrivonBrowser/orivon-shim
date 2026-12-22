@@ -1,0 +1,97 @@
+#!/usr/bin/env node
+// Runs a WASIX program on this host in plain Node:
+//   node scripts/wasix-run.mjs [--dir <folder>] [--env K=V] [--cwd /p] [--serve <folder>] [--tty] <program.wasm> [args]
+// The folder is the program's `/` (a new empty one without --dir). ORIVON_WASIX_TRACE=1 prints each call with its
+// arguments and what it answered on stderr.
+
+import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { createHash } from 'node:crypto'
+import esbuild from 'esbuild'
+import { buildGuest } from '../src/shim/wasix/tests/support/guest-bundle.mjs'
+
+const root = fileURLToPath(new URL('../', import.meta.url))
+const harness = join(root, 'src/shim/wasix/tests/support/run-program.ts')
+
+function usage () {
+  process.stderr.write('usage: wasix-run.mjs [--dir <folder>] [--env K=V] [--cwd /p] [--serve <folder>] [--tty] <program.wasm> [args]\n')
+  process.exit(64)
+}
+
+const options = { env: [] }
+const argv = process.argv.slice(2)
+let at = 0
+for (; at < argv.length && argv[at].startsWith('--'); at++) {
+  const flag = argv[at]
+  if (flag === '--') { at++; break }
+  if (flag === '--tty') { options.terminal = { columns: process.stdout.columns ?? 80, rows: process.stdout.rows ?? 24 }; continue }
+  const value = argv[++at]
+  if (value === undefined) usage()
+  if (flag === '--dir') options.dir = value
+  else if (flag === '--env') options.env.push(value)
+  else if (flag === '--cwd') options.cwd = value
+  else if (flag === '--serve') options.serve = value
+  else usage()
+}
+const file = argv[at]
+if (file === undefined) usage()
+options.args = [file, ...argv.slice(at + 1)]
+
+/** The newest change under `folder`, so the bundle is built again only when a source changed. */
+function newest (folder) {
+  let latest = 0
+  for (const entry of readdirSync(folder, { withFileTypes: true })) {
+    if (entry.name === 'node_modules') continue
+    const path = join(folder, entry.name)
+    latest = Math.max(latest, entry.isDirectory() ? newest(path) : statSync(path).mtimeMs)
+  }
+  return latest
+}
+
+async function bundledHarness () {
+  const folder = join(tmpdir(), `orivon-wasix-run-${createHash('sha256').update(root).digest('hex').slice(0, 12)}`)
+  mkdirSync(folder, { recursive: true })
+  const harnessFile = join(folder, 'harness.mjs')
+  const guestFile = join(folder, 'guest.js')
+  const stamp = Math.ceil(newest(join(root, 'src')))
+  const stampFile = join(folder, 'stamp')
+  let built
+  try { built = Number(readFileSync(stampFile, 'utf8')) } catch {}
+  if (built !== stamp) {
+    await esbuild.build({ entryPoints: [harness], bundle: true, platform: 'node', format: 'esm', target: 'es2022', outfile: harnessFile, logLevel: 'error', absWorkingDir: root })
+    writeFileSync(guestFile, await buildGuest(esbuild))
+    writeFileSync(stampFile, String(stamp))
+  }
+  return { module: await import(pathToFileURL(harnessFile).href), guestSource: readFileSync(guestFile, 'utf8') }
+}
+
+/** stdin, passed through, read only as fast as the program takes it. */
+function standardInput (InputQueue) {
+  const queue = new InputQueue()
+  process.stdin.on('data', (chunk) => {
+    queue.push(new Uint8Array(chunk))
+    if (queue.available > 1 << 20) process.stdin.pause()
+  })
+  process.stdin.on('end', () => queue.end())
+  process.stdin.on('error', () => queue.end())
+  queue.onChange(() => { if (queue.available <= 1 << 20 && !queue.ended) process.stdin.resume() })
+  return queue
+}
+
+const write = (stream) => (data) => new Promise((resolve) => { stream.write(data, () => resolve()) })
+// A reader that goes away must end the program, not crash the runner.
+process.stdout.on('error', () => process.exit(141))
+
+const { module, guestSource } = await bundledHarness()
+const result = await module.runProgram(new Uint8Array(readFileSync(file)), {
+  ...options,
+  guestSource,
+  stdin: standardInput(module.InputQueue),
+  stdout: write(process.stdout),
+  stderr: write(process.stderr),
+  ...(process.env.ORIVON_WASIX_TRACE === '1' ? { trace: (line) => process.stderr.write(`${line}\n`) } : {})
+})
+process.stdin.destroy()
+process.exitCode = result.signal === null ? result.code : 128 + result.signal
