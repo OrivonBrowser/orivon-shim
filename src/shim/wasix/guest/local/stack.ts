@@ -50,7 +50,7 @@ function rewind (guest: Guest, asyncify: Asyncify, frames: Uint8Array): 'again' 
 function landed (guest: Guest, asyncify: Asyncify): void {
   asyncify.stopRewind()
   const { deferred } = stackState(guest)
-  if (deferred.length > 0) deliverSignals(guest, deferred.splice(0), 0)
+  if (deferred.length > 0) deliverSignals(guest, deferred.splice(0))
 }
 
 /** Puts a child's stack back, before the entry that rewinds to the fork is called. */
@@ -68,6 +68,8 @@ export function resumeStack (guest: Guest, stack: SavedStack, value: number): vo
 
 export const stackFunctions: LocalFamily = (guest) => {
   const state = stackState(guest)
+  // A forked child begins by putting its parent's stack back.
+  guest.onRewind = (entry) => { resumeStack(guest, entry.stack, entry.value) }
 
   const stackCheckpoint = (at: number, valueAt: number): number => {
     const asyncify = switcher(guest)

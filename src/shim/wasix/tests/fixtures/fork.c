@@ -1,3 +1,4 @@
+// builds: exceptions asyncify
 // fork, vfork, setjmp and longjmp, one case for each argument. Built with asyncify (the build that has fork), and the
 // vfork cases also with exceptions.
 #include <errno.h>

@@ -1,10 +1,11 @@
-// Copying a running program: the kernel's half of fork. The calling thread has unwound its stack into the program's memory
-// (guest/local/stack.ts), so a copy of that memory holds everything the child needs to go on from the same call.
+// Copying a running program: the kernel's half of fork and vfork. A fork's calling thread has unwound its stack into the
+// program's memory (guest/local/stack.ts), so a copy of that memory holds everything the child needs to go on from the
+// same call. A vfork's child has no thread of its own: the caller's thread answers as it until it execs or leaves.
 
 import { Errno } from '../../../wasi/errno.js'
 import { PathError } from '../../../wasi/fds.js'
 import type { Entry } from '../../messages.js'
-import type { Call, CallFamily, Program } from '../types.js'
+import { NEVER, type Call, type CallFamily, type ExitStatus, type Process, type Program } from '../types.js'
 
 const PAGE = 65_536
 const NOMEM = 48
@@ -31,24 +32,59 @@ function childEntry (entry: Entry, saved: Uint8Array): Entry {
   return { kind: 'rewind', entry: started, stack: { memory: undefined, frames: saved, globals: {} }, value: Errno.SUCCESS }
 }
 
+/** A child with copies of the descriptors, folder, environment and ignored signals of the process that makes it. */
+function startChild (call: Call, start: { memory: WebAssembly.Memory, entry?: Entry, threadless?: boolean }): Process {
+  const { process, kernel } = call
+  return kernel.startProcess({
+    program: process.program,
+    args: process.args,
+    env: process.env,
+    cwd: process.cwd,
+    fds: process.fds.copy(),
+    parent: process,
+    ignoredSignals: process.signals.ignored,
+    ...start
+  })
+}
+
+/** vfork: the child shares the parent's memory, and the caller's thread answers as it until it leaves. */
+function borrow (call: Call, pidAt: number): number {
+  const { thread, process } = call
+  if (thread.borrowed !== undefined) return Errno.NOTSUP
+  call.memory.u32(pidAt, 0)
+  const child = startChild(call, { memory: process.rawMemory, threadless: true })
+  call.memory.u32(pidAt, child.pid)
+  thread.borrowed = child
+  // A child with no thread of its own ends with the program that lends it one.
+  const gone = (): void => { call.kernel.endProcess(child, PARENT_ENDED) }
+  process.cleanups.add(gone)
+  child.cleanups.add(() => { process.cleanups.delete(gone) })
+  return Errno.SUCCESS
+}
+
+const PARENT_ENDED: ExitStatus = { signal: 9 }
+
 export const forkCalls: CallFamily = {
+  $fork_borrow: borrow,
+  proc_fork_env: borrow,
+
+  // A vfork child leaves and its parent's thread goes on; any other program ends.
+  proc_exit2: (call, code: number) => {
+    const { thread } = call
+    const child = thread.borrowed
+    call.kernel.endProcess(child ?? call.process, { code: code >>> 0 })
+    if (child === undefined) return NEVER
+    thread.borrowed = undefined
+    return Errno.SUCCESS
+  },
+
   // Only the calling thread goes on in the child: the others' stacks are copied with the memory and never run.
   $fork_copy: (call, pidAt: number, from: number, length: number) => {
-    const { process, thread, kernel } = call
+    const { process, thread } = call
     const saved = call.memory.bytes(from, length).slice()
     // The child reads its own number as 0 from the copy.
     call.memory.u32(pidAt, 0)
-    const child = kernel.startProcess({
-      program: process.program,
-      args: process.args,
-      env: process.env,
-      cwd: process.cwd,
-      fds: process.fds.copy(),
-      parent: process,
-      ignoredSignals: process.signals.ignored,
-      memory: copyMemory(call, process.program, process.rawMemory),
-      entry: childEntry(thread.entry, saved)
-    })
+    const child = startChild(call, { memory: copyMemory(call, process.program, process.rawMemory), entry: childEntry(thread.entry, saved) })
     call.memory.u32(pidAt, child.pid)
     return Errno.SUCCESS
   }

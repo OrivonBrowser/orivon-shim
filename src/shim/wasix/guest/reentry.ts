@@ -10,7 +10,8 @@ import type { Guest, ImportFunction } from './types.js'
 /** An import that was running signal handlers when the stack was unwound: the signals left, and what it was to answer. */
 export interface HandlerFrame {
   readonly signals: readonly number[]
-  readonly result: number
+  /** Set once the import has returned. */
+  result: number | undefined
 }
 
 /** A vfork under way in this thread: where the parent goes on once the child has left. */
@@ -61,37 +62,42 @@ export function unwinding (guest: Guest): boolean {
 }
 
 /**
- * Runs the program's handlers for `signals`, one at a time, for an import that answers `result`. A handler that unwound
- * leaves the rest for when its frames are back.
+ * Runs the program's handlers for `signals`, one at a time. A handler that unwound leaves the rest for when its frames are
+ * back, and the import that asked for them says what it answers (reentrant).
  */
-export function deliverSignals (guest: Guest, signals: readonly number[], result: number): number {
+export function deliverSignals (guest: Guest, signals: readonly number[]): void {
   const state = stackState(guest)
   if (state.busy) {
     state.deferred.push(...signals)
-    return result
+    return
   }
   for (let index = 0; index < signals.length; index++) {
     guest.onSignals([signals[index] as number])
     if (unwinding(guest)) {
-      state.handlers.push({ signals: signals.slice(index), result })
+      state.handlers.push({ signals: signals.slice(index), result: undefined })
       break
     }
   }
-  return result
 }
 
 /**
- * Every import goes through this: while a stack is rewound, an import that was running handlers calls them again instead
- * of doing its work a second time.
+ * Every import goes through this. An import that unwound out of a handler records what it answers, and while the stack is
+ * rewound it calls the handlers again instead of doing its work a second time.
  */
 export function reentrant (guest: Guest, fn: ImportFunction): ImportFunction {
   const call = fn as (...args: unknown[]) => unknown
   return (...args: never[]) => {
     const state = states.get(guest)
+    let result: unknown
     if (state !== undefined && state.handlers.length > 0 && switcher(guest)?.state() === State.REWINDING) {
       const frame = state.handlers.pop() as HandlerFrame
-      return deliverSignals(guest, frame.signals, frame.result)
+      deliverSignals(guest, frame.signals)
+      result = frame.result
+    } else {
+      result = call(...args)
     }
-    return call(...args)
+    const top = stackState(guest).handlers.at(-1)
+    if (top !== undefined && top.result === undefined && unwinding(guest)) top.result = result as number | undefined
+    return result
   }
 }
