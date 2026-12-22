@@ -20,7 +20,7 @@ const caught = (run: () => unknown): unknown => {
 
 describe('setMaxListeners and getMaxListeners', () => {
   function limits (events: Events): unknown[] {
-    const { getMaxListeners, setMaxListeners, EventEmitter } = events
+    const { getMaxListeners, setMaxListeners, EventEmitter } = events as typeof events & { getMaxListeners: (of: never) => number, setMaxListeners: (n?: number, ...targets: unknown[]) => void }
     const target = new EventTarget()
     const signal = new AbortController().signal
     const emitter = new EventEmitter()

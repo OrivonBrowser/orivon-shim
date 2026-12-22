@@ -38,10 +38,10 @@ function shared (): Data {
   const memory = new WebAssembly.Memory({ initial: 1, maximum: 2, shared: true })
   return { list: [{ sab }], map: new Map([['memory', memory]]) }
 }
-const read = (data: Data): number[] => [new Int32Array(data.list[0]!.sab)[0]!, new Int32Array(data.map.get('memory')!.buffer as SharedArrayBuffer)[0]!]
+const read = (data: Data): number[] => [new Int32Array(data.list[0]!.sab)[0]!, new Int32Array(data.map.get('memory')!.buffer)[0]!]
 const write = (data: Data, value: number): void => {
   new Int32Array(data.list[0]!.sab)[0] = value
-  new Int32Array(data.map.get('memory')!.buffer as SharedArrayBuffer)[0] = value
+  new Int32Array(data.map.get('memory')!.buffer)[0] = value
 }
 
 async function shimThreadData (data: unknown, use: (received: unknown) => unknown): Promise<unknown> {
