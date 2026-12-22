@@ -1,12 +1,21 @@
 // A file system held in the kernel's memory: one per mount, shared by every process of the family and gone with it. It
-// has what orivon.fs lacks (inodes, hard links, times that are kept) and stops at a fixed number of bytes, as a tmpfs
-// does. `/dev/shm` is one: the C library makes a named semaphore there by linking a temporary file to its name.
+// has what orivon.fs lacks (inodes, hard links, times that are kept) and stops at a fixed number of bytes, and at a fixed
+// amount of names, as a tmpfs does. `/dev/shm` is one: the C library makes a named semaphore there by linking a temporary file to its name.
 
 import { fail } from './errno.js'
 import { Filetypes, type FullFilestat } from './filestat.js'
 import { Positioned } from './positioned.js'
 
 export const MEMORY_LIMIT = 256 * 1024 * 1024
+/** What the names, links and folders may take, beside the files' bytes. */
+export const NAMES_LIMIT = 64 * 1024 * 1024
+/** What one name costs before its own letters: the node, its times and its place in the folder. */
+const NAME_COST = 512
+
+/** Two bytes a letter, as the engine may hold a string. */
+function costOf (name: string, node?: MemoryNode): number {
+  return NAME_COST + 2 * name.length + (node?.kind === 'link' ? 2 * node.target.length : 0)
+}
 
 /** The device numbers of the memory file systems start after the site's files'. */
 let nextDevice = 2n
@@ -62,11 +71,14 @@ export class MemoryFs {
   readonly device = nextDevice++
   readonly #limit: number
   #used = 0
+  #named = 0
+  readonly #namesLimit: number
   #inodes = 0n
   readonly root: MemoryDirectory
 
-  constructor (limit = MEMORY_LIMIT) {
+  constructor (limit = MEMORY_LIMIT, namesLimit = NAMES_LIMIT) {
     this.#limit = limit
+    this.#namesLimit = namesLimit
     this.root = this.#directory()
   }
 
@@ -112,6 +124,21 @@ export class MemoryFs {
     return at
   }
 
+  /** Puts `node` in `folder` under `name`, or ENOSPC when the names have had their share. */
+  #enter (folder: MemoryDirectory, name: string, node: MemoryNode): void {
+    const cost = costOf(name, node)
+    if (cost > this.#namesLimit - this.#named) fail('ENOSPC')
+    this.#named += cost
+    folder.entries.set(name, node)
+  }
+
+  #leave (folder: MemoryDirectory, name: string): void {
+    const node = folder.entries.get(name)
+    if (node === undefined) return
+    this.#named -= costOf(name, node)
+    folder.entries.delete(name)
+  }
+
   targetOf (key: string): string | undefined {
     const node = this.find(key)
     return node?.kind === 'link' ? node.target : undefined
@@ -126,21 +153,21 @@ export class MemoryFs {
   create (key: string): MemoryFileNode {
     const { folder, name } = this.#vacant(key)
     const node: MemoryFileNode = { kind: 'file', ino: ++this.#inodes, times: freshTimes(), nlink: 1, data: new Uint8Array(), size: 0, opens: 0 }
-    folder.entries.set(name, node)
+    this.#enter(folder, name, node)
     touch(folder)
     return node
   }
 
   mkdir (key: string): void {
     const { folder, name } = this.#vacant(key)
-    folder.entries.set(name, this.#directory())
+    this.#enter(folder, name, this.#directory())
     folder.nlink++
     touch(folder)
   }
 
   symlink (target: string, key: string): void {
     const { folder, name } = this.#vacant(key)
-    folder.entries.set(name, { kind: 'link', ino: ++this.#inodes, times: freshTimes(), nlink: 1, target })
+    this.#enter(folder, name, { kind: 'link', ino: ++this.#inodes, times: freshTimes(), nlink: 1, target })
     touch(folder)
   }
 
@@ -148,7 +175,7 @@ export class MemoryFs {
     const node = this.need(from)
     if (node.kind === 'directory') fail('EPERM')
     const { folder, name } = this.#vacant(to)
-    folder.entries.set(name, node)
+    this.#enter(folder, name, node)
     node.nlink++
     node.times.ctimNs = now()
     touch(folder)
@@ -160,7 +187,7 @@ export class MemoryFs {
     const node = folder.entries.get(name) ?? fail('ENOENT')
     if (node.kind !== 'directory') fail('ENOTDIR')
     if (node.entries.size > 0) fail('ENOTEMPTY')
-    folder.entries.delete(name)
+    this.#leave(folder, name)
     folder.nlink--
     node.nlink = 0
     touch(folder)
@@ -171,7 +198,7 @@ export class MemoryFs {
     const { folder, name } = this.#parent(key)
     const node = folder.entries.get(name) ?? fail('ENOENT')
     if (node.kind === 'directory') fail('EISDIR')
-    folder.entries.delete(name)
+    this.#leave(folder, name)
     this.#unnamed(node)
     touch(folder)
   }
@@ -185,6 +212,9 @@ export class MemoryFs {
     const target = this.#parent(to)
     const old = target.folder.entries.get(target.name)
     if (old === node) return false
+    // Before anything is taken away: a longer name may not fit where the old one did.
+    const freed = costOf(source.name, node) + (old === undefined ? 0 : costOf(target.name, old))
+    if (costOf(target.name, node) > this.#namesLimit - this.#named + freed) fail('ENOSPC')
     if (old !== undefined) {
       if (node.kind === 'directory' && old.kind !== 'directory') fail('ENOTDIR')
       if (old.kind === 'directory') {
@@ -196,8 +226,10 @@ export class MemoryFs {
         this.#unnamed(old)
       }
     }
-    source.folder.entries.delete(source.name)
-    target.folder.entries.set(target.name, node)
+    // The old names go first, so that a rename in a full file system still has room for the new one.
+    this.#leave(source.folder, source.name)
+    this.#leave(target.folder, target.name)
+    this.#enter(target.folder, target.name, node)
     if (node.kind === 'directory') {
       source.folder.nlink--
       target.folder.nlink++
@@ -221,23 +253,28 @@ export class MemoryFs {
 
   #reclaim (node: MemoryFileNode): void {
     if (node.nlink > 0 || node.opens > 0) return
-    this.#used -= node.size
+    this.#used -= node.data.length
     node.size = 0
     node.data = new Uint8Array()
   }
 
+  /** What is held is each file's buffer, which is what the bound counts: a file cut short gives the rest back. */
   resize (node: MemoryFileNode, size: number): void {
-    const growth = size - node.size
-    if (growth > this.#limit - this.#used) fail('ENOSPC')
-    if (size > node.data.length) {
-      const data = new Uint8Array(Math.max(size, Math.min(node.data.length * 2, this.#limit)))
+    const held = node.data.length
+    const free = this.#limit - this.#used
+    if (size > held) {
+      if (size - held > free) fail('ENOSPC')
+      // Room to grow into, where there is some.
+      const data = new Uint8Array(Math.max(size, Math.min(held * 2, held + free)))
       data.set(node.data.subarray(0, node.size))
       node.data = data
-    } else if (growth < 0) {
+    } else if (size < held / 2) {
+      node.data = node.data.slice(0, size)
+    } else if (size < node.size) {
       node.data.fill(0, size, node.size)
     }
+    this.#used += node.data.length - held
     node.size = size
-    this.#used += growth
     touch(node)
   }
 
