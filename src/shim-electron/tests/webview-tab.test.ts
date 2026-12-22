@@ -83,9 +83,9 @@ describe('the <webview> of the tab\'s own page', () => {
     expect(log.filter((line) => line.startsWith('will-attach'))).toEqual(['will-attach https://other.test/a'])
   })
 
-  // Not run on Windows: it fails on GitHub's runner there and the cause is not known.
-  it.skipIf(process.platform === 'win32')('made before the browser defines its own keeps what its page set on it by name', async () => {
+  it('made before the browser defines its own keeps what its page set on it by name', async () => {
     const { tab } = await open('', true, false)
+    await until('the page', () => tab.document.readyState === 'complete')
     const tag = tab.document.createElement('webview') as any
     Object.assign(tag, { src: 'https://other.test/a', partition: 'mine', allowpopups: true })
     expect([tag.src, tag.partition, partitionOf(tag), (tag as Element).attributes.getNamedItem('src')?.value, tag.allowpopups]).toEqual(['https://other.test/a', 'mine', 'persist:', 'https://other.test/a', true])

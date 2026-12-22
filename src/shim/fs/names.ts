@@ -170,8 +170,8 @@ export async function writeByPath (path: PathLike, confined: string, bytes: Uint
     if (round === ROUNDS) return at
     if (!isHidden(at)) {
       const group = groupMet(at, now, since)
-      if (group === undefined) return now
-      if ((await changeFor(call, ['absorbing', group, bytes])).done === true) return now
+      if (group === undefined && !wasNameSince(keyOf(at), since)) return now
+      if (group !== undefined && (await changeFor(call, ['absorbing', group, bytes])).done === true) return now
       at = now
       continue
     }
@@ -200,8 +200,8 @@ export function writeByPathSync (api: string, path: PathLike, confined: string, 
     if (round === ROUNDS) return at
     if (!isHidden(at)) {
       const group = groupMet(at, now, since)
-      if (group === undefined) return now
-      if (changeForSync(api, call, ['absorbing', group, bytes]).done === true) return now
+      if (group === undefined && !wasNameSince(keyOf(at), since)) return now
+      if (group !== undefined && changeForSync(api, call, ['absorbing', group, bytes]).done === true) return now
       at = now
       continue
     }

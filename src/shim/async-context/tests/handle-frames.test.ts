@@ -27,7 +27,7 @@ interface Side {
 }
 
 type Seen = string[]
-type Kit = Side & { run: <R>(store: string, fn: () => R) => R, log: (name: string) => (...args: unknown[]) => void, wait: (ms?: number) => Promise<void> }
+type Kit = Side & { run: <R>(store: string, fn: () => R) => R, log: (name: string) => (...args: unknown[]) => void, wait: (ms?: number) => Promise<void>, until: (names: readonly string[], act: () => void) => Promise<void> }
 
 let disk: RealDiskFs | undefined
 const folders: string[] = []
@@ -61,7 +61,14 @@ async function measure (side: Side, scenario: (kit: Kit) => Promise<void>): Prom
     ...side,
     run: (store, fn) => side.storage.run(store, fn),
     log: (name) => () => { seen.push(`${name} ${String(side.storage.getStore() ?? '-')}`) },
-    wait: (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms))
+    wait: (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms)),
+    // `act`, again and again until each of `names` was logged: how soon a system tells of a change is its own.
+    until: async (names, act) => {
+      while (!names.every((name) => seen.some((line) => line.startsWith(`${name} `)))) {
+        act()
+        await kit.wait()
+      }
+    }
   }
   await scenario(kit)
   side.storage.disable()
@@ -78,14 +85,13 @@ async function besideNode (scenario: (kit: Kit) => Promise<void>): Promise<void>
 
 describe('the callbacks of a handle, beside Node', () => {
   it('a watcher runs its events in the context it was made in, whoever listens or writes', async () => {
-    await besideNode(async ({ fs, folder, run, log, wait }) => {
+    await besideNode(async ({ fs, folder, run, log, wait, until }) => {
       const file = join(folder, 'f')
       await fs.promises.writeFile(file, 'a')
       const watcher = run('A', () => fs.watch(file, log('change')))
       run('B', () => watcher.on('change', log('change-added-later')))
       await wait()
-      run('C', () => { void fs.promises.appendFile(file, 'b') })
-      await wait(100)
+      await until(['change', 'change-added-later'], () => { run('C', () => { void fs.promises.appendFile(file, 'b') }) })
       run('D', () => watcher.on('close', log('close')))
       run('E', () => { watcher.close() })
       await wait()
@@ -93,14 +99,13 @@ describe('the callbacks of a handle, beside Node', () => {
   })
 
   it('one poller serves two users of a path, in the context of the first', async () => {
-    await besideNode(async ({ fs, folder, run, log, wait }) => {
+    await besideNode(async ({ fs, folder, run, log, wait, until }) => {
       const file = join(folder, 'f')
       await fs.promises.writeFile(file, 'a')
       run('A', () => fs.watchFile(file, { interval: 15 }, log('first')))
       run('B', () => fs.watchFile(file, { interval: 15 }, log('second')))
       await wait(60)
-      run('C', () => { void fs.promises.appendFile(file, 'bb') })
-      await wait(100)
+      await until(['first', 'second'], () => { run('C', () => { void fs.promises.appendFile(file, 'bb') }) })
       const watcher = run('D', () => fs.watchFile(file, () => {}))
       run('D', () => watcher.on('stop', log('stop')))
       run('E', () => { fs.unwatchFile(file) })

@@ -1,7 +1,7 @@
 // Calls that meet one another at the names of a file: in one realm, and in two that have not told each other anything. Node
 // answers most of these the same way whoever goes first, so the same steps run on Node's own fs beside the shim's.
 
-import nodeFs, { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import nodeFs, { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -381,6 +381,64 @@ describe('the token of the store', () => {
     }
     await other.promises[call]('a', 'c')
     expect([taken > 1, text(other, 'c'), readdirSync(join(disk.root, LOCK))]).toEqual([true, 'bytes', ['free']])
+  })
+
+  // The store starts its history again after a dead holder: what became a name and ceased to be one before that is in no list.
+  const forgets = (root: string): void => {
+    const free = join(root, LOCK, 'free')
+    writeFileSync(free, JSON.stringify({ ...JSON.parse(readFileSync(free, 'utf8')), gen: 'another', log: [] }))
+  }
+
+  it('a read that met a name\'s empty file is made again where the store started its history again', async () => {
+    const { one, other, disk } = await twoRealms()
+    one.writeFileSync('a', 'bytes')
+    one.linkSync('a', 'b')
+    one.writeFileSync('x', 'before')
+    other.statSync('b')
+    const host = (globalThis as unknown as { orivon: { fs: { readFileSync: (path: string) => Uint8Array } } }).orivon.fs
+    const real = host.readFileSync
+    let met = 0
+    // While the read is on its way `x` becomes a name of the file of `a` and `b`, and then the only one, which holds the bytes itself.
+    host.readFileSync = (path) => {
+      if (path !== 'x' || met++ > 0) return real(path)
+      one.unlinkSync('x')
+      one.linkSync('a', 'x')
+      const answer = real(path)
+      one.unlinkSync('a')
+      one.unlinkSync('b')
+      forgets(disk.root)
+      return answer
+    }
+    expect([other.readFileSync('x', 'utf8'), met]).toEqual(['bytes', 2])
+  })
+
+  it('a long write that went to a name\'s empty file is made again where the store started its history again', async () => {
+    const { one, other, disk, sync } = await twoRealms()
+    one.writeFileSync('a', 'bytes')
+    one.linkSync('a', 'b')
+    one.writeFileSync('x', 'before')
+    other.statSync('b')
+    const [write, rename] = [sync['writeFile'], sync['rename']] as Array<(...args: unknown[]) => unknown>
+    let met = 0
+    // The bytes go to `x` while it is one of three names, just before those of `a` and `b` are put back under it as the last one.
+    sync['writeFile'] = (...args: unknown[]) => {
+      if (args[0] !== 'x' || met++ > 0) return write?.(...args)
+      one.unlinkSync('x')
+      one.linkSync('a', 'x')
+      sync['rename'] = (...paths: unknown[]) => {
+        if (paths[1] === 'x') write?.(...args)
+        return rename?.(...paths)
+      }
+      one.unlinkSync('a')
+      one.unlinkSync('b')
+      sync['rename'] = rename as (...args: string[]) => unknown
+      forgets(disk.root)
+      return undefined
+    }
+    // Over the size a write is made under the token with.
+    other.writeFileSync('x', 'z'.repeat(9 * 1024 * 1024))
+    const held = String(other.readFileSync('x', 'utf8'))
+    expect([held.length, held.slice(0, 5), met]).toEqual([9 * 1024 * 1024, 'zzzzz', 2])
   })
 
   it('a state a holder wrote after it was taken over from is no second token', async () => {
