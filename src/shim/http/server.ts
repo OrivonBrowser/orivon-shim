@@ -6,6 +6,7 @@
 // close() is the net.Server's (net/server.ts): it stops accepting and 'close' comes once the last connection has
 // ended. Idle connections are closed straight away, and a request still in flight is answered and then closed.
 
+import { invalidArgType } from '../arg-errors.js'
 import { Server as NetServer, kSecureAccept, kListenKind, type NetListenFn, type SecureAcceptFn } from '../net/server.js'
 import { getOrivon } from '../orivon-global.js'
 import { HttpConnection, type HttpServerHost } from './server-connection.js'
@@ -37,6 +38,7 @@ export interface HttpServerOptions {
   requireHostHeader?: boolean
   maxHeaderSize?: number
   joinDuplicateHeaders?: boolean
+  insecureHTTPParser?: boolean
   noDelay?: boolean
   keepAlive?: boolean
   keepAliveInitialDelay?: number
@@ -56,6 +58,7 @@ export class Server extends NetServer implements HttpServerHost {
   requireHostHeader: boolean
   maxHeaderSize: number
   joinDuplicateHeaders: boolean
+  insecureHTTPParser: boolean | undefined
   /** Stored, never read: this server has no periodic sweep to pace, and it applies no header-count or request-count limit. */
   connectionsCheckingInterval: number
   maxHeadersCount: number | null = null
@@ -87,6 +90,8 @@ export class Server extends NetServer implements HttpServerHost {
     this.requireHostHeader = options.requireHostHeader ?? true
     this.maxHeaderSize = options.maxHeaderSize ?? MAX_HEADER_SIZE
     this.joinDuplicateHeaders = options.joinDuplicateHeaders === true
+    if (options.insecureHTTPParser !== undefined && typeof options.insecureHTTPParser !== 'boolean') throw invalidArgType('options.insecureHTTPParser', 'of type boolean', options.insecureHTTPParser)
+    this.insecureHTTPParser = options.insecureHTTPParser
     this.requestClasses = { IncomingMessage: options.IncomingMessage ?? IncomingMessage, ServerResponse: options.ServerResponse ?? ServerResponse }
     this[kUniqueHeaders] = parseUniqueHeadersOption(options.uniqueHeaders)
     // A secure server serves what 'secureConnection' delivers: the handshake is done by then.

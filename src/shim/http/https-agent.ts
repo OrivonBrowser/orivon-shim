@@ -1,15 +1,15 @@
 // `https.Agent` and `https.globalAgent`. Ported from Node 24.11.1's lib/https.js (MIT, Copyright Joyent, Inc. and other
 // Node contributors): the pool of http's `Agent`, keyed by the TLS options too, whose connections are `tls.connect`'s.
-// The browser makes the TLS connection (see ../net/tls.ts), which gives no session to resume: the session cache holds what
-// a socket announces with 'session', and no socket of this shim announces one.
+// The browser makes the TLS connection unless an option needs the shim's engine (see ../net/tls.ts). The session cache
+// holds what a socket announces with 'session', which only an engine socket does.
 
-import { Agent, type AgentConstructor, type AgentOptions, type ConnectionOptions, type OnCreate } from './agent.js'
+import { Agent, kDefaultServername, type AgentConstructor, type AgentOptions, type ConnectionOptions, type OnCreate } from './agent.js'
 import { connectTls } from '../net/tls.js'
+import { connectNeedsEngine } from '../tls-engine/route.js'
 import { kDial, type NetDialFn } from '../net/socket.js'
 import { checkShouldUseProxy, kProxyConfig } from './proxy.js'
 import { isIP } from '../net/isip.js'
-import { refuseShim } from '../errors.js'
-import { queueFromEventLoop } from '../uncaught.js'
+import { openTunnel } from './proxy-tunnel.js'
 import type { RequestSocket } from './client.js'
 
 export interface HttpsAgent extends Agent {
@@ -68,21 +68,24 @@ proto.createConnection = function createConnection (this: HttpsAgent, ...args: u
     if (session) options = { session, ...options }
   }
 
-  if ((options.protocol ?? this.protocol) === 'https:' && checkShouldUseProxy(this[kProxyConfig], options)) {
-    const error = refuseShim('https.Agent proxyEnv', 'unimplemented',
-      'https.Agent proxyEnv: a request through a proxy needs TLS over an existing socket, which is not available. The request was not sent.')
-    queueFromEventLoop(() => { callback?.(error) })
-    return undefined
-  }
-
-  const { path: _path, socketPath, [kDial]: dial, ...rest } = options
+  const { path: _path, socketPath, [kDial]: dial, [kDefaultServername]: defaulted, ...rest } = options
   const tls: Record<string, unknown> = { ...rest, ...(dial === undefined ? {} : { [kDial]: dial as NetDialFn }) }
   // A `socketPath` is where Node would connect: the TLS socket refuses it, and the request never goes to the host instead.
   if (socketPath) tls.path = socketPath
-  // The browser sends the dialled name as SNI by itself, and none for an address.
+  const config = this[kProxyConfig]
+  if ((options.protocol ?? this.protocol) === 'https:' && config && checkShouldUseProxy(config, options)) {
+    openTunnel(config, options, tls, this.keepAlive, (error, tunnelled) => { callback?.(error, tunnelled) })
+    return undefined
+  }
+
+  // The browser sends the dialled name as SNI by itself, and none for an address, so a name the agent filled in is left
+  // out there. The shim's engine sends only what it is given, and a name the app wrote is always passed on.
   const { host, servername } = tls as { host?: string, servername?: string }
-  const address = isIP(host ?? '') !== 0
-  if (servername === '' ? address : servername?.toLowerCase() === host?.toLowerCase()) delete tls.servername
+  if (servername === '') {
+    if (isIP(host ?? '') !== 0) delete tls.servername
+  } else if (defaulted === true && servername?.toLowerCase() === host?.toLowerCase() && !connectNeedsEngine(tls)) {
+    delete tls.servername
+  }
   const socket = connectTls(tls, callback as unknown as () => void) as unknown as RequestSocket
 
   if (key) {

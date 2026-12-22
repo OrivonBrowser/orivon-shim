@@ -58,7 +58,7 @@ export interface RemoteInfo {
   size: number
 }
 
-type SendCallback = (error: Error | null) => void
+type SendCallback = (error: Error | null, bytes?: number) => void
 
 function defaultLookup (hostname: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -267,7 +267,8 @@ export class Socket extends EventEmitter {
     // Node reports a failed send to its callback, or as 'error' when it has none.
     const report = (error: Error | null): void => {
       fromEventLoop(() => {
-        if (callback !== undefined) callback(error)
+        // Node's callback hears the bytes sent after a null error.
+        if (callback !== undefined) { if (error === null) callback(null, bytes.length); else callback(error) }
         else if (error !== null && !this.closing) this.emit('error', error)
       })
     }

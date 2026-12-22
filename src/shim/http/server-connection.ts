@@ -33,6 +33,7 @@ export interface HttpServerHost extends EventEmitter {
   requireHostHeader: boolean
   maxHeaderSize: number
   joinDuplicateHeaders?: boolean | undefined
+  insecureHTTPParser?: boolean | undefined
   readonly requestClasses: { readonly IncomingMessage: typeof IncomingMessage, readonly ServerResponse: typeof ServerResponse }
   readonly [kUniqueHeaders]: ReadonlySet<string> | null
   readonly stopping: boolean
@@ -135,6 +136,11 @@ export class HttpConnection {
       this.backlogBytes = rest.length
       this.parser = null
       this.hold = true
+      // Node's parser reads on after a request that closes its connection only to refuse what is there, past blank lines.
+      if (this.res?.shouldKeepAlive === false && this.host.insecureHTTPParser !== true && rest.some((byte) => byte !== 13 && byte !== 10)) {
+        this.clientError(codedError(Error, 'HPE_CLOSED_CONNECTION', 'Parse Error: Data after `Connection: close`'))
+        return
+      }
       this.settle()
     }
   }
@@ -155,7 +161,7 @@ export class HttpConnection {
       onError: (error) => this.clientError(error),
       isUpgrade: (head) => this.isUpgrade(head),
       onUpgrade: (head, rest) => this.onUpgrade(head, rest)
-    }, { maxHeaderSize: this.host.maxHeaderSize, joinDuplicateHeaders: this.host.joinDuplicateHeaders })
+    }, { maxHeaderSize: this.host.maxHeaderSize, joinDuplicateHeaders: this.host.joinDuplicateHeaders, insecure: this.host.insecureHTTPParser })
   }
 
   private isUpgrade (head: ParsedRequestHead): boolean {

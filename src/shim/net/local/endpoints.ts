@@ -9,7 +9,7 @@ import { getOrivon } from '../../orivon-global.js'
 import { systemError } from '../../node-errors.js'
 import { kHandleRef, ownLiveness, trackHandle } from '../handle-ref.js'
 import { connectTo, register } from './bus.js'
-import { localPath, tooLong, type LocalPath } from './paths.js'
+import { followLinks, localPath, tooLong, type LocalPath } from './paths.js'
 
 /** Node's error for a listen on a path: `port` is -1 there. */
 function listenFailure (code: string, path: string): Error {
@@ -38,7 +38,8 @@ function createFailure (error: unknown, path: string): Error {
 /** Binds `path`: the listener a `net.Server` reads connections from, or a rejection with Node's error. */
 export async function listenLocal (path: string): Promise<TcpServer> {
   if (tooLong(path)) throw listenFailure('EINVAL', path)
-  const where = localPath(path)
+  // The path itself is the new entry, so only its folders are followed.
+  const where = await followLinks(localPath(path), false)
   await removing.get(where.key)
   const registration = await register(where.key)
   if (registration === null) throw listenFailure('EADDRINUSE', path)
@@ -94,7 +95,7 @@ async function somethingAt (where: LocalPath): Promise<boolean> {
 /** Connects to the server of `path`, or rejects as Node does: `ENOENT` where nothing is, `ECONNREFUSED` where no one listens. */
 export async function connectLocal (path: string, signal: AbortSignal): Promise<TcpSocket> {
   if (tooLong(path)) throw connectFailure('EINVAL', path)
-  const where = localPath(path)
+  const where = await followLinks(localPath(path), true)
   const socket = await connectTo(where.key, signal)
   if (socket !== null) return socket
   throw connectFailure(await somethingAt(where) ? 'ECONNREFUSED' : 'ENOENT', path)

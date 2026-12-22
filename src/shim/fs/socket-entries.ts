@@ -1,8 +1,8 @@
 // The entry a local server leaves at its path (`net/local/`), as Node's Unix socket file: `stat` and `lstat` answer a
 // socket for it, a listing gives it the socket type, `unlink` and `rename` work on it, and it stays, as a stale socket,
 // when the realm that listened ends without closing. orivon.fs holds only files and folders, so the entry is a file
-// that holds `SOCKET_MARK` and nothing else; the mark is what `fs` reads to know it. `readFile` of it answers the mark,
-// where Node fails `ENXIO`.
+// that holds `SOCKET_MARK` and nothing else; the mark is what `fs` reads to know it, and what makes `readFile` of it
+// fail `ENXIO`, as Node's does.
 
 import type { FileStat } from '../../contracts/handles.js'
 import { getOrivon } from '../orivon-global.js'
@@ -17,7 +17,7 @@ export function mayBeSocket (stat: FileStat): boolean {
   return stat.isFile && stat.size === SOCKET_MARK.length
 }
 
-function isMark (bytes: Uint8Array): boolean {
+export function isMark (bytes: Uint8Array): boolean {
   return bytes.length === SOCKET_MARK.length && bytes.every((byte, index) => byte === SOCKET_MARK[index])
 }
 

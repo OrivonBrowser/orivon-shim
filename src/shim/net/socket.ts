@@ -22,6 +22,7 @@ import type { TcpSocket } from '../../contracts/handles.js'
 import { abortError, codedError, systemError, toNodeError } from '../node-errors.js'
 import { toBytes } from '../stream-bytes.js'
 import { refuseShim } from '../errors.js'
+import { invalidArgType } from '../arg-errors.js'
 import { dialQueue, retryLimited } from '../limit-retry.js'
 import { getOrivon } from '../orivon-global.js'
 import { isIP } from './isip.js'
@@ -91,6 +92,8 @@ export class Socket extends Duplex {
   private wantsRead = false
   private pumping = false
   private written = 0
+  /** Writes the handle has not answered. */
+  private writing = 0
   private idleTimer: ReturnType<typeof globalThis.setTimeout> | undefined
   private hadError = false
   private resetOnDestroy = false
@@ -367,7 +370,8 @@ export class Socket extends Duplex {
     const promise = this.connectPromise
     if (promise === null) { callback(socketClosedError()); return }
     this.refreshIdleTimer()
-    promise.then(async (handle) => { await (this.writer ?? handle.writable.getWriter()).write(bytes) }).then(() => {
+    this.writing++
+    promise.then(async (handle) => { await (this.writer ?? handle.writable.getWriter()).write(bytes) }).finally(() => { this.writing-- }).then(() => {
       this.written += bytes.length
       this.refreshIdleTimer()
       fromEventLoop(() => { callback() })
@@ -415,9 +419,12 @@ export class Socket extends Duplex {
     // An errored or reset destroy puts an RST on the wire; a clean one is
     // socket.close() (FIN). handle-contracts.md's TcpSocket close table.
     const writer = this.writer
-    const teardown = (error !== null || this.resetOnDestroy) && writer !== null
+    const reset = (error !== null || this.resetOnDestroy) && writer !== null
       ? writer.abort(error ?? socketClosedError())
-      : handle.close()
+      : undefined
+    // An abort waits for the write in flight, which a peer that stopped reading never lets end: the close does not.
+    reset?.catch(() => {})
+    const teardown = reset !== undefined && this.writing === 0 ? reset : handle.close()
     teardown.catch(() => {})
       .then(async () => { await handle.close() })
       .catch(() => {})
@@ -437,7 +444,9 @@ export class Socket extends Duplex {
 
   /** Node's idle timeout: 'timeout' fires after `msecs` with no read or write, once per idle period, and never destroys. 0 disables it. */
   setTimeout (msecs: number, callback?: () => void): this {
-    if (typeof msecs !== 'number' || !Number.isFinite(msecs) || msecs < 0) {
+    if (typeof msecs !== 'number') throw invalidArgType('msecs', 'of type number', msecs)
+    if (callback !== undefined && typeof callback !== 'function') throw invalidArgType('callback', 'of type function', callback)
+    if (!Number.isFinite(msecs) || msecs < 0) {
       throw codedError(RangeError, 'ERR_OUT_OF_RANGE',
         `The value of "msecs" is out of range. It must be a non-negative finite number. Received ${String(msecs)}`)
     }
@@ -501,7 +510,7 @@ export class Socket extends Duplex {
   }
 
   /** Node's: the characters waiting to be written, while the socket has a handle. */
-  get bufferSize (): number | undefined { return this.handle === null || this.destroyed ? undefined : this.writableLength }
+  get bufferSize (): number | undefined { return (this.handle === null && !this.connecting) || this.destroyed ? undefined : this.writableLength }
 
   /** Sends an RST instead of a FIN, once connected. */
   resetAndDestroy (): this {
@@ -525,7 +534,8 @@ export class Socket extends Duplex {
 
   get remoteFamily (): 'IPv4' | 'IPv6' | undefined { return familyOf(this.remoteAddress) }
   get localFamily (): 'IPv4' | 'IPv6' | undefined { return familyOf(this.localAddress) }
-  get bytesWritten (): number { return this.written }
+  /** As Node's: what was sent and what still waits. */
+  get bytesWritten (): number { return this.written + this.writableLength }
   get pending (): boolean { return this.handle === null || this.connecting }
 
   get readyState (): 'opening' | 'open' | 'readOnly' | 'writeOnly' | 'closed' {

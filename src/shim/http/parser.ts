@@ -97,6 +97,8 @@ export interface EngineHead {
 export interface ParserLimits {
   readonly maxHeaderSize?: number | undefined
   readonly joinDuplicateHeaders?: boolean | undefined
+  /** Node's `insecureHTTPParser`: llhttp's lenient flags, all of them. */
+  readonly insecure?: boolean | undefined
 }
 
 /** One message of a connection. */
@@ -227,7 +229,7 @@ export abstract class HttpMessageParser {
   private start (): HTTPParser {
     if (this.engine !== undefined) return this.engine
     const engine = new HTTPParser()
-    engine.initialize(this.type, {}, this.limits.maxHeaderSize ?? MAX_HEADER_SIZE)
+    engine.initialize(this.type, {}, this.limits.maxHeaderSize ?? MAX_HEADER_SIZE, this.limits.insecure === true ? HTTPParser.kLenientAll : HTTPParser.kLenientNone)
     engine[HTTPParser.kOnMessageBegin] = () => {
       this.started = true
       this.pairs = []

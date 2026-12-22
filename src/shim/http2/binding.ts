@@ -11,6 +11,8 @@ import { Buffer } from 'buffer'
 import { observed, record } from '../polyfills/perf-entries.js'
 import { frameHere, fromEventLoop } from '../uncaught.js'
 import { Turns } from './turns.js'
+import { frameParts } from './frames-out.js'
+import { destroyResource, inResource, resourceFrame, resourceId } from './resources.js'
 import constantsFile from '../polyfills/http2-constants.generated.json' with { type: 'json' }
 import { loadedHttp2Engine, setNghttp2Host, type Nghttp2Engine } from './engine.js'
 
@@ -119,9 +121,9 @@ export class StreamHandle {
   onread: ((nread: number, buffer?: Buffer) => void) | undefined
   /** Set by a file piped into the stream: more data is wanted. */
   onwantswrite: (() => void) | undefined
-  readonly asyncId = nextAsyncId++
   /** The context the stream was made in: its callbacks run there, as those of Node's handle do. */
-  readonly frame = frameHere()
+  readonly frame = resourceFrame('HTTP2STREAM', this)
+  readonly asyncId: number = resourceId(this.frame) ?? nextAsyncId++
   category: number
   destroyed = false
   writable = true
@@ -175,6 +177,7 @@ export class StreamHandle {
     this.destroyed = true
     this.session.removeStream(this.number)
     this.recordStatistics()
+    destroyResource(this.frame)
     setImmediate(() => {
       for (const entry of this.queue.splice(0)) {
         const done = entry.done
@@ -394,12 +397,21 @@ export class StreamHandle {
 
 interface Ping { callback: Callback, start: number }
 
+/** The callback of a ping or of settings, run as its resource's, which ends with it. */
+function settledIn (frame: object | undefined, callback: Callback): Callback {
+  if (resourceId(frame) === undefined) return callback
+  return function (this: unknown, ...args: unknown[]) {
+    inResource(frame, () => { Reflect.apply(callback, this, args) })
+    destroyResource(frame)
+  } as Callback
+}
+
 export class SessionHandle {
   [owner: symbol]: any
   ondone: (() => void) | null | undefined
   ongracefulclosecomplete: (() => void) | undefined
   chunksSentSinceLastWrite = 0
-  private readonly frame = frameHere()
+  private readonly frame = resourceFrame('HTTP2SESSION', this)
   readonly fields: Uint8Array
   readonly maxHeaderPairs: number
   readonly streams = new Map<number, StreamHandle>()
@@ -559,7 +571,7 @@ export class SessionHandle {
 
   /** A callback of the ported JavaScript, in its turn when a read or an earlier callback is ahead of it. */
   private emit (event: () => void, frame: object | undefined = this.frame): void {
-    const inFrame = (): void => { fromEventLoop(event, frame) }
+    const inFrame = (): void => { fromEventLoop(() => { inResource(frame, event) }, frame) }
     if (this.receiving || this.turns.pending) this.turns.deliver(inFrame)
     else inFrame()
   }
@@ -647,8 +659,13 @@ export class SessionHandle {
     }
     this.chunksSentSinceLastWrite++
     this.writeInProgress = true
-    const buffer = chunks.length === 1 ? Buffer.from(chunks[0]!.buffer, chunks[0]!.byteOffset, chunks[0]!.byteLength) : Buffer.concat(chunks)
-    this.bytesWritten += buffer.length
+    const view = (chunk: Uint8Array): Buffer => Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+    // A socket of net's takes the batch as one buffer; any other takes each frame's parts, as Node writes them.
+    const parts = typeof socket.setNoDelay === 'function'
+      ? [chunks.length === 1 ? view(chunks[0]!) : Buffer.concat(chunks)]
+      : chunks.flatMap(frameParts).map(view)
+    const size = parts.reduce((sum, part) => sum + part.length, 0)
+    this.bytesWritten += size
     let room = true
     let sync = true
     let syncStatus: number | undefined
@@ -658,7 +675,10 @@ export class SessionHandle {
       // A write the socket had room for completed below; only a full one is waited for.
       else if (!room) this.afterWrite(status)
     }
-    room = socket.write(buffer, written) !== false
+    if (parts.length > 1) socket.cork?.()
+    for (const part of parts.slice(0, -1)) socket.write(part)
+    room = socket.write(parts.at(-1), written) !== false
+    if (parts.length > 1) socket.uncork?.()
     sync = false
     if (room) {
       this.writeInProgress = false
@@ -733,7 +753,7 @@ export class SessionHandle {
     const done = this.ondone
     if (done !== null && done !== undefined) fromEventLoop(() => { done() })
     if (this.socket !== undefined) this.startReading()
-    setImmediate(() => { this.free() })
+    setImmediate(() => { this.free(); destroyResource(this.frame) })
   }
 
   private free (): void {
@@ -864,7 +884,8 @@ export class SessionHandle {
       e.exports.h2_submit_ping(this.pointer, pointer)
       e.release(pointer)
     })
-    this.pings.push({ callback, start })
+    const frame = resourceFrame('HTTP2PING', {})
+    this.pings.push({ callback: settledIn(frame, callback), start })
     return true
   }
 
@@ -880,7 +901,7 @@ export class SessionHandle {
       fromEventLoop(() => { callback(false, performance.now() - start) })
       return false
     }
-    this.pendingSettings.push({ callback, start })
+    this.pendingSettings.push({ callback: settledIn(resourceFrame('HTTP2SETTINGS', {}), callback), start })
     this.scope(() => {
       for (const [id, value] of entries) {
         if (id < SETTINGS_COUNT) continue

@@ -4,7 +4,7 @@
 
 - **Client** ([`client.ts`](client.ts) `ClientRequest` and the `request`/`get` factory, [`client-socket.ts`](client-socket.ts)
   what happens on its socket, [`agent.ts`](agent.ts) and [`https-agent.ts`](https-agent.ts) the pools,
-  [`proxy.ts`](proxy.ts) the `proxyEnv` option, [`options.ts`](options.ts) the argument forms,
+  [`proxy.ts`](proxy.ts) the `proxyEnv` option and [`proxy-tunnel.ts`](proxy-tunnel.ts) its `CONNECT`, [`options.ts`](options.ts) the argument forms,
   [`https.ts`](https.ts)): Node's `_http_client`, `_http_agent` and `https.Agent` ported, over a `net.Socket` (a
   `TLSSocket` for `https`) and llhttp ([`../llhttp/`](../llhttp/)).
 - **Server** ([`server.ts`](server.ts), [`server-connection.ts`](server-connection.ts),
@@ -24,10 +24,10 @@ serve pages or an API to themselves, and a ported one cannot run without `http.c
 
 **Connections.** A request asks its agent for a socket (`agent.addRequest`), so an agent that overrides `addRequest`,
 `createSocket` or `createConnection`, a proxy agent among them, decides where it goes. The global agents keep
-connections alive (`keepAlive`, 5 s idle), as Node 24's do. `socket.ref()` and `socket.unref()` do nothing. `https`
-connects with `tls.connect`, so a TLS option it cannot honour fails the request by name; TLS over an existing socket is
-not available, so a proxy tunnel for an `https` request fails and the request is never sent straight out. No session is
-resumed and no `'keylog'` or `'session'` event comes. A `socketPath` reaches a server this app listens on at that path, over `http`
+connections alive (`keepAlive`, 5 s idle), as Node 24's do. `https`
+connects with `tls.connect`, so what the browser's TLS cannot apply goes to the shim's engine; a proxy tunnel
+([`proxy-tunnel.ts`](proxy-tunnel.ts)) runs there, and neither it nor a request to an HTTP proxy is ever sent straight
+out. A `socketPath` reaches a server this app listens on at that path, over `http`
 only. A socket the agent reuses runs each response's events in that request's async context.
 
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
@@ -48,7 +48,7 @@ README's "What it must never import".
 | Response: `ServerResponse`, `OutgoingMessage`, `writeHead` (every overload), the header methods, `write`, `end`, `flushHeaders`, `addTrailers`, `writeContinue`, `writeProcessing`, `writeEarlyHints`, `'finish'`, `'close'`, `'drain'` | Framing, `Date`, `Connection` and `Keep-Alive` follow Node's rules. |
 | Options `IncomingMessage`, `ServerResponse`, `keepAliveTimeout`, `headersTimeout`, `requestTimeout`, `timeout`, `requireHostHeader`, `maxHeaderSize`, `noDelay`, `keepAlive` | Applied. |
 | `http.STATUS_CODES`, `METHODS`, `maxHeaderSize`, `validateHeaderName`, `validateHeaderValue` | |
-| **Stored only:** `maxHeadersCount`, `maxRequestsPerSocket`, `connectionsCheckingInterval`, `insecureHTTPParser`, `highWaterMark` and the other options Node lists | No behaviour hangs on them: no header count or per-connection request cap is applied, and the timeouts below run on their own timers instead of a periodic sweep. |
+| **Stored only:** `maxHeadersCount`, `maxRequestsPerSocket`, `connectionsCheckingInterval`, `highWaterMark` and the other options Node lists | No behaviour hangs on them: no header count or per-connection request cap is applied, and the timeouts below run on their own timers instead of a periodic sweep. |
 | `https.createServer([options][, listener])`, `new https.Server()` | The same server over `orivon.net.listenSecure`: its sockets are `TLSSocket`s, so `req.socket.encrypted` is `true`. The TLS options, and those it refuses by name, are in [`../net/README.md`](../net/README.md). |
 | `http.setMaxIdleHTTPParsers(max)` | Checks `max` as Node does and changes nothing: there is no pool of parsers. |
 | `http._connectionListener` ([`foreign-server.ts`](foreign-server.ts) for an emitter that is no `http.Server`) | Serves HTTP on any duplex stream for the object it is called on, which is what `mitm` and `httpolyglot` do. A `Server` listens to `'connection'` with it. |
@@ -85,10 +85,11 @@ not built on `OutgoingMessage`, so `req instanceof http.OutgoingMessage` is fals
 request.
 
 **What is accepted, and every `HPE_*` code, is llhttp's** ([`parser.ts`](parser.ts)), in the server and in the client,
-with Node's default strictness: `insecureHTTPParser` loosens nothing. The engine is WebAssembly, so a page needs
+with Node's default strictness; a server's `insecureHTTPParser` loosens it as Node's does, and the client's does not
+reach the parser. The engine is WebAssembly, so a page needs
 `'wasm-unsafe-eval'` in its policy, without which a message fails by name. Headers combine by Node's rules,
-`joinDuplicateHeaders` included. The server reads nothing behind a message that closes its connection, where Node
-raises `HPE_CLOSED_CONNECTION` for bytes there.
+`joinDuplicateHeaders` included. Bytes that came with a request that closes its connection are
+`HPE_CLOSED_CONNECTION` to the server, as in Node; the client reads nothing behind such a response.
 
 **A throwing request listener is reported as an uncaught error, off the parse loop.** The socket
 callback that fed the parser would otherwise turn it into an unhandled rejection and leave the
