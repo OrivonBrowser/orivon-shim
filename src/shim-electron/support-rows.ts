@@ -26,6 +26,7 @@ import * as globalShortcut from './support-rows/globalShortcut.ts'
 import * as remote from './support-rows/remote.ts'
 import * as app from './support-rows/app.ts'
 import * as webContents from './support-rows/webContents.ts'
+import * as webFrameMain from './support-rows/webFrameMain.ts'
 import * as ipcMain from './support-rows/ipcMain.ts'
 import * as ipcRenderer from './support-rows/ipcRenderer.ts'
 import * as contextBridge from './support-rows/contextBridge.ts'
@@ -63,6 +64,7 @@ export const MODULE_ABOUT: Readonly<Record<string, string>> = {
   app: app.ABOUT,
   BrowserWindow: BrowserWindow.ABOUT,
   webContents: webContents.ABOUT,
+  webFrameMain: webFrameMain.ABOUT,
   WebContentsView: WebContentsView.ABOUT,
   View: View.ABOUT,
   ipcMain: ipcMain.ABOUT,
@@ -106,6 +108,7 @@ export const SUPPORT_ROWS: readonly SupportRow[] = [
   ...app.MEMBERS,
   ...BrowserWindow.MEMBERS,
   ...webContents.MEMBERS,
+  ...webFrameMain.MEMBERS,
   ...WebContentsView.MEMBERS,
   ...View.MEMBERS,
   ...ipcMain.MEMBERS,

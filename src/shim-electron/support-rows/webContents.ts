@@ -14,10 +14,11 @@ const CONTENTS_FOCUS = '`focus` focuses the page as far as a browser lets a page
   'over, main included.'
 const DEBUGGER = 'The DevTools protocol is the browser\'s, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app ' +
   'holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view\'s page is closed. ' +
-  '`sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view\'s page, laying it out at that `width` and `height` and nothing more: ' +
-  '`deviceScaleFactor`, `mobile`, `screenWidth`, `screenHeight`, `positionX`, `positionY` and `screenOrientation` are not applied, so the page ' +
-  'reads the tab\'s screen and pixel ratio. It also carries out `Emulation.clearDeviceMetricsOverride`; any other command, or either on a ' +
-  'window\'s page, rejects with an error that names it.'
+  '`sendCommand` carries out what the page can: `Runtime.evaluate` and `callFunctionOn` by value; `Page.navigate`, `reload`, `bringToFront`, ' +
+  '`getFrameTree`, the navigation history and `addScriptToEvaluateOnNewDocument` (for loads that follow it); `Network.enable` with its events ' +
+  'and `getResponseBody` for the requests of `fetch` and `XMLHttpRequest`, and the session\'s cookies; `Input` events, which the page reads as ' +
+  'untrusted; the user agent overrides; and, on a view\'s page only, `Emulation.setDeviceMetricsOverride` (`width` and `height` only) and its ' +
+  'clearing. Any other command rejects with an error that names it.'
 
 /** The `about` of the export's module in `support.json`. */
 export const ABOUT = 'The page of a window or a view, as main reaches it'
@@ -27,8 +28,10 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('webContents')('different', 'getAllWebContents fromId getFocusedWebContents', 'Answer among the pages of the app\'s windows and views ' +
     'that are not closed. The tab\'s exists from the start, whether or not main constructs a window.', 'answers among the pages of the app\'s windows'),
   ...each('webContents')('works', 'id ipc getTitle isLoading isLoadingMainFrame', '', ''),
-  ...each('webContents')('partial', 'mainFrame', 'Has `url`, `routingId` and `processId`; it is also `event.senderFrame`. Its other members read ' +
-    '`undefined`.', 'has url, routingId and processId only'),
+  ...each('webContents')('different', 'mainFrame', 'The page as a `WebFrameMain`, also `event.senderFrame`: `url`, `origin`, `name`, `top`, ' +
+    '`parent`, `frames`, `framesInSubtree`, `visibilityState`, `detached`, `executeJavaScript`, `reload`, `send`, `postMessage`, `ipc` and ' +
+    '`isDestroyed`. Its ids are the shim\'s own. The frames are the page\'s `iframe`s; one of another origin runs no code, and none hears `send`, ' +
+    'as none has a preload.', 'the page and its iframes, with ids of the shim\'s own'),
   ...each('webContents')('works', 'session', 'The window\'s session: the one `webPreferences.session` is, else the partition ' +
     '`webPreferences.partition` names, else the default session.', ''),
   ...each('webContents')('different', 'getURL',
@@ -93,7 +96,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'or `executeJavaScript` rejects with an error that names it. The page of a window does nothing: a page cannot close its tab. ' +
     '`waitForBeforeUnload` is not read.', 'closes a view\'s page; a window\'s does nothing'),
   ...each('webContents')('works', 'debugger.attach debugger.detach debugger.isAttached', DEBUGGER, ''),
-  ...each('webContents')('partial', 'debugger.sendCommand', DEBUGGER, 'only width and height of setDeviceMetricsOverride, on a view'),
+  ...each('webContents')('partial', 'debugger.sendCommand', DEBUGGER, 'only the commands a page can carry out'),
   ...each('webContents')('different', 'isFocused', 'Answers whether the page\'s document has the focus, as `BrowserWindow.isFocused` does: a window and its ' +
     'page are one here.', 'reads the page\'s focus'),
   ...each('webContents')('inert', 'setBackgroundThrottling setIgnoreMenuShortcuts setFrameRate setImageAnimationPolicy ' +

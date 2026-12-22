@@ -36,6 +36,7 @@ import { Tray } from './tray.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 import { utilityProcessModule } from './utility-process.js'
 import { createWebFrame } from './web-frame.js'
+import { createWebFrameMain, type WebFrameMain } from './web-frame-main.js'
 import { webRequestHooks } from './web-request.js'
 
 export { createPageHost } from './page-hold.js'
@@ -218,6 +219,18 @@ const ownAddressModule: ModuleFactory = ({ config, windows, global }) => {
   return {}
 }
 
+/** Every `webContents` there is that is not closed, the tab's first. */
+function contentsOf (windows: Parameters<ModuleFactory>[0]['windows']): unknown[] {
+  return [...new Set<unknown>([windows.tab, ...windows.all().map((window) => window.webContents), ...viewsOf(windows)?.contents() ?? []])]
+    .filter((contents) => (contents as { isDestroyed?: () => boolean }).isDestroyed?.() !== true)
+}
+
+/** `electron.webFrameMain`: the frames of those pages (`web-frame-main.ts`). */
+const webFrameMainModule: ModuleFactory = ({ windows }) => ({
+  webFrameMain: refusingProxy(createWebFrameMain(() => contentsOf(windows).map((contents) => (contents as { mainFrame: WebFrameMain }).mainFrame)),
+    (member) => notConsidered(`webFrameMain.${member}`))
+})
+
 /**
  * `electron.webContents`, the module: every `webContents` there is, the tab's first, which exists whether or not a
  * window was constructed, then the windows' and the views' that are not closed; one by its id, or `undefined`; and the
@@ -225,8 +238,7 @@ const ownAddressModule: ModuleFactory = ({ config, windows, global }) => {
  * hidden. Any other member throws by name.
  */
 const webContentsModule: ModuleFactory = ({ windows, global }) => {
-  const all = (): unknown[] => [...new Set<unknown>([windows.tab, ...windows.all().map((window) => window.webContents), ...viewsOf(windows)?.contents() ?? []])]
-    .filter((contents) => (contents as { isDestroyed?: () => boolean }).isDestroyed?.() !== true)
+  const all = (): unknown[] => contentsOf(windows)
   return {
     webContents: refusingProxy({
       getAllWebContents: all,
@@ -258,7 +270,7 @@ const viewsModule: ModuleFactory = ({ windows }) => {
 /** Every file's share of `electron`, in the order composed: a later one replaces an earlier one's export of the same name. */
 const MODULES: readonly ModuleFactory[] = [
   ipcModule, contextBridgeModule, fileUrlsModule, dialogModule, safeStorageModule, clipboardModule, shellModule,
-  powerSaveBlockerModule, desktopCapturerModule, webContentsModule, viewsModule, remoteModule,
+  powerSaveBlockerModule, desktopCapturerModule, webContentsModule, webFrameMainModule, viewsModule, remoteModule,
   menuModule, trayModule, sessionModule, protocolModule, nativeThemeModule, webFrameModule, netModule, screenModule, utilityProcessModule,
   ownAddressModule
 ]

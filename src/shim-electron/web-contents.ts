@@ -14,9 +14,10 @@ import { refuse } from './errors.js'
 import { addStyle } from './insert-css.js'
 import { createNavigationHistory, createPageHistory, type NavigationHistory, type PageHistory } from './navigation-history.js'
 import { createContentsEvents, type ContentsEvents } from './web-contents-events.js'
+import { createMainFrame, type WebFrameMain } from './web-frame-main.js'
 import { createDebugger, type ElectronDebugger } from './web-contents-debugger.js'
 import { createPageAudio, type PageAudio } from './page-audio.js'
-import type { CreateWindowModel, EventName, IpcMainLike, IpcSide, Listener, RealmGlobal, SenderFrame, WebContentsLike } from './seams.js'
+import type { CreateWindowModel, EventName, IpcMainLike, IpcSide, Listener, RealmGlobal, WebContentsLike } from './seams.js'
 import { unimplementedMember } from './unimplemented.js'
 import { createPageLoad, fileAddress, type LoadFileOptions, type PageLoad, type PageSeat, type PageWindow } from './window-load.js'
 
@@ -182,8 +183,8 @@ export class WebContents extends EventEmitter implements WebContentsLike {
   readonly id: number
   /** Hears this page's messages before `ipcMain` does. */
   readonly ipc: IpcMainLike
-  /** Also `event.senderFrame` of this page's messages. Its `url` is `getURL()`; one page is one frame, in a process of its own as far as an app can tell. */
-  readonly mainFrame: SenderFrame
+  /** The page as a frame (`web-frame-main.ts`), also `event.senderFrame` of its messages. Its `url` is `getURL()`; each `webContents` is a process of its own. */
+  readonly mainFrame: WebFrameMain
   /** The entries of the site in the tab's history, and the moves through them. */
   readonly navigationHistory: NavigationHistory
   readonly [STATE]: State
@@ -192,7 +193,17 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     super()
     const url = (): string => this.getURL()
     this.id = id
-    this.mainFrame = { get url () { return url() }, routingId: id, processId: id }
+    this.mainFrame = createMainFrame({
+      id,
+      page: () => seat.realm(),
+      url,
+      destroyed: () => this.isDestroyed(),
+      send: (channel, ...args) => { this.send(channel, ...args) },
+      postMessage: (channel, message, transfer) => { this.postMessage(channel, message, transfer) },
+      ipc: () => this.ipc,
+      execute: async (code) => await this.executeJavaScript(code),
+      reload: () => { this.reload() }
+    })
     // The page of a later window is in another realm, which the bus asks for each time a message crosses.
     const side = env.ipc.join(this, seat.foreign ? () => seat.realm() : undefined)
     this.ipc = side.ipc
@@ -210,7 +221,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       history: createPageHistory(() => seat.realm()),
       audio: createPageAudio(() => seat.realm()),
       events: undefined,
-      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open, ready: () => { state.events?.loaded() } }),
+      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open, starting: () => { state.debug?.newDocument() }, ready: () => { state.events?.loaded() } }),
       styles: new Map(),
       opener: undefined,
       watched: undefined,
@@ -336,7 +347,8 @@ export class WebContents extends EventEmitter implements WebContentsLike {
   /** The page's DevTools protocol, as far as a page in a tab carries it out (`web-contents-debugger.ts`). */
   get debugger (): ElectronDebugger {
     const state = this[STATE]
-    state.debug ??= createDebugger({ emulate: state.seat.emulate })
+    // The seat is asked at each command: the page may be in another realm by then.
+    state.debug ??= createDebugger({ emulate: state.seat.emulate, contents: this, page: () => state.seat.realm() })
     return state.debug.debugger
   }
 
