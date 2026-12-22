@@ -337,7 +337,7 @@ describe('the Electron files', () => {
   // is minified whole. The Worker's script is minified but for its whitespace, because esbuild writes the comments
   // inside an `import()` (the three marks a site's bundler reads, tested below) only while it leaves whitespace alone.
   // Names are kept in both: `fs.readFile.name`, `socket.constructor.name` and the names of errors are what a program sees.
-  // The budgets are the measured sizes (13.71 MB and 14.78 MB) and about a tenth more, and a size never decides whether a Node
+  // The budgets are the measured sizes (13.72 MB and 14.79 MB) and about a tenth more, and a size never decides whether a Node
   // feature is built. Both scripts hold every built-in, each twice (once as the module, once inside the Worker runtime the
   // script embeds): the `crypto` modules (keys, signatures, key derivation, primes, ECDH, certificates) among them, `tls`
   // with the list of root certificates `tls.rootCertificates` answers, about 209 KB of base64 no minifier shortens, and
