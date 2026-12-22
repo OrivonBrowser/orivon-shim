@@ -104,11 +104,11 @@ describe('the electron module entry point', () => {
     }
   })
 
-  it('Menu and Tray are built when reached through the composed module, and show nothing', async () => {
+  it('Menu and Tray are built when reached through the composed module', async () => {
     vi.stubGlobal('orivon', fakeOrivon())
     const mod = await import('../index.js')
     expect(new mod.Menu().items).toEqual([])
-    expect(mod.Menu.getApplicationMenu()).toBeNull()
+    expect(mod.Menu.getApplicationMenu()?.items.map((item) => item.role)).toEqual(['filemenu', 'editmenu', 'viewmenu', 'windowmenu'])
     expect(new mod.Tray('/orivon/app/icon.png').setToolTip('Example')).toBeUndefined()
   })
 

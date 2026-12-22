@@ -286,6 +286,17 @@ async function packageName (env: RuntimeEnv): Promise<string | undefined> {
   return undefined
 }
 
+/**
+ * The manifest of a page that has none, so that such a page still gets ready: the name its document or its host gives
+ * and version `0.0.0`. Any other failure to read the manifest is thrown on.
+ */
+function unlisted (env: RuntimeEnv, error: unknown): Manifest {
+  if (!(error instanceof Error) || !error.message.includes('no manifest registered')) throw error
+  const host = env.global.location?.host ?? ''
+  const name = env.global.document?.title.trim() || host || 'app'
+  return { orivonApiVersion: 0, id: host || 'app', name, version: '0.0.0', entry: 'index.html', capabilities: {} }
+}
+
 /** `app.ts`'s part: `electron.app`, and the calls by which the boot (`load`, `ready`) and the window model (`windowCreated`) drive it. */
 export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: ElectronApp } {
   const paths = createPaths(env)
@@ -411,7 +422,7 @@ export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: Elect
     app,
     load: () => {
       loading ??= (async () => {
-        const arrived = await env.orivon.app.manifest()
+        const arrived = await env.orivon.app.manifest().catch((error: unknown) => unlisted(env, error))
         const [held, named] = await Promise.all([currentDefaults(env.orivon, arrived.capabilities.protocols ?? []), packageName(env)])
         for (const scheme of held) defaults.add(scheme)
         fromPackage = named
