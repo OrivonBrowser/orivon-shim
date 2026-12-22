@@ -183,6 +183,100 @@
       "radioAfterTwoClicks": true,
       "radioSetFalse": true
     },
+    "menu-keys": {
+      "order": [
+        "before-input-event",
+        "page k",
+        "Ctrl+K"
+      ],
+      "pagePrevented": "-   \"plain text\" sel 0",
+      "pageStopped": "Ctrl+K   \"plain text\" sel 0",
+      "beforeInputPrevented": "-   \"plain text\" sel 0",
+      "editable": {
+        "Delete": "-   \"helo\" sel 0",
+        "Backspace": "-   \"hllo\" sel 0",
+        "A": "A   \"heallo\" sel 0",
+        "Left": "-   \"hello\" sel 0",
+        "Ctrl+A": "-   \"hello\" sel 5",
+        "Ctrl+K": "Ctrl+K   \"hello\" sel 0",
+        "Enter": "Enter   \"hello\" sel 0",
+        "Tab": "-   \"hello\" focus moved sel 0"
+      },
+      "field": {
+        "i Enter": "Enter   \"hello\" sel 0",
+        "i Tab": "-   \"hello\" focus moved sel 0",
+        "i Shift+Tab": "-   \"hello\" focus moved sel 0",
+        "i Shift+Left": "-   \"hello\" sel 1",
+        "i Ctrl+Delete": "-   \"he\" sel 0",
+        "i PageDown": "PageDown   \"hello\" sel 0",
+        "i Ctrl+Y": "Ctrl+Y   \"hello\" sel 0",
+        "i Ctrl+V": "-   \"hello\" sel 0",
+        "i Shift+Insert": "-   \"hello\" sel 0",
+        "i F2": "-   \"hello\" sel 0",
+        "i F3": "-   \"hello\" sel 5",
+        "i F4": "-   \"\" sel 0",
+        "i F9": "F10   \"hello\" sel 0",
+        "t Enter": "Enter   \"he\\nllo\" sel 0",
+        "t Tab": "-   \"hello\" focus moved sel 0",
+        "t Shift+Tab": "-   \"hello\" focus moved sel 0",
+        "t Shift+Left": "-   \"hello\" sel 1",
+        "t Ctrl+Delete": "-   \"he\" sel 0",
+        "t PageDown": "-   \"hello\" sel 0",
+        "t Ctrl+Y": "Ctrl+Y   \"hello\" sel 0",
+        "t Ctrl+V": "-   \"hello\" sel 0",
+        "t Shift+Insert": "-   \"hello\" sel 0",
+        "t F2": "-   \"hello\" sel 0",
+        "t F3": "-   \"hello\" sel 5",
+        "t F4": "-   \"\" sel 0",
+        "t F9": "F10   \"hello\" sel 0"
+      },
+      "plain": {
+        "Ctrl+Z": "Ctrl+Z",
+        "Ctrl+Y": "Ctrl+Y",
+        "Ctrl+V": "-",
+        "Shift+Tab": "-",
+        "Shift+Left": "Shift+Left",
+        "PageDown": "PageDown",
+        "Shift+Insert": "-",
+        "F2": "-",
+        "F3": "-",
+        "Enter": "Enter"
+      },
+      "visible": {
+        "autoHideAtCreation": [
+          false,
+          true
+        ],
+        "autoHideThenShown": [
+          true,
+          true
+        ],
+        "autoHideThenHidden": [
+          false,
+          true
+        ],
+        "hiddenThenAutoHideOff": [
+          false,
+          false
+        ],
+        "autoHideOff": [
+          false,
+          false
+        ],
+        "autoHideOnWhileShown": [
+          false,
+          true
+        ],
+        "setMenuNull": [
+          false,
+          true
+        ],
+        "noApplicationMenu": [
+          false,
+          false
+        ]
+      }
+    },
     "menus": {
       "defaultMenu": [
         {
