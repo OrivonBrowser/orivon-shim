@@ -10,7 +10,7 @@
 // marked `sync` is answered through sync-channel.ts instead of a message.
 
 import { type WireError, toWireError } from './protocol.js'
-import { CALL_BY, LATE, ReplyWriter, STORE_CHANGE, STORE_SHARED, encodeReply } from './sync-channel.js'
+import { CALL_BY, LATE, ReplyWriter, STORE_CHANGE, STORE_SHARED, type SharesNames, encodeReply } from './sync-channel.js'
 
 /** Streams whose chunks are handles, which structured clone cannot carry. */
 const HANDLE_STREAMS = new Set(['connections'])
@@ -32,7 +32,7 @@ export type CallBody =
   | { readonly storeChange: unknown }
 
 /** `abandonable`: the Worker's call carried an AbortSignal, which cannot cross the port; a later `{ abandon: id }` stands for its abort (ADR-0071). */
-export type CallRequest = CallBody & { readonly id: number, readonly sync?: true, readonly abandonable?: true, /** Not to be made after this time (CALL_BY). */ readonly by?: number }
+export type CallRequest = CallBody & { readonly id: number, readonly sync?: true, readonly abandonable?: true, /** Not to be made after this time (CALL_BY). */ readonly by?: number, /** STORE_SHARED, as the Worker knows it. */ readonly shared?: true }
 
 /** Everything call() dispatches through target() -- CallRequest minus the variants that are no orivon.* call. */
 type OrivonCallRequest = Exclude<CallRequest, { readonly spawnSync: unknown } | { readonly storeChange: unknown }>
@@ -115,7 +115,9 @@ function notSynchronous (): Error {
   return Object.assign(new Error('a stream cannot be returned by a synchronous call'), { name: 'OrivonShimError', reason: 'not-applicable' })
 }
 
-const sharing = (): { shared?: true } => (globalThis as { [STORE_SHARED]?: () => boolean })[STORE_SHARED]?.() === true ? { shared: true } : {}
+/** Set by a Worker that makes the site's first hard link by itself, which it does where the page has no `fs` to ask: the others are told from here. */
+let heard = false
+const sharing = (): { shared?: true } => heard || (globalThis as SharesNames)[STORE_SHARED]?.() === true ? { shared: true } : {}
 
 function isPlainData (value: unknown): boolean {
   return typeof value !== 'object' || value === null || ArrayBuffer.isView(value) || value instanceof ArrayBuffer
@@ -255,6 +257,10 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
 
   const call = async (request: CallRequest): Promise<void> => {
     const sync = request.sync === true
+    if (request.shared === true) {
+      heard = true
+      ;(globalThis as SharesNames)[STORE_SHARED]?.(true)
+    }
     const transfer: Transferable[] = []
     let reply: ServerMessage
     // What a SUCCESSFUL reply's `value` encodes, kept so a refused reply can release it --

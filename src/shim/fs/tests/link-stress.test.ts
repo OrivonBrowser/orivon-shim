@@ -19,4 +19,13 @@ describe(`threads of two tabs on the same links, killed at random, for ${String(
     expect(killed).toBeGreaterThan(0)
     for (const what of ['lines', 'claims', 'link ok', 'link EEXIST', 'unlink ok', 'rename ok', 'whole ok', 'lock ok']) expect([what, (did[what] ?? 0) > 0]).toEqual([what, true])
   }, DURATION + 60_000)
+
+  it.each([0, 1] as const)('lose nothing on a site that made no hard link before, in the threads of tab %i', async (tab) => {
+    const { wrong, did } = await runStress(2000, async () => {
+      vi.resetModules()
+      return await import('../fs.js')
+    }, tab)
+    expect(wrong).toEqual([])
+    expect(did['first link ok']).toBeGreaterThan(0)
+  }, 60_000)
 })

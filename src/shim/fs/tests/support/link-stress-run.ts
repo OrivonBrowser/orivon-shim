@@ -29,9 +29,9 @@ const pause = async (ms: number): Promise<void> => { await new Promise((resolve)
 
 /**
  * `realm` gives the shim's `fs` as a realm that starts now has it. `globalThis.orivon` is the caller's to restore. A `cold` run
- * starts on a site that never made a hard link, in the one tab whose page uses the shim, with nobody killed: they make the first.
+ * starts on a site that never made a hard link, in that one of the TABS, with nobody killed: its threads make the first.
  */
-export async function runStress (ms: number, realm: () => Promise<LinkFs>, cold = false): Promise<StressResult> {
+export async function runStress (ms: number, realm: () => Promise<LinkFs>, cold?: 0 | 1): Promise<StressResult> {
   const disk = await createRealDiskFs()
   const scratch = mkdtempSync(join(tmpdir(), 'orivon-link-stress-'))
   const file = join(scratch, 'thread.mjs')
@@ -57,7 +57,7 @@ export async function runStress (ms: number, realm: () => Promise<LinkFs>, cold 
   for (let index = 0; index < DOCS; index++) {
     await fs.mkdir(`doc${String(index)}`)
     await fs.writeFile(doc(index, 'w'), freshDoc(index))
-    if (!cold) await fs.link(doc(index, 'w'), doc(index, 'keep-a'))
+    if (cold === undefined) await fs.link(doc(index, 'w'), doc(index, 'keep-a'))
   }
   for (let slot = 0; slot < slots.length; slot++) {
     await fs.mkdir(`whole${String(slot)}`)
@@ -87,7 +87,7 @@ export async function runStress (ms: number, realm: () => Promise<LinkFs>, cold 
     port1.unref()
     running.set(slot, { number, id, over })
     const { slots: before, whole } = slots[slot] as Slot
-    return { start: { id, slot, until, inside, number, slots: [...before], whole, ...(cold ? { cold: slot === 0 ? 'first' : 'later' } : {}) }, ...kind, notes: port2 }
+    return { start: { id, slot, until, inside, number, slots: [...before], whole, ...(cold === undefined ? {} : { cold: slot === (cold === 0 ? 0 : 4) ? 'first' : 'later' }) }, ...kind, notes: port2 }
   }
 
   const tabs: Worker[] = []
@@ -117,10 +117,10 @@ export async function runStress (ms: number, realm: () => Promise<LinkFs>, cold 
   }
   const dead: Running[] = []
 
-  startTab(0)
-  if (!cold) startTab(1)
+  if (cold !== 1) startTab(0)
+  if (cold !== 0) startTab(1)
   let killed = 0
-  while (!cold && Date.now() < until - 4000) {
+  while (cold === undefined && Date.now() < until - 4000) {
     await pause(300 + Math.random() * 900)
     const index = Math.random() < 0.5 ? 0 : 1
     const { threads } = TABS[index] as (typeof TABS)[number]

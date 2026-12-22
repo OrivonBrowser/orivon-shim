@@ -7,7 +7,7 @@
 
 import type { CallBody, HandleDescriptor, Request, ServerMessage } from './orivon-server.js'
 import type { WireError } from './protocol.js'
-import { CALL_BY, SPAWN_SYNC, STORE_CHANGE, STORE_SHARED, SYNCHRONOUS, type StoreChanger, awaitReply, createChannelBuffer, decodeReply, hasSharedMemory } from './sync-channel.js'
+import { CALL_BY, SPAWN_SYNC, STORE_CHANGE, STORE_SHARED, SYNCHRONOUS, type SharesNames, type StoreChanger, awaitReply, createChannelBuffer, decodeReply, hasSharedMemory } from './sync-channel.js'
 
 interface Pending { resolve: (value: unknown) => void, reject: (error: unknown) => void }
 
@@ -58,7 +58,10 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
       limit = before
     }
   }
-  const timed = (body: CallBody): CallBody & { by?: number } => limit === undefined ? body : { ...body, by: limit }
+  const timed = (body: CallBody): CallBody & { by?: number, shared?: true } => {
+    const shares = (globalThis as SharesNames)[STORE_SHARED]?.() === true
+    return limit === undefined && !shares ? body : { ...body, ...(limit === undefined ? {} : { by: limit }), ...(shares ? { shared: true } : {}) }
+  }
 
   /** `signal`, the Worker's AbortSignal (it cannot cross the port): its abort is sent as `{ abandon: id }` (ADR-0071). */
   const call = async (body: CallBody, signal?: AbortSignal): Promise<unknown> => {

@@ -21,8 +21,8 @@ import { isEntryName, listStore, listStoreSync, readEntry, readEntrySync, type L
 import { linkOfChange, LOCK_NAME, lockIsThere, stateNow, stateNowSync, type Change, type State } from './link-lock.js'
 import { renameOpenFiles } from './open-files.js'
 import { trySyncFs, type SyncOrivonFs } from './sync-orivon.js'
-import { getOrivon } from '../orivon-global.js'
-import { STORE_SHARED } from '../worker/sync-channel.js'
+import { orivonIfAny } from '../orivon-global.js'
+import { STORE_SHARED, type SharesNames } from '../worker/sync-channel.js'
 
 /** Node's own bound on the links one path may pass through (Linux's). */
 const MAX_FOLLOWED = 40
@@ -69,9 +69,9 @@ export function namesOf (id: string): string[] {
   return [...entries].filter(([, link]) => link.hard === id).map(([key]) => key)
 }
 
-/** Whether this realm must ask before it trusts what it holds: the site has made a hard link. */
-export function isShared (): boolean {
-  if (!shared && (getOrivon() as { [STORE_SHARED]?: boolean })[STORE_SHARED] === true) {
+/** Whether this realm must ask before it trusts what it holds: the site has made a hard link. `told` when a Worker it serves says so. */
+export function isShared (told?: true): boolean {
+  if (!shared && (told === true || (orivonIfAny() as { [STORE_SHARED]?: boolean } | undefined)?.[STORE_SHARED] === true)) {
     lockIsThere()
     shared = true
     behind = true
@@ -85,8 +85,8 @@ export function heardOf (state: State): void {
   shared ||= state.hard
 }
 
-/** What this realm tells the Workers it serves, with each answer. */
-;(globalThis as { [STORE_SHARED]?: () => boolean })[STORE_SHARED] = isShared
+/** What this realm tells the Workers it serves, with each answer, and the realm that serves it, with each call. */
+;(globalThis as SharesNames)[STORE_SHARED] = isShared
 
 function touched (): void {
   version += 1

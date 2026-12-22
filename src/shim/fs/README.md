@@ -350,9 +350,10 @@ a change to a file's names is several of its calls; its `rename` is atomic and h
 - *A site that never made a hard link pays nothing for this*: its calls are the ones it always made, and only a change to a symbolic link takes the
   token. What a realm of it wrote, removed or renamed by path is remembered in memory, and put right when another realm says that it had made
   the site's first hard link of that path before. A Worker in synchronous code hears no such notice, so each answer from its page says whether
-  names share bytes (`STORE_SHARED`), and it looks again at what that very call met. From then on every realm asks. *Not covered:* until
-  the notice of the first one reaches another tab, milliseconds later unless that tab's page is in synchronous code, it can meet a name of
-  it as an empty file, and what it writes there through a descriptor it opened in that time stays there.
+  names share bytes (`STORE_SHARED`; the page has it from its own `fs`, or from the Worker that made the link), and it looks again at what that
+  very call met. From then on every realm asks. *Not covered:* until the notice of the first one reaches another tab, milliseconds later
+  unless that tab's page is in synchronous code, it can meet a name of it as an empty file, and what it writes there through a descriptor it
+  opened in that time stays there.
 - *A WASI program and an addon* reach the files through [`named-fs.ts`](named-fs.ts): the same removals, renames and checks, so a name leads them to
   its bytes. A symbolic link stays an empty file to them, since following one could lead out of the folder the program was given.
 - *Not covered:* a program that reaches the files another way writes past the names, and a removal or rename it makes is found at the next
