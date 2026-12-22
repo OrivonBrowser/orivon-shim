@@ -79,6 +79,9 @@ export { Duplex, Readable, Writable, finished, duplexPair }
 export const { PassThrough, Stream, Transform, addAbortSignal, compose, destroy, getDefaultHighWaterMark, isDestroyed, isDisturbed, isErrored, isReadable, isWritable, pipeline, promises, setDefaultHighWaterMark } = stream
 export const { _isArrayBufferView, _isUint8Array, _uint8ArrayToBuffer } = stream
 
+// `WritableState` is reached through `Writable`, which the table below cannot name two levels deep.
+pinNames(Writable, { 'WritableState#getBuffer': 'getBuffer' })
+
 // A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
 export default pinNames(stream, {
   '(default)': 'Stream',
@@ -116,6 +119,7 @@ export default pinNames(stream, {
   destroy: 'destroyer',
   duplexPair: 'duplexPair',
   finished: 'eos',
+  'finished.finished': 'finished',
   getDefaultHighWaterMark: 'getDefaultHighWaterMark',
   isDestroyed: 'isDestroyed',
   isDisturbed: 'isDisturbed',
@@ -123,5 +127,7 @@ export default pinNames(stream, {
   isReadable: 'isReadable',
   isWritable: 'isWritable',
   pipeline: 'pipeline',
+  'promises.finished': 'finished',
+  'promises.pipeline': 'pipeline',
   setDefaultHighWaterMark: 'setDefaultHighWaterMark'
 })
