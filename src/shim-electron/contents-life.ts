@@ -125,6 +125,7 @@ export function addContentsLife (prototype: Record<string, any>, current: () => 
     const history = ownHistory(copy, entries.length === 0 ? [{ url: address, title: '' }] : entries, index)
     Object.defineProperty(copy, 'navigationHistory', { configurable: true, enumerable: true, value: history })
     for (const name of ['canGoBack', 'canGoForward', 'canGoToOffset', 'goBack', 'goForward', 'goToOffset', 'goToIndex']) {
+      // orivon:locked-global -- `copy` is a `webContents` this module made, never a page global
       Object.defineProperty(copy, name, { configurable: true, value: history[name] })
     }
     if (address !== '') void copy.loadURL(address).catch(current().report)

@@ -36,6 +36,7 @@ describe('copyPage', () => {
   it('places a scrolled box with a mark the browser scrolls to', async () => {
     const view = page('<div id="s" style="overflow: auto; height: 50px">words</div>')
     const box = document.getElementById('s') as HTMLElement
+    // orivon:locked-global -- an element of a test DOM
     for (const [name, value] of Object.entries({ scrollHeight: 500, clientHeight: 50, clientWidth: 80, offsetWidth: 95 })) Object.defineProperty(box, name, { value })
     box.scrollTop = 120
     expect(await copy(view)).toMatch(/words<orivon-mark data-orivon-mark=""[^>]*top:120px!important[^>]*scroll-initial-target:nearest/)

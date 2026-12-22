@@ -27,17 +27,22 @@ interface EmulatedPage {
 
 const positive = (value: unknown): value is number => typeof value === 'number' && value > 0
 
-/** Puts `value` in front of `target[name]`, and answers what takes it off again. */
-function shadow (target: object, name: string, value: unknown, undo: Array<() => void>): void {
-  const before = Object.getOwnPropertyDescriptor(target, name)
+/**
+ * Puts `value` in front of `holder[name]`, and answers what takes it off again. `holder` is the page's window, its
+ * screen or its root element: the value is writable and configurable, so the app replaces it as it could before.
+ */
+function shadow (holder: object, name: string, value: unknown, undo: Array<() => void>): void {
+  const before = Object.getOwnPropertyDescriptor(holder, name)
   try {
-    Object.defineProperty(target, name, { configurable: true, enumerable: true, get: () => value })
+    // orivon:locked-global -- an emulated metric, writable and configurable as the platform's own is replaceable
+    Object.defineProperty(holder, name, { configurable: true, enumerable: true, writable: true, value })
   } catch {
     return
   }
   undo.push(() => {
-    if (before === undefined) delete (target as Record<string, unknown>)[name]
-    else Object.defineProperty(target, name, before)
+    if (before === undefined) delete (holder as Record<string, unknown>)[name]
+    // orivon:locked-global -- puts back the descriptor that was there
+    else Object.defineProperty(holder, name, before)
   })
 }
 

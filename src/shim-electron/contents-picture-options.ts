@@ -14,6 +14,7 @@ export function keepPictureOptions (contents: object, preferences: { readonly of
   const { offscreen } = preferences ?? {}
   const given = typeof offscreen === 'object' && offscreen !== null ? offscreen as { deviceScaleFactor?: unknown } : undefined
   const scale = given?.deviceScaleFactor
+  // orivon:locked-global -- `contents` is a `webContents` of the shim, never a page global
   Object.defineProperty(contents, KEPT, {
     configurable: true,
     value: { transparent, offscreen: offscreen === true || given !== undefined ? { scale: typeof scale === 'number' && scale > 0 ? scale : undefined } : undefined } satisfies PictureOptions
