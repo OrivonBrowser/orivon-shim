@@ -1,0 +1,259 @@
+// Wasmer's own WASIX tests (`lib/wasix/tests/wasm_tests/` of its repository),
+// built as its harness builds them and run under `wasmer run`, the reference,
+// or under this host. The tests are not in this repository.
+//
+//   ORIVON_WASIX_TESTS=<wasm_tests folder> node scripts/wasix-suite.mjs --out <folder> \
+//     [--build] [--run wasmer|host] [--host <checkout>] [--only <area or area/name>]... [--jobs <n>]
+//
+// The same folder variable may name musl's libc-test or the Open POSIX Test
+// Suite instead (`wasix-suite-upstream.mjs`); give each its own `--out`.
+//
+// `--build [<folder>]` compiles with `wasixcc` and `wasix++` found on PATH into
+// <folder>/build. `--run` writes <folder>/wasmer.json or host.json and prints
+// the failures: the command, the first difference, the end of stderr. `--run
+// host` uses `scripts/wasix-run.mjs` of this checkout, or of `--host`, and
+// counts only what `--run wasmer` passed. A Rust test is not built.
+
+import { spawn } from 'node:child_process'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { availableParallelism, tmpdir } from 'node:os'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
+import { parseSource, sourcesOf, testFolders } from './wasix-suite-directives.mjs'
+import { upstreamPrograms } from './wasix-suite-upstream.mjs'
+
+const ENGINE = 'cranelift'
+const BUILD_TIMEOUT = 300_000
+const RUN_TIMEOUT = { wasmer: 60_000, host: 30_000 }
+const KEPT = 4000
+
+// `--build` alone and `--build <folder>` are both written.
+const argv = process.argv.slice(2)
+const at = argv.indexOf('--build')
+if (at >= 0 && argv[at + 1] !== undefined && !argv[at + 1].startsWith('--')) argv.splice(at, 2, '--build', '--out', argv[at + 1])
+const { values: options } = parseArgs({
+  args: argv,
+  options: {
+    build: { type: 'boolean' },
+    run: { type: 'string' },
+    host: { type: 'string' },
+    out: { type: 'string' },
+    only: { type: 'string', multiple: true },
+    jobs: { type: 'string' }
+  }
+})
+
+const fail = (message) => { console.error(message); process.exit(2) }
+const TESTS = process.env.ORIVON_WASIX_TESTS ?? fail('set ORIVON_WASIX_TESTS to the wasm_tests folder of a Wasmer checkout')
+const OUT = resolve(options.out ?? process.env.ORIVON_WASIX_SUITE_OUT ?? fail('name an out folder with --out'))
+const JOBS = Math.min(Number(options.jobs ?? 4), availableParallelism())
+if (options.run !== undefined && options.run !== 'wasmer' && options.run !== 'host') fail('--run takes wasmer or host')
+
+/** Every program of the suite that the filter keeps. */
+function suite () {
+  const only = options.only ?? []
+  const kept = test => only.length === 0 || only.some(o => test === o || test.startsWith(`${o}/`))
+  const upstream = upstreamPrograms(TESTS)
+  if (upstream !== undefined) return upstream.filter(p => kept(p.test)).map(p => ({ ...p, dir: join(OUT, 'build', p.test) }))
+  const programs = []
+  for (const test of testFolders(TESTS)) {
+    if (!kept(test)) continue
+    const folder = join(TESTS, test)
+    for (const source of sourcesOf(folder)) {
+      const id = `${test}/${source.name}`
+      if (source.kind === 'rust') { programs.push({ id, test, folder, source, rust: true }); continue }
+      try {
+        programs.push({ id, test, folder, source, ...parseSource(folder, source), dir: join(OUT, 'build', test, `@${source.name}`) })
+      } catch (error) {
+        programs.push({ id, test, folder, source, broken: error.message })
+      }
+    }
+  }
+  return programs
+}
+
+/** Runs a command in its own process group, so a timeout ends all it started. */
+function execute (command, args, { cwd, env, stdin, timeout }) {
+  return new Promise((done) => {
+    const started = Date.now()
+    const child = spawn(command, args, { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
+    const out = []
+    const err = []
+    let timedOut = false
+    const kill = () => { try { process.kill(-child.pid, 'SIGKILL') } catch {} }
+    const timer = setTimeout(() => { timedOut = true; kill() }, timeout)
+    child.stdout.on('data', d => { out.push(d) })
+    child.stderr.on('data', d => { err.push(d) })
+    child.stdin.on('error', () => {})
+    child.stdin.end(stdin)
+    const finish = (code, signal) => {
+      clearTimeout(timer)
+      done({ code, signal, timedOut, stdout: Buffer.concat(out).toString(), stderr: Buffer.concat(err).toString(), ms: Date.now() - started })
+    }
+    child.on('error', error => { err.push(Buffer.from(error.message)); finish(127, null) })
+    child.on('exit', () => { setTimeout(() => { kill(); child.stdout.destroy(); child.stderr.destroy() }, 2000).unref() })
+    child.on('close', finish)
+  })
+}
+
+async function pool (items, work) {
+  let next = 0
+  await Promise.all(Array.from({ length: JOBS }, async () => {
+    while (next < items.length) await work(items[next++])
+  }))
+}
+
+const readJson = path => existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {}
+const writeJson = (path, data) => { writeFileSync(path, JSON.stringify(Object.fromEntries(Object.entries(data).sort()), null, 1) + '\n') }
+
+async function build (programs) {
+  const results = readJson(join(OUT, 'build.json'))
+  await pool(programs.filter(p => p.dir !== undefined), async (program) => {
+    rmSync(program.dir, { recursive: true, force: true })
+    // An upstream program includes its neighbours, so it compiles where it is.
+    const upstream = program.source.kind === 'upstream'
+    mkdirSync(upstream ? program.dir : dirname(program.dir), { recursive: true })
+    if (!upstream) cpSync(program.folder, program.dir, { recursive: true, verbatimSymlinks: true })
+    const env = {
+      ...process.env,
+      ...program.buildEnv,
+      WASMER_BACKEND: ENGINE,
+      WASMER_ARCH: process.arch === 'arm64' ? 'aarch64' : 'x86_64',
+      WASIXCC_DISCARD_UNSUPPORTED_FLAGS: 'yes'
+    }
+    const path = join(upstream ? program.folder : program.dir, program.source.file)
+    let command = env.CC ?? 'wasixcc'
+    let args = [path, ...(program.source.args ?? []), '-o', 'main']
+    if (program.source.kind === 'sh') [command, args] = ['bash', [path]]
+    if (program.source.kind === 'cpp') command = env.CXX ?? 'wasix++'
+    if (program.source.kind === 'sh') Object.assign(env, { CC: 'wasixcc', CXX: 'wasix++' })
+    const result = await execute(command, args, { cwd: program.dir, env, stdin: '', timeout: BUILD_TIMEOUT })
+    const ok = result.code === 0 && existsSync(join(program.dir, 'main'))
+    results[program.id] = ok ? { ok, ms: result.ms } : { ok, ms: result.ms, log: (result.stdout + result.stderr).slice(-KEPT) }
+    if (!ok) console.log(`BUILD FAILED ${program.id}\n${(result.stdout + result.stderr).slice(-800)}`)
+  })
+  writeJson(join(OUT, 'build.json'), results)
+  const built = programs.filter(p => results[p.id]?.ok === true).length
+  console.log(`built ${built} of ${programs.filter(p => p.dir !== undefined).length}; rust not built: ${programs.filter(p => p.rust).length}`)
+}
+
+/** The mounts and the command line of one configuration, as the harness sets them. */
+function commandOf (target, config, runDir, temporary) {
+  const mounts = new Map()
+  if (config.defaultMappedDirectories) for (const guest of [runDir, '/lib', '/data']) mounts.set(guest, runDir)
+  for (const [host, guest] of config.mapped) {
+    if (host === '$temp') {
+      const dir = mkdtempSync(join(tmpdir(), 'wasix-temp-'))
+      temporary.push(dir)
+      mounts.set(guest, dir)
+    } else mounts.set(guest, isAbsolute(host) ? host : join(runDir, host))
+  }
+  let program = join(runDir, 'main')
+  if (config.programName !== undefined) {
+    program = config.programName
+    cpSync(join(runDir, 'main'), join(runDir, program))
+  }
+  const cwd = config.currentDirectory ?? (config.defaultMappedDirectories ? runDir : undefined)
+  const flags = [
+    ...[...mounts].flatMap(([guest, host]) => ['--volume', `${host}:${guest}`]),
+    ...(cwd === undefined ? [] : ['--cwd', cwd]),
+    ...config.env.flatMap(([key, value]) => ['--env', `${key}=${value}`])
+  ]
+  if (target.name === 'wasmer') return [target.command, ['run', '--net', ...flags, program, '--', ...config.args]]
+  return [process.execPath, [target.script, ...flags, program, ...config.args]]
+}
+
+const lines = text => { const t = text.trim(); return t === '' ? [] : t.split('\n').map(l => l.replace(/\r$/, '')) }
+
+/** The first way a run differs from what the test expects, or undefined. */
+function difference (config, result, runDir) {
+  if (result.timedOut) return 'timed out'
+  const code = result.code ?? `signal ${result.signal}`
+  if (config.mustFail ? code === 0 : code !== config.exitCode) return `exit code ${code}, expected ${config.mustFail ? 'non-zero' : config.exitCode}`
+  for (const [stream, expected] of [['stdout', config.stdout], ['stderr', config.stderr]]) {
+    if (expected.length === 0) continue
+    const got = lines(result[stream])
+    for (let i = 0; i < Math.max(got.length, expected.length); i++) {
+      if (got[i] !== expected[i]) return `${stream} line ${i + 1}: ${JSON.stringify(got[i] ?? '<end>').slice(0, 200)}, expected ${JSON.stringify(expected[i] ?? '<end>').slice(0, 200)}`
+    }
+  }
+  for (const [path, expected] of config.expectedFiles) {
+    let content
+    try { content = readFileSync(join(runDir, path), 'utf8') } catch { return `file ${path} is missing` }
+    if (content !== expected) return `file ${path} holds ${JSON.stringify(content.slice(0, 200))}, expected ${JSON.stringify(expected)}`
+  }
+}
+
+function skipReason (program, config, built) {
+  if (program.rust) return 'Rust test: not built'
+  if (program.broken !== undefined) return `directives: ${program.broken}`
+  if (config.ignored !== undefined) return `ignored by Wasmer: ${config.ignored}`
+  const skipped = config.skippedEngines.find(([engine]) => engine === ENGINE)
+  if (skipped !== undefined) return `skipped by Wasmer on ${ENGINE}: ${skipped[1]}`
+  if (built[program.id] === undefined) return 'not built yet'
+}
+
+async function run (programs, target) {
+  const file = join(OUT, `${target.name}.json`)
+  const results = readJson(file)
+  const built = readJson(join(OUT, 'build.json'))
+  const jobs = programs.flatMap(program => (program.configs ?? [undefined]).map(config => ({ program, config, id: config === undefined ? program.id : `${program.id}:${config.name}` })))
+  for (const id of Object.keys(results)) if (programs.some(p => id.startsWith(`${p.id}:`))) delete results[id]
+  await pool(jobs, async ({ program, config, id }) => {
+    const skip = skipReason(program, config, built)
+    if (skip !== undefined) { results[id] = { status: 'skip', reason: skip }; return }
+    if (!built[program.id].ok) { results[id] = { status: 'fail', reason: 'does not build' }; return }
+    const temporary = []
+    // The guest sees the folder at its own path, so it must hold no link.
+    const runDir = realpathSync(mkdtempSync(join(tmpdir(), 'wasix-run-')))
+    temporary.push(runDir)
+    try {
+      cpSync(program.dir, runDir, { recursive: true, verbatimSymlinks: true })
+      for (const [path, content] of config.prefilled) writeFileSync(join(runDir, path), content)
+      const [command, args] = commandOf(target, config, runDir, temporary)
+      const result = await execute(command, args, { cwd: runDir, env: process.env, stdin: config.stdin ?? '', timeout: RUN_TIMEOUT[target.name] })
+      const reason = difference(config, result, runDir)
+      results[id] = reason === undefined
+        ? { status: 'pass', ms: result.ms }
+        : {
+            status: 'fail',
+            reason,
+            ms: result.ms,
+            command: [command, ...args].join(' ').replaceAll(runDir, '$RUN'),
+            stdout: result.stdout.slice(-KEPT).replaceAll(runDir, '$RUN'),
+            stderr: result.stderr.slice(-KEPT).replaceAll(runDir, '$RUN')
+          }
+    } catch (error) {
+      results[id] = { status: 'fail', reason: `the suite could not run it: ${error.message}` }
+    } finally {
+      for (const dir of temporary) rmSync(dir, { recursive: true, force: true })
+    }
+  })
+  writeJson(file, results)
+  report(target, results, jobs.map(j => j.id))
+}
+
+function report (target, results, ids) {
+  const reference = target.name === 'host' ? readJson(join(OUT, 'wasmer.json')) : undefined
+  const counted = ids.filter(id => results[id].status !== 'skip' && (reference === undefined || reference[id]?.status === 'pass'))
+  const failed = counted.filter(id => results[id].status === 'fail')
+  for (const id of failed) {
+    const { reason, command, stderr } = results[id]
+    const tail = (stderr ?? '').trim().split('\n').slice(-6).join('\n    ')
+    console.log(`FAIL ${id}: ${reason}${command === undefined ? '' : `\n  ${command}`}${tail === '' ? '' : `\n    ${tail}`}`)
+  }
+  const skipped = ids.filter(id => results[id].status === 'skip').length
+  console.log(`${target.name}: ${counted.length - failed.length} of ${counted.length} pass${reference === undefined ? '' : ' of those Wasmer passes'}; ${skipped} skipped`)
+}
+
+mkdirSync(OUT, { recursive: true })
+const programs = suite()
+if (options.build === true) await build(programs)
+if (options.run === 'wasmer') await run(programs, { name: 'wasmer', command: process.env.WASMER ?? 'wasmer' })
+if (options.run === 'host') {
+  const checkout = resolve(options.host ?? join(dirname(fileURLToPath(import.meta.url)), '..'))
+  const script = join(checkout, 'scripts', 'wasix-run.mjs')
+  if (!existsSync(script)) fail(`${script} is not there`)
+  await run(programs, { name: 'host', script })
+}
