@@ -24,6 +24,7 @@ export function createReplaceableSeat (first: PageSeat): ReplaceableSeat {
     get foreign () { return seat.foreign },
     get close () { return seat.close },
     get emulate () { return seat.emulate },
+    get answered () { return seat.answered },
     get route () { return seat.route },
     get renew () { return seat.renew },
     get reload () { return seat.reload },

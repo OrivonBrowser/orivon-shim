@@ -5,12 +5,14 @@ import { LISTEN, each, of, type SupportRow } from '../support-row.ts'
 /** The `about` of the export's module in `support.json`. */
 export const ABOUT = 'Menus drawn in the page'
 
-const BAR = 'The application menu an app sets is drawn as a bar at the top of the page, 28 pixels that the page gives up: its root is the box ' +
-  'under the bar, or is pushed down where the page scrolls, and `vh` lengths are written to leave the bar out. `window.innerHeight` and the ' +
-  'window\'s sizes still count it, and where a page scrolls its fixed elements lie under it. An app that sets no menu has no bar: Electron\'s ' +
-  'default menu is answered and never drawn, and none of its keys are taken.'
-const KEYS = 'Accelerators of the application menu run for a key the page did not take. A key the browser keeps for itself (Ctrl+W, Ctrl+T, ' +
-  'Ctrl+N, Ctrl+Tab among them) never reaches the page, and the edit, zoom and developer tools keys are left to the browser.'
+const BAR = 'The application menu an app sets has a bar over the top of the page, which moves nothing in it: the page keeps its size ' +
+  'and coordinates. The bar shows for three seconds as the menu is first set, comes back with Alt alone, F10 or the pointer resting at the top ' +
+  'edge, and leaves with Escape, a click elsewhere, a chosen item or the pointer leaving it. `autoHideMenuBar` leaves it to Alt and F10; full ' +
+  'screen to those and the edge. An app that sets no menu has no bar: Electron\'s default menu is answered and never drawn, and none of its ' +
+  'keys are taken. A menu walked with the keys takes the focus, and gives it back.'
+const KEYS = 'Accelerators of the application menu run for a key the page did not take, and leave a text field its editing keys, as in ' +
+  'Electron. A key the browser keeps for itself (Ctrl+W, Ctrl+T, Ctrl+N, Ctrl+Tab among them) never reaches the page, and a role\'s own edit, ' +
+  'zoom or developer tools key is left to the browser. A key event a script makes presses nothing.'
 const ROLE = 'A `role` has Electron\'s label and accelerator on Linux, and its action: the edit roles, reload, zoom, full screen, minimize, ' +
   'close and quit call the member of that name of the focused window, its `webContents` or `app`, so each does what that member does here.'
 
@@ -21,12 +23,12 @@ export const OWN: readonly SupportRow[] = [
 
 /** The rows of its members. */
 export const MEMBERS: readonly SupportRow[] = [
-  ...of('Menu')('different', 'setApplicationMenu', `${BAR} ${KEYS}`, 'a menu bar drawn in the page'),
-  ...of('Menu')('works', 'buildFromTemplate getApplicationMenu', 'Submenus, ids, checkboxes, radio groups and roles are kept as Electron keeps ' +
-    'them; `before`, `after` and the group positions of a template are not applied.', ''),
+  ...of('Menu')('different', 'setApplicationMenu', `${BAR} ${KEYS}`, 'a menu bar over the page'),
+  ...of('Menu')('works', 'buildFromTemplate getApplicationMenu', 'Submenus, ids, checkboxes, radio groups, roles, `before`, `after`, the ' +
+    'group positions and the separators are as in Electron.', ''),
   ...of('Menu')('inert', 'sendActionToFirstResponder', 'Does nothing, as on Linux.', 'does nothing'),
   ...each('Menu')('works', 'items append insert getMenuItemById closePopup', '', ''),
-  ...each('Menu')('different', 'popup', 'The menu is drawn in the page, at `x` and `y` of the page or where the pointer last was, with submenus, ' +
+  ...each('Menu')('different', 'popup', 'The menu is drawn in the page, at `x` and `y` of the page or where the pointer last was, at its natural size whatever the zoom, with submenus, ' +
     'the keyboard, and its `callback`. It cannot reach past the page\'s edges, and `frame`, `window` of a hidden window and `sourceType` are ' +
     'not read. ' + ROLE, 'drawn in the page'),
   ...each('Menu')('different', LISTEN, '`menu-will-show` and `menu-will-close` fire for the menus drawn here: by `popup` and from the bar.',

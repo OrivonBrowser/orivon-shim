@@ -145,6 +145,12 @@ takes a view's frame away and destroys its `webContents`. Of the DevTools protoc
 `webContents.debugger` carries out `Emulation.setDeviceMetricsOverride` (the frame's size) and its clear, and refuses
 every other command by name (`web-contents-debugger.ts`).
 
+**Saving, copying, printing, dragging and ending a page.** `savePage` is `save-page.ts` (`save-mhtml.ts` writes
+MHTML); it and the pictures of `copyImageAt` (`picture-at.ts`) read addresses through `page-read.ts`. `print` puts its
+options on the page as a print style for one job (`print-page.ts`). `startDrag` fills the drag the browser is making
+(`start-drag.ts`), so a message sent during a `dragstart` reaches main at once (`ipc.ts`). `clone`, the crash and
+device emulation are `contents-life.ts` and `device-emulation.ts`.
+
 **Quitting, a second tab, and the first window's events (`app-quit.ts`, `instance-lock.ts`, `quit-screen.ts`,
 `tab-window-events.ts`).** `app` and the window model drive these: the app core keeps the windows it is told of,
 `windowClosed` is called as one is destroyed, and the tab's events are read only while somebody listens. A tab cannot
@@ -216,6 +222,9 @@ window's or a view's.
   another one. A partition without `persist:` has the run's token in its prefix, so it starts empty, and what a closed
   run left is removed when a run first opens one. Cookies the site sets itself, service workers and the origin private
   file system are not split.
+  Once the origin holds a partition (this run's, or one an earlier run left), a page of the bare names is given views
+  of its storage that leave the partitions out of listings and `clear` (`hidePartitions`). Before then nothing of it is
+  replaced.
 - **`document.cookie` (`document-cookie.ts`)** reads and writes the session's store beside the browser's own, `httpOnly`
   hidden; a page of another partition has the store alone.
 - **Downloads (`download-item.ts`, `downloads-out.ts`).** While the session has a `will-download` listener, a click on a
@@ -276,7 +285,14 @@ wrapped, and an element whose `src`, `href`, `poster` or `srcset` names a served
 the same task it was written (a browser would fire `error` for an unknown scheme), is given a `blob:` of the answer, and
 still reads back what the page wrote. A `file:` answer of the app's own files keeps the site's address, which answers
 ranges, so a long video streams. Nothing is wrapped until a first scheme is served or a first listener set, so an app
-that uses neither pays nothing. A navigation to a scheme, a stylesheet's `url()` and a worker's script are not served.
+that uses neither pays nothing. A worker's script of a scheme address is not served.
+
+**A window that loads an address of a scheme is `served-page.ts`.** A page the build lists is shown from the site.
+Any other address is a frame that first loads an empty `blob:` document, which the tab then writes: it has the site's
+origin, the address's path and a navigation history, so `navigation`'s `navigate` catches its links and reloads (the
+initial `about:blank` has none). The handler's HTML is written with its scripts held, the frame boots the runtime as a
+listed page's frame does, and the page host runs each script: from the site where its bytes are the site's file at that
+path, else by `eval`, since the site's policy runs no inline or `blob:` script.
 
 **`net.request` is `net-request.ts`,** Electron's `ClientRequest` and `IncomingMessage` over the realm's `Writable` and
 `Readable` and the shim's client, in the request's session. The body is read whole before it leaves.
@@ -292,17 +308,19 @@ a link sent while there is none waits, held for the page, until the app adds one
 ([`ADR-0072`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0072-a-link-scheme-an-app-declares-opens-in-the-app-the-person-chooses.md)).
 
 **Menus are drawn in the page (`menu.ts`, `menu-host.ts`); a `Tray` shows no icon (`tray.ts`).** `menu.ts` holds what a
-menu is and what a click on an item does, with no DOM; `menu-roles.ts` the labels, accelerators and actions of the
-roles, as recorded from Electron; `menu-host.ts` what shows one: the bar, `popup`, the accelerators (`menu-keys.ts`,
-`accelerators.ts`) and the menu members of a window and of `app`. `menu-draw.ts` draws in the page layer and never
-takes the focus, so an edit role acts on what the person had selected. The roles call public members of `webContents`,
-the window and `app`, so each does what that member does.
+menu is and what a click on an item does, with no DOM, `menu-template.ts` the order a template is built in, and
+`menu-roles.ts` the labels, accelerators and actions of the roles, as recorded from Electron; `menu-host.ts` what shows
+one: the bar (`menu-bar.ts`), `popup`, the accelerators (`menu-keys.ts`, `accelerators.ts`, and `menu-editing.ts` for
+the keys a field keeps) and the menu members of a window and of `app`. `menu-draw.ts` draws in the page layer. A press
+with the pointer leaves the focus where it is, so an edit role acts on what the person had selected; a menu walked with
+the keys takes the focus to the item chosen, which a screen reader then says, and gives it back before anything runs. The
+roles call public members of `webContents`, the window and `app`, so each does what that member does.
 
 The bar is drawn only for a menu the app set: Electron draws its default menu for an app that sets none, which here
-would change the page of an app that never asked for a menu. It takes room as Electron's does (`page-room.ts`). A
-tab's viewport cannot be made smaller, so while the document does not scroll its root is the box under the bar, which
-also holds the fixed and absolute elements, and once it scrolls it is pushed down instead; `vh` lengths are written to
-subtract the bar. A page framed by the shim could be given a smaller frame, which would be exact.
+would cover the page of an app that never asked for a menu. It is an overlay at the top of the tab and takes no room: a
+tab's viewport cannot be made smaller, and rewriting the page to leave a strip free changes what every coordinate and
+length in it means. So it shows for a moment as the menu is first set, and after that only when asked for. A key is read
+after every listener of the page's, and an event a script made is not read at all.
 
 What a member of `electron` does where no file builds it (nothing, a rejection, a throw) is one table,
 `support-rows.ts`: `inert.ts` gives each such member to its module, class or instance, makes the export whose own row

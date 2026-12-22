@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest'
 import {
-  PARTITION_ROOT, clearStorage, createPartitionRun, filterStorageEvents, installStorage, scopedStorage, STORAGE_KINDS
+  PARTITION_ROOT, clearStorage, createPartitionRun, filterStorageEvents, hidePartitions, installStorage, scopedStorage, STORAGE_KINDS
 } from '../session-storage.js'
 import { fakeCaches, fakeDatabases, fakeStorage } from './support/fake-storage.js'
 
@@ -95,5 +95,29 @@ describe('a run\'s partitions', () => {
       .toEqual([`${PARTITION_ROOT}p/work/`, `${PARTITION_ROOT}m/new/mem/`, `${PARTITION_ROOT}m/new/mem/`])
     await new Promise((resolve) => { setImmediate(resolve) })
     expect([localStorage.getItem(left), localStorage.getItem(open), localStorage.getItem('plain')]).toEqual([null, '2', '3'])
+  })
+})
+
+describe('hidePartitions', () => {
+  it('leaves the partitions\' caches out of keys and match, and clearing a partition still finds them', async () => {
+    const caches = fakeCaches(['shell', `${PREFIX}v1`])
+    const native = { localStorage: undefined, sessionStorage: undefined, indexedDB: undefined, caches, navigator: undefined }
+    await (await caches.open(`${PREFIX}v1`)).put('/a', new Response('theirs'))
+    hidePartitions({}, native)
+    await expect(caches.keys()).resolves.toEqual(['shell'])
+    await expect(caches.match('/a')).resolves.toBeUndefined()
+    await clearStorage(native, PREFIX, ['cachestorage'])
+    expect([...caches.names]).toEqual(['shell'])
+  })
+
+  it('gives a storage event of a plain key the view as its storageArea', () => {
+    const real = fakeStorage()
+    const realm: Record<string, any> = {}
+    const viewOf = hidePartitions(realm, { localStorage: real, sessionStorage: undefined, indexedDB: undefined, caches: undefined, navigator: undefined })
+    let filter = (_event: object): void => {}
+    filterStorageEvents({ addEventListener: (_: string, run: (event: object) => void) => { filter = run } }, undefined, viewOf)
+    const event = { key: 'a', storageArea: real, stopImmediatePropagation: () => {} }
+    filter(event)
+    expect(event.storageArea).toBe(realm.localStorage)
   })
 })

@@ -183,6 +183,167 @@
       "radioAfterTwoClicks": true,
       "radioSetFalse": true
     },
+    "menu-keys": {
+      "order": [
+        "before-input-event",
+        "page k",
+        "Ctrl+K"
+      ],
+      "pagePrevented": "-   \"plain text\" sel 0",
+      "pageStopped": "Ctrl+K   \"plain text\" sel 0",
+      "beforeInputPrevented": "-   \"plain text\" sel 0",
+      "editable": {
+        "Delete": "-   \"helo\" sel 0",
+        "Backspace": "-   \"hllo\" sel 0",
+        "A": "A   \"heallo\" sel 0",
+        "Left": "-   \"hello\" sel 0",
+        "Ctrl+A": "-   \"hello\" sel 5",
+        "Ctrl+K": "Ctrl+K   \"hello\" sel 0",
+        "Enter": "Enter   \"hello\" sel 0",
+        "Tab": "-   \"hello\" focus moved sel 0"
+      },
+      "field": {
+        "i Enter": "Enter   \"hello\" sel 0",
+        "i Tab": "-   \"hello\" focus moved sel 0",
+        "i Shift+Tab": "-   \"hello\" focus moved sel 0",
+        "i Shift+Left": "-   \"hello\" sel 1",
+        "i Ctrl+Delete": "-   \"he\" sel 0",
+        "i PageDown": "PageDown   \"hello\" sel 0",
+        "i Ctrl+Y": "Ctrl+Y   \"hello\" sel 0",
+        "i Ctrl+V": "-   \"hello\" sel 0",
+        "i Shift+Insert": "-   \"hello\" sel 0",
+        "i F2": "-   \"hello\" sel 0",
+        "i F3": "-   \"hello\" sel 5",
+        "i F4": "-   \"\" sel 0",
+        "i F9": "F10   \"hello\" sel 0",
+        "t Enter": "Enter   \"he\\nllo\" sel 0",
+        "t Tab": "-   \"hello\" focus moved sel 0",
+        "t Shift+Tab": "-   \"hello\" focus moved sel 0",
+        "t Shift+Left": "-   \"hello\" sel 1",
+        "t Ctrl+Delete": "-   \"he\" sel 0",
+        "t PageDown": "-   \"hello\" sel 0",
+        "t Ctrl+Y": "Ctrl+Y   \"hello\" sel 0",
+        "t Ctrl+V": "-   \"hello\" sel 0",
+        "t Shift+Insert": "-   \"hello\" sel 0",
+        "t F2": "-   \"hello\" sel 0",
+        "t F3": "-   \"hello\" sel 5",
+        "t F4": "-   \"\" sel 0",
+        "t F9": "F10   \"hello\" sel 0"
+      },
+      "plain": {
+        "Ctrl+Z": "Ctrl+Z",
+        "Ctrl+Y": "Ctrl+Y",
+        "Ctrl+V": "-",
+        "Shift+Tab": "-",
+        "Shift+Left": "Shift+Left",
+        "PageDown": "PageDown",
+        "Shift+Insert": "-",
+        "F2": "-",
+        "F3": "-",
+        "Enter": "Enter"
+      },
+      "visible": {
+        "autoHideAtCreation": [
+          false,
+          true
+        ],
+        "autoHideThenShown": [
+          true,
+          true
+        ],
+        "autoHideThenHidden": [
+          false,
+          true
+        ],
+        "hiddenThenAutoHideOff": [
+          false,
+          false
+        ],
+        "autoHideOff": [
+          false,
+          false
+        ],
+        "autoHideOnWhileShown": [
+          false,
+          true
+        ],
+        "setMenuNull": [
+          false,
+          true
+        ],
+        "noApplicationMenu": [
+          false,
+          false
+        ]
+      }
+    },
+    "menu-template": {
+      "orders": {
+        "before": [
+          "3",
+          "1",
+          "2"
+        ],
+        "after": [
+          "3",
+          "1",
+          "2"
+        ],
+        "groups": [
+          "3",
+          "4",
+          "-",
+          "1",
+          "-",
+          "2"
+        ],
+        "groupsAfter": [
+          "2",
+          "-",
+          "1",
+          "-",
+          "3"
+        ],
+        "merged": [
+          "1",
+          "2",
+          "-",
+          "3"
+        ],
+        "cycle": [
+          "2",
+          "1"
+        ],
+        "separators": [
+          "a",
+          "-",
+          "b"
+        ],
+        "hidden": [
+          "a",
+          "-",
+          "h",
+          "-",
+          "b"
+        ],
+        "submenu": [
+          [
+            "s",
+            [
+              "1",
+              "2"
+            ]
+          ]
+        ]
+      },
+      "throws": {
+        "setApplicationMenu": "TypeError: Invalid menu",
+        "popup": "TypeError: Options must be an object",
+        "insertPast": "RangeError: Position 5 cannot be greater than the total MenuItem count",
+        "insertBefore": "RangeError: Position -1 cannot be less than 0",
+        "noLabel": "TypeError: Invalid template for MenuItem: must have at least one of label, role or type"
+      }
+    },
     "menus": {
       "defaultMenu": [
         {
@@ -3673,6 +3834,280 @@
         "notify dismiss default",
         "notify action default,0,1"
       ]
+    },
+    "served-documents": {
+      "first": {
+        "rejected": null,
+        "url": "app://-/index.html",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/index.html"
+          ],
+          [
+            "did-navigate",
+            "app://-/index.html",
+            200,
+            "OK"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "page": {
+        "href": "app://-/index.html",
+        "origin": "app://-",
+        "protocol": "app:",
+        "host": "-",
+        "pathname": "/index.html",
+        "documentURL": "app://-/index.html",
+        "baseURI": "app://-/index.html",
+        "inline": true,
+        "classic": "app://-/classic.js",
+        "module": "app://-/module.js"
+      },
+      "kept": {
+        "cookie": "",
+        "idb": true
+      },
+      "reloaded": {
+        "rejected": null,
+        "url": "app://-/index.html",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/index.html"
+          ],
+          [
+            "did-navigate",
+            "app://-/index.html",
+            200,
+            "OK"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "after": {
+        "stored": "v",
+        "cookie": ""
+      },
+      "link": {
+        "rejected": null,
+        "url": "app://-/next",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/next"
+          ],
+          [
+            "will-navigate",
+            "app://-/next"
+          ],
+          [
+            "did-navigate",
+            "app://-/next",
+            200,
+            "OK"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "location": {
+        "rejected": null,
+        "url": "app://-/index.html",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/index.html"
+          ],
+          [
+            "will-navigate",
+            "app://-/index.html"
+          ],
+          [
+            "did-navigate",
+            "app://-/index.html",
+            200,
+            "OK"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "pushed": {
+        "rejected": null,
+        "url": "app://-/pushed",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/pushed"
+          ],
+          [
+            "did-navigate-in-page",
+            "app://-/pushed"
+          ]
+        ]
+      },
+      "missing": {
+        "rejected": null,
+        "url": "app://-/missing",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/missing"
+          ],
+          [
+            "did-navigate",
+            "app://-/missing",
+            404,
+            "Not Found"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "unknown": {
+        "rejected": null,
+        "url": "app://-/nothing",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/nothing"
+          ],
+          [
+            "did-navigate",
+            "app://-/nothing",
+            404,
+            "Not Found"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "fails": {
+        "rejected": null,
+        "url": "app://-/fails",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/fails"
+          ],
+          [
+            "did-navigate",
+            "app://-/fails",
+            500,
+            "Internal Server Error"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "throws": {
+        "rejected": "ERR_UNEXPECTED (-9) loading 'app://-/throws'",
+        "url": "app://-/throws",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/throws"
+          ],
+          [
+            "did-fail-load",
+            -9,
+            "ERR_UNEXPECTED",
+            "app://-/throws"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "errored": {
+        "rejected": "ERR_FAILED (-2) loading 'app://-/errored'",
+        "url": "app://-/errored",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/errored"
+          ],
+          [
+            "did-fail-load",
+            -2,
+            "ERR_FAILED",
+            "app://-/errored"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "redirect": {
+        "rejected": null,
+        "url": "app://-/next",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/redirect"
+          ],
+          [
+            "did-navigate",
+            "app://-/next",
+            200,
+            "OK"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "unhandled": {
+        "rejected": "ERR_FAILED (-2) loading 'other://-/x'",
+        "url": "app://-/next",
+        "events": [
+          [
+            "did-start-navigation",
+            "other://-/x"
+          ]
+        ]
+      }
     },
     "extensions": {
       "errors": {

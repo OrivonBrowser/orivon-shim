@@ -20,7 +20,7 @@ import { createDebugger, type ElectronDebugger } from './web-contents-debugger.j
 import { createPageAudio, type PageAudio } from './page-audio.js'
 import type { CreateWindowModel, EventName, IpcMainLike, IpcSide, Listener, RealmGlobal, WebContentsLike } from './seams.js'
 import { unimplementedMember } from './unimplemented.js'
-import { createPageLoad, fileAddress, type LoadFileOptions, type PageLoad, type PageSeat, type PageWindow } from './window-load.js'
+import { APP_ADDRESS, createPageLoad, fileAddress, type LoadFileOptions, type PageLoad, type PageSeat, type PageWindow } from './window-load.js'
 
 /** What the window model's factory is given. */
 export type WindowEnv = Parameters<CreateWindowModel>[0]
@@ -51,6 +51,8 @@ interface State {
   noSession: object | undefined
   /** `true` once `close()` took a view's page away. */
   destroyed: boolean
+  /** Cuts the page's side of the IPC bus, as its document goes. */
+  readonly leave: () => void
   /** `debugger`, made at the first read. */
   debug: ReturnType<typeof createDebugger> | undefined
   /** The session the window's `webPreferences` names: `session` itself, or the `partition` it names; neither for the default one. */
@@ -217,15 +219,17 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       opened = true
       side.open()
     }
+    const leave = (): void => { opened = false; side.reset() }
     const state: State = {
       env,
+      leave,
       seat,
       side,
       url,
       history: createPageHistory(() => seat.realm()),
       audio: createPageAudio(() => seat.realm()),
       events: undefined,
-      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open, leave: () => { opened = false; side.reset() }, starting: () => { state.debug?.newDocument(); documentStarting(env.app, this) }, ready: () => { state.events?.loaded() } }),
+      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open, leave, starting: () => { state.debug?.newDocument(); documentStarting(env.app, this) }, ready: () => { state.events?.loaded() } }),
       styles: new Map(),
       opener: undefined,
       watched: undefined,
@@ -279,6 +283,10 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     const { address } = load
     // The page of an `about:` or `data:` address answers that address: the `location` of the frame it was written into is not it.
     if (address === '' || /^(about|data):/i.test(address) || seat.host()?.held !== false) return address
+    // A served page's history moves its address as Electron's does (`served-page.ts`).
+    const realm = seat.realm() as { location?: { href?: string }, [APP_ADDRESS]?: (href: string) => string } | undefined
+    const own = realm?.location?.href === undefined ? undefined : realm[APP_ADDRESS]?.(realm.location.href)
+    if (own !== undefined) return own
     const hash = seat.realm()?.location?.hash
     if (hash === undefined) return address
     const at = address.indexOf('#')
@@ -505,6 +513,15 @@ function heard<T extends WebContents> (contents: T): T {
 /** What a closed view's `webContents` refuses with. */
 function destroyedError (api: string): Error {
   return refuse(api, 'invalid-usage', 'this webContents was closed: its page is gone. A view that needs a page again is made anew.')
+}
+
+/** Ends the document of `contents`'s page, as a crash does; `false` for the tab's own page, which only loses its messages. */
+export function dropDocument (contents: WebContents): boolean {
+  const { seat, leave } = contents[STATE]
+  leave()
+  if (seat.crash === undefined) return false
+  seat.crash()
+  return true
 }
 
 /** Puts `contents` in the session its window's `webPreferences` names (`session` or `partition`), as the window is constructed. */

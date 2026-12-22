@@ -20,8 +20,9 @@ export const MEMBERS: readonly SupportRow[] = [
     '`indexedDB` and `caches`, under a prefix on every name; the same name answers the same session, and `\'\'` answers `defaultSession`. The ' +
     'session of the first window, which is the tab, keeps the plain names, and `defaultSession` shares them where the tab is in another session. A ' +
     '`persist:` partition is back at the next start and any other starts empty. Cookies the site itself sets, service workers, files in the ' +
-    'origin private file system and a `<webview>` of another site are not split by session; the tab\'s own `indexedDB.databases()` and ' +
-    '`localStorage` listings show the other partitions\' prefixed names, and its `localStorage.clear()` takes their keys. The `cache` option is not read.',
+    'origin private file system and a `<webview>` of another site are not split by session. Once the app has a partition, the tab\'s session lists, ' +
+    'reads and clears its own names alone; a `localStorage` or `sessionStorage` object the page took before then still lists the others\' prefixed ' +
+    'keys, and `Storage.prototype` methods other than `clear` called on the replacing object throw. The `cache` option is not read.',
     'own cookies, hooks and page storage'),
   ...of('session')('different', 'fromPath', 'Answers the persistent session of the folder the absolute path names, the same one for the same ' +
     'folder, with its own cookies, hooks and page storage; an empty or relative path throws as in Electron. The folder is in the app\'s private ' +
@@ -104,7 +105,7 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('session')('works', 'isPersistent', '', ''),
   ...each('session')('different', 'getStoragePath storagePath', 'The folder of the session in the app\'s private files, or `null` for one kept ' +
     'in memory.', 'a folder of the private files'),
-  ...each('session')('different', 'clearSharedDictionaryCache clearSharedDictionaryCacheForIsolationKey forceReloadProxyConfig', 'Resolve: there is no dictionary or proxy configuration of the app\'s to clear or read again.', 'resolves; nothing to clear'),
+  ...each('session')('different', 'clearSharedDictionaryCache clearSharedDictionaryCacheForIsolationKey', 'Resolve: there is no dictionary of the app\'s to clear.', 'resolves; nothing to clear'),
   ...each('session')('different', 'getCacheSize getSharedDictionaryInfo getSharedDictionaryUsageInfo listWordsInSpellCheckerDictionary', 'Answer `0` and empty lists: what the browser keeps is not told to a page.', 'answers empty'),
   ...each('session')('different', 'resolveProxy', 'Answers `DIRECT`: a page does not know the route its requests take.', 'always DIRECT'),
   ...each('session')('works', 'getBlobData', 'Rejects as Electron does for an unknown identifier: no request body of the app\'s is a blob here.', ''),

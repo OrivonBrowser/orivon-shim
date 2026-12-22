@@ -45,7 +45,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'shows another site\'s page in a `<webview>` under the `web.embed` grant (with no preload and no Node), and fires the load events. ' + FRAMED +
     ' There a load of another page, or the same one again, opens a new document, whose preload and scripts run anew, and only a change of hash keeps ' +
     'it. The tab\'s own page cannot be replaced: a later load there moves it to another path, query or hash under the same scheme and host, with ' +
-    '`history.pushState` and a `popstate` event, and rejects for any other address. A page that is not listed is refused by name, except one of a scheme `protocol` serves: its handler\'s answer is written into the frame with no Node, and the scripts and style sheets it names by that scheme do not load, nor does a link or `location` of the page to that scheme. A view\'s first load opens its frame (see `WebContentsView`): a page ' +
+    '`history.pushState` and a `popstate` event, and rejects for any other address. A page that is not listed is refused by name, except one of a scheme `protocol` serves, whose handler\'s document runs in the frame with the preload and its scripts (see `protocol.handle`). A view\'s first load opens its frame (see `WebContentsView`): a page ' +
     '`orivon.json` lists, `about:blank`, or a `data:` address of HTML written into the frame; `loadFile` of a view takes a listed page, and any other ' +
     'address is refused. Of the options only `baseURLForDataURL` is read, for a `data:` address: it is the written page\'s `<base>` and the origin ' +
     'its requests are sent as, never the page\'s own origin or address, which are the Web3site\'s. A view\'s page of `about:blank` or a `data:` ' +
@@ -62,18 +62,20 @@ export const MEMBERS: readonly SupportRow[] = [
     '`will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, ' +
     '`did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser\'s menu ' +
     'stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, ' +
-    '`will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. Where this differs: a listener of ' +
+    '`will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, ' +
+    '`before-mouse-event`, `input-event` and `context-menu` are heard in the page\'s frames of its own origin too; a frame of another site, or one ' +
+    'inside a shadow tree, is not heard. Where this differs: a listener of ' +
     'the page\'s own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` ' +
     'reports main\'s lines too; `will-prevent-unload` cannot make the page unload; `did-frame-navigate` and `will-frame-navigate` are of the main ' +
-    'frame only. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `render-process-gone`, ' +
+    'frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, ' +
     '`unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the ' +
     '`select-*` questions, which the browser asks the person itself.',
-    'devtools, paint and process events never fire',
+    'devtools, paint and dialog events never fire',
     { events: ['did-start-loading', 'did-start-navigation', 'did-frame-navigate', 'did-navigate', 'dom-ready', 'did-frame-finish-load', 'did-finish-load',
       'did-stop-loading', 'did-fail-load', 'did-fail-provisional-load', 'will-navigate', 'will-frame-navigate', 'did-navigate-in-page', 'page-title-updated',
       'page-favicon-updated', 'did-change-theme-color', 'before-input-event', 'before-mouse-event', 'input-event', 'context-menu', 'console-message',
       'media-started-playing', 'media-paused', 'audio-state-changed', 'enter-html-full-screen', 'leave-html-full-screen', 'focus', 'blur', 'zoom-changed',
-      'update-target-url', 'content-bounds-updated', 'will-attach-webview', 'will-prevent-unload', 'ipc-message', 'ipc-message-sync', 'destroyed'] }),
+      'update-target-url', 'content-bounds-updated', 'render-process-gone', 'will-attach-webview', 'will-prevent-unload', 'ipc-message', 'ipc-message-sync', 'destroyed'] }),
   ...each('webContents')('different', 'setWindowOpenHandler',
     'The windows the page asks for, with `window.open` or a link whose target is `_blank`, are put to the handler. `deny` opens nothing. `allow` ' +
     'leaves the window to the browser, which opens a tab: no `BrowserWindow` is made for it.',
@@ -91,11 +93,12 @@ export const MEMBERS: readonly SupportRow[] = [
     'tab\'s own page is reloaded with the tab, which starts the app over, main included. ' + FRAMED, 'the tab\'s own page starts the app over'),
   ...each('webContents')('inert', 'openDevTools closeDevTools toggleDevTools', 'Do nothing: the browser\'s DevTools are the person\'s to open.',
     'does nothing: DevTools are the person\'s to open'),
-  ...each('webContents')('inert', 'isDevToolsOpened isDevToolsFocused isCrashed isBeingCaptured isOffscreen',
+  ...each('webContents')('inert', 'isDevToolsOpened isDevToolsFocused isBeingCaptured isOffscreen',
     'Answer `false`: the page lives as long as the tab, and a page cannot see the tab\'s DevTools.', 'always false', { returns: false }),
   ...each('webContents')('different', 'setAudioMuted isAudioMuted isCurrentlyAudible', 'Mute the page\'s own sound and answer what was set. A muted ' +
     'page\'s `audio` and `video` elements are silent, the ones it has and the ones it plays later, and the page goes on reading the `muted` it set. ' +
-    'Web Audio is muted for connections to the speakers made after the first mute: a context connected before it goes on sounding. ' +
+    'Web Audio is muted for connections to the speakers made after the first mute: a context connected before it goes on sounding. An ' +
+    '`OfflineAudioContext` renders as ever. ' +
     '`isCurrentlyAudible` answers whether an element of the page is playing and not muted; sound made with Web Audio alone reads `false`.',
     'mutes the page\'s media, not the tab'),
   ...each('webContents')('works', 'isDestroyed', '', ''),
@@ -144,25 +147,43 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('webContents')('different', 'sendInputEvent', 'Dispatches the events on the page and does what the browser does with them: types, deletes, moves the ' +
     'focus, clicks, scrolls. The events are untrusted, so what needs a person\'s gesture stays refused, and ' +
     '`:hover` does not follow.', 'untrusted events on the page'),
-  ...each('webContents')('partial', 'print', 'Opens the browser\'s print dialog, whatever the options say (`silent` too), and answers success once it ' +
-    'has closed, a cancel included.', 'opens the print dialog; options are not applied'),
+  ...each('webContents')('partial', 'print', 'Opens the browser\'s print dialog. `pageSize`, `landscape`, `margins`, `scaleFactor`, `color`, ' +
+    '`printBackground`, `header` and `footer` are put on the page as a print style for that job. The printer, the copies, the page ranges and ' +
+    'whether to print at all are chosen in the dialog, so `silent`, `deviceName`, `copies`, `pageRanges`, `collate`, `duplexMode`, `dpi` and ' +
+    '`pagesPerSheet` are not applied. The callback answers success as the dialog closes, a cancel included, and the errors Electron gives for a ' +
+    'wrong argument.', 'the dialog picks printer, copies and ranges'),
   ...each('webContents')('rejects', 'printToPDF capturePage takeHeapSnapshot', 'Reject with an error that names the function: a page cannot make a PDF or a picture of itself, or a heap ' +
     'snapshot.', 'rejects: the browser does not give a page this'),
-  ...each('webContents')('partial', 'savePage', 'Writes the document\'s markup to the path, whatever the save type: no images, styles or scripts beside it.', 'writes the markup alone'),
-  ...each('webContents')('partial', 'copyImageAt copyVideoFrameAt saveVideoFrameAs', 'Copy or save the picture at the point. A picture of another origin with no CORS cannot be read, and ' +
-    'copying needs a click just before.', 'other origins cannot be read; needs a click'),
+  ...each('webContents')('different', 'savePage', 'Writes the three kinds as Electron does: `HTMLOnly` the document as the site sent it, ' +
+    '`HTMLComplete` the page with its pictures, scripts, style sheets and frames in `<name>_files`, `MHTML` one file with what the page draws. ' +
+    'A resource of another site is saved where CORS or the site\'s network permission lets it be read, and is otherwise left as its address. The ' +
+    'bytes of the files differ from Chromium\'s.', 'saves the page; unreadable resources stay as addresses'),
+  ...each('webContents')('different', 'copyImageAt copyVideoFrameAt saveVideoFrameAs', 'Take the picture at the point: an image, a canvas, an ' +
+    'SVG, a CSS background or a video\'s frame, through shadow trees and frames the page may read. A picture of another site is read through ' +
+    'CORS or the site\'s network permission. Where the browser refuses the copy for want of a click, it is made at the next one. ' +
+    '`saveVideoFrameAs` saves `frame.png` to Downloads and asks no name.', 'copies at the next click where the browser asks for one'),
+  ...each('webContents')('different', 'clone', 'Answers a new `webContents`, shown nowhere, that loads the same address, with the entries of the ' +
+    'history as its own list. It has no preload or `webPreferences` of the one copied.', 'a new view at the same address, with no preload of its own'),
+  ...each('webContents')('different', 'forcefullyCrashRenderer isCrashed', 'The page of a window in a frame ends: `render-process-gone` fires with ' +
+    'reason `killed`, the page runs nothing, and `reload` loads it anew. The tab\'s own page runs main too and cannot be ended: it is hidden and ' +
+    'receives no messages until `reload`, which starts the app over.', 'the tab\'s own page is hidden, not killed'),
+  ...each('webContents')('partial', 'enableDeviceEmulation disableDeviceEmulation', 'A page in a frame is laid out at `viewSize` (or the screen ' +
+    'size, for a `mobile` position) and drawn at `scale`; scripts and `matchMedia` read the emulated screen, pixel ratio and place. The tab\'s ' +
+    'own page cannot be resized: its root element is held to the size, and `vw` and CSS width media queries do not follow. CSS `@media` rules ' +
+    'on `device-width` and `resolution` stay the browser\'s.', 'the tab\'s own page keeps its CSS media queries'),
+  ...each('webContents')('partial', 'startDrag', 'Fills the drag the browser is making, so it works only while the `dragstart` that sent the ' +
+    'message is being dispatched: main must call it with no `await` before. A drop inside the app reads the files from `dataTransfer`; onto a folder or another ' +
+    'program only the first one goes, and as a copy.', 'only inside dragstart; one file leaves the app'),
   ...each('webContents')('works', 'adjustSelection centerSelection replace scrollToTop scrollToBottom', '', ''),
   ...each('webContents')('different', 'replaceMisspelling', 'Replaces the selection: the browser does not tell a page which word it marked.', 'replaces the selection'),
   ...each('webContents')('different', 'executeJavaScriptInIsolatedWorld', 'Runs the scripts in the page\'s one world, which the page\'s own globals are in.', 'runs in the page\'s world'),
   ...each('webContents')('different', 'sendToFrame', 'Sends to the main frame, the only one there is to send to.', 'the main frame only'),
-  ...each('webContents')('different', 'reloadIgnoringCache', 'Reloads as `reload` does: the browser keeps its cache.', 'reloads, with the cache'),
   ...each('webContents')('works', 'getType isWaitingForResponse isPainting getBackgroundThrottling getFrameRate getWebRTCIPHandlingPolicy getWebRTCUDPPortRange getDevToolsTitle setDevToolsTitle isCaretBrowsingEnabled', '', ''),
   ...each('webContents')('different', 'getOSProcessId getProcessId getMediaSourceId getOrCreateDevToolsTargetId', 'Answer a number or a name of the app\'s own: a tab is one process, and nothing outside the page reads ' +
     'them.', 'an id of the page\'s own'),
   ...each('webContents')('different', 'getZoomMode setZoomMode setCaretBrowsingEnabled setVisualZoomLevelLimits', 'Keep what they are given and change nothing: zoom and caret browsing are the browser\'s.', 'kept, not applied'),
   ...each('webContents')('different', 'getPrintersAsync getAllSharedWorkers', 'Answer an empty list: a page cannot list them.', 'always empty'),
-  ...each('webContents')('inert', 'addWorkSpace removeWorkSpace inspectElement inspectServiceWorker inspectSharedWorker inspectSharedWorkerById invalidate setDevToolsWebContents showDefinitionForSelection startPainting stopPainting endFrameSubscription setWebRTCUDPPortRange disableDeviceEmulation', 'Do nothing: the DevTools are the browser\'s, and there is no offscreen painting or device emulation to ' +
+  ...each('webContents')('inert', 'addWorkSpace removeWorkSpace inspectElement inspectServiceWorker inspectSharedWorker inspectSharedWorkerById invalidate setDevToolsWebContents showDefinitionForSelection startPainting stopPainting endFrameSubscription setWebRTCUDPPortRange', 'Do nothing: the DevTools are the browser\'s, and there is no offscreen painting to ' +
     'stop.', 'does nothing'),
-  ...each('webContents')('throws', 'beginFrameSubscription clone forcefullyCrashRenderer startDrag enableDeviceEmulation', 'Throw an error that names the function: a page cannot read its own frames, copy itself, crash itself, ' +
-    'start a native drag or change the size the browser reports.', 'throws: the browser does not give a page this')
+  ...each('webContents')('throws', 'beginFrameSubscription', 'Throws an error that names the function: a page cannot read its own frames.', 'throws: the browser does not give a page this')
 ]

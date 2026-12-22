@@ -181,3 +181,58 @@ describe('webContents events: what the page does', () => {
     expect(view.console.log).toBe(own)
   })
 })
+
+describe('webContents events: a logged value with no text', () => {
+  it('lets the page\'s console.log go through, and reports [object Object]', () => {
+    const { view, contents } = make()
+    const heard: string[] = []
+    contents.on('console-message', (_event: unknown, _level: number, message: string) => { heard.push(message) })
+    const thrower = { toString: () => { throw new Error('no') } }
+    expect(() => { view.console.log(Object.create(null), 1); view.console.log(thrower) }).not.toThrow()
+    expect(heard).toEqual(['[object Object] 1', '[object Object]'])
+  })
+})
+
+describe('webContents events: input inside the page\'s frames', () => {
+  const frameIn = (document: Document): { frame: HTMLIFrameElement, inner: Document } => {
+    const frame = document.createElement('iframe')
+    document.body.appendChild(frame)
+    const inner = frame.contentDocument as Document
+    inner.body.innerHTML = '<textarea>words</textarea>'
+    return { frame, inner }
+  }
+  const press = (inner: Document): boolean => {
+    const event = new (inner.defaultView as any).KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true, cancelable: true })
+    inner.querySelector('textarea')?.dispatchEvent(event)
+    return event.defaultPrevented as boolean
+  }
+
+  it('hears a key and a right click in a frame there before the listener and in one added later, until the listener goes', async () => {
+    const { document, contents } = make()
+    const first = frameIn(document)
+    const keys = vi.fn((event: any) => { event.preventDefault() })
+    const clicks = vi.fn()
+    contents.on('before-input-event', keys).on('context-menu', clicks)
+    expect(press(first.inner)).toBe(true)
+    const later = frameIn(document)
+    await tick()
+    expect(press(later.inner)).toBe(true)
+    later.frame.getBoundingClientRect = () => ({ left: 50, top: 100, width: 0, height: 0 }) as DOMRect
+    later.inner.querySelector('textarea')?.dispatchEvent(new (later.inner.defaultView as any).MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 30, clientY: 30, button: 2 }))
+    expect(clicks.mock.calls[0]?.[1]).toMatchObject({ x: 80, y: 130, isEditable: true, frameURL: later.inner.defaultView?.location.href })
+    contents.removeAllListeners('before-input-event')
+    expect(press(first.inner)).toBe(false)
+  })
+
+  it('does not take the frame of a view or of another window', async () => {
+    const { document, contents } = make()
+    const keys = vi.fn()
+    contents.on('before-input-event', keys)
+    const { frame, inner } = frameIn(document)
+    frame.setAttribute('data-orivon-electron-view', '2')
+    contents.removeAllListeners('before-input-event')
+    contents.on('before-input-event', keys)
+    press(inner)
+    expect(keys).not.toHaveBeenCalled()
+  })
+})

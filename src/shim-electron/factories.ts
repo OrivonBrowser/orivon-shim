@@ -11,6 +11,7 @@
 import { createAppCore } from './app.js'
 import { addSessionMembers } from './app-session-members.js'
 import { createWindowModel, viewsOf, windowOptions } from './browser-window.js'
+import { createServedPages } from './served-page.js'
 import { ClipboardItem } from './clipboard-item.js'
 import { createClipboard, ASYNC_FROM } from './clipboard.js'
 import { createCookieStorage, type CookieFs } from './cookie-storage.js'
@@ -24,7 +25,7 @@ import type { LayerTheme } from './page-layer.js'
 import { createGetFileIcon } from './file-icon.js'
 import type { FileReader } from './file-response.js'
 import { installFileUrlRewrite, type FileUrlScope } from './file-urls.js'
-import { browserUserAgent } from './identity.js'
+import { browserUserAgent, identityStep } from './identity.js'
 import { withRows } from './inert.js'
 import { createGetGpuInfo, type GpuRealm } from './gpu-info.js'
 import { createIpcBus, ipcModule } from './ipc.js'
@@ -52,7 +53,7 @@ import { Tray } from './tray.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 import { createUnlisted } from './unlisted.js'
 import { utilityProcessModule } from './utility-process.js'
-import { realmOf } from './web-contents.js'
+import { realmOf, dropDocument } from './web-contents.js'
 import { createWebFrame } from './web-frame.js'
 import { createWebFrameMain, type WebFrameMain } from './web-frame-main.js'
 import { webRequestHooks } from './web-request.js'
@@ -93,15 +94,16 @@ const safeStorageModule: ModuleFactory = ({ orivon, global, electron }) => ({
 
 /** `nativeImage` of the realm: `createFromPath` reads the app's own files through the `fs` of its Node layer. */
 function imagesOf (global: RealmGlobal): NativeImageModule {
-  return createNativeImage({
-    readFile: (path) => {
-      try {
-        return (runtimeOf(global)?.require('fs') as { readFileSync?: (path: string) => Uint8Array } | undefined)?.readFileSync?.(path)
-      } catch {
-        return undefined
-      }
-    }
-  })
+  return createNativeImage({ readFile: (path) => readAppFile(global, path) })
+}
+
+/** A file of the app's, read at once through the `fs` of the realm's Node layer. */
+function readAppFile (global: RealmGlobal, path: string): Uint8Array | undefined {
+  try {
+    return (runtimeOf(global)?.require('fs') as { readFileSync?: (path: string) => Uint8Array } | undefined)?.readFileSync?.(path)
+  } catch {
+    return undefined
+  }
 }
 
 /** `nativeImage`, and `app.getFileIcon`, which answers one. */
@@ -333,6 +335,7 @@ const windowModel: CreateWindowModel = (env) => {
   })
   sessionPages.set(env.global, of)
   const model = createWindowModel(env, {
+    served: createServedPages(env, identityStep),
     pageRealm: (realm, contents) => { pages.add(realm, contents); of.add(realm, contents) },
     schemes: () => schemesOf(env.electron),
     openToOtherOrigins: (realm, contents, page) => {
@@ -505,7 +508,7 @@ const unlistedModule: ModuleFactory = ({ global, app, windows, electron, task, r
   BrowserWindow: windows.BrowserWindow,
   defaultSession: () => defaultSession(electron),
   global: global as Parameters<typeof createUnlisted>[0]['global'],
-  contents: { tab: windows.tab, realmOf, fs: () => runtimeFs(global), task, report },
+  contents: { tab: windows.tab, realmOf, fs: () => runtimeFs(global), electron, readFile: (path) => readAppFile(global, path), drop: (contents) => dropDocument(contents as never), task, report },
   theme: () => electron().nativeTheme as ReturnType<Parameters<typeof createUnlisted>[0]['theme']>,
   window: { realmOf, bytes: (data) => asBuffer(global, data) }
 })

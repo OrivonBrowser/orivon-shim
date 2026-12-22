@@ -45,18 +45,23 @@ export function markServed (response: unknown, path: string): void {
 
 /** The file at `path`, a path of the realm's file system, as a response. Rejects as Chromium's request for a file that is not there. */
 export async function fileResponse (deps: FileDeps, path: string, type = typeOfPath(path)): Promise<Response> {
-  if (path === USER_DATA_PATH || path.startsWith(`${USER_DATA_PATH}/`)) {
-    const answer = await deps.page(path.split('/').map(encodeURIComponent).join('/'))
-    if (answer.ok) {
-      markServed(answer, path)
-      return answer
-    }
-  }
+  const own = path === USER_DATA_PATH || path.startsWith(`${USER_DATA_PATH}/`)
   const fs = deps.fs()
-  if (fs === undefined) throw missing()
+  if (fs === undefined) {
+    // With no Node layer, the site is the one that can answer for its own files.
+    const answer = own ? await deps.page(path.split('/').map(encodeURIComponent).join('/')).catch(() => undefined) : undefined
+    if (answer?.ok !== true) throw missing()
+    markServed(answer, path)
+    return answer
+  }
   let bytes: Uint8Array
   try { bytes = await fs.readFile(path) } catch { throw missing() }
-  return new Response(new Uint8Array(bytes), { headers: type === '' ? {} : { 'content-type': type } })
+  const answer = new Response(new Uint8Array(bytes), { headers: type === '' ? {} : { 'content-type': type } })
+  // An element that shows or plays one of the app's own files is given the site's address for it, which answers
+  // ranges; a script or a stylesheet cannot load that address, which the site redirects to a scheme its policy lets no
+  // script come from.
+  if (own && /^(image|video|audio)\//.test(type)) markServed(answer, path)
+  return answer
 }
 
 /** The path a `file:` address names, its escapes read. */

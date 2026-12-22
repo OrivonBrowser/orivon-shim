@@ -32,7 +32,8 @@ describe('every support row, against the electron module of the real parts', () 
       const { holder, name, value } = rowTarget(electron, refOf(row))
       if (holder === undefined || value === undefined) wrong.push(`${row.kind} ${row.api} reads undefined`)
       else if (!(name in holder)) wrong.push(`${row.kind} ${row.api} is a stand-in`)
-      else if (bodyIsRefusal(value)) wrong.push(`${row.kind} ${row.api} is a refusal`)
+      // Electron's own call throws a `TypeError` on Linux, which `dialog.test.ts` holds against the recorded fact.
+      else if (row.api !== 'dialog.showCertificateTrustDialog' && bodyIsRefusal(value)) wrong.push(`${row.kind} ${row.api} is a refusal`)
     }
     expect(wrong).toEqual([])
   })
