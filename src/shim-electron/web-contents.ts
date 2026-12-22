@@ -8,6 +8,7 @@
 // What other files add to `electron` (`session`, `webFrame`) is read off the realm's `electron` module, which the
 // env answers, at each use: a part imports no other file's exports.
 
+import type { BundleRef } from './boot-contract.js'
 import { documentStarting } from './document-starting.js'
 import { cookieAccess } from './session-cookies.js'
 import { runEditCommand, type EditCommand } from './edit-commands.js'
@@ -198,6 +199,8 @@ function watchOpens (state: State): void {
 
 /** A session's member for a download one of its pages asks for (`session.ts`). */
 const DOWNLOAD_FOR = Symbol.for('orivon.electron.sessionDownloadFor')
+/** A session's member for the bundles of its preload scripts (`session.ts`). */
+const PRELOADS = Symbol.for('orivon.electron.sessionPreloads')
 
 export class WebContents extends EventEmitter implements WebContentsLike {
   /** 1 for the tab's, counting up. */
@@ -223,7 +226,8 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       postMessage: (channel, message, transfer) => { this.postMessage(channel, message, transfer) },
       ipc: () => this.ipc,
       execute: async (code) => await this.executeJavaScript(code),
-      reload: () => { this.reload() }
+      reload: () => { this.reload() },
+      videoFrame: (member, x, y) => { (this as unknown as Record<typeof member, (x: number, y: number) => void>)[member](x, y) }
     })
     // The page of a later window is in another realm, which the bus asks for each time a message crosses.
     const side = env.ipc.join(this, () => seat.foreign ? seat.realm() : env.global)
@@ -245,7 +249,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       history: createPageHistory(() => seat.realm()),
       audio: createPageAudio(() => seat.realm()),
       events: undefined,
-      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open, leave, starting: () => { state.debug?.newDocument(); watchOpens(state); documentStarting(env.app, this) }, before: () => cookieAccess((this.session as { cookies?: unknown } | undefined)?.cookies)?.loading(), ready: () => { state.events?.loaded() } }),
+      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open, leave, starting: () => { state.debug?.newDocument(); watchOpens(state); documentStarting(env.app, this) }, before: () => cookieAccess((this.session as { cookies?: unknown } | undefined)?.cookies)?.loading(), ready: () => { state.events?.loaded() }, preloads: () => (this.session as { [PRELOADS]?: () => readonly BundleRef[] } | undefined)?.[PRELOADS]?.() ?? [] }),
       styles: new Map(),
       opener: undefined,
       watched: undefined,

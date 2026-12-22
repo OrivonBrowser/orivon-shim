@@ -4433,6 +4433,16 @@
         },
         {
           "level": "different",
+          "members": ["commandLine"],
+          "note": "Kept and read back, and change nothing: there is no Chromium of the app's to pass a switch to, and the browser sends its own user agent.",
+          "report": "kept and read back; changes nothing",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
           "members": ["userAgentFallback"],
           "note": "Kept and read back, and change nothing: there is no Chromium of the app's to pass a switch to, and the browser sends its own user agent.",
           "report": "kept and read back; changes nothing",
@@ -4624,7 +4634,7 @@
         {
           "level": "different",
           "members": ["setBadgeCount"],
-          "note": "Do nothing and answer `false`: a tab shows no badge and has no task list.",
+          "note": "Do nothing and answer `false`: a tab shows no badge and has no task list, and a page cannot tell whether accessibility support is on.",
           "report": "does nothing and answers false",
           "absent": false,
           "behaviour": "inert",
@@ -4635,7 +4645,7 @@
         {
           "level": "different",
           "members": ["setUserTasks"],
-          "note": "Do nothing and answer `false`: a tab shows no badge and has no task list.",
+          "note": "Do nothing and answer `false`: a tab shows no badge and has no task list, and a page cannot tell whether accessibility support is on.",
           "report": "does nothing and answers false",
           "absent": false,
           "behaviour": "inert",
@@ -4646,7 +4656,7 @@
         {
           "level": "different",
           "members": ["isAccessibilitySupportEnabled"],
-          "note": "Do nothing and answer `false`: a tab shows no badge and has no task list.",
+          "note": "Do nothing and answer `false`: a tab shows no badge and has no task list, and a page cannot tell whether accessibility support is on.",
           "report": "does nothing and answers false",
           "absent": false,
           "behaviour": "inert",
@@ -4657,7 +4667,7 @@
         {
           "level": "different",
           "members": ["isEmojiPanelSupported"],
-          "note": "Do nothing and answer `false`: a tab shows no badge and has no task list.",
+          "note": "Do nothing and answer `false`: a tab shows no badge and has no task list, and a page cannot tell whether accessibility support is on.",
           "report": "does nothing and answers false",
           "absent": false,
           "behaviour": "inert",
@@ -5054,6 +5064,46 @@
           "report": "",
           "absent": false,
           "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["runningUnderARM64Translation"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["toastActivatorCLSID"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["accessibilitySupportEnabled"],
+          "note": "Reads `false`, and setting it does nothing: accessibility support is the browser's.",
+          "report": "always false",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["applicationMenu"],
+          "note": "Reads and sets the menu of `Menu.getApplicationMenu` and `Menu.setApplicationMenu`, drawn as they say.",
+          "report": "as Menu.setApplicationMenu",
+          "absent": false,
+          "behaviour": "different",
           "kind": "static",
           "side": "main"
         }
@@ -8332,6 +8382,166 @@
           "behaviour": "throws",
           "kind": "instance",
           "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["audioMuted"],
+          "note": "Reads and sets what `isAudioMuted` and `setAudioMuted` do.",
+          "report": "mutes the page's media, not the tab",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["zoomFactor"],
+          "note": "Read and set what `getZoomFactor`, `setZoomFactor`, `getZoomLevel` and `setZoomLevel` do.",
+          "report": "a CSS zoom on the tab's own page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["zoomLevel"],
+          "note": "Read and set what `getZoomFactor`, `setZoomFactor`, `getZoomLevel` and `setZoomLevel` do.",
+          "report": "a CSS zoom on the tab's own page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["userAgent"],
+          "note": "Reads and sets what `getUserAgent` and `setUserAgent` do.",
+          "report": "kept; the browser sends its own",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["zoomMode"],
+          "note": "Read what their `get` method answers and set through their `set` method, which changes nothing in the browser.",
+          "report": "changes nothing in the browser",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["caretBrowsingEnabled"],
+          "note": "Read what their `get` method answers and set through their `set` method, which changes nothing in the browser.",
+          "report": "changes nothing in the browser",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["frameRate"],
+          "note": "Read what their `get` method answers and set through their `set` method, which changes nothing in the browser.",
+          "report": "changes nothing in the browser",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["backgroundThrottling"],
+          "note": "Read what their `get` method answers and set through their `set` method, which changes nothing in the browser.",
+          "report": "changes nothing in the browser",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["hostWebContents"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["devToolsWebContents"],
+          "note": "Read `null`: the browser's developer tools are the person's, and a window the page opens is the browser's, with no `webContents`.",
+          "report": "always null",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["opener"],
+          "note": "Read `null`: the browser's developer tools are the person's, and a window the page opens is the browser's, with no `webContents`.",
+          "report": "always null",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["focusedFrame"],
+          "note": "The main frame or the `iframe` of the app's page that has the focus, and `null` while the page does not have it.",
+          "report": "null while the page is not focused",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["debugger"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["navigationHistory"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["fromFrame"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["fromDevToolsTargetId"],
+          "note": "Finds the `webContents` by the id `getOrCreateDevToolsTargetId` answers, which is the app's own.",
+          "report": "by the app's own target ids",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
         }
       ]
     },
@@ -8358,6 +8568,246 @@
           "absent": false,
           "behaviour": "different",
           "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["url"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["origin"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["name"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["routingId"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["processId"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["osProcessId"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["frameTreeNodeId"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["frameToken"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["visibilityState"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["detached"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isDestroyed"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["parent"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["top"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["frames"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["framesInSubtree"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["executeJavaScript"],
+          "note": "Runs in, or reloads, the frame; a frame of another origin cannot be reached and refuses to run code.",
+          "report": "not in a frame of another origin",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["reload"],
+          "note": "Runs in, or reloads, the frame; a frame of another origin cannot be reached and refuses to run code.",
+          "report": "not in a frame of another origin",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["ipc"],
+          "note": "The main frame's are those of its `webContents`. A child frame hears nothing, as in Electron where no preload runs in subframes.",
+          "report": "the main frame only",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["send"],
+          "note": "The main frame's are those of its `webContents`. A child frame hears nothing, as in Electron where no preload runs in subframes.",
+          "report": "the main frame only",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["postMessage"],
+          "note": "The main frame's are those of its `webContents`. A child frame hears nothing, as in Electron where no preload runs in subframes.",
+          "report": "the main frame only",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["copyVideoFrameAt"],
+          "note": "Those of the `webContents` for the main frame; on a child frame they do nothing.",
+          "report": "the main frame only",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["saveVideoFrameAs"],
+          "note": "Those of the `webContents` for the main frame; on a child frame they do nothing.",
+          "report": "the main frame only",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["printToPDF"],
+          "note": "Reject with an error that names the function: a page cannot render a PDF of itself or read the stack of a running script.",
+          "report": "rejects: the browser does not give a page this",
+          "absent": false,
+          "behaviour": "rejects",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["collectJavaScriptCallStack"],
+          "note": "Reject with an error that names the function: a page cannot render a PDF of itself or read the stack of a running script.",
+          "report": "rejects: the browser does not give a page this",
+          "absent": false,
+          "behaviour": "rejects",
+          "kind": "instance",
           "side": "main"
         }
       ]
@@ -9185,6 +9635,16 @@
           "behaviour": "different",
           "kind": "static",
           "side": "both"
+        },
+        {
+          "level": "partial",
+          "members": ["selection"],
+          "note": "The selection clipboard of Linux, as a clipboard of its own over what is selected in the page: it reads the page's selection, and what another program selected or an app writes there does not reach the computer's.",
+          "report": "the page's own selection",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
         }
       ]
     },
@@ -9830,16 +10290,6 @@
         },
         {
           "level": "different",
-          "members": ["setSpellCheckerEnabled"],
-          "note": "Do nothing: spell checking and storage are the browser's.",
-          "report": "does nothing",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["flushStorageData"],
           "note": "Do nothing: spell checking and storage are the browser's.",
           "report": "does nothing",
@@ -9951,16 +10401,6 @@
         },
         {
           "level": "different",
-          "members": ["listWordsInSpellCheckerDictionary"],
-          "note": "Answer `0` and empty lists: what the browser keeps is not told to a page.",
-          "report": "answers empty",
-          "absent": false,
-          "behaviour": "different",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["resolveProxy"],
           "note": "Answers `DIRECT`: a page does not know the route its requests take.",
           "report": "always DIRECT",
@@ -10026,6 +10466,276 @@
           "report": "extensions run in the app's own pages only",
           "absent": false,
           "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["registerPreloadScript"],
+          "note": "A `frame` script runs in every window and view page of the session before the window's own preload, in the order registered. Its file is one the build bundled, listed by its path as the app's processes are; another path is refused by name, since a tab bundles nothing at run time. A `service-worker` script is refused: a tab runs no preload in a service worker.",
+          "report": "frame scripts the build listed; no service-worker scripts",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["unregisterPreloadScript"],
+          "note": "As Electron's, over the session's list; `setPreloads` replaces the `frame` scripts, and refuses a path as `registerPreloadScript` does.",
+          "report": "the session's preload list",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getPreloadScripts"],
+          "note": "As Electron's, over the session's list; `setPreloads` replaces the `frame` scripts, and refuses a path as `registerPreloadScript` does.",
+          "report": "the session's preload list",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setPreloads"],
+          "note": "As Electron's, over the session's list; `setPreloads` replaces the `frame` scripts, and refuses a path as `registerPreloadScript` does.",
+          "report": "the session's preload list",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getPreloads"],
+          "note": "As Electron's, over the session's list; `setPreloads` replaces the `frame` scripts, and refuses a path as `registerPreloadScript` does.",
+          "report": "the session's preload list",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["addWordToSpellCheckerDictionary"],
+          "note": "The words are kept for the run and listed back, and a session kept in memory takes none, as in Electron. The browser's spell checker learns none of them, and the next start has none.",
+          "report": "kept for the run; the browser learns no word",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["removeWordFromSpellCheckerDictionary"],
+          "note": "The words are kept for the run and listed back, and a session kept in memory takes none, as in Electron. The browser's spell checker learns none of them, and the next start has none.",
+          "report": "kept for the run; the browser learns no word",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["listWordsInSpellCheckerDictionary"],
+          "note": "The words are kept for the run and listed back, and a session kept in memory takes none, as in Electron. The browser's spell checker learns none of them, and the next start has none.",
+          "report": "kept for the run; the browser learns no word",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isSpellCheckerEnabled"],
+          "note": "Keep and answer what was set, `true` at first. The browser checks spelling whatever it is.",
+          "report": "kept; the browser checks spelling",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setSpellCheckerEnabled"],
+          "note": "Keep and answer what was set, `true` at first. The browser checks spelling whatever it is.",
+          "report": "kept; the browser checks spelling",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["spellCheckerEnabled"],
+          "note": "Keep and answer what was set, `true` at first. The browser checks spelling whatever it is.",
+          "report": "kept; the browser checks spelling",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["availableSpellCheckerLanguages"],
+          "note": "Reads an empty list: a page cannot list the browser's languages.",
+          "report": "always empty",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setSpellCheckerDictionaryDownloadURL"],
+          "note": "Check the address or the absolute path as Electron does and do nothing: the browser owns its dictionaries and its code cache.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setCodeCachePath"],
+          "note": "Check the address or the absolute path as Electron does and do nothing: the browser owns its dictionaries and its code cache.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["allowNTLMCredentialsForDomains"],
+          "note": "Do nothing: sign-in to a server and TLS versions are the browser's, for its own requests and the shim's.",
+          "report": "does nothing: the browser's",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setSSLConfig"],
+          "note": "Do nothing: sign-in to a server and TLS versions are the browser's, for its own requests and the shim's.",
+          "report": "does nothing: the browser's",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["disableNetworkEmulation"],
+          "note": "Does nothing: no emulation is ever on.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["enableNetworkEmulation"],
+          "note": "Does nothing: a page cannot take its own network offline or slow it.",
+          "report": "does nothing: no network is emulated",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["createInterruptedDownload"],
+          "note": "Throws an error that names the function: a download of an earlier run is not taken up again.",
+          "report": "throws: downloads are not resumed across runs",
+          "absent": false,
+          "behaviour": "throws",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["netLog"],
+          "note": "A `netLog` of the session, as the module's; its rows say what it records.",
+          "report": "see netLog",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["serviceWorkers"],
+          "note": "The browser tells a page no version of its service workers: `getAllRunning` answers none even while one runs, a version is unknown (the two `get` calls that throw for it in Electron throw), `getWorkerFromVersionID` answers `undefined` and `startWorkerForScope` rejects, so no `ServiceWorkerMain` is ever given.",
+          "report": "no service worker is listed or given",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["serviceWorkers.getAllRunning"],
+          "note": "The browser tells a page no version of its service workers: `getAllRunning` answers none even while one runs, a version is unknown (the two `get` calls that throw for it in Electron throw), `getWorkerFromVersionID` answers `undefined` and `startWorkerForScope` rejects, so no `ServiceWorkerMain` is ever given.",
+          "report": "no service worker is listed or given",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["serviceWorkers.getInfoFromVersionID"],
+          "note": "The browser tells a page no version of its service workers: `getAllRunning` answers none even while one runs, a version is unknown (the two `get` calls that throw for it in Electron throw), `getWorkerFromVersionID` answers `undefined` and `startWorkerForScope` rejects, so no `ServiceWorkerMain` is ever given.",
+          "report": "no service worker is listed or given",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["serviceWorkers.getFromVersionID"],
+          "note": "The browser tells a page no version of its service workers: `getAllRunning` answers none even while one runs, a version is unknown (the two `get` calls that throw for it in Electron throw), `getWorkerFromVersionID` answers `undefined` and `startWorkerForScope` rejects, so no `ServiceWorkerMain` is ever given.",
+          "report": "no service worker is listed or given",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["serviceWorkers.getWorkerFromVersionID"],
+          "note": "The browser tells a page no version of its service workers: `getAllRunning` answers none even while one runs, a version is unknown (the two `get` calls that throw for it in Electron throw), `getWorkerFromVersionID` answers `undefined` and `startWorkerForScope` rejects, so no `ServiceWorkerMain` is ever given.",
+          "report": "no service worker is listed or given",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["serviceWorkers.startWorkerForScope"],
+          "note": "Rejects with Electron's message: the browser gives a page no hold on a service worker.",
+          "report": "rejects: no service worker is given",
+          "absent": false,
+          "behaviour": "rejects",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["serviceWorkers.on"],
+          "note": "Listeners are kept; no event fires.",
+          "report": "no event fires",
+          "absent": false,
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         }
@@ -10213,6 +10923,26 @@
           "report": "served as protocol.handle is",
           "absent": false,
           "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["registerSource"],
+          "note": "Serves the directories of the app's files with the reach a handler of `protocol.handle` has. The bytes of a file are read whole for each request, and a `Range` header is not applied.",
+          "report": "served as protocol.handle is",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getSource"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
           "kind": "static",
           "side": "main"
         }
@@ -11211,6 +11941,156 @@
           "report": "does nothing",
           "absent": false,
           "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "full",
+          "members": ["insertText"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["findFrameByName"],
+          "note": "Answer the `webFrame` of a frame of the app's page that the page may read; a frame of another origin is not found.",
+          "report": "frames of the app's own origin",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["getFrameForSelector"],
+          "note": "Answer the `webFrame` of a frame of the app's page that the page may read; a frame of another origin is not found.",
+          "report": "frames of the app's own origin",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["firstChild"],
+          "note": "Answer the `webFrame` of a frame of the app's page that the page may read; a frame of another origin is not found.",
+          "report": "frames of the app's own origin",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["nextSibling"],
+          "note": "Answer the `webFrame` of a frame of the app's page that the page may read; a frame of another origin is not found.",
+          "report": "frames of the app's own origin",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["parent"],
+          "note": "Answer the `webFrame` of a frame of the app's page that the page may read; a frame of another origin is not found.",
+          "report": "frames of the app's own origin",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["top"],
+          "note": "Answer the `webFrame` of a frame of the app's page that the page may read; a frame of another origin is not found.",
+          "report": "frames of the app's own origin",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["opener"],
+          "note": "Reads `null`: a window the page opens is the browser's.",
+          "report": "always null",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "partial",
+          "members": ["routingId"],
+          "note": "The ids are the page's own: they find a frame from `webFrame`, and are not the ids main reads from `webFrameMain`.",
+          "report": "ids do not match main's",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "partial",
+          "members": ["frameToken"],
+          "note": "The ids are the page's own: they find a frame from `webFrame`, and are not the ids main reads from `webFrameMain`.",
+          "report": "ids do not match main's",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "partial",
+          "members": ["findFrameByRoutingId"],
+          "note": "The ids are the page's own: they find a frame from `webFrame`, and are not the ids main reads from `webFrameMain`.",
+          "report": "ids do not match main's",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "partial",
+          "members": ["findFrameByToken"],
+          "note": "The ids are the page's own: they find a frame from `webFrame`, and are not the ids main reads from `webFrameMain`.",
+          "report": "ids do not match main's",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["getWordSuggestions"],
+          "note": "Answer no suggestion and `false`, as Electron does with no dictionary loaded: the browser tells a page nothing of its spell checker.",
+          "report": "no word is reported misspelled",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["isWordMisspelled"],
+          "note": "Answer no suggestion and `false`, as Electron does with no dictionary loaded: the browser tells a page nothing of its spell checker.",
+          "report": "no word is reported misspelled",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["setIsolatedWorldInfo"],
+          "note": "Does nothing: there is one world.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "inert",
           "kind": "static",
           "side": "renderer"
         }

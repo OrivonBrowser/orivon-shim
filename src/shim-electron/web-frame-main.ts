@@ -19,6 +19,8 @@ export interface FrameOwner {
   readonly ipc: () => IpcMainLike
   readonly execute: (code: string) => Promise<unknown>
   readonly reload: () => void
+  /** `copyVideoFrameAt` or `saveVideoFrameAs` of the `webContents`. */
+  readonly videoFrame: (member: 'copyVideoFrameAt' | 'saveVideoFrameAs', x: number, y: number) => void
 }
 
 export interface WebFrameMain {
@@ -42,6 +44,16 @@ export interface WebFrameMain {
   reload: () => boolean
   send: (channel: string, ...args: unknown[]) => void
   postMessage: (channel: string, message: unknown, transfer?: readonly unknown[]) => void
+  copyVideoFrameAt: (x: number, y: number) => void
+  saveVideoFrameAs: (x: number, y: number) => void
+  printToPDF: (options?: unknown) => Promise<never>
+  collectJavaScriptCallStack: () => Promise<never>
+}
+
+/** A browser renders no PDF for a page and stops no script of one to read its stack. */
+const refused = {
+  printToPDF: async (): Promise<never> => { throw refuse('webFrameMain.printToPDF', 'desktop-shell', 'webFrameMain.printToPDF is not supported in an Orivon tab: a page cannot render itself to a PDF.') },
+  collectJavaScriptCallStack: async (): Promise<never> => { throw refuse('webFrameMain.collectJavaScriptCallStack', 'desktop-shell', 'webFrameMain.collectJavaScriptCallStack is not supported in an Orivon tab: a page cannot read the stack of a running script.') }
 }
 
 /** The elements of a page's frames that are the app's own, not the shim's hidden windows and views. */
@@ -121,7 +133,11 @@ export function createMainFrame (owner: FrameOwner): WebFrameMain {
         return location !== undefined
       },
       send: () => {},
-      postMessage: () => {}
+      postMessage: () => {},
+      // A frame's video is not at the page's own point, so only the main frame's is taken.
+      copyVideoFrameAt: () => {},
+      saveVideoFrameAs: () => {},
+      ...refused
     }
     return frame
   }
@@ -146,7 +162,10 @@ export function createMainFrame (owner: FrameOwner): WebFrameMain {
     executeJavaScript: async (code) => await owner.execute(String(code)),
     reload: () => { owner.reload(); return true },
     send: (channel, ...args) => { owner.send(channel, ...args) },
-    postMessage: (channel, message, transfer) => { owner.postMessage(channel, message, transfer) }
+    postMessage: (channel, message, transfer) => { owner.postMessage(channel, message, transfer) },
+    copyVideoFrameAt: (x, y) => { owner.videoFrame('copyVideoFrameAt', x, y) },
+    saveVideoFrameAs: (x, y) => { owner.videoFrame('saveVideoFrameAs', x, y) },
+    ...refused
   }
   return main
 }

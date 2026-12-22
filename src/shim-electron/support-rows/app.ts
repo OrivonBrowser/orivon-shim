@@ -53,7 +53,7 @@ export const MEMBERS: readonly SupportRow[] = [
     '`removeAsDefaultProtocolClient` answers `false`.',
     'the person chooses which site opens {0} links', { permission: 'protocols' }),
   ...of('app')('different', 'commandLine.appendSwitch commandLine.appendArgument commandLine.hasSwitch commandLine.getSwitchValue ' +
-    'commandLine.removeSwitch userAgentFallback',
+    'commandLine.removeSwitch commandLine userAgentFallback',
     'Kept and read back, and change nothing: there is no Chromium of the app\'s to pass a switch to, and the browser sends its own user agent.',
     'kept and read back; changes nothing'),
   ...of('app')('different', 'disableHardwareAcceleration enableSandbox', 'Do nothing before `ready`, and throw after it as Electron\'s do: the ' +
@@ -73,7 +73,7 @@ export const MEMBERS: readonly SupportRow[] = [
     '`setAboutPanelOptions` gave: `applicationName`, `applicationVersion`, `copyright`, `credits` and `website`, as text. The icon and the other ' +
     'options are not drawn.', 'an About panel drawn in the page'),
   ...of('app')('inert', 'setBadgeCount setUserTasks isAccessibilitySupportEnabled isEmojiPanelSupported', 'Do nothing and answer `false`: a tab shows ' +
-    'no badge and has no task list.', 'does nothing and answers false', { returns: false }),
+    'no badge and has no task list, and a page cannot tell whether accessibility support is on.', 'does nothing and answers false', { returns: false }),
   ...of('app')('inert', 'getBadgeCount badgeCount', 'Answer `0`: a tab shows no badge.', 'always 0', { returns: 0 }),
   ...of('app')('inert', 'isUnityRunning', 'Answers `false`, as Electron did on a Linux desktop that is not Unity: a tab is in no desktop\'s ' +
     'launcher. Electron 44 has no such function; it is here for an app written for an older one.', 'always false', { returns: false }),
@@ -96,5 +96,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'kept for the run, for the shim\'s own connections'),
   ...of('app')('inert', 'configureHostResolver setAccessibilitySupportEnabled setAccessibilitySupportFeatures setClientCertRequestPasswordHandler', 'Do nothing: name resolution and accessibility are the browser\'s, and it asks for a certificate password ' +
     'itself.', 'does nothing'),
-  ...of('app')('inert', 'configureWebAuthn getCurrentActivityType getJumpListSettings invalidateCurrentActivity isActive isHidden isInApplicationsFolder isSecureKeyboardEntryEnabled moveToApplicationsFolder resignCurrentActivity setActivationPolicy setJumpList setSecureKeyboardEntryEnabled setToastActivatorCLSID setUserActivity showEmojiPanel startAccessingSecurityScopedResource startAppShimServer stopAppShimServer updateCurrentActivity', 'Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.', '', { level: 'full' })
+  ...of('app')('inert', 'configureWebAuthn getCurrentActivityType getJumpListSettings invalidateCurrentActivity isActive isHidden isInApplicationsFolder isSecureKeyboardEntryEnabled moveToApplicationsFolder resignCurrentActivity setActivationPolicy setJumpList setSecureKeyboardEntryEnabled setToastActivatorCLSID setUserActivity showEmojiPanel startAccessingSecurityScopedResource startAppShimServer stopAppShimServer updateCurrentActivity runningUnderARM64Translation toastActivatorCLSID', 'Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.', '', { level: 'full' }),
+  ...of('app')('different', 'accessibilitySupportEnabled', 'Reads `false`, and setting it does nothing: accessibility support is the browser\'s.', 'always false'),
+  ...of('app')('different', 'applicationMenu', 'Reads and sets the menu of `Menu.getApplicationMenu` and `Menu.setApplicationMenu`, drawn as they say.', 'as Menu.setApplicationMenu')
 ]

@@ -170,6 +170,17 @@ export function unlistedProcess (api: string, path: string, config: Pick<BootCon
     'build again: the build bundles each listed file, and that bundle is what runs.'
 }
 
+/** The sentence for a preload script's path that names no listed file, or more than one. */
+export function unlistedPreload (api: string, path: string, config: Pick<BootConfig, 'processes' | 'appPath'>, found: readonly string[]): string {
+  if (found.length > 1) {
+    return `${api}('${path}'): more than one listed preload script has this name (${found.join(', ')}). Name the file by its ` +
+      `path under the app path (${config.appPath}/<the path orivon.json lists>), which names one.`
+  }
+  const listed = Object.keys(config.processes)
+  return `${api}('${path}'): this file is not one of the preload scripts the build listed (${listed.length > 0 ? listed.join(', ') : 'it listed none'}). ` +
+    'The build bundles each listed file, and that bundle is what runs.'
+}
+
 // ---- fork
 
 const API = 'utilityProcess.fork'

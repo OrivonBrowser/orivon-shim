@@ -1,6 +1,6 @@
 // The support rows of `webFrameMain`.
 
-import { of, type SupportRow } from '../support-row.ts'
+import { each, of, type SupportRow } from '../support-row.ts'
 
 /** The `about` of the export's module in `support.json`. */
 export const ABOUT = 'The frames of the app\'s pages, as main reaches them'
@@ -8,5 +8,16 @@ export const ABOUT = 'The frames of the app\'s pages, as main reaches them'
 /** The rows of its members. */
 export const MEMBERS: readonly SupportRow[] = [
   ...of('webFrameMain')('different', 'fromId fromFrameToken', 'Answer a frame of the app\'s pages: the page of a window or a view, and the ' +
-    '`iframe`s in it. The ids are the shim\'s own, and a frame\'s token is made from its id.', 'answers a frame of the app\'s pages')
+    '`iframe`s in it. The ids are the shim\'s own, and a frame\'s token is made from its id.', 'answers a frame of the app\'s pages'),
+  ...each('webFrameMain')('different', 'url origin name routingId processId osProcessId frameTreeNodeId frameToken visibilityState detached isDestroyed ' +
+    'parent top frames framesInSubtree', 'The frame as the page reads it. The ids are the app\'s own, and a frame of another origin answers its ' +
+    'element\'s address and name.', 'the frame as the page reads it'),
+  ...each('webFrameMain')('different', 'executeJavaScript reload', 'Runs in, or reloads, the frame; a frame of another origin cannot be reached and ' +
+    'refuses to run code.', 'not in a frame of another origin'),
+  ...each('webFrameMain')('different', 'ipc send postMessage', 'The main frame\'s are those of its `webContents`. A child frame hears nothing, as in ' +
+    'Electron where no preload runs in subframes.', 'the main frame only'),
+  ...each('webFrameMain')('different', 'copyVideoFrameAt saveVideoFrameAs', 'Those of the `webContents` for the main frame; on a child frame they do ' +
+    'nothing.', 'the main frame only', { level: 'partial' }),
+  ...each('webFrameMain')('rejects', 'printToPDF collectJavaScriptCallStack', 'Reject with an error that names the function: a page cannot render a PDF ' +
+    'of itself or read the stack of a running script.', 'rejects: the browser does not give a page this')
 ]

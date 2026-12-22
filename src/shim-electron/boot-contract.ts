@@ -34,6 +34,11 @@ export interface BootConfig {
    */
   processes: Record<string, BundleRef>
   /**
+   * Source path as `orivon.json` lists it, to its bundle: every script the app registers with
+   * `session.registerPreloadScript`, built as the window's preload is. A path not listed is refused.
+   */
+  preloads?: Record<string, BundleRef> | undefined
+  /**
    * The script the Worker of every utility process starts from, a classic script that also runs as a module:
    * `@orivon/shim/electron/utility-process`. A build that lists no process leaves it out.
    */

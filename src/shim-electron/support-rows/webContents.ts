@@ -197,5 +197,20 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('webContents')('different', 'getPrintersAsync getAllSharedWorkers', 'Answer an empty list: a page cannot list them.', 'always empty'),
   ...each('webContents')('inert', 'addWorkSpace removeWorkSpace inspectElement inspectServiceWorker inspectSharedWorker inspectSharedWorkerById invalidate setDevToolsWebContents showDefinitionForSelection startPainting stopPainting endFrameSubscription setWebRTCUDPPortRange', 'Do nothing: the DevTools are the browser\'s, and there is no offscreen painting to ' +
     'stop.', 'does nothing'),
-  ...each('webContents')('throws', 'beginFrameSubscription', 'Throws an error that names the function: a page cannot read its own frames.', 'throws: the browser does not give a page this')
+  ...each('webContents')('throws', 'beginFrameSubscription', 'Throws an error that names the function: a page cannot read its own frames.', 'throws: the browser does not give a page this'),
+  ...each('webContents')('different', 'audioMuted', 'Reads and sets what `isAudioMuted` and `setAudioMuted` do.', 'mutes the page\'s media, not the tab'),
+  ...each('webContents')('different', 'zoomFactor zoomLevel', 'Read and set what `getZoomFactor`, `setZoomFactor`, `getZoomLevel` and `setZoomLevel` do.',
+    'a CSS zoom on the tab\'s own page'),
+  ...each('webContents')('different', 'userAgent', 'Reads and sets what `getUserAgent` and `setUserAgent` do.', 'kept; the browser sends its own'),
+  ...each('webContents')('different', 'zoomMode caretBrowsingEnabled frameRate backgroundThrottling', 'Read what their `get` method answers and set ' +
+    'through their `set` method, which changes nothing in the browser.', 'changes nothing in the browser'),
+  ...each('webContents')('works', 'hostWebContents', '', ''),
+  ...each('webContents')('different', 'devToolsWebContents opener', 'Read `null`: the browser\'s developer tools are the person\'s, and a window the page ' +
+    'opens is the browser\'s, with no `webContents`.', 'always null'),
+  ...each('webContents')('different', 'focusedFrame', 'The main frame or the `iframe` of the app\'s page that has the focus, and `null` while the page ' +
+    'does not have it.', 'null while the page is not focused'),
+  ...each('webContents')('works', 'debugger navigationHistory', '', ''),
+  ...of('webContents')('works', 'fromFrame', '', ''),
+  ...of('webContents')('different', 'fromDevToolsTargetId', 'Finds the `webContents` by the id `getOrCreateDevToolsTargetId` answers, which is the app\'s own.',
+    'by the app\'s own target ids')
 ]

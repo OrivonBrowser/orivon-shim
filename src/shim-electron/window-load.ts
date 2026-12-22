@@ -8,6 +8,7 @@
 // inside the document it has: the history takes the new path, query and hash, the page hears `popstate`, and the load
 // events fire again.
 
+import type { BundleRef } from './boot-contract.js'
 import { refuse } from './errors.js'
 import type { ShownListener } from './shown-events.js'
 import type { Emitter, PageHost, RealmGlobal, RuntimeEnv } from './seams.js'
@@ -194,6 +195,8 @@ export interface LoadTarget {
   starting?: (() => void) | undefined
   /** What a held page waits for before it is let go: what it may read at once must be there. */
   before?: (() => Promise<void> | undefined) | undefined
+  /** The bundles of the session's preload scripts, asked for as a held page is let go. */
+  preloads?: (() => readonly BundleRef[]) | undefined
   /** Called just before `dom-ready` is emitted: what the parsed document says of itself comes first. */
   ready?: (() => void) | undefined
 }
@@ -349,6 +352,7 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
         if (turn !== at) { byPage = true; continue }
       }
       try { target.starting?.() } catch (error) { env.report(error) }
+      if (target.preloads !== undefined) page.preloads = target.preloads
       page.release()
       await unlessGone(run, page.whenDomReady())
       if (turn !== at) { byPage = true; continue }

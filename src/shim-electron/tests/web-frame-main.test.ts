@@ -16,7 +16,8 @@ function make () {
     postMessage: vi.fn(),
     ipc: () => ({}) as IpcMainLike,
     execute: vi.fn(async () => 'ran'),
-    reload: vi.fn()
+    reload: vi.fn(),
+    videoFrame: vi.fn()
   }
   const main = createMainFrame(owner)
   return { view, document: view.document as unknown as Document, owner, main }
