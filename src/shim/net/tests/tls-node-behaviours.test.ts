@@ -148,9 +148,10 @@ describe('a secure server given something that is not options', () => {
     'refuses %s with Node\'s error', async (_, given) => {
       const shim = await shimModules()
       for (const name of ['tls', 'https'] as const) {
-        const expected = refusal(() => node[name].createServer(given as never))
+        const create = (modules: Modules): (given: never) => unknown => modules[name].createServer as (given: never) => unknown
+        const expected = refusal(() => create(node)(given as never))
         expect(expected).not.toBe('taken')
-        expect(refusal(() => shim[name].createServer(given as never))).toBe(expected)
+        expect(refusal(() => create(shim)(given as never))).toBe(expected)
       }
     })
 })

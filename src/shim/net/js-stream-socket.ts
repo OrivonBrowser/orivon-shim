@@ -6,14 +6,8 @@ import { Socket } from './socket.js'
 import type { DuplexLike } from '../tls-engine/transport.js'
 import type { TcpSocket } from '../../contracts/handles.js'
 
-interface Wrapped extends DuplexLike {
-  pause?: () => void
-  resume?: () => void
-  destroy?: () => void
-}
-
 /** The stream as the connection a socket reads and writes: nothing is read before the socket asks for it. */
-function connectionOver (stream: Wrapped): TcpSocket {
+function connectionOver (stream: DuplexLike): TcpSocket {
   let settle: () => void = () => {}
   const closed = new Promise<void>((resolve) => { settle = resolve })
   stream.on('close', () => { settle() })
@@ -22,20 +16,20 @@ function connectionOver (stream: Wrapped): TcpSocket {
     start (controller) {
       stream.on('data', (chunk) => {
         controller.enqueue(new Uint8Array(chunk as Uint8Array))
-        if ((controller.desiredSize ?? 0) <= 0) stream.pause?.()
+        if ((controller.desiredSize ?? 0) <= 0) stream.pause()
       })
       stream.on('end', () => { if (!over) { over = true; controller.close() } })
       stream.on('error', (error) => { if (!over) { over = true; controller.error(error) } })
     },
-    pull () { stream.resume?.() },
-    cancel () { stream.destroy?.() }
+    pull () { stream.resume() },
+    cancel () { stream.destroy() }
   }, { highWaterMark: 64 * 1024, size: (chunk) => chunk.byteLength })
   const writable = new WritableStream<Uint8Array>({
     write: async (chunk) => await new Promise<void>((resolve, reject) => {
       stream.write(chunk, (error?: Error | null) => { if (error === null || error === undefined) resolve(); else reject(error) })
     }),
     close: () => { stream.end() },
-    abort: () => { stream.destroy?.() }
+    abort: () => { stream.destroy() }
   })
   const nothing = async (): Promise<void> => {}
   return {
@@ -43,7 +37,7 @@ function connectionOver (stream: Wrapped): TcpSocket {
     readable,
     writable,
     closed,
-    close: async () => { stream.destroy?.(); settle() },
+    close: async () => { stream.destroy(); settle() },
     setNoDelay: nothing,
     setKeepAlive: nothing
   } as unknown as TcpSocket
@@ -57,7 +51,7 @@ export class JSStreamSocket extends Socket {
   constructor (stream: DuplexLike) {
     super()
     this.stream = stream
-    this.attachHandle(connectionOver(stream as Wrapped))
+    this.attachHandle(connectionOver(stream))
   }
 }
 Object.defineProperty(JSStreamSocket, 'name', { value: 'JSStreamSocket', configurable: true })

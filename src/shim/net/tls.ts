@@ -170,11 +170,16 @@ class NodeTLSSocket extends Socket {
     this.upgrade(this.wrapped!)
   }
 
+  override write (chunk: unknown, callback?: (error?: Error | null) => void): boolean
+  override write (chunk: unknown, encoding?: BufferEncoding, callback?: (error?: Error | null) => void): boolean
   override write (chunk: unknown, encoding?: unknown, callback?: unknown): boolean {
     this._start()
     return super.write(chunk, encoding as BufferEncoding, callback as (error?: Error | null) => void)
   }
 
+  override end (callback?: () => void): this
+  override end (chunk: unknown, callback?: () => void): this
+  override end (chunk: unknown, encoding: BufferEncoding, callback?: () => void): this
   override end (chunk?: unknown, encoding?: unknown, callback?: unknown): this {
     this._start()
     return super.end(chunk, encoding as BufferEncoding, callback as () => void)
