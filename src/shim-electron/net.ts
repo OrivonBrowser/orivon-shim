@@ -14,6 +14,7 @@ import { createRequest, type RequestDeps, type RequestOptions } from './net-requ
 import type { SchemeTable } from './protocol.js'
 import { resolveHost, type Lookup, type ResolvedHost } from './resolve-host.js'
 import { createMainFetch, type NodeLayer } from './main-fetch.js'
+import { DISCONNECTED, emulated, type Conditions } from './net-emulation.js'
 import { cookieAccess } from './session-cookies.js'
 import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
@@ -37,6 +38,8 @@ export interface NetRealm {
 
 /** What a request of main is sent with: a session's cookies, hooks and user agent, and the realm's Node layer to send them with. */
 export interface MainNetwork {
+  /** The session's emulated network conditions, read at each request. */
+  readonly emulation?: () => Conditions | undefined
   /** The session's `cookies`, read at each request. */
   readonly cookies: () => unknown
   readonly node: () => NodeLayer | undefined
@@ -81,7 +84,7 @@ export function createSessionFetch (realm: NetRealm, api: string, main?: MainNet
       schemes: main.schemes,
       warn: main.warn
     })
-  return async (input, ...rest) => {
+  const answer = async (input: unknown, ...rest: any[]): Promise<unknown> => {
     if (typeof realm.fetch !== 'function') throw refuse(api, 'invalid-usage', 'this realm has no fetch to ask with.')
     const url = addressOf(input)
     const table = main?.schemes?.()
@@ -99,6 +102,7 @@ export function createSessionFetch (realm: NetRealm, api: string, main?: MainNet
     }
     return await send(input, ...rest)
   }
+  return async (input, ...rest) => await emulated(main?.emulation?.(), (rest[0] as RequestInit | undefined)?.body, async () => await answer(input, ...rest), () => new Error(DISCONNECTED))
 }
 
 const addressOf = (input: unknown): URL | undefined => {

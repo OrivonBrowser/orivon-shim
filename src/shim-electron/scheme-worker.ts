@@ -28,7 +28,7 @@ export const bootSource = (key: string): string => `(() => {
     const { path, text, module } = event.data
     try {
       if (text !== undefined) (0, eval)(text)
-      else if (module) await import(path)
+      else if (module) await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ path)
       else importScripts(path)
     } catch (error) { reportError(error) }
     removeEventListener('message', hold, { capture: true })

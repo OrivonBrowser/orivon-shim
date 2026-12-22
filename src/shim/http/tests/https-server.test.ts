@@ -152,10 +152,10 @@ describe('https.createServer', () => {
 })
 
 describe('https.createServer', () => {
-  it('names a member https still lacks on the default export', async () => {
+  it('reads undefined for a name Node\'s https does not have, as Node does', async () => {
     installFakeTlsListen()
     const https = await import('../https.js')
-    expect(() => (https.default as unknown as { setMaxIdleHTTPParsers: () => void }).setMaxIdleHTTPParsers()).toThrow(/https\.setMaxIdleHTTPParsers .*the server \(createServer, Server\)/)
+    expect((https.default as unknown as Record<string, unknown>).setMaxIdleHTTPParsers).toBeUndefined()
   })
 })
 

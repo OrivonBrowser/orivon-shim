@@ -16,8 +16,13 @@ export const MEMBERS: readonly SupportRow[] = [
     'refuses to run code.', 'not in a frame of another origin'),
   ...each('webFrameMain')('different', 'ipc send postMessage', 'The main frame\'s are those of its `webContents`. A child frame hears nothing, as in ' +
     'Electron where no preload runs in subframes.', 'the main frame only'),
-  ...each('webFrameMain')('different', 'copyVideoFrameAt saveVideoFrameAs', 'Those of the `webContents` for the main frame; on a child frame they do ' +
-    'nothing.', 'the main frame only', { level: 'partial' }),
-  ...each('webFrameMain')('rejects', 'printToPDF collectJavaScriptCallStack', 'Reject with an error that names the function: a page cannot render a PDF ' +
-    'of itself or read the stack of a running script.', 'rejects: the browser does not give a page this')
+  ...each('webFrameMain')('different', 'copyVideoFrameAt saveVideoFrameAs', 'As those of the `webContents`, at a point of the frame\'s own ' +
+    'viewport; in a frame of another origin they do nothing.', 'not in a frame of another origin'),
+  ...each('webFrameMain')('different', 'collectJavaScriptCallStack', 'A document that did not opt in with `Document-Policy` (read from its ' +
+    'address) answers Chromium\'s sentence saying so. One that did gets what Electron gives a frame running no script, a promise that does not ' +
+    'settle: a page cannot stop a script to read its stack.', 'no stack is read'),
+  ...each('webFrameMain')('different', 'printToPDF', 'Does what `webContents.printToPDF` does, of the frame\'s document. It rejects for a frame of another ' +
+    'origin.', 'pages are pictures with invisible text over them'),
+  ...each('webFrameMain')('rejects', 'collectJavaScriptCallStack', 'Rejects with an error that names it: a page cannot read the stack of a running script.',
+    'rejects: the browser does not give a page this')
 ]

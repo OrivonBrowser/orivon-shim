@@ -10,7 +10,7 @@ const { facts } = JSON.parse(readFileSync(new URL('../../../scripts/data/electro
 /** A menu read as the facts record one. */
 const tree = (menu: ElectronMenu): object[] => menu.items.map((item) => ({
   label: item.label, type: item.type, role: item.role ?? null, accelerator: item.accelerator ?? null,
-  submenu: item.submenu === undefined ? null : tree(item.submenu)
+  submenu: item.submenu === null ? null : tree(item.submenu)
 }))
 interface Recorded { label: string, type: string, role: string | null, accelerator: string | null, submenu: Recorded[] | null }
 const recorded = (items: Recorded[]): object[] => items.map(({ label, type, role, accelerator, submenu }) => ({ label, type, role, accelerator, submenu: submenu === null ? null : recorded(submenu) }))
@@ -33,7 +33,7 @@ describe('Menu', () => {
     expect(menu.items.map((item) => [item.label, item.type])).toEqual([['File', 'submenu'], ['View', 'submenu'], ['Help', 'normal']])
     const [file, view, help] = menu.items
     expect(file?.submenu).toBeInstanceOf(Menu)
-    expect(file?.submenu?.items.map((item) => [item.label, item.type, item.role])).toEqual([['Open', 'normal', undefined], ['', 'separator', undefined], ['Quit', 'normal', 'quit']])
+    expect(file?.submenu?.items.map((item) => [item.label, item.type, item.role])).toEqual([['Open', 'normal', null], ['', 'separator', null], ['Quit', 'normal', 'quit']])
     expect([file?.submenu?.items[0]?.accelerator, file?.submenu?.items[0]?.enabled, file?.submenu?.items[0]?.visible, file?.submenu?.items[0]?.checked]).toEqual(['CmdOrCtrl+O', true, true, false])
     expect([view?.submenu?.items[0]?.checked, view?.submenu?.items[0]?.enabled, help?.visible, help?.menu]).toEqual([true, false, false, menu])
     file?.submenu?.items[0]?.click?.()

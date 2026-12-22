@@ -16,6 +16,7 @@
 // module has `getOrivon` and `ElectronShimError`, the two names `index.ts` exports that Electron has not. Any other
 // name Electron does not have reads as a function that throws by that name when called.
 
+import { guardMessages } from './apart-messages.js'
 import { createContextBridge } from './context-bridge.js'
 import { createWebFrame } from './web-frame.js'
 import EXPORT_DATA from './generated/electron-exports.json'
@@ -70,6 +71,7 @@ function electronOf (read: () => ElectronModule | undefined): RuntimeEnv['electr
  * what each module factory gives; `remote`, which is the module itself. Every part is given the seed and `electron()`, which answers that module.
  */
 export function createElectronRuntime (seed: RuntimeSeed, factories: RuntimeFactories): RuntimeApi {
+  guardMessages(seed.global)
   let electron: ElectronModule | undefined
   const env: RuntimeEnv = { ...seed, electron: electronOf(() => electron) }
   const ipc = factories.ipc(env)
@@ -101,6 +103,7 @@ export function createElectronRuntime (seed: RuntimeSeed, factories: RuntimeFact
     process: roleProcesses(parts),
     adopt: (frame) => {
       if (parts.config === null) throw refuse('BrowserWindow', 'invalid-usage', 'A hidden frame joins the runtime a boot started, and this page has no boot.')
+      guardMessages(frame.global)
       return { ...parts.windows.adopt(frame), electron: members }
     }
   }

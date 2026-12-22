@@ -33,6 +33,9 @@ export function serveConnection (server: ForeignServer, socket: Socket): void {
     requestTimeout: 0,
     stopping: false,
     get joinDuplicateHeaders () { return server.joinDuplicateHeaders === true },
+    get keepAliveTimeoutBuffer () { return server.keepAliveTimeoutBuffer },
+    get rejectNonStandardBodyWrites () { return server.rejectNonStandardBodyWrites === true },
+    get httpAllowHalfOpen () { return server.httpAllowHalfOpen === true },
     get requireHostHeader () { return server.requireHostHeader === true },
     get maxHeaderSize () { return milliseconds(server.maxHeaderSize) || MAX_HEADER_SIZE },
     get requestClasses () {

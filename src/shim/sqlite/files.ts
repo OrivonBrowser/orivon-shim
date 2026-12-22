@@ -7,6 +7,7 @@ import { refuseShim } from '../errors.js'
 import { confineSync } from '../fs/paths.js'
 import { guardedSync, syncFsForFiles, syncFsHasOpen, type SyncFileHandleWire } from '../fs/sync-orivon.js'
 import { VIRTUAL_TMPDIR } from '../virtual-root.js'
+import { openedByName } from '../worker/by-name.js'
 import { pageSqliteFiles } from './page-database-files.js'
 
 const API = 'sqlite.DatabaseSync'
@@ -26,9 +27,15 @@ export interface SqliteFile {
   readonly most?: number | undefined
   /** Drops what is kept of the file's bytes: another thread may have written it. */
   forget? (): void
+  /** Whether the next `sync` or `commit` puts another file in this one's place: the lock's holder says so first. */
+  replacing? (): boolean
+  /** Set where the file is not on the disk yet and this makes it: for the holder of the writers' mutex, since one made by a thread in the meantime must not be emptied. */
+  make? (): void
 }
 
 export interface SqliteFiles {
+  /** Set where a file held open is not one handle but calls by path (a page): what the lock folder's marks are made with. */
+  readonly byPath?: true
   open (path: string, mode: SqliteOpenMode): SqliteFile
   exists (path: string): boolean
   /** Throws an error whose `code` is `ENOENT` when there is no such file. */
@@ -104,15 +111,16 @@ export function orivonSqliteFiles (): SqliteFiles {
   const files: SqliteFiles = {
     open (path, mode) {
       const target = confined(path)
-      if (mode === 'read') return wrap(guardedSync(() => fs.open(target, 'r')))
-      if (mode === 'readwrite') return wrap(guardedSync(() => fs.open(target, 'r+')))
+      const opened = (flags: string): SqliteFile => wrap(guardedSync(() => openedByName(() => fs.open(target, flags))))
+      if (mode === 'read') return opened('r')
+      if (mode === 'readwrite') return opened('r+')
       // A file SQLite may create is opened for reading and writing without truncation: 'wx+' creates it, and 'r+' takes one that exists.
       try {
-        return wrap(guardedSync(() => fs.open(target, 'wx+')))
+        return opened('wx+')
       } catch (error) {
         if (mode === 'create-exclusive' || (error as { code?: string }).code !== 'EEXIST') throw error
       }
-      return wrap(guardedSync(() => fs.open(target, 'r+')))
+      return opened('r+')
     },
     exists,
     size: (path) => guardedSync(() => fs.stat(confined(path)).size),

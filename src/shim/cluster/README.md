@@ -20,7 +20,8 @@ gets a link of its own, a `BroadcastChannel` named with random bytes and the con
 that opens a name hears its frames, so only the two ends may know it), with a credit window so a slow reader holds the sender back; a worker's `net.Server` emits `connection` with a `net.Socket`
 whose bytes ride that link. The worker is picked round robin (`SCHED_RR`) or by fewest open
 connections (`SCHED_NONE`: the system's own choice has no counterpart here). A relayed socket has no
-`_handle`, and the primary holds the connection's descriptor, not the worker. A datagram or a
+`_handle`, and the primary holds the connection's descriptor, not the worker. A worker that closes a
+connection without a reset leaves the primary's socket to send what the worker wrote first, then release the descriptor. A datagram or a
 unix-socket listener is not shared.
 
 **A worker sets itself up when its `cluster` module is evaluated.** Node does it at start-up, whatever the program imports; a

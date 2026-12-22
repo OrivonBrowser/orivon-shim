@@ -16,5 +16,7 @@ export const OWN: readonly SupportRow[] = [
 export const MEMBERS: readonly SupportRow[] = [
   ...each('View')('works', 'children addChildView removeChildView setBounds getBounds setVisible getVisible setBorderRadius', '', ''),
   ...each('View')('different', 'setBackgroundColor', 'Paints the view, behind its page where it has one, while it is shown.', 'paints the view while shown'),
-  ...each('View')('works', LISTEN, '`bounds-changed` fires in a later task after `setBounds`; it is the only event of a view.', '')
+  ...each('View')('works', LISTEN, '`bounds-changed` fires in a later task after `setBounds`; it is the only event of a view.', ''),
+  ...each('View')('different', 'setBackgroundBlur', 'Blurs what is drawn behind the view by the radius, with the page\'s `backdrop-filter`: ' +
+    'seen where the view and its page are see-through.', 'blurs behind the view')
 ]

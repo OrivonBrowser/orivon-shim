@@ -9,6 +9,8 @@ import type { PageMail } from './page-wait.js'
 import { encode, Mailbox, PLATFORM } from './port-mailbox.js'
 import type { CallBody, HandleDescriptor, Request, ServerMessage } from './orivon-server.js'
 import type { WireError } from './protocol.js'
+import { opensByName } from './by-name.js'
+import { callDeadline } from './call-deadline.js'
 import { isWritableDescriptor, type Sending, sendingWritable } from './relayed-writable.js'
 import { holdHandle, kHandleRef, trackHandle } from '../net/handle-ref.js'
 import { CALL_BY, SPAWN_SYNC, STORE_CHANGE, STORE_SHARED, SYNCHRONOUS, type SharesNames, type StoreChanger, awaitReply, createChannelBuffer, decodeReply, hasSharedMemory } from './sync-channel.js'
@@ -70,9 +72,12 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
       limit = before
     }
   }
-  const timed = (body: CallBody): CallBody & { by?: number, shared?: true } => {
+  const timed = (body: CallBody): CallBody & { by?: number, shared?: true, byName?: true } => {
     const shares = (globalThis as SharesNames)[STORE_SHARED]?.() === true
-    return limit === undefined && !shares ? body : { ...body, ...(limit === undefined ? {} : { by: limit }), ...(shares ? { shared: true } : {}) }
+    const held = callDeadline()
+    const by = limit === undefined || held === undefined ? limit ?? held : Math.min(limit, held)
+    const named = 'path' in body && body.path[1] === 'open' && opensByName()
+    return by === undefined && !shares && !named ? body : { ...body, ...(by === undefined ? {} : { by }), ...(shares ? { shared: true } : {}), ...(named ? { byName: true } : {}) }
   }
 
   /** `signal`, the Worker's AbortSignal (it cannot cross the port): its abort is sent as `{ abandon: id }` (ADR-0071). */

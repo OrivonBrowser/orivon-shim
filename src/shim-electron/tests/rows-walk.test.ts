@@ -9,6 +9,8 @@ import { bodyIsRefusal } from '../../shim/tests/support/support-surface.js'
 import { realPage } from './support/real-page.js'
 import { refOf, rowTarget } from './support/row-target.js'
 
+const ELECTRON_THROWS = ['dialog.showCertificateTrustDialog', 'nativeImage.getNativeHandle', 'inAppPurchase.purchaseProduct']
+
 const of = (...behaviours: SupportBehaviour[]): SupportRow[] => SUPPORT_ROWS.filter((row) => behaviours.includes(row.behaviour))
 
 async function composed (): Promise<ElectronModule> {
@@ -32,8 +34,9 @@ describe('every support row, against the electron module of the real parts', () 
       const { holder, name, value } = rowTarget(electron, refOf(row))
       if (holder === undefined || value === undefined) wrong.push(`${row.kind} ${row.api} reads undefined`)
       else if (!(name in holder)) wrong.push(`${row.kind} ${row.api} is a stand-in`)
-      // Electron's own call throws a `TypeError` on Linux, which `dialog.test.ts` holds against the recorded fact.
-      else if (row.api !== 'dialog.showCertificateTrustDialog' && bodyIsRefusal(value)) wrong.push(`${row.kind} ${row.api} is a refusal`)
+      // Electron's own calls throw on Linux, which `dialog.test.ts` and `unlisted-names-desktop.test.ts` hold against
+      // the recorded facts.
+      else if (!ELECTRON_THROWS.includes(row.api) && bodyIsRefusal(value)) wrong.push(`${row.kind} ${row.api} is a refusal`)
     }
     expect(wrong).toEqual([])
   })

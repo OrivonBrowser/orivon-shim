@@ -1,5 +1,5 @@
 // The properties of a `webContents` that read and set what its methods do, and the ones a tab's page has no more than
-// one answer to: no `<webview>` hosts it, no developer tools are open over it, and no window of the app's opened it.
+// one answer to: no `<webview>` hosts it (a guest's names its host, `webview-guests.ts`), no developer tools are open over it, and no window of the app's opened it.
 
 import type { WebFrameMain } from './web-frame-main.js'
 

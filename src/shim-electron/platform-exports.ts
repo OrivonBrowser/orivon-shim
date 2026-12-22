@@ -3,6 +3,8 @@
 // Linux has constructs and does nothing.
 
 import { EventEmitter } from './emitter.js'
+import type { NativeImage as NativeImageLike } from './native-image.js'
+import { PAINT_IMAGE, type ViewLike } from './web-contents-view.js'
 
 /** What `systemPreferences` has on macOS or Windows and not on Linux. */
 export const SYSTEM_PREFERENCES_ABSENT = [
@@ -10,7 +12,7 @@ export const SYSTEM_PREFERENCES_ABSENT = [
   'isAeroGlassEnabled', 'isDarkMode', 'isHighContrastColorScheme', 'isSwipeTrackingFromScrollEventsEnabled', 'isTrustedAccessibilityClient',
   'postLocalNotification', 'postNotification', 'postWorkspaceNotification', 'promptTouchID', 'registerDefaults', 'removeUserDefault', 'setUserDefault',
   'subscribeLocalNotification', 'subscribeNotification', 'subscribeWorkspaceNotification', 'unsubscribeLocalNotification',
-  'unsubscribeNotification', 'unsubscribeWorkspaceNotification'
+  'unsubscribeNotification', 'unsubscribeWorkspaceNotification', 'accessibilityDisplayShouldReduceTransparency', 'effectiveAppearance'
 ] as const
 
 export interface PlatformRealm {
@@ -48,6 +50,12 @@ export function createPlatformExports (realm: PlatformRealm, View: (new () => ob
     return { shouldRenderRichAnimation: !prefersReducedMotion, scrollAnimationsEnabledBySystem: !prefersReducedMotion, prefersReducedMotion }
   }
 
+  // Linux has these three of the store's: no payment can be made and there is no receipt.
+  const inAppPurchase = emitterWithout(['finishAllTransactions', 'finishTransactionByDate', 'getProducts', 'restoreCompletedTransactions'])
+  inAppPurchase.canMakePayments = () => false
+  inAppPurchase.getReceiptURL = () => ''
+  inAppPurchase.purchaseProduct = async () => { throw new Error('The inAppPurchase module can only be used on macOS') }
+
   class ShareMenu {
     popup (_options?: unknown): void {}
     closePopup (_window?: unknown): void {}
@@ -61,8 +69,8 @@ export function createPlatformExports (realm: PlatformRealm, View: (new () => ob
 
   const exports: Record<string, unknown> = {
     systemPreferences,
-    inAppPurchase: emitterWithout([]),
-    pushNotifications: emitterWithout([]),
+    inAppPurchase,
+    pushNotifications: emitterWithout(['registerForAPNSNotifications', 'unregisterForAPNSNotifications']),
     ShareMenu,
     TouchBar,
     WebSocket: realm.WebSocket ?? (globalThis as { WebSocket?: unknown }).WebSocket,
@@ -72,7 +80,14 @@ export function createPlatformExports (realm: PlatformRealm, View: (new () => ob
   if (View !== undefined) {
     const Base = View as new () => object
     exports.ImageView = class ImageView extends Base {
-      setImage (_image?: unknown): void {}
+      setImage (image?: unknown): void {
+        const given = image as Partial<NativeImageLike> | null | undefined
+        if (typeof given?.toDataURL !== 'function' || typeof given.getSize !== 'function') throw new TypeError('Error processing argument at index 0, conversion failure from ' + String(image))
+        const { width, height } = given.getSize()
+        const paint = (this as unknown as Partial<Pick<ViewLike, typeof PAINT_IMAGE>>)[PAINT_IMAGE]
+        const scaleFactor = (realm as { devicePixelRatio?: number }).devicePixelRatio ?? 1
+        paint?.call(this, width > 0 && height > 0 ? { url: given.toDataURL({ scaleFactor }), width, height } : undefined)
+      }
     }
   }
   return exports

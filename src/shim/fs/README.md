@@ -48,7 +48,9 @@ pick and needs none: `sync-target.ts` sends it to what the dialog read ahead (`s
 package's README gives), through the same shape as the synchronous twin, so `core-sync.ts`, `copy-sync.ts` and the descriptor
 calls of `handle.ts` work on a pick on the page and in a Worker alike. A write changes memory at once and is carried out behind;
 `existsSync`, `stat` and `readdir` see it, and so does a later asynchronous call, which waits for it. A descriptor of `openSync`
-on a pick writes what is held, and the changes made before the write's turn comes share one write. What is there and not held is
+on a pick writes what is held, and the changes made before the write's turn comes share one write. The dialog reads contents ahead
+for a program that names a call that reads, and every name and stat for one that names only a call that looks (`statSync`,
+`existsSync`, `readdirSync`; `bundler/sync-agent.ts`). What is there and not held is
 `EAGAIN` and is read behind; a file over the limit or a folder too large to list is `ENOSYS` naming the asynchronous call. `chmodSync`, `chownSync`, `linkSync`, `statfsSync`
 and a sandbox preopen have no picked form and throw `ENOSYS` (`toConfinedPath`), and `symlinkSync` is `EPERM`. A write to a pick is
 not announced to `fs.watch` (`notices.ts`). An id no pick answers (the page reloaded, or it is a Worker whose shim holds a table
@@ -277,9 +279,9 @@ differ from `fs.read` and `fs.write` in places: a handle goes by what an argumen
 written with an encoding it does not know is written as UTF-8, and a view of no bytes is answered 0 before anything else is looked at.
 A view is its bytes, so a `Uint16Array` or a `DataView` counts in bytes. The answer has no prototype, as Node's has.
 
-**`fs.access`'s mode.** Provisional, AI recommendation: every mode checks existence only, since
-`orivon.fs` has no permission model (`core.ts`'s `doAccess`). **Open:** what a dependency asking
-`W_OK` to mean something narrower should get; the `orivon.fs` contract gives nothing to answer with.
+**`fs.access`'s mode.** `R_OK`, `W_OK` and `X_OK` are answered from the owner bits of the mode the shim keeps
+([`modes.ts`](modes.ts)), as Node answers a normal user that owns the file, so a program that looks for an executable
+finds only one. `orivon.fs` enforces no mode: a read of a file `access` refuses still succeeds. A pick keeps no mode.
 
 **The app's root is answered locally.** Provisional, AI recommendation: the broker refuses the root
 itself (`deny('is-root')`) by design, yet dependencies ask for it (`nedb` creates and fsyncs `'.'`),
@@ -503,6 +505,12 @@ runner), a relative path is read from the root. `watch-file.ts` takes the direct
 **`rm` and a recursive `rmdir` retry as Node does** (`core.ts`): `EBUSY`, `EMFILE`, `ENFILE`, `ENOTEMPTY` and `EPERM` are asked again
 `maxRetries` times, `retryDelay` milliseconds longer each time. A tree is one broker call, so the retries are of the whole removal.
 
+**Linux's rules hold where the browser's system has others** ([`host-system.ts`](host-system.ts), which the WASIX kernel reads
+too). macOS writes at the position given on a file opened to append, so there each append asks for the file's size first, and
+asynchronous ones, a WASIX program's included, take turns by a web lock named after the file; a synchronous one cannot wait
+its turn, so another realm's append between its two calls is written over. Windows puts a folder renamed onto a file in the
+file's place, so there both are looked at first and the answer is `ENOTDIR`.
+
 ## Large files on the page
 
 The page's synchronous channel is seven calls by path, refuses over 2 MiB and draws on the origin's call budget, and the
@@ -520,13 +528,26 @@ page cannot wait. Three routes get past it, all while the page does not return t
 - **A posted write**, before the helper is up: `orivon.fs.writeFile` of a temporary name, seen by `stat`, then renamed.
 
 The helper is forked at the first call that could need it and ends on `pagehide`; one that has ended is replaced at the
-next call that needs one, and what waits for one that cannot start goes on without it, after 15 s at the latest. A page that never needs it forks
-nothing. Starting it takes a turn of the event loop, so the plugin holds a page's entry until it answers where a first
+next call that needs one, and what waits for one that cannot start goes on without it, after 15 s at the latest. A page whose program names no
+large-file call and that never needs it forks nothing. Starting it takes a turn of the event loop, so the plugin holds a page's entry until it answers where a first
 call would need it ([`sync-hold.ts`](sync-hold.ts), [`../bundler/README.md`](../bundler/README.md)): always for a
 synchronous child or database, and for large-file calls where the empty file `.orivon-shim-sync/large` says the site
-holds a file over 2 MiB. Any realm's read or write of one writes it. So the first synchronous read of a large file the
-site never read or wrote through this package fails, and the next load has the helper. A bundle built without the
+holds a file over 2 MiB. Any realm's read or write of one writes it. A bundle built without the
 plugin imports `orivon-node-shim/sync-ready` (`sync-ready.ts`) for the same wait. It keeps its files in `.orivon-shim-sync/` in the site's folder, and removes the folders whose helper is gone.
+
+**The first load, before the site is marked.** The page is not held, so three things cover what the hold would:
+
+- An asynchronous call that meets a file over 2 MiB (a write, append, copy or stream that goes over it; `stat`, `open`,
+  `readFile`, `readdir` with types or a rename of one) starts the helper where the program names a large-file call, and
+  its promise, callback or `'finish'` waits until the helper answers, 15 s at most.
+- A large write made before the helper is up keeps a copy of its bytes (`held-writes.ts`), and a synchronous read, copy,
+  rename or descriptor of the file is answered from it, while `stat` still shows the file as written. The copy is held
+  until the helper is up or has failed (15 s), or until the page's next turn where no helper can start; 64 MiB at most,
+  the oldest dropped first.
+- The first synchronous call of a program that names a large-file call starts the helper behind it, whatever the file's
+  size: about 1.5 ms of the page's thread, and the helper answers some 650 ms later (measured in Orivon on Linux). What
+  is left is a large file that was there before (another program's, or an earlier version's), read synchronously before
+  the page has returned to its event loop that long: it is refused, saying the call works once the page has loaded.
 
 
 **The site's root is listed from an index the shim keeps** (`root-index.ts`, `root-list.ts`). `orivon.fs` refuses the root

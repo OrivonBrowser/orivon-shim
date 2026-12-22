@@ -40,6 +40,11 @@ describe('the scan', () => {
     expect(runTimeImports('import(`./${name}.js`)')).toHaveLength(1)
   })
 
+  it('reads no call in a method that is named import, and reads one that is spread', () => {
+    expect(runTimeImports('await linker.import(address)')).toEqual([])
+    expect(runTimeImports('[...import(address)]')).toHaveLength(1)
+  })
+
   it('reads no call in a comment or an empty one, in TypeScript source', async () => {
     const source = '// `import(url)` loads it\n/** A call in a doc comment: `import(address)`. */\nexport const load = async (address: string): Promise<unknown> => await import(/* @vite-ignore */ address)\n'
     expect(await runTimeImportsOf(source)).toEqual([{ address: 'address', missing: ['webpackIgnore: true', 'turbopackIgnore: true'] }])

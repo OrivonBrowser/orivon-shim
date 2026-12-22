@@ -14,6 +14,7 @@ export interface UnlistedDeps {
   readonly app: object
   readonly views: { readonly View: new () => object, readonly WebContentsView: BrowserViewDeps['WebContentsView'], contents: () => readonly unknown[] } | undefined
   readonly BrowserWindow: { readonly prototype: object }
+  readonly BaseWindow: { readonly prototype: object }
   readonly defaultSession: () => unknown
   readonly menu: () => MenuModule
   readonly global: PlatformRealm & BrowserViewDeps['realm'] & ContentsMemberDeps['global'] & NotificationDeps['realm']
@@ -25,7 +26,7 @@ export interface UnlistedDeps {
 export function createUnlisted (deps: UnlistedDeps): Record<string, unknown> {
   const { views, global, BrowserWindow } = deps
   addAppMembers(deps.app, deps.defaultSession, deps.menu)
-  addWindowMembers({ BrowserWindow, ...deps.window })
+  addWindowMembers({ BrowserWindow, BaseWindow: deps.BaseWindow, ...deps.window })
   addContentsMembers({ ...deps.contents, global, viewContents: () => views?.contents() ?? [] })
   const made: Record<string, unknown> = {
     ...createPlatformExports(global, views?.View),

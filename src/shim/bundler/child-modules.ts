@@ -26,7 +26,9 @@ const NODE_CALL = /(?<![\w$]|function\s)(?:spawn|spawnSync|execFile|execFileSync
 const LITERAL = String.raw`(?:'[^'\\\n]*'|"[^"\\\n]*"|` + '`[^`\\\\$\\n]*`' + ')'
 const RELATIVE_LITERAL = String.raw`(?:'\.\.?\/[^'\\\n]*'|"\.\.?\/[^"\\\n]*")`
 const JOIN = String.raw`(?:\(\s*0\s*,\s*[\w$]+\s*\.\s*(?:join|resolve)\s*\)|(?<![\w$.])(?:[\w$]+\s*\.\s*)?(?:join|resolve))`
-const DIR = String.raw`(?:__dirname|import\.meta\.dirname|(?:path\s*\.\s*)?dirname\s*\(\s*fileURLToPath\s*\(\s*import\.meta\.url\s*\)\s*\))`
+/** `import.meta.url` as written, or as the step before this one leaves it (program-identity.ts). */
+const META_URL = String.raw`(?:(?:import\s*\.\s*meta|__orivonImportMeta)\s*\.\s*url|\(\s*"file:\/\/\/[^"\n]*"\s*\)|"file:\/\/\/[^"\n]*")`
+const DIR = String.raw`(?:__dirname|import\.meta\.dirname|(?:path\s*\.\s*)?dirname\s*\(\s*fileURLToPath\s*\(\s*(?:import\.meta|__orivonImportMeta)\.url\s*\)\s*\))`
 
 interface Place { readonly folder: string, readonly root: string, readonly file: string }
 interface Form {
@@ -45,9 +47,9 @@ const ANYWHERE: readonly Form[] = [
   { pattern: `\`\\$\\{${DIR}\\}([^\`$]*)\``, at: ([name], { folder }) => join(folder, name as string) },
   // require.resolve('./b'), new URL('./b.js', import.meta.url), and fileURLToPath of it
   { pattern: `require\\s*\\.\\s*resolve\\s*\\(\\s*(${RELATIVE_LITERAL})\\s*\\)`, at: ([name], { folder }) => resolve(folder, name as string), replaced: 'path' },
-  { pattern: `new\\s+URL\\s*\\(\\s*(${LITERAL})\\s*,\\s*import\\.meta\\.url\\s*\\)`, at: ([name], { folder }) => resolve(folder, name as string), replaced: 'url' },
+  { pattern: `new\\s+URL\\s*\\(\\s*(${LITERAL})\\s*,\\s*${META_URL}\\s*\\)`, at: ([name], { folder }) => resolve(folder, name as string), replaced: 'url' },
   // fileURLToPath(import.meta.url + '/../b.js')
-  { pattern: `fileURLToPath\\s*\\(\\s*import\\.meta\\.url\\s*\\+\\s*(${LITERAL})\\s*\\)`, at: ([name], { file }) => join(file, name as string), replaced: 'path' }
+  { pattern: `fileURLToPath\\s*\\(\\s*${META_URL}\\s*\\+\\s*(${LITERAL})\\s*\\)`, at: ([name], { file }) => join(file, name as string), replaced: 'path' }
 ]
 
 /** The forms that name a file only as the script of a `fork`, a `Worker` or a `node` command. */
@@ -58,13 +60,15 @@ const AS_ARGUMENT: readonly Form[] = [
   { pattern: `(?:path\\s*\\.\\s*)?resolve\\s*\\(\\s*(${LITERAL})\\s*\\)`, at: ([name], { root }) => resolve(root, name as string), replaced: 'path' },
   { pattern: '__filename', at: (_parts, { file }) => file },
   { pattern: `require\\s*\\.\\s*resolve\\s*\\(\\s*(${LITERAL})\\s*\\)`, at: ([name], { folder }) => resolve(folder, name as string), replaced: 'path' },
-  { pattern: `(?:fileURLToPath\\s*\\(\\s*)?new\\s+URL\\s*\\(\\s*(${LITERAL})\\s*,\\s*import\\.meta\\.url\\s*\\)\\s*\\)?`, at: ([name], { folder }) => resolve(folder, name as string), replaced: 'path' }
+  { pattern: `(?:fileURLToPath\\s*\\(\\s*)?new\\s+URL\\s*\\(\\s*(${LITERAL})\\s*,\\s*${META_URL}\\s*\\)\\s*\\)?`, at: ([name], { folder }) => resolve(folder, name as string), replaced: 'path' }
 ]
 
 /** A file that may start a thread or a child, or name the script of one for a package that does. */
 const THREADED = /worker|thread|child_process|piscina|tinypool|synckit/i
-/** `target: 'name'`, the module a logging transport runs in its thread, in a file that uses pino. */
-const TARGET = /\btarget\s*:\s*(['"])((?:@[\w.-]+\/)?[\w.-]+(?:\/[\w./-]+)?)\1/g
+/** A file that uses pino, whose `target: 'name'` is the module a logging transport runs in its thread. */
+const PINO = /['"]pino['"]/
+/** `target:` and what follows it: a string, or the name of a constant holding one. */
+const TARGET = /\btarget\s*:\s*('[^'\n]*'|"[^"\n]*"|[A-Za-z_$][\w$]*(?=\s*[,})]))/g
 
 /** The text of the first argument of a call whose `(` has just been passed at `from`. */
 function argument (source: string, mask: string, from: number): string {
@@ -95,6 +99,8 @@ export interface ForkTarget {
   readonly as?: 'path' | 'url'
   /** Read from an expression that no call was seen to run: a file that does not bundle is left out with a warning. */
   readonly guessed?: true
+  /** Loaded by name from inside a thread, so every child holds it, as it does a script of the program's own. */
+  readonly held?: true
 }
 
 function read (form: Form, match: RegExpExecArray, place: Place): string | undefined {
@@ -135,7 +141,24 @@ export function forkTargets (source: string, file: string, root: string): ForkTa
       break
     }
   }
-  if (!THREADED.test(source)) return found
+  const logs = PINO.test(source) || /[\\/]node_modules[\\/]pino[\\/]/.test(file)
+  if (logs) {
+    for (const match of source.matchAll(TARGET)) {
+      if (!isCode(match.index)) continue
+      const written = match[1] as string
+      const quoted = /^['"]/.test(written)
+      const text = quoted ? written : constant(source, mask, written)
+      const name = text === undefined ? undefined : /^(['"])((?:@[\w.-]+\/)?[\w.-]+(?:\/[\w./-]+)?)\1$/.exec(text)?.[2]
+      if (name === undefined) continue
+      let path: string
+      try { path = createRequire(file).resolve(name) } catch { continue }
+      const at = match.index + match[0].lastIndexOf(written)
+      // `pino/file` is pino's own, which pino maps to its file itself.
+      found.push(name.startsWith('pino/') ? { path, guessed: true, held: true } : { path, span: [at, at + written.length], as: 'path', guessed: true, held: true })
+    }
+  }
+  // A transport of the app's own is named by its path, in a file that says nothing of threads.
+  if (!logs && !THREADED.test(source)) return found
   for (const form of ANYWHERE) {
     for (const match of source.matchAll(new RegExp(form.pattern, 'g'))) {
       const start = match.index
@@ -145,24 +168,15 @@ export function forkTargets (source: string, file: string, root: string): ForkTa
       const path = read(form, match, place)
       if (path === undefined) continue
       taken.push([start, end])
-      found.push(form.replaced === undefined ? { path, guessed: true } : { path, span: [start, end], as: form.replaced, guessed: true })
-    }
-  }
-  if (/['"]pino['"]/.test(source)) {
-    for (const match of source.matchAll(TARGET)) {
-      const name = match[2] as string
-      // `pino/file` is pino's own, which its own source names.
-      if (name.startsWith('pino/') || !isCode(match.index)) continue
-      let path: string
-      try { path = createRequire(file).resolve(name) } catch { continue }
-      const at = match.index + match[0].indexOf(match[1] as string)
-      found.push({ path, span: [at, at + name.length + 2], as: 'path', guessed: true })
+      // What pino's files and a file using pino name this way is loaded by path inside the transport's thread.
+      const held = logs ? { held: true as const } : {}
+      found.push(form.replaced === undefined ? { path, guessed: true, ...held } : { path, span: [start, end], as: form.replaced, guessed: true, ...held })
     }
   }
   return found
 }
 
-interface Child { readonly path: string, readonly file: string, guessed: boolean }
+interface Child { readonly path: string, readonly file: string, guessed: boolean, held?: boolean }
 
 /** Where a bundle is, asked for through a module of its own: `import.meta` in a CommonJS file would make esbuild read it as an ES module. */
 const BASE = 'orivon-output-address'
@@ -194,12 +208,13 @@ export function registerChildModules (build: PluginBuild, options: ShimPluginOpt
   const children = shared?.found ?? new Map<string, Child>()
   const from = shared?.from ?? ''
   const listed = (options.forks || []).map((name) => resolve(root, name))
-  const add = (path: string, guessed = false): Child | undefined => {
+  const add = (path: string, guessed = false, held = false): Child | undefined => {
     const file = fileAt(path)
     if (file === undefined || !/\.[cm]?[jt]sx?$/.test(file)) return undefined
     const known = children.get(path)
     const child = known ?? { path, file, guessed }
     if (!guessed) child.guessed = false
+    if (held) child.held = true
     children.set(path, child)
     return child
   }
@@ -220,15 +235,15 @@ export function registerChildModules (build: PluginBuild, options: ShimPluginOpt
     setup (child) {
       child.onResolve({ filter: new RegExp(`^${DATA}$`) }, () => ({ path: DATA, namespace: DATA }))
       child.onLoad({ filter: /.*/, namespace: DATA }, () => {
-        const others = [...children.values()].filter((one) => one.path !== own && !one.guessed)
-          .concat([...children.values()].filter((one) => one.path !== own && one.guessed && !/[\\/]node_modules[\\/]/.test(one.path)))
-        const lines = others.map((one) => `held.set(${served(one.path)}, () => require(${JSON.stringify(one.file)}))`)
+        const others = [...children.values()].filter((one) => one.path !== own && (!one.guessed || one.held === true || !/[\\/]node_modules[\\/]/.test(one.path)))
+        const lines = others.map((one) => `hold(${served(one.path)}, () => require(${JSON.stringify(one.file)}))`)
         const contents = lines.length === 0 ? '' : [
-          "import { createRequire } from 'node:module'",
+          // `require()` of the path answers it (polyfills/bundle-require.ts), and `import()` of it reads the map.
+          "import { bundleRequire } from 'orivon-node-shim/bundle-require'",
           'const held = (globalThis[Symbol.for("orivon.module.bundled")] ??= new Map())',
-          ...lines,
-          // A `require()` of a path made as the program runs reaches the global, which a thread of Node's has not: it answers only here.
-          `globalThis.require ??= (id) => held.get(String(id).replace(/^file:\\/\\//, ''))?.() ?? createRequire(${JSON.stringify(`${virtualRoot}/index.js`)})(id)`
+          `const { known } = bundleRequire(${JSON.stringify(`${virtualRoot}/index.js`)})`,
+          'const hold = (path, take) => { held.set(path, take); known(path, take) }',
+          ...lines
         ].join('\n')
         return { contents, loader: 'js', resolveDir: root }
       })
@@ -269,9 +284,9 @@ export function registerChildModules (build: PluginBuild, options: ShimPluginOpt
   const skips = options.forks === false
   return {
     step: {
-      wants: (source) => !skips && (THREADED.test(source) || /['"]pino['"]/.test(source) || /\b(?:spawn|execFile)(?:Sync)?\s*\(|\bfork\s*\(/.test(source)),
+      wants: (source) => !skips && (THREADED.test(source) || PINO.test(source) || /\b(?:spawn|execFile)(?:Sync)?\s*\(|\bfork\s*\(/.test(source)),
       apply: async (source, file) => {
-        const found = forkTargets(source, file, root).filter(({ path, guessed }) => add(path, guessed) !== undefined)
+        const found = forkTargets(source, file, root).filter(({ path, guessed, held }) => add(path, guessed, held) !== undefined)
         const all = [...new Set([...found.map(({ path }) => path), ...listed])]
         if (all.length === 0) return undefined
         let text = source

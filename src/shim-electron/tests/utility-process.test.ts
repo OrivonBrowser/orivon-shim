@@ -92,6 +92,7 @@ describe('fork', () => {
       mainDirname: `${APP}/build/main`,
       identity: CONFIG.identity,
       argv: ['/orivon/app/electron', `${APP}/build/main/server.js`, '--subprocess', '1.2.3'],
+      execArgv: [],
       env: { MODE: 'test' },
       cwd: undefined,
       stdout: 'pipe',

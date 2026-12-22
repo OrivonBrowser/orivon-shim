@@ -266,6 +266,6 @@ describe('ServerResponse: events, state and errors', () => {
   it('writeEarlyHints() and writeProcessing() send interim statuses', async () => {
     const { port } = await startServer((_req, res) => { res.writeEarlyHints({ link: '</a.css>; rel=preload' }); res.writeProcessing(); res.end('x') })
     const data = (await rawExchange(port, GET('/'), { until: '\r\n\r\nx' })).data
-    expect(data.startsWith('HTTP/1.1 103 Early Hints\r\nlink: </a.css>; rel=preload\r\n\r\nHTTP/1.1 102 Processing\r\n\r\nHTTP/1.1 200 OK')).toBe(true)
+    expect(data.startsWith('HTTP/1.1 103 Early Hints\r\nLink: </a.css>; rel=preload\r\n\r\nHTTP/1.1 102 Processing\r\n\r\nHTTP/1.1 200 OK')).toBe(true)
   })
 })

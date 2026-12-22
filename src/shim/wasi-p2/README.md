@@ -63,9 +63,9 @@ as the result's error and rethrows an `Error` as a trap, which is how exit unwin
 
 **A socket connects by the name the program resolved** (`addresses.ts`): a program resolves a name
 and then connects to an address, while an app's grants usually name hosts. The broker is asked for
-the name, checks the grant it would check for `net.connect(name)`, and resolves it itself. An
-address the program did not resolve, or one that several resolved names share, goes to the broker
-as it is.
+the name, checks the grant it would check for `net.connect(name)`, and resolves it itself. Where
+several resolved names share an address, the one resolved last is asked for; an address the program
+did not resolve goes to the broker as it is.
 
 **A revoked grant stops the component**, file or socket alike, as it stops a preview1 program: a
 program retrying against a grant that is gone would spin. The host throws the preview1 host's
@@ -121,10 +121,11 @@ stay scheduled to its deadline.
 is closing a descriptor, and the origin's census must show it gone. One still connecting is abandoned with the
 `signal` the host passes to `orivon.net.connect`, so the dial stops and its slot among the origin's in-flight calls is free
 at once. One that connected has its handle closed; one that never wrote is closed at once. One that wrote is closed
-through its writable stream first and its handle only after the peer has ended its side or `dropGraceMs` (five
-seconds) has passed: a handle close travels the control channel, which can outrun a write still crossing the stream's
+through its writable stream first and its handle only after the peer has ended its side or `dropGraceMs` (ten
+seconds without a write moving) has passed: a handle close travels the control channel, which can outrun a write still crossing the stream's
 port and drop it (`tests/tcp-dispose-race.test.ts`), and the Worker cannot see a write land, since a transferred
-stream settles when a chunk is posted. The grace is also what frees a socket whose peer never ends its side, which
+stream settles when a chunk is posted. A peer that takes nothing for the whole grace is given up on with a reset, never a clean
+end, and a program's end waits for what its sockets still hold. The grace is also what frees a socket whose peer never ends its side, which
 would otherwise hold the slot for ever (Orivon's [`socket-release.test.ts`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/src/shim/wasi-p2/tests/socket-release.test.ts), against the real broker). A call that answers
 after the Worker is gone is closed by the page's server, not kept (`../worker/orivon-server.ts`).
 

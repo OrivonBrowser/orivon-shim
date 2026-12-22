@@ -7,7 +7,7 @@ import { markOtherSite } from '../answer-source.js'
 import { RUNTIME_GLOBAL } from '../seams.js'
 import { until, type HeldPage } from './support/held-page.js'
 import { electronOf, openTab, type Site } from './support/hidden-page.js'
-import { CONFIG, openIsolatedFrames, type IsolatedFrames } from './support/isolated-frame.js'
+import { CONFIG, SRCDOC, openIsolatedFrames, type IsolatedFrames } from './support/isolated-frame.js'
 
 const opened: HeldPage[] = []
 afterEach(async () => { for (const each of opened.splice(0)) await each.close() })
@@ -71,7 +71,7 @@ const theirs = (address: string) => (): Response => {
   return answer
 }
 const shown = (tab: HeldPage): Array<[string, string | null, boolean]> => [...tab.document.querySelectorAll('iframe, webview')]
-  .map((element) => [element.localName, element.getAttribute('sandbox'), (element.getAttribute('src') ?? '').startsWith('blob:')])
+  .map((element) => [element.localName, element.getAttribute('sandbox'), element.hasAttribute(SRCDOC) && !element.hasAttribute('src')])
 
 describe('the address a window loads', () => {
   it.each([
@@ -136,6 +136,5 @@ describe('the address a window loads', () => {
     document.querySelector('a')?.dispatchEvent(new view.MouseEvent('click', { bubbles: true, cancelable: true, composed: true }))
     await until('the next page', () => log.includes('did-navigate http://intercepted.test/next'))
     expect(shown(tab)).toHaveLength(1)
-    expect(frames.revoked).toHaveLength(1)
   })
 })

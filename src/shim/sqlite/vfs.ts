@@ -8,7 +8,7 @@
 
 import { bufferedFile, type BufferedFile } from './buffered-file.js'
 import { DatabaseFile, LOCK_SHARED, type Connection } from './database-file.js'
-import { orivonSqliteFiles, type SqliteOpenMode } from './files.js'
+import { orivonSqliteFiles, type SqliteFile, type SqliteOpenMode } from './files.js'
 import { pause } from './lock-timing.js'
 import type { Sqlite3 } from './engine.js'
 import { WalIndex } from './wal-index.js'
@@ -43,7 +43,7 @@ interface OpenFile {
 /** The database files open in this realm, by `identity`. One module instance serves one realm. */
 const databases = new Map<string, DatabaseFile>()
 
-/** Why the last database file was not opened, where the shim refused it: SQLite would say only that it cannot open. */
+/** Why the last call failed where it was the shim that refused it by name: SQLite would say "unable to open" or "disk I/O error". */
 let refusal: Error | undefined
 
 export function takeRefusal (): Error | undefined {
@@ -75,6 +75,18 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
   const accessed = new Map<string, boolean>()
 
   const isJournalOf = (path: string, database: string): boolean => path.endsWith('-journal') && orivonSqliteFiles().identity(path) === `${database}-journal`
+  /** The open database whose journal or log is at `path`: only the holder of its lock may change them. */
+  const ownerOf = (path: string): DatabaseFile | undefined => {
+    const suffix = /-(?:journal|wal)$/.exec(path)?.[0]
+    return suffix === undefined || databases.size === 0 ? undefined : databases.get(orivonSqliteFiles().identity(path.slice(0, -suffix.length)))
+  }
+  const underLockOf = (owner: DatabaseFile, file: SqliteFile): SqliteFile => ({
+    ...file,
+    write: (position, data) => { owner.held(() => { file.write(position, data) }) },
+    truncate: (length) => { owner.held(() => { file.truncate(length) }) },
+    sync: () => { owner.held(() => { file.sync() }) },
+    ...(file.commit === undefined ? {} : { commit: () => { owner.held(() => { file.commit?.() }) } })
+  })
   /**
    * A journal is about to be rewritten or, when `ends`, to stop protecting its database: the database's bytes are written
    * out first, and only by the lock's holder; when it ends they are also waited for, and a failure stops the commit.
@@ -85,14 +97,17 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
     database?.verify()
     database?.file.flush()
     if (ends) database?.file.commit()
+    // The wait can be long, and what follows removes or empties the journal: by then another's.
+    database?.verify()
   }
   const events = {
     changed: (database: string): void => {
-      for (const known of accessed.keys()) if (isJournalOf(known, database)) accessed.delete(known)
+      for (const known of accessed.keys()) if (isJournalOf(known, database) || known.endsWith('-wal')) accessed.delete(known)
     },
     beforeWrite: (database: string): void => {
       for (const entry of open.values()) if (entry.database === undefined && isJournalOf(entry.path, database)) entry.file.commit()
-    }
+    },
+    sharedAgain: (database: DatabaseFile): void => { freeIndex(database) }
   }
   /** The shared file of the database at `path`, opened when it is not, or when it was removed while connections held it. */
   const databaseAt = (path: string, mode: SqliteOpenMode): DatabaseFile => {
@@ -110,6 +125,7 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
 
   const fail = (error: unknown, code: number): number => {
     lastError = error instanceof Error ? error.message : String(error)
+    if ((error as { name?: unknown } | null)?.name === 'OrivonShimError') refusal = error as Error
     return (error as { code?: unknown } | null)?.code === 'ENOSPC' ? SQLITE_FULL : code
   }
   const cString = (pointer: number): string => wasm.cstrToJs(pointer)
@@ -142,9 +158,13 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
     if (index === undefined) indexes.set(database, index = new WalIndex())
     return index
   }
-  const dropIndex = (database: DatabaseFile): void => {
+  const freeIndex = (database: DatabaseFile): void => {
     for (const region of indexes.get(database)?.regions ?? []) if (region !== undefined) wasm.dealloc(region)
     indexes.delete(database)
+  }
+  const dropIndex = (database: DatabaseFile): void => {
+    freeIndex(database)
+    database.shareAgain()
   }
 
   /** The log files whose latest frame header marked a commit: the next write to each is that frame's page. */
@@ -271,8 +291,9 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
     },
     // SQLite unlocks when a transaction ends: the moment what it wrote must be in the file.
     xUnlock (pFile: number, level: number) {
-      const written = level <= LOCK_SHARED ? flushed(pFile) : 0
       const entry = open.get(pFile)
+      // Waited for, where a write is not: another realm reads the file from the moment the lock is let go.
+      const written = level > LOCK_SHARED ? 0 : (entry?.connection.level ?? 0) > LOCK_SHARED ? committed(pFile) : flushed(pFile)
       try {
         entry?.database?.unlock(entry.connection, level)
       } catch (error) {
@@ -297,6 +318,12 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
     xShmMap (pFile: number, region: number, bytes: number, extend: number, pOut: number) {
       const database = open.get(pFile)?.database
       if (database === undefined) return capi.SQLITE_IOERR
+      // The index is this realm's memory, so no other realm may have the log open beside it.
+      try {
+        if (!database.keepAlone()) return SQLITE_BUSY
+      } catch (error) {
+        return fail(error, SQLITE_IOERR_LOCK)
+      }
       const { regions } = indexOf(database)
       if (regions[region] === undefined) {
         if (extend === 0) {
@@ -363,7 +390,8 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
             if (open.size === 0) accessed.clear()
             const deleteOnClose = !named || (flags & capi.SQLITE_OPEN_DELETEONCLOSE) !== 0
             const database = (flags & OPEN_MAIN_DB) !== 0 && !deleteOnClose ? databaseAt(path, mode) : undefined
-            const file = database?.file ?? bufferedFile(files.open(path, mode))
+            const owner = ownerOf(path)
+            const file = database?.file ?? bufferedFile(owner === undefined ? files.open(path, mode) : underLockOf(owner, files.open(path, mode)))
             accessed.set(path, true)
             open.set(pFile, { file, path, deleteOnClose, database, connection: { level: 0 } })
             const sqliteFile = new capi.sqlite3_file(pFile)
@@ -373,7 +401,6 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
             wasm.poke32(pOutFlags, flags)
             return 0
           } catch (error) {
-            if ((error as { name?: unknown }).name === 'OrivonShimError') refusal = error as Error
             return fail(error, capi.SQLITE_CANTOPEN)
           }
         },
@@ -381,7 +408,10 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
           try {
             const path = cString(zName)
             commitPoint(path, true)
-            orivonSqliteFiles().remove(path)
+            const owner = ownerOf(path)
+            const remove = (): void => { orivonSqliteFiles().remove(path) }
+            if (owner === undefined) remove()
+            else owner.held(remove)
             accessed.set(path, false)
             return 0
           } catch (error) {

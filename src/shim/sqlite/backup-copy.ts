@@ -114,8 +114,8 @@ export function writeBeside (files: SqliteFiles, destination: string, make: (cop
       const guard = files.exists(destination) ? new DatabaseSync(destination) : undefined
       try {
         guard?.exec('BEGIN EXCLUSIVE')
-        files.rename(copy, destination)
         announceReplacedFile(destination)
+        files.rename(copy, destination)
         forgetDatabaseFile(destination)
       } finally {
         guard?.close()

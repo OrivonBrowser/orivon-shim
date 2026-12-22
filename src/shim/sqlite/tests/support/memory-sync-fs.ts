@@ -102,12 +102,16 @@ export function createMemorySyncFs (): MemorySyncFs {
       record(`mkdir:${given}`)
       const path = canonical(given)
       if ((directories.has(path) || files.has(path)) && opts?.recursive !== true) throw orivonError('exists', 'EEXIST')
+      const parent = parentOf(path)
+      if (opts?.recursive !== true && parent !== '' && !directories.has(parent) && ![...files.keys()].some((key) => key.startsWith(`${parent}/`))) throw orivonError('notFound', 'ENOENT')
       directories.set(path, Date.now())
       changed(path)
     },
     writeFile: (given: string, data: Uint8Array) => {
       record(`writeFile:${given}`)
       const path = canonical(given)
+      // The folders above it are made too, as the browser does.
+      for (let parent = parentOf(path); parent !== '' && !directories.has(parent); parent = parentOf(parent)) directories.set(parent, Date.now())
       if (!files.has(path)) changed(path)
       files.set(path, { bytes: data.slice(), length: data.length, mtimeMs: Date.now() })
     },
@@ -122,6 +126,7 @@ export function createMemorySyncFs (): MemorySyncFs {
         return
       }
       if (!directories.has(source)) throw orivonError('notFound', 'ENOENT')
+      if ([...directories.keys(), ...files.keys()].some((key) => key.startsWith(`${target}/`))) throw orivonError('exists', 'ENOTEMPTY')
       for (const map of [directories, files] as Array<Map<string, unknown>>) {
         for (const [key, value] of [...map]) {
           if (key !== source && !key.startsWith(`${source}/`)) continue

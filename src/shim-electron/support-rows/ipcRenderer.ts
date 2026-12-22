@@ -14,6 +14,5 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('ipcRenderer', 'renderer')('different', 'sendSync', 'Delivers what the page sent earlier, then runs the channel\'s main-side listeners on the ' +
     'spot and answers what one set as `returnValue`. Throws an error that names it when none set it.', 'answers on the spot; throws when no listener answers'),
   ...of('ipcRenderer', 'renderer')('works', 'postMessage', '', ''),
-  ...of('ipcRenderer', 'renderer')('inert', 'sendToHost', 'Does nothing: only the host of a `<webview>` hears it, and no page here is a guest.',
-    'does nothing: no page is a webview guest')
+  ...of('ipcRenderer', 'renderer')('works', 'sendToHost', '', '')
 ]

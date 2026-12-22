@@ -278,3 +278,14 @@ describe('a server on the engine against a Node client', () => {
     expect(await told).toBe('ERR_TLS_HANDSHAKE_TIMEOUT')
   })
 })
+
+describe('a servername that is an address', () => {
+  it('is warned of once, as Node does', async () => {
+    const { port } = await nodeServer()
+    const warned = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
+    await shimConnect({ port, servername: '127.0.0.1' })
+    await shimConnect({ port, servername: '127.0.0.1' })
+    expect(warned.mock.calls.filter((call) => (call as unknown[])[2] === 'DEP0123')).toHaveLength(1)
+    warned.mockRestore()
+  })
+})

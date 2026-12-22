@@ -21,8 +21,8 @@ export interface Relayed {
   readonly stream: WritableStream<unknown>
   /** Chunks that arrived from the Worker. */
   readonly arrived: () => number
-  /** Resolves once `count` chunks are written, the stream is over, or WRITTEN_WAIT_MS has passed. */
-  readonly written: (count: number) => Promise<void>
+  /** Resolves once `count` chunks are written, the stream is over, or WRITTEN_WAIT_MS has passed; `undefined` when there is nothing to wait for. */
+  readonly written: (count: number) => Promise<void> | undefined
 }
 
 /** The page's end: `real` is written from the stream that is transferred, and `over` is told once, when it closed, aborted or failed. */
@@ -70,9 +70,9 @@ export function relayWritable (real: WritableStream<unknown>, over: (error?: unk
   return {
     stream,
     arrived: () => arrived,
-    written: async (count) => {
-      if (done || made >= count) return
-      await new Promise<void>((resolve) => {
+    written: (count) => {
+      if (done || made >= count) return undefined
+      return new Promise<void>((resolve) => {
         const check = (): void => {
           if (!done && made < count) return
           clearTimeout(timer)

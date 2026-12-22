@@ -4,6 +4,7 @@
 // no JSPI: an async import is simply awaited.
 
 import { createRealDiskFs, type RealDiskFs } from '../../../tests/support/real-disk-fs.js'
+import { useLinkFs } from '../../../fs/link-store.js'
 import { createWasiHost, type WasiHost, type WasiHostOptions } from '../../host.js'
 
 type Call = (...args: Array<number | bigint>) => number | Promise<number>
@@ -26,6 +27,7 @@ export interface HostHarness {
 
 export async function createHostHarness (options: Omit<WasiHostOptions, 'fs'> = {}): Promise<HostHarness> {
   const disk = await createRealDiskFs()
+  useLinkFs(disk.orivon.fs)
   const host = createWasiHost({ fs: disk.orivon.fs, ...options })
   const memory = new WebAssembly.Memory({ initial: 2 })
   host.bindMemory(memory)

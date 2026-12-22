@@ -56,7 +56,7 @@ export function fork (modulePath: string | URL, argsOrOptions?: readonly string[
   const given = options.stdio ?? (options.silent === true ? 'pipe' : 'inherit')
   // A mode given as one word stands for the three streams and the channel, as Node's does.
   const stdio = typeof given === 'string' ? [given, given, given, 'ipc' as const] : given
-  const { modes, redirects, ipc } = readStdio(stdio)
+  const { modes, redirects, ipc, extra, length, refusal } = readStdio(stdio)
   if (!ipc) throw codedError(Error, 'ERR_CHILD_PROCESS_IPC_REQUIRED', 'Forked processes must have an IPC channel, missing value \'ipc\' in options.stdio')
   const origin = globalThis.location.origin
   // A relative path is read against the child's working folder, where the build may have served the file (bundler/child-modules.ts).
@@ -64,10 +64,15 @@ export function fork (modulePath: string | URL, argsOrOptions?: readonly string[
   const path = new URL(url).pathname
   const serialization = options.serialization ?? 'json'
   const node = execPath === undefined || execPath === '' ? NODE_PATH : execPath
-  const child = new ChildProcess({ spawnfile: node, spawnargs: [node, ...(options.execArgv ?? []), path, ...args], stdio: modes, redirects, ipc: true, serialization })
+  const child = new ChildProcess({ spawnfile: node, spawnargs: [node, ...(options.execArgv ?? []), path, ...args], stdio: modes, redirects, extra, stdioLength: length, ipc: true, serialization })
+  if (refusal !== undefined) {
+    child.fail(refuseShim('child_process.fork options.stdio', 'not-applicable', refusal))
+    return child
+  }
   applyLifetime(child, options)
   const env = environmentOf(options.env)
-  const forkStart = { type: 'fork' as const, url, argv: [node, path, ...args], env, cwd, serialization, pid: child.pid as number, ppid: globalThis.process.pid, argv0: node, execArgv: [...(options.execArgv ?? (globalThis.process as { execArgv?: readonly string[] }).execArgv ?? [])] }
+  const pipes = extra.map(({ fd }) => fd)
+  const forkStart = { type: 'fork' as const, url, pipes, argv: [node, path, ...args], env, cwd, serialization, pid: child.pid as number, ppid: globalThis.process.pid, argv0: node, execArgv: [...(options.execArgv ?? (globalThis.process as { execArgv?: readonly string[] }).execArgv ?? [])] }
   const launch = (): void => {
     const start = (request: typeof forkStart): void => { void launchChild(child, `child_process fork ${path}`, request, () => request) }
     const inSite = !built && file?.startsWith(`${VIRTUAL_ROOT}/`) === true ? inFolder(file) : Promise.resolve(false)
@@ -78,7 +83,7 @@ export function fork (modulePath: string | URL, argsOrOptions?: readonly string[
       const invocation = { execArgv: forkStart.execArgv, script: file, args, print: false, check: false, module: false, requires: [], imports: [], envFiles: [] }
       const run = await nodeForkStart(invocation, { command: node, args: [node, file, ...args], env, cwd, ipc: true, serialization, argv0: node, pid: forkStart.pid, ppid: forkStart.ppid })
       if ('exit' in run) { if (!child.stopped) answerExit(child, '', run.stderr, run.exit); return }
-      start({ ...run, pid: forkStart.pid, ppid: forkStart.ppid } as typeof forkStart)
+      start({ ...run, pid: forkStart.pid, ppid: forkStart.ppid, pipes } as typeof forkStart)
     }).catch((error: unknown) => { child.fail(error as Error) })
   }
   if (options.cwd === undefined) launch()
