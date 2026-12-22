@@ -18,6 +18,7 @@
 //
 // A document that is not the app's own (`answer-source.ts`) is never written so: `apart` says what the tab shows instead.
 
+import { guardMessages } from './apart-messages.js'
 import { loadBundle, createPageHost, freshScript } from './page-hold.js'
 import { createLinker, moduleToolkit, type Linker, type Toolkit } from './esm-link.js'
 import { sourceOf } from './answer-source.js'
@@ -293,6 +294,7 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
       const frame = element.contentWindow as unknown as PageWindow & Record<PropertyKey, unknown>
       const document = frame.document as Document
       document.open()
+      guardMessages(frame)
       frame.history?.replaceState(null, '', toSite(at))
       const NativeXhr = (frame as unknown as SchemeRealm).XMLHttpRequest
       openToSchemes(frame as unknown as SchemeRealm, mapped, {

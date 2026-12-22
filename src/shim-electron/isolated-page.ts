@@ -12,6 +12,7 @@
 // The page may write on its port by hand, so nothing it says is taken for what its agent would have said: each command is
 // checked here, and none of them names a target, a window or an address the page could not reach in a browser.
 
+import { keepMessagesApart } from './apart-messages.js'
 import { refuse } from './errors.js'
 import { holdScripts } from './held-script.js'
 import { PAGE_STYLE } from './insert-css.js'
@@ -298,7 +299,7 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
     sending.clear()
   }
   const greet = (event: MessageEvent): void => {
-    if (event.source !== element.contentWindow || (event.data as Record<string, unknown> | null)?.[HELLO] !== key || greeted) return
+    if (gone || (event.data as Record<string, unknown> | null)?.[HELLO] !== key || greeted) return
     const [given] = event.ports
     if (given === undefined) return
     // A document of the frame's that comes after the first (a reload of its own) has an agent of its own.
@@ -308,8 +309,6 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
     port.onmessage = hear
     connected.open()
   }
-  const view = tab as unknown as Window
-  view.addEventListener('message', greet)
   frame.ipc?.relay((channel, args, ports) => { tell({ say: 'message', channel, args }, ports as Transferable[]) })
   element.addEventListener('load', () => {
     // The agent says so before its document has loaded: one that loaded without a word has none.
@@ -324,6 +323,8 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
   element.setAttribute('sandbox', ISOLATED_SANDBOX)
   element.setAttribute('srcdoc', compose(tab, given, frame.runtime, { key, node: frame.ipc !== undefined }))
   document.documentElement.appendChild(element)
+  // The document comes in a later task, so nothing has run in the frame yet.
+  if (element.contentWindow !== null) keepMessagesApart(tab, element.contentWindow, greet)
   return {
     element,
     global: page,
@@ -339,7 +340,6 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
     gone: () => {
       if (gone) return
       gone = true
-      view.removeEventListener('message', greet)
       frame.ipc?.relay(undefined)
       letGo()
     }

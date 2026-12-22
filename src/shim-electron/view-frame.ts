@@ -20,6 +20,7 @@
 // (`web-contents-view.ts` says when): then it sits over the page at those bounds and takes the pointer; otherwise it
 // is laid out and never painted, as a later window's frame is.
 
+import { guardMessages } from './apart-messages.js'
 import { refuse } from './errors.js'
 import { openHiddenFrame } from './hidden-frame.js'
 import type { IsolatedDocument } from './isolated-page.js'
@@ -203,6 +204,7 @@ export function writePage (frame: PageWindow, html: string, base: string | undef
     text = text.slice(0, at) + tag + text.slice(at)
   }
   document.open()
+  guardMessages(frame)
   document.write(text)
   document.close()
 }

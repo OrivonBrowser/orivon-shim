@@ -185,6 +185,12 @@ the page what main sends (`IpcSide.relay`) and hears what it sends as that windo
 `127.0.0.1` shows the page without its agent: Chromium keeps a frame of no origin from that address. An `<embed>` cannot be
 sandboxed, so another site's document in one fails; a picture, a video or a PDF is given as it is.
 
+What such a page posts to a window in its reach is heard by nobody (`apart-messages.ts`): the first listener of the tab, of
+each window and each view, and of the frames those have, stops a message whose sender is in an isolated frame, by its chain
+of windows. The page's greeting alone goes on, to the frame that waits for it. A page may write on its port by hand, so
+`isolated-page.ts` checks each command as if no agent had: it opens only the web, and never takes its window to `data:`,
+which only `loadURL` does.
+
 **A view's page runs in a frame of the tab too (`web-contents-view.ts`, `view-frame.ts`).** `View` and
 `WebContentsView` are the window model's: a view's `webContents` is a `webContents` as a window's is, numbered after
 the windows' and in the session its `webPreferences` name, and a window's `contentView` is a `WebContentsView` over the

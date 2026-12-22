@@ -58,7 +58,7 @@ export interface IsolatedFrames {
 /** Gives each isolated frame added to `tab` its document. `pages` is given every one, for the test to close. */
 export function openIsolatedFrames (tab: HeldPage, pages: HeldPage[]): IsolatedFrames {
   const frames: IsolatedFrames = { opened: [], texts: [], errors: [] }
-  const view = tab.view as unknown as { Event: typeof Event, dispatchEvent: (event: Event) => boolean }
+  const view = tab.view as unknown as { Event: typeof Event, dispatchEvent: (event: Event) => boolean, happyDOM: { settings: { disableIframePageLoading: boolean } } }
   const play = async (element: Element): Promise<void> => {
     const text = element.getAttribute(SRCDOC) ?? ''
     frames.texts.push(text)
@@ -90,10 +90,14 @@ export function openIsolatedFrames (tab: HeldPage, pages: HeldPage[]): IsolatedF
   root.appendChild = function <T extends Node>(this: HTMLElement, node: T): T {
     const element = node as unknown as Element
     if (element.localName !== 'iframe' || !element.hasAttribute('srcdoc')) return append.call(this, node) as T
-    // The test DOM would load it in a window of the tab's.
+    // The test DOM would load it in a window of the tab's, and say that it has loaded before the document here has.
     element.setAttribute(SRCDOC, element.getAttribute('srcdoc') ?? '')
     element.removeAttribute('srcdoc')
+    const { settings } = view.happyDOM
+    const { disableIframePageLoading } = settings
+    settings.disableIframePageLoading = true
     const added = append.call(this, node) as T
+    settings.disableIframePageLoading = disableIframePageLoading
     void play(element)
     return added
   }

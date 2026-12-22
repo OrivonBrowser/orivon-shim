@@ -4,9 +4,10 @@
 
 import { MessagePort as NodePort } from 'node:worker_threads'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { guardMessages } from '../apart-messages.js'
 import { RUNTIME_GLOBAL } from '../seams.js'
 import { openOutside } from '../window-open.js'
-import { until, type HeldPage } from './support/held-page.js'
+import { openPage, until, type HeldPage } from './support/held-page.js'
 import { electronOf, openTab, type Site } from './support/hidden-page.js'
 import { CONFIG, openIsolatedFrames, type IsolatedFrames } from './support/isolated-frame.js'
 
@@ -39,6 +40,8 @@ async function show (address: string, preferences: object = {}): Promise<Shown> 
     app.whenReady().then(async () => {
       protocol.handle('http', answerOf)
       ipcMain.on('word', (_event, word) => log('main heard ' + word))
+      for (const type of ['message', 'messageerror']) for (const early of [true, false]) addEventListener(type, ({ data }) => log('the tab heard ' + data), early)
+      onmessage = ({ data }) => log('the tab heard ' + data)
       const win = window.win = new BrowserWindow({ webPreferences: ${JSON.stringify(preferences)} })
       for (const name of ['did-navigate', 'did-fail-load', 'will-navigate']) win.webContents.on(name, (event, ...rest) => log(name + ' ' + rest[0]))
       await win.loadURL(first)
@@ -133,5 +136,42 @@ describe('where an isolated page takes its window', () => {
     window.webContents.removeListener('will-navigate', stop)
     await say({ say: 'go', url: 'http://made.test/next' })
     await until('the next page', () => log.includes('did-navigate http://made.test/next'))
+  })
+})
+
+describe('what an isolated page posts to the windows in its reach', () => {
+  /** The browser's part of `target.postMessage(data)` of the page in `source`. */
+  const post = (target: HeldPage['view'], source: object | null, data: unknown, origin = 'null', type = 'message'): void => {
+    target.dispatchEvent(Object.assign(new target.Event(type), { data, source, origin, ports: [] }))
+  }
+
+  it('no listener of the tab\'s hears it, its frames\' neither, and the app\'s own messages are heard', async () => {
+    const { tab, log } = await show(DATA)
+    const source = tab.document.querySelector('iframe')?.contentWindow as object
+    const inner = { parent: { parent: source } }
+    for (const type of ['message', 'messageerror']) for (const from of [source, inner]) post(tab.view, from, 'their word', 'http://site.test', type)
+    post(tab.view, null, 'the word of a frame that has gone')
+    post(tab.view, { parent: null }, 'the word of a frame that has gone')
+    expect(log.filter((line) => line.startsWith('the tab heard'))).toEqual([])
+    const own = { parent: tab.view }
+    post(tab.view, tab.view, 'mine', 'http://site.test')
+    post(tab.view, own, 'mine', 'null')
+    expect(log.filter((line) => line === 'the tab heard mine')).toHaveLength(6)
+  })
+
+  it('nor does a page of the app\'s that has frames of its own, one that writes itself anew, or one a frame of it holds', async () => {
+    const { tab } = await show(DATA)
+    const source = tab.document.querySelector('iframe')?.contentWindow as object
+    const heard: unknown[] = []
+    const listen = (view: HeldPage['view']): void => { view.addEventListener('message', ({ data }) => { heard.push(data) }) }
+    const page = await openPage({ html: '<iframe></iframe>', url: 'http://site.test/two.html' })
+    opened.push(page)
+    guardMessages(page.view)
+    const frame = page.document.querySelector('iframe')?.contentWindow as unknown as HeldPage['view']
+    await until('the frame is watched', () => frame !== null)
+    listen(page.view)
+    listen(frame)
+    for (const view of [page.view, frame]) { post(view, source, 'their word'); post(view, view, 'mine', 'http://site.test') }
+    expect(heard).toEqual(['mine', 'mine'])
   })
 })
