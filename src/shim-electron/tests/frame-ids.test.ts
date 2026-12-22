@@ -15,7 +15,7 @@ async function make () {
   const id = ++next
   const owner: FrameOwner = {
     id, page: () => view, url: () => 'https://app.example/index.html', destroyed: () => false, send: () => {}, postMessage: () => {},
-    ipc: () => ({}) as IpcMainLike, execute: async () => undefined, reload: () => {}, videoFrame: () => {}
+    ipc: () => ({}) as IpcMainLike, execute: async () => undefined, reload: () => {}, print: async () => undefined, videoFrame: () => {}
   }
   const main = createMainFrame(owner)
   const element = document.querySelector('iframe') as HTMLIFrameElement
@@ -48,7 +48,7 @@ describe('a child frame', () => {
     ;(view.document as unknown as Document).body.innerHTML = '<iframe></iframe>'
     const main = createMainFrame({
       id: 90, page: () => view, url: () => '', destroyed: () => false, send: () => {}, postMessage: () => {},
-      ipc: () => ({}) as IpcMainLike, execute: async () => undefined, reload: () => {},
+      ipc: () => ({}) as IpcMainLike, execute: async () => undefined, reload: () => {}, print: async () => undefined,
       videoFrame: (member, x, y, document) => { taken.push([member, x, y, document]) }
     })
     const [inner] = main.frames
@@ -63,7 +63,7 @@ describe('collectJavaScriptCallStack', () => {
     const view = { location: { href: 'https://app.example/index.html' }, fetch: async () => new Response(null, policy === null ? {} : { headers: { 'Document-Policy': policy } }) } as unknown as RealmGlobal
     return createMainFrame({
       id: 91, page: () => view, url: () => '', destroyed: () => destroyed, send: () => {}, postMessage: () => {},
-      ipc: () => ({}) as IpcMainLike, execute: async () => undefined, reload: () => {}, videoFrame: () => {}
+      ipc: () => ({}) as IpcMainLike, execute: async () => undefined, reload: () => {}, print: async () => undefined, videoFrame: () => {}
     })
   }
 

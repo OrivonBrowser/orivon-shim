@@ -37,6 +37,7 @@
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
 import { STATE, createBaseWindow, readSettings, type BaseWindow, type State } from './base-window.js'
+import { keepPictureOptions } from './contents-picture-options.js'
 import { createFullScreen } from './full-screen.js'
 import type { LayerTheme } from './page-layer.js'
 import { WindowStack, type PaintedWindow, type Rectangle } from './window-stack.js'
@@ -76,10 +77,13 @@ interface WindowOptions {
     readonly webSecurity?: unknown
     readonly session?: unknown
     readonly partition?: unknown
+    readonly offscreen?: unknown
     readonly nodeIntegration?: unknown
     readonly contextIsolation?: unknown
     readonly sandbox?: unknown
   } | null
+  /** Its page's pictures keep what the page leaves clear (`contents-pictures.ts`). */
+  readonly transparent?: unknown
 }
 
 /** What the window model is given beside its env. */
@@ -434,6 +438,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       const seat = ordinal === 1 ? tabSeat : framedSeat(this, false, given)
       this.webContents = ordinal === 1 ? tab : new WebContents(pageEnv, ++contentsMade, seat)
       chooseSession(this.webContents, given.webPreferences)
+      keepPictureOptions(this.webContents, given.webPreferences, given.transparent === true)
       Object.assign(this, {
         [STATE]: {
           seat: ordinal === 1 ? seat : refusable(this, seat),
@@ -570,6 +575,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     contents: (seat, preferences) => {
       const contents = new WebContents(pageEnv, ++contentsMade, seat)
       chooseSession(contents, preferences)
+      keepPictureOptions(contents, preferences as { offscreen?: unknown } | undefined)
       return contents
     },
     join: async ({ element, path, contents, owner, webSecurity }) => await new Promise<FrameJoin>((resolve) => {

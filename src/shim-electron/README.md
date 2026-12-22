@@ -211,7 +211,12 @@ every other command by name (`web-contents-debugger.ts`).
 
 **Saving, copying, printing, dragging and ending a page.** `savePage` is `save-page.ts` (`save-mhtml.ts` writes
 MHTML); it and the pictures of `copyImageAt` (`picture-at.ts`) read addresses through `page-read.ts`. `print` puts its
-options on the page as a print style for one job (`print-page.ts`). `startDrag` fills the drag the browser is making
+options on the page as a print style for one job (`print-page.ts`). `capturePage`, the frame subscription, the `paint`
+of an offscreen window and `printToPDF` are `contents-pictures.ts`. A page reads no pixels of itself, so the document is
+copied into an SVG image with its own style sheets (`page-picture-copy.ts`, `page-picture-style.ts`: the browser that
+lays the copy out is the one that laid out the page) and drawn on a canvas (`page-picture.ts`); a frame is drawn when
+the page changed (`frame-subscription.ts`). For paper the copy is laid out in a hidden frame (`print-pdf.ts`), cut into
+pages (`print-breaks.ts`) and written with its words as invisible text (`pdf-writer.ts`). `startDrag` fills the drag the browser is making
 (`start-drag.ts`), so a message sent during a `dragstart` reaches main at once (`ipc.ts`). `clone`, the crash and
 device emulation are `contents-life.ts` and `device-emulation.ts`.
 

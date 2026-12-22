@@ -23,6 +23,8 @@ export interface FrameOwner {
   readonly reload: () => void
   /** `copyVideoFrameAt` or `saveVideoFrameAs` of the `webContents`, at a point of `document` where one is given. */
   readonly videoFrame: (member: 'copyVideoFrameAt' | 'saveVideoFrameAs', x: number, y: number, document?: Document) => void
+  /** A PDF of the page, or of `frame` of it (`contents-pictures.ts`). */
+  readonly print: (options: unknown, frame?: () => RealmGlobal | undefined) => Promise<unknown>
 }
 
 export interface WebFrameMain {
@@ -48,17 +50,12 @@ export interface WebFrameMain {
   postMessage: (channel: string, message: unknown, transfer?: readonly unknown[]) => void
   copyVideoFrameAt: (x: number, y: number) => void
   saveVideoFrameAs: (x: number, y: number) => void
-  printToPDF: (options?: unknown) => Promise<never>
+  printToPDF: (options?: unknown) => Promise<unknown>
   collectJavaScriptCallStack: () => Promise<string>
 }
 
-/** A browser renders no PDF for a page. */
-const refused = {
-  printToPDF: async (): Promise<never> => { throw refuse('webFrameMain.printToPDF', 'desktop-shell', 'webFrameMain.printToPDF is not supported in an Orivon tab: a page cannot render itself to a PDF.') }
-}
-
 /** The elements of a page's frames that are the app's own, not the shim's hidden windows and views. */
-export const OWN_FRAMES = 'iframe:not([data-orivon-electron-window]):not([data-orivon-electron-view]), frame'
+export const OWN_FRAMES = 'iframe:not([data-orivon-electron-window]):not([data-orivon-electron-view]):not([data-orivon-electron-print]), frame'
 
 interface FrameElement {
   readonly contentWindow?: (RealmGlobal & { readonly name?: string }) | null
@@ -139,7 +136,7 @@ export function createMainFrame (owner: FrameOwner): WebFrameMain {
       copyVideoFrameAt: (x, y) => { const document = realm()?.document; if (document !== undefined) owner.videoFrame('copyVideoFrameAt', x, y, document) },
       saveVideoFrameAs: (x, y) => { const document = realm()?.document; if (document !== undefined) owner.videoFrame('saveVideoFrameAs', x, y, document) },
       collectJavaScriptCallStack: async () => await collectCallStack(realm(), gone),
-      ...refused
+      printToPDF: async (options) => await owner.print(options, realm),
     }
     return frame
   }
@@ -168,7 +165,7 @@ export function createMainFrame (owner: FrameOwner): WebFrameMain {
     copyVideoFrameAt: (x, y) => { owner.videoFrame('copyVideoFrameAt', x, y) },
     saveVideoFrameAs: (x, y) => { owner.videoFrame('saveVideoFrameAs', x, y) },
     collectJavaScriptCallStack: async () => await collectCallStack(owner.page(), () => owner.destroyed()),
-    ...refused
+    printToPDF: async (options) => await owner.print(options),
   }
   return main
 }

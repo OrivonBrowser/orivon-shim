@@ -21,6 +21,8 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('webFrameMain')('different', 'collectJavaScriptCallStack', 'A document that did not opt in with `Document-Policy` (read from its ' +
     'address) answers Chromium\'s sentence saying so. One that did gets what Electron gives a frame running no script, a promise that does not ' +
     'settle: a page cannot stop a script to read its stack.', 'no stack is read'),
-  ...each('webFrameMain')('rejects', 'printToPDF', 'Rejects with an error that names the function: a page cannot render a PDF of itself.',
+  ...each('webFrameMain')('different', 'printToPDF', 'Does what `webContents.printToPDF` does, of the frame\'s document. It rejects for a frame of another ' +
+    'origin.', 'pages are pictures with invisible text over them'),
+  ...each('webFrameMain')('rejects', 'collectJavaScriptCallStack', 'Rejects with an error that names it: a page cannot read the stack of a running script.',
     'rejects: the browser does not give a page this')
 ]

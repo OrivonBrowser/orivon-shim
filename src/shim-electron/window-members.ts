@@ -14,7 +14,7 @@ import { addWindowProperties } from './window-properties.js'
 
 interface WindowShape {
   readonly id: number
-  readonly webContents: { focus (): void }
+  readonly webContents: { focus (): void, capturePage (area?: unknown, options?: unknown): Promise<unknown> }
   isMaximized (): boolean
   isMinimized (): boolean
   isFullScreen (): boolean
@@ -52,6 +52,7 @@ export function addWindowMembers ({ BaseWindow, BrowserWindow, realmOf, bytes }:
     getBackgroundColor (this: WindowShape) { return asColor(colors.get(this) ?? '#FFFFFF') },
     getMediaSourceId (this: WindowShape) { return `window:${String(this.id)}:0` },
     getNativeWindowHandle () { return bytes(new Uint8Array(4)) },
+    capturePage (this: WindowShape, area?: unknown, options?: unknown) { return this.webContents.capturePage(area, options) },
     getRepresentedFilename () { return '' },
     // Linux has these names and they do nothing there: Quick Look and a window of another shape.
     previewFile () {},
