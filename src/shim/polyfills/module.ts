@@ -119,6 +119,7 @@ Object.assign(Module, {
 
 // What the bundler's rewrite of a non-literal `import()` calls (bundler/runtime-imports.ts), by a symbol so that
 // `module` shows Node's names alone.
+// orivon:locked-global -- the `module` builtin this file defines, never a page global
 Object.defineProperty(Module, IMPORT_FROM_BUNDLE, { value: importFromBundle })
 
 registerBuiltin('module', Module)

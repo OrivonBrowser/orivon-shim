@@ -62,7 +62,7 @@ export const clock = { t: tick, h: held, s: source }
 
 function installClock (): void {
   if (CLOCK in globalThis) return
-  Object.defineProperty(globalThis, CLOCK, { value: clock, writable: true, configurable: true })
+  Object.defineProperty(globalThis, '$ovmClock', { value: clock, writable: true, configurable: true })
 }
 
 /** Runs `run`, throwing Node's `ERR_SCRIPT_EXECUTION_TIMEOUT` where it takes `ms` milliseconds or more, however it ends. */
