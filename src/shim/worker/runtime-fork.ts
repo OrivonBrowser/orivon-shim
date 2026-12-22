@@ -7,6 +7,7 @@
 
 import { Buffer } from 'buffer'
 import { Readable } from 'stream'
+import { HandleChannel, sendArguments } from '../child-process/send-handle.js'
 import { installSignals } from '../child-signals.js'
 import { useMaker } from './child-threads.js'
 import { installGlobals } from '../globals.js'
@@ -31,7 +32,7 @@ export interface ForkScope extends GlobalsTarget {
   addEventListener (type: 'error' | 'unhandledrejection', listener: (event: Event) => void): void
 }
 
-type SendCallback = (error: Error | null) => void
+import type { SendCallback } from '../child-process/send-handle.js'
 
 /** Thrown by process.exit to unwind the code after it; the runtime swallows it. */
 class ChildExit extends Error {}
@@ -235,10 +236,10 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
       else queueMicrotask(() => callback(error))
       return false
     }
-    parent.post({ type: 'ipc', message: serialize(message, start.serialization) })
-    if (callback !== undefined) queueMicrotask(() => callback(null))
-    return true
+    const sent = sendArguments(message, handle, options, done)
+    return passing.send(serialize(message, start.serialization), sent)
   }
+  const passing = new HandleChannel((message) => { if (proc.connected) parent.post({ type: 'ipc', message }) })
   proc.send = (message: unknown, handle?: unknown, options?: unknown, callback?: unknown): boolean => proc._send(message, handle, options, callback)
   installSignals(proc)
   const closeChannel = (): void => {
@@ -248,6 +249,7 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
   }
   proc._disconnect = () => {
     if (!proc.connected) return
+    passing.flush()
     parent.post({ type: 'disconnect' })
     closeChannel()
   }
@@ -261,7 +263,8 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
   }
 
   const deliver = (message: ToWorker): void => {
-    if (message.type === 'ipc') { proc.emit(isInternalMessage(message.message) ? 'internalMessage' : 'message', message.message); syncChannel() }
+    if (message.type === 'ipc' && passing.receive(message.message, (msg, handle) => { proc.emit('message', msg, handle) })) syncChannel()
+    else if (message.type === 'ipc') { proc.emit(isInternalMessage(message.message) ? 'internalMessage' : 'message', message.message); syncChannel() }
     else if (message.type === 'stdin') proc.stdin.push(Buffer.from(message.data))
     else if (message.type === 'stdin-end') proc.stdin.push(null)
     else if (message.type === 'disconnect') closeChannel()

@@ -11,6 +11,7 @@ import { codedError } from '../node-errors.js'
 import { lineSink } from '../wasi/stdio.js'
 import { holdPipe, holdProcess, type ChildHandle } from './child-hold.js'
 import { registerChild, releaseChild } from './pids.js'
+import { HandleChannel, sendArguments } from './send-handle.js'
 import { CHILD_PIPE, readFrom, writeTo, type Redirect } from './stdio.js'
 import { isSignalReport, signalMessage } from '../child-signals.js'
 import { fromEventLoop, queueFromEventLoop } from '../uncaught.js'
@@ -101,6 +102,7 @@ export class ChildProcess extends EventEmitter {
   #server: OrivonServer | undefined
   #queued: ToWorker[] = []
   #ended = false
+  readonly #passing = new HandleChannel((message) => { if (this.connected) this.#post({ type: 'ipc', message }) })
   #killing = false
   #started = false
   /** The signals the running child says it listens for: they are delivered to it, not forced on it. */
@@ -187,22 +189,22 @@ export class ChildProcess extends EventEmitter {
   /** True once the child has ended or is being killed: nothing more should start it. */
   get stopped (): boolean { return this.#ended || this.#killing }
 
-  send (message: unknown, ...rest: unknown[]): boolean {
-    const callback = rest.find((arg): arg is (error: Error | null) => void => typeof arg === 'function')
+  send (message: unknown, handle?: unknown, options?: unknown, done?: unknown): boolean {
+    const callback = [handle, options, done].find((arg): arg is (error: Error | null) => void => typeof arg === 'function')
     if (!this.#options.ipc) throw codedError(Error, 'ERR_IPC_CHANNEL_CLOSED', 'Channel closed')
     if (!this.connected) {
       const error = codedError(Error, 'ERR_IPC_CHANNEL_CLOSED', 'Channel closed')
       queueFromEventLoop(() => { if (callback === undefined) this.emit('error', error); else callback(error) })
       return false
     }
+    const sent = sendArguments(message, handle, options, done)
     const payload = this.#options.serialization === 'json' ? JSON.parse(JSON.stringify(message) ?? 'null') as unknown : message
-    this.#post({ type: 'ipc', message: payload })
-    if (callback !== undefined) queueFromEventLoop(() => { callback(null) })
-    return true
+    return this.#passing.send(payload, sent)
   }
 
   disconnect (): void {
     if (!this.connected) throw codedError(Error, 'ERR_IPC_DISCONNECTED', 'IPC channel is already disconnected')
+    this.#passing.flush()
     this.#closeChannel()
     this.#post({ type: 'disconnect' })
     queueFromEventLoop(() => { this.emit('disconnect') })
@@ -241,6 +243,7 @@ export class ChildProcess extends EventEmitter {
     else if (message.type === 'output') this.#output(message.stream, message.data)
     else if (message.type === 'ipc') {
       const report = message.message
+      if (this.#passing.receive(report, (msg, handle) => { this.emit('message', msg, handle) })) return
       if (isSignalReport(report)) { if (report.listening) this.#handled.add(report.signal); else this.#handled.delete(report.signal) }
       // A child made without a channel may still have `process.send` in its Worker: nobody here hears it.
       else if (isInternalMessage(report)) this.emit('internalMessage', report)
@@ -293,6 +296,7 @@ export class ChildProcess extends EventEmitter {
     if (this.#ended) return
     this.#ended = true
     releaseChild(this.pid)
+    this.#passing.peerGone()
     this.exitCode = code
     this.signalCode = signal
     const wasConnected = this.connected
