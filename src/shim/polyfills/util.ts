@@ -32,6 +32,7 @@ import { MIMEParams, MIMEType } from './util-mime.js'
 import { parseArgs } from './util-parse-args.js'
 import { styleText } from './util-style.js'
 import { _errnoException, _exceptionWithHostPort, getSystemErrorMap, getSystemErrorMessage, getSystemErrorName } from './util-system-errors.js'
+import { pinNames } from '../pin-names.js'
 
 // Typed as `Function`, matching @types/node's own signature for
 // util.inherits -- callers pass an ordinary pre-ES6-class constructor
@@ -143,7 +144,8 @@ registerPart('util.types', types)
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/util.js'
 
-export default nodeModule('util', {
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames(nodeModule('util', {
   ...utilPackage,
   _extend,
   aborted,
@@ -178,4 +180,33 @@ export default nodeModule('util', {
   types,
   _errnoException,
   _exceptionWithHostPort
+}), {
+  MIMEParams: 'MIMEParams',
+  MIMEType: 'MIMEType',
+  _errnoException: '_errnoException',
+  _exceptionWithHostPort: '_exceptionWithHostPort',
+  _extend: '_extend',
+  aborted: 'aborted',
+  callbackify: 'callbackify',
+  debuglog: 'debuglog',
+  deprecate: 'deprecate',
+  diff: 'diff',
+  format: 'format',
+  formatWithOptions: 'formatWithOptions',
+  getCallSites: 'getCallSites',
+  getSystemErrorMap: 'getSystemErrorMap',
+  getSystemErrorMessage: 'getSystemErrorMessage',
+  getSystemErrorName: 'getSystemErrorName',
+  inherits: 'inherits',
+  inspect: 'inspect',
+  isArray: 'isArray',
+  parseArgs: 'parseArgs',
+  parseEnv: 'parseEnv',
+  promisify: 'promisify',
+  setTraceSigInt: 'setTraceSigInt',
+  stripVTControlCharacters: 'stripVTControlCharacters',
+  styleText: 'styleText',
+  toUSVString: 'toUSVString',
+  transferableAbortController: 'transferableAbortController',
+  transferableAbortSignal: 'transferableAbortSignal'
 })
