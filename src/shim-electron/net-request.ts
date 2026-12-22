@@ -177,11 +177,13 @@ function classesOf (streams: Streams): { Request: any, Message: any } {
       this.#aborted = true
       const finished = (this as { writableEnded?: boolean }).writableEnded === true
       this.#stop.abort(new Error('net::ERR_ABORTED'))
-      // After the `finish` an `end` just called has yet to emit.
-      queueMicrotask(() => {
+      const tell = (): void => {
         this.emit('abort')
         if (!finished) this.destroy()
-      })
+      }
+      // After the `finish` an `end` just called has yet to emit, and before its `close`.
+      if (finished && (this as { writableFinished?: boolean }).writableFinished !== true) this.once('finish', tell)
+      else queueMicrotask(tell)
     }
 
     #redirected (status: number, method: string, url: string, raw: readonly string[]): boolean {
