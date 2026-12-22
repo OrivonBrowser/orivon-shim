@@ -27,8 +27,12 @@ const MAX_HEADER_FIELDS = 32
 
 // llhttp_errno_t.
 const HPE_OK = 0
+const HPE_PAUSED = 21
 const HPE_PAUSED_UPGRADE = 22
 const HPE_USER = 24
+
+/** Answered by `kOnMessageComplete` for `http`'s own parsers: llhttp stops at the end of the message, as if paused. */
+export const kStopAfterMessage = Symbol('kStopAfterMessage')
 
 /** A callback of the app's, under one of the numbered properties. */
 type Callback = (this: HTTPParser, ...args: unknown[]) => unknown
@@ -338,7 +342,8 @@ export class HTTPParser {
     messageComplete: () => {
       if (this.#fields.length > 0) this.#flush()
       const result = this.#call(kOnMessageComplete, [], -1)
-      return typeof result === 'number' ? result : HPE_OK
+      if (typeof result === 'number') return result
+      return result.value === kStopAfterMessage ? HPE_PAUSED : HPE_OK
     },
     chunkHeader: () => {
       this.#headerBytes = 0

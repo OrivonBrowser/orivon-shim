@@ -37,6 +37,7 @@ export interface HttpServerOptions {
   connectionsCheckingInterval?: number
   requireHostHeader?: boolean
   maxHeaderSize?: number
+  joinDuplicateHeaders?: boolean
   noDelay?: boolean
   keepAlive?: boolean
   keepAliveInitialDelay?: number
@@ -55,6 +56,7 @@ class HttpServer extends NetServer implements HttpServerHost {
   requestTimeout: number
   requireHostHeader: boolean
   maxHeaderSize: number
+  joinDuplicateHeaders: boolean
   /** Stored, never read: this server has no periodic sweep to pace, and it applies no header-count or request-count limit. */
   connectionsCheckingInterval: number
   maxHeadersCount: number | null = null
@@ -85,6 +87,7 @@ class HttpServer extends NetServer implements HttpServerHost {
     this.connectionsCheckingInterval = options.connectionsCheckingInterval ?? 30000
     this.requireHostHeader = options.requireHostHeader ?? true
     this.maxHeaderSize = options.maxHeaderSize ?? MAX_HEADER_SIZE
+    this.joinDuplicateHeaders = options.joinDuplicateHeaders === true
     this.requestClasses = { IncomingMessage: options.IncomingMessage ?? IncomingMessage, ServerResponse: options.ServerResponse ?? ServerResponse }
     this[kUniqueHeaders] = parseUniqueHeadersOption(options.uniqueHeaders)
     // A secure server serves what 'secureConnection' delivers: the handshake is done by then.
@@ -158,7 +161,5 @@ export function _connectionListener (this: unknown, socket: Socket): void {
 Object.defineProperty(_connectionListener, 'name', { value: 'connectionListener' })
 
 export function createServer (optionsOrListener?: HttpServerOptions | RequestListener, listener?: RequestListener): Server {
-  return typeof optionsOrListener === 'function' || optionsOrListener === undefined
-    ? new Server(optionsOrListener)
-    : new Server(optionsOrListener, listener)
+  return typeof optionsOrListener === 'function' ? new Server(optionsOrListener) : new Server(optionsOrListener ?? {}, listener)
 }

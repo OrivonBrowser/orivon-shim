@@ -6,7 +6,6 @@
 
 import { Buffer } from 'buffer'
 import { combineHeaders, type ParsedResponseHead } from './parser.js'
-import { DISCRETE_HEADERS } from './request-parser.js'
 import { HTTPParser } from '../llhttp/http-parser.js'
 import { IncomingMessage } from './message.js'
 import { connResetError, toNodeError } from '../node-errors.js'
@@ -41,15 +40,9 @@ const RESPONSE = 2
 const LENIENT_ALL = 0x3ff
 
 /** A response's head from llhttp's flat name and value list, the headers combined as Node's `IncomingMessage` does. */
-function headOf (major: number, minor: number, pairs: readonly string[], statusCode: number, statusMessage: string): ParsedResponseHead {
-  const { headers } = combineHeaders(linesOf(pairs), { discrete: DISCRETE_HEADERS, cookieJoin: '; ' })
+function headOf (major: number, minor: number, pairs: readonly string[], statusCode: number, statusMessage: string, join: boolean): ParsedResponseHead {
+  const { headers } = combineHeaders(pairs, join)
   return { httpVersion: `${major}.${minor}`, statusCode, statusMessage, headers, rawHeaders: [...pairs] }
-}
-
-function linesOf (pairs: readonly string[]): string[] {
-  const lines: string[] = []
-  for (let i = 0; i + 1 < pairs.length; i += 2) lines.push(`${pairs[i] as string}: ${pairs[i + 1] as string}`)
-  return lines
 }
 
 function informationOf (head: ParsedResponseHead): Record<string, unknown> {
@@ -154,7 +147,7 @@ export function attachSocket (request: ClientRequest, socket: PooledSocket): voi
     finishParser()
   })
 
-  const onTimeout = (): void => { socket._httpMessage?.emit('timeout') }
+  const onTimeout = bind((): void => { socket._httpMessage?.emit('timeout') })
   const onResponseTimeout = bind((): void => { request.res?.emit('timeout') })
   const listenTimeout = (): void => {
     if (request.timeoutCb) return
@@ -210,6 +203,7 @@ export function attachSocket (request: ClientRequest, socket: PooledSocket): voi
       return 0
     }
     const response = new IncomingMessage(socket)
+    response.joinDuplicateHeaders = request.joinDuplicateHeaders
     response._setHead(head)
     response.req = request
     current = response
@@ -272,13 +266,13 @@ export function attachSocket (request: ClientRequest, socket: PooledSocket): voi
     pending = []
     const limit = (request.maxHeadersCount ?? 1000) * 2
     if (limit > 0) pairs = pairs.slice(0, limit)
-    return onResponse(headOf(major, minor, pairs, status, text), keepAlive, upgradeHead)
+    return onResponse(headOf(major, minor, pairs, status, text, request.joinDuplicateHeaders), keepAlive, upgradeHead)
   }
   hooks[HTTPParser.kOnBody] = (chunk: Buffer): void => { if (current !== null && !current._pushBody(chunk)) socket.pause() }
   hooks[HTTPParser.kOnMessageComplete] = (): void => {
     const response = current
     if (response === null || upgraded) return
-    if (pending.length > 0) response._setTrailers(linesOf(pending))
+    if (pending.length > 0) response._setTrailers(pending)
     pending = []
     complete = true
     response._pushEnd()

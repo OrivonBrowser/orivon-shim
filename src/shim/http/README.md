@@ -15,8 +15,8 @@
   framing, [`websocket-protocol.ts`](websocket-protocol.ts) the handshake and the arguments, and
   [`websocket-events.ts`](websocket-events.ts) the event classes): `http.WebSocket`, `http.CloseEvent` and
   `http.MessageEvent`, over the client above.
-- **Shared** ([`parser.ts`](parser.ts) the message framing, [`request-parser.ts`](request-parser.ts)
-  the request head, [`message.ts`](message.ts) `IncomingMessage`, [`headers.ts`](headers.ts),
+- **Shared** ([`parser.ts`](parser.ts) and [`request-parser.ts`](request-parser.ts), messages read by
+  [`../llhttp/`](../llhttp/), the parser Node embeds; [`message.ts`](message.ts) `IncomingMessage`, [`headers.ts`](headers.ts),
   [`header-validation.ts`](header-validation.ts), [`status-codes.ts`](status-codes.ts)).
 
 **Why the server exists.** Node apps commonly run a small HTTP server of their own on loopback, to
@@ -48,7 +48,7 @@ README's "What it must never import".
 | Response: `ServerResponse`, `OutgoingMessage`, `writeHead` (every overload), the header methods, `write`, `end`, `flushHeaders`, `addTrailers`, `writeContinue`, `writeProcessing`, `writeEarlyHints`, `'finish'`, `'close'`, `'drain'` | Framing, `Date`, `Connection` and `Keep-Alive` follow Node's rules. |
 | Options `IncomingMessage`, `ServerResponse`, `keepAliveTimeout`, `headersTimeout`, `requestTimeout`, `timeout`, `requireHostHeader`, `maxHeaderSize`, `noDelay`, `keepAlive` | Applied. |
 | `http.STATUS_CODES`, `METHODS`, `maxHeaderSize`, `validateHeaderName`, `validateHeaderValue` | |
-| **Stored only:** `maxRequestsPerSocket`, `connectionsCheckingInterval`, `insecureHTTPParser`, `joinDuplicateHeaders`, `highWaterMark` and the other options Node lists | No behaviour hangs on them: no per-connection request cap is applied, and the timeouts below run on their own timers instead of a periodic sweep. `maxHeadersCount` is applied to requests as Node applies it. |
+| **Stored only:** `maxRequestsPerSocket`, `connectionsCheckingInterval`, `insecureHTTPParser`, `highWaterMark` and the other options Node lists | No behaviour hangs on them: no per-connection request cap is applied, and the timeouts below run on their own timers instead of a periodic sweep. `maxHeadersCount` is applied to requests as Node applies it. |
 | `https.createServer([options][, listener])`, `new https.Server()` | The same server over the shim's own TLS ([`../tls-engine/`](../tls-engine/README.md)): its sockets are `TLSSocket`s, so `req.socket.encrypted` is `true`, and it takes every option and method `tls.Server` does. |
 | `http.setMaxIdleHTTPParsers(max)` | Checks `max` as Node does and changes nothing: there is no pool of parsers. |
 | `http._connectionListener` ([`foreign-server.ts`](foreign-server.ts) for an emitter that is no `http.Server`) | Serves HTTP on any duplex stream for the object it is called on, which is what `mitm` and `httpolyglot` do. A `Server` listens to `'connection'` with it. |
@@ -83,10 +83,11 @@ Node's order.
 not built on `OutgoingMessage`, so `req instanceof http.OutgoingMessage` is false for a client
 request.
 
-**A request's `host`, `content-type` and the other single-valued headers keep their first value**
-when repeated, and `cookie` joins with `; `, as a Node server's `req.headers` does
-([`request-parser.ts`](request-parser.ts)); the client's response headers keep the plain
-`, ` join.
+**What is accepted, and every `HPE_*` code, is llhttp's** ([`parser.ts`](parser.ts)), in the server and in the client,
+with Node's default strictness: `insecureHTTPParser` loosens nothing. The engine is WebAssembly, so a page needs
+`'wasm-unsafe-eval'` in its policy, without which a message fails by name. Headers combine by Node's rules,
+`joinDuplicateHeaders` included. The server reads nothing behind a message that closes its connection, where Node
+raises `HPE_CLOSED_CONNECTION` for bytes there.
 
 **A throwing request listener is reported as an uncaught error, off the parse loop.** The socket
 callback that fed the parser would otherwise turn it into an unhandled rejection and leave the

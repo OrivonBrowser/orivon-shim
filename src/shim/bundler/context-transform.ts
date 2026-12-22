@@ -5,6 +5,7 @@
 //
 //   body of an async function that awaits   {const $os$=$oc$.n();try{ BODY }catch($oe$){throw $oc$.k($oe$,$os$)}finally{$oc$.e($os$)}}
 //   await E                                 $oc$.r(await $oc$.a(E,$os$),$os$)
+//   await import(E)                         $oc$[($oc$.a(0,$os$),'r')](await import(E),$os$)
 //   catch {, finally {                      $oc$.c($os$); first
 //   yield E, yield* E (async generator)     $oc$.y(yield $oc$.a(E,$os$),$os$), $oc$.r(yield* $oc$.f(E,$os$),$os$)
 //   for await (x of E) B                    try{for await (x of $oc$.f(E,$os$)){$oc$.c($os$);B}}finally{$oc$.c($os$)}
@@ -194,7 +195,12 @@ export function transform (code: string, parse: Parse): Carried | undefined {
         return
       }
       case 'AwaitExpression':
-        if (fn.state) {
+        if (fn.state && node.argument.type === 'ImportExpression') {
+          // The import() stays the await's own operand, which is how esbuild knows a try may answer for a package that
+          // is not installed; the suspension is told of in the callee, which runs first.
+          open(node.start, "$oc$[($oc$.a(0,$os$),'r')](")
+          close(node.end, ',$os$)')
+        } else if (fn.state) {
           open(node.start, '$oc$.r(')
           open(node.start + 5, ' $oc$.a(')
           close(node.end, ',$os$),$os$)')

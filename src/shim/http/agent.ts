@@ -11,6 +11,7 @@ import { createConnection as netConnection } from '../net/net.js'
 import { createConnectFactory, kDial, type NetDialFn } from '../net/socket.js'
 import { connectTls } from '../net/tls.js'
 import { AsyncResource } from '../polyfills/async-resource.js'
+import { kAsyncReset } from '../net/frames.js'
 import { invalidArgType, outOfRangeError } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
 import { isIP } from '../net/isip.js'
@@ -148,6 +149,11 @@ function init (this: Agent, options?: AgentOptions): Agent | undefined {
   return undefined
 }
 
+/** A reused connection's events belong to the request that takes it, not to the one it was dialled for. */
+function asyncReset (socket: PooledSocket): void {
+  ;(socket as { [kAsyncReset]?: () => void })[kAsyncReset]?.()
+}
+
 /** A socket has finished a request: the next one waiting for this origin takes it, else it is kept or closed. */
 function freed (agent: Agent, socket: PooledSocket, options: ConnectionOptions): void {
   const name = agent.getName(options)
@@ -158,9 +164,10 @@ function freed (agent: Agent, socket: PooledSocket, options: ConnectionOptions):
     const request = requests.shift() as WaitingRequest
     const context = request[kRequestAsyncResource]
     if (context) {
-      context.runInAsyncScope(() => { setRequestSocket(agent, request, socket) })
+      context.runInAsyncScope(() => { asyncReset(socket); setRequestSocket(agent, request, socket) })
       request[kRequestAsyncResource] = null
     } else {
+      asyncReset(socket)
       setRequestSocket(agent, request, socket)
     }
     if (requests.length === 0) delete agent.requests[name]
@@ -273,6 +280,7 @@ proto.addRequest = function addRequest (this: Agent, request: ClientRequest, opt
   const count = (freeSockets?.length ?? 0) + (this.sockets[name] as PooledSocket[]).length
 
   if (socket) {
+    asyncReset(socket)
     this.reuseSocket(socket, request)
     setRequestSocket(this, request, socket)
     ;(this.sockets[name] as PooledSocket[]).push(socket)

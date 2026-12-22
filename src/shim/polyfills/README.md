@@ -186,6 +186,9 @@ terminal. They extend `Duplex`, not Node's `net.Socket`: importing `tty` alone t
 and `util.ts` its `format` under `Symbol.for('orivon.process.util')`. A page that never loads `stream` keeps small stand-in objects, and
 one that loads it later gets the same objects turned into streams in place.
 
+**`perf_hooks`' `PerformanceObserver` also delivers Node's `http2` entries** ([`perf-entries.ts`](perf-entries.ts)): it
+is the platform's class extended, installed on the global too, since in Node the two are one.
+
 **`http2`'s SETTINGS functions are Node's own** ([`http2-settings.ts`](http2-settings.ts)):
 `getDefaultSettings`, `getPackedSettings` and `getUnpackedSettings` only read and write the payload of a
 SETTINGS frame, so they need no session. Node keeps the settings in one `Uint32Array` that its HTTP/2 library

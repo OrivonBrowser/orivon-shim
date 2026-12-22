@@ -17,7 +17,8 @@ import { validateHeaderName, validateHeaderValue } from './header-validation.js'
 import { CODING_CHUNKED, CONNECTION_CLOSE } from './header-tokens.js'
 import { codedError } from '../node-errors.js'
 import { toBytesJoined } from '../stream-bytes.js'
-import { queueFromEventLoop } from '../uncaught.js'
+import { frameHere, queueFromEventLoop } from '../uncaught.js'
+import { inFrame } from '../net/frames.js'
 import { kHighWaterMark, kUniqueHeaders } from './outgoing-options.js'
 import { adoptable, callable } from '../callable-class.js'
 
@@ -111,6 +112,8 @@ class HttpOutgoingMessage extends adoptable(Stream) {
   protected needDrain = false
   protected finishEmitted = false
   private lastChunkQueued = false
+  /** The context end() was called in, which 'finish' and the 'close' after it are told in. */
+  private endedIn: object | undefined
   protected readonly onSocketDrain = (): void => {
     if (!this.needDrain) return
     this.needDrain = false
@@ -282,6 +285,7 @@ class HttpOutgoingMessage extends adoptable(Stream) {
     if (data !== null) this.writeBody(data, encoding, NOOP, true)
     else if (this._header === null) { this.contentLength = 0; this._implicitHeader() }
     this.finished = true
+    this.endedIn = frameHere()
     this.sendEnd()
     return this
   }
@@ -390,9 +394,11 @@ class HttpOutgoingMessage extends adoptable(Stream) {
   private checkFinished (): void {
     if (!this.finished || this.finishEmitted || this.pendingWrites > 0 || this.outputData.length > 0 || this.destroyed) return
     this.finishEmitted = true
-    this.emit('prefinish')
-    this.emit('finish')
-    this.afterFinish()
+    inFrame(this.endedIn, () => {
+      this.emit('prefinish')
+      this.emit('finish')
+      this.afterFinish()
+    })
   }
 
   /** A server's response lets its socket go once it is written; a client keeps it for the answer. */

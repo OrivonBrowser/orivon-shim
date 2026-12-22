@@ -17,6 +17,8 @@ import { createConnection as netConnection } from '../net/net.js'
 import { kDial, type NetDialFn } from '../net/socket.js'
 import { AsyncResource } from '../polyfills/async-resource.js'
 import { abortError, codedError, connResetError } from '../node-errors.js'
+import { frameHere } from '../uncaught.js'
+import { inFrame, inThisFrame } from '../net/frames.js'
 import { invalidArgType, invalidOption, invalidProperty, outOfRangeError } from '../arg-errors.js'
 import { attachSocket, dumpResponse, nextTick, type ClientSocketState } from './client-socket.js'
 import type { Duplex } from 'stream'
@@ -97,12 +99,15 @@ class HttpClientRequest extends OutgoingMessage {
   declare maxHeadersCount: number | null
   declare maxHeaderSize: number | undefined
   declare insecureHTTPParser: boolean | undefined
+  declare joinDuplicateHeaders: boolean
   declare upgradeOrConnect: boolean
   declare _ended: boolean
   /** Node's: the listener that forwards a socket's 'timeout', while one is set. */
   declare timeoutCb: (() => void) | null
   /** What client-socket.ts keeps about the socket this request is on. */
   declare _state: ClientSocketState
+  /** The context the request was made in, which its 'close' is told in, whoever destroyed it. */
+  private readonly made = frameHere()
 
   constructor (input?: unknown, options?: unknown, callback?: unknown) {
     super()
@@ -164,6 +169,7 @@ class HttpClientRequest extends OutgoingMessage {
     if (joinDuplicateHeaders !== undefined && typeof joinDuplicateHeaders !== 'boolean') throw invalidOption('joinDuplicateHeaders', 'of type boolean', joinDuplicateHeaders)
     this.maxHeaderSize = maxHeaderSize as number | undefined
     this.insecureHTTPParser = insecureHTTPParser
+    this.joinDuplicateHeaders = joinDuplicateHeaders === true
     this[kUniqueHeaders] = parseUniqueHeadersOption(merged.uniqueHeaders)
 
     this.path = (merged.path as string | undefined) || '/'
@@ -263,6 +269,19 @@ class HttpClientRequest extends OutgoingMessage {
   override _implicitHeader (): void {
     if (this._header !== null) throw headersSentError('write')
     this._storeHeader(`${this.method} ${this.path} HTTP/1.1\r\n`)
+  }
+
+  // As net.Socket: a callback runs in its caller's context, though the message may be held until there is a socket.
+  override write (chunk: unknown, encoding?: unknown, callback?: unknown): boolean {
+    return Reflect.apply(OutgoingMessage.prototype.write, this, [chunk, inThisFrame(encoding), inThisFrame(callback)]) as boolean
+  }
+
+  override end (chunk?: unknown, encoding?: unknown, callback?: unknown): this {
+    return Reflect.apply(OutgoingMessage.prototype.end, this, [inThisFrame(chunk), inThisFrame(encoding), inThisFrame(callback)]) as this
+  }
+
+  override emit (event: string | symbol, ...args: unknown[]): boolean {
+    return event === 'close' ? inFrame(this.made, () => super.emit(event, ...args)) : super.emit(event, ...args)
   }
 
   /** The request stays on its socket once written: the answer comes back over it. */

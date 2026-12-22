@@ -15,13 +15,14 @@ import type { EventEmitter } from 'events'
 import { Buffer } from 'buffer'
 import { combineHeaders, concatBytes } from './parser.js'
 import { CONNECTION_CLOSE, CONNECTION_KEEP_ALIVE, CONNECTION_UPGRADE } from './header-tokens.js'
-import { DISCRETE_HEADERS, HttpRequestParser, type ParsedRequestHead } from './request-parser.js'
+import { HttpRequestParser, type ParsedRequestHead } from './request-parser.js'
 import { kUniqueHeaders } from './outgoing-options.js'
 import type { IncomingMessage } from './message.js'
 import type { ServerResponse } from './server-response.js'
 import { codedError, connResetError } from '../node-errors.js'
 import type { Socket } from '../net/socket.js'
-import { fromEventLoop } from '../uncaught.js'
+import { frameHere, fromEventLoop } from '../uncaught.js'
+import { inFrame } from '../net/frames.js'
 
 /** What a connection needs from its server: the timeouts, the classes to build, and the events to raise. */
 export interface HttpServerHost extends EventEmitter {
@@ -32,6 +33,7 @@ export interface HttpServerHost extends EventEmitter {
   requireHostHeader: boolean
   maxHeaderSize: number
   readonly maxHeadersCount?: number | null
+  joinDuplicateHeaders?: boolean | undefined
   readonly requestClasses: { readonly IncomingMessage: typeof IncomingMessage, readonly ServerResponse: typeof ServerResponse }
   readonly [kUniqueHeaders]: ReadonlySet<string> | null
   readonly stopping: boolean
@@ -45,21 +47,22 @@ const BACKLOG_LIMIT = 64 * 1024
 type Timer = ReturnType<typeof setTimeout>
 
 /** `server.maxHeadersCount` as Node applies it (1000 lines unless set, 0 for no limit): `rawHeaders` keeps every line, and `headers` leaves out those past it. */
-function setHead (req: { _setRequestHead: (head: ParsedRequestHead, headerLines?: number) => void }, head: ParsedRequestHead, max: number | null | undefined): void {
+function setHead (req: { joinDuplicateHeaders?: boolean | null, _setRequestHead: (head: ParsedRequestHead, headerLines?: number) => void }, head: ParsedRequestHead, max: number | null | undefined): void {
   const limit = typeof max === 'number' ? max : 1000
   if (limit <= 0 || head.rawHeaders.length <= limit * 2) return req._setRequestHead(head)
-  const lines: string[] = []
-  for (let at = 0; at < limit * 2; at += 2) lines.push(`${head.rawHeaders[at]!}: ${head.rawHeaders[at + 1]!}`)
-  req._setRequestHead({ ...head, headers: combineHeaders(lines, { discrete: DISCRETE_HEADERS, cookieJoin: '; ' }).headers }, limit)
+  req._setRequestHead({ ...head, headers: combineHeaders(head.rawHeaders.slice(0, limit * 2), req.joinDuplicateHeaders === true).headers }, limit)
 }
 
 function keepsConnectionAlive (head: ParsedRequestHead): boolean {
   const connection = String(head.headers.connection ?? '')
-  return head.httpVersion === '1.0' ? CONNECTION_KEEP_ALIVE.test(connection) && !CONNECTION_CLOSE.test(connection) : !CONNECTION_CLOSE.test(connection)
+  // As llhttp reads it: only 1.1 keeps a connection that does not ask.
+  return head.httpVersion !== '1.1' ? CONNECTION_KEEP_ALIVE.test(connection) && !CONNECTION_CLOSE.test(connection) : !CONNECTION_CLOSE.test(connection)
 }
 
 function refusalFor (code: string | undefined): string {
-  const status = code === 'HPE_HEADER_OVERFLOW' ? '431 Request Header Fields Too Large' : code === 'ERR_HTTP_REQUEST_TIMEOUT' ? '408 Request Timeout' : '400 Bad Request'
+  const status = code === 'HPE_HEADER_OVERFLOW'
+    ? '431 Request Header Fields Too Large'
+    : code === 'HPE_CHUNK_EXTENSIONS_OVERFLOW' ? '413 Payload Too Large' : code === 'ERR_HTTP_REQUEST_TIMEOUT' ? '408 Request Timeout' : '400 Bad Request'
   return `HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`
 }
 
@@ -78,6 +81,8 @@ export class HttpConnection {
   private headersTimer: Timer | undefined
   private requestTimer: Timer | undefined
   private keepAliveTimer: Timer | undefined
+  /** The context the connection was taken in: every request on it is told there, whichever code reaches its turn. */
+  private readonly made = frameHere()
 
   constructor (private readonly host: HttpServerHost, readonly socket: Socket) {
     ;(socket as { server?: unknown }).server = host.server ?? host
@@ -119,7 +124,12 @@ export class HttpConnection {
     if (!this.backlogFull) this.socket.resume()
   }
 
+  /** A request behind another is parsed when that one is answered, from its handler's context: parsed in the connection's. */
   private feed (chunk: Uint8Array): void {
+    inFrame(this.made, () => { this.parse(chunk) })
+  }
+
+  private parse (chunk: Uint8Array): void {
     if (this.parser === null) {
       this.parser = this.newParser()
       this.startRequestClock()
@@ -144,7 +154,7 @@ export class HttpConnection {
         const req = this.req
         if (req !== null && !req.destroyed && !req._pushBody(chunk)) this.socket.pause()
       },
-      onTrailers: (lines) => this.req?._setTrailers(lines),
+      onTrailers: (pairs) => this.req?._setTrailers(pairs),
       onComplete: () => {
         this.requestDone = true
         this.stopTimer('requestTimer')
@@ -153,7 +163,7 @@ export class HttpConnection {
       onError: (error) => this.clientError(error),
       isUpgrade: (head) => this.isUpgrade(head),
       onUpgrade: (head, rest) => this.onUpgrade(head, rest)
-    }, { maxHeaderSize: this.host.maxHeaderSize })
+    }, { maxHeaderSize: this.host.maxHeaderSize, joinDuplicateHeaders: this.host.joinDuplicateHeaders })
   }
 
   private isUpgrade (head: ParsedRequestHead): boolean {
@@ -165,6 +175,7 @@ export class HttpConnection {
     this.stopTimer('headersTimer')
     const { IncomingMessage: RequestClass, ServerResponse: ResponseClass } = this.host.requestClasses
     const req = new RequestClass(this.socket)
+    req.joinDuplicateHeaders = this.host.joinDuplicateHeaders === true
     setHead(req, head, this.host.maxHeadersCount)
     req._onRead = this.resumeUnlessFull
     const res = new ResponseClass(req)
@@ -198,7 +209,7 @@ export class HttpConnection {
 
   /** An app listener that throws is the process's uncaught exception, and leaves this connection parsed as before. */
   private raise (event: string, ...args: unknown[]): void {
-    fromEventLoop(() => { this.host.emit(event, ...args) })
+    fromEventLoop(() => { this.host.emit(event, ...args) }, this.made)
   }
 
   private onResponseFinish (res: ServerResponse): void {

@@ -51,6 +51,14 @@ als.run('S', async () => console.log(JSON.stringify([await typed(als), await num
     expect(run(join(dir, 'out.mjs'))).toEqual(['S', 'S', 'S'])
   }, 60_000)
 
+  it('builds an import() of a package that is not installed inside a try, and keeps the store past it', async () => {
+    const dir = app({ 'entry.mjs': `${STORE}async function optional () { try { await import('not-installed') } catch { return als.getStore() } return 'found' }
+als.run('S', () => optional()).then((v) => console.log(JSON.stringify(v)))
+` })
+    await bundle(dir, 'entry.mjs')
+    expect(run(join(dir, 'out.mjs'))).toBe('S')
+  }, 60_000)
+
   it('keeps a function whose block would declare a name twice, and the build', async () => {
     const dir = app({ 'entry.js': `${STORE.replace("import { AsyncLocalStorage } from 'async_hooks'", "const { AsyncLocalStorage } = require('async_hooks')")}async function clash () { var a; await 0; function a () {} return typeof a }
 als.run('S', () => clash()).then((v) => console.log(JSON.stringify(v)))

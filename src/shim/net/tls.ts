@@ -13,6 +13,7 @@
 // event and method of Node's server works.
 
 import { Socket, kDial, socketOptionsFrom, type NetDialFn, type SocketOptions } from './socket.js'
+import { rootFrame } from './frames.js'
 import { Server as NetServer, kSecureAccept, kListenKind, type NetListenFn, type SecureAcceptFn, type ServerOptions } from './server.js'
 import { normalizeConnectArgs, type ConnectTarget } from './args.js'
 import { getOrivon } from '../orivon-global.js'
@@ -468,6 +469,8 @@ function upgradeAccepted (state: SecureListenerState, server: ServerSide, raw: S
     if (settled) return
     settled = true
     clearTimeout(timer)
+    // Read in the server's context, as Node's TLS handle is made there; closed with the connection under it.
+    ;(socket as unknown as { closedIn: object | undefined }).closedIn = rootFrame()
     server.emit('secureConnection', socket)
   })
   socket.once('close', () => { clearTimeout(timer) })

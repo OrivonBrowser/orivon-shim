@@ -95,9 +95,9 @@ export interface ShimPluginOptions {
     readonly standIns?: StandIn[];
     /**
      * Whether the app's async functions are rewritten so that `AsyncLocalStorage`'s store and the ids of async_hooks
-     * follow an `await`. `'auto'`, the default: when the app's own code asks for `async_hooks`, `domain` or `node:test`.
-     * `true` rewrites whatever the app imports: a bundle whose context module another bundle of the program asks for.
-     * `false` rewrites nothing.
+     * follow an `await`. `'auto'`, the default under `modules: 'bundled'`: when the app's own code asks for
+     * `async_hooks`, `domain` or `node:test`. `true`, the default under `modules: 'shared'`, where each bundle is built
+     * alone and cannot know whether another asks, rewrites whatever the app imports. `false` rewrites nothing.
      */
     readonly asyncContext?: boolean | 'auto';
 }
