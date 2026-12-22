@@ -16,6 +16,7 @@ import { HeaderBag, type HeaderValue } from './headers.js'
 import { validateHeaderName, validateHeaderValue } from './header-validation.js'
 import { CODING_CHUNKED, CONNECTION_CLOSE } from './header-tokens.js'
 import { codedError } from '../node-errors.js'
+import { invalidArgValue } from '../net/validators.js'
 import { toBytesJoined } from '../stream-bytes.js'
 import { frameHere, queueFromEventLoop } from '../uncaught.js'
 import { inFrame, inThisFrame } from '../net/frames.js'
@@ -34,9 +35,10 @@ const NOOP = (): void => {}
 
 /** The array form of `headers`: flat name and value pairs, or `[name, value]` entries. */
 function headerPairs (headers: ReadonlyArray<string | readonly [string, HeaderValue]>): Array<{ name: string, value: HeaderValue }> {
+  if (!Array.isArray(headers[0]) && headers.length % 2 !== 0) throw invalidArgValue('headers', headers)
   const pairs: Array<readonly [unknown, unknown]> = Array.isArray(headers[0])
     ? headers as ReadonlyArray<readonly [string, HeaderValue]> as Array<readonly [string, HeaderValue]>
-    : Array.from({ length: Math.floor(headers.length / 2) }, (_, i) => [headers[i * 2], headers[i * 2 + 1]] as const)
+    : Array.from({ length: headers.length / 2 }, (_, i) => [headers[i * 2], headers[i * 2 + 1]] as const)
   return pairs.map(([name, value]) => {
     validateHeaderName(name as string)
     validateHeaderValue(name as string, value as HeaderValue)
