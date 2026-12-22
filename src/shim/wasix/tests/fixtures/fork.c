@@ -330,6 +330,10 @@ int main(int argc, char **argv) {
   const char *mode = argc > 1 ? argv[1] : "";
   setvbuf(stdout, NULL, _IOFBF, 4096);
   if (!strcmp(mode, "nested")) jump_nested();
+#ifndef __wasm_exception_handling__
+  // A jmp_buf nobody filled.
+  else if (!strcmp(mode, "unset")) { static jmp_buf never; longjmp(never, 1); }
+#endif
   else if (!strcmp(mode, "loop")) jump_loop();
   else if (!strcmp(mode, "many")) jump_many();
   else if (!strcmp(mode, "twice")) jump_twice();
