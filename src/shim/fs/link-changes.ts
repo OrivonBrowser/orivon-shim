@@ -21,7 +21,7 @@ import {
   looking, type Answer, type Change, type Doing, type Hold, type State, type Steps
 } from './link-lock.js'
 import {
-  adoptWith, advance, arrived, bury, deadEntries, entryAt, follows, isEmptyFile, isShared, linkOf, liveEntries, namesOf, refresh, refreshSync, replaceAll, type Entry, type Link
+  adoptWith, advance, arrived, bury, deadEntries, entryAt, follows, heardOf, isEmptyFile, isShared, linkOf, liveEntries, namesOf, refresh, refreshSync, replaceAll, type Entry, type Link
 } from './links.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 
@@ -128,7 +128,8 @@ function * making<T> (hold: Hold, changes: readonly Change[], doing: Doing, step
   const hard = changes.some((change) => change.target !== null && bytesOf(change as Link) !== undefined)
   const first = hard && !hold.state.hard
   yield * hold.plan(changes, hard, doing)
-  // A site's first hard link is announced before a byte moves: from here on its realms ask before they trust their tables.
+  // A site's first hard link is announced before a byte moves: from here on its realms, and the Workers this one answers, ask before they trust their tables.
+  heardOf(hold.state)
   if (first) told(hold, changes)
   let value: T
   try {
@@ -455,12 +456,14 @@ interface Plain {
 const plain = new Map<string, Plain>()
 const PLAIN_LIMIT = 512
 
-export function didPlainly (key: string, did: Plain['did'], to?: string): void {
-  if (isShared()) return
+/** Remembers what this realm did by path; true when it learned with the answer that names share bytes, and has to put it right now. */
+export function didPlainly (key: string, did: Plain['did'], to?: string): boolean {
+  if (isShared()) return true
   const wroteAt = did === 'wrote' ? Date.now() : did === 'appended' ? plain.get(key)?.wroteAt : undefined
   plain.delete(key)
   plain.set(key, { did, to, ...(wroteAt === undefined ? {} : { wroteAt }) })
   if (plain.size > PLAIN_LIMIT) plain.delete(plain.keys().next().value as string)
+  return false
 }
 
 /** The bytes a plain write left in a name's own file go to the hidden one, and the name's file is empty again. */
@@ -475,28 +478,36 @@ function * absorb (hold: Hold, key: string, id: string, appended: boolean): Step
   yield * writeBytes(key, NOTHING)
 }
 
-/** Puts right what this realm did to `key` by path after another one had made it a name, `linkedAt` by the clock they share. */
-function mending (key: string, { did, to, wroteAt = 0 }: Plain, linkedAt: number): (hold: Hold) => Steps<Outcome> {
+/**
+ * Puts right what this realm did to `key`, or to the folder `key` with names in it, by path after another one had made the
+ * names, `linkedAt` by the clock they share.
+ */
+function mending (key: string, { did, to, wroteAt }: Plain, linkedAt: number): (hold: Hold) => Steps<Outcome> {
   return function * (hold) {
     yield * begin(hold)
-    const entry = entryAt(key)
-    const id = bytesOf(entry)
-    if (entry === undefined || id === undefined) return {}
-    const at = yield * statOf(key)
-    if (at !== undefined) {
-      if ((did === 'wrote' || did === 'appended') && at.isFile && at.size > 0) yield * absorb(hold, key, id, did === 'appended' && wroteAt <= linkedAt)
-      return {}
+    for (const [name, entry] of [...liveEntries()].filter(([name]) => under(name, key))) {
+      const id = bytesOf(entry)
+      if (id === undefined) continue
+      const at = yield * statOf(name)
+      if (at !== undefined) {
+        if (!at.isFile || at.size === 0) continue
+        // Bytes this realm wrote before the name was made went to the hidden file with it: what is here is another's to put right.
+        if (did === 'appended') yield * absorb(hold, name, id, wroteAt === undefined || wroteAt <= linkedAt)
+        else if (did === 'wrote' && (wroteAt === undefined || wroteAt >= linkedAt)) yield * absorb(hold, name, id, false)
+        continue
+      }
+      const target = did === 'moved' && to !== undefined ? `${to}${name.slice(key.length)}` : undefined
+      const moved = target === undefined ? undefined : yield * statOf(target)
+      if (target === undefined || moved === undefined || !isEmptyFile(moved) || entryAt(target) !== undefined) {
+        bury(name)
+        continue
+      }
+      const changes = [setting(target, entry, usedNames()), removal(name, entry)]
+      yield * making(hold, changes, { op: 'check', keys: [], groups: [id] }, function * () {
+        for (const change of changes) yield * put(hold, change)
+      })
     }
-    const moved = did === 'moved' && to !== undefined ? yield * statOf(to) : undefined
-    if (moved === undefined || to === undefined || !isEmptyFile(moved) || entryAt(to) !== undefined) {
-      bury(key)
-      yield * clean(hold)
-      return {}
-    }
-    const changes = [setting(to, entry, usedNames()), removal(key, entry)]
-    yield * making(hold, changes, { op: 'check', keys: [], groups: [id] }, function * () {
-      for (const change of changes) yield * put(hold, change)
-    })
+    yield * clean(hold)
     return {}
   }
 }
@@ -522,11 +533,16 @@ export function absorbing (id: string, bytes: Uint8Array): (hold: Hold) => Steps
 
 onStore((notice) => {
   if (notice.kind !== 'links' || plain.size === 0) return
-  for (const key of notice.names) {
-    const what = plain.get(key)
-    if (what === undefined) continue
-    plain.delete(key)
-    change(['mending', key, what, notice.at]).catch(() => {})
+  for (const name of notice.names) {
+    for (let key = name; ; key = dirname(key)) {
+      const what = plain.get(key)
+      if (what !== undefined) {
+        plain.delete(key)
+        change(['mending', key, what, notice.at]).catch(() => {})
+        break
+      }
+      if (dirname(key) === key || dirname(key) === '.') break
+    }
   }
 })
 

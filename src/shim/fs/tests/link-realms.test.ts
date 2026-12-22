@@ -153,9 +153,9 @@ describe('two realms that have not told each other', () => {
 
   it('an append, a write and a removal by the one that does not know of the link reach the file it is', async () => {
     const { one, other, third } = await twoRealms()
-    // The site has a hard link since before both realms asked last.
+    // Both know that the site has a hard link, and of no other.
     one.linkSync('seed', 'seed2')
-    other.statSync('missing', { throwIfNoEntry: false })
+    other.statSync('seed2')
     one.writeFileSync('a', 'old')
     one.linkSync('a', 'b')
     other.appendFileSync('a', '+more')
@@ -181,7 +181,7 @@ describe('two realms that have not told each other', () => {
   it('a whole write to a name whose link and rename the writer did not know of goes to the file it was a name of', async () => {
     const { one, other, sync } = await twoRealms()
     one.linkSync('seed', 'seed2')
-    other.statSync('missing', { throwIfNoEntry: false })
+    other.statSync('seed2')
     one.writeFileSync('a', 'old')
     one.linkSync('a', 'b')
     const write = sync['writeFile'] as (path: string, data: string) => unknown
@@ -198,7 +198,7 @@ describe('two realms that have not told each other', () => {
   it('an empty file opened as a name, renamed before it is looked at again, is not the file that is written', async () => {
     const { one, other, sync } = await twoRealms()
     one.linkSync('seed', 'seed2')
-    other.statSync('missing', { throwIfNoEntry: false })
+    other.statSync('seed2')
     one.writeFileSync('a', 'old')
     one.linkSync('a', 'b')
     const open = sync['open'] as (...args: string[]) => unknown
@@ -217,7 +217,7 @@ describe('two realms that have not told each other', () => {
   it('rm -r by the one that knows no link in the folder leaves no entry and no hidden file', async () => {
     const { one, other, disk } = await twoRealms()
     one.linkSync('seed', 'seed2')
-    other.statSync('missing', { throwIfNoEntry: false })
+    other.statSync('seed2')
     one.mkdirSync('d')
     one.writeFileSync('d/a', 'bytes')
     one.linkSync('d/a', 'd/b')
@@ -243,6 +243,53 @@ describe('two realms that have not told each other', () => {
     other.appendFileSync('a', '+more')
     other.unlinkSync('r2')
     await expect.poll(() => [text(one, 'a'), text(one, 'b'), one.existsSync('r2'), one.statSync('r')?.nlink]).toEqual(['old+more', 'old+more', false, 1])
+  })
+
+  it('a folder with names in it that a realm moved or removed before it was told of the first hard link is put right as well', async () => {
+    const { fs: one } = await loadShim('worker')
+    vi.resetModules()
+    const other = await import('../fs.js')
+    for (const folder of ['m', 'r']) {
+      one.mkdirSync(folder)
+      one.writeFileSync(`${folder}/in`, `text of ${folder}`)
+    }
+    other.statSync('m')
+    for (const folder of ['m', 'r']) one.linkSync(`${folder}/in`, `${folder}-out`)
+    other.renameSync('m', 'n')
+    other.rmSync('r', { recursive: true })
+    await expect.poll(() => [text(one, 'n/in'), text(one, 'm-out'), one.statSync('m-out')?.nlink, text(one, 'r-out'), one.statSync('r-out')?.nlink, one.existsSync('m/in'), one.existsSync('r/in')])
+      .toEqual(['text of m', 'text of m', 2, 'text of r', 1, false, false])
+  })
+
+  // A Worker in synchronous code hears nothing: each answer from the realm that serves it says whether names share bytes (STORE_SHARED).
+  it.each<[string, (fs: Fs) => unknown, readonly unknown[]]>([
+    ['opens it to patch it', (fs) => { const fd = fs.openSync('d/a', 'r+'); fs.writeSync(fd, 'OLD', 0); fs.closeSync(fd) }, ['OLD text', 'OLD text', 2]],
+    ['appends to it', (fs) => { fs.appendFileSync('d/a', '+more') }, ['old text+more', 'old text+more', 2]],
+    ['writes it whole', (fs) => { fs.writeFileSync('d/a', 'new') }, ['new', 'new', 2]],
+    ['reads it', (fs) => fs.readFileSync('d/a', 'utf8'), ['old text', 'old text', 2, 'old text']],
+    ['removes it', (fs) => { fs.unlinkSync('d/a') }, ['ENOENT', 'old text', 1]],
+    ['renames it', (fs) => { fs.renameSync('d/a', 'd/c'); return look(fs as unknown as Real, 'd/c') }, ['ENOENT', 'old text', 2, 'old text']],
+    ['removes its folder', (fs) => { fs.rmSync('d', { recursive: true }) }, ['ENOENT', 'old text', 1]],
+    ['renames its folder', (fs) => { fs.renameSync('d', 'e'); return look(fs as unknown as Real, 'e/a') }, ['ENOENT', 'old text', 2, 'old text']]
+  ])('a realm that is told of the first hard link by the answer to its own call, which %s', async (_what, act, wanted) => {
+    vi.stubGlobal('BroadcastChannel', undefined)
+    const { fs: one, disk } = await loadShim('worker')
+    vi.resetModules()
+    const other = await import('../fs.js')
+    one.mkdirSync('d')
+    one.writeFileSync('d/a', 'old text')
+    expect(text(other, 'd/a')).toBe('old text')
+    one.linkSync('d/a', 'b')
+    let answered = false
+    const { orivon } = globalThis as unknown as { orivon: Record<symbol, unknown> }
+    Object.defineProperty(orivon, Symbol.for('orivon.storeShared'), { configurable: true, get: () => answered })
+    const twin = orivon[Symbol.for('orivon.synchronous')] as { fs: Record<string, (...args: unknown[]) => unknown> }
+    const { fs } = twin
+    twin.fs = Object.fromEntries(Object.entries(fs).map(([name, member]) => [name, (...args: unknown[]) => { try { return member(...args) } finally { answered = true } }]))
+    const came = act(other)
+    twin.fs = fs
+    expect([text(one, 'd/a'), text(one, 'b'), one.statSync('b')?.nlink, ...(came === undefined ? [] : [came])]).toEqual(wanted)
+    expect(hiddenFiles(disk)).toHaveLength(wanted[2] === 1 ? 0 : 1)
   })
 })
 

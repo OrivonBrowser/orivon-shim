@@ -27,8 +27,11 @@ interface Running { readonly number: number, readonly id: string, readonly over:
 
 const pause = async (ms: number): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, ms)) }
 
-/** `realm` gives the shim's `fs` as a realm that starts now has it. `globalThis.orivon` is the caller's to restore. */
-export async function runStress (ms: number, realm: () => Promise<LinkFs>): Promise<StressResult> {
+/**
+ * `realm` gives the shim's `fs` as a realm that starts now has it. `globalThis.orivon` is the caller's to restore. A `cold` run
+ * starts on a site that never made a hard link, in the one tab whose page uses the shim, with nobody killed: they make the first.
+ */
+export async function runStress (ms: number, realm: () => Promise<LinkFs>, cold = false): Promise<StressResult> {
   const disk = await createRealDiskFs()
   const scratch = mkdtempSync(join(tmpdir(), 'orivon-link-stress-'))
   const file = join(scratch, 'thread.mjs')
@@ -54,7 +57,7 @@ export async function runStress (ms: number, realm: () => Promise<LinkFs>): Prom
   for (let index = 0; index < DOCS; index++) {
     await fs.mkdir(`doc${String(index)}`)
     await fs.writeFile(doc(index, 'w'), freshDoc(index))
-    await fs.link(doc(index, 'w'), doc(index, 'keep-a'))
+    if (!cold) await fs.link(doc(index, 'w'), doc(index, 'keep-a'))
   }
   for (let slot = 0; slot < slots.length; slot++) {
     await fs.mkdir(`whole${String(slot)}`)
@@ -84,7 +87,7 @@ export async function runStress (ms: number, realm: () => Promise<LinkFs>): Prom
     port1.unref()
     running.set(slot, { number, id, over })
     const { slots: before, whole } = slots[slot] as Slot
-    return { start: { id, slot, until, inside, number, slots: [...before], whole }, ...kind, notes: port2 }
+    return { start: { id, slot, until, inside, number, slots: [...before], whole, ...(cold ? { cold: slot === 0 ? 'first' : 'later' } : {}) }, ...kind, notes: port2 }
   }
 
   const tabs: Worker[] = []
@@ -115,9 +118,9 @@ export async function runStress (ms: number, realm: () => Promise<LinkFs>): Prom
   const dead: Running[] = []
 
   startTab(0)
-  startTab(1)
+  if (!cold) startTab(1)
   let killed = 0
-  while (Date.now() < until - 4000) {
+  while (!cold && Date.now() < until - 4000) {
     await pause(300 + Math.random() * 900)
     const index = Math.random() < 0.5 ? 0 : 1
     const { threads } = TABS[index] as (typeof TABS)[number]

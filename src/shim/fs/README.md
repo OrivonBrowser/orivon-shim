@@ -208,7 +208,7 @@ bytes to the page, `streams.ts` can move onto the handle's streams with no app-f
 **Symbolic links are kept by the shim, one entry file each, and followed where a path is confined** (`links.ts`, `link-store.ts`, `paths.ts`; provisional). The same folder is the store of set times and modes and of hard links (next sections). `orivon.fs`
 has no `symlink`, `readlink` or link-aware `lstat`, and a library that makes a link and reads it back (a drive or sync library) needs
 all three. Real links through new `orivon.fs` members would settle it, and are a change to `src/contracts/`; until then nothing
-there changes, only the shim's `fs` and its WASI hosts, whose removals and renames go through it, see a link, and the disk holds an empty file.
+there changes, only the shim's `fs` sees a link, and a WASI program and the disk see an empty file.
 
 - *A link is two things:* a zero-length regular file at its path, and an entry file of its own in the folder `.orivon-shim-links/` at the
   app's root, `{"version":1,"path":"<path from the root>","target":"<target as written>"}`. The entry's name is the 16 lowercase hex digits of
@@ -349,8 +349,12 @@ a change to a file's names is several of its calls; its `rename` is atomic and h
   written beside it, and a file that went elsewhere is found. A removal or a rename asks by taking the token.
 - *A site that never made a hard link pays nothing for this*: its calls are the ones it always made, and only a change to a symbolic link takes the
   token. What a realm of it wrote, removed or renamed by path is remembered in memory, and put right when another realm says that it had made
-  the site's first hard link of that path before. Until that notice arrives (a thread in synchronous code hears nothing) such a realm can
-  read a name of that first link as an empty file; from then on every realm asks.
+  the site's first hard link of that path before. A Worker in synchronous code hears no such notice, so each answer from its page says whether
+  names share bytes (`STORE_SHARED`), and it looks again at what that very call met. From then on every realm asks. *Not covered:* until
+  the notice of the first one reaches another tab, milliseconds later unless that tab's page is in synchronous code, it can meet a name of
+  it as an empty file, and what it writes there through a descriptor it opened in that time stays there.
+- *A WASI program and an addon* reach the files through [`named-fs.ts`](named-fs.ts): the same removals, renames and checks, so a name leads them to
+  its bytes. A symbolic link stays an empty file to them, since following one could lead out of the folder the program was given.
 - *Not covered:* a program that reaches the files another way writes past the names, and a removal or rename it makes is found at the next
   change. The page's synchronous channel has no exclusive create, so there a name is looked at and then written.
 

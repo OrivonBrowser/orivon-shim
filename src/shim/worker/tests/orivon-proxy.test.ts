@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createOrivonClient } from '../orivon-client.js'
 import { type OrivonServer, type RunSpawnSync, serveOrivon } from '../orivon-server.js'
-import { CALL_BY, LATE, STORE_CHANGE, createChannelBuffer, decodeReply } from '../sync-channel.js'
+import { CALL_BY, LATE, STORE_CHANGE, STORE_SHARED, createChannelBuffer, decodeReply } from '../sync-channel.js'
 
 interface FakeHandle { id: string, closed: Promise<void>, close: () => Promise<void>, closedCount: () => number }
 
@@ -78,6 +78,27 @@ describe('a change to the store of links', () => {
       expect(await client[STORE_CHANGE]?.ask(['unlinking', 'a'])).toBeUndefined()
     } finally {
       if (before !== undefined) served[STORE_CHANGE] = before
+    }
+  })
+
+  it('that gives the site\'s files several names is told with the next answer, one that is an error too', async () => {
+    const page = globalThis as { [STORE_SHARED]?: () => boolean }
+    const before = page[STORE_SHARED]
+    try {
+      for (const member of ['stat', 'missing'] as const) {
+        const client = connect({ fs: { stat: async () => 1 } })
+        const shared = (): unknown => (client as unknown as Record<symbol, unknown>)[STORE_SHARED]
+        page[STORE_SHARED] = () => false
+        await client.fs.stat('a')
+        expect(shared()).toBe(false)
+        page[STORE_SHARED] = () => true
+        await client.fs[member]('a').catch(() => {})
+        expect(shared()).toBe(true)
+        await server?.dispose()
+      }
+    } finally {
+      if (before === undefined) delete page[STORE_SHARED]
+      else page[STORE_SHARED] = before
     }
   })
 })

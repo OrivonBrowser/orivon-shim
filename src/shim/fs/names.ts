@@ -68,8 +68,9 @@ export async function removeOne (confined: string, call: FsCall, plainly: () => 
     await changeFor(call, ['unlinking', key])
     return
   }
+  const knew = isShared()
   await plainly()
-  didPlainly(key, 'removed')
+  if (didPlainly(key, 'removed') && !knew) await changeFor(call, ['mending', key, { did: 'removed' }, 0])
 }
 
 export function removeOneSync (api: string, confined: string, call: FsCall, plainly: () => void): void {
@@ -78,8 +79,9 @@ export function removeOneSync (api: string, confined: string, call: FsCall, plai
     changeForSync(api, call, ['unlinking', key])
     return
   }
+  const knew = isShared()
   plainly()
-  didPlainly(key, 'removed')
+  if (didPlainly(key, 'removed') && !knew) changeForSync(api, call, ['mending', key, { did: 'removed' }, 0])
 }
 
 /** Removes `confined` and everything in it: with a link in it, out of its place in one step and then for good. */
@@ -90,8 +92,9 @@ export async function removeTree (confined: string, call: FsCall, plainly: () =>
     if (trash !== undefined) await guarded(async () => { await getOrivon().fs.rm(trash, { recursive: true }) }).catch(() => {})
     if (done === true) return
   }
+  const knew = isShared()
   await plainly()
-  didPlainly(key, 'removed')
+  if (didPlainly(key, 'removed') && !knew) await changeFor(call, ['mending', key, { did: 'removed' }, 0])
 }
 
 export function removeTreeSync (api: string, confined: string, call: FsCall, plainly: () => void): void {
@@ -103,8 +106,9 @@ export function removeTreeSync (api: string, confined: string, call: FsCall, pla
     }
     if (done === true) return
   }
+  const knew = isShared()
   plainly()
-  didPlainly(key, 'removed')
+  if (didPlainly(key, 'removed') && !knew) changeForSync(api, call, ['mending', key, { did: 'removed' }, 0])
 }
 
 /** Renames `from` to `to`; `false` when both are names of one file, which Node leaves as they are. */
@@ -113,8 +117,9 @@ export async function renameOne (from: string, to: string, call: FsCall, plainly
   if (isShared() || touchesLinks(source) || touchesLinks(target)) {
     return (await changeFor(call, ['renaming', source, target])).same !== true
   }
+  const knew = isShared()
   await plainly()
-  didPlainly(source, 'moved', target)
+  if (didPlainly(source, 'moved', target) && !knew) await changeFor(call, ['mending', source, { did: 'moved', to: target }, 0])
   return true
 }
 
@@ -123,8 +128,9 @@ export function renameOneSync (api: string, from: string, to: string, call: FsCa
   if (isShared() || touchesLinks(source) || touchesLinks(target)) {
     return changeForSync(api, call, ['renaming', source, target]).same !== true
   }
+  const knew = isShared()
   plainly()
-  didPlainly(source, 'moved', target)
+  if (didPlainly(source, 'moved', target) && !knew) changeForSync(api, call, ['mending', source, { did: 'moved', to: target }, 0])
   return true
 }
 

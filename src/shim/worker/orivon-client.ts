@@ -7,7 +7,7 @@
 
 import type { CallBody, HandleDescriptor, Request, ServerMessage } from './orivon-server.js'
 import type { WireError } from './protocol.js'
-import { CALL_BY, SPAWN_SYNC, STORE_CHANGE, SYNCHRONOUS, type StoreChanger, awaitReply, createChannelBuffer, decodeReply, hasSharedMemory } from './sync-channel.js'
+import { CALL_BY, SPAWN_SYNC, STORE_CHANGE, STORE_SHARED, SYNCHRONOUS, type StoreChanger, awaitReply, createChannelBuffer, decodeReply, hasSharedMemory } from './sync-channel.js'
 
 interface Pending { resolve: (value: unknown) => void, reject: (error: unknown) => void }
 
@@ -43,6 +43,9 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
   let nextId = 1
 
   const send = (request: Request): void => { port.postMessage(request) }
+
+  /** A reply said that files of the site have several names (STORE_SHARED). */
+  let shared = false
 
   /** The time after which the calls started now must not be made (CALL_BY). */
   let limit: number | undefined
@@ -116,6 +119,7 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
       else if (message.done === true) { controller?.close(); streams.delete(message.stream) }
       else controller?.enqueue(decode(message.chunk))
     } else {
+      if (message.shared === true) shared = true
       const waiter = pending.get(message.id)
       pending.delete(message.id)
       if (message.ok) waiter?.resolve(decode(message.value))
@@ -133,6 +137,7 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
     const buffer = channel
     const reply = decodeReply(awaitReply(buffer, () => { send({ ...timed(body), id: nextId++, sync: true }) }, () => { send({ syncMore: true }) })) as ServerMessage
     if (!('id' in reply)) throw new TypeError('a synchronous call was answered with something other than its reply')
+    if (reply.shared === true) shared = true
     if (!reply.ok) throw toError(reply.error)
     return decodeSync(reply.value)
   }
@@ -168,7 +173,9 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
     if (name === 'fs' && member === 'readFileSync') return synchronous === undefined ? syncUnavailable : (path: string) => callSync({ path: ['fs', 'readFile'], args: [path] })
     if (name === 'net' && (member === 'connect' || member === 'connectSecure')) return async (opts: unknown) => await callAbandonable([name, member], opts)
     return async (...args: unknown[]) => await call({ path: [name, member], args })
-  }, new Map<symbol, unknown>([[SYNCHRONOUS, synchronous], [SPAWN_SYNC, spawnSync], [CALL_BY, callBy], [STORE_CHANGE, storeChange]]))
+  }, new Map<symbol, () => unknown>([
+    [SYNCHRONOUS, () => synchronous], [SPAWN_SYNC, () => spawnSync], [CALL_BY, () => callBy], [STORE_CHANGE, () => storeChange], [STORE_SHARED, () => shared]
+  ]))
 }
 
 /**
@@ -187,14 +194,14 @@ function ownFromGet (read: (key: string) => unknown): Pick<ProxyHandler<object>,
 }
 
 /** An orivon-shaped object whose every `orivon.<name>.<member>` is `method(name, member)`; `beside` is what it answers for a symbol. */
-function namespaces (method: (name: string, member: string) => unknown, beside?: ReadonlyMap<symbol, unknown>): Record<string, unknown> {
+function namespaces (method: (name: string, member: string) => unknown, beside?: ReadonlyMap<symbol, () => unknown>): Record<string, unknown> {
   const namespace = (name: string): object => {
     // Never a thenable, a primitive or anything awaited by accident.
     const member = (key: string | symbol): unknown => typeof key !== 'string' || key === 'then' ? undefined : method(name, key)
     return new Proxy({}, { get: (_target, key) => member(key), ...ownFromGet(member) })
   }
   const top = (name: string | symbol): unknown => {
-    if (typeof name === 'symbol') return beside?.get(name)
+    if (typeof name === 'symbol') return beside?.get(name)?.()
     if (name === 'then') return undefined
     if (name === 'version') return 0
     return namespace(name)

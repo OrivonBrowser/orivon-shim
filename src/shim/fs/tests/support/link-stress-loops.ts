@@ -96,6 +96,8 @@ export interface Thread {
   /** What the slot's thread before this one was answered. */
   readonly slots: readonly number[]
   readonly whole: number
+  /** The documents start with one name each on a site that made no hard link yet, and the thread told `first` makes the other. */
+  readonly cold?: 'first' | 'later'
 }
 
 const code = (error: unknown): string => String((error as { code?: unknown }).code ?? error)
@@ -160,7 +162,7 @@ export async function stress (calls: Calls, thread: Thread, tell: (note: Note) =
       for (let tries = 0; tries < 60; tries++) {
         if (await read(index, 'keep-a') === 'ok' || await read(index, 'keep-b') === 'ok') return
       }
-      wrong(`${doc(index, 'keep-a')} and keep-b are both gone`)
+      if (thread.cold === undefined) wrong(`${doc(index, 'keep-a')} and keep-b are both gone`)
     },
     append: async () => {
       const index = Math.floor(Math.random() * DOCS)
@@ -249,6 +251,9 @@ export async function stress (calls: Calls, thread: Thread, tell: (note: Note) =
   }
 
   await outcome('mine', async () => { await calls.write(`mine/${id}`, id) }, [])
+  if (thread.cold === 'first') {
+    for (let index = 0; index < DOCS; index++) await outcome('first link', async () => { await calls.link(doc(index, 'w'), doc(index, 'keep-a')) }, [])
+  }
   const acts = Object.values(ACTS)
   while (Date.now() < until) await pick(acts)()
   tell({ did })

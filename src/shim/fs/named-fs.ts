@@ -5,7 +5,7 @@
 
 import type { FileHandle, FileStat } from '../../contracts/handles.js'
 import type { Orivon } from '../../contracts/capability-api.js'
-import { entryAt, isEmptyFile, isHidden, isShared, keyOf, loadTable, loadTableSync, refresh, refreshSync } from './links.js'
+import { entryAt, isEmptyFile, isHidden, isShared, keyOf, loadTable, loadTableSync, refresh, refreshSync, tableVersion, wasNameSince } from './links.js'
 import { isAbandoned, againFlags, removeOne, removeOneSync, removeTree, removeTreeSync, renameOne, renameOneSync, ROUNDS } from './names.js'
 import { flushRecords, flushRecordsSync, loadRecords } from './records.js'
 import { dropTimesUnder, moveTimes } from './times.js'
@@ -51,6 +51,7 @@ function leadingSync (path: string): string {
 /** `run` where `path` leads, again where it holds nothing or is missing and a change of the store since says it leads elsewhere. `drop` lets go of what the first run opened. */
 async function atName<T> (path: string, run: (at: string, again: boolean) => Promise<T>, isEmpty: (value: T) => Promise<boolean>, drop: (value: T, at: string) => Promise<void>): Promise<T> {
   for (let at = await leading(path), round = 0; ; round += 1) {
+    const since = tableVersion()
     let value: { readonly made: T } | undefined
     let failure: unknown
     try {
@@ -62,7 +63,7 @@ async function atName<T> (path: string, run: (at: string, again: boolean) => Pro
     if (asks) {
       await refresh()
       const now = await leading(path)
-      if (now !== at) {
+      if (now !== at || wasNameSince(keyOf(at), since)) {
         if (value !== undefined) await drop(value.made, at)
         at = now
         continue
@@ -75,6 +76,7 @@ async function atName<T> (path: string, run: (at: string, again: boolean) => Pro
 
 function atNameSync<T> (path: string, run: (at: string, again: boolean) => T, isEmpty: (value: T) => boolean, drop: (value: T, at: string) => void): T {
   for (let at = leadingSync(path), round = 0; ; round += 1) {
+    const since = tableVersion()
     let value: { readonly made: T } | undefined
     let failure: unknown
     try {
@@ -86,7 +88,7 @@ function atNameSync<T> (path: string, run: (at: string, again: boolean) => T, is
     if (asks) {
       refreshSync()
       const now = leadingSync(path)
-      if (now !== at) {
+      if (now !== at || wasNameSince(keyOf(at), since)) {
         if (value !== undefined) drop(value.made, at)
         at = now
         continue

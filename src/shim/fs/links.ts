@@ -21,6 +21,8 @@ import { isEntryName, listStore, listStoreSync, readEntry, readEntrySync, type L
 import { linkOfChange, LOCK_NAME, lockIsThere, stateNow, stateNowSync, type Change, type State } from './link-lock.js'
 import { renameOpenFiles } from './open-files.js'
 import { trySyncFs, type SyncOrivonFs } from './sync-orivon.js'
+import { getOrivon } from '../orivon-global.js'
+import { STORE_SHARED } from '../worker/sync-channel.js'
 
 /** Node's own bound on the links one path may pass through (Linux's). */
 const MAX_FOLLOWED = 40
@@ -68,7 +70,23 @@ export function namesOf (id: string): string[] {
 }
 
 /** Whether this realm must ask before it trusts what it holds: the site has made a hard link. */
-export const isShared = (): boolean => shared
+export function isShared (): boolean {
+  if (!shared && (getOrivon() as { [STORE_SHARED]?: boolean })[STORE_SHARED] === true) {
+    lockIsThere()
+    shared = true
+    behind = true
+  }
+  return shared
+}
+
+/** The store is in `state`, which this realm's own change is about to leave: it asks from now on where names share bytes. */
+export function heardOf (state: State): void {
+  lockIsThere()
+  shared ||= state.hard
+}
+
+/** What this realm tells the Workers it serves, with each answer. */
+;(globalThis as { [STORE_SHARED]?: () => boolean })[STORE_SHARED] = isShared
 
 function touched (): void {
   version += 1
@@ -141,8 +159,7 @@ export function advance (state: State): boolean {
 
 /** Another realm made this one's change and left the store in `state`; `false` when the entries have to be read again. */
 export function arrived (state: State): boolean {
-  lockIsThere()
-  shared ||= state.hard
+  heardOf(state)
   const caughtUp = advance(state)
   behind = !caughtUp
   return caughtUp
@@ -341,7 +358,7 @@ function remember (key: string): void {
 }
 
 /** Whether an empty file at `key` needs no question: a site with no hard link is asked once for each path until its links change. */
-const settled = (key: string): boolean => !shared && (entries.has(key) || seenPlain.has(key))
+const settled = (key: string): boolean => !isShared() && (entries.has(key) || seenPlain.has(key))
 
 /**
  * The target of the link whose file at `key` has this `stat`, or `undefined` when it is not one. An entry for a path whose
@@ -373,7 +390,7 @@ async function learn (key: string): Promise<void> {
   try {
     await refresh()
   } catch (error) {
-    if (shared) throw error
+    if (isShared()) throw error
   }
   remember(key)
 }
@@ -382,7 +399,7 @@ function learnSync (key: string): void {
   try {
     refreshSync()
   } catch (error) {
-    if (shared) throw error
+    if (isShared()) throw error
   }
   remember(key)
 }
@@ -393,15 +410,15 @@ function learnSync (key: string): void {
  * links change on a site with no hard link, every time on one that has.
  */
 export async function learnLinks (key: string): Promise<boolean> {
-  if (!shared && seenPlain.has(key)) return false
+  if (!isShared() && seenPlain.has(key)) return false
   await learn(key)
-  return entries.size > 0 || shared
+  return entries.size > 0 || isShared()
 }
 
 export function learnLinksSync (key: string): boolean {
-  if (!shared && seenPlain.has(key)) return false
+  if (!isShared() && seenPlain.has(key)) return false
   learnSync(key)
-  return entries.size > 0 || shared
+  return entries.size > 0 || isShared()
 }
 
 /** A path's file is gone: its symbolic link's entry need not be kept. */

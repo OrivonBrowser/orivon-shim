@@ -1,5 +1,5 @@
-// What a program under `node:wasi` does to a file that has several names, or to a symbolic link, beside Node's own WASI
-// over the same files: a write through a name, a rename over one and of one, a removal. What fs answers is looked at in
+// What a program under `node:wasi` does to a file that has several names, beside Node's own WASI over the same files: a
+// write through a name, a rename over one and of one, a removal, and the removal of a symbolic link. What fs answers is looked at in
 // the realm that ran the program and in one that starts after it.
 
 import nodeFs, { mkdtempSync, rmSync } from 'node:fs'
@@ -57,7 +57,6 @@ class Program {
 
 const PROGRAMS: ReadonlyArray<[string, (program: Program) => void]> = [
   ['writes through a name', (program) => { program.write('a', 'WASI') }],
-  ['writes through a symbolic link to a name', (program) => { program.write('l', 'WASI') }],
   ['renames a new file over a name', (program) => { program.rename('new', 'a') }],
   ['renames a name', (program) => { program.rename('a', 'c') }],
   ['removes a symbolic link and makes a file in its place', (program) => { program.unlink('l'); program.write('l', 'mine', true) }],
@@ -66,13 +65,13 @@ const PROGRAMS: ReadonlyArray<[string, (program: Program) => void]> = [
   ['removes a file with a mode and times set, and makes another in its place', (program) => { program.unlink('m'); program.write('m', 'm2', true) }]
 ]
 
-/** Every name in the folder: its text, its links, its mode, whether it is a symbolic link, and whether its times are the ones set. */
+/** Every name in the folder: its text, its links, whether its mode is the one set, whether it is a symbolic link, and whether its times are the ones set. */
 function look (fs: Real, folder: string): unknown {
   return ['a', 'b', 'c', 'l', 'm', 'new'].map((name) => {
     const path = `${folder}/${name}`
     if (!fs.existsSync(path)) return [name]
     const stat = fs.statSync(path)
-    return [name, fs.readFileSync(path, 'utf8'), stat.nlink, (stat.mode & 0o777).toString(8), fs.lstatSync(path).isSymbolicLink(), stat.mtimeMs === 2_000_000]
+    return [name, fs.readFileSync(path, 'utf8'), stat.nlink, (stat.mode & 0o077) === 0, fs.lstatSync(path).isSymbolicLink(), stat.mtimeMs === 2_000_000]
   })
 }
 

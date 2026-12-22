@@ -32,6 +32,13 @@ export const LATE = 'late'
  */
 export const STORE_CHANGE = Symbol.for('orivon.storeChange')
 
+/**
+ * Whether files of the site have several names (fs/links.ts). The serving realm's `globalThis` holds the function that says
+ * so, each reply to a Worker carries it once it is true, and the Worker's orivon answers it here: a thread in synchronous
+ * code hears no message, and learns it with the answer to its next call.
+ */
+export const STORE_SHARED = Symbol.for('orivon.storeShared')
+
 /** Answers `undefined` where the serving realm cannot make the change. */
 export interface StoreChanger {
   readonly ask: (order: unknown) => Promise<unknown>

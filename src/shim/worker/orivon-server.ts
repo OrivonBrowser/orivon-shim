@@ -10,7 +10,7 @@
 // marked `sync` is answered through sync-channel.ts instead of a message.
 
 import { type WireError, toWireError } from './protocol.js'
-import { CALL_BY, LATE, ReplyWriter, STORE_CHANGE, encodeReply } from './sync-channel.js'
+import { CALL_BY, LATE, ReplyWriter, STORE_CHANGE, STORE_SHARED, encodeReply } from './sync-channel.js'
 
 /** Streams whose chunks are handles, which structured clone cannot carry. */
 const HANDLE_STREAMS = new Set(['connections'])
@@ -65,8 +65,9 @@ export interface HandleDescriptor {
 }
 
 export type ServerMessage =
-  | { readonly id: number, readonly ok: true, readonly value: unknown }
-  | { readonly id: number, readonly ok: false, readonly error: WireError & { readonly platformCode?: string } }
+  /** `shared`: STORE_SHARED (sync-channel.ts). */
+  | { readonly id: number, readonly ok: true, readonly value: unknown, readonly shared?: true }
+  | { readonly id: number, readonly ok: false, readonly error: WireError & { readonly platformCode?: string }, readonly shared?: true }
   | { readonly closed: number, readonly error?: WireError & { readonly platformCode?: string } }
   | { readonly stream: number, readonly chunk?: unknown, readonly done?: true, readonly error?: WireError & { readonly platformCode?: string } }
 
@@ -113,6 +114,8 @@ const FALLBACK_REPLY_ERROR: WireError = { name: 'OrivonShimError', message: 'the
 function notSynchronous (): Error {
   return Object.assign(new Error('a stream cannot be returned by a synchronous call'), { name: 'OrivonShimError', reason: 'not-applicable' })
 }
+
+const sharing = (): { shared?: true } => (globalThis as { [STORE_SHARED]?: () => boolean })[STORE_SHARED]?.() === true ? { shared: true } : {}
 
 function isPlainData (value: unknown): boolean {
   return typeof value !== 'object' || value === null || ArrayBuffer.isView(value) || value instanceof ArrayBuffer
@@ -298,9 +301,9 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
         throw notSynchronous()
       }
       carried = value
-      reply = { id: request.id, ok: true, value: encode(value, transfer) }
+      reply = { id: request.id, ok: true, value: encode(value, transfer), ...sharing() }
     } catch (error) {
-      reply = { id: request.id, ok: false, error: wireErrorOf(error) }
+      reply = { id: request.id, ok: false, error: wireErrorOf(error), ...sharing() }
     }
     if (sync) {
       // Released at most once, and only for a SUCCESSFUL reply: whichever of encodeSync's own
