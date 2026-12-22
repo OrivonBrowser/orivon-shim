@@ -18,6 +18,8 @@ import { WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from '../worker/symb
 import { nodeModule } from './module-proxy.js'
 import { moveMessagePortToContext } from './vm-port.js'
 import { lockManager } from './worker-locks.js'
+// The page's `BroadcastChannel`, which this module's extends, gets Node's `ref` and `unref`.
+import '../node-globals/ports.js'
 
 const registered = (globalThis as unknown as Record<symbol, WorkerThreadsGlobals | undefined>)[WORKER_THREADS_SYMBOL]
 // The copy the runtime imports for a run-time `require`, ahead of the thread's own module, leaves the thread's ports to

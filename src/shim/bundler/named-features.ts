@@ -14,7 +14,13 @@ export const FEATURE_MODULES = {
   'orivon-node-shim/fs': 'fs/fs.ts',
   'orivon-node-shim/util': 'polyfills/util.ts',
   'orivon-node-shim/process-bindings': 'polyfills/process-bindings.ts',
-  'orivon-node-shim/event-target-listeners': 'polyfills/event-target-listeners.ts'
+  'orivon-node-shim/event-target-listeners': 'polyfills/event-target-listeners.ts',
+  'orivon-node-shim/global-ports': 'node-globals/ports.ts',
+  'orivon-node-shim/global-stream-from': 'node-globals/stream-from.ts',
+  'orivon-node-shim/global-timer-promises': 'node-globals/timer-promises.ts',
+  'orivon-node-shim/global-performance': 'node-globals/performance.ts',
+  'orivon-node-shim/global-console': 'node-globals/console.ts',
+  'orivon-node-shim/global-compression': 'node-globals/compression.ts'
 } as const
 
 interface Feature {
@@ -30,7 +36,13 @@ const FEATURES: readonly Feature[] = [
   { words: [/\bdlopen\b/], modules: ['orivon-node-shim/addon'] },
   { words: [/\bloadEnvFile\b/], modules: ['orivon-node-shim/fs', 'orivon-node-shim/util'] },
   { words: [/\bprocess(?:(?:\?\.|\.)binding\b|(?:\?\.)?\[\s*(['"`])binding\1\s*\])/], modules: ['orivon-node-shim/process-bindings'] },
-  { words: [/\bgetEventListeners\b/], modules: ['orivon-node-shim/event-target-listeners'], inShared: true }
+  { words: [/\bgetEventListeners\b/], modules: ['orivon-node-shim/event-target-listeners'], inShared: true },
+  // Node's globals that a page's lack a member of (node-globals/). A shared runtime carries `perf_hooks` and `console`.
+  { words: [/\b(?:MessageChannel|MessagePort|BroadcastChannel)\b/], modules: ['orivon-node-shim/global-ports'], inShared: true },
+  { words: [/\bReadableStream\s*(?:\??\.\s*from\b|\[\s*['"`]from['"`]\s*\])/], modules: ['orivon-node-shim/global-stream-from'], inShared: true },
+  { words: [/\bpromisify\b/, /\bset(?:Timeout|Immediate)\b/], modules: ['orivon-node-shim/global-timer-promises'], inShared: true },
+  { words: [/\bperformance\s*\??\.\s*(?:timerify|eventLoopUtilization|nodeTiming|markResourceTiming)\b/], modules: ['orivon-node-shim/global-performance'] },
+  { words: [/\bconsole\s*\??\.\s*Console\b/], modules: ['orivon-node-shim/global-console'] }
 ]
 
 const wanted = (source: string, shared: boolean): readonly (keyof typeof FEATURE_MODULES)[] =>

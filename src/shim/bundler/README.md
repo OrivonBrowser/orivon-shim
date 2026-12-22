@@ -69,6 +69,10 @@ The site's manifest lists each in `assets`. `orivon-shim-sync-agent.js` is the h
 page's cap ([`../fs/README.md`](../fs/README.md), "Large files on the page"). A file of the program that names
 `loadEnvFile` is given `fs` and `util` (`named-features.ts`).
 
+A file that names a member Node has on a global and a page lacks is given it ([`../node-globals/`](../node-globals/)):
+`named-features.ts` imports the file that adds it, and `global-bindings.ts`, in a file that names `brotli`, binds
+`CompressionStream` and `DecompressionStream` to classes that take it.
+
 
 A bundle split into chunks needs the file beside the chunk that holds the engine; a single-file
 bundle needs it beside that file. `loadSqliteEngine({ wasmBinary })` in a ready module of the app's
