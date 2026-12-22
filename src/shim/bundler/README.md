@@ -210,10 +210,8 @@ given, evaluated when the module starts: the bundle holds no app path.
 
 Which names a module reads is esbuild's own answer (a `transform` of the file with a `define` for each name, which
 replaces a name only where nothing binds it): a module that declares `__dirname` itself keeps its own, and a
-parameter of that name is left alone. This is the plugin's one `onLoad` for files outside the package, registered only
-with this option. It takes a file only when the file reads one of the two names, hands it on with the loader the
-build gives its extension, and leaves every other file to the build, so a port's own `onLoad` listed after the plugin
-still gets those.
+parameter of that name is left alone. It is a step of the one pass over the app's sources
+([`source-pass.ts`](source-pass.ts)).
 
 **`standIns`: a package's missing module throws when required, and is listed.** An unmapped builtin, or a `.node`
 file, that a file below a `node_modules` folder imports resolves to a module that throws by name:
@@ -227,6 +225,32 @@ found). The array is emptied when a build starts and sorted by file and line whe
 stand-ins of the build that ran last. In the port's own files nothing changes: an unmapped builtin is the error
 above, in the same words, and a `.node` file is esbuild's own error. An addon a package finds by a computed path
 (`bindings`, `node-gyp-build`) is never seen by a build, and is not listed.
+
+### The program knows its own name
+
+With every option, and with none, a bundle gives a program the names Node gives it
+([`program-identity.ts`](program-identity.ts); a `role: 'preload'` bundle is left out). A module's file is its place
+below `appRoot` (the build's working folder where left out) under `/orivon/app`, or the values of `dirname` where that
+is set:
+
+- The entry point sets `process.argv[1]` to its file before the first module runs, and `argv[0]` to `execPath`
+  (`/usr/local/bin/node` where that is empty). The first bundle of a realm names the program. It also remembers where
+  its script is served, so `fork(process.argv[1])`, `new Worker(__filename)` and `cluster.fork()` load that script.
+- `import.meta.filename`, `dirname` and `main`, and `require.main`, answer for the module, `require.main === module`
+  being true in the entry point only.
+- `import.meta.url` reads as the module's `file:` URL where `fileURLToPath` or `createRequire` is given it, where it
+  stands beside `pathToFileURL` or `process.argv` in a comparison, and in `fileURLToPath(new URL('.', import.meta.url))`.
+  Everywhere else it is left, so `new URL('./asset', import.meta.url)` names the served asset. At run time,
+  `fileURLToPath` and `createRequire` read an address of the page's own origin as the file at its path below
+  `/orivon/app`.
+- `createRequire(import.meta.url)` called with one string, directly or through the constant that holds it, is a
+  bundled `require`. A request the build cannot resolve stays a call at run time.
+- A file that reads `console.Console` loads the `console` module, which puts the class on the global console.
+
+The step reads the text with comments and strings blanked ([`source-mask.ts`](source-mask.ts)), and moves no line. It
+takes a file only when it changes it, so a port's own `onLoad` listed after the plugin does not get a file the step
+changed. A build with one entry point names it through esbuild's `inject` and leaves the entry file alone; with
+several, each entry file is one the step changes.
 
 ### The shared runtime
 

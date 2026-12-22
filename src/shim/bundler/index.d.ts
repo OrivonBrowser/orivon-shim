@@ -50,7 +50,7 @@ export interface StandIn {
     /** The line of `file` that first names it, from 1; 0 where it was not found. */
     readonly line: number;
 }
-/** Every option is off where it is left out: the plugin made with none resolves and loads exactly what it did before it had any (README.md, "Options"). */
+/** Every option is off where it is left out; README.md says what each is for, and what the plugin does with none. */
 export interface ShimPluginOptions {
     /**
      * `'bundled'`, the default: the shim's modules are in the bundle. `'shared'`: the bundle holds none of them. Each
