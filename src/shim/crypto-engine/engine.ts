@@ -34,6 +34,7 @@ export interface OpensslError {
 }
 
 const ERROR_ROOM = 1024
+const SCRATCH_MOST = 1 << 17
 /** `__WASI_ERRNO_BADF`: the library has no file to open, read or write here. */
 const BADF = 8
 
@@ -111,17 +112,22 @@ export class CipherContext {
    * length a counter-with-CBC-MAC message is told to be before its associated data.
    */
   update (input: Uint8Array | number, output: boolean): { result: number, bytes: Uint8Array, length: number } {
-    const length = typeof input === 'number' ? input : input.length
+    const declared = typeof input === 'number'
+    const length = declared ? input : input.length
+    const taken = declared ? 0 : length
     // Padded or wrapped output is at most two blocks longer than what went in.
     const room = output ? length + 64 : 0
     const { engine } = this
-    return engine.withBytes([typeof input === 'number' ? new Uint8Array(0) : input], ([at]) => engine.withRoom(room + 4, (out) => {
-      const lengthAt = out + room
-      engine.view().setInt32(lengthAt, 0, true)
-      const result = engine.exports.orv_update(this.pointer, output ? out : 0, lengthAt, typeof input === 'number' ? 0 : at!, length)
-      const made = engine.view().getInt32(lengthAt, true)
+    return engine.withScratch(4 + taken + room, (at) => {
+      const from = at + 4
+      const out = from + taken
+      if (!declared) engine.heap().set(input, from)
+      engine.view().setInt32(at, 0, true)
+      // An empty piece still has an address: none is what declares a length.
+      const result = engine.exports.orv_update(this.pointer, output ? out : 0, at, declared ? 0 : from, length)
+      const made = engine.view().getInt32(at, true)
       return { result, length: made, bytes: output && made > 0 ? engine.copy(out, Math.min(made, room)) : new Uint8Array(0) }
-    }))
+    })
   }
 
   final (): { ok: boolean, bytes: Uint8Array } {
@@ -167,22 +173,58 @@ function ascii (text: string): Uint8Array {
 
 /** An instantiated engine. */
 export class CryptoEngine {
+  #heap: Uint8Array | undefined
+  #view: DataView | undefined
+  /** Room kept for `update`, so a small piece costs no allocation. */
+  #scratch = 0
+  #scratchRoom = 0
+
   constructor (readonly exports: CryptoExports) {
     exports._initialize()
   }
 
+  /** The module's memory as bytes. Taken again after a call into the module: a call may grow the memory. */
+  heap (): Uint8Array {
+    const { buffer } = this.exports.memory
+    if (this.#heap === undefined || this.#heap.buffer !== buffer) this.#heap = new Uint8Array(buffer)
+    return this.#heap
+  }
+
   view (): DataView {
-    return new DataView(this.exports.memory.buffer)
+    const { buffer } = this.exports.memory
+    if (this.#view === undefined || this.#view.buffer !== buffer) this.#view = new DataView(buffer)
+    return this.#view
   }
 
   copy (pointer: number, length: number): Uint8Array {
-    return new Uint8Array(this.exports.memory.buffer, pointer, length).slice()
+    return this.heap().slice(pointer, pointer + length)
+  }
+
+  /** `use` with `length` bytes of the module's memory that are kept for the next call, wiped after each. */
+  withScratch<T> (length: number, use: (pointer: number) => T): T {
+    // A large piece takes room of its own, so the module does not keep it.
+    if (length > SCRATCH_MOST) return this.withRoom(length, use)
+    if (length > this.#scratchRoom) {
+      if (this.#scratch !== 0) this.exports.orv_release(this.#scratch, this.#scratchRoom)
+      this.#scratchRoom = Math.max(length, 4096)
+      this.#scratch = this.alloc(this.#scratchRoom)
+    }
+    try {
+      return use(this.#scratch)
+    } finally {
+      this.heap().fill(0, this.#scratch, this.#scratch + length)
+    }
+  }
+
+  private alloc (length: number): number {
+    const pointer = this.exports.orv_malloc(length) >>> 0
+    if (pointer === 0) throw new RangeError(`Array buffer allocation failed: the cipher engine has no room for ${String(length)} bytes`)
+    return pointer
   }
 
   /** `use` with `length` bytes of the module's memory, wiped and given back after. */
   withRoom<T> (length: number, use: (pointer: number) => T): T {
-    const pointer = this.exports.orv_malloc(length) >>> 0
-    if (pointer === 0) throw new RangeError(`Array buffer allocation failed: the cipher engine has no room for ${String(length)} bytes`)
+    const pointer = this.alloc(length)
     try {
       return use(pointer)
     } finally {
@@ -197,7 +239,7 @@ export class CryptoEngine {
       const piece = pieces[at]
       if (piece === undefined) return use(pointers)
       return this.withRoom(piece.length, (pointer) => {
-        new Uint8Array(this.exports.memory.buffer, pointer, piece.length).set(piece)
+        this.heap().set(piece, pointer)
         pointers.push(pointer)
         return next(at + 1)
       })

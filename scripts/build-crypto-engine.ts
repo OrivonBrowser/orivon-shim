@@ -33,7 +33,7 @@ export const CONFIGURE_OPTIONS = [
   'linux-generic32', 'no-asm', 'no-threads', 'no-shared', 'no-dso', 'no-sock', 'no-tests', 'no-ui-console', 'no-afalgeng',
   'no-engine', 'no-module', 'no-async', 'no-apps', 'no-docs', 'no-comp', 'no-secure-memory', 'no-quic', 'no-legacy',
   'no-autoload-config', 'no-posix-io', 'no-atexit', 'no-ec', 'no-dh', 'no-dsa', 'no-ml-dsa', 'no-ml-kem', 'no-slh-dsa',
-  'no-cmp', 'no-cms', 'no-ct', 'no-ocsp', 'no-ts', 'no-srp', '--with-rand-seed=getrandom', '-Os',
+  'no-cmp', 'no-cms', 'no-ct', 'no-ocsp', 'no-ts', 'no-srp', '--with-rand-seed=getrandom', '-O3',
   '-D_WASI_EMULATED_SIGNAL', '-D_WASI_EMULATED_PROCESS_CLOCKS', '-D_WASI_EMULATED_GETPID', '-DNO_SYSLOG'
 ] as const
 
@@ -84,7 +84,7 @@ export async function buildCryptoEngine (source?: string): Promise<BuiltEngine> 
     const out = join(scratch, 'crypto.wasm')
     run(join(sdk, 'bin', 'clang'), [
       `-ffile-prefix-map=${scratch}=.`, `-ffile-prefix-map=${fileURLToPath(new URL('..', import.meta.url))}=`,
-      '--target=wasm32-wasip1', '-mexec-model=reactor', '-Os', '-DNDEBUG',
+      '--target=wasm32-wasip1', '-mexec-model=reactor', '-O3', '-DNDEBUG',
       '-D_WASI_EMULATED_SIGNAL', '-D_WASI_EMULATED_PROCESS_CLOCKS', '-D_WASI_EMULATED_GETPID', '-Wno-deprecated-declarations',
       `-I${join(root, 'include')}`, `-I${join(build, 'include')}`, `-I${root}`,
       `-I${join(root, 'providers', 'common', 'include')}`, `-I${join(root, 'providers', 'implementations', 'include')}`,
