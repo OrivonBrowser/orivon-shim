@@ -105,6 +105,7 @@ const LINES: readonly string[] = [
   'exec >> o; echo a; ls; echo b', 'printf \'x\\ny\\n\' > i; exec < i; read a; echo "got $a"; cat', 'x=1; exec > o; x=2; echo $x',
   'set -e; exec > o; echo before; false; echo never', 'exec > o; exit 3', 'if true; then exec > o; echo in; fi',
   'exec > o',
+  'mkdir d; rmdir d; ls', 'mkdir d; touch d/a; rmdir d 2>/dev/null; echo $?; ls d', 'mkdir d; rm d 2>/dev/null; echo $?', 'mkdir -p a/b; rmdir -p a/b; ls',
   'cd nowhere; echo $?', 'cd nowhere', 'set -e; cd nowhere; echo never', 'cat < nothing; echo $?', 'echo a |', 'echo a &&', 'echo a a | tr " " "\n" | uniq -c'
 ]
 
