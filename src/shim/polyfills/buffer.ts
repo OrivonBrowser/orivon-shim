@@ -9,6 +9,7 @@ import { getInspectMaxBytes, installNodeBuffer, K_MAX_LENGTH, K_STRING_MAX_LENGT
 import { nodeModule } from './module-proxy.js'
 import { createTranscode } from './buffer-transcode.js'
 import { resolveObjectURL } from './buffer-object-url.js'
+import { pinNames } from '../pin-names.js'
 
 /** The package declares only Buffer; its INSPECT_MAX_BYTES is a real export it leaves untyped. */
 interface BufferPackage { Buffer: typeof bufferPackage.Buffer, INSPECT_MAX_BYTES: number }
@@ -94,4 +95,38 @@ Object.defineProperty(known, 'INSPECT_MAX_BYTES', {
   }
 })
 
-export default nodeModule('buffer', known as typeof known & { constants: typeof constants, INSPECT_MAX_BYTES: number })
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames(nodeModule('buffer', known as typeof known & { constants: typeof constants, INSPECT_MAX_BYTES: number }), {
+  'Buffer#compare': 'compare',
+  'Buffer#copy': 'copy',
+  'Buffer#equals': 'equals',
+  'Buffer#fill': 'fill',
+  'Buffer#includes': 'includes',
+  'Buffer#indexOf': 'indexOf',
+  'Buffer#inspect': 'inspect',
+  'Buffer#lastIndexOf': 'lastIndexOf',
+  'Buffer#slice': 'slice',
+  'Buffer#subarray': 'subarray',
+  'Buffer#swap16': 'swap16',
+  'Buffer#swap32': 'swap32',
+  'Buffer#swap64': 'swap64',
+  'Buffer#toJSON': 'toJSON',
+  'Buffer#toLocaleString': 'toString',
+  'Buffer#toString': 'toString',
+  'Buffer#write': 'write',
+  'Buffer.alloc': 'alloc',
+  'Buffer.allocUnsafe': 'allocUnsafe',
+  'Buffer.allocUnsafeSlow': 'allocUnsafeSlow',
+  'Buffer.byteLength': 'byteLength',
+  'Buffer.compare': 'compare',
+  'Buffer.concat': 'concat',
+  'Buffer.copyBytesFrom': 'copyBytesFrom',
+  'Buffer.from': 'from',
+  'Buffer.isBuffer': 'isBuffer',
+  'Buffer.isEncoding': 'isEncoding',
+  SlowBuffer: 'SlowBuffer',
+  isAscii: 'isAscii',
+  isUtf8: 'isUtf8',
+  resolveObjectURL: 'resolveObjectURL',
+  transcode: 'transcode'
+})
