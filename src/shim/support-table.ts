@@ -1,6 +1,6 @@
 // The shape of support.json, the one table of what works: every Node module and every `electron` export, member by
 // member. The docs table, a build's support report and the test that holds each row to the real module all read
-// that file. It is served as `@orivon/shim/support.json`. The Electron modules (`electron`, `electron.*` and
+// that file. It is served as `@orivon/shim/support.json`. The Electron modules (`electron`, `electron.*`, `webview` and
 // `@electron/remote/main`) are written from `src/shim-electron/support-rows.ts`, which may not import this folder and
 // so declares its row on its own; tests/support-json.test.ts holds the two declarations compatible.
 
@@ -26,7 +26,7 @@ export interface SupportTable {
 
 export interface SupportModule {
   readonly runtime: 'node' | 'electron'
-  /** `fs`, `fs/promises`; for Electron `electron.app`, `electron.session`, `electron` for the exports themselves, and `@electron/remote/main`. */
+  /** `fs`, `fs/promises`; for Electron `electron.app`, `electron.session`, `electron` for the exports themselves, `@electron/remote/main`, and `webview` for the element. */
   readonly name: string
   /** One line on what the module is here. */
   readonly about: string

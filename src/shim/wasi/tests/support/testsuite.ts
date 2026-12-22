@@ -9,14 +9,20 @@ const LANGUAGES = ['assemblyscript', 'c', 'rust'] as const
 
 /** Programs that fail for a reason outside the host: each needs something orivon.fs does not have. */
 export const KNOWN_FAILURES: Readonly<Record<string, string>> = {
+  'rust/symlink_create': 'expects an absolute link target refused, which Wasmer and POSIX allow'
+}
+
+/** The WASI 0.2 adapter's host sets no file times and makes no link. */
+export const P2_KNOWN_FAILURES: Readonly<Record<string, string>> = {
+  ...KNOWN_FAILURES,
+  'rust/path_link': 'creates a hard link',
+  'rust/symlink_create': 'creates a symbolic link',
   'rust/fd_filestat_set': 'sets file times',
   'rust/path_filestat': 'sets file times',
   'rust/nofollow_errors': 'creates a symbolic link',
   'rust/path_exists': 'creates a symbolic link',
-  'rust/path_link': 'creates a hard link',
   'rust/path_symlink_trailing_slashes': 'creates a symbolic link',
   'rust/readlink': 'creates a symbolic link',
-  'rust/symlink_create': 'creates a symbolic link',
   'rust/symlink_filestat': 'creates a symbolic link'
 }
 

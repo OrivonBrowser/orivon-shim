@@ -36,7 +36,7 @@ package's callbacks and its `pipe`, and the shim's `string_decoder` for `setEnco
 `process/` and `string_decoder/` the package asks for to the shim's own modules; the npm `process` package waits for a
 timer and the npm `string_decoder` refuses `base64url`), a 64 KiB default buffer, `Readable.from`
 ([`stream-from.ts`](stream-from.ts)), `duplexPair` ([`stream-duplex-pair.ts`](stream-duplex-pair.ts)), `fromWeb` and
-`toWeb` over the platform's web streams ([`stream-web.ts`](stream-web.ts)), the `Symbol.asyncDispose` methods,
+`toWeb` over the platform's web streams ([`stream-web.ts`](stream-web.ts)), `finished` on a web stream of the page ([`stream-web-closed.ts`](stream-web-closed.ts)), the `Symbol.asyncDispose` methods,
 `_isArrayBufferView`, and `_isUint8Array` and `_uint8ArrayToBuffer` as Node's (the typed array's tag decides, so another
 realm's array is one). `stream/promises` is the package's `promises` object, the same object as `stream.promises`.
 
@@ -763,7 +763,6 @@ page's `error` event, which `install` listens for, as Node's
 `_errorHandler` does for every uncaught error. [`tests/domain.test.ts`](tests/domain.test.ts) runs each scenario in a page and in a Node beside it,
 [`tests/domain-page-error.test.ts`](tests/domain-page-error.test.ts) holds the page's `error` event to ending a domain, and
 [`tests/domain-inert.test.ts`](tests/domain-inert.test.ts) holds the evaluation to changing nothing.
-
 **A stream's chunks and the callbacks of its writes are Node 24.11.1's** ([`stream-chunks.ts`](stream-chunks.ts)):
 readable-stream 4 keeps Node 18's rules, so `Writable#write`, `end`, `Readable#push` and `unshift` are wrapped on the package's own
 classes (`Duplex` holds copies of `write` and `end`, which are wrapped too). A stream that is not in object mode takes a

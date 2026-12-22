@@ -31,8 +31,9 @@ function head (Message: typeof OutgoingMessage | typeof NodeOutgoingMessage, hea
 }
 
 describe('highWaterMark', () => {
-  it('is 65536 for a message with no socket and no option, as Node answers', () => {
-    expect(new OutgoingMessage().writableHighWaterMark).toBe(new NodeOutgoingMessage().writableHighWaterMark)
+  it('is 65536 for a message with no socket and no option, as Node answers on Linux', () => {
+    // Node's stream default is the host's: 16 KiB on Windows, 64 KiB elsewhere. The guest is a Linux machine on every host.
+    expect(new NodeOutgoingMessage().writableHighWaterMark).toBe(process.platform === 'win32' ? 16384 : 65536)
     expect(new OutgoingMessage().writableHighWaterMark).toBe(65536)
   })
 

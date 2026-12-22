@@ -65,6 +65,8 @@ export interface ViewDeps {
   readonly listed: ReadonlyArray<{ readonly path: string }>
   /** A new `webContents` over `seat`, with the next id, in the session `preferences` name. */
   readonly contents: (seat: PageSeat, preferences: ViewPreferences | undefined) => WebContents
+  /** The `webContents` that are neither a window's nor a view's. */
+  readonly others?: (() => readonly WebContents[]) | undefined
   /** Waits for the boot of a listed page's frame to join the app, as a later window's does. */
   readonly join: (frame: ListedFrame) => Promise<FrameJoin>
   /** Called with the realm of a page no boot holds, before any of it is written: the origin it has in Electron, and whether it keeps web security. */
@@ -94,6 +96,10 @@ interface ViewState {
   visible: boolean
   background: string | undefined
   radius: number
+  /** What `setBackgroundBlur` was given: how far what lies behind the view is blurred. */
+  blur?: number
+  /** What an `ImageView` draws. */
+  image: ViewImage | undefined
   /** The window whose content view this is. */
   window: BrowserWindowLike | undefined
   /** The frame of a `WebContentsView`'s page, once its first load made one. */
@@ -104,6 +110,11 @@ interface ViewState {
 
 // Under a symbol, as `web-contents.ts` keeps its state: a member called through a Proxy still finds it.
 const VIEW = Symbol('orivon.electron.view')
+/** The key of the method by which `ImageView` gives a view the picture it draws. */
+export const PAINT_IMAGE = Symbol('orivon.electron.view.image')
+
+/** A picture as a view draws it: its pixels as a data URL, and its size in points. */
+export interface ViewImage { readonly url: string, readonly width: number, readonly height: number }
 /** The options key by which a window's content view is made over the window's own `webContents`. */
 const OWN = Symbol('orivon.electron.contentView')
 
@@ -128,6 +139,8 @@ export interface ViewLike extends EventEmitter {
   getVisible (): boolean
   setBackgroundColor (color: string): void
   setBorderRadius (radius: number): void
+  setBackgroundBlur (radius: number): void
+  [PAINT_IMAGE] (image: ViewImage | undefined): void
 }
 
 export interface Views {
@@ -139,8 +152,10 @@ export interface Views {
   setContentViewOf: (window: BrowserWindowLike, view: ViewLike) => void
   /** Places every view's frame anew, after a window moved. */
   layout: () => void
-  /** The `webContents` of every view made, in order. */
+  /** The `webContents` of every view made, in order, then the guests' (`webview-guests.ts`). */
   contents: () => readonly WebContents[]
+  /** Where the page of the view that holds `contents` stands in the tab, as it was last placed; `undefined` for one placed nowhere. */
+  areaOf: (contents: WebContents) => Area | undefined
 }
 
 export function createViews (deps: ViewDeps): Views {
@@ -148,6 +163,8 @@ export function createViews (deps: ViewDeps): Views {
   /** Views with no page that paint a colour, each with its element. */
   const painters = new Map<ViewLike, HTMLElement>()
   const coloured = new Set<ViewLike>()
+  /** Where each view stands, as `layout` left them. */
+  let placed = new Map<ViewLike, FramePlace>()
   const made: WebContents[] = []
   const contentViews = new WeakMap<BrowserWindowLike, ViewLike>()
 
@@ -164,9 +181,17 @@ export function createViews (deps: ViewDeps): Views {
     return element
   }
 
+  /** `views::ImageView`'s fit: the picture at its own size in the middle of the view, cut off at its edges. */
+  const drawImage = (element: HTMLElement, image: ViewImage): void => {
+    for (const [property, value] of [
+      ['background-image', `url("${image.url}")`], ['background-position', 'center'], ['background-repeat', 'no-repeat'],
+      ['background-size', `${String(image.width)}px ${String(image.height)}px`]
+    ] as const) element.style.setProperty(property, value, 'important')
+  }
+
   /** Places every view's frame: where it is in a window's content view, shown and stacked, or hidden at its own bounds. */
   const layout = (): void => {
-    const places = new Map<ViewLike, FramePlace>()
+    const places = placed = new Map<ViewLike, FramePlace>()
     for (const window of deps.windows()) {
       const root = contentViews.get(window as BrowserWindowLike)
       const area = root === undefined ? undefined : deps.area(window)
@@ -174,10 +199,10 @@ export function createViews (deps: ViewDeps): Views {
       let order = 0
       const whole = { x: area.x, y: area.y, width: area.width, height: area.height }
       const put = (view: ViewLike, x: number, y: number, size: { width: number, height: number }, shown: boolean): void => {
-        const { background, radius } = view[VIEW]
+        const { background, radius, blur } = view[VIEW]
         order++
         places.set(view, {
-          x, y, ...size, shown, order, z: area.z + Math.min(order, 29), background, radius, opacity: area.opacity, inert: area.inert,
+          x, y, ...size, shown, order, z: area.z + Math.min(order, 29), background, radius, blur, opacity: area.opacity, inert: area.inert,
           clip: clipTo({ x, y, ...size }, whole)
         })
       }
@@ -196,17 +221,21 @@ export function createViews (deps: ViewDeps): Views {
       walk(root, area.x, area.y, shown)
     }
     for (const view of framed) {
-      const { frame, bounds, background, radius, emulated } = view[VIEW]
+      const { frame, bounds, background, radius, blur, emulated } = view[VIEW]
       if (frame === undefined) continue
       const size = { width: emulated?.width || bounds.width, height: emulated?.height || bounds.height }
-      placeFrame(frame, places.get(view) ?? { ...bounds, ...size, shown: false, order: 0, background, radius })
+      placeFrame(frame, places.get(view) ?? { ...bounds, ...size, shown: false, order: 0, background, radius, blur })
     }
     for (const view of coloured) {
       const place = places.get(view)
-      const element = place?.shown === true && view[VIEW].background !== undefined && view[VIEW].frame === undefined ? painter(view) : painters.get(view)
+      const { background, image, frame, blur } = view[VIEW]
+      const paints = place?.shown === true && frame === undefined && (background !== undefined || image !== undefined || (blur ?? 0) > 0)
+      const element = paints ? painter(view) : painters.get(view)
       if (element === undefined) continue
-      if (place?.shown === true && view[VIEW].frame === undefined) placeFrame(element, { ...place, inert: false })
-      else {
+      if (place !== undefined && paints) {
+        placeFrame(element, { ...place, inert: false })
+        if (image !== undefined) drawImage(element, image)
+      } else {
         element.remove()
         painters.delete(view)
       }
@@ -221,7 +250,7 @@ export function createViews (deps: ViewDeps): Views {
 
   class View extends EventEmitter implements ViewLike {
     readonly [VIEW]: ViewState = {
-      parent: undefined, children: [], bounds: { ...EMPTY }, visible: true, background: undefined, radius: 0, window: undefined, frame: undefined, emulated: undefined
+      parent: undefined, children: [], bounds: { ...EMPTY }, visible: true, background: undefined, radius: 0, image: undefined, window: undefined, frame: undefined, emulated: undefined
     }
 
     /** The views added to this one, the lowest first. */
@@ -274,6 +303,19 @@ export function createViews (deps: ViewDeps): Views {
       this[VIEW].background = String(color)
       // The window's own view is its body: the window paints that.
       if (this[VIEW].window === undefined) coloured.add(this)
+      layout()
+    }
+
+    /** Blurs what is drawn behind the view, seen where the view is see-through. */
+    setBackgroundBlur (radius: number): void {
+      this[VIEW].blur = typeof radius === 'number' && radius > 0 && Number.isFinite(radius) ? radius : 0
+      if (this[VIEW].window === undefined) coloured.add(this)
+      layout()
+    }
+
+    [PAINT_IMAGE] (image: ViewImage | undefined): void {
+      this[VIEW].image = image
+      coloured.add(this)
       layout()
     }
 
@@ -471,11 +513,18 @@ export function createViews (deps: ViewDeps): Views {
     layout()
   }
 
-  return { View, WebContentsView, contentViewOf, setContentViewOf, layout, contents: () => made }
+  const areaOf = (contents: WebContents): Area | undefined => {
+    const place = [...placed].find(([view]) => (view as Partial<WebContentsView>).webContents === contents)?.[1]
+    if (place === undefined) return undefined
+    const { x, y, width, height, shown, z = 0, opacity = 1, inert = false } = place
+    return { x, y, width, height, shown, z, opacity, inert }
+  }
+
+  return { View, WebContentsView, contentViewOf, setContentViewOf, layout, contents: () => [...made, ...deps.others?.() ?? []], areaOf }
 }
 
 /** What `getCurrentWindow()` answers in the page of a view the build lists: a window whose `webContents` is the view's. */
-class ViewWindow extends EventEmitter implements BrowserWindowLike {
+export class ViewWindow extends EventEmitter implements BrowserWindowLike {
   readonly id: number
   readonly webContents: WebContents
   constructor (webContents: WebContents) {

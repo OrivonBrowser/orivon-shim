@@ -30,14 +30,15 @@ rows: only `node:test` and `node:test/reporters` resolve here, the bare names ar
 ## Design notes
 
 **The root and every listener are made the first time a test is declared.** The shared runtime evaluates every module of a
-build as the app starts, so evaluating `node:test` only defines functions. `harness.ts`'s `bootstrap` makes the root, the
+build as the app starts, so evaluating `node:test` only defines functions, the `mock` tracker (empty until a mock is made) and the `snapshot` object, which `import { mock, snapshot }` takes by name. `harness.ts`'s `bootstrap` makes the root, the
 reporters and the `process` listeners on the first call of `test()`, `describe()`, `it()` or a hook, as Node's `getGlobalRoot` does.
 `createHarness(options)` builds the same machinery around a root of its own, which is how the unit tests run a suite without
 touching the module's singleton or `process`.
 
 **A run ends when nothing is left to wait for.** Node ends a run on `beforeExit`, when its event loop is empty. A page's never
 is, so the root ends the run once every declared test has reported and no timer, immediate or handle that
-`process.getActiveResourcesInfo()` lists has appeared since the first test (and on `beforeExit`, where the runtime emits it). A
+`process.getActiveResourcesInfo()` lists has appeared since the first test (and on `beforeExit`, where the runtime emits it). On a
+page a timer or immediate made outside every test is the app's own and does not hold the run, whenever it was made. A
 `fetch` or a promise no test waits on does not hold the run. A test that waits on one that never settles holds it, where
 Node cancels the test: a page cannot tell that nothing is left to settle it.
 

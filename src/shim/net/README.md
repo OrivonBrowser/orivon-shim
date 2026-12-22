@@ -65,13 +65,20 @@ marked pure, and so is `tls.ts`'s default export, whose `rootCertificates` is a 
 `rootCertificates`, or holds the registry behind `require` (`../polyfills/cjs-builtins.ts`) carries it, and the `module` polyfill, the Worker
 runtime and the shared runtime do: the Worker runtime (`../worker/runtime.generated.json`) is about 210,000 bytes larger for it, and the shared
 runtime and the utility process script of the `electron` package, which embed it, about 420,000 bytes each.
-`getCACertificates('system')` and `('extra')` answer an empty list, and `('default')` the list as it stands: the bundled one until a list is set.
+`getCACertificates('extra')` is the file `NODE_EXTRA_CA_CERTS` names among the app's files, read once at the first TLS use
+([`tls-extra-ca.ts`](tls-extra-ca.ts)); a connection with no `ca` of its own then sends Node's roots with them, which replaces the
+browser's store for it. `('system')` answers an empty list, and `('default')` the list as it stands: the bundled and extra ones until a list is set.
 [`tls-default-ca.ts`](tls-default-ca.ts) keeps the list `setDefaultCACertificates` sets, which `planTls` then sends as the `ca` of every
 connection that names none: one string, because the browser limits a `ca` to 64 entries, an empty array for an empty list. A `secureContext`
 takes the list as it stands when the context trusts the default roots (`addRootCerts`), as Node's does, so `planTls` never reads the live list for a
 call that names a context. The text is read by
 [`tls-pem.ts`](tls-pem.ts) as OpenSSL reads it (the blocks it ignores, the errors it raises, a certificate checked down to its fields and the
 content of the types OpenSSL checks as it reads, not its signature or its dates), and each certificate is kept once, written as OpenSSL writes it.
+
+**What a program sets or reaches into.** `tls.connect` reads `NODE_TLS_REJECT_UNAUTHORIZED=0` at each call, as Node does. A `path` is dialled
+by `net` and the shim's own TLS runs over it. A client's side made by hand, `new tls.TLSSocket(socket)`, waits for its first write before the
+handshake. `socket._handle._parentWrap.constructor` of a TLS socket over a plain stream is [`js-stream-socket.ts`](js-stream-socket.ts), which
+`http2-wrapper` (and so `got`) takes when it loads.
 
 **`Socket#connect` queues its dial** (`../limit-retry.ts`'s `dialQueue`: at most a quarter of the broker's in-flight
 bound, 64, at a time, in order). A socket destroyed while it is connecting aborts its dial (`orivon.net.connect`'s

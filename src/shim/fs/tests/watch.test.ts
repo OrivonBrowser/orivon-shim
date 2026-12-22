@@ -56,6 +56,15 @@ function collect (watcher: { on: (event: 'change', listener: (type: string, name
 }
 
 const settle = async (): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, 20)) }
+/** True once `done` holds, false when it has not within `ms`: a broadcast between two copies of the module lands when the host's event loop gets to it. */
+const until = async (done: () => boolean, ms = 5000): Promise<boolean> => {
+  const start = Date.now()
+  while (!done()) {
+    if (Date.now() - start > ms) return false
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  return true
+}
 const write = async (fs: typeof import('../fs.js'), path: string, data = 'x'): Promise<void> => {
   await new Promise<void>((resolve, reject) => { fs.writeFile(path, data, (error) => (error === null ? resolve() : reject(error))) })
 }
@@ -215,11 +224,12 @@ describe('FSWatcher', () => {
     const seen = collect(watcher)
     vi.resetModules()
     const writingFs = await import('../fs.js')
+    const writing = await import('../notices.js')
     // A context learns who is watching from a reply to its first announcement.
     await write(writingFs, 'warmup.json')
-    await settle()
+    expect(await until(() => writing.watchersExist())).toBe(true)
     await write(writingFs, 'users/remote.json')
-    await settle()
+    await until(() => seen.length >= 2)
     expect(seen).toEqual([['rename', 'remote.json'], ['change', 'remote.json']])
     watcher.close()
   })

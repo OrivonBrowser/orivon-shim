@@ -100,6 +100,8 @@ export const RUNTIME_GLOBAL = '__orivonElectron'
 
 /** `globalThis.__orivonElectron`: two slots, one writer each. */
 export interface RuntimeGlobal {
+  /** Takes Node's globals and `orivon` off the realm of a frame that was given them. The shim's own code there keeps them. */
+  bare?: (() => void) | undefined
   /** Written once by the boot, before it loads the runtime script: what that script composes the parts from. */
   readonly env: BootEnv
   /** Written once by the runtime script as it evaluates; `null` until then. The stubs in a bundle read only this. */

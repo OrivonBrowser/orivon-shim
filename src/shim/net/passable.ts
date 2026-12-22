@@ -14,6 +14,12 @@ export const kAdopt: unique symbol = Symbol.for('orivon-node-shim.adopt')
 /** On an accepted socket: takes it off its server's count of connections. */
 export const kRelease: unique symbol = Symbol.for('orivon-node-shim.release')
 
+/**
+ * On a socket: what tells it that its connection failed, which destroys it. A socket given to another process, whose
+ * `destroy` leaves the connection alone, keeps this way to hear of it.
+ */
+export const kFailed: unique symbol = Symbol.for('orivon-node-shim.connection-failed')
+
 export type HandleType = 'net.Socket' | 'net.Server' | 'dgram.Socket'
 
 type Classes = Partial<Record<HandleType, unknown>>
@@ -25,6 +31,7 @@ const CLASSES = Symbol.for('orivon-node-shim.handle-classes')
  * runtime's, so a received handle is `instanceof` the class the app imported.
  */
 export function registerHandleClass (type: HandleType, made: { prototype: object }): void {
+  // orivon:locked-global -- a mark on the prototype of a shim class, which is no page global
   Object.defineProperty(made.prototype, kHandleType, { value: type, configurable: true })
   const slot = globalThis as unknown as Record<symbol, Classes | undefined>
   const classes = slot[CLASSES] ?? {}

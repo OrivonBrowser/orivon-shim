@@ -13,6 +13,7 @@ import { heldCredentials, invalidContext, type HeldCredentials, type HeldPem } f
 import { bundledRootCertificates } from './root-certificates.js'
 import { verificationError } from './tls-verify-errors.js'
 import { defaultCaOption } from './tls-default-ca.js'
+import { extraCACertificates } from './tls-extra-ca.js'
 
 export type BrokerTlsOptions = Omit<SecureConnectOptions, 'host' | 'port'>
 /** The most entries the browser takes in a `ca`. */
@@ -132,11 +133,13 @@ export function planTls (options: Record<string, unknown>, api: string): TlsPlan
     const ca = Array.isArray(source.ca) ? source.ca.map(pemText) : pemText(source.ca)
     if (Array.isArray(ca) ? ca.includes(undefined) : ca === undefined) return unsupported(api, "this 'ca' shape", 'pass PEM strings or Buffers.')
     broker.ca = caOption(ca as string | string[])
-  } else if (!contextTrust) {
+  } else {
     // A call that names no `ca` trusts Node's default list, which `tls.setDefaultCACertificates` replaces. A
     // `secureContext` never reaches the list as it is now: its trust was fixed when the context was made.
-    const configured = defaultCaOption()
+    const configured = contextTrust ? undefined : defaultCaOption()
+    // The browser's store is replaced by a `ca`, so the extra roots go with Node's own.
     if (configured !== undefined) broker.ca = configured
+    else if (extraCACertificates().length > 0) broker.ca = caOption([...bundledRootCertificates(), ...extraCACertificates()].join('\n'))
   }
   // An address is never sent as SNI (RFC 6066); Node warns and will drop it.
   if (typeof options.servername === 'string' && isIP(options.servername) === 0) broker.servername = options.servername
@@ -148,7 +151,7 @@ export function planTls (options: Record<string, unknown>, api: string): TlsPlan
 /** The default roots a context trusts beside its own `ca`: the list `setDefaultCACertificates` had set, else Node's. */
 function rootsOf (held: HeldCredentials): readonly string[] {
   const list = held.rootsCa
-  return list === undefined ? bundledRootCertificates() : typeof list === 'string' ? [list] : list
+  return list === undefined ? [...bundledRootCertificates(), ...extraCACertificates()] : typeof list === 'string' ? [list] : list
 }
 
 /** The browser takes 64 entries at most, and one entry may hold any number of certificates: a longer list is joined. */

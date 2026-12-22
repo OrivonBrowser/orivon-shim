@@ -21,6 +21,9 @@ export interface FileTimes {
   readonly mtimeMs: number
   readonly ctimeMs: number
   readonly birthtimeMs: number
+  /** Exact nanoseconds, for a time a WASI program set: a number of milliseconds cannot hold one. */
+  readonly atimeNs?: bigint | undefined
+  readonly mtimeNs?: bigint | undefined
 }
 
 const NANOSECONDS_PER_SECOND = 1e9
@@ -62,7 +65,40 @@ function timesOf (key: string, record: FileRecord | undefined, host: FileStat): 
   }
   const birthtimeMs = record.birthtimeMs ?? host.mtimeMs
   const ctimeMs = record.ctimeMs === undefined ? host.mtimeMs : Math.max(record.ctimeMs, host.mtimeMs)
-  return { atimeMs: times?.atimeMs ?? host.mtimeMs, mtimeMs: times?.mtimeMs ?? host.mtimeMs, ctimeMs, birthtimeMs }
+  return {
+    atimeMs: times?.atimeMs ?? host.mtimeMs,
+    mtimeMs: times?.mtimeMs ?? host.mtimeMs,
+    ctimeMs,
+    birthtimeMs,
+    ...(times?.atimeNs === undefined ? {} : { atimeNs: BigInt(times.atimeNs) }),
+    ...(times?.mtimeNs === undefined ? {} : { mtimeNs: BigInt(times.mtimeNs) })
+  }
+}
+
+/** One time to set: its milliseconds, and its nanoseconds where the caller has them. */
+interface NewTime { readonly ms: number, readonly ns?: bigint | undefined }
+
+/** Keeps `atime` and `mtime` for the file `identity`; an undefined one stays what it is. The change time is now. */
+function keep (identity: string, host: FileStat, atime: NewTime | undefined, mtime: NewTime | undefined): void {
+  if (atime === undefined && mtime === undefined) return
+  const key = keyOf(identity)
+  const record = recordOf(key)
+  const current = timesOf(key, record, host)
+  const accessed = atime ?? { ms: current?.atimeMs ?? host.mtimeMs, ns: current?.atimeNs }
+  const modified = mtime ?? { ms: current?.mtimeMs ?? host.mtimeMs, ns: current?.mtimeNs }
+  setRecord(key, {
+    ...record,
+    birthtimeMs: record?.birthtimeMs ?? host.mtimeMs,
+    ctimeMs: Date.now(),
+    times: {
+      atimeMs: accessed.ms,
+      mtimeMs: modified.ms,
+      ...(accessed.ns === undefined ? {} : { atimeNs: String(accessed.ns) }),
+      ...(modified.ns === undefined ? {} : { mtimeNs: String(modified.ns) }),
+      size: host.size,
+      hostMtimeMs: host.mtimeMs
+    }
+  })
 }
 
 /**
@@ -71,21 +107,14 @@ function timesOf (key: string, record: FileRecord | undefined, host: FileStat): 
  */
 export function keepTimes (identity: string, host: FileStat, atimeSeconds: number, mtimeSeconds: number, syscall: string, path?: string): void {
   checkTimes(atimeSeconds, mtimeSeconds, syscall, path)
-  if (Number.isNaN(atimeSeconds) && Number.isNaN(mtimeSeconds)) return
-  const key = keyOf(identity)
-  const record = recordOf(key)
-  const current = timesOf(key, record, host)
-  setRecord(key, {
-    ...record,
-    birthtimeMs: record?.birthtimeMs ?? host.mtimeMs,
-    ctimeMs: Date.now(),
-    times: {
-      atimeMs: Number.isNaN(atimeSeconds) ? current?.atimeMs ?? host.mtimeMs : hostMilliseconds(atimeSeconds),
-      mtimeMs: Number.isNaN(mtimeSeconds) ? current?.mtimeMs ?? host.mtimeMs : hostMilliseconds(mtimeSeconds),
-      size: host.size,
-      hostMtimeMs: host.mtimeMs
-    }
-  })
+  const time = (seconds: number): NewTime | undefined => Number.isNaN(seconds) ? undefined : { ms: hostMilliseconds(seconds) }
+  keep(identity, host, time(atimeSeconds), time(mtimeSeconds))
+}
+
+/** keepTimes for the nanoseconds a WASI program names: an undefined time is left as it is. */
+export function keepTimesNs (identity: string, host: FileStat, atimeNs: bigint | undefined, mtimeNs: bigint | undefined): void {
+  const time = (ns: bigint | undefined): NewTime | undefined => ns === undefined ? undefined : { ms: Number(ns / 1000n) / 1000, ns }
+  keep(identity, host, time(atimeNs), time(mtimeNs))
 }
 
 /** `EINVAL` for a time the host cannot hold. */

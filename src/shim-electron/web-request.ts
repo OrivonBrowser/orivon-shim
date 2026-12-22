@@ -1,8 +1,10 @@
 // `session.webRequest`: the app's hooks on the requests of its session, called for each request the shim's own client
 // sends in that session (`client-fetch.ts`): `net.fetch` and `session.fetch` to another origin than the site's, and the
 // page of a window opened with `webSecurity: false` (its `fetch` and asynchronous `XMLHttpRequest` to another origin).
-// A request the browser sends itself (a request to the site's own origin, a page's `fetch` under web security, an image,
-// a script, a frame) is never shown to the page, so it passes no hook.
+// A page's request for a scheme the app serves is shown to them around its handler (`scheme-hooks.ts`): its `fetch`,
+// `XMLHttpRequest`, the elements the shim loads and a document the handler serves. A request the browser sends itself
+// (a request to the site's own origin, a page's `fetch` of another origin under web security, an image or a script of
+// the web) is never shown to the page, so it passes no hook.
 //
 // As in Electron, an event has one listener, the last one set, with its filter (`web-request-filter.ts`); `null` takes
 // it away. For each request the client asks, in this order and again for each address a redirect leads to:

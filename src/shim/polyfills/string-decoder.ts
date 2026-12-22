@@ -4,6 +4,7 @@
 
 import { Buffer } from 'buffer'
 import { invalidArgType } from '../arg-errors.js'
+import { unshared } from './buffer-encodings.js'
 import { decode } from '../encoding.js'
 import { inspectValue } from '../net/inspect-value.js'
 import { codedError } from '../node-errors.js'
@@ -56,7 +57,7 @@ const utf8 = new TextDecoder('utf-8', { ignoreBOM: true })
 
 /** The text of complete bytes. utf16le keeps a lone surrogate, which TextDecoder would replace. */
 function text (bytes: Uint8Array, encoding: string): string {
-  if (encoding === 'utf8') return utf8.decode(bytes)
+  if (encoding === 'utf8') return utf8.decode(unshared(bytes))
   if (encoding === 'utf16le') {
     let out = ''
     for (let start = 0; start + 1 < bytes.length; start += 8192) {

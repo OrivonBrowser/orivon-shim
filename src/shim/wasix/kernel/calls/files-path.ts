@@ -1,0 +1,109 @@
+// The calls that take a path, each from the folder a descriptor is, and the working folder.
+
+import { unsigned } from '../../../wasi/memory.js'
+import { live } from '../call.js'
+import type { Call, CallFamily } from '../types.js'
+import { fail } from '../vfs/errno.js'
+import { Filetypes, writeFilestat } from '../vfs/filestat.js'
+import { vfsFor } from '../vfs/index.js'
+import { makeDirectory, makeHardLink, makeSymlink, removeDirectory, renamePath, unlinkFile } from '../vfs/names.js'
+import { openPath } from '../vfs/open.js'
+import { baseOf, readPath, writeText } from './files-args.js'
+
+const SUCCESS = 0
+/** `LOOKUPFLAGS_SYMLINK_FOLLOW` and `FDFLAGSEXT_CLOEXEC`. */
+const FOLLOW = 1
+const CLOSE_ON_EXEC = 1
+
+const utf8 = new TextEncoder()
+
+async function open (call: Call, dirFd: number, lookup: number, pathPtr: number, pathLen: number, oflags: number,
+  rights: bigint, fdflags: number, extended: number, fdPtr: number): Promise<number> {
+  const path = readPath(call.memory, pathPtr, pathLen)
+  const file = await openPath(vfsFor(call.kernel), call, {
+    base: baseOf(call, dirFd), path, follow: (lookup & FOLLOW) !== 0, oflags, rights, fdflags
+  })
+  call.memory.u32(fdPtr, call.fds.add(file, { closeOnExec: (extended & CLOSE_ON_EXEC) !== 0 }))
+  return SUCCESS
+}
+
+export const filePathCalls: CallFamily = {
+  async path_open (call: Call, fd: number, lookup: number, path: number, pathLen: number, oflags: number,
+    rights: bigint, _inheriting: bigint, fdflags: number, fdPtr: number) {
+    return await open(call, fd, lookup, path, pathLen, oflags, rights, fdflags, 0, fdPtr)
+  },
+  async path_open2 (call: Call, fd: number, lookup: number, path: number, pathLen: number, oflags: number,
+    rights: bigint, _inheriting: bigint, fdflags: number, extended: number, fdPtr: number) {
+    return await open(call, fd, lookup, path, pathLen, oflags, rights, fdflags, extended, fdPtr)
+  },
+  async path_filestat_get (call: Call, fd: number, lookup: number, path: number, pathLen: number, bufPtr: number) {
+    const text = readPath(call.memory, path, pathLen)
+    const stat = await vfsFor(call.kernel).stat(baseOf(call, fd), text, (lookup & FOLLOW) !== 0, call)
+    writeFilestat(call.memory, bufPtr, stat)
+    return SUCCESS
+  },
+  async path_filestat_set_times (call: Call, fd: number, lookup: number, path: number, pathLen: number,
+    atim: bigint, mtim: bigint, flags: number) {
+    const set = { atim: BigInt.asUintN(64, atim), mtim: BigInt.asUintN(64, mtim), flags }
+    await vfsFor(call.kernel).setTimes(baseOf(call, fd), readPath(call.memory, path, pathLen), (lookup & FOLLOW) !== 0, set)
+    return SUCCESS
+  },
+  async path_create_directory (call: Call, fd: number, path: number, pathLen: number) {
+    await makeDirectory(vfsFor(call.kernel), baseOf(call, fd), readPath(call.memory, path, pathLen))
+    return SUCCESS
+  },
+  async path_remove_directory (call: Call, fd: number, path: number, pathLen: number) {
+    await removeDirectory(vfsFor(call.kernel), baseOf(call, fd), readPath(call.memory, path, pathLen))
+    return SUCCESS
+  },
+  async path_unlink_file (call: Call, fd: number, path: number, pathLen: number) {
+    await unlinkFile(vfsFor(call.kernel), baseOf(call, fd), readPath(call.memory, path, pathLen))
+    return SUCCESS
+  },
+  async path_rename (call: Call, oldFd: number, oldPath: number, oldLen: number, newFd: number, newPath: number, newLen: number) {
+    await renamePath(vfsFor(call.kernel),
+      baseOf(call, oldFd), readPath(call.memory, oldPath, oldLen),
+      baseOf(call, newFd), readPath(call.memory, newPath, newLen))
+    return SUCCESS
+  },
+  async path_link (call: Call, oldFd: number, lookup: number, oldPath: number, oldLen: number,
+    newFd: number, newPath: number, newLen: number) {
+    await makeHardLink(vfsFor(call.kernel),
+      baseOf(call, oldFd), readPath(call.memory, oldPath, oldLen), (lookup & FOLLOW) !== 0,
+      baseOf(call, newFd), readPath(call.memory, newPath, newLen))
+    return SUCCESS
+  },
+  async path_symlink (call: Call, target: number, targetLen: number, fd: number, path: number, pathLen: number) {
+    await makeSymlink(vfsFor(call.kernel), readPath(call.memory, target, targetLen), baseOf(call, fd), readPath(call.memory, path, pathLen))
+    return SUCCESS
+  },
+  async path_readlink (call: Call, fd: number, path: number, pathLen: number, buf: number, bufLen: number, usedPtr: number) {
+    if (unsigned(bufLen) === 0) fail('EINVAL')
+    const target = await vfsFor(call.kernel).readlink(baseOf(call, fd), readPath(call.memory, path, pathLen), call)
+    call.memory.u32(usedPtr, writeText(call.memory, buf, bufLen, target))
+    return SUCCESS
+  },
+  /** The length it reports for a buffer too small counts the NUL, so what the C library then allocates holds it. */
+  getcwd (call: Call, buf: number, lenPtr: number) {
+    const room = call.memory.readU32(lenPtr)
+    const bytes = utf8.encode(call.process.cwd)
+    if (bytes.length >= room) {
+      call.memory.u32(lenPtr, bytes.length + 1)
+      fail('ERANGE')
+    }
+    if (unsigned(buf) === 0) fail('EINVAL')
+    call.memory.u32(lenPtr, bytes.length)
+    call.memory.bytes(buf, bytes.length + 1).set([...bytes, 0])
+    return SUCCESS
+  },
+  async chdir (call: Call, path: number, pathLen: number) {
+    const vfs = vfsFor(call.kernel)
+    const text = readPath(call.memory, path, pathLen)
+    const stat = await vfs.stat(call.process.cwd, text, true, call)
+    if (stat.filetype !== Filetypes.DIRECTORY) fail('ENOTDIR')
+    const { path: resolved } = await vfs.resolve(call.process.cwd, text, true)
+    live(call)
+    call.process.cwd = resolved
+    return SUCCESS
+  }
+}

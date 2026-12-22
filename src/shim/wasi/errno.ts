@@ -40,6 +40,7 @@ export const Errno = {
   INVAL: errno('INVAL'),
   IO: errno('IO'),
   ISDIR: errno('ISDIR'),
+  LOOP: errno('LOOP'),
   NAMETOOLONG: errno('NAMETOOLONG'),
   NOENT: errno('NOENT'),
   NOSPC: errno('NOSPC'),

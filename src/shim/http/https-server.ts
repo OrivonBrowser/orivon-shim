@@ -11,7 +11,7 @@
 import { Server as HttpServer, kListen, type HttpServerOptions, type RequestListener } from './server.js'
 import { kSecureAccept } from '../net/server.js'
 import { blockListOption } from '../net/block-list-option.js'
-import { kTlsServer, secureListener } from '../net/tls.js'
+import { checkServerArgument, kTlsServer, secureListener } from '../net/tls.js'
 import type { SecureListenerState } from '../tls-engine/listener.js'
 import { callable } from '../callable-class.js'
 
@@ -20,6 +20,7 @@ class HttpsServer extends HttpServer {
   private readonly secure: SecureListenerState
 
   constructor (optionsOrListener?: HttpServerOptions | RequestListener, maybeListener?: RequestListener) {
+    checkServerArgument(optionsOrListener)
     const options: HttpServerOptions = typeof optionsOrListener === 'function' ? {} : optionsOrListener ?? {}
     const listener = typeof optionsOrListener === 'function' ? optionsOrListener : maybeListener
     const secure = secureListener(options)
@@ -29,6 +30,10 @@ class HttpsServer extends HttpServer {
     super({ ...options, [kListen]: options[kListen] ?? secure.listen, [kSecureAccept]: secure.accept }, listener)
     this.secure = secure.state
     if (blockList !== undefined) this.blockList = blockList
+    // Node's: a handshake that fails is a client's error, like a request that does not parse.
+    this.on('tlsClientError', (error: Error, socket: { destroy: (error: Error) => void }) => {
+      if (!this.emit('clientError', error, socket)) socket.destroy(error)
+    })
   }
 
   addContext (servername: string, context: unknown): void { this.secure.addContext(servername, context) }

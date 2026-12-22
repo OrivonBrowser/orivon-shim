@@ -5,6 +5,7 @@
 import { Buffer } from 'buffer'
 import { codedError } from '../node-errors.js'
 import { bundledRootCertificates } from '../net/root-certificates.js'
+import { extraCACertificates } from '../net/tls-extra-ca.js'
 import { contextState, invalidContext, type ContextState, type HeldPem } from '../net/tls-context.js'
 import type { TlsEngine } from './engine.js'
 
@@ -26,7 +27,7 @@ function failure (engine: TlsEngine, fallback: string): Error {
 
 function loadRoots (engine: TlsEngine): void {
   if (rootsLoaded.has(engine)) return
-  engine.withBytes(encoder.encode(bundledRootCertificates().join('\n')), (pointer, length) => engine.call('roots_add', pointer, length))
+  engine.withBytes(encoder.encode([...bundledRootCertificates(), ...extraCACertificates()].join('\n')), (pointer, length) => engine.call('roots_add', pointer, length))
   rootsLoaded.add(engine)
 }
 
@@ -46,11 +47,14 @@ function configure (engine: TlsEngine, handle: number, state: ContextState): voi
   // An empty list means TLS 1.3 alone, which the version range already says.
   if (tuning.ciphers !== undefined && tuning.ciphers !== '') string('ctx_cipher_list', tuning.ciphers, 'no cipher match')
 
+  // A list from `setDefaultCACertificates` replaces the built-in roots: it goes into the context's own, empty store.
   if (state.roots) {
-    loadRoots(engine)
-    engine.call('ctx_use_roots', handle)
     const list = state.rootsCa
-    for (const pem of list === undefined ? [] : typeof list === 'string' ? [list] : list) bytes('ctx_add_ca', encoder.encode(pem), 'bad ca')
+    if (list === undefined) {
+      loadRoots(engine)
+      engine.call('ctx_use_roots', handle)
+    }
+    for (const pem of typeof list === 'string' ? [list] : list ?? []) bytes('ctx_add_ca', encoder.encode(pem), 'bad ca')
   }
   for (const pem of state.ca) {
     const result = engine.withBytes(pemBytes(pem), (pointer, length) => engine.call('ctx_add_ca', handle, pointer, length))

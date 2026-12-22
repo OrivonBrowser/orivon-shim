@@ -25,8 +25,9 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('webFrame', 'renderer')('different', 'findFrameByName getFrameForSelector firstChild nextSibling parent top', 'Answer the `webFrame` of a frame ' +
     'of the app\'s page that the page may read; a frame of another origin is not found.', 'frames of the app\'s own origin'),
   ...of('webFrame', 'renderer')('different', 'opener', 'Reads `null`: a window the page opens is the browser\'s.', 'always null'),
-  ...of('webFrame', 'renderer')('different', 'routingId frameToken findFrameByRoutingId findFrameByToken', 'The ids are the page\'s own: they find a frame ' +
-    'from `webFrame`, and are not the ids main reads from `webFrameMain`.', 'ids do not match main\'s', { level: 'partial' }),
+  ...of('webFrame', 'renderer')('different', 'routingId frameToken findFrameByRoutingId findFrameByToken', 'The ids are those `webFrameMain` reads ' +
+    'for the same frame, so one sent over IPC finds the frame on either side, child frames of the app\'s own origin included. The numbers and the ' +
+    'token\'s text are the shim\'s own.', 'the shim\'s own numbers, the same on both sides'),
   ...of('webFrame', 'renderer')('different', 'getWordSuggestions isWordMisspelled', 'Answer no suggestion and `false`, as Electron does with no ' +
     'dictionary loaded: the browser tells a page nothing of its spell checker.', 'no word is reported misspelled'),
   ...of('webFrame', 'renderer')('inert', 'setIsolatedWorldInfo', 'Does nothing: there is one world.', 'does nothing')

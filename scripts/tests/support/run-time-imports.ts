@@ -53,7 +53,7 @@ function argumentOf (rest: string): string {
  */
 export function runTimeImports (code: string): RunTimeImport[] {
   const found: RunTimeImport[] = []
-  for (const call of code.matchAll(/\bimport\s*\(/g)) {
+  for (const call of code.matchAll(/(?<![\w$])(?<!(?<!\.\.)\.)import\s*\(/g)) {
     const { comments, rest } = leadingComments(code.slice(call.index + call[0].length))
     // `import()` with nothing in it is prose, not a call.
     if (rest.startsWith(')') || isLiteral(rest)) continue

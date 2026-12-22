@@ -10,19 +10,14 @@ afterEach(stopServers)
 const GET = (path: string, extra = ''): string => `GET ${path} HTTP/1.1\r\nHost: x\r\n${extra}\r\n`
 
 describe('one connection, many requests', () => {
-  it('answers pipelined requests one at a time and in order, never running two handlers at once', async () => {
-    let running = 0
-    let overlapped = false
+  it('hands pipelined requests to the server side by side, and sends the answers in the order the requests came', async () => {
     const order: string[] = []
     const { port } = await startServer((req, res) => {
-      running++
-      if (running > 1) overlapped = true
       order.push(`start ${req.url}`)
-      setTimeout(() => { running--; order.push(`end ${req.url}`); res.end(`r${req.url}`) }, req.url === '/1' ? 80 : 10)
+      setTimeout(() => { order.push(`end ${req.url}`); res.end(`r${req.url}`) }, req.url === '/1' ? 80 : 10)
     })
     const { data } = await rawExchange(port, GET('/1') + GET('/2') + GET('/3', 'Connection: close\r\n'), { timeoutMs: 1500 })
-    expect(overlapped).toBe(false)
-    expect(order).toEqual(['start /1', 'end /1', 'start /2', 'end /2', 'start /3', 'end /3'])
+    expect(order).toEqual(['start /1', 'start /2', 'start /3', 'end /2', 'end /3', 'end /1'])
     expect([...data.matchAll(/\r\n\r\n(r\/\d)/g)].map((m) => m[1])).toEqual(['r/1', 'r/2', 'r/3'])
   })
 
@@ -149,8 +144,10 @@ describe('malformed requests', () => {
 })
 
 describe('timeouts', () => {
-  it('closes an idle keep-alive connection after keepAliveTimeout', async () => {
-    const { port } = await startServer((_req, res) => { res.end('k') }, { keepAliveTimeout: 150 })
+  it('closes an idle keep-alive connection after keepAliveTimeout and its buffer, a second unless given', async () => {
+    const buffered = await startServer((_req, res) => { res.end('k') }, { keepAliveTimeout: 150 })
+    expect((await rawExchange(buffered.port, GET('/'), { timeoutMs: 600 })).closed).toBe(false)
+    const { port } = await startServer((_req, res) => { res.end('k') }, { keepAliveTimeout: 150, keepAliveTimeoutBuffer: 0 })
     const { data, closed } = await rawExchange(port, GET('/'), { timeoutMs: 1000 })
     expect(data).toContain('Keep-Alive: timeout=0')
     expect(closed).toBe(true)

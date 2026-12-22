@@ -268,10 +268,11 @@ describe('what only one route does', () => {
     seed(10)
     const { DatabaseSync } = await realm(false)
     const db = new DatabaseSync(DB)
-    page!.calls.length = 0
+    const twin = (globalThis as unknown as { orivon: Record<symbol, { fs: { rename: (from: string, to: string) => void } }> }).orivon[SYNCHRONOUS]!.fs
+    const rename = vi.spyOn(twin, 'rename')
     db.exec("insert into t (body) values ('one')")
-    // The lock folder's files are written by path too; the database takes its new content by one rename.
-    expect(page!.calls.filter((call) => call === 'rename')).toEqual(['rename'])
+    // The lock is renames inside its own folder; the database takes its new content by one.
+    expect(rename.mock.calls.filter(([, to]) => !to.startsWith(`${DB}.lock/`))).toEqual([[`${DB}.orivon-shim-commit`, DB]])
     expect(existsSync(join(root, `${DB}-journal`))).toBe(false)
     db.close()
   })

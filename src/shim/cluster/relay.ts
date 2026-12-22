@@ -24,6 +24,18 @@ interface Relayed {
   readonly worker: RelayWorker
 }
 
+/**
+ * Closes a connection whose worker closed its end without a reset. What the worker wrote before it closed is still on its
+ * way to the socket (a window of it may be queued behind a client that is slow to read), and a socket destroyed now would
+ * drop it: the socket ends after its last write, then is released, as Node's descriptor close sends what was written.
+ */
+function endThenDestroy (socket: Socket): void {
+  if (socket.destroyed) return
+  socket.end()
+  if (socket.writableFinished) socket.destroy()
+  else socket.once('finish', () => { socket.destroy() })
+}
+
 export class RelayHandle {
   readonly key: string
   data: unknown
@@ -131,7 +143,7 @@ export class RelayHandle {
       open: () => { this.#bridge(relayed) },
       data: (bytes) => { socket.write(bytes, () => { link.ack(bytes.length) }) },
       end: () => { socket.end() },
-      close: () => { socket.destroy() }
+      close: (reset) => { if (reset) socket.destroy(); else endThenDestroy(socket) }
     })
     const relayed: Relayed = { socket, link, worker }
     this.#relayed.add(relayed)

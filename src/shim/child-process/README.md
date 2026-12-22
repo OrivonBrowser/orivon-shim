@@ -5,7 +5,8 @@ child is WebAssembly or JavaScript in a Web Worker ([`../worker/`](../worker/)),
 operating-system process
 ([`ADR-0040`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0040-native-shaped-node-features-run-as-webassembly.md)):
 `spawn`, `execFile` and `exec` run a WASI program from the app's bundle over [`../wasi/`](../wasi/),
-or a WASI 0.2 component over [`../wasi-p2/`](../wasi-p2/), which can open sockets; `fork` runs an
+a WASIX program over [`../wasix/`](../wasix/),
+or a WASI 0.2 component over [`../wasi-p2/`](../wasi-p2/), the last two of which can open sockets; `fork` runs an
 app module with `process.send` and an IPC channel. Durable: no Electron API.
 
 Also `thread.ts`'s `Worker`, `worker_threads`' target (`../polyfills/worker-threads.ts`), not
@@ -40,8 +41,8 @@ shared `WebAssembly.Memory`/`Module` in its `workerData` never has to cross into
 **A child's pid is the number `process.kill` reaches it by** (`pids.ts`). The page is pid 1 and a child takes the next number from 2,
 given back when it ends; `process.kill(pid, signal)` and `process._kill` look the pid up in the realm that started the child (a
 forked child that starts children of its own sees those, never the page's or a sibling's) through the slot
-`Symbol.for('orivon.process.pids')`, since `globals.ts` may not import this folder. A Worker cannot be told to handle a signal, so
-any signal but `0` goes to `ChildProcess.kill`; with no `child_process` loaded the slot is unset and every other pid
+`Symbol.for('orivon.process.pids')`, since `globals.ts` may not import this folder. Any signal but `0` goes to
+`ChildProcess.kill`, which ends the child or delivers the signal ([below](#stdio-and-signals)); with no `child_process` loaded the slot is unset and every other pid
 is `ESRCH`. A `worker_threads` thread is no child (`ChildOptions.thread`): it takes no pid, and `process.getActiveResourcesInfo()` and
 `_getActiveHandles()` list the `Worker` as Node does, as one `'MessagePort'` while it is ref'd, running and has a `'message'` listener.
 
@@ -50,7 +51,7 @@ the app's own code holds them at, so a program given a path in either form finds
 (`spawn.ts`'s `preopensFor`).
 
 **What it depends on.** [`../../contracts/`](../../contracts/) (types), [`../worker/`](../worker/),
-[`../wasi/`](../wasi/), [`../wasi-p2/`](../wasi-p2/) (`run.ts`, to check a component's jco output), `../fs/paths.ts`, [`../shell/`](../shell/), `../node-errors.ts`, `../errors.ts`,
+[`../wasi/`](../wasi/), [`../wasi-p2/`](../wasi-p2/) (`run.ts`, to check a component's jco output), [`../wasix/`](../wasix/) (which programs are its own, and the signal names), `../fs/paths.ts`, [`../shell/`](../shell/), `../node-errors.ts`, `../errors.ts`,
 `../orivon-global.ts`, `../warn-once.ts`, `../untransferable.ts`, `../uncaught.ts`, `../polyfills/module-proxy.ts`, and the `buffer`,
 `events` and `stream` polyfills.
 
@@ -104,7 +105,7 @@ pending keeps waiting for a message. A synchronous file call, and so a database 
 ([`../worker/`](../worker/)).
 
 **How a command resolves** (`program.ts`): a path on the app's own origin, tried as given and with
-`.wasm` added. A preview1 program runs; a WASI 0.2 component runs from the jco output the port
+`.wasm` added. A preview1 program runs, on the WASIX host when it imports a shared memory, the WASIX calls or `wasi_unstable`; a WASI 0.2 component runs from the jco output the port
 ships beside it, under `<program>.p2/`, which may also be shipped alone ([`../wasi-p2/`](../wasi-p2/)
 says how, and a raw component refuses as `ENOEXEC` naming the command); a native program (ELF, PE, Mach-O, a `#!` script) is
 refused by name as `ENOEXEC` with `reason: 'excluded'`; anything missing is `ENOENT`, Node's own
@@ -130,7 +131,7 @@ computed path ships the WebAssembly build at that path, or its bridge rewrites t
 **A shell** ([`../shell/`](../shell/)) runs `exec`'s and `execSync`'s line, a `spawn` or `execFile` with `shell`, `sh -c`, and
 a utility spawned by name where the app ships no program of that name (`shell.ts` decides which).
 
-**Refused by name:** `'ipc'` in `spawn` of anything but `node`, a stdio entry past stderr, and a `fork` `execPath` that does not name Node. Of these, what Node would run is no throw at the call:
+**Refused by name:** `'ipc'` in `spawn` of anything but `node`, a synchronous child's stdio entry past stderr, and a `fork` `execPath` that does not name Node. Of these, what Node would run is no throw at the call:
 `spawn`, `execFile` and `exec` return a child that fails with the refusal, as Node's does when its program or shell cannot
 start (`'error'`, then `'close'`, and the callback first). A `uid` or `gid` other than the program's own throws Node's `EPERM`
 at the call.
@@ -140,7 +141,9 @@ at the call.
 `send(message, handle)` keeps the handle where it is, since a page has none to give away, and makes a `net.Socket`,
 `net.Server` or `dgram.Socket` of the same kind on the other side, over a `BroadcastChannel` with a random name
 (`send-handle.ts` for the protocol, which is Node's `NODE_HANDLE` and its acknowledgement; `passed-*.ts` for each kind). A
-socket sent without `keepOpen` is detached from the sender, as Node's is. A shared server or datagram socket takes turns
+socket sent without `keepOpen` is detached from the sender, as Node's is; the connection's own failure still reaches it
+and, through it, the receiver. A connection of a shared server that its receiver never opened (it was closing or ended)
+goes to another that listens, and the receiver's death closes those it had opened. A shared server or datagram socket takes turns
 between those that listen, and stays open while any of them does, the sender's `close()` included. A write on a received
 socket ends once the sender's side has passed the bytes on, so a message sent after it finds them written. The classes are
 found by registered symbols (`../net/passable.ts`): a child holds a copy of `net` beside its runtime's.
@@ -167,7 +170,20 @@ end of input.
 
 A Worker cannot be sent a signal. [`../child-signals-install.ts`](../child-signals-install.ts), which `fs`, `net` and this module import, every child bundle of the plugin runs, and the
 Worker's runtime runs itself, and `node-runner.js` tell the parent which signals the child listens for; `kill` then sends such a
-signal as an internal message and the child decides how to end. Every other case ends the Worker at once, as before.
+signal as an internal message and the child decides how to end. A WASIX program handles signals itself
+([`../wasix/`](../wasix/)): once it runs, every signal but `SIGKILL` is sent to it, and it ends with its own code or by the
+signal. Every other case ends the Worker at once. `ChildProcess.kill` is the one place that decides (`child.ts`).
+
+**A terminal.** `spawn`'s `terminal: { columns, rows }`, which Node does not have, shows a WASIX program in a terminal of
+that size: its descriptors 0, 1 and 2 are one terminal, whose whole output arrives on `stdout`, and `child.resize(columns,
+rows)` tells it of a new size. Every other program, a shell's included, has none and ignores it.
+
+A pipe past stderr (`stdio[3]` and up, for `fork` and a spawned `node`) is carried as messages between the two ends,
+with a window of 256K; the child reaches it through `fs` or `new net.Socket({ fd })`.
+
+`detached` starts a group that `process.kill(-pid)` reaches. A forked child that ends by itself or by `process.exit`
+with children still running leaves them running, unheard, and its Worker stays until the last has ended; a killed child
+takes its children with it, since terminating its Worker ends theirs.
 
 ## Design notes
 
@@ -179,7 +195,7 @@ Node's `flushStdio` does; without it an unread `stderr` would hold `close` forev
 
 **A trap is reported as `exit` with `signalCode: 'SIGABRT'`** and the trap on `stderr`, as Node
 reports a crashed child; a revoked grant is `SIGKILL`. `kill()` terminates the Worker whatever the
-signal named, unless the child said it listens for it (below), and `signalCode` reports the name passed.
+signal named, unless the child takes it ([above](#stdio-and-signals)), and `signalCode` reports the name passed.
 
 **`fork`'s `execArgv` is accepted and only `--expose-gc` has an effect**: it is `process.execArgv` in the child, and the
 other flags have nothing to configure in a Worker.

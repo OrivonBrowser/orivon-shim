@@ -43,11 +43,21 @@ const factories = new Map<string, Factory>()
 const MAIN = Symbol.for('orivon.shim.main')
 const EXTENSIONS = ['', '.js', '.json', '.cjs', '.mjs', '.ts', '/index.js', '/index.json', '/index.cjs', '/index.ts']
 
-function load (path: string, parent?: BundledModule): BundledModule {
-  const factory = factories.get(path) as Factory
+/** A new record of the file at `path`, under the name and the folders Node gives it. */
+function moduleAt (path: string, parent?: BundledModule): BundledModule {
   const module = new loader(path, parent)
   module.filename = path
   module.paths = loader._nodeModulePaths(dirname(path))
+  return module
+}
+
+/** Runs a wrapped file. `wrapper` is esbuild's own module of it, whose `exports` a cycle of requires reads meanwhile. */
+function load (path: string, parent?: BundledModule, wrapper?: { exports: unknown }): BundledModule {
+  const factory = factories.get(path) as Factory
+  const module = moduleAt(path, parent)
+  if (wrapper !== undefined) {
+    Object.defineProperty(module, 'exports', { configurable: true, enumerable: true, get: () => wrapper.exports, set: (value: unknown) => { wrapper.exports = value } })
+  }
   const scope = globalThis as unknown as { [MAIN]?: { filename?: string } }
   if (parent === undefined && scope[MAIN]?.filename === path) {
     module.id = '.'
@@ -66,8 +76,8 @@ function load (path: string, parent?: BundledModule): BundledModule {
 }
 
 /** The cached record of a wrapped file, made again where the program took it out; `parent` lists it as its child. */
-function record (path: string, parent?: BundledModule): BundledModule {
-  const module = loader._cache[path] ?? load(path, parent)
+function record (path: string, parent?: BundledModule, wrapper?: { exports: unknown }): BundledModule {
+  const module = loader._cache[path] ?? load(path, parent, wrapper)
   if (parent !== undefined && !parent.children.includes(module)) {
     parent.children.push(module)
     module.parent ??= parent
@@ -75,11 +85,32 @@ function record (path: string, parent?: BundledModule): BundledModule {
   return module
 }
 
+/** Lists a file that was not wrapped, which esbuild has already run, as a child of `parent`. */
+function adopt (path: string, value: unknown, parent: BundledModule): void {
+  let module = loader._cache[path]
+  if (module === undefined) {
+    module = loader._cache[path] = moduleAt(path, parent)
+    module.exports = value
+    module.loaded = true
+  }
+  if (!parent.children.includes(module)) parent.children.push(module)
+}
+
 /** The path under which the bundle holds what `request` names from `directory`, if it holds it. */
 function heldAt (request: string, directory: string): string | undefined {
   if (!isAbsolute(request) && !/^\.\.?(?:\/|$)/.test(request)) return undefined
   const base = resolve(directory, request)
   return EXTENSIONS.map((extension) => base + extension).find((path) => known.has(path) || factories.has(path))
+}
+
+/** `request`, where it is the path of a script the build bundled for a thread or a child (bundler/child-modules.ts). */
+function servedAt (request: string): string | undefined {
+  const served = (globalThis as unknown as Record<symbol, Map<string, string> | undefined>)[Symbol.for('orivon.shim.served')]
+  if (served === undefined) return undefined
+  // A package that joins the served path onto its caller's folder, which on a page is an address, and that onto its
+  // own folder (`threads`), asks for `/orivon/app/node_modules/x/https:/host/orivon/app/y.js`.
+  const path = /(?:^|\/)https?:\/\/?[^/]+(\/.*)$/.exec(request)?.[1] ?? request
+  return served.has(path) ? path : undefined
 }
 
 /** The module at a path the bundle holds, run at first use. */
@@ -113,7 +144,8 @@ export function bundleRequire (filename: string): {
   require: RuntimeRequire & { cache: Loader['_cache'], extensions: Loader['_extensions'] }
   known: (path: string, take: () => unknown) => string
   within: (path: string, request: string, options: unknown) => string
-  define: (path: string, factory: Factory) => unknown
+  define: (path: string, wrapper: { exports: unknown }, factory: Factory) => unknown
+  seen: (evaluate: (require: RuntimeRequire) => unknown) => unknown
   use: (value: unknown, path: string, parent?: BundledModule) => unknown
 } {
   let runtime: RuntimeRequire | undefined
@@ -126,13 +158,14 @@ export function bundleRequire (filename: string): {
   } as unknown as RuntimeRequire & { cache: Loader['_cache'], extensions: Loader['_extensions'] }
 
   const resolver = function resolve (request: string, options?: unknown): string {
-    const path = options === undefined && typeof request === 'string' ? heldAt(request, directory) : undefined
+    const path = options === undefined && typeof request === 'string' ? heldAt(request, directory) ?? servedAt(request) : undefined
     return path ?? own().resolve(request, options)
   } as RuntimeRequire['resolve']
   resolver.paths = (request) => own().resolve.paths(request)
   require.resolve = resolver
   require.cache = loader._cache
   require.extensions = loader._extensions
+  Object.defineProperty(require, 'main', { enumerable: true, get: () => (globalThis as unknown as { [MAIN]?: unknown })[MAIN] })
 
   return {
     require,
@@ -150,13 +183,18 @@ export function bundleRequire (filename: string): {
         return path
       }
     },
-    define (path, factory) {
+    define (path, wrapper, factory) {
       hookLoader()
       factories.set(path, factory)
-      return record(path).exports
+      return record(path, undefined, wrapper).exports
+    },
+    seen (evaluate) {
+      return evaluate(require)
     },
     use (value, path, parent) {
-      return factories.has(path) ? record(path, parent).exports : value
+      if (factories.has(path)) return record(path, parent).exports
+      if (parent !== undefined) adopt(path, value, parent)
+      return value
     }
   }
 }

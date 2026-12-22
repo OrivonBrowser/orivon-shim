@@ -63,8 +63,9 @@ function wholeDatabase (fs: SyncOrivonFs, path: string, mode: SqliteOpenMode, di
   const found = disk.modified(path) !== undefined
   if (!found && (mode === 'read' || mode === 'readwrite')) throw notFound(path)
   if (found && mode === 'create-exclusive') throw Object.assign(new Error(`EEXIST: file already exists, open '${path}'`), { code: 'EEXIST' })
-  if (!found) guardedSync(() => { fs.writeFile(path, new Uint8Array(0)) })
-  else if (disk.size(path) > PAGE_CAP) throw tooLarge(path)
+  if (found && disk.size(path) > PAGE_CAP) throw tooLarge(path)
+  // A journal in memory protects the bytes that were held before these ones: one on the disk is then the database's.
+  journals.delete(`${path}${JOURNAL}`)
   const bytes = found ? guardedSync(() => fs.readFile(path)).slice() : new Uint8Array(0)
   const held: Held = { data: bytes, length: bytes.length }
   let dirty = false
@@ -85,7 +86,8 @@ function wholeDatabase (fs: SyncOrivonFs, path: string, mode: SqliteOpenMode, di
       dirty = true
     }
   })
-  return { ...file, most: PAGE_CAP, sync: publish, commit: publish }
+  const make = (): void => { if (disk.modified(path) === undefined) guardedSync(() => { fs.writeFile(path, new Uint8Array(0)) }) }
+  return { ...file, most: PAGE_CAP, sync: publish, commit: publish, replacing: () => dirty, ...(found ? {} : { make }) }
 }
 
 /** A journal held in memory. One a helper's page or a thread left on disk is read in, and removed from disk once SQLite has finished with it. */
@@ -131,12 +133,20 @@ function openedFile (file: SqliteFile): SqliteFile {
   }
 }
 
-/** A file of the lock folder: every write is the whole of it, from its start. */
+/**
+ * A file of the lock folder: every write is the whole of it, from its start. One opened to be created is not made here,
+ * where a thread may be making it now: it reads as empty until the lock's holder writes it.
+ */
 function lockFile (fs: SyncOrivonFs, path: string, mode: SqliteOpenMode, disk: SqliteFiles): SqliteFile {
-  const found = disk.modified(path) !== undefined
-  if (!found && (mode === 'read' || mode === 'readwrite')) throw notFound(path)
-  if (!found) guardedSync(() => { fs.writeFile(path, new Uint8Array(0)) })
-  const read = (): Uint8Array => guardedSync(() => fs.readFile(path))
+  if ((mode === 'read' || mode === 'readwrite') && disk.modified(path) === undefined) throw notFound(path)
+  const read = (): Uint8Array => {
+    try {
+      return guardedSync(() => fs.readFile(path))
+    } catch (error) {
+      if (mode === 'create' && (error as { code?: unknown }).code === 'ENOENT') return new Uint8Array(0)
+      throw error
+    }
+  }
   return {
     read: (position, length) => read().slice(position, position + length),
     write: (_position, data) => { guardedSync(() => { fs.writeFile(path, data) }) },
@@ -155,6 +165,7 @@ export function pageSqliteFiles (disk: SqliteFiles, fs: SyncOrivonFs): SqliteFil
   }
   return {
     ...disk,
+    byPath: true,
     open (path, mode) {
       const id = disk.identity(path)
       if (TEMPORARY.test(id)) return memoryFile({ data: new Uint8Array(0), length: 0 })

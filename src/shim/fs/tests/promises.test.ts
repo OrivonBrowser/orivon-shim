@@ -201,12 +201,9 @@ describe('fs.promises', () => {
     await expect(promises.realpath('missing')).rejects.toMatchObject({ code: 'notFound' })
   })
 
-  it('every other member is named, not silently absent (A135) -- reading one is safe (A169), only calling it refuses', async () => {
+  it('a name Node does not have reads undefined, as on Node\'s', async () => {
     installFakeOrivon()
     const { default: promises } = await import('../promises.js')
-    const { OrivonShimError } = await import('../../errors.js')
-    const rec = promises as unknown as Record<string, () => unknown>
-    expect(() => rec.unbuiltMember).not.toThrow()
-    expect(() => rec.unbuiltMember!()).toThrow(OrivonShimError)
+    expect((promises as unknown as Record<string, unknown>).unbuiltMember).toBeUndefined()
   })
 })

@@ -331,7 +331,7 @@ describe('a handshake that does not open the connection', () => {
     ['a wrong accept hash', { accept: 'x'.repeat(28) }, /Sec-WebSocket-Accept/],
     ['no Upgrade header', { omit: ['upgrade'] }, /./],
     // As Node's own request: a 101 that does not say `Connection: upgrade` is a response, not an upgrade.
-    ['no Connection header', { omit: ['connection'] }, /Unexpected server response: 101/],
+    ['no Connection header', { omit: ['connection'] }, /Connection: Upgrade/],
     ['an extension nobody asked for', { extensions: 'permessage-deflate' }, /Sec-WebSocket-Extensions/],
     ['a status of 200', { status: '200 OK' }, /Unexpected server response: 200/],
     ['a status of 403', { status: '403 Forbidden' }, /Unexpected server response: 403/]

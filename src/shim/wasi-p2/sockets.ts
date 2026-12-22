@@ -47,10 +47,20 @@ export class ResolveAddressStream {
   }
 }
 
-export function socketInterfaces (net: SocketNet, options: { readonly dropGraceMs?: number } = {}): Record<string, Record<string, unknown>> {
+export interface SocketOptions {
+  readonly dropGraceMs?: number
+  /** Called with what drops every socket that wrote and waits until the writes have gone: for a program's end. */
+  readonly onDrain?: (drain: () => Promise<void>) => void
+}
+
+export function socketInterfaces (net: SocketNet, options: SocketOptions = {}): Record<string, Record<string, unknown>> {
   const names = new ResolvedNames()
   const network = new Network()
-  const context = { net, names, dropGraceMs: options.dropGraceMs ?? DROP_GRACE_MS }
+  const context = { net, names, dropGraceMs: options.dropGraceMs ?? DROP_GRACE_MS, written: new Set<TcpSocket>(), sending: new Set<Promise<void>>() }
+  options.onDrain?.(async () => {
+    for (const socket of [...context.written]) socket[Symbol.dispose]()
+    await Promise.all(context.sending)
+  })
   return {
     'wasi:sockets/network': { Network, networkErrorCode: (error: IoError): string | undefined => error.codeFor('network') },
     'wasi:sockets/instance-network': { instanceNetwork: (): Network => network },

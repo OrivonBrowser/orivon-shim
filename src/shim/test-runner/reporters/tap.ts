@@ -109,17 +109,15 @@ function indent (nesting: number): string {
   return value
 }
 
-// In certain places, # and \ need to be escaped as \# and \\.
+// In certain places, # and \ need to be escaped as \# and \\. Node escapes a control character first and the backslashes
+// after, so the backslash it wrote for the control character is doubled with the rest: a line feed reads `\\n`. One pass over
+// the characters writes the same bytes.
+const tapEscapes: Record<string, string> = {
+  '\b': '\\\\b', '\f': '\\\\f', '\t': '\\\\t', '\n': '\\\\n', '\r': '\\\\r', '\v': '\\\\v', '\\': '\\\\', '#': '\\#'
+}
+
 function tapEscape (input: string): string {
-  let result = input.replaceAll('\b', '\\b')
-  result = result.replaceAll('\f', '\\f')
-  result = result.replaceAll('\t', '\\t')
-  result = result.replaceAll('\n', '\\n')
-  result = result.replaceAll('\r', '\\r')
-  result = result.replaceAll('\v', '\\v')
-  result = result.replaceAll('\\', '\\\\')
-  result = result.replaceAll('#', '\\#')
-  return result
+  return input.replace(/[\b\f\t\n\r\v\\#]/g, (character) => tapEscapes[character] as string)
 }
 
 function isError (value: unknown): value is Error {

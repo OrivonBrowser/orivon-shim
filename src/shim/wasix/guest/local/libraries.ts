@@ -1,0 +1,54 @@
+// Loading a library into this thread's instance, and finding what it exports. Answered here, because it works on the
+// thread's own table; the kernel finds the files and keeps the record (kernel/calls/libraries.ts).
+
+import { E } from '../../errno.js'
+import { sessionOf } from '../dynamic/index.js'
+import { LinkError } from '../dynamic/linker.js'
+import { MAIN_HANDLE } from '../dynamic/log.js'
+import type { Guest, LocalFamily } from '../types.js'
+
+const STATIC = 'The current instance is not a dynamically-linked instance'
+const encoder = new TextEncoder()
+
+/** The text `dlerror` reports, cut to the program's buffer and ended with a zero. */
+function report (guest: Guest, message: string, buffer: number, length: number): number {
+  if (length > 0) {
+    const bytes = encoder.encode(message).slice(0, length - 1)
+    const room = guest.memory.bytes(buffer, bytes.length + 1)
+    room.set(bytes)
+    room[bytes.length] = 0
+  }
+  return E.NOEXEC
+}
+
+export const librariesFunctions: LocalFamily = (guest) => ({
+  dlopen: (path: number, pathLength: number, flags: number, errorBuffer: number, errorLength: number, libraryPath: number, libraryPathLength: number, handlePtr: number) => {
+    const session = sessionOf(guest)
+    if (session === undefined) return report(guest, STATIC, errorBuffer, errorLength)
+    // A null name is the program itself.
+    if (path === 0) {
+      guest.memory.u32(handlePtr, MAIN_HANDLE)
+      return E.SUCCESS
+    }
+    const opened = session.open(path, pathLength, libraryPath, libraryPathLength, flags)
+    if ('message' in opened) return report(guest, opened.message, errorBuffer, errorLength)
+    guest.memory.u32(handlePtr, opened.handle)
+    return E.SUCCESS
+  },
+  dlsym: (handle: number, namePtr: number, nameLength: number, errorBuffer: number, errorLength: number, symbolPtr: number) => {
+    const session = sessionOf(guest)
+    if (session === undefined) return report(guest, STATIC, errorBuffer, errorLength)
+    const name = guest.memory.string(namePtr, nameLength)
+    try {
+      // RTLD_DEFAULT is 0: every module.
+      if (session.linker.lookup(handle >>> 0, name) === undefined) return report(guest, 'failed to resolve symbol: Missing export', errorBuffer, errorLength)
+      guest.memory.u32(symbolPtr, session.symbol(handle >>> 0, name, namePtr, nameLength))
+    } catch (error) {
+      if (!(error instanceof LinkError)) throw error
+      return report(guest, `failed to resolve symbol: ${error.message}`, errorBuffer, errorLength)
+    }
+    return E.SUCCESS
+  },
+  // The C library's `dlclose` only asks whether the handle is one; nothing is unloaded.
+  dl_invalid_handle: (handle: number) => sessionOf(guest)?.linker.has(handle >>> 0) === true ? E.SUCCESS : E.NOEXEC
+})
