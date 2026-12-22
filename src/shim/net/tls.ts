@@ -15,6 +15,7 @@
 // translates the options and refuses by name what the listener cannot honour.
 
 import { Socket, kDial, socketOptionsFrom, type NetDialFn, type SocketOptions } from './socket.js'
+import { rootFrame } from './frames.js'
 import { Server as NetServer, kSecureAccept, kListenKind, type NetListenFn, type SecureAcceptFn, type ServerOptions } from './server.js'
 import { normalizeConnectArgs, type ConnectTarget } from './args.js'
 import { getOrivon } from '../orivon-global.js'
@@ -240,6 +241,8 @@ export class TLSSocket extends Socket {
     socket.alpnProtocol = handle.alpnProtocol
     socket.servername = handle.servername
     socket.attachHandle(handle)
+    // Read in the server's context, as Node's TLS handle is made there; closed with the connection under it.
+    socket.closedIn = rootFrame()
     return socket
   }
 

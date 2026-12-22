@@ -154,7 +154,7 @@ export function attachSocket (request: ClientRequest, socket: PooledSocket): voi
     finishParser()
   })
 
-  const onTimeout = (): void => { socket._httpMessage?.emit('timeout') }
+  const onTimeout = bind((): void => { socket._httpMessage?.emit('timeout') })
   const onResponseTimeout = bind((): void => { request.res?.emit('timeout') })
   const listenTimeout = (): void => {
     if (request.timeoutCb) return
