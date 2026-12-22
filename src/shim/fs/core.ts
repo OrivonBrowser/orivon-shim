@@ -208,6 +208,8 @@ async function writeAllTo (handle: NodeFileHandle, bytes: Uint8Array, signal: Ab
 export async function appendPrepared (path: PathLike | number | NodeFileHandle, request: AppendRequest): Promise<void> {
   if (request.signal?.aborted === true) throw abortError(request.signal)
   if (typeof path === 'number' || path instanceof NodeFileHandle) {
+    // A handle that is closed reads as descriptor -1, which Node's write refuses `EBADF`.
+    if (typeof path !== 'number' && path.fd === -1) throw fsError('EBADF', 'bad file descriptor', 'write')
     const handle = openedHandle(path, 'write')
     await writeAllTo(handle, request.bytes, request.signal)
     if (request.flush) await handle.sync()

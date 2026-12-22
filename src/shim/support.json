@@ -203,10 +203,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["promises"],
-          "note": "The same object as `fs/promises`. Members it lacks refuse by name.",
-          "report": "fs.promises lacks some members",
+          "note": "The same object as `fs/promises`, with every member Node's has, each answering as its `fs/promises` row says.",
+          "report": "see fs/promises",
           "absent": false
         },
         {
@@ -357,9 +357,9 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["readFile", "appendFile"],
-          "note": "`mode` is checked and not kept, as no file here has a mode.",
+          "note": "`mode` is checked and not kept, as no file here has a mode, and reading a folder fails `EISDIR` naming `open` where Node names `read`.",
           "report": "mode is checked and not kept",
           "absent": false
         },
@@ -511,10 +511,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["mkdtempDisposable"],
-          "note": "The folder is made as `mkdtemp` makes it, so its name and its errors are that row's. A template ending in `X` prints no warning, and `encoding: 'buffer'` rejects, as in Node 24.11.1.",
-          "report": "the folder is made as mkdtemp makes it",
+          "note": "The folder is made as `mkdtemp` makes it, and `remove` takes the folder that was made wherever `process.chdir` has gone since.",
+          "report": "",
           "absent": false
         },
         {
@@ -1681,10 +1681,10 @@
       "about": "The module of stream's Readable",
       "rows": [
         {
-          "level": "partial",
+          "level": "different",
           "members": ["ReadableState", "_fromList"],
-          "note": "A static of the page's `stream` class, which is an older package's: see `stream`.",
-          "report": "the page's stream package, not Node's",
+          "note": "The statics of the page's `stream.Readable`, read and called as Node's are: see `stream`.",
+          "report": "see stream",
           "absent": false
         },
         {
@@ -1702,10 +1702,10 @@
       "about": "The module of stream's Writable",
       "rows": [
         {
-          "level": "partial",
+          "level": "different",
           "members": ["WritableState"],
-          "note": "A static of the page's `stream` class, which is an older package's: see `stream`.",
-          "report": "the page's stream package, not Node's",
+          "note": "The static of the page's `stream.Writable`, built and read as Node's is: see `stream`.",
+          "report": "see stream",
           "absent": false
         },
         {
@@ -1748,7 +1748,7 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["EventEmitter", "once"],
           "note": "Both are Node's down to the errors, with two differences. The message of the error an `'error'` event with no listener throws for a value that is not an `Error` quotes the value as the page's `util.inspect` writes it, which is Node's for every value but those `util.inspect`'s row names: a settled `Promise`, for one, is written `Promise { <pending> }` where Node writes its value; the `code` and `context` are Node's. And the abort listener `once` puts on its `signal`, whatever the emitter, and its event listener on an `EventTarget`, are listeners like any other: they do not hear an abort, or an event, that an earlier listener stopped with `stopImmediatePropagation()`, which Node's still hear, and a `once` so stopped never settles.",
           "report": "some error texts and a stopped abort or event differ",
@@ -1769,7 +1769,7 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["on", "addAbortListener"],
           "note": "The listener that ends `on` (its `signal`) or runs for `addAbortListener` is an ordinary `abort` listener, so an earlier listener that calls `stopImmediatePropagation()` on the event keeps it from running; Node's cannot be stopped.",
           "report": "an abort listener can be stopped by an earlier one",
@@ -1790,10 +1790,17 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
+          "members": ["getMaxListeners", "setMaxListeners"],
+          "note": "An emitter's, an `EventTarget`'s and an `AbortSignal`'s number is kept and read back as Node's is. An `EventTarget` with more listeners than that raises no leak warning, as nothing here can count them.",
+          "report": "no leak warning for an EventTarget",
+          "absent": false
+        },
+        {
+          "level": "full",
           "members": ["EventEmitterAsyncResource"],
-          "note": "Built on the shim's `AsyncResource`: its ids are the shim's own, its `asyncResource` has no hidden properties, and an async hook is never told of it. `emit` runs each listener in the context the emitter was made in, as Node's does.",
-          "report": "async ids are the shim's own, no async hooks",
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]
@@ -2961,10 +2968,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["workerData"],
-          "note": "`null` on the page and in a forked child; in a thread what the parent sent, `undefined` when it sent none, with a port in it in Node's shape at any depth. A `SharedArrayBuffer` or a shared `WebAssembly.Memory` in it is posted as the platform allows, which on the web is only from a cross-origin isolated site.",
-          "report": "a shared buffer needs a cross-origin isolated site",
+          "note": "`null` on the page and in a forked child; in a thread what the parent sent, `undefined` when it sent none, with a port in it in Node's shape at any depth. A `SharedArrayBuffer` or a shared `WebAssembly.Memory` in it is shared with the thread when your site is cross-origin isolated (`crossOriginIsolated` in its manifest).",
+          "report": "",
           "absent": false
         },
         {
@@ -3415,10 +3422,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["lcov"],
-          "note": "The reporter exists; the runner collects no coverage, so no event reaches it.",
-          "report": "no coverage event arrives",
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]
