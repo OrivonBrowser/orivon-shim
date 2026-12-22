@@ -47,7 +47,7 @@ import { touch, touches, touchSync } from './touch.js'
 import {
   assertRootOpenAllowed, isRootPath, rootDirectoryHandle, rootDirectoryHandleSync, rootReadError, rootTruncateError, rootWriteError
 } from './root.js'
-import { guardedSync, syncFsHasOpen, syncFsWithOpen, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
+import { guardedSync, syncFs, syncFsHasOpen, syncFsWithOpen, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
 import { closeBlockingSide, handleOverBlocking, openBlockingSide, openFiles, readable, takeDescriptor, type OpenFile } from './open-files.js'
 import { toFsError } from './errors.js'
 import { standardSides } from './std-descriptors.js'
@@ -895,7 +895,12 @@ export function fchmod (fd: number, mode: unknown, callback: NodeCallback<void>)
 
 export function fchmodSync (fd: number, mode: unknown): void {
   assertMode(mode)
-  SyncNodeFileHandle.setMode(syncHandleOf(fd, 'fchmod'), mode)
+  const file = openFileOf(fd, 'fchmod')
+  if (isRootPath(file.path)) return
+  // A file with no blocking side is stat by its path: the mode needs no handle.
+  const stat = guardedSync(() => file.blocking === undefined ? syncFs('fs.fchmodSync').stat(file.path) : file.blocking.stat(), { syscall: 'fchmod' })
+  changeMode(file.path, stat, mode)
+  flushRecordsSync('fs.fchmodSync')
 }
 
 export function fsync (fd: number, callback: NodeCallback<void>): void {
@@ -992,11 +997,6 @@ export class SyncNodeFileHandle {
     if (touches(handle.file.path, mtime) && touchSync(syncFsWithOpen('fs.futimesSync'), handle.file.path, stat)) stat = read()
     keepTimes(handle.file.path, stat, atime, mtime, 'futime')
     flushRecordsSync('fs.futimesSync')
-  }
-
-  static setMode (handle: SyncNodeFileHandle, mode: unknown): void {
-    changeMode(handle.file.path, guardedSync(() => handle.handle.stat(), { syscall: 'fchmod' }), mode)
-    flushRecordsSync('fs.fchmodSync')
   }
 
   truncate (length: number): void {
