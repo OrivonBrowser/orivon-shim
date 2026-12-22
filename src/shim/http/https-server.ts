@@ -11,7 +11,7 @@
 import { Server as HttpServer, kListen, type HttpServerOptions, type RequestListener } from './server.js'
 import { kSecureAccept } from '../net/server.js'
 import { blockListOption } from '../net/block-list-option.js'
-import { kTlsServer, secureListener } from '../net/tls.js'
+import { checkServerArgument, kTlsServer, secureListener } from '../net/tls.js'
 import type { SecureListenerState } from '../tls-engine/listener.js'
 import { callable } from '../callable-class.js'
 
@@ -20,6 +20,7 @@ class HttpsServer extends HttpServer {
   private readonly secure: SecureListenerState
 
   constructor (optionsOrListener?: HttpServerOptions | RequestListener, maybeListener?: RequestListener) {
+    checkServerArgument(optionsOrListener)
     const options: HttpServerOptions = typeof optionsOrListener === 'function' ? {} : optionsOrListener ?? {}
     const listener = typeof optionsOrListener === 'function' ? optionsOrListener : maybeListener
     const secure = secureListener(options)

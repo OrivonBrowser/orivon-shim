@@ -20,10 +20,6 @@ async function tlsModule (): Promise<typeof import('../tls.js')> {
   return await import('../tls.js')
 }
 
-async function shimErrorClass (): Promise<typeof import('../../errors.js').OrivonShimError> {
-  return (await import('../../errors.js')).OrivonShimError
-}
-
 function install (listen: (opts: { port: number, scope: string }) => Promise<unknown>): void {
   ;(globalThis as { orivon?: unknown }).orivon = { net: { listen } } as unknown as Orivon
 }
@@ -76,12 +72,20 @@ describe('tls.createServer listens with orivon.net.listen', () => {
   it('refuses a host the browser cannot bind, as net.Server does', async () => {
     fakeListen()
     const tls = await tlsModule()
-    const OrivonShimError = await shimErrorClass()
     const server = tls.createServer(PAIR)
     const unavailable = new Promise<Error & { code?: string }>((resolve) => server.once('error', resolve))
     server.listen(8443, '192.168.1.20')
     expect((await unavailable).code).toBe('EADDRNOTAVAIL')
-    expect(() => server.listen('/tmp/app.sock')).toThrow(OrivonShimError)
+  })
+
+  it('listens at a local path without asking the browser for a port', async () => {
+    const calls = fakeListen()
+    const tls = await tlsModule()
+    const server = tls.createServer(PAIR)
+    await listening(server, '/tmp/app.sock')
+    expect(server.address()).toBe('/tmp/app.sock')
+    expect(calls).toEqual([])
+    server.close()
   })
 
   it('is a net.Server, and its methods of certificates and tickets work before and after it listens', async () => {

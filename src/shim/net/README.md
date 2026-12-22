@@ -73,6 +73,11 @@ call that names a context. The text is read by
 [`tls-pem.ts`](tls-pem.ts) as OpenSSL reads it (the blocks it ignores, the errors it raises, a certificate checked down to its fields and the
 content of the types OpenSSL checks as it reads, not its signature or its dates), and each certificate is kept once, written as OpenSSL writes it.
 
+**What a program sets or reaches into.** `tls.connect` reads `NODE_TLS_REJECT_UNAUTHORIZED=0` at each call, as Node does. A `path` is dialled
+by `net` and the shim's own TLS runs over it. A client's side made by hand, `new tls.TLSSocket(socket)`, waits for its first write before the
+handshake. `socket._handle._parentWrap.constructor` of a TLS socket over a plain stream is [`js-stream-socket.ts`](js-stream-socket.ts), which
+`http2-wrapper` (and so `got`) takes when it loads.
+
 **`Socket#connect` queues its dial** (`../limit-retry.ts`'s `dialQueue`: at most a quarter of the broker's in-flight
 bound, 64, at a time, in order). A socket destroyed while it is connecting aborts its dial (`orivon.net.connect`'s
 `signal`, `ADR-0071`), so the broker stops the attempt and frees its slot at once, as Node closes a connecting socket.

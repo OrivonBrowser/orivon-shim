@@ -27,8 +27,9 @@ serve pages or an API to themselves, and a ported one cannot run without `http.c
 connections alive (`keepAlive`, 5 s idle), as Node 24's do. `https`
 connects with `tls.connect`, so what the browser's TLS cannot apply goes to the shim's engine; a proxy tunnel
 ([`proxy-tunnel.ts`](proxy-tunnel.ts)) runs there, and neither it nor a request to an HTTP proxy is ever sent straight
-out. A `socketPath` reaches a server this app listens on at that path, over `http`
-only. A socket the agent reuses runs each response's events in that request's async context.
+out. A connection the browser made resumes no session and reports no `'keylog'` or `'session'` event. A `socketPath`
+reaches a server this app listens on at that path, over `http` or `https`. A socket the agent reuses runs each
+response's events in that request's async context.
 
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
 [`../node-errors.ts`](../node-errors.ts),
