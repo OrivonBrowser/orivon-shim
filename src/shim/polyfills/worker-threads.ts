@@ -7,6 +7,8 @@
 // with the thread it is actually running in.
 
 import { Worker } from '../child-process/thread.js'
+// Registers how a `KeyObject` that arrives in a message is made, before `workerData` is read below.
+import './crypto-key-object.js'
 import { markAsUncloneable, refuseUncloneable } from '../uncloneable.js'
 import { isMarkedAsUntransferable, markAsUntransferable } from '../untransferable.js'
 import { environmentDataOf } from '../worker/environment-data.js'

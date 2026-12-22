@@ -42,6 +42,7 @@ import { mapDeep } from './deep-map.js'
 import { Fifo } from './fifo.js'
 import { FORK_LIVENESS_SYMBOL } from './symbols.js'
 import { carrySignals, receivedSignal } from './signal-transfer.js'
+import { carriedKey, receivedKey } from './key-transfer.js'
 
 const INTERNAL = Symbol('orivon.node-message-port')
 /** The method a transfer calls on the wrapper it took the port from: a symbol every copy of this module shares, as the wrapper may be another copy's. */
@@ -103,7 +104,7 @@ export function transferredAway (list: readonly unknown[]): void {
 
 function toRaw (item: unknown): unknown {
   const wrapper = wrapperOf(item)
-  return wrapper === undefined ? item : wrapper.rawPort()
+  return wrapper === undefined ? carriedKey(item) : wrapper.rawPort()
 }
 
 /** The tasks waiting for the bell, and the platform channel that rings it once for each: made on the first delivery, and kept. */
@@ -162,7 +163,7 @@ function forward (port: MessagePort, data: unknown): void {
 }
 
 function wrapReceived (item: unknown): unknown {
-  return item instanceof MessagePort ? wrapPort(item) : receivedSignal(item)
+  return item instanceof MessagePort ? wrapPort(item) : receivedKey(receivedSignal(item))
 }
 
 let linkPair: (first: NodeMessagePort, second: NodeMessagePort) => void
