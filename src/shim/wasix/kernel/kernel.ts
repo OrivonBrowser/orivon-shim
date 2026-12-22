@@ -80,7 +80,7 @@ class FamilyKernel implements RunningKernel {
     this.processes.set(process.pid, process)
     this.#first ??= process
     start.parent?.children.add(process)
-    this.#addThread(process, start.entry ?? { kind: 'main' }, process.pid)
+    if (start.threadless !== true) this.#addThread(process, start.entry ?? { kind: 'main' }, process.pid)
     return process
   }
 

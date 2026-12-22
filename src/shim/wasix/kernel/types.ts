@@ -221,6 +221,8 @@ export interface NewProcess {
   /** Given by `fork`: a copy of the parent's memory, and where the child goes on. A new memory and `main` otherwise. */
   readonly memory?: WebAssembly.Memory
   readonly entry?: Entry
+  /** A child that has no thread of its own until it starts a program (vfork): another thread answers for it meanwhile. */
+  readonly threadless?: boolean
 }
 
 export interface Kernel {
