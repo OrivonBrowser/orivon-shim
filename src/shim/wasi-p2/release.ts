@@ -10,7 +10,7 @@
 const WRITE_FENCE_MS = 250
 /** How long a write that does not move is waited for: from the last byte taken, not from the close. */
 export const STALL_MS = 10_000
-/** How long the reset of a given-up socket is given to reach the broker before the handle is closed. */
+/** How long a program's end waits for the reset of a given-up socket to reach the broker. */
 const RESET_MS = 1_000
 
 export interface WrittenSocket {
@@ -53,8 +53,10 @@ export async function releaseBehindWrites ({ writer, peerEnded, release, graceMs
   const gone = await Promise.race([closed, stalled])
   clearTimeout(timer)
   if (!gone) {
-    await within(writer.abort(Object.assign(new Error('reset'), { code: 'reset' })), RESET_MS)
-    release()
+    // The handle is closed only once the reset is in: a close that overtook it would end the peer's stream cleanly.
+    const reset = writer.abort(Object.assign(new Error('reset'), { code: 'reset' }))
+    void reset.catch(() => {}).then(release)
+    await within(reset, RESET_MS)
     return
   }
   const fence = new Promise<void>((resolve) => { setTimeout(resolve, Math.min(fenceMs, graceMs)) })
