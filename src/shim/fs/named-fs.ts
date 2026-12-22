@@ -1,15 +1,16 @@
-// orivon.fs as a program that does not go through `fs` reaches it (a WASI program, an addon): the same calls, with a path
-// that is a name of a hard link leading to the bytes it shares, and a removal and a rename that keep the link store, the
-// modes and the times right. A symbolic link stays what orivon.fs sees, an empty file: WASI's host does not follow the
-// shim's. A site that never made a hard link pays one listing of the store, at the program's first call.
+// orivon.fs as a program that does not go through `fs` reaches it (a WASI or WASIX program, an addon): the same calls, with
+// a path that is a name of a hard link leading to the bytes it shares, and a removal and a rename that keep the link store,
+// the modes and the times right. A symbolic link stays what orivon.fs sees, an empty file: the program's host follows it
+// itself (`linkThrough`), as each has its own rules for where one may lead. A site that never made a hard link pays one
+// listing of the store, at the program's first call, and a host whose realm has no store to ask makes the plain calls.
 
 import type { FileHandle, FileStat } from '../../contracts/handles.js'
 import type { Orivon } from '../../contracts/capability-api.js'
-import { entryAt, isEmptyFile, isHidden, isShared, keyOf, loadTable, loadTableSync, refresh, refreshSync, tableVersion, wasNameSince } from './links.js'
+import { fileAt, isEmptyFile, isHidden, isShared, keyOf, linkTargetOf, linkTargetOfSync, loadTable, loadTableSync, refresh, refreshSync, tableVersion, wasNameSince } from './links.js'
+import { hasStore } from './link-store.js'
 import { isAbandoned, againFlags, removeOne, removeOneSync, removeTree, removeTreeSync, renameOne, renameOneSync, ROUNDS } from './names.js'
 import { flushRecords, flushRecordsSync, loadRecords } from './records.js'
 import { dropTimesUnder, moveTimes } from './times.js'
-import { dataKeyOf } from './store-keys.js'
 import { trySyncFs, type SyncFileHandleWire, type SyncOrivonFs } from './sync-orivon.js'
 
 type NamedCalls = 'open' | 'stat' | 'readdir' | 'mkdir' | 'rm' | 'rename'
@@ -22,11 +23,22 @@ const isMissing = (error: unknown): boolean => (error as { code?: unknown } | nu
 
 /** The file whose bytes `path` names, as this realm's table says. */
 function bytesAt (path: string): string {
-  const entry = entryAt(keyOf(path))
-  return entry?.hard === undefined || entry.soft === true ? path : dataKeyOf(entry.hard)
+  const key = keyOf(path)
+  const at = fileAt(key)
+  return at === key ? path : at
+}
+
+/** The target of the symbolic link at `key`, whose `stat` came through these calls: a hard link's name shows its bytes' stat, not its own empty file's, and is no link. */
+export async function linkThrough (key: string, stat: FileStat): Promise<string | undefined> {
+  return fileAt(key) === key ? await linkTargetOf(key, stat) : undefined
+}
+
+export function linkThroughSync (key: string, stat: FileStat): string | undefined {
+  return fileAt(key) === key ? linkTargetOfSync(key, stat) : undefined
 }
 
 async function leading (path: string): Promise<string> {
+  if (!hasStore()) return path
   await loadTable()
   for (let at = bytesAt(path); ;) {
     if (!isHidden(at)) return at
@@ -112,6 +124,7 @@ export function namedFs (fs: NamedFs): NamedFs {
     readdir: async (path) => await fs.readdir(path),
     mkdir: async (path, options) => { await fs.mkdir(path, options) },
     rm: async (path, options) => {
+      if (!hasStore()) return await fs.rm(path, options)
       await loadTable()
       const call = { syscall: 'unlink', path }
       const plainly = async (): Promise<void> => { await fs.rm(path, options) }
@@ -122,6 +135,7 @@ export function namedFs (fs: NamedFs): NamedFs {
       await flushRecords().catch(() => {})
     },
     rename: async (from, to) => {
+      if (!hasStore()) return await fs.rename(from, to)
       await loadTable()
       if (!await renameOne(from, to, { syscall: 'rename', path: from, dest: to }, async () => { await fs.rename(from, to) })) return
       await loadRecords()

@@ -21,6 +21,7 @@
 | [`polyfills/`](polyfills/) | The core polyfills |
 | [`bundler/`](bundler/) | The esbuild plugin a port bundles with: build tooling, not shim code |
 | [`wasi/`](wasi/) | A WASI preview1 host over `orivon.fs`, and Node's `wasi` module over it; `support.json` there is the table of what works for a WASI or WASIX program, served as `@orivon/shim/wasi/support.json` |
+| [`wasix/`](wasix/) | A WASIX host for a program that imports a shared memory, WASIX calls or `wasi_unstable`, which `spawn` runs: processes, threads, sockets, signals and a terminal |
 | [`wasi-p2/`](wasi-p2/) | A WASI 0.2 host over `orivon.fs` and `orivon.net`, for a component `spawn` runs from jco's output |
 | [`worker/`](worker/) | What a child needs to run in a Web Worker, its `orivon.*` calls carried to the page |
 | [`child-process/`](child-process/) | Node's `child_process` over those Workers |

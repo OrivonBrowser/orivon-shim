@@ -8,7 +8,7 @@ import { getOrivon } from '../orivon-global.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { codedError } from '../node-errors.js'
 import { inspectedString, invalidArgType, invalidProperty, outOfRangeError } from '../arg-errors.js'
-import { namedFs, namedSyncFs } from '../fs/named-fs.js'
+import { namedSyncFs } from '../fs/named-fs.js'
 import { confineSync, toConfinedPath } from '../fs/paths.js'
 import { isRootPath } from '../fs/root.js'
 import { syncFsForFiles, trySyncFs } from '../fs/sync-orivon.js'
@@ -109,10 +109,10 @@ export class WASI {
     const environment: Record<string, string> = {}
     for (const [key, value] of Object.entries(env ?? {})) if (value !== undefined) environment[key] = String(value)
     this.#host = createWasiHost({
-      // Node's fd_readdir lists neither `.` nor `..`; a host without this option lists both and ignores it.
+      // Node's fd_readdir lists neither `.` nor `..`.
       listsItself: false,
       staysAtRoot: true,
-      fs: namedFs(getOrivon().fs),
+      fs: getOrivon().fs,
       args: (args ?? []).map(String),
       env: environment,
       preopens: mounts,
@@ -122,7 +122,7 @@ export class WASI {
       syncStdout: (bytes) => { output.writeSync(bytes) },
       syncStderr: (bytes) => { errorOutput.writeSync(bytes) },
       ...(syncFs === undefined ? {} : { syncFs })
-    } as Parameters<typeof createWasiHost>[0] & { listsItself: boolean })
+    })
     this.#imports = nodeWasiImports({
       host: this.#host,
       synchronous: this.#synchronous,

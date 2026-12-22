@@ -1,7 +1,7 @@
 # `src/shim/worker/`: children in Web Workers
 
 **What lives here.** What a child needs to run in a Web Worker: the Worker's runtime
-(`runtime.ts`, with `runtime-spawn.ts` for a WASI program or a WASI 0.2 component,
+(`runtime.ts`, with `runtime-spawn.ts` for a WASI program, a WASIX program or a WASI 0.2 component,
 `runtime-fork.ts` for an app module, and `runtime-thread.ts` for one run as a `worker_threads`
 thread, sharing `runtime-fork.ts`'s `setupChildProcess` for the Node process a child gets), the
 thread hub that numbers and registers the threads of one process (`thread-hub.ts`), the
@@ -42,7 +42,7 @@ opened before the wait, a thread started by a thread. A wait with no time limit 
 A `notify` that changes no value is not seen.
 
 **What it depends on.** [`../../contracts/`](../../contracts/) (types), [`../wasi/`](../wasi/),
-[`../wasi-p2/`](../wasi-p2/), [`../child-process/program.ts`](../child-process/program.ts) (for
+[`../wasi-p2/`](../wasi-p2/), [`../wasix/`](../wasix/), [`../child-process/program.ts`](../child-process/program.ts) (for
 `host.ts`'s own spawn loading), `../globals.ts`, `../virtual-root.ts`, `../untransferable.ts` (`node-port.ts`'s refusal of a marked object in a transfer list), and the `buffer` and
 `stream` polyfills. Loading a program reaches a bare `import ... from 'path'`
 (`../fs/paths.ts`, `../wasi/fds.ts`), which `host.ts` bundles into a real preload script, not

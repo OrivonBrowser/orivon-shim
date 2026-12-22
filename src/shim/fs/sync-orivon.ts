@@ -13,7 +13,7 @@
 // fs/unsupported.ts's own OrivonFsUnsupportedError.
 
 import { SYNCHRONOUS } from '../worker/sync-channel.js'
-import { getOrivon } from '../orivon-global.js'
+import { getOrivon, orivonIfAny } from '../orivon-global.js'
 import { OrivonFsUnsupportedError } from './unsupported.js'
 import { PAGE_CAP, readLarge, removeLarge, spin, writeLarge } from './sync-agent.js'
 import { toFsError, type FsCall } from './errors.js'
@@ -132,7 +132,7 @@ const pageTwins = new WeakMap<SyncOrivonFs, SyncOrivonFs>()
 
 /** `undefined` outside a Worker with shared memory -- never throws, for existsSync's own fallback to the page's whole-file-read route. */
 export function trySyncFs (): SyncOrivonFs | undefined {
-  const twin = (getOrivon() as unknown as Record<symbol, { fs: SyncOrivonFs } | undefined>)[SYNCHRONOUS]?.fs
+  const twin = (orivonIfAny() as unknown as Record<symbol, { fs: SyncOrivonFs } | undefined> | undefined)?.[SYNCHRONOUS]?.fs
   // A Worker's twin has `open`, and no cap to get past.
   if (twin === undefined || twin.open !== undefined) return twin
   let page = pageTwins.get(twin)

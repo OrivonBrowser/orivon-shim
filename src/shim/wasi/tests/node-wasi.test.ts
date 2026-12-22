@@ -256,7 +256,7 @@ function direct (Side: Ctor, preopen: string): { call: (name: string, ...args: u
 }
 
 // Node's test/wasi fixtures readdir, create_symlink, link, stat and poll, as calls on the imports. They need the preview1
-// host's `listsItself` option, symbolic links, file times and the hang-up flag of poll_oneoff. link.c needs a hard link, which no site's files have.
+// host's `listsItself` option, links, file times and the hang-up flag of poll_oneoff.
 describe('with synchronous files, what the preview1 host answers', () => {
   beforeEach(withSynchronousFiles)
 
@@ -278,8 +278,7 @@ describe('with synchronous files, what the preview1 host answers', () => {
     return [errno, read, errno === 0 ? text(500, view.getUint32(404, true)) : '']
   }
 
-  // Waits for the host of the WASIX run: `listsItself`.
-  it.skip('lists a folder without . and ..', async () => {
+  it('lists a folder without . and ..', async () => {
     await beside(({ call, view, text }) => {
       const errno = call('fd_readdir', 3, 1000, 4000, 0n, 8)
       const names: string[] = []
@@ -292,21 +291,15 @@ describe('with synchronous files, what the preview1 host answers', () => {
     })
   })
 
-  // Waits for the host of the WASIX run: path_symlink.
-  it.skip('makes a symbolic link and reads through it', async () => {
+  it('makes a symbolic link and reads through it', async () => {
     await beside((side) => [side.call('path_symlink', 100, side.put(100, 'input.txt'), 3, 200, side.put(200, 'soft')), contents(side, 'soft')])
   })
 
-  // Waits for the host of the WASIX run: path_link, which refuses with EPERM, as a volume with no hard links does.
-  it.skip('refuses a hard link with EPERM', async () => {
-    const shim = (await import('../node-wasi.js')).WASI as unknown as Ctor
-    writeFileSync(join(disk.root, 'input.txt'), 'hello')
-    const { call, put } = direct(shim, '/orivon/app')
-    expect(call('path_link', 3, 0, 100, put(100, 'input.txt'), 3, 200, put(200, 'hard'))).toBe(63)
+  it('makes a hard link and reads through it', async () => {
+    await beside((side) => [side.call('path_link', 3, 0, 100, side.put(100, 'input.txt'), 3, 200, side.put(200, 'hard')), contents(side, 'hard')])
   })
 
-  // Waits for the host of the WASIX run: fd_filestat_set_times.
-  it.skip('sets the times of a file', async () => {
+  it('sets the times of a file', async () => {
     await beside(({ call, view, put }) => {
       call('path_open', 3, 0, 300, put(300, 'input.txt'), 0, (1n << 1n) | (1n << 21n) | (1n << 23n), 0n, 0, 400)
       const fd = view.getUint32(400, true)
@@ -316,8 +309,8 @@ describe('with synchronous files, what the preview1 host answers', () => {
     })
   })
 
-  // Waits for the host of the WASIX run: the hang-up flag. Node gives it for a pipe at its end, as poll.c asserts.
-  it.skip('says stdin hung up when it is a pipe at its end', () => {
+  // Node gives it for a pipe at its end, as poll.c asserts.
+  it('says stdin hung up when it is a pipe at its end', () => {
     const real = process.stdin
     const ended = new Readable({ read () {} })
     ended.push(null)
