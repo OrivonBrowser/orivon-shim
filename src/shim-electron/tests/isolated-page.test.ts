@@ -109,3 +109,29 @@ describe('what an isolated page says of itself', () => {
     expect(await at('<base href="https://other.test/folder/">')).toBe('https://other.test/folder/')
   })
 })
+
+describe('where an isolated page takes its window', () => {
+  const PRIV = `data:text/html,${encodeURIComponent('<script>require("electron").ipcRenderer.send("word", "from the page")</script>')}`
+
+  it.each([PRIV, 'about:blank', 'about:srcdoc', 'file:///orivon/app/index.html', 'blob:http://site.test/1', 'filesystem:http://site.test/x', 'javascript:void 0', 'chrome-extension://abc/page.html', 'nothing', ''])('never %s: that is main\'s alone to load, and main hears nothing', async (url) => {
+    const { say, log, tab, window } = await show('http://made.test/page', { nodeIntegration: true, contextIsolation: false })
+    const before = tab.document.querySelector('iframe')
+    const { length } = log
+    await say({ say: 'go', url })
+    await say({ say: 'open', url, name: '_self', features: '' })
+    expect(log.slice(length)).toEqual([])
+    expect(tab.document.querySelector('iframe')).toBe(before)
+    expect(window.webContents.getURL()).toBe('http://made.test/page')
+  })
+
+  it('asks will-navigate first, and stays where a listener stops it', async () => {
+    const { say, log, window } = await show(DATA)
+    const stop = (event: { preventDefault: () => void }): void => { event.preventDefault() }
+    window.webContents.on('will-navigate', stop)
+    await say({ say: 'go', url: 'http://made.test/next' })
+    expect(log.slice(-1)).toEqual(['will-navigate http://made.test/next'])
+    window.webContents.removeListener('will-navigate', stop)
+    await say({ say: 'go', url: 'http://made.test/next' })
+    await until('the next page', () => log.includes('did-navigate http://made.test/next'))
+  })
+})

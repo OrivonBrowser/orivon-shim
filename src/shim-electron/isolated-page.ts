@@ -72,6 +72,9 @@ function runsInline (document: Document): boolean {
   })
 }
 
+/** Where a page of another site never takes its window, whatever serves the scheme. */
+const NEVER = new Set(['about:', 'blob:', 'data:', 'file:', 'filesystem:', 'javascript:'])
+
 /** What nothing relative can be read against, as nothing can against a `data:` address. */
 const NO_BASE = 'about:blank'
 
@@ -111,9 +114,13 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
   let hash = ''
   const waiting = new Map<number, { resolve: (value: unknown) => void, reject: (error: unknown) => void }>()
   const sending = new Map<number, AbortController>()
-  const listeners = new Map<string, Set<() => void>>()
-  const fire = (type: string): void => {
-    for (const listener of [...listeners.get(type) ?? []]) { try { listener() } catch (error) { report(error) } }
+  const listeners = new Map<string, Set<(event?: unknown) => void>>()
+  const fire = (type: string, event?: unknown): void => {
+    for (const listener of [...listeners.get(type) ?? []]) { try { listener(event) } catch (error) { report(error) } }
+  }
+  const heard = {
+    addEventListener: (type: string, listener: () => void) => { listeners.set(type, (listeners.get(type) ?? new Set()).add(listener)) },
+    removeEventListener: (type: string, listener: () => void) => { listeners.get(type)?.delete(listener) }
   }
   const tell = (message: FromTab, transfer: Transferable[] = []): void => { port?.postMessage(message, transfer) }
   const connected = latch()
@@ -152,8 +159,9 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
       fire('beforeprint')
       tell({ say: 'print' })
     },
-    addEventListener: (type: string, listener: () => void) => { listeners.set(type, (listeners.get(type) ?? new Set()).add(listener)) },
-    removeEventListener: (type: string, listener: () => void) => { listeners.get(type)?.delete(listener) },
+    ...heard,
+    /** The events of a page's own `navigation`, which a document with no origin does not have: `webContents` hears where the page goes by them. */
+    navigation: heard,
     [PAGE_STYLE]: (css: string) => {
       const key = ++count
       void connected.promise.then(() => { tell({ say: 'style', key, css }) })
@@ -219,10 +227,23 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
     if (port === from) tell(answer)
   }
 
-  /** The page's window goes to `address`; a mail address is the browser's to open. */
+  /** Says that the page goes to `url`, and answers whether the app lets it. */
+  const leaves = (url: string, inPlace: boolean): boolean => {
+    let stopped = false
+    fire('navigate', { destination: { url, sameDocument: inPlace }, hashChange: inPlace, downloadRequest: null, navigationType: 'push', preventDefault: () => { stopped = true } })
+    return !stopped && !gone
+  }
+  /**
+   * The page's window goes to `address`, where a browser lets a page of another site go: the web, and a scheme the app
+   * serves. A `data:` page may be given more than another site's (`ipc`), so only main leads a window to one. A mail
+   * address is the browser's to open.
+   */
   const go = (address: string): void => {
-    if (/^mailto:/i.test(address)) openOutside(tab, address)
-    else frame.go?.(address)
+    let to: URL
+    try { to = new URL(address) } catch { return }
+    if (NEVER.has(to.protocol)) return
+    if (to.protocol === 'mailto:') openOutside(tab, address)
+    else if (/^https?:$/.test(to.protocol) || frame.schemes?.()?.handles(to) === true) { if (leaves(to.href, false)) frame.go?.(to.href) }
   }
   const open = (address: string, name: string, features: string): void => {
     // A browser refuses a page of another site one of these before it asks anybody.
@@ -242,9 +263,11 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
       case 'hash': {
         const now = String(data.hash)
         // It ends the address the app knows the page by, and may not lengthen the rest of it.
-        if (now !== '' && !now.startsWith('#')) break
+        if ((now !== '' && !now.startsWith('#')) || now === hash) break
+        leaves(at().href.replace(/#.*$/s, '') + now, true)
         hash = now
         fire('hashchange')
+        fire('currententrychange', { navigationType: 'push' })
         break
       }
       case 'close': page.close?.(); break
