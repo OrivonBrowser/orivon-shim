@@ -1,7 +1,7 @@
 // The `proxyEnv` option of `http.Agent` and `https.Agent`: which proxy a request goes through, read from the object
 // as Node 24.11.1 reads it (lib/internal/http.js, MIT, Copyright Joyent, Inc. and other Node contributors). An HTTP
-// request goes to the proxy with its path written in absolute form; an HTTPS request through a proxy needs a TLS
-// handshake over an existing socket, which this shim cannot make yet, so it fails and never goes straight out.
+// request goes to the proxy with its path written in absolute form; an HTTPS request is tunnelled through it with
+// CONNECT (proxy-tunnel.ts), and neither ever goes straight out instead.
 
 import { Buffer } from 'buffer'
 import { codedError } from '../node-errors.js'

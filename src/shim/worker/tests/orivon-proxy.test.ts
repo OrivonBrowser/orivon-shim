@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createOrivonClient } from '../orivon-client.js'
 import { type OrivonServer, type RunSpawnSync, serveOrivon } from '../orivon-server.js'
-import { createChannelBuffer, decodeReply } from '../sync-channel.js'
+import { CALL_BY, LATE, STORE_CHANGE, STORE_SHARED, createChannelBuffer, decodeReply } from '../sync-channel.js'
 
 interface FakeHandle { id: string, closed: Promise<void>, close: () => Promise<void>, closedCount: () => number }
 
@@ -31,6 +31,113 @@ function connect (orivon: object): { fs: Record<'readFile' | 'stat' | 'missing' 
   server = serveOrivon(channel.port1, orivon)
   return createOrivonClient(channel.port2) as never
 }
+
+describe('calls that must not be made late', () => {
+  type CallBy = <T>(by: number, run: () => T) => T
+  const callBy = (client: object): CallBy => (client as Record<symbol, CallBy>)[CALL_BY] as CallBy
+
+  it('are made while their time is not over, and refused by the page once it is', async () => {
+    const made: string[] = []
+    const client = connect({ fs: { stat: async (path: string) => { made.push(path) } } })
+    await callBy(client)(Date.now() + 60_000, async () => await client.fs.stat('in time'))
+    await expect(callBy(client)(Date.now() - 1, async () => await client.fs.stat('late'))).rejects.toMatchObject({ code: LATE })
+    await client.fs.stat('without a time')
+    expect(made).toEqual(['in time', 'without a time'])
+  })
+
+  it('keep their time through a Worker that serves another', async () => {
+    const made: string[] = []
+    const inner = connect({ fs: { stat: async (path: string) => { made.push(path) } } })
+    const nested = new MessageChannel()
+    // The Worker in the middle takes the call in time, and its page gets to it after.
+    const nestedServer = serveOrivon(nested.port1, new Proxy(inner, {
+      get: (target, key) => key === CALL_BY ? (by: number, run: () => unknown) => callBy(inner)(by - 120_000, run) : Reflect.get(target, key) as unknown
+    }))
+    try {
+      const grandchild = createOrivonClient(nested.port2) as unknown as { fs: { stat: Method } }
+      await expect(callBy(grandchild)(Date.now() + 60_000, async () => await grandchild.fs.stat('late'))).rejects.toMatchObject({ code: LATE })
+      expect(made).toEqual([])
+    } finally {
+      await nestedServer.dispose()
+      nested.port2.close()
+    }
+  })
+})
+
+describe('a change to the store of links', () => {
+  type Changer = { ask: (order: unknown) => Promise<unknown> }
+  const served = globalThis as { [STORE_CHANGE]?: (order: unknown) => Promise<unknown> }
+
+  it('is made by the realm that serves the Worker, and answers undefined where that realm has no fs', async () => {
+    const before = served[STORE_CHANGE]
+    const client = connect({}) as unknown as Record<symbol, Changer>
+    try {
+      served[STORE_CHANGE] = async (order) => ({ outcome: order })
+      expect(await client[STORE_CHANGE]?.ask(['unlinking', 'a'])).toEqual({ outcome: ['unlinking', 'a'] })
+      delete served[STORE_CHANGE]
+      expect(await client[STORE_CHANGE]?.ask(['unlinking', 'a'])).toBeUndefined()
+    } finally {
+      if (before !== undefined) served[STORE_CHANGE] = before
+    }
+  })
+
+  it('that gives the site\'s files several names is told with the next answer, one that is an error too', async () => {
+    const page = globalThis as { [STORE_SHARED]?: () => boolean }
+    const before = page[STORE_SHARED]
+    try {
+      for (const member of ['stat', 'missing'] as const) {
+        const client = connect({ fs: { stat: async () => 1 } })
+        const shared = (): unknown => (client as unknown as Record<symbol, unknown>)[STORE_SHARED]
+        page[STORE_SHARED] = () => false
+        await client.fs.stat('a')
+        expect(shared()).toBe(false)
+        const made = client.fs[member]('a').catch(() => {})
+        // The Worker, a realm of its own, has called: what is said from here on is the page's.
+        page[STORE_SHARED] = () => true
+        await made
+        expect(shared()).toBe(true)
+        await server?.dispose()
+      }
+    } finally {
+      if (before === undefined) delete page[STORE_SHARED]
+      else page[STORE_SHARED] = before
+    }
+  })
+
+  it.each(['a Worker made by itself, where the page has no fs,', 'another tab made'])('that %s is told to the Workers with their next answer', async (whose) => {
+    const realm = globalThis as { [STORE_SHARED]?: (told?: true) => boolean }
+    const before = realm[STORE_SHARED]
+    vi.resetModules()
+    const fresh = await import('../orivon-server.js')
+    const servers: OrivonServer[] = []
+    const worker = (): { fs: Record<'stat', Method>, [STORE_SHARED]: unknown } => {
+      const { port1, port2 } = new MessageChannel()
+      servers.push(fresh.serveOrivon(port1, { fs: { stat: async () => 1 } }))
+      return createOrivonClient(port2) as never
+    }
+    const [first, second] = [worker(), worker()]
+    const tab = new BroadcastChannel('orivon.fs.watch')
+    try {
+      delete realm[STORE_SHARED]
+      await second.fs.stat('a')
+      expect(second[STORE_SHARED]).toBe(false)
+      if (whose === 'another tab made') {
+        tab.postMessage({ t: 'store', change: { kind: 'links', gen: 'g', seq: 1, hard: true, at: 0, names: ['a'] } })
+      } else {
+        // The first is a realm of its own: only its call finds this.
+        realm[STORE_SHARED] = () => true
+        const made = first.fs.stat('a')
+        delete realm[STORE_SHARED]
+        await made
+      }
+      await expect.poll(async () => { await second.fs.stat('a'); return second[STORE_SHARED] }).toBe(true)
+    } finally {
+      tab.close()
+      if (before !== undefined) realm[STORE_SHARED] = before
+      for (const one of servers) await one.dispose()
+    }
+  })
+})
 
 describe('calls', () => {
   it('makes a namespace call on the page and returns its value', async () => {

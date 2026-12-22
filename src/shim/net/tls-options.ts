@@ -194,7 +194,8 @@ export function verdictFor (handshake: Partial<SecureHandshake>, plan: TlsPlan, 
       // never emitted, and the socket is neither authorized nor given an authorization error.
       return { authorized: false, authorizationError: null, error: undefined, thrown: { value: thrown } }
     }
-    error = result instanceof Error ? result : undefined
+    // As Node, any truthy answer refuses, not only an Error.
+    error = result ? result as Error : undefined
   }
   if (error === undefined) return { authorized: true, authorizationError: null, error: undefined }
   const code = (error as { code?: unknown }).code

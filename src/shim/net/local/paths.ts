@@ -3,6 +3,7 @@
 // two parts of one app agree on: the absolute path, or the name as written.
 
 import { isAbsolute, resolve } from 'path/posix'
+import { confine } from '../../fs/paths.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
 
 /** Linux's `sun_path` holds 107 bytes and a terminator, as libuv refuses a longer one. */
@@ -30,4 +31,18 @@ export function localPath (path: string): LocalPath {
   const absolute = isAbsolute(path) ? resolve(path) : resolve(cwd, path)
   const inApp = absolute === VIRTUAL_ROOT ? '.' : absolute.startsWith(`${VIRTUAL_ROOT}/`) ? absolute.slice(VIRTUAL_ROOT.length + 1) : undefined
   return { key: absolute, inApp }
+}
+
+/**
+ * The same path with the app's own links followed, so a server and a client that name one folder by two paths meet.
+ * `followLast` is false for a listen, which makes the last name. A path the files cannot follow stays as written.
+ */
+export async function followLinks (where: LocalPath, followLast: boolean): Promise<LocalPath> {
+  if (where.inApp === undefined) return where
+  try {
+    const inApp = await confine(where.key, 'lstat', followLast)
+    return inApp === where.inApp ? where : { key: resolve(VIRTUAL_ROOT, inApp), inApp }
+  } catch {
+    return where
+  }
 }

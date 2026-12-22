@@ -1,23 +1,28 @@
-// A regular file given as `stdin`, `stdout` or `stderr` is that file to the program, as in Node: it can be sized, sought,
-// and read or written at a position. The calls a descriptor answers are over the shim's `fs` and its cursor, so what the
+// A file or folder given as `stdin`, `stdout` or `stderr` is that file to the program, as in Node: a file can be sized,
+// sought, and read or written at a position. The calls a descriptor answers are over the shim's `fs` and its cursor, so what the
 // program reads or writes moves the cursor the caller's own `fs` calls use.
 
 import { fsyncSync } from '../fs/durability.js'
+import { FS_CONSTANTS } from '../fs/constants.js'
 import { fileOf, fstatSync, readSync, writeSync } from '../fs/handle.js'
 import { ftruncateSync } from '../fs/truncate.js'
 import { Errno } from './errno.js'
 import { inodeFor } from './fds.js'
 import { Filetype, type GuestMemory } from './memory.js'
-import { Fdflags, Whence, fileRights } from './preview1/flags.js'
+import { DIRECTORY_INHERITING, DIRECTORY_RIGHTS, Whence, fileRights } from './preview1/flags.js'
 import { msToNs } from './time.js'
+
+/** Linux's O_LARGEFILE, which a 64-bit open carries. */
+const LARGE_FILE = 0o100000
 
 /** A call answered for the file open as `fd`; its errors are fs errors, which the caller turns into an errno. */
 export type FileCall = (fd: number, ...args: never[]) => number
 
-export function isRegularFile (fd: number): boolean {
+export function isHostFile (fd: number): boolean {
   if (fd <= 2) return false
   try {
-    return fstatSync(fd).isFile()
+    const stat = fstatSync(fd)
+    return stat.isFile() || stat.isDirectory()
   } catch {
     return false
   }
@@ -39,6 +44,7 @@ function offsetOf (value: bigint): number | undefined {
 
 export function fileCalls (memory: GuestMemory): Readonly<Record<string, FileCall>> {
   const readInto = (fd: number, iovsPtr: number, iovsLen: number, position: number | null, countPtr: number): number => {
+    if (fstatSync(fd).isDirectory()) return Errno.NOTCAPABLE
     const iovecs = memory.iovecs(iovsPtr, iovsLen)
     const buffer = new Uint8Array(iovecs.reduce((sum, iov) => sum + iov.len, 0))
     const count = buffer.length === 0 ? 0 : readSync(fd, buffer, 0, buffer.length, position)
@@ -84,7 +90,14 @@ export function fileCalls (memory: GuestMemory): Readonly<Record<string, FileCal
       const flags = fileOf(fd)?.flags ?? 'r'
       const readable = flags.includes('+') || flags.includes('r')
       const writable = flags.includes('+') || flags.includes('w') || flags.includes('a')
-      memory.fdstat(ptr, { filetype: Filetype.REGULAR_FILE, flags: flags.includes('a') ? Fdflags.APPEND : 0, rightsBase: fileRights(readable, writable), rightsInheriting: 0n })
+      // Node reports the host's own open flags here: the access mode, O_APPEND and O_LARGEFILE.
+      const access = flags.includes('+') ? FS_CONSTANTS.O_RDWR : writable ? FS_CONSTANTS.O_WRONLY : FS_CONSTANTS.O_RDONLY
+      const hostFlags = LARGE_FILE | access | (flags.includes('a') ? FS_CONSTANTS.O_APPEND : 0)
+      if (fstatSync(fd).isDirectory()) {
+        memory.fdstat(ptr, { filetype: Filetype.DIRECTORY, flags: LARGE_FILE, rightsBase: DIRECTORY_RIGHTS, rightsInheriting: DIRECTORY_INHERITING })
+      } else {
+        memory.fdstat(ptr, { filetype: Filetype.REGULAR_FILE, flags: hostFlags, rightsBase: fileRights(readable, writable), rightsInheriting: 0n })
+      }
       return Errno.SUCCESS
     },
     fd_filestat_set_size: (fd: number, size: bigint) => {

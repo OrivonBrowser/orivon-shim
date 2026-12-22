@@ -12,7 +12,7 @@ import type { FromWorker, ToWorker, WorkerLike } from '../../../worker/protocol.
 /** Where the modules of the children are, and the folder their runtime is written to. */
 export const threadFolder = { path: '' }
 
-const PREAMBLE = `import { parentPort as __orivonTestPort } from 'node:worker_threads'
+export const PREAMBLE = `import { parentPort as __orivonTestPort } from 'node:worker_threads'
 const __orivonTestScope = globalThis
 delete globalThis.process
 __orivonTestScope.self = globalThis

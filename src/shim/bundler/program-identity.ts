@@ -38,7 +38,7 @@ const MAIN = 'globalThis[Symbol.for("orivon.shim.main")]'
  * The files the build was given to start from, by their real paths. One of this package's own (the Worker runtime, the
  * shared runtime) is no program: it runs before one, which is left to name itself.
  */
-function entryFiles (build: PluginBuild, packageSources: string): Set<string> {
+export function entryFiles (build: PluginBuild, packageSources: string): Set<string> {
   const given = build.initialOptions.entryPoints ?? []
   const names = Array.isArray(given) ? given.map((entry) => typeof entry === 'string' ? entry : entry.in) : Object.values(given)
   const from = build.initialOptions.absWorkingDir ?? process.cwd()
@@ -224,18 +224,18 @@ async function bundles (build: PluginBuild, request: string, file: string): Prom
 }
 
 /** True for a file esbuild takes as an ES module by its text or its name, which gets an `import` and not a `require`. */
-function isEsm (mask: string, file: string): boolean {
+export function isEsm (mask: string, file: string): boolean {
   const extension = extname(file)
   if (extension === '.mjs' || extension === '.mts') return true
   if (extension === '.cjs' || extension === '.cts') return false
-  return /(?:^|[;}\n])\s*(?:import\s*[\w$*{'"]|export\s*[\w$*{])|\bimport\s*\.\s*meta\b/.test(mask)
+  return /(?:^|[;}\n])\s*(?:import(?:\s+[\w$*{'"]|\s*[*{'"])|export(?:\s+[\w$*{]|\s*[*{]))|\bimport\s*\.\s*meta\b/.test(mask)
 }
 
 /** `console.Console` read from the global console, which has it once the `console` module has loaded. */
 const CONSOLE_CLASS = /(?<![\w$.])console\s*(?:\.\s*Console(?![\w$])|\[\s*['"]Console['"]\s*\])|\{[^{}]*(?<![\w$])Console(?![\w$])[^{}]*\}\s*=\s*console(?![\w$.])/g
 
 /** A file with a `module` of its own, which `module.parent` then reads. */
-const OWN_MODULE = /\b(?:const|let|var|function|class)\s+module(?![\w$])|[(,]\s*module\s*(?=[,)=])|(?<![\w$.])module\s*=>|\{[^{}]*(?<![\w$.])module(?![\w$])[^{}]*\}\s*(?:=[^=]|of\b)/
+export const OWN_MODULE = /\b(?:const|let|var|function|class)\s+module(?![\w$])|[(,]\s*module\s*(?=[,)=])|(?<![\w$.])module\s*=>|\{[^{}]*(?<![\w$.])module(?![\w$])[^{}]*\}\s*(?:=[^=]|of\b)/
 
 const WANTS = /import\s*\.\s*meta|require\s*\.\s*main|module\s*\.\s*parent|createRequire|Console/
 

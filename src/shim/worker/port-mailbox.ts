@@ -48,6 +48,8 @@ const LOCK_LIMIT_MS = 1000
 export const INLINE = 1
 export const PLATFORM = 2
 
+type GrowableSharedBuffer = new (length: number, options: { maxByteLength: number }) => SharedArrayBuffer
+
 export interface MailRecord {
   readonly seq: number
   readonly kind: number
@@ -56,8 +58,8 @@ export interface MailRecord {
 }
 
 function reserve (): SharedArrayBuffer {
-  // Read here: a page that is not cross-origin isolated has no `SharedArrayBuffer`, and this module still loads in it.
-  const GrowableSharedBuffer = SharedArrayBuffer as unknown as new (length: number, options: { maxByteLength: number }) => SharedArrayBuffer
+  // Read here and not as the module loads: a site that is not cross-origin isolated has no such global.
+  const GrowableSharedBuffer = SharedArrayBuffer as unknown as GrowableSharedBuffer
   try {
     return new GrowableSharedBuffer(INITIAL_BYTES, { maxByteLength: MAX_BYTES })
   } catch {

@@ -73,14 +73,19 @@ function configure (engine: TlsEngine, handle: number, state: ContextState): voi
       : engine.withBytes(pemBytes(tuning.dh), (pointer, length) => engine.call('ctx_dh', handle, pointer, length))
     if (result === -2) throw codedError(Error, 'ERR_INVALID_ARG_VALUE', "The property 'options.dhparam' is invalid. DH parameter is less than 1024 bits")
   }
-  for (const pem of tuning.crl) bytes('ctx_add_crl', pemBytes(pem), 'Failed to parse CRL')
+  for (const pem of tuning.crl) {
+    if (engine.withBytes(pemBytes(pem), (pointer, length) => engine.call('ctx_add_crl', handle, pointer, length)) <= 0) {
+      engine.clearErrors()
+      throw codedError(Error, 'ERR_CRYPTO_OPERATION_FAILED', 'Failed to parse CRL')
+    }
+  }
   if (tuning.sessionIdContext !== undefined) bytes('ctx_session_id_context', encoder.encode(tuning.sessionIdContext), 'bad session id context')
   for (const { buf, passphrase } of state.pfx) {
     const ok = engine.withString(passphrase, (pass) => engine.withBytes(buf, (pointer, length) => engine.call('ctx_use_pfx', handle, pointer, length, pass)))
     if (ok <= 0) {
-      const error = failure(engine, 'Unable to load PFX certificate')
-      // Node words a bundle it cannot open itself.
-      throw codedError(Error, 'ERR_CRYPTO_OPERATION_FAILED', /mac verify/i.test(error.message) ? 'mac verify failure' : 'unable to load PFX certificate')
+      // Node throws OpenSSL's reason for a bundle it cannot open, with no code.
+      const { reason } = failure(engine, 'unable to load PFX certificate') as Error & { reason?: string }
+      throw new Error(reason || 'unable to load PFX certificate')
     }
   }
   if (tuning.options !== undefined) engine.call('ctx_options', handle, tuning.options)

@@ -7,6 +7,7 @@ import { GuestMemory } from './memory.js'
 import { WasiExit } from './termination.js'
 import type { InputDescriptor } from './node-wasi-stdio.js'
 import { fileCalls } from './node-wasi-files.js'
+import { closeSync, fileOf } from '../fs/handle.js'
 import { suspendingImports } from './instantiate.js'
 
 type ImportFn = (...args: never[]) => number | Promise<number>
@@ -68,14 +69,23 @@ function withStandard (base: Readonly<Record<string, ImportFn>>, standard: reado
       return Errno.SUCCESS
     })
   }
+  // As in Node, a standard descriptor the program closes or renumbers over closes the file the caller gave.
+  const release = (fd: number): void => {
+    const file = descriptors.get(fd)?.file
+    if (file !== undefined && fileOf(file) !== undefined) closeSync(file)
+  }
   table['fd_close'] = (fd: number) => {
     const result = call('fd_close', [fd])
-    if (result === Errno.SUCCESS) descriptors.delete(fd)
+    if (result === Errno.SUCCESS) {
+      release(fd)
+      descriptors.delete(fd)
+    }
     return result
   }
   table['fd_renumber'] = (from: number, to: number) => {
     const result = call('fd_renumber', [from, to])
     if (result === Errno.SUCCESS && from !== to) {
+      release(to)
       const moved = descriptors.get(from)
       descriptors.delete(from)
       if (moved === undefined) descriptors.delete(to)

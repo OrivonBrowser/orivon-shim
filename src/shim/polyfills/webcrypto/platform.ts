@@ -1,9 +1,12 @@
 // The half of `subtle` the platform computes as Node does, with what Node takes and it does not filled in:
 // Node's newer format names, and the material of every key it makes, kept beside the key.
 
+import { Buffer } from 'buffer'
+import { firstElement } from './der.js'
 import { cannotExport, cannotImport, notSupportedError } from './errors.js'
-import { shimEntry, type ShimEntry } from './keys.js'
+import { keyFacts, shimEntry, type ShimEntry } from './keys.js'
 import { remember } from './material.js'
+import { asNode } from './platform-errors.js'
 import type { NormalizedAlgorithm, ShimKeyFormat } from './registry.js'
 
 export function platform (): SubtleCrypto {
@@ -15,6 +18,24 @@ export function platform (): SubtleCrypto {
 const bytes = (data: ArrayBuffer): Uint8Array => new Uint8Array(data)
 const raw = (data: Uint8Array): Uint8Array<ArrayBuffer> => data as Uint8Array<ArrayBuffer>
 
+const RSA_NUMBERS = ['n', 'e', 'd', 'p', 'q', 'dp', 'dq', 'qi'] as const
+
+/** An RSA JWK number without the zero bytes it begins with, which Node reads and Chromium refuses (RFC 7518 forbids them). */
+function trimmed (value: unknown): unknown {
+  if (typeof value !== 'string' || !value.startsWith('A')) return value
+  const given = Buffer.from(value, 'base64url')
+  let start = 0
+  while (start < given.length - 1 && given[start] === 0) start++
+  return start === 0 ? value : given.subarray(start).toString('base64url')
+}
+
+function withoutLeadingZeros (jwk: JsonWebKey): JsonWebKey {
+  if (jwk.kty !== 'RSA') return jwk
+  const copy: Record<string, unknown> = { ...jwk }
+  for (const name of RSA_NUMBERS) if (copy[name] !== undefined) copy[name] = trimmed(copy[name])
+  return copy
+}
+
 export async function platformImport (format: ShimKeyFormat, data: Uint8Array | JsonWebKey, algorithm: NormalizedAlgorithm, extractable: boolean, usages: readonly KeyUsage[]): Promise<CryptoKey> {
   const name = algorithm.name
   const symmetric = name === 'HMAC' || name.startsWith('AES-')
@@ -23,17 +44,20 @@ export async function platformImport (format: ShimKeyFormat, data: Uint8Array | 
   if (format === 'raw-secret' || (format === 'raw-public' && !symmetric)) as = 'raw'
   const known = as === 'jwk' || (as === 'raw' && !name.startsWith('RSA')) || (!symmetric && name !== 'HKDF' && name !== 'PBKDF2' && (as === 'spki' || as === 'pkcs8'))
   if (!known) throw cannotImport(name, as)
-  const key = await platform().importKey(as as 'raw', data as Uint8Array<ArrayBuffer>, algorithm, extractable, [...usages])
-  return remember(key, format, data)
+  const given = as === 'spki' || as === 'pkcs8' ? firstElement(data as Uint8Array) : as === 'jwk' && name.startsWith('RSA') ? withoutLeadingZeros(data as JsonWebKey) : data
+  const asked = { operation: 'importKey', algorithm, format, data } as const
+  const key = await asNode(asked, async () => await platform().importKey(as as 'raw', given as Uint8Array<ArrayBuffer>, algorithm, extractable, [...usages]))
+  return remember(key, format, given)
 }
 
 /** A generated key is made extractable, so that its material can be kept, then imported as it was asked for. */
 export async function platformGenerate (algorithm: NormalizedAlgorithm, extractable: boolean, usages: readonly KeyUsage[]): Promise<CryptoKey | CryptoKeyPair> {
   const subtle = platform()
-  const made = await subtle.generateKey(algorithm, true, [...usages]) as CryptoKey | CryptoKeyPair
+  const made = await asNode({ operation: 'generateKey', algorithm }, async () => await subtle.generateKey(algorithm, true, [...usages])) as CryptoKey | CryptoKeyPair
   const keep = async (key: CryptoKey, format: 'raw' | 'spki' | 'pkcs8'): Promise<CryptoKey> => {
     const data = bytes(await subtle.exportKey(format, key))
-    const out = key.extractable === extractable || key.type === 'public' ? key : await subtle.importKey(format, raw(data), algorithm, extractable, key.usages)
+    const fresh = keyFacts(key)
+    const out = fresh.extractable === extractable || fresh.type === 'public' ? key : await subtle.importKey(format, raw(data), algorithm, extractable, [...fresh.usages])
     return remember(out, format === 'raw' ? 'raw-secret' : format, data)
   }
   if ('publicKey' in made) return { publicKey: await keep(made.publicKey, 'spki'), privateKey: await keep(made.privateKey, 'pkcs8') }
@@ -49,12 +73,12 @@ export async function platformKey (key: CryptoKey, entry: ShimEntry | undefined 
 }
 
 export async function platformExport (format: ShimKeyFormat, key: CryptoKey): Promise<ArrayBuffer | JsonWebKey> {
-  const { name } = key.algorithm
-  const refused = (): DOMException => cannotExport(name, key.type, format)
-  const rawKind = key.type === 'secret' ? format === 'raw' || format === 'raw-secret' : key.type === 'public' && !name.startsWith('RSA') && (format === 'raw' || format === 'raw-public')
+  const { algorithm: { name }, type } = keyFacts(key)
+  const refused = (): DOMException => cannotExport(name, type, format)
+  const rawKind = type === 'secret' ? format === 'raw' || format === 'raw-secret' : type === 'public' && !name.startsWith('RSA') && (format === 'raw' || format === 'raw-public')
   if (format === 'jwk') return await platform().exportKey('jwk', key)
   if (rawKind) return await platform().exportKey('raw', key)
-  if ((format === 'spki' && key.type === 'public') || (format === 'pkcs8' && key.type === 'private')) return await platform().exportKey(format, key)
+  if ((format === 'spki' && type === 'public') || (format === 'pkcs8' && type === 'private')) return await platform().exportKey(format, key)
   throw refused()
 }
 
@@ -66,10 +90,10 @@ const CARRIER = { name: 'HMAC', hash: 'SHA-256' }
  */
 export async function platformWrapBytes (data: Uint8Array, key: CryptoKey, algorithm: NormalizedAlgorithm): Promise<Uint8Array> {
   const carrier = await platform().importKey('raw', raw(data), CARRIER, true, ['sign'])
-  return bytes(await platform().wrapKey('raw', carrier, key, algorithm))
+  return bytes(await asNode({ operation: 'wrapKey', algorithm, data }, async () => await platform().wrapKey('raw', carrier, key, algorithm)))
 }
 
 export async function platformUnwrapBytes (data: Uint8Array, key: CryptoKey, algorithm: NormalizedAlgorithm): Promise<Uint8Array> {
-  const carrier = await platform().unwrapKey('raw', raw(data), key, algorithm, CARRIER, true, ['sign'])
+  const carrier = await asNode({ operation: 'unwrapKey', algorithm, data }, async () => await platform().unwrapKey('raw', raw(data), key, algorithm, CARRIER, true, ['sign']))
   return bytes(await platform().exportKey('raw', carrier))
 }

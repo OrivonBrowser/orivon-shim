@@ -17,18 +17,60 @@ export interface ShimEntry {
   readonly pending?: { readonly material: Material, readonly algorithm: NormalizedAlgorithm, key?: Promise<CryptoKey> }
 }
 
+/** What the checks of this folder read of a key: what it was made with, which no script in the page can change. */
+export interface KeyFacts {
+  readonly type: KeyType
+  readonly extractable: boolean
+  readonly usages: readonly KeyUsage[]
+  readonly algorithm: NormalizedAlgorithm
+}
+
+// The platform's getters, taken when the module loads: a key's own properties and the prototype can be redefined
+// afterwards, and the `usages` array and `algorithm` object a getter gives are the page's to change.
+const platformGetter = <T>(name: string): ((key: CryptoKey) => T) => {
+  const get = typeof CryptoKey === 'undefined' ? undefined : Object.getOwnPropertyDescriptor(CryptoKey.prototype, name)?.get
+  const call = Function.prototype.call.bind(Function.prototype.call) as (get: unknown, key: CryptoKey) => T
+  return (key) => get === undefined ? (key as unknown as Record<string, T>)[name] as T : call(get, key)
+}
+const typeOf = platformGetter<KeyType>('type')
+const extractableOf = platformGetter<boolean>('extractable')
+const usagesOf = platformGetter<KeyUsage[]>('usages')
+const algorithmOf = platformGetter<Record<string, unknown>>('algorithm')
+
+function copyAlgorithm (algorithm: object): NormalizedAlgorithm {
+  const out: Record<string, unknown> = { ...algorithm }
+  if (out.hash !== undefined) out.hash = { ...(out.hash as object) }
+  if (out.publicExponent !== undefined) out.publicExponent = new Uint8Array(out.publicExponent as Uint8Array)
+  return out as unknown as NormalizedAlgorithm
+}
+
+const readPlatform = (key: CryptoKey): KeyFacts => ({
+  type: typeOf(key),
+  extractable: extractableOf(key),
+  usages: [...usagesOf(key)],
+  algorithm: copyAlgorithm(algorithmOf(key))
+})
+
+const platformFacts = new WeakMap<CryptoKey, KeyFacts>()
+
+/** Files the facts of a platform key this folder made, before the page holds it. */
+export const rememberFacts = (key: CryptoKey): void => { platformFacts.set(key, readPlatform(key)) }
+
+/**
+ * A shim key's record, else what a platform key was made with. A key of the page's own `crypto.subtle` is read
+ * through the saved getters; the platform holds it to its own `extractable` and `usages`.
+ */
+export const keyFacts = (key: CryptoKey): KeyFacts => entries.get(key)?.record ?? platformFacts.get(key) ?? readPlatform(key)
+
+const includes = Function.prototype.call.bind(Array.prototype.includes) as (list: readonly string[], item: string) => boolean
+export const hasUsage = (key: CryptoKey, usage: string): boolean => includes(keyFacts(key).usages, usage)
+
 const entries = new WeakMap<CryptoKey, ShimEntry>()
 const materials = new WeakMap<CryptoKey, Material>()
 
 export const shimEntry = (key: CryptoKey): ShimEntry | undefined => entries.get(key)
 export const materialOf = (key: CryptoKey): Material | undefined => materials.get(key)
 export const rememberMaterial = (key: CryptoKey, material: Material): void => { materials.set(key, material) }
-
-function describe (algorithm: NormalizedAlgorithm): KeyAlgorithm {
-  const out: Record<string, unknown> = { ...algorithm }
-  if (out.hash !== undefined) out.hash = { ...(out.hash as object) }
-  return out as unknown as KeyAlgorithm
-}
 
 const views = new WeakMap<object, { algorithm?: KeyAlgorithm, usages?: KeyUsage[] }>()
 
@@ -44,7 +86,7 @@ function viewOf (key: object): { algorithm?: KeyAlgorithm, usages?: KeyUsage[] }
 class ShimCryptoKey {
   get type (): KeyType { return recordOf(this).type }
   get extractable (): boolean { return recordOf(this).extractable }
-  get algorithm (): KeyAlgorithm { return (viewOf(this).algorithm ??= describe(recordOf(this).algorithm)) }
+  get algorithm (): KeyAlgorithm { return (viewOf(this).algorithm ??= copyAlgorithm(recordOf(this).algorithm) as unknown as KeyAlgorithm) }
   get usages (): KeyUsage[] { return (viewOf(this).usages ??= [...recordOf(this).usages]) }
 }
 

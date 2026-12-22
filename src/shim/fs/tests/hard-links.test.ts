@@ -187,7 +187,7 @@ describe('the last name of a hard link', () => {
     fs.linkSync('tmp', 'out')
     fs.unlinkSync('tmp')
     expect(Buffer.from(await disk.orivon.fs.readFile('out')).toString()).toBe('whole')
-    expect((await disk.orivon.fs.readdir('.orivon-shim-links')).filter((name) => !name.startsWith('m'))).toEqual([])
+    expect((await disk.orivon.fs.readdir('.orivon-shim-links')).filter((name) => !name.startsWith('m'))).toEqual(['lock'])
     expect([fs.statSync('out')?.nlink, Number(fs.statSync('out')?.mode) & 0o777]).toEqual([1, 0o700])
   })
 
@@ -206,7 +206,7 @@ describe('the last name of a hard link', () => {
       await remove()
       expect(await onDisk(kept)).toBe(`bytes ${n}`)
     }
-    expect(await disk.orivon.fs.readdir('.orivon-shim-links')).toEqual([])
+    expect(await disk.orivon.fs.readdir('.orivon-shim-links')).toEqual(['lock'])
   })
 })
 

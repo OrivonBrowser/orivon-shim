@@ -153,8 +153,13 @@ describe('safeStorage, synchronous, once the boot has opened the key', () => {
   })
 })
 
-describe('createSafeStorage -- reading an unconsidered member is safe (A169); calling it refuses by name', () => {
+describe('createSafeStorage -- the names it has and lacks (A169)', () => {
   it('a name Electron does not have is undefined, as on Electron\'s', () => {
     expect((createSafeStorage(fakeSecrets(), NONE) as unknown as Record<string, unknown>).somethingNotRealEither).toBeUndefined()
+  })
+
+  it.each(['getSelectedStorageBackend', 'setUsePlainTextEncryption'])('safeStorage.%s is there, as on Linux', (method) => {
+    const storage = createSafeStorage(fakeSecrets(), NONE) as unknown as Record<string, unknown>
+    expect(typeof storage[method]).toBe('function')
   })
 })

@@ -398,7 +398,8 @@ describe('a destination that is a file already', () => {
   it('that is the -wal or -shm of a source in rollback mode is refused too, where Node writes the copy there', async () => {
     const db = filled(mine, 5, SOURCE)
     for (const suffix of ['-wal', '-shm']) await expect(backup(db, `${SOURCE}${suffix}`), suffix).rejects.toMatchObject({ errcode: 26 })
-    expect([...fs.files.keys()].filter((key) => key.startsWith('data/source.db')).sort()).toEqual(['data/source.db'])
+    // The source is open, so its lock folder is there.
+    expect([...fs.files.keys()].filter((key) => key.startsWith('data/source.db') && !key.startsWith('data/source.db.lock/')).sort()).toEqual(['data/source.db'])
   })
 
   it('that another connection has open, or its journal or log, is refused, and that connection is left whole', async () => {

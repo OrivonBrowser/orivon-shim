@@ -2,9 +2,10 @@
 // memory (`:memory:`, or an empty name) or in a file of the app's own files
 // (vfs.ts). Everything is synchronous, as Node's is.
 
-import { installOrivonVfs, ORIVON_VFS_NAME } from './vfs.js'
+import { codedError } from '../node-errors.js'
+import { installOrivonVfs, ORIVON_VFS_NAME, takeRefusal } from './vfs.js'
 import { sqliteEngine, type Sqlite3 } from './engine.js'
-import { invalidArgType, invalidState, sqliteError, unbuilt } from './errors.js'
+import { invalidArgType, invalidState, sqliteError } from './errors.js'
 import { orivonSqliteFiles } from './files.js'
 import { defineScalarFunction, type ScalarFunction } from './functions.js'
 import { defineAggregate, readAggregate } from './aggregate.js'
@@ -12,7 +13,6 @@ import { setAuthorizer, type AuthorizerCallback } from './authorizer.js'
 import { applyChangesetTo, createSessionOn, deleteSessionsOf, type Session } from './session.js'
 import { constructCallRequired, exposeMethods, illegalInvocation, nativeConstructor } from './shape.js'
 import { createTagStore, type SQLTagStore } from './tagstore.js'
-import { codedError } from '../node-errors.js'
 import { checkCStack } from './stack.js'
 import { failureOf, finalizeStatement, prepareStatement, type DatabaseState, type StatementSync } from './statement.js'
 
@@ -162,6 +162,8 @@ export function importDatabase (database: DatabaseSync, bytes: Uint8Array, readO
 }
 
 class DatabaseSyncClass {
+  readonly #allowExtension: boolean
+  #extensions: boolean
   readonly #location: string
   readonly #readOnly: boolean
   readonly #foreignKeys: boolean
@@ -177,7 +179,8 @@ class DatabaseSyncClass {
     const location = pathText(path)
     if (typeof options !== 'object' || options === null) throw invalidArgType('The "options" argument must be an object.')
     const settings = options as Record<string, unknown>
-    if (booleanOption(settings, 'allowExtension', false)) throw unbuilt('DatabaseSync', 'extensions are WebAssembly-only here and cannot be loaded')
+    this.#allowExtension = booleanOption(settings, 'allowExtension', false)
+    this.#extensions = this.#allowExtension
     const timeout = settings.timeout ?? 0
     if (typeof timeout !== 'number' || !Number.isInteger(timeout) || timeout < INT32_MIN || timeout > INT32_MAX || Object.is(timeout, -0)) throw invalidArgType('The "options.timeout" argument must be an integer.')
     this.#location = location
@@ -229,7 +232,7 @@ class DatabaseSyncClass {
       const rc = capi.sqlite3_open_v2(this.#location, out, flags, inEngineMemory ? null as never : ORIVON_VFS_NAME)
       db = wasm.peekPtr(out)
       if (rc !== 0) {
-        const error = sqliteError(sqlite3, db)
+        const error = takeRefusal() ?? sqliteError(sqlite3, db)
         if (db !== 0) capi.sqlite3_close_v2(db)
         throw error
       }
@@ -335,17 +338,19 @@ class DatabaseSyncClass {
     setAuthorizer(live(state), callback)
   }
 
-  // Extensions are native libraries: a database that allows them is refused at construction, so loading is never allowed.
-  enableLoadExtension (allow: boolean): void {
-    const state = stateOf(this)
-    if (typeof allow !== 'boolean') throw invalidArgType('The "allow" argument must be a boolean.')
-    if (allow) throw invalidState('Cannot enable extension loading because it was disabled at database creation.')
-    live(state)
+  /** Node's checks, then SQLite's own error for a library that cannot be opened: WebAssembly loads no native one. */
+  loadExtension (path?: unknown): never {
+    live(stateOf(this))
+    if (!this.#extensions) throw invalidState('extension loading is not allowed')
+    if (typeof path !== 'string') throw invalidArgType('The "path" argument must be a string.')
+    throw codedError(Error, 'ERR_LOAD_SQLITE_EXTENSION', `${path}.so: cannot open shared object file: No such file or directory`)
   }
 
-  loadExtension (_path: string, _entryPoint?: string): never {
+  enableLoadExtension (allow?: unknown): void {
     live(stateOf(this))
-    throw invalidState('extension loading is not allowed')
+    if (typeof allow !== 'boolean') throw invalidArgType('The "allow" argument must be a boolean.')
+    if (allow && !this.#allowExtension) throw invalidState('Cannot enable extension loading because it was disabled at database creation.')
+    this.#extensions = allow
   }
 }
 

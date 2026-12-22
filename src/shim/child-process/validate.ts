@@ -1,0 +1,80 @@
+// What Node refuses at the call of `spawn`, `fork` and `execFile`, with its errors.
+
+import { inspectedString, invalidArgType, invalidOption, invalidProperty, receivedText, outOfRangeError } from '../arg-errors.js'
+import { codedError } from '../node-errors.js'
+import { signalName } from './signals.js'
+
+function noNulls (value: string, subject: string): void {
+  if (value.includes('\0')) throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `${subject} must be a string without null bytes. Received ${inspectedString(value)}`)
+}
+
+/** The command of `spawn` and `execFile`. */
+export function validateCommand (command: unknown): asserts command is string {
+  if (typeof command !== 'string') throw invalidArgType('file', 'of type string', command)
+  noNulls(command, "The argument 'file'")
+  if (command.length === 0) throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', "The argument 'file' cannot be empty. Received ''")
+}
+
+/** `(args, options)` as Node reads them: an object that is no array is the options. */
+export function argsAndOptions<T> (args: unknown, options: unknown, arrayOnly = false): { args: string[], options: T } {
+  let list: unknown[] = []
+  let given = options
+  if (Array.isArray(args)) list = args
+  else if (args !== undefined && args !== null) {
+    if (typeof args !== 'object') throw invalidArgType('args', arrayOnly ? 'an instance of Array' : 'of type object', args)
+    given = args
+  }
+  if (given !== undefined && (given === null || typeof given !== 'object' || Array.isArray(given))) throw invalidArgType('options', 'of type object', given)
+  return { args: list.map(String), options: (given ?? {}) as T }
+}
+
+export function validateArguments (args: readonly string[]): void {
+  args.forEach((arg, index) => { noNulls(arg, `The argument 'args[${index}]'`) })
+}
+
+interface Checked {
+  readonly cwd?: unknown
+  readonly env?: unknown
+  readonly argv0?: unknown
+  readonly shell?: unknown
+  readonly timeout?: unknown
+  readonly killSignal?: unknown
+}
+
+export function validateSpawnOptions (options: Checked): void {
+  const { cwd, env, argv0, shell, timeout, killSignal } = options
+  if (cwd !== undefined && cwd !== null) {
+    if (typeof cwd !== 'string' && !(cwd instanceof URL) && !(cwd instanceof Uint8Array)) throw invalidOption('cwd', 'of type string or an instance of Buffer or URL', cwd)
+    if (cwd instanceof URL && cwd.protocol !== 'file:') throw codedError(TypeError, 'ERR_INVALID_URL_SCHEME', 'The URL must be of scheme file')
+    if (typeof cwd === 'string' && cwd.includes('\0')) throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The property 'options.cwd' must be a string, Uint8Array, or URL without null bytes. Received ${inspectedString(cwd)}`)
+  }
+  if (argv0 !== undefined && argv0 !== null) {
+    if (typeof argv0 !== 'string') throw invalidOption('argv0', 'of type string', argv0)
+    noNulls(argv0, "The property 'options.argv0'")
+  }
+  if (shell !== undefined && shell !== null) {
+    if (typeof shell !== 'boolean' && typeof shell !== 'string') throw invalidProperty('options.shell', 'one of type boolean or string', shell)
+    if (typeof shell === 'string') noNulls(shell, "The property 'options.shell'")
+  }
+  if (typeof env === 'object' && env !== null) {
+    for (const [key, value] of Object.entries(env)) {
+      if (value === undefined) continue
+      for (const text of [key, String(value)]) noNulls(text, `The property 'options.env['${key}']'`)
+    }
+  }
+  if (timeout !== undefined && timeout !== null && !(Number.isInteger(timeout) && (timeout as number) >= 0)) {
+    throw codedError(RangeError, 'ERR_OUT_OF_RANGE', `The value of "timeout" is out of range. It must be an unsigned integer. ${receivedValue(timeout)}`)
+  }
+  if (killSignal !== undefined && killSignal !== null && killSignal !== 0) signalName(killSignal)
+}
+
+/** `Received 'x'`, `Received -1`: what ERR_OUT_OF_RANGE says of a value. */
+function receivedValue (value: unknown): string {
+  return typeof value === 'number' ? outOfRangeError('', '', value).message.slice(outOfRangeError('', '', value).message.indexOf('Received')) : typeof value === 'string' ? `Received ${inspectedString(value)}` : receivedText(value)
+}
+
+/** `maxBuffer` of `exec` and `execFile`. */
+export function validateMaxBuffer (value: unknown): void {
+  if (value === undefined || value === null || (typeof value === 'number' && value >= 0)) return
+  throw codedError(RangeError, 'ERR_OUT_OF_RANGE', `The value of "options.maxBuffer" is out of range. It must be a positive number. ${receivedValue(value)}`)
+}

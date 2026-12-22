@@ -95,7 +95,7 @@ describe('createHook over promises', () => {
         const $os$ = carrier.n()
         try {
           seen.push(shim.executionAsyncId())
-          carrier.r(await carrier.a(new Promise(carrier.x((r: () => void) => { r() }) as never), $os$), $os$)
+          carrier.r(await carrier.a(new Promise(carrier.x((r: () => void) => { r() }, Promise) as never), $os$), $os$)
           seen.push(shim.executionAsyncId())
         } catch (error) { throw carrier.k(error, $os$) } finally { carrier.e($os$) }
       })()

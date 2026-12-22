@@ -1,7 +1,7 @@
 // The page's synchronous calls past the channel's cap, beside Node: through the helper once it is up, and by a posted
 // write before it is.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as node from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,6 +9,9 @@ import { CAP, openPage, WALK, type Page } from './support/page-sync-agent.js'
 
 let root: string
 let page: Page | undefined
+
+// The compile is paid here, which a loaded machine takes longer over than one test may.
+beforeAll(async () => { await import('../fs.js'); vi.resetModules() }, 240_000)
 
 beforeEach(() => {
   root = node.mkdtempSync(join(tmpdir(), 'orivon-sync-agent-'))
@@ -107,7 +110,8 @@ describe('before the helper is up', () => {
     const data = bytes(size)
     fs.writeFileSync('file', data)
     expect(onDisk('file').equals(data)).toBe(true)
-    expect(node.readdirSync(root)).toEqual(['file'])
+    // Beside the file is the shim's own index of the root's names (root-index.ts).
+    expect(node.readdirSync(root).filter((name) => name !== '.orivon-shim-root')).toEqual(['file'])
   })
 
   it('reports a missing folder and a folder in the way as Node does, touching nothing', async () => {

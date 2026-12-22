@@ -1,40 +1,22 @@
-// http/https-server.ts over a fake orivon.net.listenSecure
-// (tests/support/fake-secure-orivon.ts): the http server's request loop on the
-// secure sockets a secure listener accepts. The fake delivers a connection as
-// the broker does after its handshake, so a request is written into the socket
-// and the response is read from what the server wrote back.
+// http/https-server.ts over a fake orivon.net.listen whose peers are Node TLS clients
+// (tests/support/fake-tls-listen.ts): the http server's request loop on the secure sockets the server's own TLS makes.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { installFakeSecureOrivon } from '../../tests/support/fake-secure-orivon.js'
-import type { FakeTcpSocket } from '../../tests/support/fake-tcp-socket.js'
+import { installFakeTlsListen, SERVER_PAIR, type FakeTlsPeer } from '../../tests/support/fake-tls-listen.js'
+import { CA, CLIENT_CERT, CLIENT_KEY } from '../../tls-engine/tests/fixtures/certs.js'
 import type { Orivon } from '../../../contracts/capability-api.js'
-import type { PeerCertificate } from '../../../contracts/handles.js'
-
-const CLIENT_CERT: PeerCertificate = {
-  subject: { CN: 'client.example' },
-  issuer: { CN: 'ca.example' },
-  subjectaltname: 'DNS:client.example',
-  valid_from: 'Sep 23 00:00:00 2026 GMT',
-  valid_to: 'Sep 23 00:00:00 2027 GMT',
-  serialNumber: '0B',
-  fingerprint: 'EE:FF',
-  fingerprint256: 'AA:BB',
-  raw: new Uint8Array([48, 130, 2])
-}
 
 afterEach(() => {
   delete (globalThis as { orivon?: Orivon }).orivon
   vi.resetModules()
 })
 
-const GET = (path: string, extra = ''): Uint8Array => new TextEncoder().encode(`GET ${path} HTTP/1.1\r\nHost: app.example\r\n${extra}\r\n`)
+const GET = (path: string, extra = ''): string => `GET ${path} HTTP/1.1\r\nHost: app.example\r\n${extra}\r\n`
 
-function wrote (fake: FakeTcpSocket): string {
-  return fake.written.map((chunk) => new TextDecoder().decode(chunk)).join('')
-}
+const wrote = (peer: FakeTlsPeer): string => peer.received()
 
-async function started (options: Record<string, unknown> = { cert: 'C', key: 'K' }, handler?: (req: never, res: never) => void) {
-  const fake = installFakeSecureOrivon()
+async function started (options: Record<string, unknown> = SERVER_PAIR, handler?: (req: never, res: never) => void) {
+  const fake = installFakeTlsListen()
   const https = await import('../https.js')
   const server = https.createServer(options, handler as never)
   await new Promise<void>((resolve) => { server.once('listening', resolve); server.listen(8443, '127.0.0.1') })
@@ -44,12 +26,12 @@ async function started (options: Record<string, unknown> = { cert: 'C', key: 'K'
 
 describe('https.createServer', () => {
   it('answers a request over a secure socket, with the http server\'s own framing', async () => {
-    const { fake, server } = await started({ cert: 'C', key: 'K' }, (req: { url: string }, res: { setHeader: (name: string, value: string) => void, end: (body: string) => void }) => {
+    const { fake, server } = await started(SERVER_PAIR, (req: { url: string }, res: { setHeader: (name: string, value: string) => void, end: (body: string) => void }) => {
       res.setHeader('Content-Type', 'text/plain')
       res.end(`you asked for ${req.url}`)
     })
     const client = fake.deliver()
-    client.push(GET('/hello?x=1'))
+    client.client.write(GET('/hello?x=1'))
     await vi.waitFor(() => expect(wrote(client)).toContain('you asked for /hello?x=1'))
 
     expect(wrote(client)).toMatch(/^HTTP\/1\.1 200 OK\r\n/)
@@ -59,9 +41,9 @@ describe('https.createServer', () => {
 
   it('serves the connection once: attached on \'connection\' alone, not again on \'secureConnection\'', async () => {
     const handler = vi.fn((_req: unknown, res: { end: (body: string) => void }) => res.end('once'))
-    const { fake, https, server } = await started({ cert: 'C', key: 'K' }, handler as never)
+    const { fake, https, server } = await started(SERVER_PAIR, handler as never)
     const client = fake.deliver()
-    client.push(GET('/'))
+    client.client.write(GET('/'))
     await vi.waitFor(() => expect(wrote(client)).toContain('once'))
     await new Promise((resolve) => setTimeout(resolve, 20))
 
@@ -75,7 +57,7 @@ describe('https.createServer', () => {
 
   it('reads the handshake through req.socket and req.connection', async () => {
     let seen: Record<string, unknown> = {}
-    const { fake, server } = await started({ cert: 'C', key: 'K', requestCert: true }, ((req: { socket: Record<string, unknown> & { getPeerCertificate: () => Record<string, unknown> }, connection: unknown }, res: { end: () => void }) => {
+    const { fake, server } = await started({ ...SERVER_PAIR, ca: CA, requestCert: true }, ((req: { socket: Record<string, unknown> & { getPeerCertificate: () => Record<string, unknown> }, connection: unknown }, res: { end: () => void }) => {
       seen = {
         encrypted: req.socket.encrypted,
         authorized: req.socket.authorized,
@@ -88,69 +70,65 @@ describe('https.createServer', () => {
       }
       res.end()
     }) as never)
-    const client = fake.deliver({ authorized: true, alpnProtocol: 'http/1.1', servername: 'app.example', peerCertificate: CLIENT_CERT }, { remoteAddress: '198.51.100.4' })
-    client.push(GET('/'))
+    const client = fake.deliver({ remoteAddress: '198.51.100.4' }, { key: CLIENT_KEY, cert: CLIENT_CERT, ALPNProtocols: ['http/1.1'] })
+    client.client.write(GET('/'))
     await vi.waitFor(() => expect(wrote(client)).toContain('200 OK'))
 
     expect(seen).toEqual({
       encrypted: true,
       authorized: true,
       authorizationError: null,
-      alpnProtocol: 'http/1.1',
-      servername: 'app.example',
-      cn: 'client.example',
+      alpnProtocol: false,
+      servername: 'localhost',
+      cn: expect.any(String),
       sameSocket: true,
       remoteAddress: '198.51.100.4'
     })
     server.close()
   })
 
-  it('emits \'connection\' and then \'secureConnection\' with the same socket, and keeps http\'s own events', async () => {
-    const { fake, server } = await started({ cert: 'C', key: 'K' }, ((_req: unknown, res: { end: () => void }) => res.end()) as never)
+  it('emits \'connection\' and then \'secureConnection\' with its TLSSocket, and keeps http\'s own events', async () => {
+    const { fake, server } = await started(SERVER_PAIR, ((_req: unknown, res: { end: () => void }) => res.end()) as never)
     const events: Array<[string, unknown]> = []
     server.on('connection', (socket) => events.push(['connection', socket]))
     server.on('secureConnection', (socket) => events.push(['secureConnection', socket]))
     server.on('request', () => events.push(['request', undefined]))
     const client = fake.deliver()
-    client.push(GET('/'))
+    client.client.write(GET('/'))
     await vi.waitFor(() => expect(events.map(([name]) => name)).toEqual(['connection', 'secureConnection', 'request']))
 
-    expect(events[0]?.[1]).toBe(events[1]?.[1])
+    expect((events[0]?.[1] as { encrypted?: boolean }).encrypted).toBeUndefined()
+    expect((events[1]?.[1] as { encrypted?: boolean }).encrypted).toBe(true)
     server.close()
   })
 
-  it('takes the secure options in the request-listener form too, and listens through listenSecure alone', async () => {
-    const fake = installFakeSecureOrivon()
+  it('takes the secure options in the request-listener form too, and listens with net.listen alone', async () => {
+    const fake = installFakeTlsListen()
     const https = await import('../https.js')
     const listener = vi.fn()
     const server = https.createServer(listener)
     expect(server.listeners('request')).toEqual([listener])
-    expect(new https.Server({ cert: 'C', key: 'K' }, listener)).toBeInstanceOf(https.Server)
+    expect(new https.Server(SERVER_PAIR, listener)).toBeInstanceOf(https.Server)
     await new Promise<void>((resolve) => { server.once('listening', resolve); server.listen(8443, '127.0.0.1') })
 
     expect(fake.listenCalls).toEqual([{ port: 8443, scope: 'local' }])
-    expect(fake.plainListenCalls).toEqual([])
     server.close()
   })
 
-  it('passes the TLS options to listenSecure and the http options to the server', async () => {
-    const fake = installFakeSecureOrivon()
+  it('passes the http options to the server', async () => {
+    installFakeTlsListen()
     const https = await import('../https.js')
-    const server = https.createServer({ cert: Buffer.from('C'), key: 'K', ca: 'CA', requestCert: true, ALPNProtocols: ['http/1.1'], keepAliveTimeout: 1234 })
-    await new Promise<void>((resolve) => { server.once('listening', resolve); server.listen(8443, '127.0.0.1') })
-
-    expect(fake.listenCalls).toEqual([{ cert: 'C', key: 'K', ca: 'CA', requestCert: true, alpnProtocols: ['http/1.1'], port: 8443, scope: 'local' }])
+    const server = https.createServer({ ...SERVER_PAIR, keepAliveTimeout: 1234 })
     expect(server.keepAliveTimeout).toBe(1234)
-    server.close()
   })
 
   it('is an http server over a net.Server, and a tls.Server as in Node', async () => {
-    installFakeSecureOrivon()
+    installFakeTlsListen()
     const https = await import('../https.js')
     const http = await import('../http.js')
     const { Server: NetServer } = await import('../../net/server.js')
     const tls = await import('../../net/tls.js')
-    const server = https.createServer({ cert: 'C', key: 'K' })
+    const server = https.createServer(SERVER_PAIR)
     expect(server).toBeInstanceOf(NetServer)
     expect(server).toBeInstanceOf(http.Server)
     expect(server).toBeInstanceOf(tls.Server)
@@ -158,9 +136,9 @@ describe('https.createServer', () => {
 
   it('close() lets a request in flight finish, then closes the listener', async () => {
     let release: (() => void) | undefined
-    const { fake, server } = await started({ cert: 'C', key: 'K' }, ((_req: unknown, res: { end: (body: string) => void }) => { release = () => res.end('late') }) as never)
+    const { fake, server } = await started(SERVER_PAIR, ((_req: unknown, res: { end: (body: string) => void }) => { release = () => res.end('late') }) as never)
     const client = fake.deliver()
-    client.push(GET('/slow'))
+    client.client.write(GET('/slow'))
     await vi.waitFor(() => expect(release).toBeDefined())
 
     const closed = vi.fn()
@@ -173,52 +151,20 @@ describe('https.createServer', () => {
   })
 })
 
-describe('https.createServer on the two TLS routes', () => {
-  it('listens with net.listen for an option the browser\'s listener has no field for, and is a tls.Server', async () => {
-    const fake = installFakeSecureOrivon({ plain: true })
-    const https = await import('../https.js')
-    const tls = await import('../../net/tls.js')
-    const server = https.createServer({ cert: 'C', key: 'K', SNICallback: () => undefined })
-    expect(server).toBeInstanceOf(tls.Server)
-    await new Promise<void>((resolve) => server.listen(8443, '127.0.0.1', () => resolve()))
-    expect(fake.plainListenCalls).toHaveLength(1)
-    expect(fake.listenCalls).toEqual([])
-    server.close()
-  })
-
-  it('refuses addContext on a server that already listens with the browser\'s TLS', async () => {
-    installFakeSecureOrivon()
-    const https = await import('../https.js')
-    const { OrivonShimError } = await import('../../errors.js')
-    const server = https.createServer({ cert: 'C', key: 'K' })
-    await new Promise<void>((resolve) => server.listen(8443, '127.0.0.1', () => resolve()))
-    expect(() => server.addContext('a', { cert: 'C', key: 'K' })).toThrow(OrivonShimError)
-    server.close()
-  })
-
-  it('a member https still lacks names itself on the default export', async () => {
-    installFakeSecureOrivon()
+describe('https.createServer', () => {
+  it('names a member https still lacks on the default export', async () => {
+    installFakeTlsListen()
     const https = await import('../https.js')
     expect(() => (https.default as unknown as { setMaxIdleHTTPParsers: () => void }).setMaxIdleHTTPParsers()).toThrow(/https\.setMaxIdleHTTPParsers .*the server \(createServer, Server\)/)
   })
 })
 
 describe('a listen that fails is an \'error\' event, never a throw out of listen()', () => {
-  it('credentials the broker rejects', async () => {
-    const invalid = Object.assign(new Error('the certificate does not match the key'), { name: 'OrivonError', code: 'invalid' })
-    installFakeSecureOrivon({ reject: invalid })
-    const https = await import('../https.js')
-    const server = https.createServer({ cert: 'C', key: 'WRONG' })
-    const error = new Promise<Error & { code?: string }>((resolve) => server.once('error', resolve))
-    expect(() => server.listen(8443, '127.0.0.1')).not.toThrow()
-    expect((await error).code).toBe('invalid')
-  })
-
   it('a port that is taken', async () => {
     const taken = Object.assign(new Error('no free port in the granted range'), { name: 'OrivonError', code: 'limit', platformCode: 'EADDRINUSE' })
-    installFakeSecureOrivon({ reject: taken })
+    installFakeTlsListen({ reject: taken })
     const https = await import('../https.js')
-    const server = https.createServer({ cert: 'C', key: 'K' })
+    const server = https.createServer(SERVER_PAIR)
     const error = new Promise<Error>((resolve) => server.once('error', resolve))
     server.listen(9443, '127.0.0.1')
     expect(await error).toMatchObject({ code: 'EADDRINUSE', message: 'listen EADDRINUSE: address already in use 127.0.0.1:9443' })

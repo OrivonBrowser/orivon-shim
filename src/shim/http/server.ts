@@ -6,6 +6,7 @@
 // close() is the net.Server's (net/server.ts): it stops accepting and 'close' comes once the last connection has
 // ended. Idle connections are closed straight away, and a request still in flight is answered and then closed.
 
+import { invalidArgType } from '../arg-errors.js'
 import { Server as NetServer, kSecureAccept, kListenKind, type NetListenFn, type SecureAcceptFn } from '../net/server.js'
 import { getOrivon } from '../orivon-global.js'
 import { HttpConnection, type HttpServerHost } from './server-connection.js'
@@ -16,6 +17,7 @@ import { MAX_HEADER_SIZE } from './request-parser.js'
 import { kUniqueHeaders, parseUniqueHeadersOption } from './outgoing-options.js'
 import { kIncomingMessage, kServerResponse } from './server-symbols.js'
 import type { Socket } from '../net/socket.js'
+import { callable } from '../callable-class.js'
 
 const kAttach: unique symbol = Symbol('orivon-node-shim.attach')
 const plainListen: NetListenFn = Object.assign(async (opts: Parameters<NetListenFn>[0]) => await getOrivon().net.listen(opts), { [kListenKind]: 'tcp' })
@@ -36,6 +38,8 @@ export interface HttpServerOptions {
   connectionsCheckingInterval?: number
   requireHostHeader?: boolean
   maxHeaderSize?: number
+  joinDuplicateHeaders?: boolean
+  insecureHTTPParser?: boolean
   noDelay?: boolean
   keepAlive?: boolean
   keepAliveInitialDelay?: number
@@ -47,13 +51,15 @@ export interface HttpServerOptions {
 
 export type RequestListener = (req: IncomingMessage, res: ServerResponse) => void
 
-export class Server extends NetServer implements HttpServerHost {
+class HttpServer extends NetServer implements HttpServerHost {
   timeout: number
   keepAliveTimeout: number
   headersTimeout: number
   requestTimeout: number
   requireHostHeader: boolean
   maxHeaderSize: number
+  joinDuplicateHeaders: boolean
+  insecureHTTPParser: boolean | undefined
   /** Stored, never read: this server has no periodic sweep to pace, and it applies no header-count or request-count limit. */
   connectionsCheckingInterval: number
   maxHeadersCount: number | null = null
@@ -84,6 +90,9 @@ export class Server extends NetServer implements HttpServerHost {
     this.connectionsCheckingInterval = options.connectionsCheckingInterval ?? 30000
     this.requireHostHeader = options.requireHostHeader ?? true
     this.maxHeaderSize = options.maxHeaderSize ?? MAX_HEADER_SIZE
+    this.joinDuplicateHeaders = options.joinDuplicateHeaders === true
+    if (options.insecureHTTPParser !== undefined && typeof options.insecureHTTPParser !== 'boolean') throw invalidArgType('options.insecureHTTPParser', 'of type boolean', options.insecureHTTPParser)
+    this.insecureHTTPParser = options.insecureHTTPParser
     this.requestClasses = { IncomingMessage: options.IncomingMessage ?? IncomingMessage, ServerResponse: options.ServerResponse ?? ServerResponse }
     this[kUniqueHeaders] = parseUniqueHeadersOption(options.uniqueHeaders)
     // A secure server serves what 'secureConnection' delivers: the handshake is done by then.
@@ -124,6 +133,11 @@ export class Server extends NetServer implements HttpServerHost {
     return this
   }
 
+  /** Node's: closes, and rejects `ERR_SERVER_NOT_RUNNING` for a server that does not listen. */
+  override async [Symbol.asyncDispose] (): Promise<void> {
+    await new Promise<void>((resolve, reject) => { this.close((error) => { if (error === undefined || error === null) resolve(); else reject(error) }) })
+  }
+
   closeIdleConnections (): void {
     for (const connection of [...this.active]) connection.closeIdle()
   }
@@ -138,6 +152,8 @@ export class Server extends NetServer implements HttpServerHost {
     return this
   }
 }
+export const Server = callable(HttpServer, 'Server', 2)
+export type Server = HttpServer
 
 /**
  * Node's `_connectionListener`: serves HTTP on `socket` for the server it is called on. A `Server` of this module tracks

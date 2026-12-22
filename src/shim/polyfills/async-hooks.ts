@@ -1,12 +1,11 @@
 // `async_hooks` module target (module-map.ts): `createHook` over a registry of enabled hooks, `AsyncResource` and
 // `AsyncLocalStorage` over one table of "current stores", and the ids of the code that is running.
 //
-// A page has no per-continuation context. A store set by `run()` is carried into a callback bound with
+// The engine carries no context of its own. A store set by `run()` is carried into a callback bound with
 // `AsyncResource.bind` and, once something has enabled a hook or used an `AsyncLocalStorage`, into the callbacks of
-// `setTimeout`, `setInterval`, `setImmediate`, `process.nextTick` and `queueMicrotask` (async-hooks-timers.ts); a
-// continuation after an `await` or a `.then` sees none, and neither does a callback of an event, a fetch or a
-// worker message. A native promise and every I/O resource are never reported to a hook either. README.md's Design
-// notes say more. Derived from Node 24.11.1's lib/async_hooks.js and its AsyncContextFrame-based
+// the timers, ticks and microtasks (async-hooks-timers.ts), of a `.then` and of the shim's own I/O, and past each
+// `await` of the code a build or a loader of the shim rewrote (../async-context/README.md, which also says where a
+// store is lost). README.md's Design notes say what a hook is told. Derived from Node 24.11.1's lib/async_hooks.js and its AsyncContextFrame-based
 // AsyncLocalStorage (MIT, Node.js contributors).
 
 import { invalidArgType } from '../arg-errors.js'

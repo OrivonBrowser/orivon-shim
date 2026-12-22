@@ -89,6 +89,8 @@ describe('the copy', () => {
   it('leaves no other file beside it', async () => {
     const db = filled()
     await db.backup(COPY)
+    // An open database has its lock folder; closing removes it.
+    db.close()
     expect([...fs.files.keys()].sort()).toEqual(['backups/copy.sqlite3', 'backups/keep.txt', 'data/main.sqlite3'])
   })
 
@@ -146,10 +148,13 @@ describe('a copy that cannot be made', () => {
     db.prepare('insert into t (body) values (?)').run('pending')
     expect(await rejected(async () => await db.backup('/orivon/app/backups/old.sqlite3'))).toMatchObject({ name: 'SqliteError', message: 'cannot back up a database from within a transaction' })
     expect(fs.contents('backups/old.sqlite3')).toEqual(before)
-    expect([...fs.files.keys()].sort()).toEqual(['backups/keep.txt', 'backups/old.sqlite3', 'data/main.sqlite3', 'data/main.sqlite3-journal'].filter((key) => fs.files.has(key)))
+    const besides = [...fs.files.keys()].filter((key) => !key.startsWith('data/main.sqlite3.lock/'))
+    expect(besides.sort()).toEqual(['backups/keep.txt', 'backups/old.sqlite3', 'data/main.sqlite3', 'data/main.sqlite3-journal'].filter((key) => fs.files.has(key)))
     db.exec('rollback')
     await db.backup(COPY)
     expect(counted(COPY)).toBe(50)
+    db.close()
+    expect([...fs.files.keys()].filter((key) => key.includes('.lock'))).toEqual([])
   })
 
   it('of an attached database that does not exist rejects with the engine\'s error', async () => {

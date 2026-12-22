@@ -8,10 +8,9 @@
 
 import { EventEmitter } from 'events'
 import { createConnection as netConnection } from '../net/net.js'
-import { createConnectFactory, kDial, type NetDialFn } from '../net/socket.js'
+import { createConnectFactory, kAsyncReset, kDial, type NetDialFn } from '../net/socket.js'
 import { connectTls } from '../net/tls.js'
 import { AsyncResource } from '../polyfills/async-resource.js'
-import { kAsyncReset } from '../net/frames.js'
 import { invalidArgType, outOfRangeError } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
 import { isIP } from '../net/isip.js'
@@ -30,7 +29,7 @@ export interface AgentOptions {
 }
 
 /** A request's connection options as the agent sees them: the request's, with the agent's over them. */
-export type ConnectionOptions = Record<string, unknown> & { [kDial]?: NetDialFn }
+export type ConnectionOptions = Record<string, unknown> & { [kDial]?: NetDialFn, [kDefaultServername]?: boolean }
 export type OnCreate = (error: Error | null | undefined, socket?: RequestSocket) => void
 
 /** Where a request waits for a socket keeps what it asked for, and the async context it was made in. */
@@ -149,7 +148,7 @@ function init (this: Agent, options?: AgentOptions): Agent | undefined {
   return undefined
 }
 
-/** A reused connection's events belong to the request that takes it, not to the one it was dialled for. */
+/** For the request that was waiting: `reuseSocket` does the same for one that takes a free connection. */
 function asyncReset (socket: PooledSocket): void {
   ;(socket as { [kAsyncReset]?: () => void })[kAsyncReset]?.()
 }
@@ -232,6 +231,9 @@ proto.getName = function getName (this: Agent, options: ConnectionOptions = {}):
   return name
 }
 
+/** Marks a `servername` the agent filled in itself, apart from one the app wrote. */
+export const kDefaultServername: unique symbol = Symbol('kDefaultServername')
+
 function calculateServerName (options: ConnectionOptions, request: ClientRequest): string {
   let servername = options.host as string
   const hostHeader = request.getHeader('host')
@@ -249,7 +251,9 @@ function calculateServerName (options: ConnectionOptions, request: ClientRequest
 }
 
 function normalizeServerName (options: ConnectionOptions, request: ClientRequest): void {
-  if (!options.servername && options.servername !== '') options.servername = calculateServerName(options, request)
+  if (options.servername || options.servername === '') return
+  options.servername = calculateServerName(options, request)
+  options[kDefaultServername] = true
 }
 
 export function setRequestSocket (agent: Agent, request: ClientRequest, socket: PooledSocket): void {
@@ -273,14 +277,14 @@ proto.addRequest = function addRequest (this: Agent, request: ClientRequest, opt
   const freeSockets = this.freeSockets[name]
   let socket: PooledSocket | undefined
   if (freeSockets) {
-    while (freeSockets.length && (freeSockets[0] as PooledSocket).destroyed) freeSockets.shift()
+    // A socket destroyed while it waited is dropped wherever it sits: its 'close' has not yet removed it.
+    for (let at = freeSockets.length - 1; at >= 0; at--) if ((freeSockets[at] as PooledSocket).destroyed) freeSockets.splice(at, 1)
     socket = this.scheduling === 'fifo' ? freeSockets.shift() : freeSockets.pop()
     if (!freeSockets.length) delete this.freeSockets[name]
   }
   const count = (freeSockets?.length ?? 0) + (this.sockets[name] as PooledSocket[]).length
 
   if (socket) {
-    asyncReset(socket)
     this.reuseSocket(socket, request)
     setRequestSocket(this, request, socket)
     ;(this.sockets[name] as PooledSocket[]).push(socket)
@@ -416,6 +420,7 @@ proto.reuseSocket = function reuseSocket (this: Agent, socket: PooledSocket, req
   socket.removeListener('error', freeSocketErrorListener)
   ;(request as ClientRequest & { reusedSocket: boolean }).reusedSocket = true
   socket.ref?.()
+  ;(socket as PooledSocket & { [kAsyncReset]?: () => void })[kAsyncReset]?.()
 }
 
 proto.destroy = function destroy (this: Agent): void {
