@@ -20,6 +20,7 @@ import { registerChildModules } from './child-modules.ts'
 import { NODE_EXPORT_EVERYWHERE, nodeExportOf, takesNodeBuilds, useNodeBuilds } from './program-platform.ts'
 import { requireMembersStep } from './require-members.ts'
 import { registerRequireEsm } from './require-esm.ts'
+import { registerNodeDefaultExport } from './node-default-export.ts'
 import { registerSourcePass } from './source-pass.ts'
 import { registerSyncHold } from './sync-agent.ts'
 
@@ -470,6 +471,7 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
         return file === undefined ? undefined : { path: file }
       })
       registerRequireEsm(build)
+      registerNodeDefaultExport(build)
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier))
       const context = registerContext(build, options.asyncContext ?? (options.modules === 'shared' ? true : 'auto'), PACKAGE_SOURCES, specifiers, (plugin) => plugin.name === 'orivon-shim')
       const optional = registerOptions(build, options, isShimTree, PACKAGE_SOURCES, TABLE.virtualRoot)
