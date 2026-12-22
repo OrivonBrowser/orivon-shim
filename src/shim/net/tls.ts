@@ -100,6 +100,8 @@ function secureDial (dial: SecureDialFn, plan: TlsPlan | OrivonShimError, state:
 type TlsSocketOptions = TlsConnectOptions & Record<string, unknown>
 
 /** How an accepted socket finds the context `addContext` gave a name. */
+/** Marks a listener of the shim's own, such as the agent's session cache: it does not choose the connection's route. */
+export const kOwnListener: unique symbol = Symbol('orivon-node-shim.own-listener')
 const kContextFor: unique symbol = Symbol('orivon-node-shim.context-for')
 
 class NodeTLSSocket extends Socket {
@@ -132,7 +134,9 @@ class NodeTLSSocket extends Socket {
     const brokerDial = secureDial((given[kDial] as SecureDialFn | undefined) ?? ((opts) => getOrivon().net.connectSecure(opts)), plan ?? planTls({ ...given, socket: undefined }, 'tls.connect'), state, () => self.socket?.tlsOptions.servername ?? given.servername)
     super(socketOptionsFrom(given, async (opts) => {
       const own = self.socket!
-      // A listener added right after connect() asks for what only the engine reports.
+      // A listener added right after connect() asks for what only the engine reports: the route is decided once, when
+      // the code that called connect() has run, and before any dial waits its turn.
+      await undefined
       if (own.engine !== undefined || own.wantsEngineEvents()) return await own.engineDial(opts.host, opts.port, opts.signal)
       return await brokerDial(opts)
     }))
@@ -150,7 +154,8 @@ class NodeTLSSocket extends Socket {
   }
 
   private wantsEngineEvents (): boolean {
-    if (this.listenerCount('session') === 0 && this.listenerCount('keylog') === 0 && this.listenerCount('OCSPResponse') === 0) return false
+    const asked = ['session', 'keylog', 'OCSPResponse'].some((event) => this.listeners(event).some((listener) => !(kOwnListener in listener)))
+    if (!asked) return false
     this.useEngine()
     return true
   }
@@ -473,7 +478,10 @@ function upgradeAccepted (state: SecureListenerState, server: ServerSide, raw: S
     ;(socket as unknown as { closedIn: object | undefined }).closedIn = rootFrame()
     server.emit('secureConnection', socket)
   })
-  socket.once('close', () => { clearTimeout(timer) })
+  socket.once('close', () => {
+    // As Node, a connection that ends before 'secureConnection', an unauthorized client's among them, is told.
+    fail(codedError(Error, 'ECONNRESET', 'socket hang up'))
+  })
 }
 
 /** The options of `net.createServer` that reach an accepted socket, as `net.Server` passes them. */

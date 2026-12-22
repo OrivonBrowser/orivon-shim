@@ -165,6 +165,7 @@ function clientHelloHook (conn: TlsConnection, request: EngineDialRequest, serve
       const holder = typeof context === 'object' && context !== null && 'context' in context ? context : undefined
       if (holder === undefined) return
       const handle = engineContext(engine, holder)
+      conn.hold(holder)
       conn.call('conn_set_context', handle)
       conn.call('conn_set_verify', serverVerifyMode(options))
     }
@@ -241,6 +242,7 @@ export async function dialEngine (request: EngineDialRequest): Promise<EngineDia
   const transport = await dialTransport(request)
   const rejectUnauthorized = options.rejectUnauthorized !== false
   const conn = new TlsConnection(engine, contextHandle, transport, server, server ? serverVerifyMode(options) : 1)
+  conn.hold(request.secureContext)
   state.conn = conn
   const abort = (): void => { void conn.close() }
   request.signal?.addEventListener('abort', abort, { once: true })
@@ -260,7 +262,10 @@ export async function dialEngine (request: EngineDialRequest): Promise<EngineDia
       conn.call('conn_keylog')
     }
     if (state.pending.trace === true || options.enableTrace === true) conn.call('conn_trace')
-    if (state.pending.keyCert !== undefined) conn.call('conn_set_context', engineContext(engine, state.pending.keyCert))
+    if (state.pending.keyCert !== undefined) {
+      conn.hold(state.pending.keyCert)
+      conn.call('conn_set_context', engineContext(engine, state.pending.keyCert))
+    }
     conn.events.trace = (text) => { console.error(text) }
     const fragment = state.pending.maxSendFragment ?? options.maxSendFragment
     if (typeof fragment === 'number') conn.call('set_max_send_fragment', fragment)
@@ -306,7 +311,8 @@ function clientVerdict (conn: TlsConnection, request: EngineDialRequest, rejectU
       (typeof options.host === 'string' && options.host !== '' ? options.host : undefined) ??
       (request.wrapped as { _host?: string } | undefined)?._host ?? 'localhost'
     const answer = check(hostname, state.peerCertificate(true))
-    if (answer instanceof Error) failure = answer
+    // As Node, any truthy answer refuses, not only an Error.
+    if (answer) failure = answer as Error
   }
   const servername = typeof options.servername === 'string' ? options.servername : false
   if (failure === undefined) return { authorized: true, authorizationError: null, error: undefined, alpnProtocol, servername }

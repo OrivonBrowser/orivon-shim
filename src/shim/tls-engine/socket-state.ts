@@ -68,7 +68,10 @@ export class EngineSocket {
   setKeyCert (secureContext: unknown): void {
     const conn = this.conn
     if (conn === undefined || conn.isHandshaken) this.pending.keyCert = secureContext
-    else conn.call('conn_set_context', engineContext(conn.engine, secureContext))
+    else {
+      conn.hold(secureContext)
+      conn.call('conn_set_context', engineContext(conn.engine, secureContext))
+    }
   }
 
   setSession (session: unknown): void {

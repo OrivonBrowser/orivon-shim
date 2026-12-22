@@ -8,6 +8,10 @@ import { systemError } from '../node-errors.js'
 import { codedError } from '../node-errors.js'
 import type { ConnectionCallbacks, TlsEngine } from './engine.js'
 import type { Transport } from './transport.js'
+import { contextState } from '../net/tls-context.js'
+
+/** How long a destroy waits for the close_notify or an alert to leave. */
+const FLUSH_MS = 100
 
 export interface ClientHello {
   readonly servername: string | undefined
@@ -73,6 +77,18 @@ export class TlsConnection {
     }, { highWaterMark: HIGH_WATER_MARK, size: (chunk) => chunk.byteLength })
   }
 
+  /** The peer has sent its close_notify. */
+  private peerClosed = false
+
+  /** The SecureContexts this connection has been given. */
+  private readonly contexts: unknown[] = []
+
+  /**
+   * Keeps `context` alive as long as the connection: collected, its engine context is freed, and OpenSSL would seal this
+   * connection's session tickets with keys read from freed memory.
+   */
+  hold (context: unknown): void { this.contexts.push(contextState(context)) }
+
   call (name: string, ...args: number[]): number {
     return this.freed ? -1 : this.engine.call(name, this.handle, ...args)
   }
@@ -98,7 +114,8 @@ export class TlsConnection {
     this.transport.start({
       data: (bytes) => { this.receive(bytes) },
       end: () => { this.peerEnded() },
-      error: (error) => { this.fail(error) }
+      // What the transport says after the peer's close_notify ends nothing that has not ended.
+      error: (error) => { if (!this.peerClosed) this.fail(error) }
     })
     this.pump()
     await done
@@ -175,6 +192,7 @@ export class TlsConnection {
           if ((this.controller.desiredSize ?? 1) <= 0) this.transport.pause()
         }
       } else if (count === -2) {
+        this.peerClosed = true
         this.endReadable()
         return
       } else if (count === -1) {
@@ -202,7 +220,16 @@ export class TlsConnection {
     const bytes = this.bytes('drain')
     if (bytes === undefined) return
     this.sent = this.sent.then(async () => { await this.transport.write(bytes) })
-    this.sent.catch((error: unknown) => { this.fail(error as Error) })
+    // The peer may close as soon as its close_notify is out: ours then has nowhere to go, which is no error.
+    this.sent.catch((error: unknown) => { if (!(this.peerClosed && this.shutdownSent)) this.fail(error as Error) })
+  }
+
+  /** What is written so far has left, or the peer is not reading: a destroy waits no longer, or it would never end. */
+  private async flushed (): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, FLUSH_MS) })
+    await Promise.race([this.sent.catch(() => {}), late])
+    clearTimeout(timer)
   }
 
   private endReadable (): void {
@@ -235,8 +262,7 @@ export class TlsConnection {
     this.renegotiated = undefined
     for (const wake of this.inputWaiters.splice(0)) wake()
     if (waiters.length === 0) this.events.failed?.(error)
-    const sent = this.sent.catch(() => {})
-    void sent.then(async () => { await this.transport.destroy() }).catch(() => {}).then(() => { this.release(); this.closedSettle.reject(error) })
+    void this.flushed().then(async () => { await this.transport.destroy() }).catch(() => {}).then(() => { this.release(); this.closedSettle.reject(error) })
   }
 
   private async write (bytes: Uint8Array): Promise<void> {
@@ -267,8 +293,12 @@ export class TlsConnection {
       this.engine.clearErrors()
       this.flush()
     }
-    await this.sent
-    await this.transport.end()
+    try {
+      await this.sent
+      await this.transport.end()
+    } catch (error) {
+      if (!this.peerClosed) throw error
+    }
   }
 
   async close (): Promise<void> {
@@ -281,7 +311,7 @@ export class TlsConnection {
         this.engine.clearErrors()
         this.flush()
       }
-      await this.sent.catch(() => {})
+      await this.flushed()
       await this.transport.destroy()
     } finally {
       if (this.readableOpen) this.endReadable()

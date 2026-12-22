@@ -413,8 +413,10 @@ class NetSocket extends adoptable(Duplex) {
     // An errored or reset destroy puts an RST on the wire; a clean one is
     // socket.close() (FIN). handle-contracts.md's TcpSocket close table.
     const writer = this.writer
+    // An abort waits for the write in flight, which a peer that stopped reading never lets finish: past a moment the
+    // connection is closed without it.
     const teardown = (error !== null || this.resetOnDestroy) && writer !== null
-      ? writer.abort(error ?? socketClosedError())
+      ? Promise.race([writer.abort(error ?? socketClosedError()), new Promise<void>((resolve) => { setTimeout(resolve, 100) })])
       : handle.close()
     teardown.catch(() => {})
       .then(async () => { await handle.close() })
