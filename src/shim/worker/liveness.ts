@@ -46,6 +46,31 @@ interface TimerScope {
   fetch?: (...args: never[]) => Promise<unknown>
   setImmediate?: (handler: () => void, ...args: unknown[]) => unknown
   clearImmediate?: (id: unknown) => void
+  crypto?: { subtle?: object }
+  Blob?: { prototype: object }
+  Response?: { prototype: object }
+  Request?: { prototype: object }
+}
+
+/** What Node's loop waits for and the platform answers with a bare promise: WebCrypto, and reading a body or a blob. */
+const SUBTLE = ['encrypt', 'decrypt', 'sign', 'verify', 'digest', 'generateKey', 'deriveKey', 'deriveBits', 'importKey', 'exportKey', 'wrapKey', 'unwrapKey']
+const READS = ['arrayBuffer', 'blob', 'bytes', 'formData', 'json', 'text']
+
+/** Each of `names` on `target` holds the child while its promise is pending. */
+function holdWhilePending (target: object | undefined, names: readonly string[], liveness: Liveness): void {
+  const members = target as Record<string, unknown> | undefined
+  for (const name of names) {
+    const raw = members?.[name]
+    if (members === undefined || typeof raw !== 'function') continue
+    const held = function (this: unknown, ...args: unknown[]): unknown {
+      const result = Reflect.apply(raw, this, args) as Promise<unknown>
+      liveness.ref()
+      const release = (): void => { liveness.unref() }
+      // The caller's own promise: what rejects with nothing handling it is still reported.
+      return result.then((value) => { release(); return value }, (error: unknown) => { release(); throw error })
+    }
+    Object.defineProperty(members, name, { value: held, configurable: true, writable: true })
+  }
 }
 
 /**
@@ -131,7 +156,7 @@ class Tracked {
 }
 
 /**
- * Makes the scope's timers and fetch take a reference while pending. Returns
+ * Makes the scope's timers, fetch, WebCrypto and body reads take a reference while pending. Returns
  * the unwrapped setTimeout, for scheduling that must not keep the child alive.
  */
 export function trackScope (scope: TimerScope, liveness: Liveness): (run: () => void) => void {
@@ -172,5 +197,7 @@ export function trackScope (scope: TimerScope, liveness: Liveness): (run: () => 
       }
     }
   }
+  holdWhilePending(scope.crypto?.subtle, SUBTLE, liveness)
+  for (const type of [scope.Blob, scope.Response, scope.Request]) holdWhilePending(type?.prototype, READS, liveness)
   return (run) => { (setTimeoutRaw ?? ((next: () => void) => { queueMicrotask(next) }))(run, 0) }
 }
