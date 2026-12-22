@@ -117,26 +117,26 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["writeFileSync"],
-          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. On the page a write over 2 MiB goes through the helper (`orivon-shim-sync-agent.js`, listed in `assets`), and before it is up is posted to a temporary name and renamed once whole. A `flag` other than `w` needs a Worker. The limits of the callback form apply too.",
-          "report": "a flag other than w needs a Worker",
+          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. On the page a write over 2 MiB goes through the helper (`orivon-shim-sync-agent.js`, listed in `assets`), and before it is up is posted to a temporary name and renamed once whole. A `flag` other than `w` writes through a descriptor, as `openSync`'s row says. The limits of the callback form apply too.",
+          "report": "large files and flags go through a helper",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": [
             "appendFileSync", "openSync", "readSync", "writeSync", "writevSync", "fstatSync", "fchmodSync"
           ],
-          "note": "Works only in a Worker of a site whose manifest sets `crossOriginIsolated`. `writevSync` joins the buffers into one write.",
-          "report": "works only in a cross-origin isolated Worker",
+          "note": "On the page a descriptor's bytes are cached and each write is posted to a helper, a child the shim forks (`orivon-shim-sync-agent.js`, listed in `assets`), without waiting: `fsyncSync`, `closeSync` and `ftruncateSync` wait for it, and a write that fails is thrown by the next of those or by the next write after it, not by the `writeSync` that made it. Bytes another realm writes are seen from the next task of the event loop. Before the helper is up, and in a page outside an app tab, a file of 2 MiB or less is held whole and written back at the end of each microtask, and a larger one is refused. A Worker needs `crossOriginIsolated`. A call the origin's call budget refuses is waited for. `writevSync` joins the buffers into one write. No mode is kept.",
+          "report": "a failed write is thrown at the next fsync or close",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["closeSync"],
-          "note": "Closes a descriptor from `open` on the page and in a Worker, at once: the descriptor is gone, and the file closes behind the calls already started on it. A failed close is raised later as an uncaught error, not thrown. A descriptor from `openSync` closes in a Worker of a site whose manifest sets `crossOriginIsolated`.",
-          "report": "a failed close is raised later, not thrown",
+          "note": "The descriptor is gone at once. A descriptor from `openSync` waits for what was written to reach the disk, and throws what failed; one from `open` alone closes behind the calls already started on it, and a failed close there is raised later as an uncaught error. A Worker's `openSync` descriptor needs `crossOriginIsolated`.",
+          "report": "a failed close can be raised later, not thrown",
           "absent": false
         },
         {
@@ -266,10 +266,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["futimesSync"],
-          "note": "As `futimes`, over a descriptor from `openSync`: it works only in a Worker of a site whose manifest sets `crossOriginIsolated`, since the page has no descriptor of that kind.",
-          "report": "works only in a cross-origin isolated Worker",
+          "note": "As `futimes`, over a descriptor from `openSync` or `open`, on the page and in a Worker, which needs `crossOriginIsolated`.",
+          "report": "times are kept by the shim, not on the disk",
           "absent": false
         },
         {
@@ -287,10 +287,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["ftruncateSync", "fsyncSync", "fdatasyncSync"],
-          "note": "Work on a descriptor from `openSync` only, so in a Worker of a site whose manifest sets `crossOriginIsolated`: on the page no such descriptor exists and they fail `EBADF`.",
-          "report": "works only in a cross-origin isolated Worker",
+          "note": "Work on a descriptor on the page and in a Worker, which needs `crossOriginIsolated`. On the page they wait for the helper's answer, after every write posted before them; before the helper is up, `fsyncSync` writes the file by path, which is as far as the page can push it.",
+          "report": "the page waits for its helper",
           "absent": false
         },
         {
@@ -322,10 +322,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["readvSync"],
-          "note": "Works only in a Worker of a site whose manifest sets `crossOriginIsolated`, on a descriptor from `openSync`. The views are read as one `readSync`, then split.",
-          "report": "works only in a cross-origin isolated Worker",
+          "note": "On a descriptor from `openSync` or `open`, on the page and in a Worker, which needs `crossOriginIsolated`; the page's limits are `openSync`'s. The views are read as one `readSync`, then split.",
+          "report": "the page limits of openSync apply",
           "absent": false
         },
         {
@@ -357,10 +357,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["Utf8Stream"],
-          "note": "Node 24.11.1's class over this shim's `open`, `write`, `fsync`, `close` and `mkdir`, and over `options.fs` as in Node. Descriptors 1 and 2 fail `EBADF`, since no descriptor of this shim names them. `sync: true` opens and writes with the `*Sync` calls, so it works only in a Worker of a cross-origin isolated site, and `fsync: true` and a synchronous flush call `fs.fsyncSync`, which works where that does. `contentMode: 'buffer'` fails as it does in Node 24.11.1.",
-          "report": "descriptors 1 and 2 fail EBADF; sync needs a Worker",
+          "note": "Node 24.11.1's class over this shim's `open`, `write`, `fsync`, `close` and `mkdir`, and over `options.fs` as in Node. `sync: true` writes with the `*Sync` calls, with the limits of `openSync`'s row, and its pause between retries holds a page. `contentMode: 'buffer'` fails as it does in Node 24.11.1.",
+          "report": "sync writes on the page reach disk through a helper",
           "absent": false
         }
       ]

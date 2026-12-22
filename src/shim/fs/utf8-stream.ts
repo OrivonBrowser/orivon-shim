@@ -3,7 +3,7 @@
 // `dest`, `write` and `writeSync`, `fsync` and `fsyncSync`, `close`, `mkdir` and `mkdirSync`. They are this package's own,
 // read from `fs` when a stream is made, so a descriptor is one `fs.open` or `fs.openSync` gave and descriptors 1 and 2
 // have no stream behind them (`EBADF`). `options.fs` replaces any of them, as in Node. A synchronous stream opens and
-// writes with the `*Sync` calls, which work in a Worker of a cross-origin isolated site only (README.md's Design notes).
+// writes with the `*Sync` calls, on the page as in a Worker (README.md, "Descriptors on the page").
 //
 // Copyright Node.js contributors. All rights reserved.
 //
