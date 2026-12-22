@@ -1,6 +1,7 @@
 // `util/types` in a bundle built through the plugin: every name Node's module exports is a named export of the page's, so
-// `import { isBigIntObject } from 'util/types'` builds, and `isKeyObject`, which needs a class this build has not got, is
-// there and refuses by name when it is called. One program is bundled and run in a fresh Node beside Node's own module.
+// `import { isBigIntObject, isKeyObject } from 'util/types'` builds, and `isKeyObject` answers for the keys that the
+// `crypto` of the same bundle makes, under Node's name, minified too. One program is bundled and run in a fresh Node
+// beside Node's own module.
 
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -14,31 +15,38 @@ import { orivonShimPlugin } from '../esbuild-plugin.js'
 const PROGRAM = String.raw`
 import { isBigIntObject, isKeyObject } from 'util/types'
 import * as namespace from 'util/types'
+import { createSecretKey } from 'crypto'
 const real = process.getBuiltinModule('node:util/types')
-const refusal = (() => { try { isKeyObject({}); return 'answered' } catch (error) { return String(error.message).slice(0, 120) } })()
 console.log(JSON.stringify({
   missing: Object.keys(real).filter((name) => !(name in namespace)),
   boxed: [isBigIntObject(Object(1n)), isBigIntObject(1n), isBigIntObject({})],
-  refusal
+  keys: [isKeyObject(createSecretKey(new Uint8Array([1]))), isKeyObject({}), isKeyObject.name]
 }))
 `
 
 let dir: string
-let out: { missing: string[], boxed: boolean[], refusal: string }
+let out: { missing: string[], boxed: boolean[], keys: unknown[] }
 
-beforeAll(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'orivon-util-types-'))
+async function run (minify: boolean): Promise<typeof out> {
   const entry = join(dir, 'entry.mjs')
   writeFileSync(entry, PROGRAM)
   const built = await esbuild.build({
-    entryPoints: [entry], bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent',
+    entryPoints: [entry], bundle: true, minify, platform: 'node', format: 'esm', write: false, logLevel: 'silent',
     plugins: [orivonShimPlugin()], nodePaths: [fileURLToPath(new URL('../../../../node_modules', import.meta.url))]
   })
-  const bundle = join(dir, 'bundle.mjs')
+  const bundle = join(dir, `bundle-${String(minify)}.mjs`)
   writeFileSync(bundle, built.outputFiles[0]?.text ?? '')
-  const run = spawnSync(process.execPath, ['--no-warnings', bundle], { encoding: 'utf8', cwd: dir, maxBuffer: 1 << 24 })
-  if (run.status !== 0) throw new Error(`the bundle failed: ${run.stderr.slice(0, 600)}`)
-  out = JSON.parse(run.stdout) as typeof out
+  const ran = spawnSync(process.execPath, ['--no-warnings', bundle], { encoding: 'utf8', cwd: dir, maxBuffer: 1 << 24 })
+  if (ran.status !== 0) throw new Error(`the bundle failed: ${ran.stderr.slice(0, 600)}`)
+  return JSON.parse(ran.stdout) as typeof out
+}
+
+let minified: typeof out
+
+beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'orivon-util-types-'))
+  out = await run(false)
+  minified = await run(true)
 }, 120_000)
 
 afterAll(() => { rmSync(dir, { recursive: true, force: true }) })
@@ -52,7 +60,8 @@ describe('util/types in a plugin bundle', () => {
     expect(out.boxed).toEqual([true, false, false])
   })
 
-  it('refuses isKeyObject by name, as its row says', () => {
-    expect(out.refusal).toContain('util.types.isKeyObject')
+  it('answers isKeyObject for a key crypto made, under Node\'s name, minified too', () => {
+    expect(out.keys).toEqual([true, false, 'isKeyObject'])
+    expect(minified.keys).toEqual([true, false, 'isKeyObject'])
   })
 })
