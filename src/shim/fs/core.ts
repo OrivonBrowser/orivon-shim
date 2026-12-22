@@ -20,6 +20,7 @@
 // picked (shim-electron/picked-paths.ts) is answered first, by the pick's own handle (fs/picked.ts), and
 // never reaches orivon.fs either.
 
+import '../child-signals-install.js'
 import { getOrivon } from '../orivon-global.js'
 import { direntOf, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
 import { dropTimesUnder, keepTimes, moveTimes } from './times.js'
