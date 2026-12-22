@@ -20,8 +20,8 @@
 //    A page whose config says its scripts call `require` is given the runtime's as its global `require` here.
 // 6. The files the app packed are written under the app path (`install-files.ts`), where the config lists any:
 //    they are written through the `fs` the runtime carries, and main is the first code that may read one.
-// 7. `safeStorage`'s key is opened for a manifest that declares `secrets` (`safe-storage.ts`).
-// 8. `AppCore.load()`, then main's bundle, then `AppCore.ready()`.
+// 7. `AppCore.load()`, then `safeStorage`'s key is opened where the site holds `secrets` (`safe-storage.ts`), then
+//    main's bundle, then `AppCore.ready()`.
 // From there the app decides: when main loads its first window, the window model releases the page, and the page
 // host runs the preload, the held scripts and the replayed events.
 //
@@ -264,8 +264,8 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
     if (callsRequire(config, global, false)) installPageRequire(global, runtime)
 
     if (config.files !== null) await steps.install?.(env)
-    await steps.secrets?.(env)
     await runtime.parts.app.load()
+    await steps.secrets?.(env)
     if (!await main()) return
     try { runtime.parts.app.ready() } catch (error) { env.report(error) }
 

@@ -87,7 +87,7 @@ export function createSafeStorage (orivon: Pick<Orivon, 'secrets'>, deps: SafeSt
 
   const open = async (): Promise<void> => {
     const node = deps.node()
-    if (node === undefined || !await orivon.secrets.available()) return
+    if (node === undefined || await orivon.secrets?.available() !== true) return
     const folder = deps.folder().replace(/\/+$/, '')
     const file = `${folder}/${KEY_FILE}`
     const read = async (): Promise<string | undefined> => {
@@ -216,12 +216,10 @@ export function createSafeStorage (orivon: Pick<Orivon, 'secrets'>, deps: SafeSt
 }
 
 /**
- * The boot's step, before main runs: opens the key for an app whose manifest declares `secrets`, so the synchronous
- * calls answer from main's first line.
+ * The boot's step, before main runs: opens the key, so the synchronous calls answer from main's first line.
+ * `orivon.secrets.available()` is `false` for a site with no `secrets` grant, and nothing is opened or written then.
  */
 export const openSafeStorage: BootStep = async (env) => {
-  const { capabilities } = await env.orivon.app.manifest()
-  if (capabilities.secrets === undefined) return
   const electron = env.global[RUNTIME_GLOBAL]?.runtime?.require('electron') as { safeStorage?: { [OPEN_KEY]?: () => Promise<void> } } | undefined
   await electron?.safeStorage?.[OPEN_KEY]?.()
 }

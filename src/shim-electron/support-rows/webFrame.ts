@@ -16,5 +16,9 @@ export const MEMBERS: readonly SupportRow[] = [
     'window, `webFrame` is the tab\'s: the code runs in the tab\'s page, and the style is added there.',
     'runs in the page\'s one world'),
   ...of('webFrame', 'renderer')('inert', 'setVisualZoomLevelLimits', 'Does nothing: pinch zoom is the browser\'s.', 'does nothing'),
-  ...of('webFrame', 'renderer')('throws', 'setSpellCheckProvider getResourceUsage clearCache', 'Throw an error that names the function.', 'throws by name')
+  ...of('webFrame', 'renderer')('different', 'setSpellCheckProvider', 'The provider is never asked: the browser checks spelling in its own languages.',
+    'the browser checks spelling'),
+  ...of('webFrame', 'renderer')('different', 'getResourceUsage', 'Sums what the page\'s resource timings list, by kind, not Chromium\'s memory cache.',
+    'summed from the resource timings'),
+  ...of('webFrame', 'renderer')('different', 'clearCache', 'Does nothing: a page holds no cache of its own to drop.', 'does nothing')
 ]

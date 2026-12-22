@@ -140,14 +140,15 @@ describe('safeStorage, synchronous, once the boot has opened the key', () => {
     expect(JSON.parse(files.get('/s/Local State') ?? '')).toMatchObject({ browser: { a: 1 }, os_crypt: {} })
   })
 
-  it('the boot\'s step opens the key only for a manifest that declares secrets', async () => {
-    const run = async (capabilities: object): Promise<number> => {
-      let calls = 0
-      const electron = { safeStorage: { [OPEN_KEY]: async () => { calls++ } } }
-      await openSafeStorage({ orivon: { app: { manifest: async () => ({ capabilities }) } }, global: { [RUNTIME_GLOBAL]: { runtime: { require: () => electron } } } } as unknown as BootEnv)
-      return calls
-    }
-    await expect(run({ secrets: {} })).resolves.toBe(1)
-    await expect(run({ fs: {} })).resolves.toBe(0)
+  it('the boot\'s step asks the realm\'s safeStorage to open its key', async () => {
+    let calls = 0
+    const electron = { safeStorage: { [OPEN_KEY]: async () => { calls++ } } }
+    await openSafeStorage({ global: { [RUNTIME_GLOBAL]: { runtime: { require: () => electron } } } } as unknown as BootEnv)
+    expect(calls).toBe(1)
+  })
+
+  it('writes nothing for a site that holds no secrets grant', async () => {
+    const { storage, files } = await opened(new Map(), sealing(false))
+    expect([storage.isEncryptionAvailable(), files.size]).toEqual([false, 0])
   })
 })

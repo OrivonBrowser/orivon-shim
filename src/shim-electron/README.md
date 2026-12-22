@@ -165,7 +165,7 @@ calling it `'desktop-shell'` says it is impossible.
 **`safeStorage` opens its key while the boot holds the page (`safe-storage.ts`).** Electron's calls are synchronous and
 `orivon.secrets`
 ([`ADR-0033`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0033-an-app-may-hold-an-origin-bound-secret-in-the-os-keyring.md))
-is not, so the boot opens a data key for a manifest that declares `secrets`, before main runs, and the ciphers are then
+is not, so the boot opens a data key, where the site holds `secrets`, before main runs, and the ciphers are then
 the realm's `crypto`. The sealed key is in `Local State` of the site's private folder, so it needs `fs` too. A file that
 cannot be read or opened is left as it is and `isEncryptionAvailable()` stays `false`: the fallbacks Element Desktop and
 AirGap Vault have for a machine with no keyring then apply.
@@ -301,16 +301,22 @@ exactly as a clicked link does. `noopener` makes `window.open` return `null` whe
 declined, so the returned window says nothing and the promise resolves once the call returns; a string that is not an
 absolute URL rejects with `invalid-usage` before any window is asked for. Electron's `options` are ignored.
 
-**`shell.trashItem` deletes a file or folder of the site's own files, for good.** A site's files have no trash, so there
-is nothing to restore it from. It calls `fs.promises.rm(path, { recursive: true })` of the runtime's Node layer, read at
-each call (`factories.ts`'s `runtimeFs`, the way the session's cookie file is reached), so it deletes what `fs.rm`
-deletes under the site's root and takes the folder with what it holds. It always answers a promise. A path with nothing
-there, a path outside the site's files (`/home/...`, `/etc/...`, `..`), the site's own root, and a path a person picked
-(`/orivon/picked/...`: `fs` could delete it through the pick's handle, but it is the person's file) reject with Electron's
-own message, `Failed to move item to trash`, followed by `: ` and the reason, `fs`'s own where `fs` refused (`ENOENT: no
-such file or directory, lstat '...'`, `EACCES: permission denied ...`), and that error as `cause`. A page that has no
-runtime with an `fs` rejects the same way. An argument that is not a path rejects with `invalid-usage`. `openPath`,
-`showItemInFolder` and `beep` refuse as `desktop-shell`; every other member as `unimplemented`.
+**`shell.trashItem` moves to a trash of the site's own (`trash.ts`).** A tab reaches no trash of the person's, so the
+site's private folder holds one, laid out as a Linux desktop's, and entries older than 30 days are removed at the first
+deletion of a page. It goes through `fs.promises` of the runtime's Node layer, so it moves what `fs.rename` moves under
+the site's root. A path with nothing there, one outside the site's files, one a person picked (their file) and a folder
+that holds the trash reject with Electron's message and the reason after it.
+
+**`shell.openPath` hands a file to the browser (`open-path.ts`).** A type shown without running anything opens as a
+`blob:` tab; any other is a download, since a `blob:` of the app's own markup would run with the site's grants.
+`showItemInFolder` draws a notice that offers a copy.
+
+**`nativeTheme.themeSource` is carried to the page (`color-scheme.ts`).** A page cannot change what
+`prefers-color-scheme` matches, so the media rules it can read are rewritten while a scheme is chosen, `matchMedia` for
+the scheme answers it, and the root's `color-scheme` is set; `system` puts every original back.
+
+**`powerMonitor` reads sleep off the clocks (`power-monitor.ts`)** and counts idle time from input on the tab's page, so
+an app that locks an idle person out errs towards locking.
 
 **IPC is two-sided, as in Electron (`ipc.ts`).** A page's `send`, `invoke`, `sendSync` and `postMessage` reach its
 `webContents`, `webContents.ipc`, then `ipcMain` (through `ipcMain.emit` as it stands at delivery), never the page's own

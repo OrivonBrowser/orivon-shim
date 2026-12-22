@@ -143,13 +143,13 @@ describe('powerSaveBlocker and ipcRenderer.sendSync', () => {
 })
 
 describe('clipboard and shell', () => {
-  it('are built, not whole-module refusals: writeText and openExternal exist and the rest refuse by name', async () => {
+  it('are built, not whole-module refusals: writeText, openExternal and openPath exist, and the rest of clipboard refuses by name', async () => {
     vi.stubGlobal('orivon', fakeOrivon())
     const mod = await import('../index.js')
     expect(mod.clipboard.readText()).toBe('')
     expect(() => mod.clipboard.writeText('x')).not.toThrow()
     await expect(mod.shell.openExternal('not a url')).rejects.toThrow(mod.ElectronShimError)
-    expect(() => (mod.shell as unknown as Record<string, () => void>).openPath!()).toThrow(mod.ElectronShimError)
+    await expect(mod.shell.openPath('/orivon/app/none')).resolves.toBe('Failed to open path')
     expect(() => (mod.clipboard as unknown as Record<string, () => void>).read!()).toThrow(mod.ElectronShimError)
   })
 })
