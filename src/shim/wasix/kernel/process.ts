@@ -53,6 +53,7 @@ export class KernelThread extends Changes implements Thread, Waiter {
   readonly worker: GuestWorker
   readonly entry: Entry
   ended = false
+  borrowed: Process | undefined = undefined
   readonly waits = new Set<(reason: Error) => void>()
 
   constructor (tid: number, process: Process, channel: KernelChannel, worker: GuestWorker, entry: Entry) {
