@@ -1,3 +1,5 @@
+// Reference: Node on Linux.
+//
 // What a page and the children it forks share when the browser runs the two apart, as Orivon does: no `BroadcastChannel`
 // and no Web Lock reaches from one to the other (./support/apart-process.mjs). Each program prints what Node on Linux prints:
 // where the tests run on Linux, Node runs it too.
