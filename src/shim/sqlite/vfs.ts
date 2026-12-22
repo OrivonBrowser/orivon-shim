@@ -11,7 +11,7 @@ import { DatabaseFile, LOCK_SHARED, type Connection } from './database-file.js'
 import { orivonSqliteFiles, type SqliteFile, type SqliteOpenMode } from './files.js'
 import { pause } from './lock-timing.js'
 import type { Sqlite3 } from './engine.js'
-import { WalIndex } from './wal-index.js'
+import { SLOT_CHECKPOINT, SLOT_READ, SLOT_RECOVER, SLOT_WRITE, WalIndex, emptyIndex, logCounts, saysEmpty, voidIndex } from './wal-index.js'
 
 export const ORIVON_VFS_NAME = 'orivon-fs'
 
@@ -28,6 +28,13 @@ const SHM_UNLOCK = 1
 const SHM_EXCLUSIVE = 8
 const WAL_HEADER_BYTES = 32
 const WAL_FRAME_HEADER_BYTES = 24
+/**
+ * The frames after which a log that other realms have open is copied into its database and emptied: each of them reads the
+ * whole log again after a commit that is not its own.
+ */
+const SHARED_LOG_FRAMES = 32
+/** What is read of a log at once when its index is made again. */
+const READ_AHEAD_BYTES = 256 * 1024
 /** The journal header's fields: the bytes SQLite rewrites at offset 0 to mark records valid or, in exclusive mode, the journal finished. */
 const JOURNAL_HEADER_FIELDS = 28
 
@@ -37,7 +44,23 @@ interface OpenFile {
   readonly deleteOnClose: boolean
   /** Set for a database: the file its connections share, and this one's lock on it. */
   readonly database: DatabaseFile | undefined
+  /** Set for a log: its database. */
+  readonly log: DatabaseFile | undefined
   readonly connection: Connection
+  /** Set for a log that can be written: opens its file again by its path. */
+  readonly reopen: (() => void) | undefined
+}
+
+/** The databases whose log is to be copied and emptied once the statement that wrote it is over. */
+const crowded = new Set<DatabaseFile>()
+/** How long each database's log was when it could not be emptied: not tried again before it is twice as long. */
+const triedAt = new WeakMap<DatabaseFile, number>()
+
+/** Whether a log waits for `PRAGMA wal_checkpoint` on a connection between two of its statements; asked for once. */
+export function takeCrowdedLogs (): boolean {
+  const found = crowded.size > 0
+  crowded.clear()
+  return found
 }
 
 /** The database files open in this realm, by `identity`. One module instance serves one realm. */
@@ -64,6 +87,52 @@ export function forgetDatabaseFile (path: string): void {
 
 const installed = new WeakSet<object>()
 
+/** `file`, whose place another opening of its path can take. */
+function againByPath (file: SqliteFile): { readonly file: SqliteFile, replace (next: SqliteFile): void } {
+  let current = file
+  return {
+    file: {
+      read: (position, length) => current.read(position, length),
+      write: (position, data) => { current.write(position, data) },
+      size: () => current.size(),
+      truncate: (length) => { current.truncate(length) },
+      sync: () => { current.sync() },
+      close: () => { current.close() },
+      commit: () => { current.commit?.() },
+      forget: () => { current.forget?.() },
+      most: file.most
+    },
+    replace: (next) => {
+      current.close()
+      current = next
+    }
+  }
+}
+
+/** Counts the times a log is read to make its index again, and is 0 between them. */
+interface Making { now: number, count: number }
+
+/**
+ * `file` read many frames at once while its index is made again, when SQLite reads all of it, a frame at a time. Nothing
+ * is kept after that: another connection's writes go through another opening of the file.
+ */
+function readAhead (file: SqliteFile, making: Making): SqliteFile {
+  let of = 0
+  let from = 0
+  let ahead = new Uint8Array(0)
+  return {
+    ...file,
+    read: (position, length) => {
+      if (making.now === 0) { ahead = new Uint8Array(0); return file.read(position, length) }
+      if (of !== making.now || position < from || position + length > from + ahead.length) {
+        ahead = file.read(position, Math.max(length, READ_AHEAD_BYTES)) as Uint8Array<ArrayBuffer>
+        ;[of, from] = [making.now, position]
+      }
+      return ahead.subarray(position - from, position - from + length)
+    }
+  }
+}
+
 /** Registers the VFS on `sqlite3` once. A database file opens through it by name. */
 export function installOrivonVfs (sqlite3: Sqlite3): void {
   if (installed.has(sqlite3)) return
@@ -82,6 +151,9 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
   }
   const underLockOf = (owner: DatabaseFile, file: SqliteFile): SqliteFile => ({
     ...file,
+    // A log is read under the realm's shared lock, which may have been taken from it by the time the bytes are here.
+    read: (position, length) => owner.asked(() => file.read(position, length)),
+    size: () => owner.asked(() => file.size()),
     write: (position, data) => { owner.held(() => { file.write(position, data) }) },
     truncate: (length) => { owner.held(() => { file.truncate(length) }) },
     sync: () => { owner.held(() => { file.sync() }) },
@@ -107,7 +179,23 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
     beforeWrite: (database: string): void => {
       for (const entry of open.values()) if (entry.database === undefined && isJournalOf(entry.path, database)) entry.file.commit()
     },
-    sharedAgain: (database: DatabaseFile): void => { freeIndex(database) }
+    logMoved: (database: DatabaseFile, replaced: boolean): boolean => {
+      const log = logOf(database)
+      if (replaced) log?.reopen?.()
+      log?.file.forget()
+      database.file.forget()
+      const region = indexes.get(database)?.regions[0]
+      if (region === undefined) return false
+      const heap = wasm.heap8u()
+      if (log === undefined || log.file.size() > 0) voidIndex(heap, region)
+      else emptyIndex(heap, region)
+      return true
+    }
+  }
+  /** An open file of `database`'s log, one that can be written where there is one. */
+  const logOf = (database: DatabaseFile): OpenFile | undefined => {
+    const logs = [...open.values()].filter((entry) => entry.log === database)
+    return logs.find((entry) => entry.reopen !== undefined) ?? logs[0]
   }
   /** The shared file of the database at `path`, opened when it is not, or when it was removed while connections held it. */
   const databaseAt = (path: string, mode: SqliteOpenMode): DatabaseFile => {
@@ -150,8 +238,8 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
     }
   }
 
-  // The write-ahead log's index is memory every connection to one database shares: the engine's own, since only this
-  // realm's connections can have the file open (the lock folder keeps another thread out for as long as one does).
+  // The write-ahead log's index is memory this realm's connections to one database share, the engine's own. Another realm has
+  // its own, and the lock folder says when one has written what the others' do not know (database-file.ts).
   const indexes = new Map<DatabaseFile, WalIndex>()
   const indexOf = (database: DatabaseFile): WalIndex => {
     let index = indexes.get(database)
@@ -164,9 +252,12 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
   }
   const dropIndex = (database: DatabaseFile): void => {
     freeIndex(database)
-    database.shareAgain()
+    crowded.delete(database)
+    database.closeLog()
   }
 
+  const making: Making = { now: 0, count: 0 }
+  const madeAgain = (offset: number, count: number, exclusive: boolean): boolean => exclusive && offset <= SLOT_RECOVER && offset + count > SLOT_RECOVER
   /** The log files whose latest frame header marked a commit: the next write to each is that frame's page. */
   const commitFramePending = new Set<number>()
   /** Writes out every open file, the database's first: a commit or a checkpoint is done when what it wrote is in the files, however the connection locks. */
@@ -176,6 +267,70 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
       if (pending !== 0) return pending
     }
     return 0
+  }
+  /** Waits for what was written to the log and the database, where a write is not waited for: another realm reads them next. */
+  const everyWriteIn = (database: DatabaseFile): void => {
+    for (const entry of open.values()) if (entry.log === database) entry.file.commit()
+    database.file.commit()
+  }
+
+  /** SQLite's lock on slots of the index, granted here among this realm's connections, and what it stands for towards the others. */
+  const askRealms = (database: DatabaseFile, index: WalIndex, pFile: number, offset: number, count: number, exclusive: boolean): number => {
+    if (!exclusive && offset >= SLOT_READ) {
+      if (database.readLog(pFile)) return 0
+      // SQLite tries a read mark again for ten seconds, whatever `timeout` says. With no index it asks to make one, and there a refusal is what `timeout` counts.
+      if (index.regions[0] !== undefined) voidIndex(wasm.heap8u(), index.regions[0])
+      return SQLITE_BUSY
+    }
+    if (!exclusive) return database.recoverLog() ? 0 : SQLITE_BUSY
+    if (offset === SLOT_WRITE) {
+      // With no transaction and no checkpoint it is taken to make the index again, and that is this realm's own.
+      const own = !index.reads(pFile) && !index.owns(pFile, SLOT_CHECKPOINT)
+      return (own ? database.recoverLog() : database.ownLog('write')) ? 0 : SQLITE_BUSY
+    }
+    if (offset === SLOT_CHECKPOINT && count === 1) return database.ownLog('checkpoint') ? 0 : SQLITE_BUSY
+    // The first read mark, to copy the log into the database that its readers use; all the others, to write the log from its start.
+    if (offset === SLOT_READ) return database.excludeFromLog() ? 0 : SQLITE_BUSY
+    if (offset === SLOT_READ + 1 && count > 1) return restartLog(database) ? 0 : SQLITE_BUSY
+    return 0
+  }
+  /** Empties a log whose every frame its checkpointer copied into the database, where other realms would read all of it again. */
+  const emptyLog = (database: DatabaseFile, index: WalIndex): void => {
+    const region = index.regions[0]
+    if (region === undefined || !database.logIsIdle || index.inUse) return
+    const { frames, copied } = logCounts(wasm.heap8u(), region)
+    const log = logOf(database)
+    if (frames === 0 || copied !== frames || log?.reopen === undefined) return
+    everyWriteIn(database)
+    log.file.truncate(0)
+    emptyIndex(wasm.heap8u(), region)
+  }
+  /**
+   * Before the log is written from its start again, all of it being in the database: it is emptied while nobody reads it, and
+   * readers are let in at once. Left for the writer to go over, it would keep them out for as long as its transaction takes.
+   */
+  const restartLog = (database: DatabaseFile): boolean => {
+    if (!database.excludeFromLog()) return false
+    try {
+      const log = logOf(database)
+      if (log?.reopen === undefined) return false
+      everyWriteIn(database)
+      if (log.file.size() > 0) log.file.truncate(0)
+      log.file.commit()
+      return true
+    } finally {
+      database.admitToLog()
+    }
+  }
+  /** After a commit: whether the log is long for one that other realms read. */
+  const noteLength = (database: DatabaseFile, index: WalIndex): void => {
+    const region = index.regions[0]
+    if (region === undefined) return
+    const { frames, copied } = logCounts(wasm.heap8u(), region)
+    if (frames < SHARED_LOG_FRAMES || copied === frames) { triedAt.delete(database); return }
+    if (frames < 2 * (triedAt.get(database) ?? 0)) return
+    triedAt.set(database, frames)
+    if (database.hasCompany()) crowded.add(database)
   }
 
   const ioMethods = new capi.sqlite3_io_methods()
@@ -238,7 +393,11 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
         if (header) entry.file.flush()
         if (entry.path.endsWith('-wal')) {
           // A frame is its header and then its page; a commit frame says the database's size in pages after it, and its page is the end of the commit.
-          if (commitFramePending.delete(pFile)) return everyFileFlushed()
+          if (commitFramePending.delete(pFile)) {
+            const pending = everyFileFlushed()
+            if (pending === 0) entry.file.commit()
+            return pending
+          }
           if (amount === WAL_FRAME_HEADER_BYTES && Number(offset) >= WAL_HEADER_BYTES && new DataView(bytes.buffer, 4).getUint32(0) !== 0) commitFramePending.add(pFile)
         }
         return 0
@@ -318,13 +477,9 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
     xShmMap (pFile: number, region: number, bytes: number, extend: number, pOut: number) {
       const database = open.get(pFile)?.database
       if (database === undefined) return capi.SQLITE_IOERR
-      // The index is this realm's memory, so no other realm may have the log open beside it.
-      try {
-        if (!database.keepAlone()) return SQLITE_BUSY
-      } catch (error) {
-        return fail(error, SQLITE_IOERR_LOCK)
-      }
-      const { regions } = indexOf(database)
+      database.openLog()
+      const { regions, mapped } = indexOf(database)
+      mapped.add(pFile)
       if (regions[region] === undefined) {
         if (extend === 0) {
           wasm.poke32(pOut, 0)
@@ -343,16 +498,57 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
       const database = open.get(pFile)?.database
       if (database === undefined) return capi.SQLITE_IOERR
       const index = indexOf(database)
-      if ((flags & SHM_UNLOCK) === 0) return index.lock(pFile, offset, count, (flags & SHM_EXCLUSIVE) !== 0) ? 0 : SQLITE_BUSY
-      const written = everyFileFlushed()
+      const exclusive = (flags & SHM_EXCLUSIVE) !== 0
+      if ((flags & SHM_UNLOCK) === 0) {
+        if (!index.lock(pFile, offset, count, exclusive)) return SQLITE_BUSY
+        try {
+          const refused = askRealms(database, index, pFile, offset, count, exclusive)
+          if (refused !== 0) index.release(pFile, offset, count)
+          else if (madeAgain(offset, count, exclusive)) making.now = ++making.count
+          return refused
+        } catch (error) {
+          index.release(pFile, offset, count)
+          return fail(error, SQLITE_IOERR_LOCK)
+        }
+      }
+      let written = everyFileFlushed()
+      const part = offset === SLOT_WRITE ? 'write' : offset === SLOT_CHECKPOINT && count === 1 ? 'checkpoint' : undefined
+      try {
+        if (exclusive && part !== undefined && database.ownsLog(part)) {
+          if (written === 0) everyWriteIn(database)
+          if (part === 'write') noteLength(database, index)
+          else if (written === 0) emptyLog(database, index)
+        }
+      } catch (error) {
+        written = fail(error, capi.SQLITE_IOERR_WRITE)
+      }
       index.release(pFile, offset, count)
+      try {
+        if (!exclusive) { if (offset >= SLOT_READ && !index.reads(pFile)) database.endReadLog(pFile) }
+        else if (part !== undefined) database.leaveLog(part)
+        if (madeAgain(offset, count, exclusive)) {
+          making.now = 0
+          const region = index.regions[0]
+          // SQLite has just read the log, and found nothing in it.
+          if (region !== undefined && saysEmpty(wasm.heap8u(), region)) {
+            emptyIndex(wasm.heap8u(), region)
+            database.indexStamped()
+          }
+        }
+      } catch (error) {
+        written = fail(error, SQLITE_IOERR_UNLOCK)
+      }
       return written
     },
     xShmBarrier: () => 0,
-    // The index is kept until the file's last connection closes.
+    // The index is kept until the last connection that has it mapped lets it go.
     xShmUnmap (pFile: number) {
       const database = open.get(pFile)?.database
-      if (database !== undefined) indexes.get(database)?.release(pFile)
+      const index = database === undefined ? undefined : indexes.get(database)
+      if (database === undefined || index === undefined) return 0
+      index.release(pFile)
+      index.mapped.delete(pFile)
+      if (index.mapped.size === 0) dropIndex(database)
       return 0
     }
   }
@@ -391,9 +587,12 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
             const deleteOnClose = !named || (flags & capi.SQLITE_OPEN_DELETEONCLOSE) !== 0
             const database = (flags & OPEN_MAIN_DB) !== 0 && !deleteOnClose ? databaseAt(path, mode) : undefined
             const owner = ownerOf(path)
-            const file = database?.file ?? bufferedFile(owner === undefined ? files.open(path, mode) : underLockOf(owner, files.open(path, mode)))
+            const log = path.endsWith('-wal') ? owner : undefined
+            const raw = database === undefined ? againByPath(files.open(path, mode)) : undefined
+            const file = database?.file ?? bufferedFile(owner === undefined ? raw!.file : underLockOf(owner, log === undefined ? raw!.file : readAhead(raw!.file, making)))
             accessed.set(path, true)
-            open.set(pFile, { file, path, deleteOnClose, database, connection: { level: 0 } })
+            const reopen = log === undefined || mode === 'read' ? undefined : (): void => { raw!.replace(files.open(path, 'create')) }
+            open.set(pFile, { file, path, deleteOnClose, database, log, connection: { level: 0 }, reopen })
             const sqliteFile = new capi.sqlite3_file(pFile)
             // A database held whole (database-file.ts) reports its limit.
             sqliteFile.$pMethods = database !== undefined && database.file.most !== undefined ? rollbackOnly.pointer : ioMethods.pointer

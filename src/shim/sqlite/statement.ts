@@ -8,7 +8,7 @@ import type { Sqlite3 } from './engine.js'
 import { invalidArgType, invalidArgValue, invalidState, outOfRange, sqliteError } from './errors.js'
 import { exposeMethods, illegalConstructor, illegalInvocation, nativeConstructor } from './shape.js'
 import { checkCStack } from './stack.js'
-import { takeRefusal } from './vfs.js'
+import { takeCrowdedLogs, takeRefusal } from './vfs.js'
 
 export type SQLInputValue = null | number | bigint | string | ArrayBufferView
 /** An anonymous parameter, or an object naming parameters. */
@@ -270,6 +270,16 @@ function step (state: StatementState): number {
   throw error
 }
 
+/**
+ * Between two statements: copies a log that other realms read into its database (vfs.ts). A program's authorizer would be
+ * asked about the `PRAGMA`: the log is then left to `wal_autocheckpoint`.
+ */
+export function tidyLogs (state: DatabaseState): void {
+  if (state.pointer === 0 || state.running > 0 || state.authorizer !== undefined || !takeCrowdedLogs()) return
+  const { capi } = state.sqlite3
+  if (capi.sqlite3_get_autocommit(state.pointer) !== 0) capi.sqlite3_exec(state.pointer, 'pragma wal_checkpoint', 0, 0, 0)
+}
+
 class StatementSyncClass {
   /** The SQL as it was given to `prepare`. */
   declare readonly sourceSQL: string
@@ -351,6 +361,7 @@ export function runStatement (statement: StatementSync, args: readonly unknown[]
   wasm.exports.sqlite3_reset(state.pointer)
   const changes = capi.sqlite3_changes64(state.database.pointer)
   const lastInsertRowid = capi.sqlite3_last_insert_rowid(state.database.pointer)
+  tidyLogs(state.database)
   return state.readBigInts
     ? { changes: BigInt(changes), lastInsertRowid: BigInt(lastInsertRowid) }
     : { changes: Number(changes), lastInsertRowid: Number(lastInsertRowid) }
@@ -363,6 +374,7 @@ export function getRow (statement: StatementSync, args: readonly unknown[], name
     return step(state) === SQLITE_ROW ? readRow(state, columnNames(state)) : undefined
   } finally {
     state.database.sqlite3.wasm.exports.sqlite3_reset(state.pointer)
+    tidyLogs(state.database)
   }
 }
 
@@ -376,6 +388,7 @@ export function allRows (statement: StatementSync, args: readonly unknown[], nam
     return rows
   } finally {
     state.database.sqlite3.wasm.exports.sqlite3_reset(state.pointer)
+    tidyLogs(state.database)
   }
 }
 
