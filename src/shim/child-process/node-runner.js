@@ -7,7 +7,7 @@ const proc = globalThis.process
 const spec = JSON.parse(proc.argv[2])
 const nodeRequire = globalThis.require
 
-// The signals a program listens for are told to the parent, which then delivers them (signal-client.ts does this for a bundle).
+// The signals a program listens for are told to the parent, which then delivers them (child-signals-install.ts does this for a bundle).
 const INSTALLED = Symbol.for('orivon.child_process.signals')
 if (!proc[INSTALLED] && typeof proc.send === 'function') {
   proc[INSTALLED] = true

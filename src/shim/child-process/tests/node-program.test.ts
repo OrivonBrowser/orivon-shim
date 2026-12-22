@@ -10,7 +10,7 @@ import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk
 import * as fs from '../../fs/fs.js'
 import { _forkChild, type ChildProcess, fork, spawn } from '../index.js'
 import { isNodePath, nodeArguments, parseNodeArguments } from '../node-program.js'
-import { installSignals } from '../signals.js'
+import { installSignals } from '../../child-signals.js'
 import { forkModules } from './support/in-process-worker.js'
 
 vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker }))

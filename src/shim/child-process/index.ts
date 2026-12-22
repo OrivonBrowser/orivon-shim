@@ -9,6 +9,7 @@
 // On the page, or in a Worker with no SharedArrayBuffer, they still refuse
 // by name: the calling thread cannot wait either way.
 
+import '../child-signals-install.js'
 import { Buffer } from 'buffer'
 import { SPAWN_SYNC } from '../worker/sync-channel.js'
 import { getOrivon } from '../orivon-global.js'

@@ -140,8 +140,8 @@ child's `require`, so it works with whatever runtime the child host runs.
 is written into it (`'exit'` waits for the last write) and input read from it. A child with no input of its own is sent an
 end of input.
 
-A Worker cannot be sent a signal. `signal-client.ts`, which the esbuild plugin puts first in every bundle (not under
-`modules: 'shared'`), and `node-runner.js` tell the parent which signals the child listens for; `kill` then sends such a
+A Worker cannot be sent a signal. [`../child-signals-install.ts`](../child-signals-install.ts), which `fs`, `net` and this module import and which the
+Worker's runtime runs itself, and `node-runner.js` tell the parent which signals the child listens for; `kill` then sends such a
 signal as an internal message and the child decides how to end. Every other case ends the Worker at once, as before.
 
 ## Design notes

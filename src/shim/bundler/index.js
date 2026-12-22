@@ -369,7 +369,6 @@ function orivonShimPlugin(options = {}) {
     setup(build) {
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier));
       const optional = registerOptions(build, options, PACKAGE_SOURCES);
-      if (options.modules !== "shared") build.initialOptions.inject = [...build.initialOptions.inject ?? [], join(SHIM_DIR, "child-process", "signal-client.ts")];
       const packageRows = {};
       build.onResolve({ filter: /^(orivon-node-shim\/sqlite-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
         const shimPath = SHIM_SUBPATHS[args.path];

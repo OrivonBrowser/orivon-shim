@@ -7,6 +7,7 @@
 
 import { Buffer } from 'buffer'
 import { Readable } from 'stream'
+import { installSignals } from '../child-signals.js'
 import { installGlobals } from '../globals.js'
 import { Console } from '../polyfills/console-class.js'
 import { createRequire } from '../polyfills/module.js'
@@ -214,6 +215,7 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
     return true
   }
   proc.send = (message: unknown, handle?: unknown, options?: unknown, callback?: unknown): boolean => proc._send(message, handle, options, callback)
+  installSignals(proc)
   const closeChannel = (): void => {
     if (!proc.connected) return
     proc.connected = false
