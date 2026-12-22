@@ -293,7 +293,7 @@ export class Vfs {
 
   /** The names in the folder at `path`, `.` and `..` first. */
   async list (path: string, call: Call): Promise<ListingEntry[]> {
-    const entry = (name: string, filetype?: number): ListingEntry => ({ name, path: join(path, name), filetype })
+    const entry = (name: string): ListingEntry => ({ name, path: join(path, name) })
     const dots: ListingEntry[] = [
       { name: '.', path, filetype: Filetypes.DIRECTORY },
       { name: '..', path: parentOf(path), filetype: Filetypes.DIRECTORY }

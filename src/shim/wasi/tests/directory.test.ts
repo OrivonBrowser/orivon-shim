@@ -91,9 +91,20 @@ describe('fd_readdir', () => {
     expect(hh.u32(NUM)).toBe(0)
   })
 
-  it('cannot list the app root itself, which the broker refuses', async () => {
-    const hh = await harness()
-    expect(await hh.call('fd_readdir', ROOT_FD, BUF, 4096, 0n, NUM)).toBe(Errno.ACCES)
+  it('lists the app root, which the broker refuses to, from what was made or met there, and never the folders the shim keeps', async () => {
+    const hh = await harness({ listsItself: false })
+    await hh.disk.orivon.fs.writeFile('met', new Uint8Array(1))
+    await hh.disk.orivon.fs.writeFile('unmet', new Uint8Array(1))
+    await hh.disk.orivon.fs.mkdir('.orivon-shim-links')
+    await hh.call('path_create_directory', ROOT_FD, PATH, hh.put(PATH, 'made'))
+    await openAt(hh, ROOT_FD, 'gone', CREAT, READ | WRITE)
+    await openAt(hh, ROOT_FD, 'met', 0, READ)
+    await hh.call('path_unlink_file', ROOT_FD, PATH, hh.put(PATH, 'gone'))
+    expect(await hh.call('fd_readdir', ROOT_FD, BUF, 4096, 0n, NUM)).toBe(Errno.SUCCESS)
+    expect(parseDirents(hh, hh.u32(NUM)).map((entry) => entry.name).sort()).toEqual(['made', 'met'])
+    for (const hidden of ['.orivon-shim-links', '.Orivon-Shim-Root']) {
+      expect((await openAt(hh, ROOT_FD, hidden, 0, READ)).errno).toBe(Errno.NOENT)
+    }
   })
 
   it('is NOTDIR on a file and BADF on an unknown descriptor', async () => {

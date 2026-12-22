@@ -59,10 +59,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["fd_readdir"],
-          "note": "The top folder of the site's files cannot be listed: it fails with `EACCES`. Every folder inside it can.",
-          "report": "the top folder cannot be listed",
+          "note": "Listing the top folder shows the files programs made or opened, not ones only the page wrote.",
+          "report": "the top folder lists what programs made or opened",
           "absent": false
         },
         {
@@ -75,22 +75,22 @@
         {
           "level": "different",
           "members": ["fd_filestat_get", "path_filestat_get"],
-          "note": "The access time and the change time are the modification time, the link count is always 1 and the device is always 0.",
-          "report": "only the modification time is real",
+          "note": "The access time and the change time are the modification time until the program sets them, the link count is always 1 and the device is always 0.",
+          "report": "only the modification time is stored",
           "absent": false
         },
         {
           "level": "different",
           "members": ["path_remove_directory"],
-          "note": "A file another program creates in the folder while it is being removed is deleted with it.",
-          "report": "a file created meanwhile is deleted too",
+          "note": "The folder is renamed aside before it is removed, so another writer can see that for a moment.",
+          "report": "the folder is renamed aside first",
           "absent": false
         },
         {
           "level": "different",
           "members": ["path_readlink"],
-          "note": "No file here is a link, so a name that exists always answers `EINVAL`.",
-          "report": "always EINVAL: no file here is a link",
+          "note": "Links are kept by the shim: a program and the site's Node code see them, the page's own `orivon.fs` sees an empty file.",
+          "report": "links are the shim's: orivon.fs sees an empty file",
           "absent": false
         },
         {
@@ -108,24 +108,31 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["path_symlink", "path_link"],
-          "note": "Fails with `ENOTSUP`: files here have no links.",
-          "report": "fails with ENOTSUP: no links here",
+          "level": "different",
+          "members": ["path_symlink"],
+          "note": "Links are kept by the shim: a program and the site's Node code see them, the page's own `orivon.fs` sees an empty file.",
+          "report": "links are the shim's: orivon.fs sees an empty file",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
+          "members": ["path_link"],
+          "note": "Fails with `EPERM`, as on a volume without hard links.",
+          "report": "fails with EPERM: no hard links",
+          "absent": false
+        },
+        {
+          "level": "different",
           "members": ["fd_filestat_set_times", "path_filestat_set_times"],
-          "note": "Fails with `ENOTSUP`: the times of a file cannot be set.",
-          "report": "fails with ENOTSUP: file times cannot be set",
+          "note": "Times you set are kept in memory while the program runs; a later run sees the time the file was last written.",
+          "report": "times set last only for this run",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["fd_fdstat_set_rights"],
-          "note": "Fails with `ENOTSUP`. What a program may reach is decided by the site's permissions.",
-          "report": "fails with ENOTSUP",
+          "note": "A right that was removed is enforced, and using it fails with `ENOTCAPABLE`.",
+          "report": "a removed right answers ENOTCAPABLE",
           "absent": false
         },
         {
