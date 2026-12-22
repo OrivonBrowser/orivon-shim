@@ -575,7 +575,7 @@ export class NodeMessagePort extends EventEmitter {
       if (this.#port !== undefined && !this.#closed) this.#relay()
       return
     }
-    const out = channel !== undefined ? channelOut : twin?.#box?.out
+    const out = channel !== undefined ? channelOut : twin === undefined ? undefined : twin.#box?.out
     for (const entry of this.#queue.drain()) {
       try { forward(through, entry, out) } catch { /* the twin has left already: nothing can carry it */ }
     }
