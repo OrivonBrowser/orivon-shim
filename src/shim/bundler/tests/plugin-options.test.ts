@@ -115,12 +115,12 @@ describe('with no option', () => {
 
 describe('modules: shared', () => {
   const SOURCE = [
-    "import { readFileSync } from 'fs'",
+    "import { readFile } from 'fs'",
     "import path from 'node:path'",
     "import * as events from 'events'",
     "const { app } = require('electron')",
     "const again = require('node:fs')",
-    "globalThis.out = { read: typeof readFileSync, joined: path.join('a', 'b'), emitter: typeof events.EventEmitter, app: app.name, one: again.readFileSync === readFileSync }"
+    "globalThis.out = { read: typeof readFile, joined: path.join('a', 'b'), emitter: typeof events.EventEmitter, app: app.name, one: again.readFile === readFile }"
   ].join('\n')
 
   it.each(FORMATS)('holds no built-in and no electron, each a stub over the runtime\'s require (%s)', async (format) => {
