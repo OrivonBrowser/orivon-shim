@@ -35,6 +35,7 @@ import { notRunning, type SocketState } from './dgram-options.js'
 import { refusedOpen } from './refused.js'
 import { refuseShim } from '../errors.js'
 import { openAtScope, scopeForHost } from '../bind-scope.js'
+import { listenSpec } from './server-handle.js'
 import { portReleased, releasingPort } from '../port-releases.js'
 import type { BindScope } from '../../contracts/index.js'
 import { fromEventLoop } from '../uncaught.js'
@@ -183,8 +184,10 @@ export class Socket extends EventEmitter {
     const rest = [...args]
     const callback = typeof rest[rest.length - 1] === 'function' ? rest.pop() as () => void : undefined
     const first = rest[0]
-    const port = typeof first === 'object' && first !== null ? (first as { port?: number }).port ?? 0 : (typeof first === 'number' ? first : 0)
-    const address = typeof first === 'object' && first !== null ? (first as { address?: unknown }).address : rest[1]
+    // A handle of `dgram._createSocketHandle` names what to bind.
+    const held = listenSpec(first)
+    const port = held?.port ?? (typeof first === 'object' && first !== null ? (first as { port?: number }).port ?? 0 : (typeof first === 'number' ? first : 0))
+    const address = held !== undefined ? held.host : typeof first === 'object' && first !== null ? (first as { address?: unknown }).address : rest[1]
     // Node reads a falsy address as "every interface".
     const host = typeof address === 'string' && address !== '' ? address : undefined
     const wanted = scopeForHost(host)
@@ -333,3 +336,6 @@ export class Socket extends EventEmitter {
     options.dropSourceSpecificMembership(this.optionState(), sourceAddress, groupAddress)
   }
 }
+
+// Node's name, whatever a bundler calls the class beside `net`'s.
+Object.defineProperty(Socket, 'name', { value: 'Socket' })
