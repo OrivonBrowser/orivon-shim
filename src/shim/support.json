@@ -2577,7 +2577,7 @@
         {
           "level": "different",
           "members": ["pid", "ppid", "argv", "execArgv", "execPath", "env"],
-          "note": "Fixed values: `pid` 1, `ppid` 0, `argv` and `execArgv` empty, `execPath` `'/usr/local/bin/node'`, which names Node though no file is there, and `env` holding only `HOME`, `USERPROFILE`, `APPDATA`, `TMPDIR`, `TMP` and `TEMP`.",
+          "note": "Fixed values: `pid` 1, `ppid` 0, `argv` and `execArgv` empty, `execPath` `'/usr/local/bin/node'`, which names Node though no file is there, and `env` holding only `HOME`, `USERPROFILE`, `APPDATA`, `TMPDIR`, `TMP`, `TEMP` and a `PATH` of the usual three folders.",
           "report": "answers a fixed value, not this device",
           "absent": false
         },

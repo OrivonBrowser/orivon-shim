@@ -43,7 +43,8 @@ function runner (args: readonly string[], input?: string): Ran {
 }
 
 describe('node -e, -p, stdin and a file, beside Node', () => {
-  const cases: ReadonlyArray<readonly [string, readonly string[], string?]> = [
+  type Case = readonly [name: string, args: readonly string[], input?: string]
+  const cases: readonly Case[] = [
     ['-e', ['-e', 'console.log(process.argv.length, process.argv.slice(1), typeof require, __filename)', 'a', '-b']],
     ['-p of a string', ['-p', '"s"']],
     ['-p of an object', ['-p', '({ a: 1 })']],
@@ -59,11 +60,13 @@ describe('node -e, -p, stdin and a file, beside Node', () => {
     ['--check of a good file', ['--check', 'main.js']]
   ]
 
-  it.each(cases)('%s', (_name, args, input) => {
-    const node = run(process.execPath, args, input)
-    const shim = runner(args, input)
-    expect({ stdout: shim.stdout, status: shim.status }).toEqual({ stdout: node.stdout, status: node.status })
-  })
+  for (const [name, args, input] of cases) {
+    it(name, () => {
+      const node = run(process.execPath, args, input)
+      const shim = runner(args, input)
+      expect({ stdout: shim.stdout, status: shim.status }).toEqual({ stdout: node.stdout, status: node.status })
+    })
+  }
 
   it('fails a missing file and a thrown error with status 1 and Node\'s error', () => {
     for (const args of [['nothing.js'], ['-e', 'throw new Error("boom")']]) {
