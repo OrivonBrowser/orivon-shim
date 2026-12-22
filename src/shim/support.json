@@ -954,15 +954,15 @@
         {
           "level": "security",
           "members": ["request", "get", "Agent", "globalAgent"],
-          "note": "The browser makes the TLS connection, not your code: see `tls.connect`. The `http` client's limits apply too. `blockList` is ignored, as in Node.",
+          "note": "The browser makes the TLS connection, not your code, unless an option it cannot honour is named: see `tls.connect`. The `http` client's limits apply too. `blockList` is ignored, as in Node.",
           "report": "the browser checks the certificate, not your code",
           "absent": false
         },
         {
           "level": "partial",
           "members": ["createServer", "Server"],
-          "note": "Serves the site's own certificate and key over a listener it holds a grant for. It is an `http.Server`, not a `tls.Server`, and refuses `SNICallback`, `secureContext`, session-ticket options and a second certificate. `blockList` works as `tls.createServer`'s does, and a listed client completes its handshake before it is closed, where Node closes it before any byte.",
-          "report": "one certificate only; no SNICallback",
+          "note": "An `http.Server` that answers `instanceof tls.Server`. Its TLS is `tls.createServer`'s: see that row. `blockList` works as there.",
+          "report": "a listening plain server cannot replace its certificate",
           "absent": false
         }
       ]
@@ -1110,22 +1110,22 @@
         {
           "level": "security",
           "members": ["connect", "TLSSocket"],
-          "note": "The browser runs the handshake and checks the certificate, not your code. `minVersion` and `ciphers` are dropped silently, so a pin such as `minVersion: 'TLSv1.3'` is not enforced. A `secureContext` from `createSecureContext` supplies `ca`, `cert`, `key` and `pfx`, but one that trusts its own `ca` and the built-in roots at once refuses. STARTTLS does not work, and `getCipher`, `exportKeyingMaterial` and other members read `undefined`.",
-          "report": "minVersion is dropped: the browser negotiates TLS",
+          "note": "With nothing but `ca`, `cert`, `key`, `pfx`, `servername`, ALPN, `rejectUnauthorized` and `checkServerIdentity`, the browser runs the handshake, and `getCipher`, `getSession`, `getFinished` and `getProtocol` answer nothing. Versions, ciphers, curves, `session`, PSK, OCSP, a `'session'` or `'keylog'` listener, an existing `socket` or `new TLSSocket(socket)` run on OpenSSL 3.5.4 in the page over `net.connect`, so the site declares `net.tcp.connect` for the host; `getCipher`, `getPeerCertificate(true)`, `exportKeyingMaterial`, resumption and the other members answer as Node's there. That side verifies against Node's root certificates, not the browser's store, and sends no SNI without `servername`, as Node does.",
+          "report": "the browser checks the certificate, not your code",
           "absent": false
         },
         {
           "level": "partial",
           "members": ["createServer", "Server"],
-          "note": "Serves the site's own certificate and key over a listener it holds a grant for. One certificate only: `SNICallback`, `secureContext` and session-ticket options refuse. `minVersion` and `ciphers` are dropped. `blockList` works as `net.createServer`'s does, but a listed client completes its handshake before it is closed, where Node closes it before any byte.",
-          "report": "one certificate only; version pins are dropped",
+          "note": "A plain server (one certificate, ALPN, client certificates) is served by the browser's TLS: there `'connection'` carries the secured socket, `'tlsClientError'` never fires, `getCipher` and `getProtocol` answer nothing, and `addContext`, `setSecureContext` and the ticket-key methods refuse once it listens. With `SNICallback`, `ALPNCallback`, version, cipher or session options, several certificates, `handshakeTimeout`, or one of those methods called before `listen()`, it runs on OpenSSL 3.5.4 in the page over `net.listen`, under the same `net.tcp.listen` grant, and behaves as Node's.",
+          "report": "a listening plain server cannot replace its certificate",
           "absent": false
         },
         {
-          "level": "security",
+          "level": "different",
           "members": ["createSecureContext", "SecureContext"],
-          "note": "Holds the options of a context, checked as Node checks them, and hands `ca`, `cert`, `key`, `pfx` and `passphrase` to `tls.connect` and `https` requests as `secureContext`. `minVersion`, `maxVersion`, `ciphers`, `ecdhCurve`, `sigalgs`, `crl` and the other options are kept and not applied, so a version pin or a revocation list is not enforced. A certificate, key or bundle is not parsed until a connection uses it, and an OpenSSL engine refuses. `cert: [a, b], key: [k1, k2]`, Node's RSA plus ECDSA pair, is accepted when the context is built and refused when a connection uses it, because the browser takes one certificate and one key. `context` has the methods that configure it, not `getCertificate` or `getIssuer`.",
-          "report": "version, cipher and crl options are kept, not enforced",
+          "note": "Checks the options as Node does and applies all of them to connections: see `tls.connect`. A certificate, key or bundle is not parsed until a connection uses it, so a bad one is that connection's `'error'`, not a throw here. An OpenSSL engine refuses, and `context` has the methods that configure it, not `getCertificate` or `getIssuer`.",
+          "report": "a bad certificate is reported at the connection",
           "absent": false
         },
         {
@@ -1138,7 +1138,7 @@
         {
           "level": "different",
           "members": ["getCiphers"],
-          "note": "Node 24.11.1's list, fixed. The browser picks the cipher of a connection, so a name here may never be used.",
+          "note": "Node 24.11.1's list, fixed. A connection the browser makes picks its own cipher.",
           "report": "lists Node's ciphers, not the browser's",
           "absent": false
         },
@@ -1148,14 +1148,14 @@
             "DEFAULT_CIPHERS", "DEFAULT_ECDH_CURVE", "DEFAULT_MIN_VERSION", "DEFAULT_MAX_VERSION",
             "CLIENT_RENEG_LIMIT", "CLIENT_RENEG_WINDOW"
           ],
-          "note": "Node's values, writable as Node's are. `createSecureContext` reads the four `DEFAULT_*` values as Node does, but the browser's handshake reads none of them, so assigning one does not change what a connection negotiates.",
-          "report": "assigning a default changes no connection",
+          "note": "Node's values, writable as Node's are. Assigning one of the four `DEFAULT_*` values moves later connections and servers to the shim's own TLS, which applies it. `CLIENT_RENEG_LIMIT` and `CLIENT_RENEG_WINDOW` are not enforced.",
+          "report": "client renegotiation limits are not enforced",
           "absent": false
         },
         {
           "level": "different",
           "members": ["rootCertificates", "getCACertificates", "setDefaultCACertificates"],
-          "note": "`rootCertificates` and `getCACertificates('bundled')` are Node 24.11.1's 146 roots, frozen: a bundle that uses `tls` as an object carries about 210 KB more. The browser verifies against its own store, which a page cannot read, so `getCACertificates('system')` and `('extra')` answer an empty list and `('default')` is the bundled list until `setDefaultCACertificates` sets one. That call reads the certificates and rejects what Node rejects, keeps them in the order given (Node answers in its store's order), and from then on `tls.connect` and `https.request` send the list as `ca` when a call names none; the browser then also checks each address the name resolves to against the site's permission, as it does for any connection that names its own `ca`. A `secureContext` holds the list that stood when it was made, as in Node: one made before the call is verified by the browser's own store, one made after keeps the list when it is replaced. `createServer` is not affected. The browser accepts a `ca` of 64 entries and 512 KiB at most, so `[...rootCertificates, mine]` is refused: join the PEMs into one string.",
+          "note": "`rootCertificates` and `getCACertificates('bundled')` are Node 24.11.1's 146 roots, frozen: a bundle that uses `tls` as an object carries about 210 KB more. The browser verifies against its own store, which a page cannot read, so `getCACertificates('system')` and `('extra')` answer an empty list and `('default')` is the bundled list until `setDefaultCACertificates` sets one. That call reads the certificates and rejects what Node rejects, keeps them in the order given (Node answers in its store's order), and from then on `tls.connect` and `https.request` send the list as `ca` when a call names none; the browser then also checks each address the name resolves to against the site's permission, as it does for any connection that names its own `ca`. A `secureContext` holds the list that stood when it was made, as in Node: one made before the call is verified by the browser's own store, one made after keeps the list when it is replaced. `createServer` is not affected. A `ca` of more than 64 entries, such as `[...rootCertificates, mine]`, is sent to the browser as one string.",
           "report": "the browser's own store decides; the system list is empty",
           "absent": false
         }

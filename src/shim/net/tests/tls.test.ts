@@ -257,24 +257,20 @@ describe('checkServerIdentity runs in the shim, against the reported certificate
 })
 
 describe('what cannot cross to the broker refuses by name, without dialling', () => {
-  it.each([
-    ['socket (STARTTLS)', { socket: {} }, /STARTTLS/],
-    ['a two-entry cert array', { cert: ['A', 'B'], key: 'K' }, /'cert' shape/],
-    ['a checkServerIdentity that is not a function', { checkServerIdentity: 'yes' }, /checkServerIdentity/]
-  ])('%s', async (_label, extra, message) => {
+  it('a checkServerIdentity that is not a function', async () => {
     const state = installFakeOrivon()
     const tls = await tlsModule()
-    const socket = tls.connect({ host: 'electrum.example', port: 50002, ...extra })
+    const socket = tls.connect({ host: 'electrum.example', port: 50002, checkServerIdentity: 'yes' })
     const error = await new Promise<Error>((resolve) => socket.once('error', resolve))
     expect(error).toMatchObject({ name: 'OrivonShimError', reason: 'unimplemented' })
-    expect(error.message).toMatch(message)
+    expect(error.message).toMatch(/checkServerIdentity/)
     expect(state.secureCalls).toHaveLength(0)
   })
 
-  it('new TLSSocket(existingSocket) refuses by name', async () => {
+  it('new TLSSocket of something that is no stream throws Node\'s error', async () => {
     installFakeOrivon()
     const tls = await tlsModule()
-    expect(() => new tls.TLSSocket({})).toThrow(/wrapping an existing socket/)
+    expect(() => new tls.TLSSocket({})).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }))
   })
 
   it('the default export names any other member when called', async () => {

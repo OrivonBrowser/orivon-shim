@@ -140,6 +140,21 @@ export class Socket extends Duplex {
     const promise = plan === undefined
       ? this.dialHost(host, port, abandon.signal, screen)
       : dialResolved(this.connectContext(host, port, options.port, abandon.signal, screen), plan)
+    this.settle(promise, host, port)
+    return this
+  }
+
+  /** Dials by `start` alone, for a socket whose connection is not a `host` and `port` to dial. */
+  protected dialThrough (start: (signal: AbortSignal) => Promise<TcpSocket>, host: string, port: number): void {
+    this.connecting = true
+    this.refreshIdleTimer()
+    const abandon = new AbortController()
+    this.dialAbort = abandon
+    this.settle(start(abandon.signal), host, port)
+  }
+
+  /** What happens to the socket when the dial in `promise` answers. */
+  private settle (promise: Promise<TcpSocket>, host: string, port: number): void {
     this.connectPromise = promise
     // Two-argument then(): a throw from a 'connect' listener is the app's own
     // uncaught exception (../uncaught.ts), never caught here to destroy the socket.
@@ -159,7 +174,6 @@ export class Socket extends Duplex {
         else this.failDial(error, host, port)
       })
     })
-    return this
   }
 
   /**
