@@ -5,7 +5,8 @@
 // link, `location.href`, `reload` or the history, arrives the same way.
 //
 // An address is one of: a listed page, by the path it ends with; `about:blank` or a `data:` address of HTML, written
-// into an empty frame; another site's, shown in a `<webview>` (`shown-page.ts`).
+// into an empty frame; one no listed page has, of a scheme `protocol` serves, whose handler's answer is written the same way (with no Node);
+// another site's, shown in a `<webview>` (`shown-page.ts`).
 
 import { refuse } from './errors.js'
 import { FRAME_SIZE_ATTRIBUTE, layFrame, paintFrame, zoomFrame } from './frame-box.js'
@@ -13,6 +14,7 @@ import { FRAME_MARK, FRAME_SIZE, openHiddenFrame } from './hidden-frame.js'
 import type { Emitter, FrameJoin, PageHost, RealmGlobal } from './seams.js'
 import { openShownPage, refuseUnlisted, type ShownPage } from './shown-page.js'
 import { mirrorPage } from './tab-mirror.js'
+import type { SchemeTable } from './protocol.js'
 import { frameHost, readDataAddress, writePage } from './view-frame.js'
 import { matchPage, type PageSeat, type PageWindow } from './window-load.js'
 import type { Orivon } from '../contracts/capability-api.js'
@@ -40,6 +42,8 @@ export interface FramedSeatOptions {
   readonly closed?: (() => void) | undefined
   /** The page is in another realm than before. */
   readonly moved?: (() => void) | undefined
+  /** The schemes the app's `protocol` serves, where it has any. */
+  readonly schemes?: (() => SchemeTable | undefined) | undefined
   readonly report: (error: unknown) => void
 }
 
@@ -47,6 +51,7 @@ type Target =
   | { readonly kind: 'listed', readonly path: string, readonly url: string }
   | { readonly kind: 'written', readonly html: string, readonly base: string | undefined }
   | { readonly kind: 'shown', readonly url: string }
+  | { readonly kind: 'served', readonly url: string }
 
 const parsed = (address: string): URL | undefined => { try { return new URL(address) } catch { return undefined } }
 const bare = (address: string): string => address.replace(/#.*$/s, '')
@@ -196,6 +201,10 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
       const base = (given as { baseURLForDataURL?: unknown } | undefined)?.baseURLForDataURL
       return { kind: 'written', html: data.text, base: typeof base === 'string' ? parsed(base)?.href : undefined }
     }
+    const at = parsed(url)
+    if (at !== undefined && options.schemes?.()?.handles(at) === true && (otherSite(tab, url) || matchPage(url, options.pages) === undefined)) {
+      return { kind: 'served', url }
+    }
     if (otherSite(tab, url)) return { kind: 'shown', url }
     const page = matchPage(url, options.pages)
     if (page !== undefined) return { kind: 'listed', path: page.path, url }
@@ -204,6 +213,20 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
       ? `window ${String(options.id)} cannot load '${url}': that is none of the pages this app lists (${paths}). A page is shown when the build lists it, in orivon.json.`
       : `window ${String(options.id)} cannot load '${url}': that is none of the pages this app lists for its later windows (${paths}). ` +
         'The first window is the tab and has the first listed page; a later one runs hidden, in a listed page of its own.')
+  }
+
+  /** The handler's answer for the address, written into an empty frame. */
+  const writeServed = async (next: Target & { kind: 'served' }): Promise<void> => {
+    const answer = await options.schemes?.()?.serve(new Request(next.url))
+    if (answer === undefined || !answer.ok) throw refuse('webContents.loadURL', 'desktop-shell', `the app's handler did not serve '${next.url}'.`)
+    const html = await answer.text()
+    if (closed || target !== next) return
+    const made = addFrame(undefined)
+    keep(made)
+    const frame = made.contentWindow as unknown as PageWindow | null
+    if (frame === null) throw refuse('webContents.loadURL', 'desktop-shell', 'the frame of this window has no page to write.')
+    writePage(frame, html, next.url)
+    seated(frame as unknown as RealmGlobal, frameHost(frame, report))
   }
 
   const open = (url: string, next: Target): void => {
@@ -229,6 +252,10 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
       if (frame === null) throw refuse('webContents.loadURL', 'desktop-shell', 'the frame of this window has no page to write.')
       if (next.html !== '') writePage(frame, next.html, next.base)
       seated(frame as unknown as RealmGlobal, frameHost(frame, report))
+      return
+    }
+    if (next.kind === 'served') {
+      void writeServed(next).catch((error: unknown) => { settle.reject(error) })
       return
     }
     void refuseUnlisted(options.orivon, next.url).then(() => {
@@ -262,7 +289,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     },
     reload: () => {
       if (shown !== undefined) shown.reload()
-      else if (target?.kind === 'written') open(address, target)
+      else if (target?.kind === 'written' || target?.kind === 'served') open(address, { ...target })
       else contentWindow()?.location.reload()
     },
     zoom: (factor) => {

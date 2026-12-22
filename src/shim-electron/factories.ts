@@ -15,6 +15,7 @@ import { createCookieStorage, type CookieFs } from './cookie-storage.js'
 import { contextBridgeModule } from './context-bridge.js'
 import { createDesktopCapturer, type LegacyNavigator } from './desktop-capturer.js'
 import { createDialog } from './dialog.js'
+import type { FileReader } from './file-response.js'
 import { installFileUrlRewrite, type FileUrlScope } from './file-urls.js'
 import { browserUserAgent } from './identity.js'
 import { withRows } from './inert.js'
@@ -22,10 +23,13 @@ import { createIpcBus, ipcModule } from './ipc.js'
 import type { NodeLayer } from './main-fetch.js'
 import { createMenus } from './menu.js'
 import { createNativeTheme, type ThemeRealm } from './native-theme.js'
+import type { Streams } from './net-request.js'
 import { createNet, createSessionFetch, type MainNetwork, type NetRealm } from './net.js'
 import { openToOtherOrigins } from './other-origins.js'
+import { createPageRequests, type PageContents, type PageRequests } from './page-requests.js'
 import { createPowerSaveBlocker } from './power-save-blocker.js'
-import { createProtocol } from './protocol.js'
+import type { Lookup } from './resolve-host.js'
+import { createProtocol, schemeTable, type SchemeTable } from './protocol.js'
 import { createSafeStorage } from './safe-storage.js'
 import { createScreen, type ScreenRealm } from './screen.js'
 import type { CreateWindowModel, ModuleFactory, RealmGlobal, RuntimeApi, RuntimeEnv, RuntimeFactories } from './seams.js'
@@ -121,6 +125,18 @@ function runtimeFs (global: RealmGlobal): (CookieFs & TrashFs) | undefined {
   try { return (runtimeOf(global)?.require('fs') as { promises?: CookieFs & TrashFs } | undefined)?.promises } catch { return undefined }
 }
 
+/** A module of the realm's Node layer, or `undefined` in a page with none. */
+function runtimeModule<T> (global: RealmGlobal, name: string): T | undefined {
+  try { return runtimeOf(global)?.require(name) as T | undefined } catch { return undefined }
+}
+
+/** The stream classes and `Buffer` `net.request` is made of. */
+function streamsOf (global: RealmGlobal): Streams | undefined {
+  const stream = runtimeModule<{ Writable: unknown, Readable: unknown }>(global, 'stream')
+  const Buffer = runtimeModule<{ Buffer: Streams['Buffer'] }>(global, 'buffer')?.Buffer
+  return stream === undefined || Buffer === undefined ? undefined : { Writable: stream.Writable, Readable: stream.Readable, Buffer }
+}
+
 /** The default session of the realm's `electron`, read at each use; `undefined` while there is none. */
 function defaultSession (electron: RuntimeEnv['electron']): unknown {
   try { return (electron().session as { defaultSession?: unknown } | undefined)?.defaultSession } catch { return undefined }
@@ -134,18 +150,43 @@ function asBuffer (global: RealmGlobal, data: Uint8Array): unknown {
   } catch { return data }
 }
 
+/** The user agent `contents.setUserAgent` was given: `getUserAgent` answers the page's own until then. */
+function pageUserAgent (global: RealmGlobal, contents: unknown): string | undefined {
+  const agent = (contents as { getUserAgent?: () => string } | undefined)?.getUserAgent?.()
+  return agent === undefined || agent === '' || agent === global.navigator?.userAgent ? undefined : agent
+}
+
+/** `app.userAgentFallback` where the app assigned one. */
+function fallbackUserAgent (global: RealmGlobal, electron: RuntimeEnv['electron']): string | undefined {
+  try {
+    const agent = (electron().app as { userAgentFallback?: string } | undefined)?.userAgentFallback
+    return agent === undefined || agent === '' || agent === global.navigator?.userAgent ? undefined : agent
+  } catch { return undefined }
+}
+
+/** The schemes the realm's `protocol` serves. */
+function schemesOf (electron: RuntimeEnv['electron']): SchemeTable | undefined {
+  try { return schemeTable(electron().protocol) } catch { return undefined }
+}
+
+/** The pages of each runtime, which `protocol` and `session.webRequest` wrap. */
+const pageRequests = new WeakMap<object, PageRequests>()
+
 /**
  * What a request the shim's client sends in `session` goes with, each read at the request: the session's cookies and
  * its `webRequest` hooks; the user agent the app gave its `setUserAgent`, as Electron sends it, and else the browser's
  * own, which a server receives from every other request of the page; the session's open connections, where the
  * request's is noted; and the realm's Node layer to send it with.
  */
-function sessionNetwork (global: RealmGlobal, session: () => unknown): MainNetwork {
+function sessionNetwork (global: RealmGlobal, electron: RuntimeEnv['electron'], session: () => unknown, contents?: unknown): MainNetwork {
   const of = (): { cookies?: unknown, webRequest?: unknown } | undefined => session() as { cookies?: unknown, webRequest?: unknown } | undefined
   return {
     cookies: () => of()?.cookies,
     node: () => nodeLayer(global),
-    userAgent: () => appUserAgent(of()) ?? browserUserAgent(global.navigator),
+    userAgent: () => pageUserAgent(global, contents) ?? appUserAgent(of()) ?? fallbackUserAgent(global, electron) ?? browserUserAgent(global.navigator),
+    schemes: () => schemesOf(electron),
+    fs: () => runtimeFs(global),
+    dns: () => runtimeModule<Lookup>(global, 'dns'),
     hooks: () => webRequestHooks(of()?.webRequest),
     connections: () => sessionConnections(of()),
     warn: (message) => { warn(message) }
@@ -157,22 +198,41 @@ function sessionNetwork (global: RealmGlobal, session: () => unknown): MainNetwo
  * with no boot: a `fetch` that sends a request to another origin through the shim's client, in the session of the
  * page's `webContents` (`other-origins.ts`). The Node layer that sends it is the tab's.
  */
-const windowModel: CreateWindowModel = (env) => createWindowModel(env, {
-  openToOtherOrigins: (realm, contents, page) => {
-    const network = sessionNetwork(env.global, () => contents.session)
-    openToOtherOrigins(realm, {
-      node: network.node,
-      cookies: () => cookieAccess(network.cookies()),
-      userAgent: network.userAgent,
-      hooks: network.hooks,
-      connections: network.connections,
-      webContents: contents,
-      origin: page?.origin,
-      cors: page?.cors,
-      warn: network.warn
-    })
-  }
-})
+const windowModel: CreateWindowModel = (env) => {
+  const network = (contents: PageContents): MainNetwork => sessionNetwork(env.global, env.electron, () => contents.session, contents)
+  const pages: PageRequests = createPageRequests({
+    schemes: () => schemesOf(env.electron),
+    tab: () => ({ realm: env.global, contents: model.tab }),
+    network: (contents) => {
+      const sent = network(contents)
+      return {
+        hooks: () => sent.hooks?.(),
+        deps: { node: sent.node, cookies: () => cookieAccess(sent.cookies()), userAgent: sent.userAgent, hooks: sent.hooks, connections: sent.connections, schemes: sent.schemes, warn: sent.warn }
+      }
+    }
+  })
+  pageRequests.set(env.global, pages)
+  const model = createWindowModel(env, {
+    pageRealm: (realm, contents) => { pages.add(realm, contents) },
+    schemes: () => schemesOf(env.electron),
+    openToOtherOrigins: (realm, contents, page) => {
+      const sent = network(contents)
+      openToOtherOrigins(realm, {
+        node: sent.node,
+        cookies: () => cookieAccess(sent.cookies()),
+        userAgent: sent.userAgent,
+        hooks: sent.hooks,
+        connections: sent.connections,
+        schemes: sent.schemes,
+        webContents: contents,
+        origin: page?.origin,
+        cors: page?.cors,
+        warn: sent.warn
+      })
+    }
+  })
+  return model
+}
 
 /**
  * Each session's `fetch` is main's network in that session, and its `protocol` the `protocol` module, read off the
@@ -184,7 +244,9 @@ const sessionModule: ModuleFactory = ({ global, electron, report }) => {
   return {
     session: createSession({
       userAgent: () => global.navigator?.userAgent ?? '',
-      fetchOf: (session: ElectronSession) => createSessionFetch(global as NetRealm, 'session.fetch', sessionNetwork(global, () => session)),
+      fetchOf: (session: ElectronSession) => createSessionFetch(global as NetRealm, 'session.fetch', sessionNetwork(global, electron, () => session)),
+      listening: () => { pageRequests.get(global)?.arm() },
+      dns: () => runtimeModule<Lookup>(global, 'dns'),
       protocol: () => electron().protocol,
       storage: (folder) => createCookieStorage({ fs: () => runtimeFs(global), folder: () => folder === '' ? sessionData() : `${sessionData()}/${folder}` }),
       report,
@@ -194,7 +256,20 @@ const sessionModule: ModuleFactory = ({ global, electron, report }) => {
   }
 }
 
-const protocolModule: ModuleFactory = () => ({ protocol: createProtocol() })
+/** A scheme's handler is asked through the table of this module; the site's own `fetch` is the one there before any wrapping. */
+const protocolModule: ModuleFactory = ({ global, electron }) => {
+  const own = (global as { fetch?: (input: unknown, init?: unknown) => Promise<Response> }).fetch
+  const protocol = createProtocol({
+    page: async (input, init) => await own!.call(global, input, init),
+    fs: () => runtimeFs(global) as unknown as FileReader | undefined,
+    http: async (url, init) => await (electron().net as { fetch: (input: unknown, init: unknown) => Promise<Response> }).fetch(url, { ...init, bypassCustomProtocolHandlers: true }),
+    bytes: (data) => asBuffer(global, data),
+    origin: () => global.location?.origin,
+    isReady: () => (electron().app as { isReady: () => boolean }).isReady()
+  })
+  schemeTable(protocol)?.onFirst(() => { pageRequests.get(global)?.arm() })
+  return { protocol }
+}
 
 const nativeThemeModule: ModuleFactory = ({ global }) => ({ nativeTheme: createNativeTheme(global as ThemeRealm) })
 
@@ -202,7 +277,12 @@ const webFrameModule: ModuleFactory = ({ global }) => ({ webFrame: createWebFram
 
 /** `net.fetch` is main's network in the default session, which is read off the realm's `electron` when a request is made. */
 const netModule: ModuleFactory = ({ global, electron }) => ({
-  net: createNet(global as NetRealm, sessionNetwork(global, () => defaultSession(electron)))
+  net: createNet(global as NetRealm, sessionNetwork(global, electron, () => defaultSession(electron)), {
+    streams: () => streamsOf(global),
+    network: ({ session, partition }) => sessionNetwork(global, electron, () => session ?? (typeof partition === 'string'
+      ? (electron().session as { fromPartition: (name: string) => unknown }).fromPartition(partition)
+      : defaultSession(electron)))
+  })
 })
 
 const screenModule: ModuleFactory = ({ global }) => ({ screen: createScreen(global as ScreenRealm) })

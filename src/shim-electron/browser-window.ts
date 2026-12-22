@@ -34,6 +34,7 @@ import { createFullScreen, type FullScreen } from './full-screen.js'
 import { addStyle } from './insert-css.js'
 import { createReplaceableSeat } from './page-seat.js'
 import type { BrowserWindowLike, CreateWindowModel, FrameJoin, FrameSeat, PageHost, RealmGlobal, WindowModel } from './seams.js'
+import type { SchemeTable } from './protocol.js'
 import { createFramedSeat, otherSite, written, type FramedSeatOptions } from './tab-page.js'
 import { WebContents, chooseSession, sideOf, type WindowEnv } from './web-contents.js'
 import { createViews, type ViewLike, type Views } from './web-contents-view.js'
@@ -66,6 +67,10 @@ export interface WindowModelOptions {
    * before it is written, and `page`: the origin that page has in Electron, and whether it keeps web security.
    */
   readonly openToOtherOrigins?: (realm: RealmGlobal, contents: WebContents, page?: { readonly origin: string, readonly cors: boolean }) => void
+  /** A window's page has a realm: the first window's, or a later window's or view's once it joins. */
+  readonly pageRealm?: (realm: RealmGlobal, contents: WebContents) => void
+  /** The schemes the app's `protocol` serves. */
+  readonly schemes?: () => SchemeTable | undefined
 }
 
 /** The views of each window model, for the `electron` module. */
@@ -159,6 +164,9 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
   const framesFirst = (address: string): boolean => {
     if (env.config === null || env.page.held !== true || env.global.document === undefined) return false
     if (written(address) || otherSite(env.global, address)) return true
+    let at: URL | undefined
+    try { at = new URL(address) } catch {}
+    if (at !== undefined && beside.schemes?.()?.handles(at) === true && matchPage(address, listed) === undefined) return true
     const page = matchPage(address, listed)
     return page !== undefined && (manyPages || page !== listed[0])
   }
@@ -172,6 +180,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     size,
     pages,
     window: () => window,
+    schemes: beside.schemes,
     register: (element, path, join) => {
       frames.set(element, { owner: window, contents: window.webContents, webSecurity: window[STATE].webSecurity, path, join })
       return () => { frames.delete(element) }
@@ -249,6 +258,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       }
       windows.push(this)
       if (!webSecurity && ordinal === 1) beside.openToOtherOrigins?.(env.global, this.webContents)
+      if (ordinal === 1) beside.pageRealm?.(env.global, this.webContents)
       if (typeof given.backgroundColor === 'string') this.setBackgroundColor(given.backgroundColor)
       env.app.windowCreated(this)
     }
@@ -437,6 +447,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     // What the page's own `window.close()` closes is its window, as in Electron.
     const owner = entry.owner as BrowserWindowLike & { close?: () => void }
     if (owner.id > 1 && owner.close !== undefined) (frame.global as { close?: () => void }).close = () => { owner.close?.() }
+    beside.pageRealm?.(frame.global, entry.contents)
     entry.join(frame)
     return { window: entry.owner, ipcRenderer: sideOf(entry.contents).ipcRenderer }
   }

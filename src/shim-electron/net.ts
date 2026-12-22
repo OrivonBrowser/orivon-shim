@@ -8,7 +8,10 @@
 
 import { refuse } from './errors.js'
 import type { Connections } from './connections.js'
-import { rewriteAppFileUrl } from './file-urls.js'
+import { fileResponse, pathOfFileUrl, type FileReader } from './file-response.js'
+import { createRequest, type RequestDeps, type RequestOptions } from './net-request.js'
+import type { SchemeTable } from './protocol.js'
+import { resolveHost, type Lookup, type ResolvedHost } from './resolve-host.js'
 import { createMainFetch, type NodeLayer } from './main-fetch.js'
 import { cookieAccess } from './session-cookies.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
@@ -16,6 +19,8 @@ import type { RequestHooks } from './web-request.js'
 
 export interface ElectronNet {
   fetch: (input: unknown, ...rest: any[]) => Promise<unknown>
+  request: (options: RequestOptions | string, callback?: (response: unknown) => void) => unknown
+  resolveHost: (host: string, options?: { readonly queryType?: unknown }) => Promise<ResolvedHost>
   isOnline: () => boolean
   readonly online: boolean
 }
@@ -39,6 +44,12 @@ export interface MainNetwork {
   /** The connections the session holds open, which `closeAllConnections` closes. */
   readonly connections?: (() => Connections | undefined) | undefined
   readonly warn: (message: string) => void
+  /** The schemes the app serves, asked before a request leaves. */
+  readonly schemes?: (() => SchemeTable | undefined) | undefined
+  /** The realm's `fs.promises`, which reads a `file:` address the site does not serve. */
+  readonly fs?: (() => FileReader | undefined) | undefined
+  /** The realm's `dns`, for `resolveHost`. */
+  readonly dns?: (() => Lookup | undefined) | undefined
 }
 
 /**
@@ -46,11 +57,7 @@ export interface MainNetwork {
  * in the error of a realm with no `fetch`. Without `main` every request is the page's own.
  */
 export function createSessionFetch (realm: NetRealm, api: string, main?: MainNetwork): (input: unknown, ...rest: any[]) => Promise<unknown> {
-  const page = async (input: unknown, ...rest: any[]): Promise<unknown> => {
-    const address = typeof input === 'string' ? input : input instanceof URL ? input.href : undefined
-    const own = address === undefined ? undefined : rewriteAppFileUrl(address)
-    return await realm.fetch!(own === undefined || own === address ? input : own, ...rest)
-  }
+  const page = async (input: unknown, ...rest: any[]): Promise<unknown> => await realm.fetch!(input, ...rest)
   const send: (input: unknown, ...rest: any[]) => Promise<unknown> = main === undefined
     ? page
     : createMainFetch({
@@ -61,21 +68,44 @@ export function createSessionFetch (realm: NetRealm, api: string, main?: MainNet
       userAgent: main.userAgent,
       hooks: main.hooks,
       connections: main.connections,
+      schemes: main.schemes,
       warn: main.warn
     })
   return async (input, ...rest) => {
     if (typeof realm.fetch !== 'function') throw refuse(api, 'invalid-usage', 'this realm has no fetch to ask with.')
+    const url = addressOf(input)
+    const table = main?.schemes?.()
+    const init = rest[0] as (RequestInit & { bypassCustomProtocolHandlers?: boolean }) | undefined
+    if (url !== undefined && init?.bypassCustomProtocolHandlers !== true && table?.handles(url) === true) {
+      return await table.serve(new Request(typeof input === 'object' && input !== null && 'url' in input ? input as Request : url.href, init))
+    }
+    if (url?.protocol === 'file:') {
+      const method = init?.method ?? (input as { method?: string } | null)?.method ?? 'GET'
+      if (method.toUpperCase() !== 'GET') throw new TypeError('net::ERR_UNKNOWN_URL_SCHEME')
+      return await fileResponse({ page: async (path) => await (page(path) as Promise<Response>), fs: main?.fs ?? (() => undefined) }, pathOfFileUrl(url))
+    }
     return await send(input, ...rest)
   }
 }
 
+const addressOf = (input: unknown): URL | undefined => {
+  const text = typeof input === 'string' ? input : input instanceof URL ? input.href : (input as { url?: unknown } | null)?.url
+  if (typeof text !== 'string') return undefined
+  try { return new URL(text) } catch { return undefined }
+}
+
 /** `net`, whose `fetch` is the default session's `main`. */
-export function createNet (realm: NetRealm, main?: MainNetwork): ElectronNet {
+export function createNet (realm: NetRealm, main?: MainNetwork, requests?: RequestDeps): ElectronNet {
   /** Online unless the browser says otherwise: a realm with no answer is taken to be online, as Electron's default is. */
   const online = (): boolean => realm.navigator?.onLine !== false
   const send = createSessionFetch(realm, 'net.fetch', main)
   const known: ElectronNet = {
     fetch: send,
+    request: (options, callback) => {
+      if (requests === undefined) throw notConsidered('net.request')
+      return createRequest(requests, options, callback)
+    },
+    resolveHost: async (host, options) => await resolveHost(main?.dns?.(), host, options),
     isOnline: online,
     get online () { return online() }
   }
