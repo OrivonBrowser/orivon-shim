@@ -9,6 +9,7 @@
 // On the page, or in a Worker with no SharedArrayBuffer, they still refuse
 // by name: the calling thread cannot wait either way.
 
+import '../child-signals-install.js'
 import { Buffer } from 'buffer'
 import { SPAWN_SYNC } from '../worker/sync-channel.js'
 import { getOrivon } from '../orivon-global.js'
@@ -16,7 +17,10 @@ import { refuseShim } from '../errors.js'
 import { nodeModule } from '../polyfills/module-proxy.js'
 import { splitCommand } from './command-line.js'
 import { DEFAULT_MAX_BUFFER } from './exec.js'
-import { environmentOf, validateCommand, type SpawnOptions } from './spawn.js'
+import { checkUser, environmentOf, validateCommand, type SpawnOptions } from './spawn.js'
+import { readStdio, writeTo, type Redirect, type Stdio } from './stdio.js'
+import { readSync, writeSync } from '../fs/fs.js'
+import { _forkChild } from './fork-child.js'
 import type { SpawnSyncRequest, SpawnSyncWireError, SpawnSyncWireResult } from './spawn-sync.js'
 import { ChildProcess } from './child.js'
 import { exec, execFile } from './exec.js'
@@ -42,14 +46,27 @@ export interface SpawnSyncReturns {
   readonly error?: Error & { code?: string, errno?: number, syscall?: string, path?: string, spawnargs?: readonly string[] }
 }
 
-/** spawnSync/execFileSync/execSync's shared `stdio`: the one bare mode this synchronous family can honour (spawn-sync.ts's own SpawnSyncRequest doc says why); anything else -- a per-stream array, a file descriptor, a stream, `'ipc'` or `'overlapped'` -- refuses by name instead of silently becoming 'pipe'. */
-function stdioModeOf (stdio: SpawnSyncOptions['stdio'], api: string): 'pipe' | 'ignore' | 'inherit' {
-  if (stdio === undefined || stdio === null || stdio === 'pipe') return 'pipe'
-  if (stdio === 'ignore' || stdio === 'inherit') return stdio
-  throw refuseShim(
-    `${api} options.stdio`, 'not-applicable',
-    "this synchronous family supports 'pipe', 'ignore' and 'inherit' -- a per-stream array, a file descriptor or a stream names something only a real process has"
-  )
+/**
+ * The synchronous family's `stdio`: a mode for all three streams, or one for each, a descriptor or a stream among
+ * them. The other side runs the child with its output captured, and this side hands each stream to where it goes.
+ */
+function syncStdio (stdio: SpawnSyncOptions['stdio']): Stdio & { readonly whole: 'pipe' | 'ignore' | 'inherit' | undefined } {
+  const read = readStdio(stdio, true)
+  if (read.refusal !== undefined) throw refuseShim('child_process.spawnSync options.stdio', 'not-applicable', read.refusal)
+  const whole = stdio === undefined || stdio === null || stdio === 'overlapped' ? 'pipe' : typeof stdio === 'string' ? stdio as 'pipe' | 'ignore' | 'inherit' : undefined
+  return { ...read, whole }
+}
+
+/** What a captured stream becomes for its mode: kept, dropped, or written to the parent's stream, a descriptor or a stream. */
+function deliver (bytes: Uint8Array | null, index: 1 | 2, stdio: ReturnType<typeof syncStdio>): Uint8Array | null {
+  if (bytes === null || stdio.whole !== undefined) return bytes
+  const redirect: Redirect | undefined = stdio.redirects[index]
+  const mode = stdio.modes[index]
+  if (redirect === undefined && mode === 'pipe') return bytes
+  if (redirect?.kind === 'fd') writeSync(redirect.fd, bytes)
+  else if (redirect !== undefined) void writeTo(redirect, bytes)
+  else if (mode === 'inherit') (globalThis as unknown as { process?: Record<string, { write (chunk: Uint8Array): void }> }).process?.[index === 1 ? 'stdout' : 'stderr']?.write(bytes)
+  return null
 }
 
 /** child_process's own synchronous request (SPAWN_SYNC), or the same named refusal every *Sync export shares -- neither the page nor a Worker with no SharedArrayBuffer can block for a grandchild. */
@@ -88,13 +105,23 @@ function inputBytes (input: SpawnSyncOptions['input']): Uint8Array | undefined {
   return typeof input === 'string' ? new Uint8Array(Buffer.from(input, 'utf8')) : new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
 }
 
+/** What is left of the file a descriptor names, as a child reading it gets. */
+function readDescriptor (fd: number): Uint8Array {
+  const chunks: Buffer[] = []
+  const chunk = Buffer.alloc(65536)
+  for (let read = readSync(fd, chunk, 0, chunk.length, null); read > 0; read = readSync(fd, chunk, 0, chunk.length, null)) chunks.push(Buffer.from(chunk.subarray(0, read)))
+  return new Uint8Array(Buffer.concat(chunks))
+}
+
 function spawnSyncCore (
   api: string, asyncApi: string, command: string, args: readonly string[], options: SpawnSyncOptions, forwardStderr: boolean
 ): SpawnSyncReturns {
   validateCommand(command)
-  const stdio = stdioModeOf(options.stdio, api)
+  checkUser(options)
+  const stdio = syncStdio(options.stdio)
   const request = spawnSyncRequest(api, asyncApi)
-  const input = inputBytes(options.input)
+  const from = stdio.redirects[0]
+  const input = inputBytes(options.input) ?? (from?.kind === 'fd' ? readDescriptor(from.fd) : undefined)
   const wire = request({
     command,
     args,
@@ -104,11 +131,11 @@ function spawnSyncCore (
     ...(options.killSignal === undefined ? {} : { killSignal: options.killSignal }),
     maxBuffer: options.maxBuffer ?? DEFAULT_MAX_BUFFER,
     ...(input === undefined ? {} : { input }),
-    stdio,
-    forwardStderr
+    stdio: stdio.whole ?? 'pipe',
+    forwardStderr: forwardStderr && stdio.whole !== undefined
   })
-  const stdout = decodeOutput(wire.stdout, options.encoding)
-  const stderr = decodeOutput(wire.stderr, options.encoding)
+  const stdout = decodeOutput(deliver(wire.stdout, 1, stdio), options.encoding)
+  const stderr = decodeOutput(deliver(wire.stderr, 2, stdio), options.encoding)
   return {
     pid: wire.pid,
     output: [null, stdout, stderr],
@@ -152,9 +179,9 @@ function finishOrThrow (result: SpawnSyncReturns, cmd: string): Output | null {
   return result.stdout
 }
 
-export { ChildProcess, exec, execFile, fork, spawn }
+export { _forkChild, ChildProcess, exec, execFile, fork, spawn }
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/child-process.js'
 
-export default nodeModule('child_process', { ChildProcess, spawn, fork, exec, execFile, spawnSync, execSync, execFileSync })
+export default nodeModule('child_process', { ChildProcess, _forkChild, spawn, fork, exec, execFile, spawnSync, execSync, execFileSync })

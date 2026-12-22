@@ -141,7 +141,9 @@ const PACKAGE_REPLACEMENTS: Readonly<Record<string, string>> = {
 export function shimAssets (): readonly { readonly name: string, readonly path: string }[] {
   return [
     { name: 'sqlite3.wasm', path: join(shimPackageDir('@sqlite.org/sqlite-wasm'), 'dist', 'sqlite3.wasm') },
-    { name: 'orivon-shim-sync-agent.js', path: join(SHIM_DIR, 'fs', 'sync-agent-worker.js') }
+    { name: 'orivon-shim-sync-agent.js', path: join(SHIM_DIR, 'fs', 'sync-agent-worker.js') },
+    // What `node -e` and a script of the site's folder run in (child-process/node-program.ts).
+    { name: 'orivon-node.js', path: join(SHIM_DIR, 'child-process', 'node-runner.js') }
   ]
 }
 

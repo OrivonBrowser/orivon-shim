@@ -69,7 +69,7 @@ describe('installGlobals', () => {
       expect('browser' in (target.process ?? {})).toBe(false)
     })
 
-    it('seeds env with the directory variables only, never the ambient environment', () => {
+    it('seeds env with the directory variables and a fixed PATH only, never the ambient environment', () => {
       const { target } = install()
       expect(target.process?.env).toEqual({
         HOME: VIRTUAL_ROOT,

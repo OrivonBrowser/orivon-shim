@@ -16,6 +16,7 @@
 // whichever `stream` a socket is built on (the page's, or Node's in a test): a
 // socket whose both sides ended emits 'close' and releases its broker handle.
 
+import '../child-signals-install.js'
 import { Duplex } from 'stream'
 import type { ConnectOptions } from '../../contracts/capability-api.js'
 import type { TcpSocket } from '../../contracts/handles.js'
