@@ -8,10 +8,9 @@
 
 import { EventEmitter } from 'events'
 import { createConnection as netConnection } from '../net/net.js'
-import { createConnectFactory, kDial, type NetDialFn } from '../net/socket.js'
+import { createConnectFactory, kAsyncReset, kDial, type NetDialFn } from '../net/socket.js'
 import { connectTls } from '../net/tls.js'
 import { AsyncResource } from '../polyfills/async-resource.js'
-import { kAsyncReset } from '../net/frames.js'
 import { invalidArgType, outOfRangeError } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
 import { isIP } from '../net/isip.js'
@@ -149,7 +148,7 @@ function init (this: Agent, options?: AgentOptions): Agent | undefined {
   return undefined
 }
 
-/** A reused connection's events belong to the request that takes it, not to the one it was dialled for. */
+/** For the request that was waiting: `reuseSocket` does the same for one that takes a free connection. */
 function asyncReset (socket: PooledSocket): void {
   ;(socket as { [kAsyncReset]?: () => void })[kAsyncReset]?.()
 }
@@ -286,7 +285,6 @@ proto.addRequest = function addRequest (this: Agent, request: ClientRequest, opt
   const count = (freeSockets?.length ?? 0) + (this.sockets[name] as PooledSocket[]).length
 
   if (socket) {
-    asyncReset(socket)
     this.reuseSocket(socket, request)
     setRequestSocket(this, request, socket)
     ;(this.sockets[name] as PooledSocket[]).push(socket)
@@ -422,6 +420,7 @@ proto.reuseSocket = function reuseSocket (this: Agent, socket: PooledSocket, req
   socket.removeListener('error', freeSocketErrorListener)
   ;(request as ClientRequest & { reusedSocket: boolean }).reusedSocket = true
   socket.ref?.()
+  ;(socket as PooledSocket & { [kAsyncReset]?: () => void })[kAsyncReset]?.()
 }
 
 proto.destroy = function destroy (this: Agent): void {

@@ -22,7 +22,7 @@ import type { ServerResponse } from './server-response.js'
 import { codedError, connResetError } from '../node-errors.js'
 import type { Socket } from '../net/socket.js'
 import { frameHere, fromEventLoop } from '../uncaught.js'
-import { inFrame } from '../net/frames.js'
+import { born, callIn, gone, inFrame } from '../net/frames.js'
 
 /** What a connection needs from its server: the timeouts, the classes to build, and the events to raise. */
 export interface HttpServerHost extends EventEmitter {
@@ -76,6 +76,8 @@ export class HttpConnection {
   private keepAliveTimer: Timer | undefined
   /** The context the connection was taken in: every request on it is told there, whichever code reaches its turn. */
   private readonly made = frameHere()
+  /** The message being parsed or answered, a resource of its own made in the connection's context. */
+  private message: object | undefined
 
   constructor (private readonly host: HttpServerHost, readonly socket: Socket) {
     ;(socket as { server?: unknown }).server = host.server ?? host
@@ -182,6 +184,8 @@ export class HttpConnection {
     res._keepAliveTimeout = this.host.keepAliveTimeout
     res.assignSocket(this.socket)
     res.once('finish', () => this.onResponseFinish(res))
+    gone(this.message)
+    this.message = born('HTTPINCOMINGMESSAGE', { type: 'HTTPINCOMINGMESSAGE', socket: this.socket }, (this.socket as { made?: object }).made)
     this.req = req
     this.res = res
     this.requestDone = false
@@ -207,7 +211,7 @@ export class HttpConnection {
 
   /** An app listener that throws is the process's uncaught exception, and leaves this connection parsed as before. */
   private raise (event: string, ...args: unknown[]): void {
-    fromEventLoop(() => { this.host.emit(event, ...args) }, this.made)
+    callIn(this.message ?? this.made, () => { this.host.emit(event, ...args) })
   }
 
   private onResponseFinish (res: ServerResponse): void {
@@ -222,6 +226,8 @@ export class HttpConnection {
   /** Both halves of the current request are done: close, or go on to the next one. */
   private settle (): void {
     if (this.req === null || !this.requestDone || !this.responseFinished) return
+    gone(this.message)
+    this.message = undefined
     const last = this.res?._last === true
     this.req = null
     this.res = null
@@ -307,6 +313,7 @@ export class HttpConnection {
     const req = this.req
     if (req !== null && !req.complete) req.destroy(connResetError('aborted'))
     this.host.connectionClosed(this)
+    gone(this.message)
   }
 
   /** The end of a connection Node closes once its writes are flushed. */

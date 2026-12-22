@@ -27,8 +27,8 @@ import { openAtScope, scopeForHost } from '../bind-scope.js'
 import { portReleased, releasingPort } from '../port-releases.js'
 import { inspectValue } from './inspect-value.js'
 import type { BindScope } from '../../contracts/index.js'
-import { frameHere, fromEventLoop, queueFromEventLoop } from '../uncaught.js'
-import { inFrame } from './frames.js'
+import { fromEventLoop, queueFromEventLoop } from '../uncaught.js'
+import { born, gone, inFrame } from './frames.js'
 import { isIP } from './isip.js'
 import { blockListOption, isBlocked, type AddressScreen } from './block-list-option.js'
 import { clusterListen, type SharedListen } from './cluster-hook.js'
@@ -230,7 +230,9 @@ export class Server extends EventEmitter implements ListenerOwner {
         'load the \'cluster\' module in the worker\'s module before it listens, or listen with { exclusive: true } for a port of its own.')
     }
     if (callback !== undefined) this.once('listening', callback)
-    this.listenedIn = frameHere()
+    // A listen made again takes a handle of its own.
+    gone(this.listenedIn)
+    this.listenedIn = born(path === undefined ? 'TCPSERVERWRAP' : 'PIPESERVERWRAP', this)
     if (fd !== undefined || (path === undefined && wanted === undefined)) {
       this.closing = false
       const error = fd !== undefined ? systemError('EINVAL', 'listen', {}) : hostError(host as string, port)
@@ -383,6 +385,7 @@ export class Server extends EventEmitter implements ListenerOwner {
     this.pending = null
     this.boundPath = undefined
     this.closing = true
+    gone(this.listenedIn)
     if (listener !== null) {
       this.released = listener.leave()
     } else if (pending !== null) {

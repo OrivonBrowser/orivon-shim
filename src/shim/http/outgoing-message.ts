@@ -18,7 +18,7 @@ import { CODING_CHUNKED, CONNECTION_CLOSE } from './header-tokens.js'
 import { codedError } from '../node-errors.js'
 import { toBytesJoined } from '../stream-bytes.js'
 import { frameHere, queueFromEventLoop } from '../uncaught.js'
-import { inFrame } from '../net/frames.js'
+import { inFrame, inThisFrame } from '../net/frames.js'
 import { kHighWaterMark, kUniqueHeaders } from './outgoing-options.js'
 
 export type OutgoingSocket = Duplex & { cork?: () => void, uncork?: () => void, setTimeout?: (msecs: number, callback?: () => void) => unknown }
@@ -268,7 +268,8 @@ export class OutgoingMessage extends Stream {
 
   write (chunk: string | Uint8Array, encodingOrCallback?: BufferEncoding | WriteCallback, callback?: WriteCallback): boolean {
     const [encoding, done] = typeof encodingOrCallback === 'function' ? [undefined, encodingOrCallback] : [encodingOrCallback, callback]
-    return this.writeBody(chunk, encoding, done ?? NOOP, false)
+    // Told in the caller's context: a held write is flushed from whatever brought the socket.
+    return this.writeBody(chunk, encoding, inThisFrame(done) ?? NOOP, false)
   }
 
   end (chunk?: string | Uint8Array | WriteCallback | null, encodingOrCallback?: BufferEncoding | WriteCallback, callback?: WriteCallback): this {

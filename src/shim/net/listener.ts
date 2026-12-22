@@ -10,7 +10,7 @@
 
 import type { TcpServer, TcpSocket } from '../../contracts/handles.js'
 import { releasingPort } from '../port-releases.js'
-import { fromEventLoop } from '../uncaught.js'
+import { callIn } from './frames.js'
 import { toNodeError } from '../node-errors.js'
 import { holdHandle } from './handle-ref.js'
 
@@ -127,17 +127,17 @@ export class Listener {
         const { owner } = this
         this.owner = null
         this.drop()
-        if (owner !== null) queueMicrotask(() => { fromEventLoop(() => { owner.ended() }, owner.listenedIn) })
+        if (owner !== null) queueMicrotask(() => { callIn(owner.listenedIn, () => { owner.ended() }) })
         return
       }
       const { owner } = this
       if (owner === null) value.close().catch(() => {})
-      else fromEventLoop(() => { owner.accept(value) }, owner.listenedIn)
+      else callIn(owner.listenedIn, () => { owner.accept(value) })
       this.pump(reader)
     }, (error: unknown) => {
       const { owner } = this
       if (owner === null) this.drop()
-      else fromEventLoop(() => { owner.failed(toNodeError(error, { syscall: 'accept' })) }, owner.listenedIn)
+      else callIn(owner.listenedIn, () => { owner.failed(toNodeError(error, { syscall: 'accept' })) })
     })
   }
 }
