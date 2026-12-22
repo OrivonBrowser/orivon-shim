@@ -44,12 +44,15 @@ export interface ElectronMenuItem {
   visible: boolean
   checked: boolean
   readonly type: MenuItemType
-  readonly role: string | undefined
+  readonly role: string | null
   readonly id: string | undefined
-  readonly accelerator: string | undefined
+  readonly accelerator: string | null
   readonly icon: unknown
   readonly registerAccelerator: boolean
-  readonly submenu: ElectronMenu | undefined
+  readonly submenu: ElectronMenu | null
+  /** macOS's: Linux keeps the label empty and no accelerator of the person's. */
+  readonly accessibilityLabel: string
+  readonly userAccelerator: null
   /** The menu the item was appended to. */
   menu: ElectronMenu | undefined
   readonly commandId: number
@@ -83,7 +86,8 @@ export interface MenuClasses {
     setApplicationMenu: (menu: ElectronMenu | null) => void
     /** The menu that was set; Electron's default menu before one is, and `null` once cleared. */
     getApplicationMenu: () => ElectronMenu | null
-    sendActionToFirstResponder: (action: string) => void
+    /** macOS only: Linux has none. */
+    sendActionToFirstResponder: undefined
   }
   readonly MenuItem: new (options: MenuItemOptions) => ElectronMenuItem
 }
@@ -127,12 +131,16 @@ export function createMenus (show?: MenuShow): Menus {
 
   class MenuItem implements ElectronMenuItem {
     readonly type: MenuItemType
-    readonly role: string | undefined
+    readonly role: string | null
     readonly id: string | undefined
-    readonly accelerator: string | undefined
+    readonly accelerator: string | null
     readonly icon: unknown
     readonly registerAccelerator: boolean
-    readonly submenu: ElectronMenu | undefined
+    readonly submenu: ElectronMenu | null
+    readonly accessibilityLabel = ''
+    readonly badge = undefined
+    readonly sharingItem = undefined
+    readonly userAccelerator = null
     menu: ElectronMenu | undefined
     readonly commandId = ++commands
     sublabel: string
@@ -149,17 +157,17 @@ export function createMenus (show?: MenuShow): Menus {
         throw new TypeError('Invalid template for MenuItem: must have at least one of label, role or type')
       }
       const { click } = given
-      this.role = typeof given.role === 'string' ? given.role.toLowerCase() : undefined
-      const role = this.role === undefined ? undefined : ROLES[this.role]
+      this.role = typeof given.role === 'string' ? given.role.toLowerCase() : null
+      const role = this.role === null ? undefined : ROLES[this.role]
       const submenu = given.submenu ?? (given.type === undefined ? role?.submenu?.() : undefined)
-      this.submenu = submenu instanceof Menu ? submenu : Array.isArray(submenu) ? Menu.buildFromTemplate(submenu) : undefined
-      this.type = given.type ?? (this.submenu === undefined ? role?.type ?? 'normal' : 'submenu')
+      this.submenu = submenu instanceof Menu ? submenu : Array.isArray(submenu) ? Menu.buildFromTemplate(submenu) : null
+      this.type = given.type ?? (this.submenu === null ? role?.type ?? 'normal' : 'submenu')
       this.#label = given.label ?? (this.role === 'appmenu' ? show?.appName() ?? '' : role?.label ?? '')
       this.sublabel = given.sublabel ?? ''
       this.toolTip = given.toolTip ?? ''
       this.id = given.id
-      this.accelerator = given.accelerator ?? role?.accelerator
-      this.icon = given.icon
+      this.accelerator = given.accelerator ?? role?.accelerator ?? null
+      this.icon = given.icon ?? null
       this.registerAccelerator = given.registerAccelerator ?? true
       this.#enabled = given.enabled ?? true
       this.#visible = given.visible ?? true
@@ -167,12 +175,12 @@ export function createMenus (show?: MenuShow): Menus {
       this.click = (event = {}, window?: unknown, contents?: unknown) => {
         if (this.type === 'checkbox') this.checked = !this.checked
         else if (this.type === 'radio') this.checked = true
-        if (this.role !== undefined && hasAction(this.role)) show?.runRole(this.role, window, contents)
+        if (this.role !== null && hasAction(this.role)) show?.runRole(this.role, window, contents)
         else if (typeof click === 'function') click(this, window ?? show?.focusedWindow(), event)
       }
     }
 
-    getDefaultRoleAccelerator (): string | undefined { return this.role === undefined ? undefined : ROLES[this.role]?.accelerator }
+    getDefaultRoleAccelerator (): string | undefined { return this.role === null ? undefined : ROLES[this.role]?.accelerator }
 
     get label (): string { return this.#label }
     set label (value: string) { this.#label = value; changed() }
@@ -227,9 +235,6 @@ export function createMenus (show?: MenuShow): Menus {
       return defaultMenu
     }
 
-    /** A macOS call: nothing on Linux. */
-    static sendActionToFirstResponder (_action: string): void {}
-
     append (item: ElectronMenuItem): void { this.insert(this.items.length, item) }
 
     insert (position: number, item: ElectronMenuItem): void {
@@ -259,6 +264,7 @@ export function createMenus (show?: MenuShow): Menus {
   // A bundle renames a class that collides with another module's: an app reads Electron's names.
   Object.defineProperty(Menu, 'name', { value: 'Menu' })
   Object.defineProperty(MenuItem, 'name', { value: 'MenuItem' })
+  ;(Menu as unknown as { sendActionToFirstResponder: undefined }).sendActionToFirstResponder = undefined
 
   return { Menu, MenuItem, shownMenu: () => applicationMenu ?? null }
 }

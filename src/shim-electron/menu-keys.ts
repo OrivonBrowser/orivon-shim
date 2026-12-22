@@ -1,6 +1,8 @@
 // The keys and the pointer a menu reads: listeners on the tab's window and on every frame of its document the tab can
 // reach, so an accelerator works where the focus is in one. Added when an app first sets a menu, taken off when none is
-// set. Only the person's own events are heard: one a script made presses nothing.
+// set. Only the person's own events and the keys `sendInputEvent` sends are heard: one the page's script made presses nothing.
+
+import { isInput } from './input-events.js'
 
 export interface MenuKeyListeners {
   /** Before the page's own listeners: the keys of an open menu, and Alt. `true` asks for `keydown` once the page had the key. */
@@ -30,7 +32,7 @@ export function createMenuKeys (global: Partial<Target> & { readonly document?: 
 
   const bind = (target: Target): (() => void) => {
     const down = (event: KeyboardEvent): void => {
-      if (!event.isTrusted || !listeners.keydownFirst(event)) return
+      if (!isInput(event) || !listeners.keydownFirst(event)) return
       // Added as the event passes here, so it is the last of the window's listeners, after every one of the page's. A
       // page that stops the key before the window is read once the dispatch is over.
       let done = false
@@ -43,7 +45,7 @@ export function createMenuKeys (global: Partial<Target> & { readonly document?: 
       target.addEventListener('keydown', after as EventListener)
       ;(global.setTimeout ?? setTimeout)(after, 0)
     }
-    const up = (event: KeyboardEvent): void => { if (event.isTrusted) listeners.keyup(event) }
+    const up = (event: KeyboardEvent): void => { if (isInput(event)) listeners.keyup(event) }
     const offset = (): { left: number, top: number } => (target as Partial<Window>).frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 }
     const pressed = (event: MouseEvent): void => {
       if (!event.isTrusted) return

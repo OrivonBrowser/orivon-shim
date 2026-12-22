@@ -61,6 +61,9 @@ import * as TouchBar from './support-rows/TouchBar.ts'
 import * as ImageView from './support-rows/ImageView.ts'
 import * as WebSocket from './support-rows/WebSocket.ts'
 import * as parentPort from './support-rows/parentPort.ts'
+import * as handed from './support-rows/handed.ts'
+import * as handed from './support-rows/handed.ts'
+import * as handed from './support-rows/handed.ts'
 import { ONE_REALM } from './support-rows/shared.ts'
 
 export { LEVEL_OF_BEHAVIOUR, levelOf } from './support-row.ts'
@@ -128,6 +131,9 @@ export const SUPPORT_ROWS: readonly SupportRow[] = [
   ...View.OWN,
   ...BaseWindow.OWN,
   ...globalShortcut.MEMBERS,
+  ...handed.MEMBERS,
+  ...handed.MEMBERS,
+  ...handed.MEMBERS,
   ...remote.OWN,
   ...clipboard.OWN,
   ...Notification.OWN,
@@ -175,7 +181,10 @@ export const SUPPORT_ROWS: readonly SupportRow[] = [
   ...netLog.MEMBERS,
   ...contentTracing.MEMBERS,
   ...sharedTexture.MEMBERS,
-  ...ImageView.MEMBERS
+  ...ImageView.MEMBERS,
+  ...BaseWindow.MEMBERS,
+  ...ShareMenu.MEMBERS,
+  ...TouchBar.MEMBERS
 ]
 
 export interface ModuleRows {

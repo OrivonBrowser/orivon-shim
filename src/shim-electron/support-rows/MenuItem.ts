@@ -15,5 +15,14 @@ export const OWN: readonly SupportRow[] = [
 
 /** The rows of its members. */
 export const MEMBERS: readonly SupportRow[] = [
-  ...each('MenuItem')('works', 'label enabled checked visible type submenu click', '', '')
+  ...each('MenuItem')('works', 'label enabled checked visible type submenu click', '', ''),
+  ...each('MenuItem')('works', 'accelerator accessibilityLabel commandId icon id menu registerAccelerator role sublabel toolTip ' +
+    'userAccelerator', 'Read as on Linux: `null` where the template gave no accelerator, icon or role, and `userAccelerator` is `null`.', ''),
+  ...each('MenuItem')('inert', 'badge sharingItem', 'Reads `undefined`: Electron has it on macOS only.', '', { level: 'full' }),
+  ...each('MenuItem')('works', 'accelerator accessibilityLabel commandId icon id menu registerAccelerator role sublabel toolTip ' +
+    'userAccelerator', 'Read as on Linux: `null` where the template gave no accelerator, icon or role, and `userAccelerator` is `null`.', ''),
+  ...each('MenuItem')('inert', 'badge sharingItem', 'Reads `undefined`: Electron has it on macOS only.', '', { level: 'full' }),
+  ...each('MenuItem')('works', 'accelerator accessibilityLabel commandId icon id menu registerAccelerator role sublabel toolTip ' +
+    'userAccelerator', 'Read as on Linux: `null` where the template gave no accelerator, icon or role, and `userAccelerator` is `null`.', ''),
+  ...each('MenuItem')('inert', 'badge sharingItem', 'Reads `undefined`: Electron has it on macOS only.', '', { level: 'full' })
 ]

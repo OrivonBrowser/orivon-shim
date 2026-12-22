@@ -5,8 +5,12 @@
 export const WINDOW_ABSENT = [
   'addTabbedWindow', 'getAccentColor', 'getWindowButtonPosition', 'hookWindowMessage', 'invalidateShadow', 'isHiddenInMissionControl',
   'isSnapped', 'isWindowMessageHooked', 'mergeAllWindows', 'moveTabToNewWindow', 'selectNextTab', 'selectPreviousTab', 'setAccentColor',
-  'setHiddenInMissionControl', 'setWindowButtonPosition', 'showAllTabs', 'toggleTabBar', 'unhookAllWindowMessages', 'unhookWindowMessage'
+  'setHiddenInMissionControl', 'setWindowButtonPosition', 'showAllTabs', 'toggleTabBar', 'unhookAllWindowMessages', 'unhookWindowMessage',
+  'setAppDetails', 'setAutoHideCursor', 'setThumbnailClip', 'setThumbnailToolTip', 'setWindowButtonVisibility',
+  'excludedFromShownWindowsMenu', 'snapped', 'tabbingIdentifier'
 ] as const
+
+import { addWindowProperties } from './window-properties.js'
 
 interface WindowShape {
   readonly id: number
@@ -18,6 +22,7 @@ interface WindowShape {
 }
 
 export interface WindowMemberDeps {
+  readonly BaseWindow: { readonly prototype: object }
   readonly BrowserWindow: { readonly prototype: object }
   /** The realm of a window's page. */
   readonly realmOf: (contents: unknown) => { document?: { activeElement?: unknown } } | undefined
@@ -32,30 +37,37 @@ function asColor (color: string): string {
   return /^#[0-9a-f]{6}$/i.test(color) ? color.toUpperCase() : color
 }
 
-export function addWindowMembers ({ BrowserWindow, realmOf, bytes }: WindowMemberDeps): void {
+export function addWindowMembers ({ BaseWindow, BrowserWindow, realmOf, bytes }: WindowMemberDeps): void {
+  // What a window with no page has too: `BaseWindow` and `BrowserWindow` are siblings under one class.
   const prototype = BrowserWindow.prototype as Record<string, any>
+  const base = Object.getPrototypeOf(prototype) as Record<string, any>
   const colors = new WeakMap<object, string>()
-  const paint = prototype.setBackgroundColor as ((this: WindowShape, color: string) => void) | undefined
+  const paint = base.setBackgroundColor as ((this: WindowShape, color: string) => void) | undefined
 
-  Object.assign(prototype, {
+  Object.assign(base, {
     setBackgroundColor (this: WindowShape, color: string) {
       colors.set(this, String(color))
       paint?.call(this, color)
     },
     getBackgroundColor (this: WindowShape) { return asColor(colors.get(this) ?? '#FFFFFF') },
-    isNormal (this: WindowShape) { return !this.isMaximized() && !this.isMinimized() && !this.isFullScreen() },
     getMediaSourceId (this: WindowShape) { return `window:${String(this.id)}:0` },
     getNativeWindowHandle () { return bytes(new Uint8Array(4)) },
     getRepresentedFilename () { return '' },
+    // Linux has these names and they do nothing there: Quick Look and a window of another shape.
+    previewFile () {},
+    closeFilePreview () {},
+    setShape () {}
+  })
+  Object.assign(prototype, {
+    isNormal (this: WindowShape) { return !this.isMaximized() && !this.isMinimized() && !this.isFullScreen() },
     focusOnWebView (this: WindowShape) { this.webContents.focus() },
     blurWebView (this: WindowShape) {
       (realmOf(this.webContents)?.document?.activeElement as { blur?: () => void } | null | undefined)?.blur?.()
     },
-    // Linux has these names and they do nothing there: Quick Look, the dictionary and a window of another shape.
-    previewFile () {},
-    closeFilePreview () {},
-    showDefinitionForSelection () {},
-    setShape () {}
+    showDefinitionForSelection () {}
   })
-  for (const name of WINDOW_ABSENT) prototype[name] = undefined
+  for (const name of WINDOW_ABSENT) base[name] = undefined
+  addWindowProperties(base)
+  // Linux keeps no saved state of a window.
+  ;(BaseWindow as unknown as { clearPersistedState: (name?: unknown) => void }).clearPersistedState = () => {}
 }

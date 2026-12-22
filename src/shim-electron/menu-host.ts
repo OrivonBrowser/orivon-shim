@@ -208,7 +208,7 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
     const item = items[at]
     if (item === undefined) return
     close('switch')
-    if (item.submenu === undefined) {
+    if (item.submenu === null) {
       if (!item.enabled) return
       dismissBar()
       guard(() => { item.click({}, first(), contentsOf(first())) })
@@ -225,7 +225,7 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
   const walkTo = (index: number): void => {
     const items = barItems(bar.menu as ElectronMenu)
     const at = ((index % items.length) + items.length) % items.length
-    if (items[at]?.submenu !== undefined) { openTitle(at, true); return }
+    if (items[at]?.submenu != null) { openTitle(at, true); return }
     close('switch')
     focusTitle(at)
   }
@@ -304,11 +304,11 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
   const accelerated = (menu: ElectronMenu, event: KeyboardEvent): ElectronMenuItem | undefined => {
     let found: ElectronMenuItem | undefined
     for (const item of menu.items) {
-      if (item.submenu !== undefined) {
+      if (item.submenu !== null) {
         found = accelerated(item.submenu, event) ?? found
         continue
       }
-      if (!item.enabled || !item.registerAccelerator || item.accelerator === undefined) continue
+      if (!item.enabled || !item.registerAccelerator || item.accelerator === null) continue
       const parsed = parseAccelerator(item.accelerator)
       if (parsed !== undefined && matches(parsed, event)) found = item
     }
@@ -317,7 +317,7 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
 
   /** The press is the key the browser acts on itself for the item's role. */
   const browsersOwn = (item: ElectronMenuItem, event: KeyboardEvent): boolean => {
-    if (item.role === undefined || !NATIVE_KEYS.has(item.role)) return false
+    if (item.role === null || !NATIVE_KEYS.has(item.role)) return false
     const own = item.getDefaultRoleAccelerator()
     const parsed = own === undefined ? undefined : parseAccelerator(own)
     return parsed !== undefined && matches(parsed, event)

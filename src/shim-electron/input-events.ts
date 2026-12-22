@@ -17,6 +17,12 @@ export interface InputEvent {
   movementY?: unknown
 }
 
+/** The events made here. A listener that hears only the person's own input hears these too, as Electron's hears what `sendInputEvent` sends. */
+const SENT = new WeakSet<Event>()
+
+/** Whether `event` is the person's, or one `sendInputEvent` made. */
+export const isInput = (event: Event): boolean => event.isTrusted !== false || SENT.has(event)
+
 /** A page's realm, whose event classes make the events. */
 export interface InputRealm {
   readonly document?: Document | undefined
@@ -99,6 +105,7 @@ export function createInputSender (realm: () => InputRealm | undefined): InputSe
     if (Keyboard === undefined) return
     const target = document.activeElement ?? document.body
     const fired = new Keyboard(type, { key, code, ...modifiers, bubbles: true, cancelable: true, composed: true })
+    SENT.add(fired)
     if (!target.dispatchEvent(fired)) return
     const plain = !modifiers.ctrlKey && !modifiers.metaKey && !modifiers.altKey
     if (event.type === 'char') {

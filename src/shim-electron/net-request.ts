@@ -78,7 +78,7 @@ const REDIRECT_REFUSED = "Attempted to redirect, but redirect policy was 'error'
 
 const classes = new WeakMap<Streams['Writable'], { Request: any, Message: any }>()
 
-function classesOf (streams: Streams): { Request: any, Message: any } {
+export function classesOf (streams: Streams): { Request: any, Message: any } {
   let made = classes.get(streams.Writable)
   if (made !== undefined) return made
 

@@ -26,7 +26,7 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('Menu')('different', 'setApplicationMenu', `${BAR} ${KEYS}`, 'a menu bar over the page'),
   ...of('Menu')('works', 'buildFromTemplate getApplicationMenu', 'Submenus, ids, checkboxes, radio groups, roles, `before`, `after`, the ' +
     'group positions and the separators are as in Electron.', ''),
-  ...of('Menu')('inert', 'sendActionToFirstResponder', 'Does nothing, as on Linux.', 'does nothing'),
+  ...of('Menu')('inert', 'sendActionToFirstResponder', 'Reads `undefined`, as on Linux: macOS has it.', 'undefined, as on Linux'),
   ...each('Menu')('works', 'items append insert getMenuItemById closePopup', '', ''),
   ...each('Menu')('different', 'popup', 'The menu is drawn in the page, at `x` and `y` of the page or where the pointer last was, at its natural size whatever the zoom, with submenus, ' +
     'the keyboard, and its `callback`. It cannot reach past the page\'s edges, and `frame`, `window` of a hidden window and `sourceType` are ' +
