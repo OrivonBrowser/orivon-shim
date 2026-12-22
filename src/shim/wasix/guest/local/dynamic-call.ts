@@ -1,7 +1,8 @@
 // Calling a function of the table with its arguments and results in memory, and saying what type it has.
 
 import { direct } from '../direct.js'
-import { reentrant } from '../reentry.js'
+import { State } from '../asyncify.js'
+import { reentrant, stackState, switcher, unwinding } from '../reentry.js'
 import type { Guest, ImportFunction } from '../types.js'
 import { byteLength, guardedImport, makeCaller, type Signature, signatureKey, SIZE } from '../trampoline.js'
 import type { ScalarKind } from '../wasm-writer.js'
@@ -69,8 +70,13 @@ export function dynamicCallFunctions (guest: Guest): { call_dynamic: ImportFunct
     return caller
   }
 
+  // While a stack is rewound the program's handlers must not run: the flags are taken at its next call.
+  const attend = (): void => {
+    if (switcher(guest)?.state() !== State.REWINDING) guest.attend()
+  }
+
   const call = (suspend: boolean, ...[slot, values, valuesLength, results, resultsLength, strict]: CallArguments): number | Promise<number> => {
-    guest.attend()
+    attend()
     const table = tableOf(guest)
     const pointer = stackPointerOf(guest)
     if (table === undefined || pointer === undefined) return Errno.NOTSUP
@@ -81,8 +87,12 @@ export function dynamicCallFunctions (guest: Guest): { call_dynamic: ImportFunct
     const packed = readValues(guest, type, values >>> 0, valuesLength >>> 0, exact)
     if (typeof packed === 'number') return packed
     // The arguments and results lie below the stack pointer, which is moved down past them for the call.
-    const before = pointer.value as number
-    const valuesAt = (before - align(packed.length) - align(byteLength(type.results))) & ~15
+    const current = pointer.value as number
+    // Made again during a rewind, the pointer is the deepest one the stack had, not the one to give back.
+    const state = stackState(guest)
+    const before = state.passing ?? current
+    state.passing = undefined
+    const valuesAt = (current - align(packed.length) - align(byteLength(type.results))) & ~15
     const resultsAt = valuesAt + align(packed.length)
     try {
       guest.memory.bytes(valuesAt, packed.length).set(packed)
@@ -92,13 +102,15 @@ export function dynamicCallFunctions (guest: Guest): { call_dynamic: ImportFunct
     pointer.value = valuesAt
     const finish = (): number => {
       // A stack that asyncify is unwinding left no results; the rewind makes this call again.
-      const state = guest.instance.exports.asyncify_get_state as (() => number) | undefined
-      return state?.() === 1 ? Errno.SUCCESS : writeResults(guest, type, resultsAt, results >>> 0, resultsLength >>> 0, exact)
+      if (!unwinding(guest)) return writeResults(guest, type, resultsAt, results >>> 0, resultsLength >>> 0, exact)
+      stackState(guest).handlers.push({ signals: [], result: undefined, through: before })
+      return Errno.SUCCESS
     }
     const restore = (): void => { pointer.value = before }
     const caller = callerOf(table, type)
-    // The function may switch contexts, which only a promising call allows.
-    if (suspend) return (promising as NonNullable<typeof promising>)(caller)(slot >>> 0, valuesAt, resultsAt).then(finish).finally(restore)
+    // The function may switch contexts, which only a promising call allows. A call that failed leaves the pointer alone:
+    // its context may have been destroyed turns ago, and whatever catches an exception sets the pointer itself.
+    if (suspend) return (promising as NonNullable<typeof promising>)(caller)(slot >>> 0, valuesAt, resultsAt).then(() => { const answer = finish(); restore(); return answer })
     try {
       caller(slot >>> 0, valuesAt, resultsAt)
       return finish()
@@ -110,7 +122,7 @@ export function dynamicCallFunctions (guest: Guest): { call_dynamic: ImportFunct
   let import_: Function = (...args: CallArguments) => call(false, ...args)
   if (suspendable) {
     const ask = (...args: CallArguments): number => {
-      guest.attend()
+      attend()
       return cannotSuspend(guest) ? call(false, ...args) as number : -1
     }
     import_ = guardedImport(guest.wasm, Array<'i32'>(6).fill('i32'), reentrant(guest, ask as ImportFunction),

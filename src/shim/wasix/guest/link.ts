@@ -32,15 +32,16 @@ export function createLink (guest: Guest): Link {
     try {
       return fn(...args)
     } catch (error) {
-      if (error instanceof RangeError) return E.MEMVIOLATION
-      throw error
+      if (!(error instanceof RangeError)) throw error
+      // Endless recursion through an import is a RangeError too, and no bad pointer.
+      if (/call stack/i.test(error.message)) return guest.abort(error)
+      return E.MEMVIOLATION
     }
   }
 
   // Named only if called: a program may import what it never uses.
-  const unknown = (module: string, name: string): ImportFunction => () => {
-    throw new Error(`the program called ${module}.${name}, which this host does not have`)
-  }
+  const unknown = (module: string, name: string): ImportFunction => () =>
+    guest.abort(new Error(`the program called ${module}.${name}, which this host does not have`))
 
   const link: Link = (module, name) => {
     if (module === UNSTABLE) return unstable(guest, name, link(PREVIEW1, name) as ImportFunction)

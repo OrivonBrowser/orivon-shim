@@ -37,7 +37,7 @@ function view (guest: Guest): DataView {
 }
 
 /** Unwinds the program and runs `then` with the frames; false when the stack has no room even to begin. */
-function unwind (guest: Guest, asyncify: Asyncify, then: (frames: Uint8Array, room: StackRoom) => 'again' | 'left'): boolean {
+function unwind (guest: Guest, asyncify: Asyncify, then: (frames: Uint8Array, room: StackRoom) => void): boolean {
   const at = room(guest)
   if (!beginUnwind(asyncify, memoryOf(guest), at)) return false
   guest.onUnwound = () => then(endUnwind(asyncify, memoryOf(guest), at), at)
@@ -45,9 +45,8 @@ function unwind (guest: Guest, asyncify: Asyncify, then: (frames: Uint8Array, ro
 }
 
 /** Puts frames back for the next call of the entry. */
-function rewind (guest: Guest, asyncify: Asyncify, frames: Uint8Array): 'again' {
+function rewind (guest: Guest, asyncify: Asyncify, frames: Uint8Array): void {
   beginRewind(asyncify, memoryOf(guest), room(guest).low, frames)
-  return 'again'
 }
 
 /** The rewind has reached the import it left: the stack is back, and signals that waited for it run. */

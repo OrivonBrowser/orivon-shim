@@ -10,3 +10,8 @@ const BYTES = new Uint8Array([
 export function trapFunction (wasm: typeof WebAssembly): () => never {
   return new wasm.Instance(new wasm.Module(BYTES)).exports.t as () => never
 }
+
+/** A trap as a value: a call failed with it unwinds past the program's `catch_all`. */
+export function trapValue (wasm: typeof WebAssembly): unknown {
+  try { trapFunction(wasm)() } catch (error) { return error }
+}

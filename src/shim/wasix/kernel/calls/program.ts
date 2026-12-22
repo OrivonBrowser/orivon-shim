@@ -35,7 +35,8 @@ function startedBy (entry: Entry): Entry {
 export const programCalls: CallFamily = {
   // The entry function returned: `main` ends the program with status 0, a thread's ends the thread.
   $ended: (call) => {
-    if (startedBy(call.thread.entry).kind === 'main') call.kernel.endProcess(call.process, { code: 0 })
+    // A vfork child that returns from main ends the program that lent it the thread, which nothing else would resume.
+    if (startedBy(call.thread.entry).kind === 'main') call.kernel.endProcess(call.thread.process, { code: 0 })
     else call.kernel.endThread(call.thread)
     return NEVER
   },
