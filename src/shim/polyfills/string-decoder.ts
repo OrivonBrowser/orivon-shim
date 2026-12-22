@@ -202,5 +202,6 @@ export * from './generated/string-decoder.js'
 export default pinNames(nodeModule('string_decoder', { StringDecoder }), {
   StringDecoder: 'StringDecoder',
   'StringDecoder#end': 'end',
+  'StringDecoder#text': 'text',
   'StringDecoder#write': 'write'
 })

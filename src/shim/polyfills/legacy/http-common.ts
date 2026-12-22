@@ -103,5 +103,6 @@ export default pinNames(refusingProxy({
   _checkInvalidHeaderChar: 'checkInvalidHeaderChar',
   _checkIsHttpToken: 'checkIsHttpToken',
   isLenient: 'isLenient',
+  'parsers.ctor': 'parsersCb',
   prepareError: 'prepareError'
 })
