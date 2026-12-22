@@ -132,17 +132,19 @@ const refused = (error: unknown): void => {
 }
 
 function transaction (db: Database, before: string): void {
+  let asked = false
   try {
     db.exec(before)
     db.exec("insert into t (body) values (hex(zeroblob(3000))); update counter set total = total + 1")
     // From here a failure does not say whether the commit is there.
+    asked = true
     unsure++
     db.exec('commit')
     unsure--
     committed++
   } catch (error) {
     if (db.isTransaction) try { db.exec('rollback') } catch { /* its lock was taken */ }
-    if ((error as { errcode?: number }).errcode === 5 && unsure > 0) unsure--
+    if ((error as { errcode?: number }).errcode === 5 && asked) unsure--
     refused(error)
   }
 }
