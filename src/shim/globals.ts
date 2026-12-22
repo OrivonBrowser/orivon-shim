@@ -680,6 +680,11 @@ export function installGlobals (
   // True while reportToPage hands the page an error the program's listeners have already had.
   let reporting = false
 
+  /** The context carrier (async-context/carrier.ts), where the bundle holds one. */
+  function carrying (): { readonly failures?: unknown, inFailureFrame: (reason: unknown, fn: () => void) => void } | undefined {
+    return (globalThis as { $oc$?: ReturnType<typeof carrying> }).$oc$
+  }
+
   function listenWhile (wanted: boolean, type: string, listener: (event: never) => void): void {
     if (wanted === pageListeners.has(type) || typeof target.addEventListener !== 'function') return
     if (wanted) { pageListeners.add(type); target.addEventListener(type, listener) } else { pageListeners.delete(type); target.removeEventListener?.(type, listener) }
@@ -687,7 +692,7 @@ export function installGlobals (
 
   function followListeners (): ShimProcess {
     if (host.end === undefined) {
-      const wanted = captureCallback !== null || UNCAUGHT_EVENTS.some((name) => listenerCountOf(name) > 0)
+      const wanted = captureCallback !== null || carrying()?.failures !== undefined || UNCAUGHT_EVENTS.some((name) => listenerCountOf(name) > 0)
       listenWhile(wanted, 'error', onPageError)
       listenWhile(wanted, 'unhandledrejection', onPageRejection)
       listenWhile(wanted, 'rejectionhandled', onPageRejectionHandled)
@@ -702,8 +707,15 @@ export function installGlobals (
     if (fatalException(event.error, false)) event.preventDefault()
   }
 
-  // Node's default mode: a rejection with no 'unhandledRejection' listener is an uncaught exception.
+  // Node's default mode: a rejection with no 'unhandledRejection' listener is an uncaught exception. Both are heard in
+  // the context the promise failed in, which the page's event does not name.
   function onPageRejection (event: { reason: unknown, promise: unknown, preventDefault: () => void }): void {
+    const carrier = carrying()
+    if (carrier === undefined) rejected(event)
+    else carrier.inFailureFrame(event.reason, () => { rejected(event) })
+  }
+
+  function rejected (event: { reason: unknown, promise: unknown, preventDefault: () => void }): void {
     if (listenerCountOf('unhandledRejection') > 0) {
       event.preventDefault()
       emit('unhandledRejection', event.reason, event.promise)

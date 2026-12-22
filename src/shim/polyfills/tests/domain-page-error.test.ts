@@ -22,7 +22,7 @@ function fakeWindow (): { fire: (error: unknown, target?: unknown) => void, coun
 afterEach(() => { delete (globalThis as Record<string, unknown>).addEventListener })
 
 describe('a domain a throw left entered, in the page', () => {
-  it('ends when the page reports the throw, so a later uncaught error is the program\'s, as in Node', async () => {
+  it('takes a throw of d.run inside a timer callback, so a later uncaught error is the program\'s, as in Node', async () => {
     const node = inNode(`
       const d = domain.create()
       d.on('error', (e) => log('D took', e.message))
@@ -43,15 +43,15 @@ describe('a domain a throw left entered, in the page', () => {
       globalThis.setTimeout(() => { d.run(() => { throw new Error('a') }) }, 1)
       let thrown: unknown
       try { callbacks.at(-1)?.() } catch (e) { thrown = e }
-      expect((thrown as Error).message).toBe('a')
-      seen.push('before the report', domain.active === d, domain._stack.length)
-      page.fire(thrown)
-      seen.push('after the report', domain.active, domain._stack.length, host.process.domain, host.process.hasUncaughtExceptionCaptureCallback())
+      // The domain's handler took it, as Node's does: nothing is left for the page to report.
+      expect(thrown).toBeUndefined()
+      seen.push('before', domain.active === d, domain._stack.length)
+      seen.push('after it', domain.active, domain._stack.length, host.process.domain, host.process.hasUncaughtExceptionCaptureCallback())
       ;(host.process as unknown as { nextTick: (callback: () => void) => void }).nextTick(() => { throw new Error('b') })
       return host.crashes
     }, 20, { setTimeout: (callback: () => void) => callbacks.push(callback), clearTimeout: () => {} })
-    expect(seen).toEqual(['before the report', true, 1, 'after the report', null, 0, null, false])
-    expect(heard).toEqual([])
+    expect(seen).toEqual(['before', false, 0, 'after it', null, 0, null, false])
+    expect(heard).toEqual(['a'])
     expect(crashes).toEqual(['b'])
   })
 

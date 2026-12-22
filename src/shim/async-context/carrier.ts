@@ -32,6 +32,16 @@ export interface HookBridge {
   readonly before: (asyncId: number) => void
   readonly after: (asyncId: number) => void
   readonly destroy: (asyncId: number) => void
+  /** `promiseResolve`. */
+  readonly resolve: (asyncId: number) => void
+  /** `destroy` once the engine has collected `promise`, as Node tells it of a promise. */
+  readonly collect: (promise: object, asyncId: number) => void
+}
+
+/** Who else wants to know where a promise failed: `domain`, which hands the rejection to the domain it was made in. */
+export interface Failures {
+  readonly note: (reason: object) => void
+  readonly around: (reason: unknown, fn: () => void) => void
 }
 
 /** The state of one run of an async function. */
@@ -44,6 +54,8 @@ export interface Run {
   generator: object | undefined
   /** The id `before` was told for and `after` was not yet, or 0. */
   open: number
+  /** The function's own promise, told to the hooks: its resource is a stand-in, as the function cannot reach it. */
+  own?: Frame
 }
 
 type Callable = (this: unknown, ...args: unknown[]) => unknown
@@ -67,6 +79,11 @@ export interface Carrier {
   /** A resource made by the running code: the frame its callback will run in. */
   born: (type: string, resource: object, trigger?: number) => Frame
   bridge: HookBridge | undefined
+  /** The bridge while a hook is enabled, else undefined. */
+  hooking: () => HookBridge | undefined
+  failures: Failures | undefined
+  /** The promise a resource's promise comes from, for `v8.promiseHooks`, whose `init` is told it. */
+  readonly parents: WeakMap<object, object>
   /** True while the replacements (replacements.ts) are on: a thenable's `then` is wrapped only then. */
   active: boolean
   /** Puts the replacements in place for one more user of them: the first places them, so two copies of the shim never stack two. */
@@ -107,6 +124,7 @@ function create (): Carrier {
   const returning = new WeakMap<object, Frame>()
   const failures = new WeakMap<object, Frame>()
   const promiseIds = new WeakMap<object, number>()
+  const parents = new WeakMap<object, object>()
   const NativePromise = Promise
   const proto = NativePromise.prototype
   // eslint-disable-next-line @typescript-eslint/unbound-method -- taken before anything replaces it, and applied.
@@ -138,6 +156,15 @@ function create (): Carrier {
     }
   }
 
+  /** What a hook is handed as the resource of a promise the code cannot reach: a real promise, which never settles. */
+  const standIn = (): object => new NativePromise(() => {})
+
+  /** A promise that has settled and that nothing else reports: `promiseResolve`, then `destroy`. */
+  function settle (id: number): void {
+    carrier.bridge?.resolve(id)
+    carrier.bridge?.destroy(id)
+  }
+
   function shut (run: Run): void {
     if (run.open === 0) return
     const id = run.open
@@ -149,6 +176,7 @@ function create (): Carrier {
   function start (run: Run): void {
     if (hooking() === undefined || run.restore === undefined || frame.asyncId === run.restore.asyncId) return
     run.open = frame.asyncId
+    carrier.bridge!.resolve(run.open)
     carrier.bridge!.before(run.open)
   }
 
@@ -168,7 +196,9 @@ function create (): Carrier {
   }
 
   function failed (reason: unknown): void {
-    if (carrier.active && keyed(reason)) failures.set(reason, frame)
+    if (!carrier.active || !keyed(reason)) return
+    failures.set(reason, frame)
+    carrier.failures?.note(reason)
   }
 
   /** The start of a catch or a finally, and the end of a loop: nothing unless the function was suspended when it got here. */
@@ -189,7 +219,12 @@ function create (): Carrier {
   function suspend (value: unknown, run: Run): unknown {
     const given = thenable(value)
     // While a hook is enabled, the code after an await is a resource of its own.
-    run.held = hooking() === undefined ? frame : born('PROMISE', {}, (keyed(value) ? promiseIds.get(value) : undefined) ?? frame.asyncId)
+    if (hooking() === undefined) run.held = frame
+    else {
+      const resource = standIn()
+      if (run.own !== undefined) parents.set(resource, run.own.resource)
+      run.held = born('PROMISE', resource, (keyed(value) ? promiseIds.get(value) : undefined) ?? frame.asyncId)
+    }
     shut(run)
     if (run.restore !== undefined) {
       frame = run.restore
@@ -236,6 +271,9 @@ function create (): Carrier {
 
   const carrier: Carrier = {
     bridge: undefined,
+    hooking,
+    failures: undefined,
+    parents,
     active: false,
     promiseIds,
     activate (replacements) {
@@ -293,7 +331,15 @@ function create (): Carrier {
     },
     born,
     failed,
-    inFailureFrame: (reason, fn) => within((keyed(reason) ? failures.get(reason) : undefined) ?? root, fn),
+    inFailureFrame<R> (reason: unknown, fn: () => R): R {
+      const at = (keyed(reason) ? failures.get(reason) : undefined) ?? root
+      return within(at, () => {
+        if (carrier.failures === undefined) return fn()
+        let answer: R | undefined
+        carrier.failures.around(reason, () => { answer = fn() })
+        return answer as R
+      })
+    },
     resuming (generator, method, call) {
       if (keyed(generator)) {
         if (method === 'return') returning.set(generator, frame)
@@ -308,7 +354,9 @@ function create (): Carrier {
     n () {
       const generator = entering
       entering = undefined
-      return { held: undefined, restore: undefined, generator, open: 0 }
+      const run: Run = { held: undefined, restore: undefined, generator, open: 0 }
+      if (generator === undefined && hooking() !== undefined) run.own = born('PROMISE', standIn())
+      return run
     },
     a: suspend,
     r (value, run) {
@@ -333,7 +381,11 @@ function create (): Carrier {
     },
     e (run) {
       run.held = undefined
+      const own = run.own
+      run.own = undefined
+      if (own !== undefined) carrier.bridge?.resolve(own.asyncId)
       shut(run)
+      if (own !== undefined) carrier.bridge?.destroy(own.asyncId)
       if (run.restore !== undefined) {
         frame = run.restore
         run.restore = undefined
@@ -342,8 +394,22 @@ function create (): Carrier {
     t: thenable,
     x (executor) {
       if (!carrier.active || typeof executor !== 'function') return executor
-      return (resolve: (value: unknown) => void, reject: (reason: unknown) => void) =>
-        (executor as Callable)((value: unknown) => { resolve(thenable(value)) }, (reason: unknown) => { failed(reason); reject(reason) })
+      return (resolve: (value: unknown) => void, reject: (reason: unknown) => void) => {
+        const made = hooking() === undefined ? undefined : born('PROMISE', standIn())
+        let told = made === undefined
+        const tellOnce = (): void => {
+          if (told) return
+          told = true
+          settle(made!.asyncId)
+        }
+        try {
+          return (executor as Callable)((value: unknown) => { tellOnce(); resolve(thenable(value)) }, (reason: unknown) => { tellOnce(); failed(reason); reject(reason) })
+        } catch (error) {
+          tellOnce()
+          failed(error)
+          throw error
+        }
+      }
     },
     f: wrapIterable
   }
