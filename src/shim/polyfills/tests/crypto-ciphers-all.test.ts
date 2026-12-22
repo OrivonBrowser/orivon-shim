@@ -40,7 +40,7 @@ const make = (api: Api, shape: Shape, key: Buffer, iv: Buffer | null, decrypting
 }
 
 /** Every call's result or error, in order, so chunking and the point of failure are held. */
-function run (api: Api, shape: Shape, key: Buffer, iv: Buffer, decrypting: boolean, pieces: Buffer[], extra: { aad?: Buffer, tag?: Buffer, padding?: boolean }): string {
+function run (api: Api, shape: Shape, key: Buffer, iv: Buffer, decrypting: boolean, pieces: Buffer[], extra: { aad?: Buffer | undefined, tag?: Buffer | undefined, padding?: boolean | undefined }): string {
   let stream: any
   try { stream = make(api, shape, key, iv, decrypting) } catch (error) { return outcome(() => { throw error }) }
   const log: string[] = []
@@ -91,7 +91,7 @@ describe.each(NAMES)('%s', (name) => {
 
       const whole = Buffer.concat(message)
       const cut = shape.mode === 'wrap' || shape.mode === 'ccm' || /xts|hmac/.test(name) ? [whole] : [whole.subarray(0, 5), whole.subarray(5, 37), whole.subarray(37)]
-      const both = (input: Buffer[], under: Buffer, extra: { tag?: Buffer, padding?: boolean }, what: string): void => {
+      const both = (input: Buffer[], under: Buffer, extra: { tag?: Buffer | undefined, padding?: boolean | undefined }, what: string): void => {
         expect(run(shim, shape, under, iv, true, input, { aad, ...extra }), `${label} ${what}`).toBe(run(nodeCrypto, shape, under, iv, true, input, { aad, ...extra }))
       }
       both(cut, key, { tag }, 'opens')

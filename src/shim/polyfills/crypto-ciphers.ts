@@ -183,3 +183,8 @@ export function createCipheriv (cipher: unknown, key: unknown, iv: unknown, opti
 export function createDecipheriv (cipher: unknown, key: unknown, iv: unknown, options?: Options): Decryption {
   return new Decipheriv(cipher, key, iv, options)
 }
+
+// A bundle that holds another function of the same name (`tls.getCiphers`) renames one of them; Node's names stand.
+Object.defineProperty(getCiphers, 'name', { value: 'getCiphers', configurable: true })
+Object.defineProperty(createCipheriv, 'name', { value: 'createCipheriv', configurable: true })
+Object.defineProperty(createDecipheriv, 'name', { value: 'createDecipheriv', configurable: true })

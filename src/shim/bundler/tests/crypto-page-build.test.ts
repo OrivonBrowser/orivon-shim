@@ -19,6 +19,7 @@ import { orivonShimPlugin } from '../esbuild-plugin.js'
 const PROGRAM = String.raw`
 import { Buffer as PageBuffer } from 'buffer'
 import shim from 'crypto'
+import tls from 'tls'
 globalThis.Buffer = PageBuffer
 const real = process.getBuiltinModule('node:crypto')
 const out = {}
@@ -56,6 +57,7 @@ const chacha = (api) => { const cipher = api.createCipheriv('chacha20-poly1305',
 out.chacha = [chacha(shim), chacha(real)]
 const camellia = (api) => { const cipher = api.createCipheriv('camellia-128-cbc', key.subarray(0, 16), iv); return hex(Buffer.concat([cipher.update('hello world'), cipher.final()])) }
 out.camellia = [camellia(shim), camellia(real)]
+out.names = [shim.createCipheriv, shim.createDecipheriv, shim.getCiphers, shim.Cipheriv, shim.Decipheriv].map((made) => made.name)
 
 // Signatures: ECDSA nonces are random, as Node's are; RSA-PSS and ieee-p1363 sign and verify across the two sides.
 const { privateKey: ecPrivate, publicKey: ecPublic } = real.generateKeyPairSync('ec', { namedCurve: 'prime256v1', privateKeyEncoding: { type: 'sec1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } })
@@ -143,6 +145,10 @@ describe('the crypto a page build gets is JavaScript', () => {
 describe('ciphers', () => {
   it('AES in CBC and GCM, triple DES, Camellia and ChaCha20-Poly1305 give Node\'s bytes', () => {
     for (const name of ['aesCbc', 'aesGcm', 'tripleDes', 'camellia', 'chacha']) expect(pair(name)[0], name).toBe(pair(name)[1])
+  })
+
+  it('keeps Node\'s names for its functions and classes in a bundle that holds tls too', () => {
+    expect(out.names).toEqual(['createCipheriv', 'createDecipheriv', 'getCiphers', 'Cipheriv', 'Decipheriv'])
   })
 
   it('refuses single DES as Node does', () => {

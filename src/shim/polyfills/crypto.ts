@@ -86,7 +86,8 @@ export function randomUUID (): string { return globalThis.crypto.randomUUID() }
 export * from './generated/crypto.js'
 
 // The package's cipher makers without an initialisation vector, and its list of them, are not Node 24's.
-const { createCipher: _createCipher, createDecipher: _createDecipher, listCiphers: _listCiphers, ...packaged } = cryptoBrowserify as typeof cryptoBrowserify & Record<'createCipher' | 'createDecipher' | 'listCiphers', unknown>
+const { createCipher: _createCipher, createDecipher: _createDecipher, Cipher: _Cipher, Decipher: _Decipher, listCiphers: _listCiphers, ...packaged } =
+  cryptoBrowserify as typeof cryptoBrowserify & Record<'createCipher' | 'createDecipher' | 'Cipher' | 'Decipher' | 'listCiphers', unknown>
 
 export default nodeModule('crypto', {
   ...packaged, createSign, createVerify, Sign, Verify, pbkdf2, webcrypto, subtle, getRandomValues, randomUUID, randomInt,

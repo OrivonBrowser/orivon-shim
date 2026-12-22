@@ -130,7 +130,7 @@ export class CipherHandle {
     const { context } = this
     if (context === undefined) throw invalidState()
     let ok: boolean
-    let bytes = EMPTY
+    let bytes: Uint8Array = EMPTY
     if (!this.encrypt && this.row.mode === 'ccm') {
       ok = !this.authFailed
     } else {
