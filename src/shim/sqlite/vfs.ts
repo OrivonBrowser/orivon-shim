@@ -291,8 +291,22 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
     if (offset === SLOT_CHECKPOINT && count === 1) return database.ownLog('checkpoint') ? 0 : SQLITE_BUSY
     // The first read mark, to copy the log into the database that its readers use; all the others, to write the log from its start.
     if (offset === SLOT_READ) return database.excludeFromLog() ? 0 : SQLITE_BUSY
-    if (offset === SLOT_READ + 1 && count > 1) return restartLog(database) ? 0 : SQLITE_BUSY
+    if (offset === SLOT_READ + 1 && count > 1) return restartLog(database, index, pFile) ? 0 : SQLITE_BUSY
     return 0
+  }
+  /**
+   * Empties the file of a log that is all in the database. The index has to say so before anybody writes by it again, or the
+   * next commit goes behind frames that are gone, where no other realm finds it: the caller writes it next, or SQLite does.
+   * A call that failed may have been carried out, so the index is then made again from what there is.
+   */
+  const emptyFile = (index: WalIndex, log: OpenFile): void => {
+    try {
+      log.file.truncate(0)
+      log.file.commit()
+    } catch (error) {
+      if (index.regions[0] !== undefined) voidIndex(wasm.heap8u(), index.regions[0])
+      throw error
+    }
   }
   /** Empties a log whose every frame its checkpointer copied into the database, where other realms would read all of it again. */
   const emptyLog = (database: DatabaseFile, index: WalIndex): void => {
@@ -302,21 +316,23 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
     const log = logOf(database)
     if (frames === 0 || copied !== frames || log?.reopen === undefined) return
     everyWriteIn(database)
-    log.file.truncate(0)
+    emptyFile(index, log)
     emptyIndex(wasm.heap8u(), region)
   }
   /**
    * Before the log is written from its start again, all of it being in the database: it is emptied while nobody reads it, and
    * readers are let in at once. Left for the writer to go over, it would keep them out for as long as its transaction takes.
+   * A checkpoint asks the same only to wait for the readers, and none is let in before it ends: `truncate` empties the file
+   * itself, and after `restart` SQLite's index still counts every frame.
    */
-  const restartLog = (database: DatabaseFile): boolean => {
+  const restartLog = (database: DatabaseFile, index: WalIndex, pFile: number): boolean => {
     if (!database.excludeFromLog()) return false
+    if (index.owns(pFile, SLOT_CHECKPOINT)) return true
     try {
       const log = logOf(database)
       if (log?.reopen === undefined) return false
       everyWriteIn(database)
-      if (log.file.size() > 0) log.file.truncate(0)
-      log.file.commit()
+      emptyFile(index, log)
       return true
     } finally {
       database.admitToLog()

@@ -436,6 +436,37 @@ describe('a write-ahead log set by one realm', () => {
     expect([bodies(b), add(b, 'c'), bodies(a), add(a, 'd'), bodies(b)]).toEqual(['a', 'done', 'ac', 'done', 'acd'])
   })
 
+  // `restart` leaves SQLite's index as it was, all of it copied: the next writer starts the log again, unless somebody reads.
+  it.each(['passive', 'full', 'restart', 'truncate'])('keeps the commit made beside a reader after wal_checkpoint(%s)', async (how) => {
+    const [a, b] = await both()
+    expect(checkpoint(a, how)).toBe(0)
+    expect(attempt(b, 'begin; select * from t')).toBe('done')
+    expect(add(a, 'b')).toBe('done')
+    expect([bodies(a), bodies(b), attempt(b, 'commit')]).toEqual(['ab', 'a', 'done'])
+    expect([bodies(b), add(b, 'c'), bodies(a), add(a, 'd'), bodies(b)]).toEqual(['ab', 'done', 'abc', 'done', 'abcd'])
+  })
+
+  it.each(['its writer', 'its checkpointer'])('keeps the commit made beside a reader after %s emptied it and was told it had failed', async (who) => {
+    const [a, b] = await both()
+    if (who === 'its writer') expect(checkpoint(a, 'full')).toBe(0)
+    expect(bodies(b)).toBe('a')
+    const [served, log] = [disk.hook, disk.files.get(`${DB}-wal`)!]
+    // A checkpoint cuts the database to its size first.
+    let before = who === 'its writer' ? 0 : 1
+    disk.hook = (call) => {
+      served(call)
+      if (call !== 'truncate' || before-- !== 0) return
+      log.length = 0
+      throw Object.assign(new Error('no answer'), { name: 'OrivonError', code: 'timeout', platformCode: 'ETIMEDOUT' })
+    }
+    if (who === 'its writer') expect(add(a, 'x')).toMatchObject({ message: 'disk I/O error' })
+    else expect(checkpoint(a, 'passive')).toBe(0)
+    expect(before).toBeLessThan(0)
+    expect(attempt(b, 'begin; select * from t')).toBe('done')
+    expect(add(a, 'b')).toBe('done')
+    expect([bodies(a), bodies(b), attempt(b, 'commit'), bodies(b)]).toEqual(['ab', 'a', 'done', 'ab'])
+  })
+
   it('is one log for two connections of a realm beside another realm', async () => {
     const [a, b] = await both()
     const second = Object.assign(new Realm('thread', a.DatabaseSync, a.orivon), { token: a.token })

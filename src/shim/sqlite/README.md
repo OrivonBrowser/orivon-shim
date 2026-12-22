@@ -278,6 +278,8 @@ own, and the lock folder says when it is out of date:
 3. The log is copied into the database, or emptied, only by `w`'s holder, with PENDING written and no other realm reading.
    A checkpoint that meets a reader gives up without an error, as SQLite's does. SQLite asks for the same before it writes
    the log from its start again, and the log is emptied there, so the readers are let in at once.
+   The file is emptied only where the index says so next. `wal_checkpoint(restart)` leaves the index counting every frame,
+   so the file stays as it is: a commit after an emptied file would start past its end, where no other realm finds it.
 4. A log of 32 frames or more that other realms have open is copied and emptied between two statements, where nobody
    reads it: each of them reads the whole log after a commit that is not its own.
 5. The last connection removes the log only when no other realm has a mark in the folder. One that sleeps has one, however
