@@ -111,8 +111,12 @@ export class FolderLock {
       return true // Gone while we looked.
     }
     const holder = names.find((name) => !name.startsWith(WANT))
-    // Made and never marked, or half released: only its age tells.
-    if (holder === undefined) return this.#stale(this.#folder) && this.#remove()
+    if (holder === undefined) {
+      // Made and never marked, or half released: only its age tells.
+      const modified = this.#files.modified(this.#folder)
+      if (modified === undefined) return true
+      return Date.now() - modified > lockTiming.staleMs && this.#remove()
+    }
     const mark = this.#mark(holder)
     if (this.#stale(`${mark}/beat`, mark)) return this.#clear(holder)
     this.#probe(holder)

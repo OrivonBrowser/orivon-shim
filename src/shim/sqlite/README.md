@@ -12,6 +12,7 @@ additions says why this package). Durable: WebAssembly and the synchronous file 
 | `engine.ts`, `ready.ts` | Loading the engine once; the module a bundle imports first |
 | `engine-types.ts` | The part of the package's API used, typed by hand |
 | `vfs.ts`, `files.ts`, `buffered-file.ts` | The SQLite VFS over the app's files, and the calls it makes |
+| `database-file.ts`, `lock-folder.ts`, `lock-timing.ts` | One database's shared handle and lock states, the lock folder between threads, and its times |
 | `database.ts`, `statement.ts` | `DatabaseSync`, `StatementSync` |
 | `errors.ts`, `constants.ts`, `index.ts` | Node's error shapes, `sqlite.constants`, the module |
 | `functions.ts` | Scalar SQL functions written in JavaScript: how values cross, and how an exception fails the call |
@@ -109,11 +110,13 @@ parameters, and integer range checks are Node's, compared against Node's own `no
 [`tests/functions.test.ts`](tests/functions.test.ts).
 
 **Refused by name, `'not-built'`:** `aggregate`, `createSession`, `applyChangeset`,
-`createTagStore`, `loadExtension`, `enableLoadExtension`, the `allowExtension` option, the module's `backup`,
-`Session`.
+`createTagStore`, the module's `backup`, `Session`.
 
-**Different from Node:** no locking and no WAL (`pragma journal_mode = wal` stays `delete`), so one
-connection uses a file at a time; `location()` returns the path as given, not resolved against a
+`allowExtension` is accepted, and `loadExtension` and `enableLoadExtension` check as Node's do. WebAssembly loads no
+native library, so `loadExtension` then throws Node's `ERR_LOAD_SQLITE_EXTENSION` for a file that cannot be opened.
+
+**Different from Node:** no WAL (`pragma journal_mode = wal` stays `delete`); the locks between threads are
+stricter than Node's (section Locks); `location()` returns the path as given, not resolved against a
 directory; a name is never a `file:` URI; the engine's defaults are its own (8 KiB pages, a 16 MiB page cache, and
 temporary tables and sorts in memory unless `pragma temp_store = file`).
 
@@ -127,14 +130,38 @@ post-initialisation all sit behind `await`, so even an `instantiateWasm` hook th
 changes it, at which point `ready.ts` can go). A top-level `await` in a module the bundle imports first
 finishes the start-up before app code runs. An explicit preload step in the fork runtime was not needed.
 
-**The VFS is `unix-none`'s locking with a rollback journal.** `xLock` and `xUnlock` succeed and
-`xCheckReservedLock` answers "no": nothing else writes a file this connection uses. The journal is a real file
+### Locks
+
+**In one thread**, the connections to a database share one buffered file and hold SQLite's shared, reserved, pending
+and exclusive states among themselves ([`database-file.ts`](database-file.ts)), so two `DatabaseSync`, `ATTACH` and
+`VACUUM INTO` behave as in Node, `SQLITE_BUSY` and `timeout` included
+([`tests/connections.test.ts`](tests/connections.test.ts)).
+
+**Between threads and forked children**, the thread that holds any of those states holds the folder
+`<database>.lock`, made by `mkdir` without `recursive`, which only one caller wins: SQLite's own `unix-dotfile` scheme
+([`lock-folder.ts`](lock-folder.ts)). What differs from Node:
+
+- **One thread at a time reads or writes.** Readers in two threads, and a reader beside another thread's
+  `BEGIN IMMEDIATE`, get `SQLITE_BUSY` where Node lets them read. Set `timeout`.
+- **A thread keeps the folder for 100 ms after its last statement**, so a run of statements takes it once. A thread
+  running statements without pause gives it up when another asks. A refusal therefore takes up to 250 ms longer to
+  arrive. A thread that blocks for long right after a statement, without returning to its event loop, keeps it.
+- **A holder that dies** (a terminated Worker) leaves its folder only when it held a lock. Another thread clears it on
+  the attempt after its Web Lock is seen to have come free, where both threads share a lock manager and the other had
+  seen it held; otherwise once its beat is 20 s old. The dead thread's journal is then played back.
+- **A holder silent for more than 20 s** in the middle of a transaction (a long synchronous computation) may have its
+  lock taken. It writes nothing after that: its statements fail with a disk I/O error.
+- The folder is visible beside the database while it is held.
+
+**The journal is durable before the database is touched.** The journal is a real file
 beside the database, so a crash leaves a hot journal that the next open plays back; the tests replay a crash at
-every file call of a large commit and check the result is the old state or the new one. A file SQLite may create is opened `wx+` and
+every file call of a large commit and check the result is the old state or the new one. Whatever `synchronous` says,
+a journal's pending bytes are written before any byte of its database, and the database's before the journal stops
+protecting them ([`tests/lock-threads.test.ts`](tests/lock-threads.test.ts) stops a thread in mid-commit). A file SQLite may create is opened `wx+` and
 falls back to `r+`; a temporary file (a `VACUUM` copy or a sort that spills, under `pragma temp_store = file`) is a file in `os.tmpdir()`, removed on
 close.
 
-**Three things cut round trips**, each safe only because one connection uses a file:
+**Three things cut round trips**, each safe because a file is written only under its database's lock:
 [`buffered-file.ts`](buffered-file.ts) merges writes that continue where the last ended (SQLite writes a journal
 record as three small writes) and flushes before any read, size, truncate, sync or close, and where a transaction
 ends (SQLite unlocks the file, or announces the commit's second phase when it keeps its lock), so a commit is in
@@ -153,8 +180,9 @@ holds the numbers):
 | A `SELECT` on a warm cache | 1 read (SQLite's check that the file did not change) |
 | Opening an existing database | 4 |
 
-A transaction of many statements pays the journal once, so batch inserts in `BEGIN` ... `COMMIT`.
-`locking_mode = exclusive` skips the change check and is safe only when no second connection ever opens the file.
+The first statement after 100 ms of idleness also pays the lock folder: two `mkdir`, one `rm` and a `stat` of the
+journal. A transaction of many statements pays the journal once, so batch inserts in `BEGIN` ... `COMMIT`.
+`locking_mode = exclusive` skips the change check and keeps other connections out until this one closes, as in Node.
 
 **`better-sqlite3` is reached by a bundler's alias, and not by a row of [`module-map.ts`](../module-map.ts).**
 That table is the Node builtins: `module.builtinModules`, `isBuiltin`, a run-time `require` of a builtin and
