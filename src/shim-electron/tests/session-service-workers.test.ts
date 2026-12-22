@@ -31,7 +31,7 @@ function setUp (...existing: Registration[]) {
   }
   const watch = createServiceWorkerWatch({ container: () => container as unknown as ServiceWorkerContainer, report: (error) => { throw error } })
   const session = createSession({ userAgent: () => '', fetchOf: () => async () => null, protocol: () => ({}), serviceWorkers: () => watch })
-  return { container, workers: session.defaultSession.serviceWorkers as any }
+  return { container, workers: (session.defaultSession as any).serviceWorkers }
 }
 
 const settled = async (): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, 0)) }
