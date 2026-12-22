@@ -103,7 +103,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'Do nothing: main cannot drive the page\'s editing. The page\'s own shortcuts and `document.execCommand` do.', 'does nothing: the page edits itself'),
   ...each('webContents')('different', 'findInPage stopFindInPage', 'Finds in the page\'s visible text and marks the matches with the CSS highlight API, firing `found-in-page` ' +
     'with the count and the active match. Text inside form fields is not searched.', 'finds in visible text, not in form fields'),
-  ...each('webContents')('works', 'insertText', '', ''),
+  ...each('webContents')('different', 'insertText', 'Types the text at the focus. The page gets `input` and no `beforeinput`, which Electron fires first.', 'no beforeinput'),
   ...each('webContents')('different', 'sendInputEvent', 'Dispatches the events on the page and does what the browser does with them: types, deletes, moves the ' +
     'focus, clicks, scrolls. The events are untrusted, so what needs a person\'s gesture stays refused, and ' +
     '`:hover` does not follow.', 'untrusted events on the page'),
