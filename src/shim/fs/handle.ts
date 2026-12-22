@@ -696,6 +696,26 @@ export function write (...args: readonly unknown[]): void {
   )
 }
 
+/**
+ * `util.promisify` of the four calls whose callback hears two values answers `{ bytesRead, buffer }` and its likes, as
+ * Node's does.
+ */
+function promisedAs (call: (...args: never[]) => void, count: string, given: string): void {
+  const custom = {
+    async [call.name] (...args: unknown[]): Promise<Record<string, unknown>> {
+      return await new Promise((resolve, reject) => {
+        (call as (...args: unknown[]) => void)(...args, (error: Error | null, moved: number, value: unknown) => {
+          if (error !== null) reject(error)
+          else resolve({ [count]: moved, [given]: value })
+        })
+      })
+    }
+  }[call.name]
+  Object.defineProperty(call, Symbol.for('nodejs.util.promisify.custom'), { value: custom, configurable: true })
+}
+promisedAs(read, 'bytesRead', 'buffer')
+promisedAs(write, 'bytesWritten', 'buffer')
+
 /** Node's own check of a descriptor argument (`validateInt32(fd, 'fd', 0)`): a number, an integer, not negative. */
 export function assertFd (fd: unknown): void {
   if (typeof fd !== 'number') throw invalidArgType('fd', 'of type number', fd)
@@ -797,6 +817,9 @@ export function readv (fd: number, buffers: readonly ArrayBufferView[], position
     (error) => { fromEventLoop(() => { done(error as Error, 0, buffers) }) }
   )
 }
+
+promisedAs(readv, 'bytesRead', 'buffers')
+promisedAs(writev, 'bytesWritten', 'buffers')
 
 export function fstat (fd: number, callback: NodeCallback<NodeStats>): void
 export function fstat (fd: number, options: StatOptions & { bigint: true }, callback: NodeCallback<NodeBigIntStats>): void

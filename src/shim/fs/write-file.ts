@@ -3,7 +3,9 @@
 // handle. Also the descriptor forms of readFileSync, writeFileSync and appendFileSync.
 
 import { openedHandle, doWriteFile, type WriteFileOptions } from './core.js'
-import { NodeFileHandle, isCustomIterable, openHandle, syncHandleOf } from './handle.js'
+import { NodeFileHandle, isCustomIterable, openHandle, openHandleSync, syncHandleOf } from './handle.js'
+import { doAppendFileSync, doWriteFileSync } from './core-sync.js'
+import { syncFsHasOpen } from './sync-orivon.js'
 import { abortError, getOptions, invalidType, validateBoolean } from './arguments.js'
 import { pathText, type PathLike } from './paths.js'
 import { encode, encodingOf } from '../encoding.js'
@@ -68,9 +70,57 @@ export function readDescriptorSync (fd: number): Uint8Array {
 
 /** `writeFileSync(fd, data)` and `appendFileSync(fd, data)`: every byte at the descriptor's position. */
 export function writeDescriptorSync (fd: number, data: unknown, options: WriteFileOptions | string | null | undefined): void {
+  const flush = flushOf(options)
+  assertData(data)
   const bytes = encode(data, encodingOf(options))
-  const handle = syncHandleOf(fd, 'write')
+  writeAllSync(syncHandleOf(fd, 'write'), bytes)
+  if (flush) syncHandleOf(fd, 'fsync').sync('fsync')
+}
+
+/** Node's check of the data of a `*Sync` write: a string or a view. */
+function assertData (data: unknown): void {
+  if (typeof data !== 'string' && !ArrayBuffer.isView(data)) throw invalidType('data', 'of type string or an instance of Buffer, TypedArray, or DataView', data)
+}
+
+function flushOf (options: WriteFileOptions | string | null | undefined): boolean {
+  const flush = (typeof options === 'object' && options !== null ? options.flush : undefined) ?? false
+  validateBoolean(flush, 'options.flush')
+  return flush as boolean
+}
+
+function writeAllSync (handle: { write: (buffer: Uint8Array, offset: number) => { bytesWritten: number } }, bytes: Uint8Array): void {
   let written = 0
   while (written < bytes.length) written += handle.write(bytes, written).bytesWritten
-  if (typeof options === 'object' && options?.flush === true) handle.sync('fsync')
+}
+
+/**
+ * `writeFileSync` and `appendFileSync` of a path. With `flush` and a channel that holds a file open the bytes go through a
+ * handle, which is synced; on a page the whole-file write is all there is.
+ */
+export function writePathSync (path: PathLike, data: unknown, options: WriteFileOptions | string | null | undefined, flag: 'w' | 'a'): void {
+  const flush = flushOf(options)
+  assertData(data)
+  if (flush && syncFsHasOpen()) {
+    const bytes = encode(data, encodingOf(options))
+    const handle = openHandleSync(path, (options as WriteFileOptions).flag ?? flag)
+    try {
+      writeAllSync(handle, bytes)
+      handle.sync('fsync')
+    } finally {
+      handle.close()
+    }
+    return
+  }
+  if (flag === 'w') doWriteFileSync(path, data, options)
+  else doAppendFileSync(path, data, options)
+}
+
+/** `readFileSync` with a flag beside `r`: the file is opened with it, as Node opens it (an `a+` makes it). */
+export function readFlaggedSync (path: PathLike, flag: string | number): Uint8Array {
+  const handle = openHandleSync(path, flag)
+  try {
+    return readDescriptorSync(handle.fd)
+  } finally {
+    handle.close()
+  }
 }

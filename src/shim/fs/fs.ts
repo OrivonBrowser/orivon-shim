@@ -125,7 +125,8 @@ import {
 } from './copy.js'
 import { abortError, getOptions, isDescriptor, mkdirOptions, removalOptions, validateFunction } from './arguments.js'
 import { openRequest } from './flags.js'
-import { prepareWriteFile, readDescriptorSync, writeDescriptorSync, writeFilePrepared } from './write-file.js'
+import { syncFsHasOpen } from './sync-orivon.js'
+import { prepareWriteFile, readDescriptorSync, readFlaggedSync, writeDescriptorSync, writeFilePrepared, writePathSync } from './write-file.js'
 import { copyFileMode, validatedPath } from './copy-arguments.js'
 import { doCp, type CpOptions } from './cp.js'
 import { doCopyFileSync } from './copy-sync.js'
@@ -158,7 +159,6 @@ import {
 import {
   mkdtempArguments,
   doAccessSync,
-  doAppendFileSync,
   doLstatSync,
   doMkdirSync,
   doMkdtempSync,
@@ -172,7 +172,6 @@ import {
   doSymlinkSync,
   doUnlinkSync,
   doUtimesSync,
-  doWriteFileSync,
   existsSyncCore
 } from './core-sync.js'
 import type { NodeDirent } from './stats.js'
@@ -309,6 +308,8 @@ export function readFile (path: PathLike | number, ...args: readonly unknown[]):
 
 export function readFileSync (path: PathLike | number, options?: ReadFileOptions | string | null): Uint8Array | string {
   if (typeof path === 'number') return decodeFile(readDescriptorSync(path), encodingOf(options))
+  const flag = typeof options === 'object' && options !== null ? options.flag : undefined
+  if (flag !== undefined && flag !== 'r' && syncFsHasOpen()) return decodeFile(readFlaggedSync(path, flag), encodingOf(options))
   // Still the one call with no async core to share: ADR-0016's synchronous
   // exception exists because orivon.fs.readFileSync itself is the only
   // synchronous orivon.fs entry point, so there is no async do*() version
@@ -394,12 +395,12 @@ export function lutimesSync (path: PathLike, atime: unknown, mtime: unknown): vo
 
 export function writeFileSync (path: PathLike | number, data: unknown, options?: WriteFileOptions | string | null): void {
   if (typeof path === 'number') { writeDescriptorSync(path, data, options); return }
-  doWriteFileSync(path, data, options)
+  writePathSync(path, data, options, 'w')
 }
 
 export function appendFileSync (path: PathLike | number, data: unknown, options?: WriteFileOptions | string | null): void {
   if (typeof path === 'number') { writeDescriptorSync(path, data, options); return }
-  doAppendFileSync(path, data, options)
+  writePathSync(path, data, options, 'a')
 }
 
 /** The folder `mkdir` with `recursive` made first, as Node answers; `undefined` when it made none. */
