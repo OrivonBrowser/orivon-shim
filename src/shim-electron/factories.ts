@@ -14,7 +14,9 @@ import { createClipboard } from './clipboard.js'
 import { createCookieStorage, type CookieFs } from './cookie-storage.js'
 import { contextBridgeModule } from './context-bridge.js'
 import { createDesktopCapturer, type LegacyNavigator } from './desktop-capturer.js'
-import { createDialog } from './dialog.js'
+import { createDialog, dialogDeps } from './dialog.js'
+import type { DialogWindow } from './message-box.js'
+import type { LayerTheme } from './page-layer.js'
 import { installFileUrlRewrite, type FileUrlScope } from './file-urls.js'
 import { browserUserAgent } from './identity.js'
 import { withRows } from './inert.js'
@@ -48,7 +50,21 @@ const fileUrlsModule: ModuleFactory = ({ global }) => {
   return {}
 }
 
-const dialogModule: ModuleFactory = ({ orivon }) => ({ dialog: createDialog(orivon) })
+/** Boxes are drawn in this realm's page, in the colours of its `nativeTheme`, which is read when one is up. */
+const dialogModule: ModuleFactory = ({ orivon, global, electron }) => {
+  const nativeTheme = (): LayerTheme => electron().nativeTheme as LayerTheme
+  return {
+    dialog: createDialog(orivon, {
+      ...dialogDeps(),
+      window: () => global.document === undefined ? undefined : global as unknown as DialogWindow,
+      theme: {
+        get shouldUseDarkColors () { return nativeTheme().shouldUseDarkColors },
+        on: (event, listener) => nativeTheme().on(event, listener),
+        removeListener: (event, listener) => nativeTheme().removeListener(event, listener)
+      }
+    })
+  }
+}
 
 const safeStorageModule: ModuleFactory = ({ orivon }) => ({ safeStorage: createSafeStorage(orivon) })
 

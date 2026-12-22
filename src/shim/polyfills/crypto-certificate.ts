@@ -17,6 +17,8 @@ import {
 import { verifyEcdsa } from './crypto-ecdsa.js'
 import { verifyEd25519 } from './crypto-eddsa.js'
 import { type AsymmetricKey, type PssParams, UnrecognisedKeyError, UnsupportedKeyError, decodeAsymmetricDer, encodeSpki } from './crypto-key-encoding.js'
+import { ML_DSA, type MlDsaKind, SLH_DSA, type SlhDsaKind, verifyEd448, verifyPq } from './crypto-pq-algorithms.js'
+import type { PqKey } from './crypto-pq-encoding.js'
 import { verifyRsa } from './crypto-rsa-signature.js'
 import { type DigestName, digestNamed } from './crypto-sign-digest.js'
 import { JobFailure } from './crypto-sign-failure.js'
@@ -180,8 +182,8 @@ const refuseKey = (api: string, what: string): Error => refuseShim(api, 'unimple
 
 // ---------------------------------------------------------------------------------------------------- the signature
 
-type Family = 'rsa' | 'ecdsa' | 'ed25519' | 'rsa-pss' | 'other'
-interface SignatureKind { family: Family, digest?: DigestName | 'unbuilt' }
+type Family = 'rsa' | 'ecdsa' | 'ed25519' | 'ed448' | 'pq' | 'rsa-pss' | 'other'
+interface SignatureKind { family: Family, digest?: DigestName | 'unbuilt', kind?: MlDsaKind | SlhDsaKind }
 
 /** The signature algorithms OpenSSL's table pairs with a digest and a key type, and verifies. Any other object identifier is a signature that does not verify. */
 const SIGNATURES = new Map<string, SignatureKind>([
@@ -200,9 +202,9 @@ const SIGNATURES = new Map<string, SignatureKind>([
   ['1.3.101.112', { family: 'ed25519' }],
   [OID.rsaPss, { family: 'rsa-pss' }],
   // Signatures OpenSSL checks with keys this build does not hold (Ed448, DSA, ML-DSA, SLH-DSA).
-  ['1.3.101.113', { family: 'other' }], ['1.2.840.10040.4.3', { family: 'other' }],
+  ['1.3.101.113', { family: 'ed448' }], ['1.2.840.10040.4.3', { family: 'other' }],
   ...[1, 2, 3, 4, 5, 6, 7, 8].map((last): [string, SignatureKind] => [`2.16.840.1.101.3.4.3.${last}`, { family: 'other' }]),
-  ...[17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31].map((last): [string, SignatureKind] => [`2.16.840.1.101.3.4.3.${last}`, { family: 'other' }])
+  ...[...Object.entries(ML_DSA), ...Object.entries(SLH_DSA)].map(([name, { oid }]): [string, SignatureKind] => [`2.16.840.1.101.3.4.${oid}`, { family: 'pq', kind: name as MlDsaKind | SlhDsaKind }])
 ])
 
 /** The digests an RSASSA-PSS parameter block names, by object identifier; the rest are digests OpenSSL has and this build does not compute. */
@@ -287,6 +289,8 @@ function verifySignature (spkac: Spkac, api: string): boolean {
         return verifyEcdsa(key, digestNamed(kind.digest!).hash(spkac.signed), spkac.signature, 'der')
       }
       case 'ed25519': return key.kind === 'ed25519' && verifyEd25519(key.publicKey, spkac.signed, spkac.signature)
+      case 'ed448': return key.kind === 'ed448' && verifyEd448(key.publicKey, spkac.signed, spkac.signature)
+      case 'pq': return key.kind === kind.kind && verifyPq(kind.kind!, (key as PqKey).publicKey, spkac.signed, spkac.signature)
       case 'rsa-pss': return verifyPss(key, spkac.signatureAlgorithm.parameters, spkac.signed, spkac.signature, api)
       default: return false
     }

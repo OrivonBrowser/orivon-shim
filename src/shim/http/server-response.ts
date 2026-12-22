@@ -26,7 +26,7 @@ export class ServerResponse extends OutgoingMessage {
     this.sendDate = true
     if (req.method === 'HEAD') this._hasBody = false
     // An HTTP/1.0 client is answered in HTTP/1.1 syntax, but only chunked when it says it can take it.
-    if (req.httpVersionMajor < 1 || (req.httpVersionMajor === 1 && req.httpVersionMinor < 1)) {
+    if (req.httpVersionMajor < 1 || req.httpVersionMinor < 1) {
       this.useChunkedEncodingByDefault = CODING_CHUNKED.test(String(req.headers.te ?? ''))
       this.shouldKeepAlive = false
     }

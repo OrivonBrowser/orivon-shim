@@ -1,8 +1,9 @@
 // Node's Buffer, put on the `buffer` package's class: every static and prototype method of Node 24's `lib/buffer.js`,
 // with its argument checks, its error codes and messages, the 8 KiB allocation pool, the seven encodings (base64url
 // among them) and the `<encoding>Slice` and `<encoding>Write` methods. The package keeps the parts that make it
-// the class pages already hold (`_isBuffer`, `isBuffer`, `TYPED_ARRAY_SUPPORT`, the call form `Buffer(...)`), so an
-// instance made before this ran, in a page or a frame, is the same kind of object as one made after.
+// the class pages already hold (`_isBuffer`, `isBuffer`, `TYPED_ARRAY_SUPPORT`) and its prototype, so an instance made
+// before this ran, in a page or a frame, is the same kind of object as one made after. The call form `Buffer(...)` is
+// buffer-call.ts's.
 //
 // Portions follow Node.js's lib/buffer.js, MIT licence, Copyright Joyent, Inc. and other Node contributors. What Node
 // takes from its native binding (the search, the compare, the fill, the copy) is plain JavaScript here.
@@ -13,7 +14,9 @@ import {
   unknownEncoding, validateArray, validateBuffer, validateInteger, validateNumber, validateString
 } from './buffer-errors.js'
 import { installNumberMethods, named } from './buffer-numbers.js'
+import { mirrorStatics, nodeBufferClass } from './buffer-call.js'
 import { markAsUntransferable } from '../untransferable.js'
+import { codedError } from '../node-errors.js'
 
 /** What `buffer.constants.MAX_LENGTH` and `kMaxLength` read: 2^53 - 1, as Node 24's. */
 export const K_MAX_LENGTH = 9007199254740991
@@ -206,6 +209,31 @@ function normalizeEncoding (value: unknown): Encoding | undefined {
   return typeof value === 'string' ? encodingOf(value) : undefined
 }
 
+/** The length of the string `count` bytes read as under `encoding`, where the bytes settle it: UTF-8's is at most `count`. */
+function textLength (count: number, encoding: Encoding): number {
+  switch (encoding) {
+    case 'ucs2': return count >> 1
+    case 'hex': return count * 2
+    case 'base64': return Math.ceil(count / 3) * 4
+    case 'base64url': return Math.ceil(count * 4 / 3)
+    default: return count
+  }
+}
+
+const stringTooLong = (): Error => codedError(Error, 'ERR_STRING_TOO_LONG', `Cannot create a string longer than 0x${K_STRING_MAX_LENGTH.toString(16)} characters`)
+
+function decodeString (bytes: Uint8Array, encoding: Encoding, start: number, end: number): string {
+  const length = textLength(end - start, encoding)
+  if (length <= K_STRING_MAX_LENGTH) return decodeBytes(bytes, encoding, start, end)
+  if (encoding !== 'utf8') throw stringTooLong()
+  // More bytes than the longest string may still decode to a string that fits.
+  try {
+    return decodeBytes(bytes, encoding, start, end)
+  } catch {
+    throw stringTooLong()
+  }
+}
+
 function sliceMethod (encoding: Encoding): AnyFunction {
   return named(function (this: unknown, ...[start, end]: unknown[]): string {
     if (!ArrayBuffer.isView(this)) throw notABuffer()
@@ -215,7 +243,7 @@ function sliceMethod (encoding: Encoding): AnyFunction {
     let to = parseIndex(end, bytes.length)
     if (to < from) to = from
     if (to > bytes.length) throw indexOutOfRange()
-    return decodeBytes(bytes, encoding, from, to)
+    return decodeString(bytes, encoding, from, to)
   }, SLICE_NAMES[encoding])
 }
 
@@ -240,8 +268,9 @@ function writeMethod (encoding: Encoding): AnyFunction {
 }
 
 /** Puts Node's Buffer on `BufferClass` and its prototype. Once for each class: a second call does nothing. */
-export function installNodeBuffer (BufferClass: BufferClassLike): void {
-  if (installed.has(BufferClass)) return
+export function installNodeBuffer (PackageClass: BufferClassLike): BufferClassLike {
+  const BufferClass = nodeBufferClass(PackageClass)
+  if (installed.has(BufferClass)) return BufferClass
   installed.add(BufferClass)
   const proto = BufferClass.prototype as Record<string | symbol, any>
 
@@ -853,4 +882,6 @@ export function installNodeBuffer (BufferClass: BufferClassLike): void {
   }
 
   installNumberMethods(proto)
+  if (BufferClass !== PackageClass) mirrorStatics(BufferClass, PackageClass)
+  return BufferClass
 }

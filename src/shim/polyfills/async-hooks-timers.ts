@@ -99,8 +99,7 @@ function nextTickWrapper (original: Fn, install: Install): Fn {
         emitDestroy(asyncId)
       }
     }
-    // The shim's own nextTick queues a microtask through the global: that one is the same tick, not a second resource.
-    const result = untracked(() => Reflect.apply(original, this, [run]))
+    const result = Reflect.apply(original, this, [run])
     emitInit(asyncId, 'TickObject', triggerId, tick)
     return result
   }

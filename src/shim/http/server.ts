@@ -36,6 +36,7 @@ export interface HttpServerOptions {
   connectionsCheckingInterval?: number
   requireHostHeader?: boolean
   maxHeaderSize?: number
+  joinDuplicateHeaders?: boolean
   noDelay?: boolean
   keepAlive?: boolean
   keepAliveInitialDelay?: number
@@ -54,6 +55,7 @@ export class Server extends NetServer implements HttpServerHost {
   requestTimeout: number
   requireHostHeader: boolean
   maxHeaderSize: number
+  joinDuplicateHeaders: boolean
   /** Stored, never read: this server has no periodic sweep to pace, and it applies no header-count or request-count limit. */
   connectionsCheckingInterval: number
   maxHeadersCount: number | null = null
@@ -84,6 +86,7 @@ export class Server extends NetServer implements HttpServerHost {
     this.connectionsCheckingInterval = options.connectionsCheckingInterval ?? 30000
     this.requireHostHeader = options.requireHostHeader ?? true
     this.maxHeaderSize = options.maxHeaderSize ?? MAX_HEADER_SIZE
+    this.joinDuplicateHeaders = options.joinDuplicateHeaders === true
     this.requestClasses = { IncomingMessage: options.IncomingMessage ?? IncomingMessage, ServerResponse: options.ServerResponse ?? ServerResponse }
     this[kUniqueHeaders] = parseUniqueHeadersOption(options.uniqueHeaders)
     // A secure server serves what 'secureConnection' delivers: the handshake is done by then.

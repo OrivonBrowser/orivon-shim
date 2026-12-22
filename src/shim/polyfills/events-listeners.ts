@@ -13,8 +13,10 @@ import { invalidArgType, isEventTarget, validateNumber } from './events-validate
 export const kMaxEventTargetListeners = Symbol('events.maxEventTargetListeners')
 export const kMaxEventTargetListenersWarned = Symbol('events.maxEventTargetListenersWarned')
 
+const LISTENERS_SLOT: unique symbol = Symbol.for('orivon.events.listeners') as never
+
 interface Counted { _maxListeners?: number | undefined, getMaxListeners: () => number }
-type Slots = Record<symbol, unknown>
+type Slots = Record<symbol, unknown> & { [LISTENERS_SLOT]?: (target: unknown, type: string | symbol) => unknown[] }
 
 /** The count an emitter tolerates: its own, else the default shared by every emitter. */
 function maxOf (that: Counted): number {
@@ -27,7 +29,8 @@ export function getEventListeners (emitterOrTarget: unknown, type: string | symb
   const target = emitterOrTarget as { listeners?: (type: string | symbol) => unknown[] }
   // First check if EventEmitter.
   if (typeof target.listeners === 'function') return target.listeners(type)
-  if (isEventTarget(emitterOrTarget)) return []
+  // A bundle whose code names `getEventListeners` records them from its start (event-target-listeners.ts).
+  if (isEventTarget(emitterOrTarget)) return (globalThis as unknown as Slots)[LISTENERS_SLOT]?.(emitterOrTarget, type) ?? []
   throw invalidArgType('emitter', ['EventEmitter', 'EventTarget'], emitterOrTarget)
 }
 

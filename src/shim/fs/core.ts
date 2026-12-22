@@ -209,6 +209,8 @@ async function writeAllTo (handle: NodeFileHandle, bytes: Uint8Array, signal: Ab
 export async function appendPrepared (path: PathLike | number | NodeFileHandle, request: AppendRequest): Promise<void> {
   if (request.signal?.aborted === true) throw abortError(request.signal)
   if (typeof path === 'number' || path instanceof NodeFileHandle) {
+    // A handle that is closed reads as descriptor -1, which Node's write refuses `EBADF`.
+    if (typeof path !== 'number' && path.fd === -1) throw fsError('EBADF', 'bad file descriptor', 'write')
     const handle = openedHandle(path, 'write')
     await writeAllTo(handle, request.bytes, request.signal)
     if (request.flush) await handle.sync()
@@ -413,10 +415,37 @@ export function pathIsDirectoryError (path: PathLike): Error {
   return Object.assign(error, { code: 'ERR_FS_EISDIR', info, errno: 21, syscall: 'rm', path: text })
 }
 
+/** The failures Node's `rm` asks again after. */
+const RETRIED = new Set(['EBUSY', 'EMFILE', 'ENFILE', 'ENOTEMPTY', 'EPERM'])
+
+/**
+ * Node's retry loop of `rm` and of a recursive `rmdir`: one of `RETRIED` is asked again `maxRetries` times, `retryDelay`
+ * milliseconds longer each time, and a target that is gone by then is a removal done. A tree is removed by one broker call, so
+ * the retries are of the whole removal, where Node counts them for each entry.
+ */
+async function withRetries (options: RemovalOptions, remove: () => Promise<void>): Promise<void> {
+  for (let retries = 0; ;) {
+    try {
+      await remove()
+      return
+    } catch (error) {
+      const { code } = error as { code?: string }
+      if (code !== undefined && RETRIED.has(code) && retries < options.maxRetries) {
+        retries++
+        await new Promise((resolve) => setTimeout(resolve, retries * options.retryDelay))
+      } else if (code === 'ENOENT' && retries > 0) {
+        return
+      } else {
+        throw error
+      }
+    }
+  }
+}
+
 /**
  * `rm`. `force` and `recursive` are Node's, not the broker's: `force` is applied here, by ignoring ENOENT, and never
  * forwarded. Without `recursive` Node looks first (`lstat`): a missing path fails `ENOENT` and a folder `ERR_FS_EISDIR`, and
- * so does this. `maxRetries` and `retryDelay` are checked and used by nothing: the broker's own limiter is asked again by `guarded`.
+ * so does this.
  */
 export async function doRm (path: PathLike, opts: unknown): Promise<void> {
   const options: RemovalOptions = removalOptions(opts, true)
@@ -433,9 +462,11 @@ export async function doRm (path: PathLike, opts: unknown): Promise<void> {
         : await guarded(async () => await getOrivon().fs.stat(confined), { syscall: 'lstat', path })
       if (stat.isDirectory) throw pathIsDirectoryError(path)
     }
-    if (picked !== undefined) await pickedRm(picked, brokerOpts)
-    // Node's rm reports a missing path from the lstat it makes first.
-    else await guarded(async () => { await getOrivon().fs.rm(confined, brokerOpts) }, { syscall: 'lstat', path })
+    await withRetries(options, async () => {
+      if (picked !== undefined) await pickedRm(picked, brokerOpts)
+      // Node's rm reports a missing path from the lstat it makes first.
+      else await guarded(async () => { await getOrivon().fs.rm(confined, brokerOpts) }, { syscall: 'lstat', path })
+    })
   } catch (error) {
     if (options.force && (error as { code?: string }).code === 'ENOENT') return
     throw error
@@ -472,7 +503,12 @@ export async function doRmdir (path: PathLike, opts: unknown, viaPromise = false
   const options = removalOptions(opts, false)
   if (options.recursive) warnRecursiveRmdir()
   const picked = pickedTarget(path, 'rmdir')
-  if (picked !== undefined) { await pickedRmdir(picked, options); return }
+  if (picked !== undefined) {
+    // Only a recursive removal is asked again, as in Node.
+    if (options.recursive) await withRetries(options, async () => { await pickedRmdir(picked, options) })
+    else await pickedRmdir(picked, options)
+    return
+  }
   const confined = await confine(path, 'rmdir', false)
   if (isRootPath(confined)) rootNotRemovableError('rmdir')
   const call = { syscall: 'rmdir', path }
@@ -480,7 +516,7 @@ export async function doRmdir (path: PathLike, opts: unknown, viaPromise = false
     // Node looks before it removes a tree: a missing path is ENOENT (an `lstat`, or a `stat` for the promise form), a file ENOTDIR.
     const found = await guarded(async () => await getOrivon().fs.stat(confined), { syscall: viaPromise ? 'stat' : 'lstat', path })
     if (!found.isDirectory) throw fsError('ENOTDIR', 'not a directory', 'rmdir', pathText(path))
-    await guarded(async () => { await getOrivon().fs.rm(confined, { recursive: true }) }, call)
+    await withRetries(options, async () => { await guarded(async () => { await getOrivon().fs.rm(confined, { recursive: true }) }, call) })
     dropTimesUnder(confined)
     await forgetLinksUnder(confined)
     announce(confined, 'rename')

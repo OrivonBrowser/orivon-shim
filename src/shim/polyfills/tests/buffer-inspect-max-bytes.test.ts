@@ -41,7 +41,7 @@ async function moduleOver (order: 'tab' | 'frame'): Promise<{ PageClass: BufferC
   const installer = await import('../buffer-node.js')
   if (order === 'frame') installer.installNodeBuffer(PageClass as unknown as Parameters<typeof installer.installNodeBuffer>[0])
   const loaded = await import('../buffer.js')
-  expect(loaded.Buffer).toBe(PageClass)
+  expect(loaded.Buffer.prototype).toBe(PageClass.prototype)
   return { PageClass, setting: loaded.default as unknown as { INSPECT_MAX_BYTES: number } }
 }
 

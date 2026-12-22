@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { forgetLlhttpEngine, refuseSynchronousStart } from '../../llhttp/engine.js'
 import { HttpResponseParser, concatBytes, type ParsedResponseHead } from '../parser.js'
 
 const enc = new TextEncoder()
@@ -142,7 +143,7 @@ describe('HttpResponseParser -- unbounded line guard', () => {
     for (let i = 0; i < 12 && h.errors.length === 0; i++) h.parser.write(junk)
 
     expect(h.errors).toHaveLength(1)
-    expect(h.errors[0]?.message).toMatch(/chunk size line exceeded/)
+    expect(h.errors[0]?.message).toBe('Parse Error: Chunk size overflow')
     expect(h.complete).toBe(0)
 
     // The parser is done; further bytes are dropped rather than reopening it.
@@ -158,7 +159,7 @@ describe('HttpResponseParser -- unbounded line guard', () => {
     for (let i = 0; i < 60 && h.errors.length === 0; i++) h.parser.write(junk)
 
     expect(h.errors).toHaveLength(1)
-    expect(h.errors[0]?.message).toMatch(/trailer section exceeded/)
+    expect(h.errors[0]?.message).toBe('Parse Error: Header overflow')
     expect(h.complete).toBe(0)
   })
 
@@ -224,10 +225,10 @@ describe('HttpResponseParser -- no-body responses', () => {
   })
 })
 
-describe('HttpResponseParser -- MAX_HEAD_BYTES is measured against the head, not the whole buffer', () => {
-  it('does not fail a small head sharing one write() with a body over 32 KiB', () => {
+describe('HttpResponseParser -- the header size is measured against the head, not the whole buffer', () => {
+  it('does not fail a small head sharing one write() with a body over the header size', () => {
     const h = makeParser()
-    const body = 'x'.repeat(40 * 1024) // well over MAX_HEAD_BYTES (32 KiB)
+    const body = 'x'.repeat(40 * 1024) // well over the 16 KiB of a head
     const wire = `HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\n\r\n${body}`
     h.parser.write(enc.encode(wire))
 
@@ -238,10 +239,10 @@ describe('HttpResponseParser -- MAX_HEAD_BYTES is measured against the head, not
 
   it('still fails when the head itself, not the body, exceeds the cap with no terminator', () => {
     const h = makeParser()
-    // No CRLFCRLF anywhere in this chunk -- an ever-growing, unterminated head.
+    // No blank line anywhere in this chunk -- an ever-growing, unterminated head.
     h.parser.write(enc.encode('HTTP/1.1 200 OK\r\n' + 'X-Pad: '.repeat(6000)))
     expect(h.errors).toHaveLength(1)
-    expect(h.errors[0]?.message).toMatch(/exceeded 32768 bytes/)
+    expect(h.errors[0]?.message).toBe('Parse Error: Header overflow')
   })
 })
 
@@ -376,5 +377,20 @@ describe('HttpResponseParser -- information and upgrade callbacks', () => {
     eof.parser.write(enc.encode('HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\npart'))
     eof.parser.end()
     expect((eof.errors[0] as Error & { code?: string }).code).toBe('HPE_PREMATURE_EOF')
+  })
+})
+
+describe('HttpResponseParser -- a host that will not compile the engine at once', () => {
+  it('fails the message by the engine\'s own name for it, and throws nothing', () => {
+    forgetLlhttpEngine()
+    refuseSynchronousStart(true)
+    try {
+      const h = makeParser()
+      h.parser.write(enc.encode('HTTP/1.1 200 OK\r\n\r\n'))
+      expect(h.errors.map((error) => error.message)).toEqual([expect.stringContaining('refuses to compile it synchronously')])
+      expect(h.parser.finished).toBe(true)
+    } finally {
+      forgetLlhttpEngine()
+    }
   })
 })

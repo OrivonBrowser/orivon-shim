@@ -527,7 +527,7 @@ function checkAborted (signal: AbortSignal | undefined): void {
 }
 
 /** Node's `isCustomIterable`: something `for await` takes, that is not a string or a view (those are written whole). */
-function isCustomIterable (value: unknown): boolean {
+export function isCustomIterable (value: unknown): boolean {
   if (value === null || value === undefined || typeof value === 'string' || ArrayBuffer.isView(value)) return false
   const source = value as { [Symbol.iterator]?: unknown, [Symbol.asyncIterator]?: unknown }
   return typeof source[Symbol.iterator] === 'function' || typeof source[Symbol.asyncIterator] === 'function'

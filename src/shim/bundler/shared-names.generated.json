@@ -1,7 +1,6 @@
 {
   "read": {
-    "child_process": ["_forkChild"],
-    "util/types": ["isKeyObject"]
+    "child_process": ["_forkChild"]
   },
   "none": {
 
