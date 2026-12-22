@@ -89,8 +89,7 @@ async function nodeTables (specifiers: readonly string[]): Promise<Record<string
   const program = `${WALK}
 const out = {}
 for (const specifier of ${JSON.stringify(specifiers)}) out[specifier] = walk(process.getBuiltinModule('node:' + specifier))
-process.stdout.write(JSON.stringify(out))
-process.exit(0)
+process.stdout.write(JSON.stringify(out), () => process.exit(0))
 `
   const { stdout } = await run(process.execPath, ['--no-warnings', '--input-type=commonjs', '-e', program], { maxBuffer: 1 << 26 })
   return JSON.parse(stdout) as Record<string, Table>
@@ -175,13 +174,32 @@ function differences (module: string, mode: Mode, shim: Table, node: Table): str
 const SPECIFIERS = SHIM_MODULE_MAP.map((entry) => entry.specifier)
 const WITH_NODE = SPECIFIERS.filter((specifier) => process.getBuiltinModule(`node:${specifier}`) !== undefined)
 
+/**
+ * Names Node gives differently on another system than Linux, whose answers the shim gives: on such a host Node's name at
+ * that path is read as Linux's. Node on Windows names `fs.promises.watch` `watch`; on Linux it is `_watch`.
+ */
+const LINUX_NAMES: ReadonlyArray<{ readonly module: string, readonly path: string, readonly name: string }> = [
+  { module: 'fs', path: 'promises.watch', name: '_watch' },
+  { module: 'fs/promises', path: 'watch', name: '_watch' }
+]
+
+/** `tables` with each of `LINUX_NAMES` read as Linux's where the host is another system. */
+function asOnLinux (tables: Record<string, Table>): Record<string, Table> {
+  if (process.platform === 'linux') return tables
+  for (const { module, path, name } of LINUX_NAMES) {
+    const entries = tables[module]?.[path]
+    if (entries !== undefined) tables[module]![path] = entries.map(([, ref]): Found => [name, ref])
+  }
+  return tables
+}
+
 let dir: string
 let node: Record<string, Table>
 const shim = new Map<string, Promise<Table>>()
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'orivon-bundled-names-'))
-  node = await nodeTables(WITH_NODE)
+  node = asOnLinux(await nodeTables(WITH_NODE))
   const jobs = MODES.flatMap((mode) => WITH_NODE.map((specifier) => ({ mode, specifier })))
   await pool(jobs, 4, async ({ mode, specifier }) => {
     const pending = shimTable(dir, specifier, mode)
