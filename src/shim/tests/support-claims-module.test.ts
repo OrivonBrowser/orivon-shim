@@ -6,6 +6,7 @@
 
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import type { SupportTable, SupportTableRow } from '../support-table.js'
@@ -65,7 +66,8 @@ describe('the stack frames of a loaded file beside Node\'s', () => {
 
   it('name the file by its file: URL and the function eval where Node names the path and <anonymous>, and count the wrapper head on line 1', () => {
     const [shim, node] = both({ 'f.js': 'exports.stack = new Error("e").stack\n' })
-    expect(frame(node)).toBe(`at Object.<anonymous> (${node.root}/f.js:1:17)`)
+    // Node names the path as the host writes it: with a backslash on Windows.
+    expect(frame(node)).toBe(`at Object.<anonymous> (${join(node.root, 'f.js')}:1:17)`)
     expect(shim.Module.wrapper[0]).toHaveLength(62)
     expect(frame(shim)).toBe(`at Object.eval (file://${shim.root}/f.js:1:${17 + 62})`)
   })

@@ -45,6 +45,19 @@ async function play (rig: Rig, log: (...entry: unknown[]) => void, steps: Step[]
 const terminal = (options: Record<string, unknown> = {}, columns: number | undefined = 80): { options: Record<string, unknown>, columns?: number } =>
   columns === undefined ? { options: { terminal: true, ...options } } : { options: { terminal: true, ...options }, columns }
 
+/** `process.platform` and `process.kill` as given for the length of `run`. */
+async function withProcess (platform: string, kill: unknown, run: () => Promise<void>): Promise<void> {
+  const original = { platform: Object.getOwnPropertyDescriptor(process, 'platform')!, kill: Object.getOwnPropertyDescriptor(process, 'kill')! }
+  Object.defineProperty(process, 'platform', { configurable: true, enumerable: true, writable: true, value: platform })
+  Object.defineProperty(process, 'kill', { configurable: true, enumerable: true, writable: true, value: kill })
+  try { await run() } finally {
+    // orivon:locked-global -- puts back the descriptors process.platform and process.kill had, a test's own process and not a page's global
+    Object.defineProperty(process, 'platform', original.platform)
+    // orivon:locked-global -- puts back the descriptors process.platform and process.kill had, a test's own process and not a page's global
+    Object.defineProperty(process, 'kill', original.kill)
+  }
+}
+
 const lines = (transcript: unknown[]): unknown[] => transcript.filter((entry) => Array.isArray(entry) && entry[0] === 'event' && entry[1] === 'line').map((entry) => (entry as unknown[])[2])
 
 describe('typing in terminal mode', () => {
@@ -296,11 +309,16 @@ describe('what the interface does with the input and signals', () => {
     expect(transcript).toContainEqual(['closed', true])
   })
 
+  // Both interfaces read `process.platform`: Node's own on a Windows host would answer `win32` and do nothing on ctrl-z, where a
+  // page's `process` is Linux's, so the process is Linux's for the length of the case.
   it('emits SIGTSTP when it has a listener, on ctrl-z', async () => {
-    const transcript = await same(async (rigFor, log) => {
-      const rig = rigFor(terminal())
-      rig.listen('SIGTSTP')
-      await play(rig, log, ['a', KEY.ctrl('z'), 'b'])
+    let transcript: unknown[] = []
+    await withProcess('linux', process.kill, async () => {
+      transcript = await same(async (rigFor, log) => {
+        const rig = rigFor(terminal())
+        rig.listen('SIGTSTP')
+        await play(rig, log, ['a', KEY.ctrl('z'), 'b'])
+      })
     })
     expect(transcript).toContainEqual(['event', 'SIGTSTP'])
   })
@@ -313,19 +331,6 @@ describe('what the interface does with the input and signals', () => {
     ['readline', nodeReadline as unknown as Readline, shimReadline as unknown as Readline],
     ['readline/promises', nodePromises as unknown as Readline, shimPromises as unknown as Readline]
   ])('ctrl-z with no SIGTSTP listener, in %s', (_name, nodeImpl, shimImpl) => {
-    /** `process.platform` and `process.kill` as given for the length of `run`. */
-    async function withProcess (platform: string, kill: unknown, run: () => Promise<void>): Promise<void> {
-      const original = { platform: Object.getOwnPropertyDescriptor(process, 'platform')!, kill: Object.getOwnPropertyDescriptor(process, 'kill')! }
-      Object.defineProperty(process, 'platform', { configurable: true, enumerable: true, writable: true, value: platform })
-      Object.defineProperty(process, 'kill', { configurable: true, enumerable: true, writable: true, value: kill })
-      try { await run() } finally {
-        // orivon:locked-global -- puts back the descriptors process.platform and process.kill had, a test's own process and not a page's global
-        Object.defineProperty(process, 'platform', original.platform)
-        // orivon:locked-global -- puts back the descriptors process.platform and process.kill had, a test's own process and not a page's global
-        Object.defineProperty(process, 'kill', original.kill)
-      }
-    }
-
     /** Types into a terminal interface across three ctrl-z, and says what it did and what it left. */
     async function typeAcrossCtrlZ (impl: Readline, platform: string, kill: unknown): Promise<{ log: unknown[], line: string, cursor: number, raw: unknown[], killed: unknown[][], sigcont: number[], error?: string }> {
       const log: unknown[] = []

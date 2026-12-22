@@ -34,7 +34,7 @@ const decoder = new TextDecoder()
 
 type Sqlite3 = DatabaseState['sqlite3']
 
-function readArgument (sqlite3: Sqlite3, value: number, integers: IntegerArguments): FunctionValue {
+export function readArgument (sqlite3: Sqlite3, value: number, integers: IntegerArguments): FunctionValue {
   const { wasm } = sqlite3
   const { exports } = wasm
   switch (exports.sqlite3_value_type(value)) {
@@ -81,7 +81,7 @@ function resultError (sqlite3: Sqlite3, context: number, message: string): void 
   wasm.dealloc(copy)
 }
 
-function writeResult (sqlite3: Sqlite3, context: number, value: unknown, rules: ScalarFunction['rules']): void {
+export function writeResult (sqlite3: Sqlite3, context: number, value: unknown, rules: ScalarFunction['rules']): void {
   const { exports } = sqlite3.wasm
   if (value === null || value === undefined) exports.sqlite3_result_null(context)
   else if (typeof value === 'number') exports.sqlite3_result_double(context, value)

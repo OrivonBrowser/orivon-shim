@@ -7,6 +7,12 @@ of calling JavaScript (`wasm32-wasip1`), and `node-wasi.ts`, Node's `WASI` class
 never authority ([`ADR-0040`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0040-native-shaped-node-features-run-as-webassembly.md)).
 Durable: it depends on no Electron API, only on JSPI, which Chromium ships from version 137.
 
+`support.json` is the table of what works, function by function, for a program built with WASIX, which imports
+preview1 and 93 functions of its own (`wasix_32v1`). This host has none of those, and the C library of WASIX puts
+eight of them in every program, so no WASIX program starts here; the preview1 rows hold for any `wasm32-wasip1`
+program. `wasix-functions.json` is the recorded list, and `tests/support.test.ts` fails when the table, the list and
+the host disagree: a function added to the host needs its row changed.
+
 **What it depends on.** [`../../contracts/`](../../contracts/), and within the shim
 `fs/paths.ts` and `fs/root.ts` (so a Node program and a WASI program in one app see the same
 files), `orivon-global.ts`, `node-errors.ts`, `errors.ts`, `warn-once.ts` and

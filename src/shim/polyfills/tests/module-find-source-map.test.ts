@@ -3,13 +3,14 @@
 // reads them through a fake `orivon.fs`, and `observeSourceMap` stands in for the loader that is about to evaluate each.
 
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Script } from 'node:vm'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
+import { itBesideNode } from '../../tests/support/module-sides.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
@@ -67,7 +68,8 @@ const QUERIES: string[] = [
   'node:fs', 'fs', '', 'file://%', 'foo://bar', '{base}/missing-file.js', '{base}/node_modules/dep/index.js'
 ]
 
-const directory = mkdtempSync(join(tmpdir(), 'shim-find-source-map-'))
+// The folder's real path: Node names a file it loaded by its real path (a macOS temporary folder is a link, /var to /private/var).
+const directory = realpathSync(mkdtempSync(join(tmpdir(), 'shim-find-source-map-')))
 afterAll(() => { rmSync(directory, { recursive: true, force: true }) })
 for (const [name, text] of Object.entries(FIXTURES)) {
   mkdirSync(dirname(join(directory, name)), { recursive: true })
@@ -143,7 +145,8 @@ async function shimRun (mode: Mode): Promise<Run> {
 }
 
 describe('findSourceMap answers as Node does for the files the loader ran', () => {
-  it.each(['on', 'nodeModules', 'late', 'off after'] as Mode[])('support %s: every file, every way of asking', async (mode) => {
+  // Not on Windows: Node's own answer names the sources as `file:///C:/` URLs with the `~` of a short name escaped (module-sides.ts, `itBesideNode`).
+  itBesideNode.each(['on', 'nodeModules', 'late', 'off after'] as Mode[])('support %s: every file, every way of asking', async (mode) => {
     const node = nodeRun(mode)
     const shim = await shimRun(mode)
     expect(shim.threw).toStrictEqual(node.threw)
