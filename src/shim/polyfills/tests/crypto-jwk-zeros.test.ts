@@ -12,6 +12,7 @@ const padded = (jwk: Record<string, unknown>): Record<string, string> =>
   Object.fromEntries(Object.entries(jwk).map(([name, value]) => [name, MEMBERS.includes(name) ? pad(value as string) : value as string]))
 
 const pair = generateKeyPairSync('rsa', { modulusLength: 2048 })
+const jwkOf = (key: unknown): unknown => (key as { export: (options: { format: 'jwk' }) => unknown }).export({ format: 'jwk' })
 const exported = { public: pair.publicKey.export({ format: 'jwk' }), private: pair.privateKey.export({ format: 'jwk' }) }
 const given = { public: padded(exported.public), private: padded(exported.private) }
 
@@ -19,8 +20,8 @@ afterEach(() => { vi.restoreAllMocks() })
 
 describe('a JWK RSA number with leading zero bytes', () => {
   it('is read by createPublicKey and createPrivateKey as Node reads it', () => {
-    expect(createPublicKey({ key: given.public, format: 'jwk' }).export({ format: 'jwk' })).toEqual(nodePublic({ key: given.public, format: 'jwk' }).export({ format: 'jwk' }))
-    expect(createPrivateKey({ key: given.private, format: 'jwk' }).export({ format: 'jwk' })).toEqual(nodePrivate({ key: given.private, format: 'jwk' }).export({ format: 'jwk' }))
+    expect(jwkOf(createPublicKey({ key: given.public, format: 'jwk' }))).toEqual(nodePublic({ key: given.public, format: 'jwk' }).export({ format: 'jwk' }))
+    expect(jwkOf(createPrivateKey({ key: given.private, format: 'jwk' }))).toEqual(nodePrivate({ key: given.private, format: 'jwk' }).export({ format: 'jwk' }))
   })
 
   it.each(['public', 'private'] as const)('reaches the platform stripped when subtle imports a %s key', async (kind) => {
@@ -29,7 +30,7 @@ describe('a JWK RSA number with leading zero bytes', () => {
     const real = webcrypto.subtle.importKey.bind(webcrypto.subtle)
     const handed: Array<Record<string, string>> = []
     vi.spyOn(globalThis.crypto.subtle, 'importKey').mockImplementation((async (...args: Parameters<typeof real>) => {
-      if (args[0] === 'jwk') handed.push(args[1] as unknown as Record<string, string>)
+      if ((args[0] as string) === 'jwk') handed.push(args[1] as unknown as Record<string, string>)
       return await real(...args)
     }) as never)
     const input = { ...given[kind] }

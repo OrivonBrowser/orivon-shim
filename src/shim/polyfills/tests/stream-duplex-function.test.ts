@@ -1,9 +1,14 @@
 // `Duplex.from(fn)` and `compose(fn)` where the function answers a stream, beside Node: each case runs on `node:stream`
 // and on the page's `stream`, and the two give the same chunks.
 
-import { PassThrough as NodePassThrough, Transform as NodeTransform, Duplex as NodeDuplex, compose as nodeCompose } from 'node:stream'
+import * as nodeStream from 'node:stream'
 import { describe, expect, it } from 'vitest'
 import { Duplex, PassThrough, Transform, compose } from '../stream.js'
+
+const { PassThrough: NodePassThrough, Transform: NodeTransform, Duplex: NodeDuplex } = nodeStream
+// The types leave `compose` out of `node:stream`.
+const nodeCompose = (nodeStream as unknown as { compose: unknown }).compose
+type NodeDuplex = nodeStream.Duplex
 
 interface Streams {
   readonly Duplex: { from: (body: never) => unknown }
