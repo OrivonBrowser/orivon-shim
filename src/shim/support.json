@@ -2991,8 +2991,8 @@
         {
           "level": "partial",
           "members": ["receiveMessageOnPort"],
-          "note": "Reads what has reached the port: a message posted from this realm at once, one from another thread only after the caller returns to its event loop, and from a port that crossed a realm only once a first call has started the reading, so a thread that waits in `Atomics.wait` and then reads a message another thread posted finds none.",
-          "report": "a message from another thread arrives after a wait",
+          "note": "Reads what has reached the port. Where the site is cross-origin isolated, what another thread posted is read at once, also by a thread that waits in `Atomics.wait` and never returns to its event loop. A message that holds a port, a `Blob`, shared memory or anything else `v8.serialize` cannot hold, or that transfers more than `ArrayBuffer`s, is read only after the caller returns to its event loop, and so are the messages behind it; where the site is not isolated, so is every message from another thread. The page's main thread cannot wait: `Atomics.wait` throws there.",
+          "report": "some messages from a thread arrive only after a wait ends",
           "absent": false
         },
         {

@@ -10,7 +10,7 @@ import { Worker } from '../child-process/thread.js'
 import { markAsUncloneable, refuseUncloneable } from '../uncloneable.js'
 import { isMarkedAsUntransferable, markAsUntransferable } from '../untransferable.js'
 import { environmentDataOf } from '../worker/environment-data.js'
-import { NodeMessagePort, createMessageChannel, receiveMessageOnPort, wrapPort } from '../worker/node-port.js'
+import { NodeMessagePort, createMessageChannel, enableSynchronousPorts, receiveMessageOnPort, wrapPort } from '../worker/node-port.js'
 import { wrapPortsDeep } from '../worker/deep-ports.js'
 import type { ThreadResourceLimits } from '../worker/protocol.js'
 import { createPostMessageToThread, installRootRouter } from '../worker/thread-messages.js'
@@ -26,6 +26,9 @@ const deferred = registered?.deferPorts === true
 // This copy of the package is the one the thread's code runs on: every port the runtime hands it is wrapped by this
 // copy's node-port.ts, so `parentPort` is this `MessagePort`. The first copy to load decides; a thread has no more.
 if (registered !== undefined && !deferred) registered.ports ??= { wrapPort, wrapPortsDeep }
+// A realm that has this module can ask for a message while its thread is blocked: its ports take shared memory with them
+// (../worker/port-mailbox.ts), set before any port is made or read.
+enableSynchronousPorts()
 
 export { Worker }
 export const threadId = registered?.threadId ?? 0
