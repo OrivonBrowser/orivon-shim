@@ -72,7 +72,7 @@ function serialize (message: unknown, serialization: ForkStart['serialization'])
  * caller's own ref counts as still open (an IPC channel for a fork, a ref'd
  * parentPort listener for a thread).
  */
-export function setupChildProcess (scope: ForkScope, parent: ParentChannel, start: { type: 'fork' | 'thread', argv: readonly string[], env: Readonly<Record<string, string>>, cwd: string, orivon: MessagePort }): ChildProcessSetup {
+export function setupChildProcess (scope: ForkScope, parent: ParentChannel, start: { type: 'fork' | 'thread', argv: readonly string[], env: Readonly<Record<string, string>>, cwd: string, pid?: number, ppid?: number, orivon: MessagePort }): ChildProcessSetup {
   // The runtime installed these before its polyfills loaded (early-globals.ts); a test scope has none yet.
   if (scope.process === undefined) installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }, scope)
   const proc = scope.process as BaseProcess
@@ -105,10 +105,11 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
     const bytes = typeof chunk === 'string' ? new TextEncoder().encode(chunk) : new Uint8Array(chunk as ArrayBufferLike)
     parent.post({ type: 'output', stream, data: bytes.slice() })
     const done = typeof encodingOrCallback === 'function' ? encodingOrCallback : callback
-    if (typeof done === 'function') queueMicrotask(done as () => void)
+    if (typeof done === 'function') proc.nextTick(done as () => void)
     return true
   }
 
+  if (start.pid !== undefined) Object.assign(proc, { pid: start.pid, ppid: start.ppid })
   proc.argv = [...start.argv]
   proc.env = { ...start.env }
   proc.stdout.write = write('stdout') as typeof proc.stdout.write
@@ -205,19 +206,19 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
     const callback = [handle, options, done].find((arg): arg is SendCallback => typeof arg === 'function')
     if (!proc.connected) {
       const error = Object.assign(new Error('Channel closed'), { code: 'ERR_IPC_CHANNEL_CLOSED' })
-      if (callback === undefined) queueMicrotask(() => proc.emit('error', error))
-      else queueMicrotask(() => callback(error))
+      if (callback === undefined) proc.nextTick(() => proc.emit('error', error))
+      else proc.nextTick(() => callback(error))
       return false
     }
     parent.post({ type: 'ipc', message: serialize(message, start.serialization) })
-    if (callback !== undefined) queueMicrotask(() => callback(null))
+    if (callback !== undefined) proc.nextTick(() => callback(null))
     return true
   }
   proc.send = (message: unknown, handle?: unknown, options?: unknown, callback?: unknown): boolean => proc._send(message, handle, options, callback)
   const closeChannel = (): void => {
     if (!proc.connected) return
     proc.connected = false
-    queueMicrotask(() => { proc.emit('disconnect'); syncChannel() })
+    proc.nextTick(() => { proc.emit('disconnect'); syncChannel() })
   }
   proc._disconnect = () => {
     if (!proc.connected) return
@@ -254,7 +255,7 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
     if (register === undefined) continue
     ;(proc as unknown as Record<string, unknown>)[method] = (event: string, ...rest: unknown[]) => {
       const result = register.call(proc, event, ...rest)
-      if ((event === 'message' || event === 'internalMessage') && held !== undefined && !method.startsWith('remove') && method !== 'off') queueMicrotask(release)
+      if ((event === 'message' || event === 'internalMessage') && held !== undefined && !method.startsWith('remove') && method !== 'off') proc.nextTick(release)
       syncChannel()
       return result
     }

@@ -2521,15 +2521,15 @@
         {
           "level": "different",
           "members": ["nextTick"],
-          "note": "Runs as a microtask, in order with promise continuations. `nextTick(nonFunction)` reports its `TypeError` later, where Node throws at once.",
-          "report": "runs as a microtask, in order with promises",
+          "note": "Runs after the promise reactions already chained and before the shim's next event, as in Node, so a listener attached after `await` hears an event sent on the next tick. A page cannot ask when its microtask queue is empty: the tick waits 64 microtasks, so a chain of more reactions than that lets it in early. At the top level of a script the order is an ES module's (reactions first), and in an event the browser delivers itself (a DOM event, a message of a port it was given) the reactions the listener chains run before the tick.",
+          "report": "a promise chain longer than 64 reactions lets a tick in",
           "absent": false
         },
         {
           "level": "different",
           "members": ["emitWarning"],
-          "note": "The `'warning'` event comes in a microtask, in order with promise continuations, as `nextTick` does here: a continuation queued before the call runs before the listener, where Node, from a CommonJS script's top level, runs the listener first (an ES module runs the continuation first, as here). There is no once-per-code deduplication here, and none in Node's own `emitWarning` either: a warning with a code prints each time it is emitted.",
-          "report": "the event runs as a microtask, in order with promises",
+          "note": "The `'warning'` event comes on the next tick, ordered as `nextTick` is here: at the top level of a script a continuation queued before the call runs before the listener, where Node, from a CommonJS script, runs the listener first (an ES module runs the continuation first, as here). There is no once-per-code deduplication here, and none in Node's own `emitWarning` either: a warning with a code prints each time it is emitted.",
+          "report": "at a script's top level, promise reactions run first",
           "absent": false
         },
         {
@@ -2584,7 +2584,7 @@
         {
           "level": "different",
           "members": ["pid", "ppid", "execArgv", "execPath", "env"],
-          "note": "Fixed values: `pid` 1, `ppid` 0, `execArgv` empty, `execPath` an empty string, and `env` holding only `HOME`, `USERPROFILE`, `APPDATA`, `TMPDIR`, `TMP` and `TEMP`.",
+          "note": "`pid` is a number chosen at random for each tab, between 1000 and 4001000 (a forked child's is the one its parent holds, a thread's its parent's), `ppid` 1 (the parent's in a forked child), `execArgv` empty, `execPath` an empty string. `env` holds what a Linux login has: `HOME`, `USERPROFILE`, `APPDATA`, `TMPDIR`, `TMP`, `TEMP`, `PATH`, `USER`, `LOGNAME`, `SHELL`, `LANG` and `PWD`, and nothing of this device's.",
           "report": "answers a fixed value, not this device",
           "absent": false
         },
@@ -2640,7 +2640,7 @@
         {
           "level": "different",
           "members": ["kill", "_kill"],
-          "note": "Node's checks and errors (`ERR_INVALID_ARG_TYPE`, `ERR_UNKNOWN_SIGNAL`, `ESRCH`, `EINVAL`), signal 0 only asking whether the pid exists. Pid 1, the page itself, runs the signal's listeners later, as Node does; with none, a signal that ends a Node process ends the program: on a page that throws, in a forked child or a thread it ends the child with that signal and no `'exit'` event. A pid `child_process` handed out ends that child, whatever the signal (a Worker cannot handle one), and only in the realm that started it. No other pid exists, so `ESRCH`.",
+          "note": "Node's checks and errors (`ERR_INVALID_ARG_TYPE`, `ERR_UNKNOWN_SIGNAL`, `ESRCH`, `EINVAL`), signal 0 only asking whether the pid exists. The realm's own `pid` (and the group, 0) runs the signal's listeners later, as Node does; with none, a signal that ends a Node process ends the program: on a page that throws, in a forked child or a thread it ends the child with that signal and no `'exit'` event. A pid `child_process` handed out ends that child, whatever the signal (a Worker cannot handle one), and only in the realm that started it. Pid 1 is another user's, `EPERM`; no other pid exists, so `ESRCH`.",
           "report": "signals reach only this page's own children",
           "absent": false
         },
@@ -2689,7 +2689,7 @@
           "members": [
             "openStdin", "setUncaughtExceptionCaptureCallback", "hasUncaughtExceptionCaptureCallback"
           ],
-          "note": "`openStdin` resumes `process.stdin`, which ends at once on a page. On a page the capture callback takes what a `nextTick` or `setImmediate` callback throws, after the `'uncaughtExceptionMonitor'` event and in place of the `'uncaughtException'` listeners, as in Node; a timer callback's throw and an unhandled rejection reach the page's own handlers (window `error` and `unhandledrejection`), not the callback. A forked child or a thread routes uncaught errors and unhandled rejections to it too. An error the callback throws is reported to the page, where Node exits with code 7.",
+          "note": "`openStdin` resumes `process.stdin`, which ends at once on a page. An uncaught error (a tick, a timer, a DOM listener) reaches the capture callback, else the `'uncaughtException'` listeners, after `'uncaughtExceptionMonitor'`; a rejection nobody handled reaches `'unhandledRejection'`, else the same as an error, and `'rejectionHandled'` follows. A page listens to its own `error` and `unhandledrejection` only while the program listens, and what nothing takes is the page's to print: the page goes on, where Node exits. An error the callback throws is reported to the page, where Node exits with code 7.",
           "report": "an unhandled error is reported to the page, not fatal",
           "absent": false
         },
@@ -2740,7 +2740,7 @@
           "members": [
             "_debugEnd", "_debugProcess", "_getActiveHandles", "_getActiveRequests", "_tickCallback"
           ],
-          "note": "`_debugProcess` checks that it was given a pid and signals nothing, and `_debugEnd` does nothing: there is no inspector. `_getActiveHandles` and `_getActiveRequests` return the owners of what a module registered, as `getActiveResourcesInfo` does, and no timer. `_tickCallback` does nothing: the tick queue is the microtask queue, which a script cannot drain by hand.",
+          "note": "`_debugProcess` checks that it was given a pid and signals nothing, and `_debugEnd` does nothing: there is no inspector. `_getActiveHandles` and `_getActiveRequests` return the owners of what a module registered, as `getActiveResourcesInfo` does, and no timer. `_tickCallback` runs the queued ticks, where Node's also runs the microtasks, which a script cannot do.",
           "report": "no inspector, and only what the shim started",
           "absent": false
         },
@@ -2803,8 +2803,8 @@
         {
           "level": "different",
           "members": ["finalization"],
-          "note": "`register`, `registerBeforeExit` and `unregister` over `FinalizationRegistry` and the process's `'exit'` and `'beforeExit'` events. A tab that is closing fires neither, so nothing runs then.",
-          "report": "a closing tab runs none of the callbacks",
+          "note": "`register`, `registerBeforeExit` and `unregister` over `FinalizationRegistry` and the process's `'exit'` and `'beforeExit'` events. A tab that closes is a terminal that closes: the `'SIGHUP'` listeners run, synchronously, and `'exit'` with these callbacks only if one calls `process.exit`. A tab kept for the back button, or a browser that ends without telling the page, runs nothing.",
+          "report": "a closing tab sends SIGHUP, not exit",
           "absent": false
         },
         {
