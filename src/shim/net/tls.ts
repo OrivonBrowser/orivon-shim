@@ -612,6 +612,8 @@ export function checkServerArgument (value: unknown): void {
  */
 class TlsServer extends NetServer {
   private readonly secure: SecureListenerState
+  /** The `ALPNProtocols` option in its wire form, as Node's server holds it. */
+  declare ALPNProtocols?: Buffer
 
   constructor (optionsOrListener?: Record<string, unknown> | SecureConnectionListener, maybeListener?: SecureConnectionListener) {
     checkServerArgument(optionsOrListener)
@@ -623,6 +625,7 @@ class TlsServer extends NetServer {
     if (options.blockList) serverOptions.blockList = options.blockList
     super(secure.listen, serverOptions)
     this.secure = secure.state
+    if (options.ALPNProtocols) convertALPNProtocols(options.ALPNProtocols, this)
     if (typeof listener === 'function') this.on('secureConnection', listener)
   }
 

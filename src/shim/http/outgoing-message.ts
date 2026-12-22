@@ -252,7 +252,9 @@ class HttpOutgoingMessage extends adoptable(Stream) {
     for (const [name, value] of Array.isArray(headers) ? headers as ReadonlyArray<readonly [string, HeaderValue]> : Object.entries(headers as Record<string, HeaderValue>)) {
       validateHeaderName(name, 'Trailer name')
       validateHeaderValue(name, value)
-      for (const one of Array.isArray(value) ? value as string[] : [value]) trailer += `${name}: ${String(one)}\r\n`
+      // As Node: an array of several goes out one line each, unless `uniqueHeaders` names it.
+      if (Array.isArray(value) && value.length > 1 && this[kUniqueHeaders]?.has(name.toLowerCase()) !== true) for (const one of value as string[]) trailer += `${name}: ${String(one)}\r\n`
+      else trailer += `${name}: ${Array.isArray(value) ? (value as string[]).join('; ') : String(value)}\r\n`
     }
     this.trailer = trailer
   }
