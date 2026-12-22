@@ -33,6 +33,7 @@ import { ConnectAbandoned, ConnectFailure, dialResolved, planConnect, type Conne
 import { frameHere, fromEventLoop } from '../uncaught.js'
 import { connectLocal } from './local/endpoints.js'
 import { holdHandle } from './handle-ref.js'
+import { registerHandleClass } from './passable.js'
 
 export type NetDialFn = (opts: ConnectOptions) => Promise<TcpSocket>
 
@@ -524,3 +525,4 @@ export function createConnectFactory (dial: NetDialFn): (...args: readonly unkno
 
 // Node's name, whatever a bundler calls the class beside another module's.
 Object.defineProperty(Socket, 'name', { value: 'Socket' })
+registerHandleClass('net.Socket', Socket)

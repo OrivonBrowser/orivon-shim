@@ -31,6 +31,7 @@ import { fromEventLoop, queueFromEventLoop } from '../uncaught.js'
 import { isIP } from './isip.js'
 import { blockListOption, isBlocked, type AddressScreen } from './block-list-option.js'
 import { clusterListen, type SharedListen } from './cluster-hook.js'
+import { kAdopt, kRelease, kShare, registerHandleClass } from './passable.js'
 
 export type NetListenFn = (opts: { port: number, scope: BindScope }) => Promise<TcpServer>
 
@@ -73,6 +74,16 @@ export interface SecureAcceptFn {
 /** `blockList` is the server's own: the sockets it accepts take none (`SocketOptions.blockList`), as in Node. */
 export interface ServerOptions extends SocketOptions {
   [kSecureAccept]?: SecureAcceptFn
+  /** An accepted socket is paused before 'connection' sees it, so a program can pass it on with nothing read. */
+  pauseOnConnect?: boolean
+}
+
+/** A server's share with other processes (`child.send(message, server)`). */
+export interface ServerShare {
+  /** Gives a connection to another process when its turn has come; false leaves it to this server. */
+  offer: (handle: TcpSocket, listener: Listener, server: Server) => boolean
+  /** True while another process still accepts: `listener` is then theirs alone, and this server closes without it. */
+  keep: (listener: Listener) => boolean
 }
 
 interface ParsedListen {
@@ -183,6 +194,7 @@ export class Server extends EventEmitter implements ListenerOwner {
   /** Set by close(), until the next listen: the last connection to end then emits 'close'. */
   private closing = false
   private refed = true
+  declare [kShare]?: ServerShare
   /** Node's: whether an accepted socket keeps its writable side once its peer ended. */
   allowHalfOpen: boolean
   private readonly connections = new Set<Socket>()
@@ -296,6 +308,7 @@ export class Server extends EventEmitter implements ListenerOwner {
 
   accept (handle: TcpSocket): void {
     const listener = this.listener
+    if (listener !== null && this[kShare]?.offer(handle, listener, this) === true) return
     const secure = this.socketOptions[kSecureAccept]
     const options = { ...this.socketOptions, allowHalfOpen: this.allowHalfOpen }
     const socket = secure !== undefined ? secure.accept(handle, options) : Socket.fromAccepted(handle, options)
@@ -312,14 +325,24 @@ export class Server extends EventEmitter implements ListenerOwner {
     }
     this.connections.add(socket)
     listener?.track(socket)
-    socket.once('close', () => {
-      this.connections.delete(socket)
+    const gone = (): void => {
+      if (!this.connections.delete(socket)) return
       const released = listener?.untrack(socket)
       if (released !== undefined) this.released = released
       this.emitCloseIfDrained()
-    })
+    }
+    socket.once('close', gone)
+    Object.defineProperty(socket, kRelease, { value: gone, configurable: true })
+    if (this.socketOptions.pauseOnConnect === true) socket.pause()
     this.emit('connection', socket)
     secure?.announce(this, socket)
+  }
+
+  [kAdopt] (handle: TcpServer): void {
+    this.closing = false
+    this.listener = new Listener(handle, `passed:${handle.id}`, true)
+    this.listener.adopt(this)
+    holdHandle(handle, this.refed)
   }
 
   address (): { address: string, port: number, family: string } | null {
@@ -376,7 +399,7 @@ export class Server extends EventEmitter implements ListenerOwner {
     this.boundPath = undefined
     this.closing = true
     if (listener !== null) {
-      this.released = listener.leave()
+      this.released = this[kShare]?.keep(listener) === true ? Promise.resolve() : listener.leave()
     } else if (pending !== null) {
       pending.abandoned = true
       this.released = pending.answer.then(async (answered) => { await answered?.leave() }).catch(() => {})
@@ -408,3 +431,4 @@ export function createServerFactory (listenFn: NetListenFn): (...args: readonly 
 }
 
 Object.defineProperty(Server, 'name', { value: 'Server' })
+registerHandleClass('net.Server', Server)

@@ -23,7 +23,7 @@
 // app cannot reach.
 
 import { EventEmitter } from 'events'
-import type { SendRefusal, UdpSocket } from '../../contracts/handles.js'
+import type { Datagram, SendRefusal, UdpSocket } from '../../contracts/handles.js'
 import { LIMITS } from '../../contracts/limits.js'
 import { codedError, systemError, toNodeError } from '../node-errors.js'
 import { toBytes, toBytesJoined } from '../stream-bytes.js'
@@ -41,6 +41,7 @@ import { portReleased, releasingPort } from '../port-releases.js'
 import type { BindScope } from '../../contracts/index.js'
 import { fromEventLoop } from '../uncaught.js'
 import { holdHandle } from './handle-ref.js'
+import { kAdopt, kShare, registerHandleClass } from './passable.js'
 // One of the eight approved core-polyfill packages (module-map.ts) --
 // imported directly rather than relying on a global `Buffer`. bencode
 // (underneath bittorrent-dht) calls Buffer.isBuffer() on what a 'message'
@@ -128,6 +129,14 @@ function bindError (error: unknown, host: string | undefined, port: number): Ret
   return toNodeError(error, { syscall: 'bind', address: host ?? '0.0.0.0', port })
 }
 
+/** A datagram socket's share with other processes (`child.send(message, socket)`). */
+export interface DatagramShare {
+  /** Gives a datagram to another process when its turn has come; false leaves it to this socket. */
+  offer: (datagram: Datagram, socket: Socket) => boolean
+  /** True while another process still receives: `handle` is then closed by the share, not by this socket. */
+  keep: (handle: UdpSocket) => boolean
+}
+
 /** The bound handle of each socket, read by `refusalsOf` and by nothing an app can call. */
 const handles = new WeakMap<object, UdpSocket>()
 
@@ -160,6 +169,7 @@ export class Socket extends EventEmitter {
   private writer: WritableStreamDefaultWriter<{ data: Uint8Array, address: string, port: number, family: 'IPv4' | 'IPv6' }> | null = null
   private closing = false
   private refed = true
+  declare [kShare]?: DatagramShare
 
   constructor (bindFn: UdpBindFn, lookupFn: UdpLookupFn = defaultLookup) {
     super()
@@ -257,6 +267,7 @@ export class Socket extends EventEmitter {
         while (true) {
           const { done, value } = await reader.read()
           if (done) return
+          if (this[kShare]?.offer(value, this) === true) continue
           const rinfo: RemoteInfo = { address: value.address, port: value.port, family: value.family, size: value.data.length }
           // A 'message' listener that throws stops neither this loop nor the socket, as in Node.
           fromEventLoop(() => { this.emit('message', Buffer.from(value.data), rinfo) })
@@ -265,6 +276,15 @@ export class Socket extends EventEmitter {
         if (!this.closing) fromEventLoop(() => { this.emit('error', toNodeError(error)) })
       }
     })()
+  }
+
+  [kAdopt] (handle: UdpSocket): void {
+    this.handle = handle
+    this.bindPromise = Promise.resolve(handle)
+    handles.set(this, handle)
+    holdHandle(handle, this.refed)
+    this.writer = handle.writable.getWriter()
+    this._pumpMessages(handle)
   }
 
   send (...args: readonly unknown[]): void {
@@ -303,7 +323,7 @@ export class Socket extends EventEmitter {
     this.closing = true
     const handle = this.handle
     const pending = handle !== null
-      ? handle.close()
+      ? (this[kShare]?.keep(handle) === true ? Promise.resolve() : handle.close())
       : (this.bindPromise?.then(async (bound) => { await bound?.close() }) ?? Promise.resolve())
     const released = pending.catch(() => {})
     // A bind on this port in this realm waits until the broker has let it go.
@@ -357,3 +377,4 @@ export class Socket extends EventEmitter {
 installConnect(Socket)
 // Node's name, whatever a bundler calls the class beside `net`'s.
 Object.defineProperty(Socket, 'name', { value: 'Socket' })
+registerHandleClass('dgram.Socket', Socket)
