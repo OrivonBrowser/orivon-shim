@@ -12,6 +12,7 @@ import { Server as HttpServer, kListen, type HttpServerOptions, type RequestList
 import { kSecureAccept } from '../net/server.js'
 import { blockListOption } from '../net/block-list-option.js'
 import { secureListener } from '../net/tls.js'
+import { convertALPNProtocols } from '../net/tls-context.js'
 import { checkServerArgument, kTlsServer } from '../net/tls-marks.js'
 import type { SecureListenerState } from '../tls-engine/listener.js'
 import { callable } from '../callable-class.js'
@@ -19,10 +20,15 @@ import { callable } from '../callable-class.js'
 class HttpsServer extends HttpServer {
   readonly [kTlsServer] = true
   private readonly secure: SecureListenerState
+  /** The `ALPNProtocols` option in its wire form, as Node's server holds it. */
+  declare ALPNProtocols?: Buffer
 
   constructor (optionsOrListener?: HttpServerOptions | RequestListener, maybeListener?: RequestListener) {
     checkServerArgument(optionsOrListener)
-    const options: HttpServerOptions = typeof optionsOrListener === 'function' ? {} : optionsOrListener ?? {}
+    const given: HttpServerOptions = typeof optionsOrListener === 'function' ? {} : optionsOrListener ?? {}
+    // Node's https server speaks http/1.1 by ALPN unless it was told what to answer.
+    const bare = given as { ALPNProtocols?: unknown, ALPNCallback?: unknown }
+    const options: HttpServerOptions = bare.ALPNProtocols || bare.ALPNCallback ? given : { ...given, ALPNProtocols: ['http/1.1'] } as HttpServerOptions
     const listener = typeof optionsOrListener === 'function' ? optionsOrListener : maybeListener
     const secure = secureListener(options)
     // In Node an https.Server is a tls.Server, so it takes the list and checks it as `net.createServer` does; an
@@ -30,6 +36,8 @@ class HttpsServer extends HttpServer {
     const blockList = blockListOption({ blockList: options.blockList })
     super({ ...options, [kListen]: options[kListen] ?? secure.listen, [kSecureAccept]: secure.accept }, listener)
     this.secure = secure.state
+    const { ALPNProtocols } = options as { ALPNProtocols?: unknown }
+    if (ALPNProtocols) convertALPNProtocols(ALPNProtocols, this)
     if (blockList !== undefined) this.blockList = blockList
     // Node's: a handshake that fails is a client's error, like a request that does not parse.
     this.on('tlsClientError', (error: Error, socket: { destroy: (error: Error) => void }) => {

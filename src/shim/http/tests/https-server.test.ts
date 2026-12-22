@@ -25,6 +25,27 @@ async function started (options: Record<string, unknown> = SERVER_PAIR, handler?
 }
 
 describe('https.createServer', () => {
+  it('holds ALPNProtocols as Node\'s does, http/1.1 when none is given, and negotiates it', async () => {
+    const node = await import('node:https')
+    for (const extra of [{}, { ALPNProtocols: ['h2', 'x'] }, { ALPNCallback: () => undefined }]) {
+      const { server } = await started({ ...SERVER_PAIR, ...extra })
+      const own = (server as unknown as { ALPNProtocols?: Uint8Array }).ALPNProtocols
+      const real = (node.createServer({ ...SERVER_PAIR, ...extra } as never) as unknown as { ALPNProtocols?: Uint8Array }).ALPNProtocols
+      expect(own === undefined ? own : Array.from(own)).toEqual(real === undefined ? real : Array.from(real))
+      server.close()
+      vi.resetModules()
+    }
+    const { fake, server } = await started(SERVER_PAIR, ((_req: unknown, res: { end: () => void }) => res.end()) as never)
+    const seen: unknown[] = []
+    server.on('secureConnection', (socket: { alpnProtocol: unknown, _secureEstablished: unknown }) => seen.push(socket.alpnProtocol, socket._secureEstablished))
+    server.on('connection', (socket: { _secureEstablished?: unknown }) => seen.push(socket._secureEstablished))
+    const client = fake.deliver({}, { ALPNProtocols: ['h2', 'http/1.1'] })
+    client.client.write(GET('/'))
+    await vi.waitFor(() => expect(wrote(client)).toContain('200 OK'))
+    expect(seen).toEqual([undefined, 'http/1.1', true])
+    server.close()
+  })
+
   it('answers a request over a secure socket, with the http server\'s own framing', async () => {
     const { fake, server } = await started(SERVER_PAIR, (req: { url: string }, res: { setHeader: (name: string, value: string) => void, end: (body: string) => void }) => {
       res.setHeader('Content-Type', 'text/plain')
@@ -78,7 +99,7 @@ describe('https.createServer', () => {
       encrypted: true,
       authorized: true,
       authorizationError: null,
-      alpnProtocol: false,
+      alpnProtocol: 'http/1.1',
       servername: 'localhost',
       cn: expect.any(String),
       sameSocket: true,
