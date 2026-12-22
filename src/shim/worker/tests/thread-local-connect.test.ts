@@ -12,6 +12,7 @@ import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk
 import { Worker } from '../../child-process/thread.js'
 import { threadModules, workers } from '../../child-process/tests/support/in-process-worker.js'
 import { connect, createServer } from '../../net/net.js'
+import type { Socket } from '../../net/socket.js'
 import { ENVIRONMENT_DATA_SYMBOL, FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL } from '../symbols.js'
 import { THREAD_HUB_SYMBOL } from '../thread-hub.js'
 
@@ -39,7 +40,7 @@ async function onNode (): Promise<unknown[]> {
   const folder = nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), 'local-connect-'))
   const path = nodePath.join(folder, 's')
   const log: unknown[] = []
-  const server = nodeNet.createServer((socket) => { log.push('accepted'); setTimeout(() => { socket.end('hello') }, 100) })
+  const server = nodeNet.createServer((socket: Socket) => { log.push('accepted'); setTimeout(() => { socket.end('hello') }, 100) })
   await new Promise<void>((resolve) => { server.listen(path, resolve) })
   const worker = new nodeWorkerThreads.Worker(
     "const { workerData, parentPort } = require('node:worker_threads'); const s = require('node:net').connect({ path: workerData }); " +
@@ -56,7 +57,7 @@ async function onShim (): Promise<unknown[]> {
   const log: unknown[] = []
   let got = ''
   const path = '/tmp/thread-local-connect.sock'
-  const server = createServer((socket) => { log.push('accepted'); socket.unref(); setTimeout(() => { socket.end('hello') }, 100) })
+  const server = createServer((socket: Socket) => { log.push('accepted'); socket.unref(); setTimeout(() => { socket.end('hello') }, 100) })
   await new Promise<void>((resolve) => { server.listen(path, () => { resolve() }) })
   threadModules.set(`${ORIGIN}/app.js`, async (scope) => {
     const slot = globalThis as Record<symbol, unknown>
@@ -79,7 +80,7 @@ describe('a thread whose only work is a connect by path', () => {
 
   it('lets the thread end once the socket is unref\'d, while it is still connecting', async () => {
     const path = '/tmp/thread-local-unref.sock'
-    const server = createServer((socket) => { socket.unref(); socket.on('error', () => {}) })
+    const server = createServer((socket: Socket) => { socket.unref(); socket.on('error', () => {}) })
     await new Promise<void>((resolve) => { server.listen(path, () => { resolve() }) })
     threadModules.set(`${ORIGIN}/app.js`, async (scope) => {
       const slot = globalThis as Record<symbol, unknown>

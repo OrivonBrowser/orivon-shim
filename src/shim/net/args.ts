@@ -18,7 +18,7 @@ export function validatePort (port: unknown, name = 'Port', allowZero = true): n
   if ((typeof port !== 'number' && typeof port !== 'string') || blank ||
       numeric !== (numeric >>> 0) || numeric > 0xffff || (numeric === 0 && !allowZero)) {
     throw codedError(RangeError, 'ERR_SOCKET_BAD_PORT',
-      `${name} should be >= 0 and < 65536. Received ${describeReceived(port)}.`)
+      `${name} should be ${allowZero ? '>=' : '>'} 0 and < 65536. Received ${describeReceived(port)}.`)
   }
   return numeric
 }

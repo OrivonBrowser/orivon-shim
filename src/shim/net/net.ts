@@ -38,6 +38,9 @@ const createServer = createServerFactory(listen)
 // Node's two are functions: `new net.Server(options, listener)`, `net.Server(listener)` and `net.Socket()` all work.
 const PublicSocket = callable(Socket)
 const PublicServer = callable(Server, (args) => [listen, ...serverArguments(args)])
+// The exported names are types too, as the classes' are.
+type PublicSocket = Socket
+type PublicServer = Server
 
 export { connect, createServer }
 // Node's net.Stream is a legacy alias for net.Socket, not a separate class.
