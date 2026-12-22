@@ -23,7 +23,9 @@ const ops: Record<string, (...args: never[]) => unknown> = {
     const insert = db.prepare('insert into t (body) values (?)')
     for (let i = 0; i < rows; i++) insert.run('y'.repeat(400))
   },
-  close: () => { db.close() }
+  close: () => { db.close() },
+  // Stops the thread's event loop where it is.
+  block: (ms: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
 }
 
 parentPort?.on('message', ({ id, op, args }: { id: number, op: string, args: never[] }) => {

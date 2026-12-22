@@ -130,15 +130,39 @@ describe('two threads on one database file', () => {
     await b.run('exec', 'commit')
   }, 30_000)
 
-  it('timeout waits for the writer of another thread', async () => {
+  it('a reader beside BEGIN IMMEDIATE sees the committed rows at once', async () => {
     const [a, b] = await seeded()
-    await b.run('close')
-    await b.run('open', DB, { timeout: 5000 })
     await a.run('exec', 'begin immediate; insert into t (body) values (2)')
-    const waiting = b.run('all', COUNT)
-    await new Promise((resolve) => setTimeout(resolve, 600))
+    expect(await b.run('all', COUNT)).toEqual([{ n: 1 }])
     await a.run('exec', 'commit')
+    expect(await b.run('all', COUNT)).toEqual([{ n: 2 }])
+  }, 30_000)
+
+  it('a commit is busy while another thread reads, and timeout waits it out', async () => {
+    const [a, b] = await seeded()
+    await b.run('exec', 'begin')
+    await b.run('all', COUNT)
+    await a.run('exec', 'begin immediate; insert into t (body) values (2)')
+    expect(await a.run('exec', 'commit')).toEqual(busy)
+    // PENDING: no new reader gets in ahead of the writer.
+    const c = await thread()
+    await c.run('open', DB, { timeout: 5000 })
+    const waiting = c.run('all', COUNT)
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    await b.run('exec', 'commit')
+    expect(await a.run('exec', 'commit')).toBeUndefined()
     expect(await waiting).toEqual([{ n: 2 }])
+  }, 30_000)
+
+  it('a thread that blocks right after a statement holds nothing', async () => {
+    const [a, b] = await seeded()
+    await a.run('all', COUNT)
+    const blocked = a.run('block', 1500)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    const from = performance.now()
+    expect(await b.run('exec', 'insert into t (body) values (2)')).toBeUndefined()
+    expect(performance.now() - from).toBeLessThan(1000)
+    await blocked
   }, 30_000)
 
   it('a thread running statement after statement lets the other in between', async () => {
@@ -163,7 +187,7 @@ describe('two threads on one database file', () => {
     // The attempt asks after the Web Lock again; the answer arrives once b is idle.
     await b.run('exec', 'begin immediate; rollback')
     await new Promise((resolve) => setTimeout(resolve, 300))
-    expect(existsSync(join(disk.root, `${DB}.lock`))).toBe(false)
+    expect(await b.run('exec', 'begin immediate; rollback')).toBeUndefined()
     expect(await b.run('all', COUNT)).toEqual([{ n: 1 }])
   }, 30_000)
 

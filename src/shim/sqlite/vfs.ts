@@ -8,7 +8,7 @@
 import { bufferedFile, type BufferedFile } from './buffered-file.js'
 import { DatabaseFile, LOCK_SHARED, type Connection } from './database-file.js'
 import { orivonSqliteFiles, type SqliteOpenMode } from './files.js'
-import { busyHandler, pause } from './lock-timing.js'
+import { pause } from './lock-timing.js'
 import type { Sqlite3 } from './engine.js'
 
 export const ORIVON_VFS_NAME = 'orivon-fs'
@@ -62,7 +62,7 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
     database?.file.flush()
   }
   const events = {
-    acquired: (database: string): void => {
+    changed: (database: string): void => {
       for (const known of accessed.keys()) if (isJournalOf(known, database)) accessed.delete(known)
     },
     beforeWrite: (database: string): void => {
@@ -210,8 +210,12 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
           return written
         },
         xCheckReservedLock (pFile: number, pOut: number) {
-          wasm.poke32(pOut, open.get(pFile)?.database?.reserved === true ? 1 : 0)
-          return 0
+          try {
+            wasm.poke32(pOut, open.get(pFile)?.database?.reserved === true ? 1 : 0)
+            return 0
+          } catch (error) {
+            return fail(error, SQLITE_IOERR_LOCK)
+          }
         },
         // The end of a commit is also announced here, which is the only signal when the connection keeps its lock (exclusive mode).
         xFileControl: (pFile: number, op: number) => op === FCNTL_COMMIT_PHASETWO ? flushed(pFile) : capi.SQLITE_NOTFOUND,
@@ -289,7 +293,6 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
           wasm.cstrncpy(zOut, zName, nOut) < nOut ? 0 : capi.SQLITE_CANTOPEN,
         // What the busy handler waits with: `timeout` is honoured by it.
         xSleep (_pVfs: number, microseconds: number) {
-          busyHandler.slept = true
           pause(microseconds / 1000)
           return microseconds
         },
