@@ -1504,17 +1504,10 @@
           "level": "full",
           "members": [
             "BrotliCompress", "BrotliDecompress", "createBrotliCompress", "createBrotliDecompress",
-            "brotliCompress", "brotliDecompress"
+            "brotliCompress", "brotliDecompress", "brotliCompressSync", "brotliDecompressSync"
           ],
           "note": "",
           "report": "",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["brotliCompressSync", "brotliDecompressSync"],
-          "note": "Node's bytes and errors, from the reference Brotli library as WebAssembly. A page that does not compile a module of that size at once (the main thread of some engines) refuses the call by name until a stream or a callback form has loaded the engine; a Worker, a forked child and Node compile it at once.",
-          "report": "may refuse on a page that cannot compile it at once",
           "absent": false
         },
         {
@@ -1523,8 +1516,8 @@
             "ZstdCompress", "ZstdDecompress", "createZstdCompress", "createZstdDecompress", "zstdCompress",
             "zstdDecompress", "zstdCompressSync", "zstdDecompressSync"
           ],
-          "note": "The zstd 1.5.7 library Node embeds, compiled to WebAssembly: the bytes, the errors and every parameter, flush and pledgedSrcSize are the library's. The engine is 32-bit and has one thread: a windowLog of 31, a chainLog or searchLog of 30, an ldmHashRateLog of 25 and a decoder windowLogMax of 31 are taken and held at the highest value it holds, and nbWorkers, jobSize and overlapLog are taken and left at their defaults, so a frame split over workers is not made. A synchronous call needs a host that compiles WebAssembly synchronously; where it does not, it refuses by name until an asynchronous zstd call has loaded the engine, and a stream made there is built without the engine, so a parameter or a dictionary the library refuses is an `error` event at its first write, where Node throws ERR_ZLIB_INITIALIZATION_FAILED from the constructor.",
-          "report": "held limits and late refusals differ",
+          "note": "The zstd 1.5.7 library Node embeds, compiled to WebAssembly: the bytes, the errors and every parameter, flush and pledgedSrcSize are the library's. The engine is 32-bit and has one thread: a windowLog of 31, a chainLog or searchLog of 30, an ldmHashRateLog of 25 and a decoder windowLogMax of 31 are taken and held at the highest value it holds, and nbWorkers, jobSize and overlapLog are taken and left at their defaults, so a frame split over workers is not made. A page's main thread compiles the engine at the first call, a `Sync` one included; a page whose policy refuses WebAssembly has no engine, so every call refuses or fails.",
+          "report": "some parameters are held at 32-bit limits",
           "absent": false
         }
       ]
