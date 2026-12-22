@@ -6,17 +6,20 @@ import { Buffer } from 'buffer'
 import { resolve } from 'path/posix'
 import fsp from '../fs/promises.js'
 import { loadEngine, type CommandContext, type Engine, type ShellResult } from './engine.js'
-import type { Bash, ShellCommand } from './engine.generated.mjs'
+import type { Bash, ShellCommand, ShellNode } from './engine.generated.mjs'
 import { dashEcho, nice, nohup } from './builtins.js'
 import { env } from './env.js'
-import { shellFiles } from './files.js'
+import { shellFiles, type Sourced } from './files.js'
 import { notFound, shellWords } from './messages.js'
 import { refusal, statusOf } from './options.js'
 import { sedBackups } from './sed.js'
 import { Jobs, SIGNALS, trap } from './jobs.js'
 import { pipeline, type Io } from './pipe.js'
-import { BACKGROUND, CANNOT_OPEN, LAST_JOB, PIPELINE, REPLACED, RUN, SNAPSHOT, STATUS, endsOpen, rewriteShell, type Job, type Stage, type Tables } from './rewrite.js'
-import { BREATHE, DIRECT, PROGRAM, hasSyntaxError, needsInput, prepareScript, rewritePaths, word } from './script.js'
+import { BACKGROUND, CANNOT_OPEN, LAST_JOB, PIPELINE, REPLACED, RUN, SNAPSHOT, WRITABLE, STATUS, endsOpen, rewriteShell, type Job, type Stage, type Tables } from './rewrite.js'
+import { BREATHE, DIRECT, PROGRAM, hasSyntaxError, inputReaders, literal, prepareScript, rewritePaths, word } from './script.js'
+import { PACED, SOURCING, paceLater, pacedText } from './paced.js'
+import { fixed } from './fixups.js'
+import { NO_PWD } from './subcommand.js'
 import { tar, uname } from './tools.js'
 import { xargs } from './xargs.js'
 import { invocationOf, shellStart, type ShellStart } from '../child-process/shell.js'
@@ -44,7 +47,9 @@ function bytesOf (result: ShellResult): Uint8Array {
 
 /** The names the shell keeps for itself (`$0`, `$?`), never part of a child's environment. */
 function environment (context: CommandContext): Record<string, string> {
-  return Object.fromEntries(Object.entries(context.exportedEnv ?? {}).filter(([name]) => name !== '0' && name !== '?'))
+  const given = context.exportedEnv ?? {}
+  const without = NO_PWD in given
+  return Object.fromEntries(Object.entries(given).filter(([name]) => name !== '0' && name !== '?' && name !== NO_PWD && !(without && name === 'PWD')))
 }
 
 /** The `set` line that gives a shell `args` as `$1` and on. */
@@ -71,7 +76,7 @@ class Session {
   readonly controller = new AbortController()
   readonly io: Io
 
-  constructor (readonly line: Line, readonly bash: Bash, outer: Io) {
+  constructor (readonly line: Line, readonly bash: Bash, outer: Io, sourcing: Sourced) {
     outer.signal.addEventListener('abort', () => { this.controller.abort(outer.signal.reason) }, { once: true })
     if (outer.signal.aborted) this.controller.abort(outer.signal.reason)
     this.io = { ...outer, signal: this.controller.signal }
@@ -108,7 +113,19 @@ class Session {
     add('ulimit', async (args) => ({ stdout: args.length < 2 ? 'unlimited\n' : '', stderr: '', exitCode: 0 }))
     add('tar', async (args, context) => await tar(engine, args, context))
     add('node', async (args, context) => await this.program('node', args, context))
-    for (const [name, own] of bundled) {
+    add(SOURCING, async ([file], context) => {
+      sourcing.pending = file
+      return { stdout: '', stderr: '', exitCode: Number(context.env.get('?') ?? 0) }
+    })
+    add(PACED, async (args, context) => ({ stdout: pacedText(engine, args.join(' ')), stderr: '', exitCode: Number(context.env.get('?') ?? 0) }))
+    add(WRITABLE, async ([path = ''], context) => {
+      const at = resolve(context.cwd, path)
+      const folder = async (entry: string): Promise<boolean | undefined> => await fsp.stat(entry).then((stats) => (stats as { isDirectory: () => boolean }).isDirectory(), () => undefined)
+      const why = await folder(at) === true ? 'Is a directory' : await folder(resolve(at, '..')) !== true ? 'Directory nonexistent' : undefined
+      return why === undefined ? { stdout: '', stderr: '', exitCode: 0 } : { stdout: '', stderr: `${request.spelled}: ${String(request.line)}: cannot create ${path}: ${why}\n`, exitCode: 1 }
+    })
+    for (const [name, found] of bundled) {
+      const own = fixed(name, found)
       bundled.set(name, { ...own, execute: async (args, context) => refusal(name, args, request.spelled) ?? statusOf(name, await own.execute(args, context)) })
     }
     const sed = bundled.get('sed') as ShellCommand
@@ -338,13 +355,13 @@ class Session {
 }
 
 /** Whether `script` reads its standard input and whether it ends in the middle, or undefined where it does not parse. */
-function probe (engine: Engine, script: string): { reads: boolean, open: boolean } | undefined {
-  let found = { reads: false, open: false }
+function probe (engine: Engine, script: string): { readers: ShellNode[], open: boolean } | undefined {
+  let found: { readers: ShellNode[], open: boolean } = { readers: [], open: false }
   let broken = false
   const parser = new engine.Bash({ defenseInDepth: false })
   parser.registerTransformPlugin({
     name: 'probe',
-    transform: ({ ast }) => { found = { reads: needsInput(ast), open: endsOpen(ast) }; broken = hasSyntaxError(ast); return { ast } }
+    transform: ({ ast }) => { found = { readers: inputReaders(ast), open: endsOpen(ast) }; broken = hasSyntaxError(ast); return { ast } }
   })
   try {
     parser.transform(script)
@@ -352,6 +369,20 @@ function probe (engine: Engine, script: string): { reads: boolean, open: boolean
     return undefined
   }
   return broken ? undefined : found
+}
+
+/** Whether each reader is a utility whose options it refuses, tried with no input over files of its own. */
+async function allRefused (engine: Engine, readers: readonly ShellNode[], spelled: string): Promise<boolean> {
+  const known = new Set(engine.getCommandNames())
+  for (const node of readers) {
+    const words = [node.name as ShellNode, ...node.args as ShellNode[]].map(literal)
+    const [name = '', ...args] = words as string[]
+    if (words.includes(undefined) || !known.has(name) || name === 'sh' || name === 'bash' || name === 'xargs' || !args.some((arg) => arg.startsWith('-'))) return false
+    if (refusal(name, args, spelled) !== undefined) continue
+    const tried = await new engine.Bash({ defenseInDepth: false }).exec(words.map((word) => `'${(word as string).replace(/'/g, "'\\''")}'`).join(' '))
+    if (!/(invalid option|unrecognized option)/.test(tried.stderr)) return false
+  }
+  return true
 }
 
 /** The variables of a shell, as one started beside it has them: the exported ones its environment, the rest set first. */
@@ -387,14 +418,15 @@ interface Script {
 /** Runs one shell over `io` to the end of its jobs, and answers its exit status. */
 async function interpret (line: Line, io: Io, run: Script): Promise<number> {
   const { engine, request } = line
+  const sourcing: Sourced = { pending: undefined, pace: (text) => pacedText(engine, text) }
   const bash = new engine.Bash({
-    fs: shellFiles(),
+    fs: shellFiles(sourcing),
     cwd: run.cwd,
     // The engine's limits are for untrusted scripts; `sh` has none an app meets.
     executionLimits: { maxCommandCount: 100_000_000, maxLoopIterations: 100_000_000, maxCallDepth: 1000, maxOutputSize: 1 << 30, maxStringLength: 1 << 28 },
     defenseInDepth: false
   })
-  const session = new Session(line, bash, io)
+  const session = new Session(line, bash, io, sourcing)
   if (run.jobs !== undefined) session.jobs = run.jobs
   let stdin = run.stdin
   // The whole input is read first where the script reads it: the engine takes it as one string.
@@ -408,7 +440,7 @@ async function interpret (line: Line, io: Io, run: Script): Promise<number> {
   // why, and nothing has written ahead of the message.
   if (found !== undefined) {
     const known = new Set(engine.getCommandNames())
-    for (const name of [...SHELL_WORDS, DIRECT, BREATHE, REPLACED, RUN]) known.add(name)
+    for (const name of [...SHELL_WORDS, DIRECT, BREATHE, REPLACED, RUN, PACED, SOURCING, WRITABLE]) known.add(name)
     // The engine parses again for each command a utility runs (`find -exec`, `xargs`, `timeout`), and what that command
     // writes goes where the utility's own output goes: only the line itself is rewritten to write at once.
     let ofLine = true
@@ -418,6 +450,7 @@ async function interpret (line: Line, io: Io, run: Script): Promise<number> {
         if (!ofLine) return { ast: rewritePaths(ast) }
         ofLine = false
         session.tables = rewriteShell(ast, engine, request.shell, known)
+        paceLater(engine, ast)
         const prepared = prepareScript(ast)
         if (run.reached !== undefined) (prepared.statements as unknown[]).push({ type: 'Statement', pipelines: [{ type: 'Pipeline', commands: [{ type: 'SimpleCommand', name: word('__orivon_reached'), args: [], assignments: [], redirections: [], line: 1 }], negated: false }], operators: [], background: false })
         return { ast: prepared }
@@ -425,7 +458,8 @@ async function interpret (line: Line, io: Io, run: Script): Promise<number> {
     })
   }
   session.reached = run.reached
-  if (found?.reads === true && stdin === undefined) stdin = await io.readInput()
+  // A command that only says its options are wrong reads nothing, so the caller's input is not waited for.
+  if (found !== undefined && found.readers.length > 0 && stdin === undefined && !await allRefused(engine, found.readers, request.spelled)) stdin = await io.readInput()
   const options = {
     cwd: run.cwd,
     env: { ...run.env, 0: run.argv0 },

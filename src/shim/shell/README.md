@@ -27,7 +27,13 @@ all of its output to the end, so nothing is ever out of order.
 `timeout`) is parsed again by the engine, and its output goes where the utility's does.
 
 **A loop takes turns** (`script.ts`): each turn of a `for` or `while` may yield to the page, since a loop of builtins never
-leaves the microtask queue, and `kill()` and `timeout` would not reach it. A loop inside `eval` or `source` does not.
+leaves the microtask queue, and `kill()` and `timeout` would not reach it. What `eval` and `source` run is paced the same
+way (`paced.ts`).
+
+**One input, read in turn** (`rewrite.ts`): the engine hands every command the whole of the shell's input, so where a script
+has more than one reader, each takes what it read out of it after it ends, `head` its lines and the others all of it.
+**`exec >file`** puts the redirection on each command that follows, so each one's output lands as it ends.
+`fixups.ts` puts right the arguments or output of the utilities that differ from GNU's.
 
 **What the engine does not run is rewritten** (`rewrite.ts`) into commands of the shell's own, and each shell that runs
 beside another is an engine of its own over the same files, given the variables and functions as text:

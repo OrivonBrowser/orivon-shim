@@ -30,11 +30,17 @@ function statsOf (stats: Stats): typeof DEVICE_STATS & { dev?: number, ino?: num
   }
 }
 
-export function shellFiles (): object {
+/** The script `source` is about to read, and how its loops are paced. */
+export interface Sourced { pending: string | undefined, pace: (text: string) => string }
+
+export function shellFiles (sourced?: Sourced): object {
   const stat = async (path: string): Promise<typeof DEVICE_STATS> => path === NULL_DEVICE ? DEVICE_STATS : statsOf(await fsp.stat(path) as unknown as Stats)
   return {
     async readFile (path: string, options?: Options): Promise<string> {
-      return path === NULL_DEVICE ? '' : (await fsp.readFile(path) as Buffer).toString(encodingOf(options))
+      const text = path === NULL_DEVICE ? '' : (await fsp.readFile(path) as Buffer).toString(encodingOf(options))
+      if (sourced?.pending === undefined || !path.endsWith(sourced.pending.replace(/^.*\//, ''))) return text
+      sourced.pending = undefined
+      return sourced.pace(text)
     },
     async readFileBuffer (path: string): Promise<Uint8Array> {
       return path === NULL_DEVICE ? new Uint8Array(0) : new Uint8Array(await fsp.readFile(path) as Buffer)
