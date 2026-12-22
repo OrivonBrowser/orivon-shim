@@ -4,7 +4,8 @@
 // POSIX whatever the host is, so a call without `windows` answers as Node does on Linux, and a drive letter or a UNC
 // path is converted only when `{ windows: true }` asks for it. Node's primordials
 // are written as the methods they call, its internal validators as this package's argument errors, and the C++
-// percent-encoding of a path as `encodePathChars` below.
+// percent-encoding of a path as `encodePathChars` below. An `http:` or `https:` address of the page's own origin, which is
+// what a bundle's `import.meta.url` holds, is converted as the file at its path below the app's folder (page-file-url.ts).
 //
 // Copyright Joyent, Inc. and other Node contributors.
 //
@@ -31,6 +32,7 @@ import { invalidArgType } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
 import { NODE_IDENTITY } from '../node-identity.js'
 import { Buffer } from './buffer.js'
+import { appPathname, isOwnAddress } from './page-file-url.js'
 import { posix, win32 } from './path-node.js'
 import { domainToUnicode } from './url-idna.js'
 
@@ -188,6 +190,11 @@ function fileUrlArgument (path: unknown): { url: FileUrlLike, hostname: string }
     parsedHere = true
   } else if (!isURL(path)) {
     throw invalidArgType('path', 'of type string or an instance of URL', path)
+  }
+  // The page's own address names a file of the app: where Node is given `import.meta.url`, a bundle holds that address.
+  if (isOwnAddress(url as FileUrlLike)) {
+    url = new URL(`file://${appPathname(url as FileUrlLike)}`)
+    parsedHere = true
   }
   if ((url as FileUrlLike).protocol !== 'file:') throw invalidUrlScheme()
   const hostname = (url as FileUrlLike).hostname

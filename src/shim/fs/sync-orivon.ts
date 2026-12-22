@@ -15,7 +15,7 @@
 import { SYNCHRONOUS } from '../worker/sync-channel.js'
 import { getOrivon } from '../orivon-global.js'
 import { OrivonFsUnsupportedError } from './unsupported.js'
-import { PAGE_CAP, readLarge, removeLarge, spin, startSyncAgent, writeLarge } from './sync-agent.js'
+import { PAGE_CAP, readLarge, removeLarge, spin, writeLarge } from './sync-agent.js'
 import { toFsError, type FsCall } from './errors.js'
 import { attachPageFile, openPageFile, type PageFileWire } from './page-files.js'
 import { pageHooks } from './page-hooks.js'
@@ -42,9 +42,6 @@ export interface SyncOrivonFs {
   /** Absent on the page's twin: a synchronous handle would need the main process to hold state for a blocked caller. */
   open?(path: string, flags: string): SyncFileHandleWire
 }
-
-// Started as this module loads, in a page with a child host: the helper can answer only after a turn of the event loop.
-startSyncAgent()
 
 /** A refusal of the origin's call budget, which a wait ends; every other `limit` (a size, the quota) stays one. */
 function isBusy (error: unknown): boolean {

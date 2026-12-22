@@ -68,6 +68,11 @@ function registrations (plugin: Plugin): { hooks: string[], options: BuildOption
   return { hooks, options }
 }
 
+/** A bundle without the module that names the program (program-identity.ts), which every build with one entry carries. */
+function unnamed (text: string): string {
+  return text.replace(/^[ \t]*\/\/ orivon-shim-entry:only\n[\s\S]*?\n\n/m, '')
+}
+
 describe('with no option', () => {
   it('writes the example app\'s bundle as it does with every option at its default', async () => {
     const options: BuildOptions = { entryPoints: [EXAMPLE], absWorkingDir: REPOSITORY_ROOT, bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent' }
@@ -77,7 +82,7 @@ describe('with no option', () => {
     expect(defaults.outputFiles?.[0]?.text).toBe(none.outputFiles?.[0]?.text)
   }, 60_000)
 
-  it('leaves a bundle that names process, __dirname and no built-in as esbuild alone writes it, and so does role without shared modules', async () => {
+  it('leaves a bundle that names process, __dirname and no built-in as esbuild alone writes it but for the program\'s name, and so does role without shared modules', async () => {
     const root = app('neutral', {
       'main.js': "import { where } from './lib/where.js'\nglobalThis.out = [typeof process, process.type, __dirname, __filename, where]\n",
       'lib/where.js': 'export const where = __dirname\n'
@@ -85,30 +90,37 @@ describe('with no option', () => {
     const build: BuildOptions = { entryPoints: [join(root, 'main.js')], absWorkingDir: root, bundle: true, platform: 'node', format: 'iife', write: false, logLevel: 'silent' }
     const alone = (await esbuild.build(build)).outputFiles?.[0]?.text
     expect(alone).toContain('__dirname')
-    expect((await bundle(root, 'main.js', undefined)).text).toBe(alone)
-    expect((await bundle(root, 'main.js', { role: 'main' })).text).toBe(alone)
+    const named = (await bundle(root, 'main.js', undefined)).text
+    expect(named).toContain('// orivon-shim-entry:only')
+    expect(unnamed(named)).toBe(alone)
+    expect(unnamed((await bundle(root, 'main.js', { role: 'main' })).text)).toBe(alone)
   })
 
   it('registers no hook of an option and leaves the build\'s options as they were given', () => {
-    const optional = /orivon-shim-(?:shared|stand-in|free)|\\\.node|onStart|onEnd|\[jt\]s/
+    const optional = /orivon-shim-(?:shared|stand-in|free)|\\\.node/
     const none = registrations(orivonShimPlugin())
     expect(none.options).toEqual({})
     expect(none.hooks.filter((hook) => optional.test(hook))).toEqual([])
     const all = registrations(orivonShimPlugin({ modules: 'shared', role: 'main', dirname: 'main-folder', standIns: [] }))
     expect(all.options.inject).toHaveLength(1)
-    expect(all.hooks.filter((hook) => optional.test(hook)).length).toBeGreaterThanOrEqual(6)
-    expect(all.hooks.filter((hook) => !optional.test(hook))).toEqual(none.hooks)
+    // What the options add is what is left once each hook of a plugin with none is taken out.
+    const added = [...all.hooks]
+    for (const hook of none.hooks) {
+      expect(added).toContain(hook)
+      added.splice(added.indexOf(hook), 1)
+    }
+    expect(added.length).toBeGreaterThanOrEqual(6)
   })
 })
 
 describe('modules: shared', () => {
   const SOURCE = [
-    "import { readFileSync } from 'fs'",
+    "import { readFile } from 'fs'",
     "import path from 'node:path'",
     "import * as events from 'events'",
     "const { app } = require('electron')",
     "const again = require('node:fs')",
-    "globalThis.out = { read: typeof readFileSync, joined: path.join('a', 'b'), emitter: typeof events.EventEmitter, app: app.name, one: again.readFileSync === readFileSync }"
+    "globalThis.out = { read: typeof readFile, joined: path.join('a', 'b'), emitter: typeof events.EventEmitter, app: app.name, one: again.readFile === readFile }"
   ].join('\n')
 
   it.each(FORMATS)('holds no built-in and no electron, each a stub over the runtime\'s require (%s)', async (format) => {
@@ -118,7 +130,7 @@ describe('modules: shared', () => {
     // An `import` of a module whose object answers names it does not own goes through the ES module over the module's stub
     // (shared-names.test.ts); neither `fs` nor `path` is one, since each answers every name Node's has.
     expect(inputs.sort()).toEqual([
-      'main.js', 'orivon-shim-free:process',
+      'main.js', 'orivon-shim-entry:only', 'orivon-shim-free:process',
       'orivon-shim-shared:electron', 'orivon-shim-shared:events', 'orivon-shim-shared:fs', 'orivon-shim-shared:path'
     ])
     expect(text).not.toContain('runtime.process')
@@ -255,7 +267,7 @@ describe('dirname', () => {
       pair: ['/mine', `${APP_PATH}/own.js`], strict: [true, APP_PATH], dir: APP_PATH, inner: 'given', typed: `${APP_PATH}/typed.ts`
     })
     // own.js, strict.cjs, bin.js and typed.ts each bind one name; param.js binds none.
-    expect(count(text, `globalThis.${RUNTIME_GLOBAL}.env.config.appPath`)).toBe(4)
+    expect(count(unnamed(text), `globalThis.${RUNTIME_GLOBAL}.env.config.appPath`)).toBe(4)
   })
 
   it('leaves a module that names neither to the build, so another plugin\'s onLoad still gets it', async () => {

@@ -1,0 +1,113 @@
+// What holds a page's program until the helper for synchronous calls past the channel's cap (sync-agent.ts) can
+// answer, which needs a turn of the event loop that a program's first lines do not give. The plugin puts it before an
+// entry whose code names a call that needs the helper (bundler/sync-agent.ts), so no program imports anything for it.
+// It imports nothing of the shim: in a built Electron app the helper's code is the shared runtime's.
+
+/** `always`: the program names a call that cannot work without the helper. `large`: one that needs it for a file over 2 MiB. */
+export type Need = 'always' | 'large'
+
+/** The empty file that says this site holds a file over the page's cap (sync-agent.ts, `noteLarge`). */
+const LARGE_MARK = '.orivon-shim-sync/large'
+const SLOT = Symbol.for('orivon.shim.sync-ready')
+/** The held program, which the Electron boot awaits before it calls the app ready. */
+const HELD = Symbol.for('orivon.shim.sync-held')
+const NAMES = Symbol.for('orivon.shim.sync-names')
+
+type Listening = Pick<EventTarget, 'addEventListener' | 'removeEventListener'>
+interface Realm {
+  [key: symbol]: unknown
+  document?: Listening
+  window?: Listening & { onload?: unknown }
+  orivon?: Record<symbol, { fs?: { stat (path: string): unknown } } | undefined>
+  __orivonElectron?: unknown
+}
+
+const realm = globalThis as unknown as Realm
+
+function marked (): boolean {
+  try {
+    const fs = realm.orivon?.[Symbol.for('orivon.synchronous')]?.fs
+    fs?.stat(LARGE_MARK)
+    return fs !== undefined
+  } catch {
+    return false
+  }
+}
+
+/** The wait, or undefined where the program runs at once: a Worker, no large file yet, or no helper in the bundle. */
+function waiting (need: Need): Promise<unknown> | undefined {
+  realm[NAMES] = true
+  if (realm.document === undefined || (need === 'large' && !marked())) return undefined
+  return (realm[SLOT] as (() => Promise<unknown>) | undefined)?.()
+}
+
+/**
+ * A held program adds its listeners after `DOMContentLoaded` and `load` have passed, which unheld it would have heard.
+ * Notes which fire from now on; the answer, called as the program starts, has a listener it then adds for one of those
+ * called after all, and returns what undoes that.
+ */
+function watchLate (): () => () => void {
+  const { document, window } = realm
+  if (document === undefined || window === undefined) return () => () => {}
+  const fired = new Map<string, Event>()
+  const note = (event: Event): void => { fired.set(event.type, event) }
+  document.addEventListener('DOMContentLoaded', note, { once: true })
+  window.addEventListener('load', note, { once: true })
+  const onload = window.onload
+  return () => {
+    const call = (target: unknown, listener: unknown, event: Event): void => {
+      queueMicrotask(() => {
+        if (typeof listener === 'function') listener.call(target, event)
+        else (listener as EventListenerObject | null)?.handleEvent(event)
+      })
+    }
+    const targets: Array<[Listening, string[]]> = [[document, ['DOMContentLoaded']], [window, ['DOMContentLoaded', 'load']]]
+    const undo = targets.map(([target, types]) => {
+      const own = Object.getOwnPropertyDescriptor(target, 'addEventListener')
+      const add = target.addEventListener
+      target.addEventListener = function (this: unknown, type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions): void {
+        const event = types.includes(type) ? fired.get(type) : undefined
+        if (event === undefined) add.call(target, type, listener, options)
+        else call(target, listener, event)
+      }
+      return () => {
+        if (own === undefined) delete (target as Partial<Listening>).addEventListener
+        else Object.defineProperty(target, 'addEventListener', own)
+      }
+    })
+    return () => {
+      for (const restore of undo) restore()
+      const load = fired.get('load')
+      if (load !== undefined && window.onload !== onload) call(window, window.onload, load)
+    }
+  }
+}
+
+/** For an ES module entry: what to call once the program has run, or a promise of it where the program waits. */
+export function begin (need: Need): (() => void) | Promise<() => void> {
+  const wait = waiting(need)
+  if (wait === undefined) return () => {}
+  const start = watchLate()
+  return wait.then(start)
+}
+
+/** For a classic script, which cannot await: runs `run` now, or once the helper can be asked. */
+export function hold (run: () => unknown, need: Need): unknown {
+  const wait = waiting(need)
+  if (wait === undefined) return run()
+  const start = watchLate()
+  const held = wait.then(() => {
+    const end = start()
+    try {
+      return run()
+    } finally {
+      end()
+    }
+  })
+  realm[HELD] = held
+  held.catch((error: unknown) => {
+    // Under the Electron boot the promise is awaited there, which shows the error.
+    if (realm.__orivonElectron === undefined) setTimeout(() => { throw error }, 0)
+  })
+  return undefined
+}
