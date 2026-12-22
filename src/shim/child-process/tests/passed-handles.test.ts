@@ -40,7 +40,7 @@ it('tells a receiver of a reset that came before it opened the connection', asyn
   const late: unknown[] = []
   const events: string[] = []
   let received: Socket | undefined
-  const server = shimNet.createServer({ pauseOnConnect: true }, (socket) => {
+  const server = shimNet.createServer({ pauseOnConnect: true }, (socket: Socket) => {
     new HandleChannel((message) => { late.push(structuredClone(message)) }).send('m', sendArguments('m', socket, undefined, undefined))
   })
   const port = await listening(server)
@@ -65,7 +65,7 @@ describe('a connection handed over as its receiver closes the shared server', ()
   /** The receiver closes in the turn the connection is handed to it, so it never takes it. */
   async function crossing (parentListens: boolean, others: number): Promise<string> {
     const servers: Server[] = []
-    const server = parentListens ? shimNet.createServer((socket) => { socket.end('parent') }) : shimNet.createServer()
+    const server = parentListens ? shimNet.createServer((socket: Socket) => { socket.end('parent') }) : shimNet.createServer()
     const port = await listening(server)
     for (let at = 0; at <= others; at++) {
       joined((handle) => {
