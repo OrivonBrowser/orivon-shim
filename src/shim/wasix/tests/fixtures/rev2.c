@@ -14,6 +14,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include <wasi/api_wasix.h>
 #include <wasix/call_dynamic.h>
 #include <wasix/context.h>
 
@@ -88,6 +89,19 @@ static int clock_loop(void) {
   return 0;
 }
 
+/* A thread that only retries a futex whose value is another makes no other call. */
+static int futex_loop(void) {
+  signal(SIGUSR1, note);
+  pthread_t t;
+  pthread_create(&t, NULL, killer, NULL);
+  uint32_t word = 0;
+  __wasi_option_timestamp_t never = { .tag = 0 };
+  __wasi_bool_t woken;
+  for (int i = 0; i < 20000000 && !got; i++) __wasi_futex_wait(&word, 1, &never, &woken);
+  printf("handler ran %d\n", (int)got);
+  return 0;
+}
+
 static jmp_buf again;
 static volatile int seen;
 static void jumps(int s) {
@@ -144,6 +158,7 @@ int main(int argc, char **argv) {
   if (strcmp(what, "big") == 0) return big();
   if (strcmp(what, "destroy") == 0) return destroy();
   if (strcmp(what, "clock") == 0) return clock_loop();
+  if (strcmp(what, "futex") == 0) return futex_loop();
   if (strcmp(what, "handler") == 0) return handler_below_dynamic();
   if (strcmp(what, "vfork-return") == 0) {
     if (vfork() == 0) return 0;
