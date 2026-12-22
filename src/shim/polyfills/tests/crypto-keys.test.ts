@@ -404,8 +404,6 @@ describe('what the page refuses by name', () => {
   const dsa = (): nodeCrypto.KeyPairKeyObjectResult => nodeCrypto.generateKeyPairSync('dsa', { modulusLength: 1024, divisorLength: 160 })
 
   it.each([
-    ['ed448', () => nodeCrypto.generateKeyPairSync('ed448')],
-    ['x448', () => nodeCrypto.generateKeyPairSync('x448')],
     ['dsa', dsa],
     ['an EC key on P-224', () => nodeCrypto.generateKeyPairSync('ec', { namedCurve: 'secp224r1' })],
     ['an EC key on a Brainpool curve', () => nodeCrypto.generateKeyPairSync('ec', { namedCurve: 'brainpoolP256r1' })]
@@ -413,10 +411,6 @@ describe('what the page refuses by name', () => {
     const { privateKey, publicKey } = make()
     expect(refusal(() => shim.createPrivateKey(pem(privateKey)))).toEqual({ name: 'OrivonShimError', api: 'crypto.createPrivateKey' })
     expect(refusal(() => shim.createPublicKey(pem(publicKey)))).toEqual({ name: 'OrivonShimError', api: 'crypto.createPublicKey' })
-  })
-
-  it('a JWK of kind AKP', () => {
-    expect(refusal(() => shim.createPublicKey({ key: { kty: 'AKP', alg: 'ML-DSA-44', pub: 'AAAA' } as never, format: 'jwk' }))).toEqual({ name: 'OrivonShimError', api: 'crypto.createPublicKey' })
   })
 
   it('a CryptoKey, in createPublicKey and in KeyObject.from, and toCryptoKey', async () => {

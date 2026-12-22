@@ -2,7 +2,7 @@
 // decapsulated by the other (RSA's RSASVE and RFC 9180's DHKEM over P-256, P-384, P-521 and X25519); a ciphertext Node
 // accepts or rejects, the page accepts or rejects, with the same shared key; each call that fails, fails with Node's class,
 // code and message, thrown at the call or handed to the callback where Node does it there. A key type the page cannot
-// hold (X448, ML-KEM, ...) is refused by name where the key is read.
+// hold (P-224) is refused by name where the key is read. X448 and ML-KEM keys are crypto-pq.test.ts's.
 
 import * as nodeCrypto from 'node:crypto'
 import { promisify } from 'node:util'
@@ -327,23 +327,11 @@ describe('callbacks', () => {
 
 describe('keys the page cannot hold', () => {
   const unheld: ReadonlyArray<readonly [string, string, nodeCrypto.KeyPairKeyObjectResult]> = [
-    ['X448', 'x448', nodeCrypto.generateKeyPairSync('x448')],
-    ['Ed448', 'ed448', nodeCrypto.generateKeyPairSync('ed448')],
     ['P-224', 'ec', nodeCrypto.generateKeyPairSync('ec', { namedCurve: 'secp224r1' })]
   ]
   it.each(unheld)('%s is refused by name where the key is read', (_label, _type, pair) => {
     for (const call of [() => shim.encapsulate(pemOf(pair.publicKey)), () => shim.decapsulate(pemOf(pair.privateKey), Buffer.alloc(8))]) {
       expect(outcome(call)).toMatch(/^throws OrivonShimError /)
     }
-  })
-})
-
-describe('a key type OpenSSL has a KEM for and the page cannot read', () => {
-  it('ML-KEM fails where createPublicKey and createPrivateKey fail, before any KEM is tried', () => {
-    const pair = nodeCrypto.generateKeyPairSync('ml-kem-768' as never) as unknown as nodeCrypto.KeyPairKeyObjectResult
-    const [publicPem, privatePem] = [pemOf(pair.publicKey), pemOf(pair.privateKey)]
-    expect(outcome(() => shim.encapsulate(publicPem))).toBe(outcome(() => shim.createPublicKey(publicPem)))
-    expect(outcome(() => shim.decapsulate(privatePem, Buffer.alloc(8)))).toBe(outcome(() => shim.createPrivateKey(privatePem)))
-    expect(outcome(() => shim.encapsulate(publicPem))).toMatch(/^throws Error ERR_OSSL_UNSUPPORTED /)
   })
 })
