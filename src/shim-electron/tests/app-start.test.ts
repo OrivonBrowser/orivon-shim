@@ -32,6 +32,7 @@ async function booted () {
   const tasks = manualTasks()
   const realm = fakeWindow('https://app.example/index.html')
   Object.assign(realm.document as object, { addEventListener: () => {}, removeEventListener: () => {}, querySelectorAll: () => [] })
+  Object.assign((realm.document as unknown as { documentElement: object }).documentElement, { addEventListener: () => {}, removeEventListener: () => {} })
   const seed = fakeEnv(tasks, [], { orivon: pageOrivon(), config: CONFIG, global: realm })
   const runtime = createElectronRuntime(seed as BootEnv, REAL_FACTORIES)
   await runtime.parts.app.load()
@@ -148,7 +149,8 @@ describe('the start of a desktop app\'s main process', () => {
     await expect(session.defaultSession.setProxy({ proxyRules: 'socks5://127.0.0.1:9050' })).rejects.toMatchObject(named('session.setProxy'))
     expect(() => dialog.showOpenDialogSync({})).toThrow(expect.objectContaining(named('dialog.showOpenDialogSync')))
     expect(new BrowserWindow().id).toBe(1)
-    expect(() => new BrowserWindow({ title: 'Settings' })).toThrow(expect.objectContaining({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'BrowserWindow' }))
+    // A later window runs any listed page, the first window's own included.
+    expect(new BrowserWindow({ title: 'Settings' }).id).toBe(2)
     await tasks.drain()
     expect(reported).toEqual([])
   })

@@ -12,5 +12,5 @@ export const MEMBERS: readonly SupportRow[] = [
     'and paint timing, long tasks, event timing, `console.timeStamp`, and a CPU profile where the page may take one. Nothing of another ' +
     'process, of Chromium\'s own threads or of `trace_events` categories is in it, and `getCategories` lists only the categories it can write.',
     'traces what the pages can observe'),
-  ...of('contentTracing')('inert', 'enableHeapProfiling', 'Resolves and records nothing: a page does not reach Chromium\'s allocators.', 'records no heap profile')
+  ...of('contentTracing')('different', 'enableHeapProfiling', 'Resolves and records nothing: a page does not reach Chromium\'s allocators.', 'records no heap profile')
 ]

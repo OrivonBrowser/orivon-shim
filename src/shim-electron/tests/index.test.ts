@@ -143,14 +143,15 @@ describe('powerSaveBlocker and ipcRenderer.sendSync', () => {
 })
 
 describe('clipboard and shell', () => {
-  it('are built, not whole-module refusals: writeText, openExternal and openPath exist, and the rest of clipboard refuses by name', async () => {
+  it('are built, not whole-module refusals: writeText, openExternal and openPath exist, and a name Electron does not have is undefined', async () => {
     vi.stubGlobal('orivon', fakeOrivon())
     const mod = await import('../index.js')
     await expect(mod.clipboard.readText()).resolves.toBe('')
     await expect(mod.clipboard.writeText('x')).resolves.toBeUndefined()
     await expect(mod.shell.openExternal('not a url')).rejects.toThrow(mod.ElectronShimError)
     await expect(mod.shell.openPath('/orivon/app/none')).resolves.toBe('Failed to open path')
-    expect(() => (mod.clipboard as unknown as Record<string, () => void>).writeBookmark!()).toThrow(mod.ElectronShimError)
+    // Electron 44 has no `writeBookmark` (`scripts/data/electron-members.json`): the name reads `undefined`, as there.
+    expect((mod.clipboard as unknown as Record<string, unknown>).writeBookmark).toBeUndefined()
   })
 })
 

@@ -24,7 +24,7 @@ export const OWN: readonly SupportRow[] = [
     'is a `<webview>`, shown where `orivon.json` lists its origin under `web.embed`, with no Node, no preload and no script from main; else it ' +
     'is refused with an error that names the line to add. ' +
     `${VIEW_SHOWN} The \`webContents\` option throws.`,
-    'a frame of the tab, or a webview for another site; a data: page is apart from the app')
+    'a frame, or a webview for another site; data: pages apart')
 ]
 
 /** The rows of its members. */

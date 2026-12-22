@@ -3775,7 +3775,7 @@
           "level": "different",
           "members": ["WebContentsView"],
           "note": "A page in a frame of the tab, not a page of its own, with the members of `View`. Its first load opens it: a page `orivon.json` lists, which has its own runtime and modules as a later window's page has; `about:blank`; or a `data:` address of HTML, which main scripts with `executeJavaScript`. A `data:` page has an origin of its own, as in Electron, and reaches nothing of the tab (see `webContents.loadURL` for what does not work in it): `baseURLForDataURL` gives it a `<base>` and the origin its requests are sent as. An `about:blank` page has the Web3site's origin, its `window.top` and `window.parent` are the tab's, and its requests are sent as origin `null`, those to the Web3site's own origin too. Neither page has Node: their requests leave through the shim's `http` or `https` in the view's session, with its cookies and `webRequest` hooks, and the host needs the network permission: an answer of another origin is read only where CORS allows that origin, unless the view was made with `webSecurity: false`. A request carries `Origin` as the page's origin in Electron (to another origin, and to its own with a method other than GET or HEAD), the `User-Agent` of the session (the browser's own until `setUserAgent`), `Accept: */*`, `Accept-Encoding: identity` and the headers the page set, and no `Referer`, `Sec-Fetch-*`, `Accept-Language` or client hints unless a hook adds them. Of `webPreferences` only `session`, `partition` and `webSecurity` are read: `offscreen`, `sandbox`, `contextIsolation` and `backgroundThrottling` are not. A page of another site is a `<webview>`, shown where `orivon.json` lists its origin under `web.embed`, with no Node, no preload and no script from main; else it is refused with an error that names the line to add. Added, through its parents, to the `contentView` of a window on screen, with it and every view above it visible, a view is drawn over that window's page at its bounds, cut to the window, and takes the pointer, a later child over an earlier one; anywhere else it is laid out at its bounds and never painted. The `webContents` option throws.",
-          "report": "a frame of the tab, or a webview for another site; a data: page is apart from the app",
+          "report": "a frame, or a webview for another site; data: pages apart",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -12614,7 +12614,7 @@
           "note": "Resolves and records nothing: a page does not reach Chromium's allocators.",
           "report": "records no heap profile",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "static",
           "side": "main"
         }
