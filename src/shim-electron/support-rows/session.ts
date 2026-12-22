@@ -140,9 +140,10 @@ export const MEMBERS: readonly SupportRow[] = [
     'and do nothing: the browser owns its dictionaries and its code cache.', 'does nothing'),
   ...each('session')('inert', 'allowNTLMCredentialsForDomains setSSLConfig', 'Do nothing: sign-in to a server and TLS versions are the ' +
     'browser\'s, for its own requests and the shim\'s.', 'does nothing: the browser\'s'),
-  ...each('session')('inert', 'disableNetworkEmulation', 'Does nothing: no emulation is ever on.', 'does nothing', { level: 'full' }),
-  ...each('session')('inert', 'enableNetworkEmulation', 'Does nothing: a page cannot take its own network offline or slow it.',
-    'does nothing: no network is emulated', { level: 'unsupported' }),
+  ...each('session')('different', 'enableNetworkEmulation disableNetworkEmulation', 'Hold for `net`, the session\'s `fetch`, and `fetch`, ' +
+    '`XMLHttpRequest` and new `WebSocket`s of its pages: `offline` fails them, `latency` delays them, the throughputs pace their bodies (a ' +
+    '`WebSocket`\'s and an `XMLHttpRequest`\'s answer are not paced). Node\'s `http` and `navigator.onLine` do not change, as in Electron. ' +
+    'What the browser loads by itself (images, scripts, styles, frames) is not held back.', 'not what the browser loads by itself'),
   ...each('session')('throws', 'createInterruptedDownload', 'Throws an error that names the function: a download of an earlier run is not ' +
     'taken up again.', 'throws: downloads are not resumed across runs'),
   ...each('session')('different', 'netLog', 'A `netLog` of the session, as the module\'s; its rows say what it records.', 'see netLog'),

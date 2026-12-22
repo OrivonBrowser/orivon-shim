@@ -32,6 +32,7 @@ import { cookieAccess, createSessionCookies, type CookieStorage, type SessionCoo
 import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 import { createWebRequest, type ElectronWebRequest } from './web-request.js'
+import { disableEmulation, enableEmulation } from './net-emulation.js'
 
 type Fetch = (...args: any[]) => Promise<unknown>
 
@@ -291,6 +292,8 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     getUserAgent (): string { return this[STATE].userAgent ?? deps.userAgent() }
     setUserAgent (value: string, _acceptLanguages?: string): void { this[STATE].userAgent = String(value) }
     fetch (...args: unknown[]): Promise<unknown> { return this[STATE].fetch(...args) }
+    enableNetworkEmulation (options: unknown): void { enableEmulation(this, options) }
+    disableNetworkEmulation (): void { disableEmulation(this) }
     async resolveHost (host: string, options?: { readonly queryType?: unknown }): Promise<ResolvedHost> { return await resolveHost(deps.dns?.(), host, options) }
     getStoragePath (): string | null { return this[STATE].path() }
     get storagePath (): string | null { return this[STATE].path() }
