@@ -361,7 +361,7 @@ const windowModel: CreateWindowModel = (env) => {
  * realm's `electron` when used. The cookies with an expiry of a persistent session are kept in the session folder of
  * the app's own files, a partition's in its folder there.
  */
-const sessionModule: ModuleFactory = ({ global, electron, app, report }) => {
+const sessionModule: ModuleFactory = ({ global, electron, app, windows, task, report }) => {
   const created = (session: ElectronSession): void => { app.app.emit('session-created', session) }
   const sessionData = (): string => (electron().app as { getPath: (name: string) => string }).getPath('sessionData').replace(/\/+$/, '')
   const module = addSessionMembers(createSession({
@@ -384,6 +384,18 @@ const sessionModule: ModuleFactory = ({ global, electron, app, report }) => {
   }))
   // The default session is made before the app can listen for it.
   app.app.once('will-finish-launching', () => { created(module.defaultSession) })
+  installExtensions({
+    tab: global,
+    app: app.app as unknown as { getPath: (name: string) => string },
+    core: app,
+    session: module,
+    fs: () => runtimeModule(global, 'fs'),
+    crypto: () => runtimeModule(global, 'crypto'),
+    contents: () => contentsOf(windows),
+    realmOf,
+    task,
+    report
+  })
   return { session: module }
 }
 
@@ -400,23 +412,6 @@ const protocolModule: ModuleFactory = ({ global, electron }) => {
   })
   schemeTable(protocol)?.onFirst(() => { pageRequests.get(global)?.arm() })
   return { protocol }
-}
-
-/** `session.extensions`: the extensions of the app's own files, after `session` itself. */
-const extensionsModule: ModuleFactory = ({ global, electron, app, windows, task, report }) => {
-  installExtensions({
-    tab: global,
-    app: app.app as unknown as { getPath: (name: string) => string },
-    core: app,
-    session: electron().session as { defaultSession: unknown },
-    fs: () => runtimeModule(global, 'fs'),
-    crypto: () => runtimeModule(global, 'crypto'),
-    contents: () => contentsOf(windows),
-    realmOf,
-    task,
-    report
-  })
-  return {}
 }
 
 const nativeThemeModule: ModuleFactory = ({ global }) => ({ nativeTheme: createNativeTheme(global as ThemeRealm) })
@@ -520,7 +515,7 @@ const MODULES: readonly ModuleFactory[] = [
   ipcModule, contextBridgeModule, fileUrlsModule, dialogModule, safeStorageModule, clipboardModule, shellModule,
   powerSaveBlockerModule, nativeImageModule, desktopCapturerModule, webContentsModule, webFrameMainModule, viewsModule, remoteModule,
   menuModule, trayModule, sessionModule, protocolModule, nativeThemeModule, webFrameModule, netModule, screenModule, utilityProcessModule,
-  powerMonitorModule, gpuInfoModule, downloadsModule, extensionsModule,
+  powerMonitorModule, gpuInfoModule, downloadsModule,
   unlistedModule, ownAddressModule
 ]
 

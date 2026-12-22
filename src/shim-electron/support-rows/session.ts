@@ -108,5 +108,10 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('session')('different', 'getCacheSize getSharedDictionaryInfo getSharedDictionaryUsageInfo listWordsInSpellCheckerDictionary', 'Answer `0` and empty lists: what the browser keeps is not told to a page.', 'answers empty'),
   ...each('session')('different', 'resolveProxy', 'Answers `DIRECT`: a page does not know the route its requests take.', 'always DIRECT'),
   ...each('session')('works', 'getBlobData', 'Rejects as Electron does for an unknown identifier: no request body of the app\'s is a blob here.', ''),
-  ...each('session')('rejects', 'loadExtension', 'Rejects with an error that names it: the browser\'s extensions are the person\'s.', 'rejects: extensions are the person\'s')
+  ...each('session')('different', 'loadExtension extensions getExtension getAllExtensions removeExtension', 'Loads an extension of the app\'s ' +
+    'own files into the app\'s own pages, with Electron\'s manifest checks and messages. Content scripts run at their `run_at` in a scope of ' +
+    'their own, but the page\'s `window` is the same object, so what one writes there the page reads; a frame takes them once it has loaded. ' +
+    'The background runs in a hidden frame with `chrome.runtime`, `storage.local`, `tabs` and `scripting`. A `<webview>` of another site ' +
+    'takes none, an extension\'s `chrome.webRequest` is absent, and a `devtools_page` waits for developer tools, which are the browser\'s.',
+    'the app\'s own pages; scripts share the page\'s window')
 ]
