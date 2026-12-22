@@ -68,7 +68,7 @@ function bypasses (entry: string, host: string, hostWithPort: string): boolean {
   return false
 }
 
-export function checkShouldUseProxy (config: ProxyConfig | null | undefined, options: { host?: unknown, port?: unknown, socketPath?: unknown }): boolean {
+export function checkShouldUseProxy (config: ProxyConfig | null | undefined, options: Readonly<Record<string, unknown>>): boolean {
   if (!config || options.socketPath) return false
   const host = String(options.host || 'localhost').toLowerCase()
   const hostWithPort = options.port ? `${host}:${String(options.port)}` : host

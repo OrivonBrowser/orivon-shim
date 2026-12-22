@@ -21,7 +21,7 @@ export interface ClientSocketState {
   error?: Error | undefined
   wantsTimeout?: boolean
   /** Adds the 'timeout' listener once a socket is there. */
-  listenTimeout?: () => void
+  listenTimeout?: (() => void) | undefined
 }
 
 /** `process.nextTick`, or a microtask in a realm with no `process`; what `run` throws is the uncaught exception. */

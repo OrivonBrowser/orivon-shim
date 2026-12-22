@@ -138,12 +138,12 @@ describe('a proxy agent is used, never bypassed', () => {
     await same(async (module) => {
       const calls: string[] = []
       class Proxying extends (module.Agent as unknown as new () => nodeHttp.Agent) {
-        createConnection (options: { host?: string, port?: number }, callback?: () => void): unknown {
+        override createConnection (options: { host?: string, port?: number }, callback?: unknown): never {
           calls.push(`${String(options.host)}`)
-          return (module.Agent.prototype as unknown as { createConnection: (o: object, c?: () => void) => unknown }).createConnection.call(this, { ...options, host: '127.0.0.1', port }, callback)
+          return (module.Agent.prototype as unknown as { createConnection: (o: object, c?: unknown) => never }).createConnection.call(this, { ...options, host: '127.0.0.1', port }, callback)
         }
       }
-      const body = await new Promise<string>((resolve) => { module.get({ host: 'example.invalid', port: 80, agent: new Proxying() }, (res) => { void read(res).then(resolve) }) })
+      const body = await new Promise<string>((resolve) => { (module as unknown as typeof nodeHttp).get({ host: 'example.invalid', port: 80, agent: new Proxying() }, (res) => { void read(res).then(resolve) }) })
       return { calls, body }
     }, { calls: ['example.invalid'], body: 'via agent' })
   })
