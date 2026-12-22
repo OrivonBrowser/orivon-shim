@@ -382,15 +382,16 @@ export interface HttpModuleOptions {
 function dialAgent (connect: NetDialFn, protocol: 'http:' | 'https:', defaultPort: number): Agent {
   const Base = (protocol === 'https:' ? HttpsAgent : Agent) as unknown as new (options: Record<string, unknown>) => Agent
   class DialAgent extends Base {
-    constructor () {
-      super({ keepAlive: true, scheduling: 'lifo', timeout: 5000, defaultPort })
+    // `agent: false` builds one of these with no options, as Node builds an agent of the default one's class.
+    constructor (options?: Record<string, unknown>) {
+      super({ defaultPort, ...options })
     }
 
     override createConnection (options: ConnectionOptions, callback?: (error: Error | null | undefined, socket?: RequestSocket) => void): RequestSocket | null | undefined {
       return super.createConnection({ ...options, [kDial]: connect }, callback)
     }
   }
-  return new DialAgent()
+  return new DialAgent({ keepAlive: true, scheduling: 'lifo', timeout: 5000 })
 }
 
 export function createHttpModule (moduleOptions: HttpModuleOptions): {
