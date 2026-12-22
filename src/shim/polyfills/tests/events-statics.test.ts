@@ -388,7 +388,7 @@ describe('an abort listener of events', () => {
   const stopped = async (events: Module): Promise<unknown[]> => {
     const log: unknown[] = []
     const controller = new AbortController()
-    controller.signal.addEventListener('abort', (event) => { event.stopImmediatePropagation(); log.push('earlier') })
+    controller.signal.addEventListener('abort', (event) => { log.push('earlier'); event.stopImmediatePropagation() })
     events.addAbortListener(controller.signal, () => log.push('addAbortListener'))
     const iterator = events.on(new events.EventEmitter(), 'x', { signal: controller.signal })
     const read = attemptAsync(async () => await iterator.next())
@@ -397,9 +397,9 @@ describe('an abort listener of events', () => {
     return log
   }
 
-  it('is stopped by an earlier listener calling stopImmediatePropagation, which only Node can resist', async () => {
-    expect(await stopped(nodeModule)).toEqual(['earlier', 'addAbortListener', 'on ended'])
-    expect(await stopped(shimModule)).toEqual(['earlier', 'on still waiting'])
+  it('runs although an earlier listener calls stopImmediatePropagation, as Node\'s does', async () => {
+    expect(await stopped(shimModule)).toEqual(await stopped(nodeModule))
+    expect(await stopped(shimModule)).toEqual(['earlier', 'addAbortListener', 'on ended'])
   })
 })
 
