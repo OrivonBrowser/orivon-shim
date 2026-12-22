@@ -21,7 +21,7 @@ const NODE_BUILTIN_IDS: ReadonlySet<string> = new Set([
 const PREFIX_ONLY_IDS: ReadonlySet<string> = new Set(['sea', 'sqlite', 'test', 'test/reporters'])
 
 /** Fills the slot `process.getBuiltinModule` reads from `registry`: the built-ins a run-time `require` answers with. */
-export function installProcessLookups (registry: ReadonlyMap<string, unknown>): void {
+export function installProcessLookups (registry: Pick<ReadonlyMap<string, unknown>, 'get'>): void {
   const slots = globalThis as unknown as Record<symbol, unknown>
   slots[Symbol.for('orivon.process.builtins')] = (id: string): unknown => {
     const prefixed = id.startsWith('node:')

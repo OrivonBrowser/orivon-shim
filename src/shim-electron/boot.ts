@@ -218,6 +218,8 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
     view.addEventListener('error', note)
     try {
       await loadBundle(global, config.main)
+      // A classic script whose first lines need the helper for synchronous calls starts when it can (shim/fs/sync-hold.ts).
+      await (global as unknown as Record<symbol, unknown>)[Symbol.for('orivon.shim.sync-held')]
     } catch (error) {
       threw = true
       page.showError(error)
@@ -258,8 +260,6 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
     const runtime = global[RUNTIME_GLOBAL]?.runtime
     if (runtime === undefined || runtime === null) throw new Error(`${config.runtime} was evaluated and left no runtime at globalThis.${RUNTIME_GLOBAL}.runtime.`)
     if (callsRequire(config, global, false)) installPageRequire(global, runtime)
-    // The helper for synchronous file calls past the page's cap needs a turn to start, which main's first lines do not have.
-    await (global as unknown as Record<symbol, (() => Promise<void>) | undefined>)[Symbol.for('orivon.shim.sync-ready')]?.()
 
     if (config.files !== null) await steps.install?.(env)
     await runtime.parts.app.load()

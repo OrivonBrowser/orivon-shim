@@ -1,0 +1,207 @@
+// The words that make a bundle load a module of the shim (named-features.ts): each is bundled from an app file, as an ES
+// module and as a CommonJS one, plain and minified, and run in a fresh Node that has the page's `process` installed, the
+// way the preload installs it. Where Node answers the same question, its answer is the measure.
+
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { builtinModules } from 'node:module'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import esbuild from 'esbuild'
+import type { BuildOptions } from 'esbuild'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { orivonShimPlugin } from '../esbuild-plugin.js'
+import type { ShimPluginOptions } from '../esbuild-plugin.js'
+
+const GLOBALS = fileURLToPath(new URL('../../globals.ts', import.meta.url))
+const NODE_MODULES = fileURLToPath(new URL('../../../../node_modules', import.meta.url))
+
+let dir = ''
+beforeAll(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), 'orivon-features-'))) })
+afterAll(() => { rmSync(dir, { recursive: true, force: true }) })
+
+const PAGE = `import { installGlobals, NODE_IDENTITY, VIRTUAL_ROOT, VIRTUAL_TMPDIR } from ${JSON.stringify(GLOBALS)}
+installGlobals({ node: NODE_IDENTITY, root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR }, globalThis)
+`
+
+interface Built { readonly inputs: string[], readonly text: string, readonly out: unknown }
+
+let count = 0
+
+/** Bundles `files` (the first is the entry, preceded by the page's preload) with the plugin, runs it, and answers what it left at `globalThis.out`. */
+async function run (files: Record<string, string>, more: BuildOptions = {}, options: ShimPluginOptions = {}): Promise<Built> {
+  const root = join(dir, String(count++))
+  const all = { 'page.mjs': `import './setup.mjs'\nimport './${Object.keys(files)[0]!}'\nsetTimeout(() => console.log(JSON.stringify(globalThis.out)), 50)\n`, 'setup.mjs': PAGE, ...files }
+  for (const [path, contents] of Object.entries(all)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true })
+    writeFileSync(join(root, path), contents)
+  }
+  const built = await esbuild.build({
+    entryPoints: [join(root, 'page.mjs')], absWorkingDir: root, bundle: true, platform: 'node', format: 'esm', write: false, metafile: true, logLevel: 'silent',
+    nodePaths: [NODE_MODULES], banner: { js: 'globalThis.self = globalThis;' }, plugins: [orivonShimPlugin(options)], ...more
+  })
+  const text = built.outputFiles?.[0]?.text ?? ''
+  const file = join(root, 'bundle.mjs')
+  writeFileSync(file, text)
+  const ran = spawnSync(process.execPath, ['--no-warnings', file], { encoding: 'utf8', cwd: root, maxBuffer: 1 << 24 })
+  if (ran.status !== 0) throw new Error(`the bundle failed: ${ran.stderr.slice(0, 2000)}`)
+  return { inputs: Object.keys(built.metafile!.inputs), text, out: JSON.parse(ran.stdout.trim().split('\n').at(-1) ?? 'null') as unknown }
+}
+
+const held = (built: { inputs: string[] }, part: string): boolean => built.inputs.some((input) => input.endsWith(part))
+
+/** `body` as an app file of each module kind: it sets `globalThis.out`. A CommonJS one also reads `module.exports`, which an added `import` would break. */
+const KINDS: Readonly<Record<string, (body: string) => Record<string, string>>> = {
+  'ES module': (body) => ({ 'app.mjs': `export const marker = 1\n${body}\n` }),
+  'CommonJS': (body) => ({ 'app.js': `module.exports = { marker: 1 }\n${body}\n` })
+}
+const VARIANTS = Object.keys(KINDS).flatMap((kind) => [false, true].map((minify) => [kind, minify] as const))
+
+describe.each(VARIANTS)('an app file (%s, minified: %s)', (kind, minify) => {
+  const bundle = (body: string) => run(KINDS[kind]!(body), { minify })
+
+  it('that names getBuiltinModule gets every built-in Node has, loaded when asked for', async () => {
+    const ids = builtinModules.filter((id) => !id.startsWith('node:'))
+    const built = await bundle(`const ids = ${JSON.stringify(ids)}
+globalThis.out = ids.filter((id) => process.getBuiltinModule(id) === undefined)`)
+    expect(built.out).toEqual([])
+  }, 60_000)
+
+  it('that names process.binding answers each binding the shim builds with names Node\'s has, uv and natives with all of them', async () => {
+    const ids = ['uv', 'natives', 'icu', 'zlib', 'cares_wrap', 'spawn_sync', 'tty_wrap', 'buffer', 'fs']
+    const built = await bundle(`globalThis.out = ${JSON.stringify(ids)}.map((id) => Object.keys(process.binding(id)))`)
+    const node = (process as unknown as { binding: (id: string) => object }).binding
+    const answered = built.out as string[][]
+    ids.forEach((id, at) => {
+      const names = Object.keys(node(id))
+      expect(answered[at]!.filter((name) => !names.includes(name)), id).toEqual([])
+      if (id === 'uv' || id === 'natives') expect(answered[at]!.sort(), id).toEqual(names.sort())
+    })
+  }, 60_000)
+
+  it('that names dlopen holds the addon loader', async () => {
+    const built = await bundle('globalThis.out = typeof process.dlopen')
+    expect(held(built, 'addon/index.ts')).toBe(true)
+    expect(built.out).toBe('function')
+  }, 60_000)
+})
+
+describe('the words and the module kind', () => {
+  it.each([
+    ['a comment', "// import x from 'y'\nmodule.exports = 1\nglobalThis.out = typeof process.dlopen"],
+    ['a template literal', 'const text = `\nimport nothing from "nowhere"\n`\nmodule.exports = 1\nglobalThis.out = typeof process.dlopen']
+  ])('reads a CommonJS file that holds %s as CommonJS', async (_name, body) => {
+    expect((await run({ 'app.js': body })).out).toBe('function')
+  }, 60_000)
+
+  it('gives an ES module that declares its own require an import', async () => {
+    const built = await run({ 'app.mjs': "import { createRequire } from 'module'\nconst require = createRequire('file:///app/x.js')\nglobalThis.out = [typeof require, typeof process.dlopen]\n" })
+    expect(built.out).toEqual(['function', 'function'])
+  }, 60_000)
+
+  it('leaves a bundle that names none of the words as esbuild alone writes it', async () => {
+    const root = join(dir, 'none')
+    mkdirSync(root)
+    writeFileSync(join(root, 'main.js'), "globalThis.out = [typeof process.binding_, 'getBuiltinModules', 'process.bindings']\n")
+    const options: BuildOptions = { entryPoints: [join(root, 'main.js')], absWorkingDir: root, bundle: true, platform: 'node', write: false, logLevel: 'silent' }
+    const alone = (await esbuild.build(options)).outputFiles![0]!.text
+    expect((await esbuild.build({ ...options, plugins: [orivonShimPlugin()] })).outputFiles![0]!.text).toBe(alone)
+  })
+
+  it('under shared modules adds only the recorder of listeners, which runs as the app does', async () => {
+    const root = join(dir, 'shared')
+    mkdirSync(root)
+    writeFileSync(join(root, 'main.js'), 'process.getBuiltinModule; process.dlopen; process.loadEnvFile; process.binding("uv"); getEventListeners\n')
+    const built = await esbuild.build({ entryPoints: [join(root, 'main.js')], absWorkingDir: root, bundle: true, platform: 'node', write: false, metafile: true, logLevel: 'silent', plugins: [orivonShimPlugin({ modules: 'shared' })] })
+    expect(Object.keys(built.metafile.inputs).filter((input) => input.includes('src/shim/')).map((input) => input.slice(input.indexOf('src/shim/')))).toEqual(['src/shim/polyfills/event-target-listeners.ts'])
+  })
+
+  it('holds node:sqlite for getBuiltinModule only where the file names it', async () => {
+    const without = await run({ 'app.mjs': "globalThis.out = process.getBuiltinModule('node:sqlite') === undefined\n" })
+    expect(without.out).toBe(false)
+  }, 60_000)
+})
+
+describe('getBuiltinModule', () => {
+  it('evaluates a module only when it is asked for, as Node loads it', async () => {
+    const built = await run({ 'app.mjs': "const get = process.getBuiltinModule\nprocess.setUncaughtExceptionCaptureCallback(() => {})\nprocess.setUncaughtExceptionCaptureCallback(null)\nconst first = get('domain')\nglobalThis.out = [typeof first.create, get('domain') === first]\n" })
+    expect(built.out).toEqual(['function', true])
+  }, 60_000)
+
+  it('answers a library that tests for it before it uses it', async () => {
+    const built = await run({ 'app.js': "const fs = globalThis.process?.getBuiltinModule?.('fs')\nglobalThis.out = typeof fs?.readFileSync\n" })
+    expect(built.out).toBe('function')
+  }, 60_000)
+})
+
+describe('process.binding', () => {
+  const probe = `const b = (id) => process.binding(id)
+const uv = b('uv'), cares = b('cares_wrap')
+let refusal
+try { b('tcp_wrap') } catch (error) { refusal = error.message }
+globalThis.out = {
+  uv: [Object.keys(uv), uv.errname(-2), uv.UV_EOF],
+  natives: Object.keys(b('natives')),
+  icu: [b('icu').getStringWidth('a中'), b('icu').icuErrName(1)],
+  zlib: [b('zlib').crc32('hello', 0), b('zlib').ZLIB_VERSION],
+  cares: ['::FFFF:192.168.0.1', '::1.2.3.4', '1:0:0:2:0:0:0:3', 'fe80::1%eth0', '[::1]', '01.2.3.4', '2001:DB8:0:0:0:0:0:1', '1.2.3.4'].map((ip) => cares.canonicalizeIP(ip) ?? null)
+    .concat([cares.strerror(1), cares.AI_ADDRCONFIG]),
+  buffer: [b('buffer').kStringMaxLength, b('buffer').utf8Slice.call(Buffer.from('héllo'), 1, 3), b('buffer').byteLengthUtf8('héllo')],
+  refusal
+}
+`
+
+  it('answers as Node does where it builds a binding, and refuses a handle as Node refuses a name it lacks', async () => {
+    const built = await run({ 'app.mjs': probe })
+    const node = spawnSync(process.execPath, ['--no-warnings', '-e', `${probe.replace("b('tcp_wrap')", "b('nope')")};console.log(JSON.stringify(globalThis.out))`], { encoding: 'utf8' })
+    const expected = JSON.parse(node.stdout) as Record<string, unknown>
+    expect(built.out).toEqual({ ...expected, refusal: 'No such module: tcp_wrap' })
+  }, 60_000)
+
+  it('gives its fs binding the path calls, synchronous only', async () => {
+    const built = await run({ 'app.mjs': "const fs = process.binding('fs')\nlet refused\ntry { fs.unlink('/x', {}) } catch (error) { refused = error.message }\nglobalThis.out = [typeof fs.existsSync, refused]\n" })
+    expect(built.out).toEqual(['function', "process.binding('fs').unlink answers only its synchronous form"])
+  }, 60_000)
+})
+
+/** What Node says of listeners added, removed, run and aborted, as one value: it runs under Node and, bundled, in the shim. */
+const LISTENERS = `const show = (list) => list.map((each) => typeof each === 'function' ? (each.name || 'anon') + (each.handler ? '+' + each.handler.name : '') : Object.keys(each).join())
+const out = []
+const g = getEventListeners
+const t = new EventTarget(); const a = function a () {}; const o = { handleEvent () {} }
+t.addEventListener('x', a); t.addEventListener('x', a); t.addEventListener('x', a, true); t.addEventListener('x', o); t.addEventListener('x', null)
+out.push(show(g(t, 'x')), g(t, 'x')[2] === o)
+t.removeEventListener('x', a); out.push(show(g(t, 'x')))
+t.addEventListener('y', a, { once: true }); t.addEventListener('y', o, { once: true }); t.dispatchEvent(new Event('y')); out.push(g(t, 'y').length)
+const c = new AbortController(); t.addEventListener('z', a, { signal: c.signal }); t.addEventListener('z', a, { signal: c.signal })
+out.push(g(t, 'z').length, g(c.signal, 'abort').length); c.abort(); out.push(g(t, 'z').length, g(c.signal, 'abort').length)
+t.addEventListener('w', a, { signal: c.signal }); out.push(g(t, 'w').length)
+const c2 = new AbortController(); const any = AbortSignal.any([c2.signal]); out.push(g(c2.signal, 'abort').length, g(any, 'abort').length)
+const c3 = new AbortController(); c3.signal.addEventListener('abort', a); function h () {}
+c3.signal.onabort = h; out.push(show(g(c3.signal, 'abort')))
+const c4 = new AbortController(); c4.signal.onabort = h; c4.signal.addEventListener('abort', a); out.push(show(g(c4.signal, 'abort')))
+c4.signal.onabort = null; out.push(show(g(c4.signal, 'abort')))
+t.addEventListener(1, a); out.push(g(t, '1').length, g(t, 1).length, g(t, 'none').length, g(t, 'x') !== g(t, 'x'))
+const fired = []
+t.addEventListener('k', function () { fired.push(this === t, g(t, 'k').length) }, { once: true }); t.dispatchEvent(new Event('k'))
+const late = { handleEvent () { fired.push('early') } }; t.addEventListener('m', late, { once: true }); late.handleEvent = function () { fired.push(this === late) }; t.dispatchEvent(new Event('m'))
+t.addEventListener('d', o, true); t.removeEventListener('d', o); out.push(g(t, 'd').length); t.removeEventListener('d', o, { capture: true }); out.push(g(t, 'd').length)
+const aborted = new AbortController(); aborted.abort(); t.addEventListener('b', a, { signal: aborted.signal }); out.push(g(t, 'b').length)
+globalThis.out = [out, fired]
+`
+
+describe('events.getEventListeners on a platform EventTarget', () => {
+  it.each([false, true])('lists what Node lists (minified: %s)', async (minify) => {
+    const node = spawnSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', `import { getEventListeners } from 'events'\n${LISTENERS}console.log(JSON.stringify(globalThis.out))`], { encoding: 'utf8' })
+    const built = await run({ 'app.mjs': `import { getEventListeners } from 'events'\n${LISTENERS}` }, { minify, keepNames: true })
+    expect(built.out).toEqual(JSON.parse(node.stdout))
+  }, 60_000)
+})
+
+describe('EventEmitter.defaultMaxListeners', () => {
+  it('is what process.getMaxListeners answers until the process is given its own', async () => {
+    const built = await run({ 'app.mjs': "import { EventEmitter } from 'events'\nconst before = process.getMaxListeners()\nEventEmitter.defaultMaxListeners = 3\nconst after = process.getMaxListeners()\nprocess.setMaxListeners(7)\nglobalThis.out = [before, after, process.getMaxListeners(), process._maxListeners]\n" })
+    expect(built.out).toEqual([10, 3, 7, 7])
+  }, 60_000)
+})
