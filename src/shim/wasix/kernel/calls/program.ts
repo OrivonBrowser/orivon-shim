@@ -44,7 +44,9 @@ export const programCalls: CallFamily = {
   environ_sizes_get: (call, countPtr: number, bytesPtr: number) => sizes(call, call.process.env, countPtr, bytesPtr),
   environ_get: (call, tablePtr: number, bufferPtr: number) => strings(call, call.process.env, tablePtr, bufferPtr),
   proc_exit: (call, code: number) => {
-    call.kernel.endProcess(call.process, { code: code >>> 0 })
+    // exit (not _exit) in a vfork child of the exceptions build is undefined: Wasmer ends the whole program with 129.
+    if (call.thread.borrowed !== undefined) call.kernel.endProcess(call.thread.process, { code: 129 })
+    else call.kernel.endProcess(call.process, { code: code >>> 0 })
     return NEVER
   },
   proc_id: (call, pidPtr: number) => {
