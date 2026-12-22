@@ -10,7 +10,7 @@
 // marked `sync` is answered through sync-channel.ts instead of a message.
 
 import { type WireError, toWireError } from './protocol.js'
-import { CALL_BY, LATE, ReplyWriter, STORE_CHANGE, STORE_SHARED, type SharesNames, encodeReply } from './sync-channel.js'
+import { CALL_BY, LATE, NOTICES, ReplyWriter, STORE_CHANGE, STORE_SHARED, type SharesNames, encodeReply } from './sync-channel.js'
 
 /** Streams whose chunks are handles, which structured clone cannot carry. */
 const HANDLE_STREAMS = new Set(['connections'])
@@ -115,8 +115,29 @@ function notSynchronous (): Error {
   return Object.assign(new Error('a stream cannot be returned by a synchronous call'), { name: 'OrivonShimError', reason: 'not-applicable' })
 }
 
-/** Set by a Worker that makes the site's first hard link by itself, which it does where the page has no `fs` to ask: the others are told from here. */
+/**
+ * Set by a Worker that made the site's first hard link by itself, which it does where the page has no `fs` to ask, and by the
+ * notice of another tab's, posted before that tab moves a byte: the Workers served here are told from here.
+ */
 let heard = false
+let listening: BroadcastChannel | undefined
+
+function hear (): void {
+  heard = true
+  ;(globalThis as SharesNames)[STORE_SHARED]?.(true)
+  listening?.close()
+}
+
+function listen (): void {
+  if (heard || listening !== undefined || typeof BroadcastChannel === 'undefined') return
+  listening = new BroadcastChannel(NOTICES)
+  // Node's channel keeps its process alive; a page's has no such method.
+  ;(listening as { unref?: () => void }).unref?.()
+  listening.onmessage = ({ data }: MessageEvent<{ readonly t: string, readonly change?: { readonly kind: string, readonly hard?: boolean } }>) => {
+    if (data.t === 'store' && data.change?.kind === 'links' && data.change.hard === true) hear()
+  }
+}
+
 const sharing = (): { shared?: true } => heard || (globalThis as SharesNames)[STORE_SHARED]?.() === true ? { shared: true } : {}
 
 function isPlainData (value: unknown): boolean {
@@ -164,6 +185,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
   let disposed = false
 
   const post = (message: ServerMessage, transfer: Transferable[] = []): void => { port.postMessage(message, transfer) }
+  listen()
 
   const encode = (value: unknown, transfer: Transferable[]): unknown => {
     if (isStream(value)) { transfer.push(value as unknown as Transferable); return value }
@@ -257,10 +279,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
 
   const call = async (request: CallRequest): Promise<void> => {
     const sync = request.sync === true
-    if (request.shared === true) {
-      heard = true
-      ;(globalThis as SharesNames)[STORE_SHARED]?.(true)
-    }
+    if (request.shared === true && !heard) hear()
     const transfer: Transferable[] = []
     let reply: ServerMessage
     // What a SUCCESSFUL reply's `value` encodes, kept so a refused reply can release it --

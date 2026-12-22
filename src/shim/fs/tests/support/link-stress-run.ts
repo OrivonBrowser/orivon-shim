@@ -29,9 +29,9 @@ const pause = async (ms: number): Promise<void> => { await new Promise((resolve)
 
 /**
  * `realm` gives the shim's `fs` as a realm that starts now has it. `globalThis.orivon` is the caller's to restore. A `cold` run
- * starts on a site that never made a hard link, in that one of the TABS, with nobody killed: its threads make the first.
+ * starts on a site that never made a hard link, in that one of the TABS or in both, with nobody killed: a thread makes the first.
  */
-export async function runStress (ms: number, realm: () => Promise<LinkFs>, cold?: 0 | 1): Promise<StressResult> {
+export async function runStress (ms: number, realm: () => Promise<LinkFs>, cold?: 0 | 1 | 'both'): Promise<StressResult> {
   const disk = await createRealDiskFs()
   const scratch = mkdtempSync(join(tmpdir(), 'orivon-link-stress-'))
   const file = join(scratch, 'thread.mjs')
@@ -87,7 +87,7 @@ export async function runStress (ms: number, realm: () => Promise<LinkFs>, cold?
     port1.unref()
     running.set(slot, { number, id, over })
     const { slots: before, whole } = slots[slot] as Slot
-    return { start: { id, slot, until, inside, number, slots: [...before], whole, ...(cold === undefined ? {} : { cold: slot === (cold === 0 ? 0 : 4) ? 'first' : 'later' }) }, ...kind, notes: port2 }
+    return { start: { id, slot, until, inside, number, slots: [...before], whole, ...(cold === undefined ? {} : { cold: slot === (cold === 1 ? 4 : 0) ? 'first' : 'later' }) }, ...kind, notes: port2 }
   }
 
   const tabs: Worker[] = []

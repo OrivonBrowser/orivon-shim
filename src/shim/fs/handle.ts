@@ -52,7 +52,7 @@ import {
 import { besidePageFile } from './page-files.js'
 import { guardedSync, syncFs, syncFsForFiles, syncFsHasOpen, syncFsWithOpen, trySyncFs, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
 import { closeBlockingSide, handleOverBlocking, openBlockingSide, openFiles, readable, takeDescriptor, type OpenFile } from './open-files.js'
-import { toFsError } from './errors.js'
+import { toFsError, type FsCall } from './errors.js'
 import { standardSides } from './std-descriptors.js'
 import { pickedOpen, pickedTarget, READ_CHUNK } from './picked.js'
 import { fromEventLoop, queueFromEventLoop, throwUncaught } from '../uncaught.js'
@@ -954,8 +954,7 @@ function initialCursorSync (handle: SyncFileHandleWire, flags: string): number {
 }
 
 /** openSides, blocking, for the one side it has. */
-function openSideSync (path: PathLike, confined: string, flags: string): { at: string, blocking: SyncFileHandleWire } {
-  const call = { syscall: 'open', path }
+export function openSideSync (path: PathLike, confined: string, flags: string, call: FsCall = { syscall: 'open', path }): { at: string, blocking: SyncFileHandleWire } {
   for (let at = confined, asked = flags, round = 0; ; round += 1) {
     const since = tableVersion()
     let blocking: SyncFileHandleWire

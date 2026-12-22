@@ -40,6 +40,9 @@ export const STORE_CHANGE = Symbol.for('orivon.storeChange')
 export const STORE_SHARED = Symbol.for('orivon.storeShared')
 export interface SharesNames { [STORE_SHARED]?: (told?: true) => boolean }
 
+/** The channel the realms of a site tell each other their changes to its files on (fs/notices.ts). */
+export const NOTICES = 'orivon.fs.watch'
+
 /** Answers `undefined` where the serving realm cannot make the change. */
 export interface StoreChanger {
   readonly ask: (order: unknown) => Promise<unknown>

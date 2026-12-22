@@ -81,35 +81,6 @@ describe('a change to the store of links', () => {
     }
   })
 
-  it('that a Worker made by itself, where the page has no fs, is told to the others with their next answer', async () => {
-    const realm = globalThis as { [STORE_SHARED]?: (told?: true) => boolean }
-    const before = realm[STORE_SHARED]
-    vi.resetModules()
-    const fresh = await import('../orivon-server.js')
-    const servers: OrivonServer[] = []
-    const worker = (): { fs: Record<'stat', Method>, [STORE_SHARED]: unknown } => {
-      const { port1, port2 } = new MessageChannel()
-      servers.push(fresh.serveOrivon(port1, { fs: { stat: async () => 1 } }))
-      return createOrivonClient(port2) as never
-    }
-    const [first, second] = [worker(), worker()]
-    try {
-      delete realm[STORE_SHARED]
-      await second.fs.stat('a')
-      expect(second[STORE_SHARED]).toBe(false)
-      // The first is a realm of its own: only its call finds this.
-      realm[STORE_SHARED] = () => true
-      const made = first.fs.stat('a')
-      delete realm[STORE_SHARED]
-      await made
-      await second.fs.stat('a')
-      expect(second[STORE_SHARED]).toBe(true)
-    } finally {
-      if (before !== undefined) realm[STORE_SHARED] = before
-      for (const one of servers) await one.dispose()
-    }
-  })
-
   it('that gives the site\'s files several names is told with the next answer, one that is an error too', async () => {
     const page = globalThis as { [STORE_SHARED]?: () => boolean }
     const before = page[STORE_SHARED]
@@ -130,6 +101,40 @@ describe('a change to the store of links', () => {
     } finally {
       if (before === undefined) delete page[STORE_SHARED]
       else page[STORE_SHARED] = before
+    }
+  })
+
+  it.each(['a Worker made by itself, where the page has no fs,', 'another tab made'])('that %s is told to the Workers with their next answer', async (whose) => {
+    const realm = globalThis as { [STORE_SHARED]?: (told?: true) => boolean }
+    const before = realm[STORE_SHARED]
+    vi.resetModules()
+    const fresh = await import('../orivon-server.js')
+    const servers: OrivonServer[] = []
+    const worker = (): { fs: Record<'stat', Method>, [STORE_SHARED]: unknown } => {
+      const { port1, port2 } = new MessageChannel()
+      servers.push(fresh.serveOrivon(port1, { fs: { stat: async () => 1 } }))
+      return createOrivonClient(port2) as never
+    }
+    const [first, second] = [worker(), worker()]
+    const tab = new BroadcastChannel('orivon.fs.watch')
+    try {
+      delete realm[STORE_SHARED]
+      await second.fs.stat('a')
+      expect(second[STORE_SHARED]).toBe(false)
+      if (whose === 'another tab made') {
+        tab.postMessage({ t: 'store', change: { kind: 'links', gen: 'g', seq: 1, hard: true, at: 0, names: ['a'] } })
+      } else {
+        // The first is a realm of its own: only its call finds this.
+        realm[STORE_SHARED] = () => true
+        const made = first.fs.stat('a')
+        delete realm[STORE_SHARED]
+        await made
+      }
+      await expect.poll(async () => { await second.fs.stat('a'); return second[STORE_SHARED] }).toBe(true)
+    } finally {
+      tab.close()
+      if (before !== undefined) realm[STORE_SHARED] = before
+      for (const one of servers) await one.dispose()
     }
   })
 })

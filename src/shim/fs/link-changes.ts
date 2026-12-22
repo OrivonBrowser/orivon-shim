@@ -12,7 +12,7 @@ import { dirname } from 'path/posix'
 import { announceStore, onStore } from './notices.js'
 import { flushRecords, flushRecordsSync, loadRecords, setRecord } from './records.js'
 import { moveTimes } from './times.js'
-import { dataKeyOf, LINK_DIR, under } from './store-keys.js'
+import { dataIdOf, dataKeyOf, LINK_DIR, under } from './store-keys.js'
 import { isRootPath } from './root.js'
 import { encodeEntry, isEntryName, isMissing, nameAt, parseEntry, type LinkEntry } from './link-store.js'
 import { STORE_CHANGE } from '../worker/sync-channel.js'
@@ -531,6 +531,28 @@ export function absorbing (id: string, bytes: Uint8Array): (hold: Hold) => Steps
   }
 }
 
+/**
+ * A whole write to `key`, a path as its caller resolved it: into the hidden file when it is one or is a name of it now. No link
+ * is made of the file, and no name of it goes, between the look and the write. Not `done` when the path leads elsewhere by now.
+ */
+export function writing (key: string, bytes: Uint8Array): (hold: Hold) => Steps<Outcome> {
+  return function * (hold) {
+    yield * begin(hold)
+    const group = dataIdOf(key)
+    if (group !== undefined && namesOf(group).length === 0) return {}
+    const entry = entryAt(key)
+    const at = entry === undefined ? undefined : yield * statOf(key)
+    const id = at !== undefined && isEmptyFile(at) ? bytesOf(entry) : undefined
+    if (at !== undefined && isEmptyFile(at) && id === undefined) return {}
+    if (entry !== undefined && id === undefined) {
+      bury(key)
+      yield * clean(hold)
+    }
+    yield * writeBytes(id === undefined ? key : dataKeyOf(id), bytes)
+    return { done: true }
+  }
+}
+
 onStore((notice) => {
   if (notice.kind !== 'links' || plain.size === 0) return
   for (const name of notice.names) {
@@ -558,7 +580,7 @@ function followRecords ({ moved = [], gone = [] }: Outcome): boolean {
 /** What this realm put back for a dead holder joins what its own change moved. */
 const withPutBack = (outcome: Outcome): Outcome => putBack.length === 0 ? outcome : { ...outcome, moved: [...outcome.moved ?? [], ...putBack.splice(0)] }
 
-const BODIES = { adopting, linking, symlinking, unlinking, renaming, clearing, absorbing, mending }
+const BODIES = { adopting, linking, symlinking, unlinking, renaming, clearing, writing, absorbing, mending }
 
 /** A change by its name and arguments, so that the realm which serves a Worker can be asked for it. */
 export type Order = { [K in keyof typeof BODIES]: readonly [K, ...Parameters<(typeof BODIES)[K]>] }[keyof typeof BODIES]

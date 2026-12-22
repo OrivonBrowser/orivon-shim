@@ -14,6 +14,7 @@
 import { CREATE_IN_PLACE } from './flags.js'
 import { PICKED_ROOT } from '../../shim-electron/picked-paths.js'
 import { queueFromEventLoop } from '../uncaught.js'
+import { NOTICES } from '../worker/sync-channel.js'
 import { forgetKinds, rememberKind } from './kind-cache.js'
 import { forgetRoot, markRoot } from './root-index.js'
 import { SHIM_FOLDERS } from './shim-folders.js'
@@ -36,7 +37,6 @@ type Message =
   | { readonly t: 'watching', readonly from: string, readonly count: number }
   | { readonly t: 'store', readonly change: StoreChange }
 
-const CHANNEL_NAME = 'orivon.fs.watch'
 const contextId = Math.random().toString(36).slice(2)
 /** How often a context holding watchers repeats its count. */
 const HEARTBEAT_MS = 10_000
@@ -89,7 +89,7 @@ function open (): BroadcastChannel | undefined {
   if (attempted) return channel
   attempted = true
   if (typeof BroadcastChannel === 'undefined') return undefined
-  const opened = new BroadcastChannel(CHANNEL_NAME)
+  const opened = new BroadcastChannel(NOTICES)
   // Node's channel keeps its process alive; a page's has no such method.
   ;(opened as { unref?: () => void }).unref?.()
   opened.onmessage = (event: MessageEvent<Message>) => {

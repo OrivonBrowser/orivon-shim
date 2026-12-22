@@ -19,6 +19,8 @@ export interface Calls {
   /** Writes `text` at `position` of a file that must exist. */
   readonly patch: (path: string, position: number, text: string) => Promise<void>
   readonly links: (path: string) => Promise<number>
+  readonly copy: (from: string, to: string) => Promise<void>
+  readonly truncate: (path: string, length: number) => Promise<void>
 }
 
 export function callsOf (fs: LinkFs, blocking: boolean): Calls {
@@ -38,7 +40,9 @@ export function callsOf (fs: LinkFs, blocking: boolean): Calls {
         const fd = fs.openSync(path, 'r+')
         try { fs.writeSync(fd, text, position) } finally { fs.closeSync(fd) }
       },
-      links: async (path) => Number(fs.statSync(path)?.nlink)
+      links: async (path) => Number(fs.statSync(path)?.nlink),
+      copy: async (from, to) => { fs.copyFileSync(from, to) },
+      truncate: async (path, length) => { fs.truncateSync(path, length) }
     }
   }
   return {
@@ -55,7 +59,9 @@ export function callsOf (fs: LinkFs, blocking: boolean): Calls {
       const handle = await p.open(path, 'r+')
       try { await handle.write(text, position) } finally { await handle.close() }
     },
-    links: async (path) => Number((await p.stat(path)).nlink)
+    links: async (path) => Number((await p.stat(path)).nlink),
+    copy: async (from, to) => { await p.copyFile(from, to) },
+    truncate: async (path, length) => { await p.truncate(path, length) }
   }
 }
 
@@ -186,6 +192,21 @@ export async function stress (calls: Calls, thread: Thread, tell: (note: Note) =
       tell({ whole: slot, value })
       let text = ''
       if (await outcome('whole read', async () => { text = await calls.read(`whole${String(slot)}/w`) }, []) === 'ok' && !text.startsWith(`${String(value)} `)) wrong(`whole${String(slot)}/w is ${text.slice(0, 12)}, not ${String(value)}`)
+    },
+    // The same by a copy over it and a truncate of it. Neither is one step, in Node either, so not where threads are killed.
+    wholeCopied: async () => {
+      if (thread.cold === undefined) return
+      const value = whole + 1
+      const text = `${String(value)} ${'y'.repeat(200)}\n`
+      const from = `own/${id}.src`
+      const at = `whole${String(slot)}/w`
+      if (await outcome('whole source', async () => { await calls.write(from, `${text}more`) }, []) !== 'ok') return
+      if (await outcome('whole copy', async () => { await calls.copy(from, at) }, []) !== 'ok') return
+      if (await outcome('whole truncate', async () => { await calls.truncate(at, text.length) }, []) !== 'ok') return
+      whole = value
+      tell({ whole: slot, value })
+      let held = ''
+      if (await outcome('whole read', async () => { held = await calls.read(at) }, []) === 'ok' && held !== text) wrong(`${at} is ${held.slice(0, 12)} (${String(held.length)}) after a copy and a truncate, not ${String(value)}`)
     },
     wholeLink: async () => {
       const at = `whole${String(Math.floor(Math.random() * 6))}`

@@ -345,18 +345,20 @@ a change to a file's names is several of its calls; its `rename` is atomic and h
   file with one name goes back under it, and only the source of a `link` that was being made is made again.
 - *A realm asks before it trusts its memory.* The state is one read; the same number says that what it holds is true, a missing token that a change
   is being made, which the realm waits for. A path that leads to a hidden file asks before the call. Any other call goes first and asks after,
-  only when it wrote a whole file, listed a folder, or found nothing or no bytes: then a name another realm made meanwhile gets the bytes
-  written beside it, and a file that went elsewhere is found. A removal or a rename asks by taking the token.
+  only when it listed a folder, or found nothing or no bytes: then a file that went elsewhere is found. A removal, a rename and a whole-file
+  write ask by taking the token, so no link of a file is made while it is written (`writeFile` is four calls there, where it is one on a
+  site with no hard link). An open file is one file whatever its names do, so appends, patches, `truncate` and `copyFile` go through one.
 - *A site that never made a hard link pays nothing for this*: its calls are the ones it always made, and only a change to a symbolic link takes the
   token. What a realm of it wrote, removed or renamed by path is remembered in memory, and put right when another realm says that it had made
   the site's first hard link of that path before. A Worker in synchronous code hears no such notice, so each answer from its page says whether
-  names share bytes (`STORE_SHARED`; the page has it from its own `fs`, or from the Worker that made the link), and it looks again at what that
-  very call met. From then on every realm asks. *Not covered:* until the notice of the first one reaches another tab, milliseconds later
-  unless that tab's page is in synchronous code, it can meet a name of it as an empty file, and what it writes there through a descriptor it
-  opened in that time stays there.
+  names share bytes (`STORE_SHARED`; the page has it from its own `fs`, from the Worker that made the link, or from the other tab's notice, which goes
+  out before a byte moves), and it looks again at what that very call met. From then on every realm asks. *Not covered:* a page that is
+  itself in synchronous code while another tab makes the first one can meet a name of it as an empty file until that code ends.
 - *A WASI program and an addon* reach the files through [`named-fs.ts`](named-fs.ts): the same removals, renames and checks, so a name leads them to
   its bytes. A symbolic link stays an empty file to them, since following one could lead out of the folder the program was given.
-- *Not covered:* a program that reaches the files another way writes past the names, and a removal or rename it makes is found at the next
+- *Not covered:* a `writeFile` of more than 8 MiB is not made under the token, which it could outlast: it asks after, and moves its bytes to the
+  file a name made meanwhile leads to, but a third realm's change between the two leaves the other name the bytes from before. A program
+  that reaches the files another way writes past the names, and a removal or rename it makes is found at the next
   change. The page's synchronous channel has no exclusive create, so there a name is looked at and then written.
 
 **Ownership, hard links, truncation, durability, `exists`, `statfs` and disposable folders.** Each call

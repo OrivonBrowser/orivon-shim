@@ -178,7 +178,7 @@ describe('two realms that have not told each other', () => {
     expect([text(one, 'a'), text(other, 'a'), text(other, 'b')]).toEqual(['new', 'new', 'ENOENT'])
   })
 
-  it('a whole write to a name whose link and rename the writer did not know of goes to the file it was a name of', async () => {
+  it('a whole write too long to be a change of the store, to a name whose link and rename the writer did not know of goes to the file it was a name of', async () => {
     const { one, other, sync } = await twoRealms()
     one.linkSync('seed', 'seed2')
     other.statSync('seed2')
@@ -191,8 +191,36 @@ describe('two realms that have not told each other', () => {
       sync['writeFile'] = write as (...args: string[]) => unknown
       one.renameSync('a', 'c')
     }
-    other.writeFileSync('a', 'new')
-    expect([one, other].map((fs) => ['a', 'b', 'c'].map((name) => text(fs, name)))).toEqual([['ENOENT', 'new', 'new'], ['ENOENT', 'new', 'new']])
+    const long = 'new'.repeat(3 * 1024 * 1024)
+    other.writeFileSync('a', long)
+    expect([one, other].map((fs) => ['a', 'b', 'c'].map((name) => text(fs, name).replace(long, 'new')))).toEqual([['ENOENT', 'new', 'new'], ['ENOENT', 'new', 'new']])
+  })
+
+  it.each(['worker', undefined] as const)('a file linked while it is written whole, with another change before the writer looks again, is one file still (%s)', async (twin) => {
+    vi.stubGlobal('BroadcastChannel', undefined)
+    const { fs: one } = await loadShim(twin)
+    vi.resetModules()
+    const other = await import('../fs.js')
+    for (const [name, bytes] of [['seed', '1'], ['w', 'old']] as const) await one.promises.writeFile(name, bytes)
+    await one.promises.link('seed', 'seed2')
+    await other.promises.readFile('seed2')
+    const { fs } = (globalThis as unknown as { orivon: { fs: Record<string, (...args: unknown[]) => Promise<unknown>> } }).orivon
+    const write = fs['writeFile'] as (...args: unknown[]) => Promise<unknown>
+    let linking: Promise<unknown> | undefined
+    fs['writeFile'] = async (path, data) => {
+      if (path !== 'w' || linking !== undefined) return await write(path, data)
+      let linked = false
+      linking = other.promises.link('w', 'x').then(() => { linked = true })
+      await Promise.race([linking, new Promise((resolve) => setTimeout(resolve, 150))])
+      await write(path, data)
+      // What it wrote is in the name's own file: another link of that one would take the bytes along and leave the first name the old.
+      if (linked) await other.promises.link('w', 'y')
+    }
+    await one.promises.writeFile('w', 'new')
+    await (linking ?? other.promises.link('w', 'x'))
+    if (!await other.promises.access('y').then(() => true, () => false)) await other.promises.link('w', 'y')
+    const read = async (name: string): Promise<string> => await one.promises.readFile(name, 'utf8') as string
+    expect([await read('w'), await read('x'), await read('y'), (await one.promises.stat('w'))?.nlink]).toEqual(['new', 'new', 'new', 3])
   })
 
   it('an empty file opened as a name, renamed before it is looked at again, is not the file that is written', async () => {

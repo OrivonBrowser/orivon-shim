@@ -113,6 +113,12 @@ export const wasNameSince = (key: string, since: number): boolean => (renamed.ge
 /** The hard link `key` is a name of, or was last. */
 export const lastGroupOf = (key: string): string | undefined => sharedId(entries.get(key)) ?? renamed.get(key)?.id
 
+/** The path that was the last name of the group `id`, which is no more: its bytes went back there. */
+export function lastNameOf (id: string): string | undefined {
+  const names = [...renamed].filter(([, was]) => was.id === id)
+  return names.sort(([, a], [, b]) => b.at - a.at)[0]?.[0]
+}
+
 /** One change of the store, made in memory. */
 export function take (change: Change): void {
   const { name, path } = change

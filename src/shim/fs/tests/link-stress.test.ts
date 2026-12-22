@@ -20,7 +20,9 @@ describe(`threads of two tabs on the same links, killed at random, for ${String(
     for (const what of ['lines', 'claims', 'link ok', 'link EEXIST', 'unlink ok', 'rename ok', 'whole ok', 'lock ok']) expect([what, (did[what] ?? 0) > 0]).toEqual([what, true])
   }, DURATION + 60_000)
 
-  it.each([0, 1] as const)('lose nothing on a site that made no hard link before, in the threads of tab %i', async (tab) => {
+  it.each([
+    { tab: 0, where: 'one tab' }, { tab: 1, where: 'one tab whose page has no fs' }, { tab: 'both', where: 'both tabs' }
+  ] as const)('lose nothing on a site that made no hard link before, in $where', async ({ tab }) => {
     const { wrong, did } = await runStress(2000, async () => {
       vi.resetModules()
       return await import('../fs.js')

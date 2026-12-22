@@ -1,15 +1,16 @@
 // How the calls of `fs` go about a file that may have several names (links.ts, link-changes.ts). A site that never made a
 // hard link pays nothing: its calls are the plain ones, and what they did is only remembered in memory. On one that has,
-// a removal and a rename run holding the store's token, a whole-file write asks afterwards whether the path it wrote was a
-// name by then, and an open asks when the file it found holds nothing, before a byte is written to it.
+// a removal, a rename and a whole-file write run holding the store's token, and an open asks when the file it found holds
+// nothing, before a byte is written to it.
 
 import { confine, confineSync, guarded, type PathLike } from './paths.js'
 import { fsError, toFsError, type FsCall, type NodeFsError } from './errors.js'
 import { getOrivon } from '../orivon-global.js'
 import { guardedSync, syncFs, trySyncFs, type SyncOrivonFs } from './sync-orivon.js'
-import { hasEntry, isHidden, isShared, keyOf, lastGroupOf, namesOf, refresh, refreshSync, tableVersion, touchesLinks, wasNameSince } from './links.js'
+import { hasEntry, isHidden, isShared, keyOf, lastGroupOf, lastNameOf, namesOf, refresh, refreshSync, tableVersion, touchesLinks, wasNameSince } from './links.js'
 import { change, changeSync, didPlainly, type Order, type Outcome } from './link-changes.js'
 import { dataIdOf } from './store-keys.js'
+import { pageHooks } from './page-hooks.js'
 
 /** How often a call is made again because the names it went by had changed meanwhile, before its last answer stands. */
 export const ROUNDS = 8
@@ -140,13 +141,23 @@ export function renameOneSync (api: string, from: string, to: string, call: FsCa
 const groupMet = (at: string, now: string, since: number): string | undefined =>
   isHidden(now) || wasNameSince(keyOf(at), since) ? lastGroupOf(keyOf(at)) : undefined
 
+/** A whole write up to this size is made while its realm holds the token; a longer one could outlast it (link-lock.ts). */
+const UNDER_TOKEN = 8 * 1024 * 1024
+
 /**
- * Writes `bytes` to `path`, which `confined` is, with `write`; answers where they went. Where names share bytes the path is
- * looked at again after: a path that was a name when it was written, or became one, has the bytes taken to the file it is a
- * name of, and one whose bytes had gone back under the name is written there.
+ * Writes `bytes` to `path`, which `confined` is; answers where they went. Where names share bytes the write is a change like
+ * the others, so no link of the file is made while it is under way. One too long for that, and one whose realm learns only
+ * with it that names share bytes, is made with `write`, and the path looked at again after: a path that was a name when it
+ * was written, or became one, has the bytes taken to the file it is a name of, and one whose bytes had gone back under the
+ * name is written there.
  */
 export async function writeByPath (path: PathLike, confined: string, bytes: Uint8Array, call: FsCall, write: (at: string) => Promise<void>): Promise<string> {
   for (let at = confined, round = 0; ; round += 1) {
+    if (isShared() && bytes.length <= UNDER_TOKEN && round < ROUNDS) {
+      if ((await changeFor(call, ['writing', keyOf(at), bytes])).done === true) return at
+      at = await confine(path, call.syscall)
+      continue
+    }
     const since = tableVersion()
     await write(at)
     if (!isShared()) {
@@ -172,6 +183,11 @@ export async function writeByPath (path: PathLike, confined: string, bytes: Uint
 
 export function writeByPathSync (api: string, path: PathLike, confined: string, bytes: Uint8Array, call: FsCall, write: (at: string) => void): string {
   for (let at = confined, round = 0; ; round += 1) {
+    if (isShared() && bytes.length <= UNDER_TOKEN && round < ROUNDS) {
+      if (changeForSync(api, call, ['writing', keyOf(at), bytes]).done === true) return at
+      at = confineSync(path, call.syscall, api)
+      continue
+    }
     const since = tableVersion()
     write(at)
     if (!isShared()) {
@@ -191,6 +207,17 @@ export function writeByPathSync (api: string, path: PathLike, confined: string, 
     if (now === at) return at
     if (!isAbandoned(at) || !removedSync(syncFs(api), at)) return at
     at = now
+  }
+}
+
+pageHooks.write = (channel, path, bytes) => {
+  const name = keyOf(path)
+  if (!isShared() || bytes.length > UNDER_TOKEN) channel.writeFile(path, bytes)
+  else if (changeSync('fs.writeSync', ['writing', name, bytes]).done !== true) {
+    // The last name of the file has its bytes back.
+    const id = dataIdOf(name)
+    const last = id === undefined ? undefined : lastNameOf(id)
+    if (last === undefined || changeSync('fs.writeSync', ['writing', last, bytes]).done !== true) channel.writeFile(path, bytes)
   }
 }
 
