@@ -147,7 +147,8 @@ export function planConnect (options: ConnectTarget, host: string, blockList?: A
   if (custom && typeof options.lookup !== 'function') throw invalidOption('lookup', 'of type function', options.lookup)
   const family = dnsFamily(options.family)
   const wantedHints: unknown = options.hints
-  if (typeof wantedHints === 'number' && (wantedHints & ~(ADDRCONFIG | V4MAPPED | ALL)) !== 0) throw invalidArgValue('hints', wantedHints)
+  // Node's own `dns.lookup` is what refuses these; an app's lookup is given them as they are.
+  if (!custom && typeof wantedHints === 'number' && (wantedHints & ~(ADDRCONFIG | V4MAPPED | ALL)) !== 0) throw invalidArgValue('hints', wantedHints)
   if (!custom) {
     if (family !== undefined && family !== null && family !== 0 && family !== 4 && family !== 6) {
       throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The property 'options.family' must be one of: 0, 4, 6. Received ${showValue(family)}`)
