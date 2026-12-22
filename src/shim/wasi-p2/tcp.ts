@@ -12,6 +12,7 @@ import {
 } from './addresses.js'
 import { InputStream, OutputStream, Pollable, Signal } from './io.js'
 import { openAtScope } from '../bind-scope.js'
+import { releaseBehindWrites } from './release.js'
 import { portReleased, releasingPort } from '../port-releases.js'
 
 type State = 'unbound' | 'bind-started' | 'bound' | 'connect-started' | 'connected' | 'listen-started' | 'listening' | 'closed'
@@ -45,9 +46,6 @@ function streamsOf (socket: OrivonTcpSocket): { input: InputStream, output: Outp
 
 /** How long a dropped socket that wrote waits for its peer to end before the program's read side is released anyway. */
 export const DROP_GRACE_MS = 5_000
-
-/** The least a dropped socket that wrote waits after its writer's close before its handle is closed, whatever its peer has done. */
-const WRITE_FENCE_MS = 250
 
 export interface TcpContext {
   readonly net: SocketNet
@@ -301,15 +299,7 @@ export class TcpSocket {
    * says nothing would keep the origin's slot for ever. A listener's port, listening or with its listen on its way,
    * is recorded as being let go, so a listen on it in this realm waits until the broker has let it go.
    *
-   * A socket the program wrote to is first closed THROUGH ITS OWN WRITABLE STREAM, and its handle only after the
-   * peer has ended its side or `dropGraceMs` has passed. A handle-level close() is a call on the Worker's separate
-   * orivon control channel, independent of the MessagePort relaying this stream's still-in-flight writes, and was
-   * measured (tests/tcp-dispose-race.test.ts) to reach the broker and end the real socket before an
-   * already-"flushed" write had actually landed there, silently dropping it. The Worker's writer cannot see a
-   * write land (a transferred stream settles when a chunk is posted), so time is the only fence it has: closing
-   * through the writer keeps this socket's own FIN strictly behind every write already queued on it, and the
-   * fence of a few hundred milliseconds, and the peer's end or the grace period beyond it, keep the handle's close
-   * behind that. The grace also bounds a writer whose close() never settles because the peer stopped reading.
+   * A socket the program wrote to is given back behind its writes (release.ts).
    *
    * A socket the program never wrote to (an unaccepted, queued connection dropped along with its listener, say)
    * has nothing to lose this way, so its handle is closed at once.
@@ -326,14 +316,7 @@ export class TcpSocket {
       void socket?.close().catch(() => {})
     }
     if (streams?.wrote() === true) {
-      const timers: Array<ReturnType<typeof setTimeout>> = []
-      const after = async (ms: number): Promise<void> => { await new Promise<void>((resolve) => { timers.push(setTimeout(resolve, ms)) }) }
-      // The fence runs even when the peer ended long ago: the writer's close settles when it is posted, not when the writes land.
-      const behind = streams.writer.close().catch(() => {}).then(async () => { await Promise.all([streams.reader.closed.catch(() => {}), after(Math.min(WRITE_FENCE_MS, this.#context.dropGraceMs))]) })
-      void Promise.race([behind, after(this.#context.dropGraceMs)]).then(() => {
-        for (const timer of timers) clearTimeout(timer)
-        release()
-      })
+      void releaseBehindWrites({ writer: streams.writer, peerEnded: streams.reader.closed, release, graceMs: this.#context.dropGraceMs })
     } else {
       release()
     }
