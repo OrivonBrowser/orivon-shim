@@ -15,7 +15,7 @@ import { LEAVE_MS, LIMITS, REWAKE_MS } from './limits.js'
 import { createMemory, KernelProcess, KernelThread } from './process.js'
 import { findProgram } from './programs/index.js'
 import { providers } from './providers.js'
-import { deliver, SIGABRT, SIGKILL } from './signals.js'
+import { deliver, SIGABRT, SIGCHLD, SIGKILL } from './signals.js'
 import { InputStream, OutputStream } from './stream.js'
 import { WorkerPool } from './workers.js'
 import { NEVER, type Call, type CallFunction, type ExitStatus, type Kernel, type KernelOptions, type NewProcess, type OpenFile, type Process, type Program, type Thread } from './types.js'
@@ -80,7 +80,7 @@ class FamilyKernel implements RunningKernel {
     this.processes.set(process.pid, process)
     this.#first ??= process
     start.parent?.children.add(process)
-    this.#addThread(process, start.entry ?? { kind: 'main' }, process.pid)
+    if (start.threadless !== true) this.#addThread(process, start.entry ?? { kind: 'main' }, process.pid)
     return process
   }
 
@@ -140,7 +140,8 @@ class FamilyKernel implements RunningKernel {
   #callOf (thread: KernelThread): Call {
     return {
       kernel: this,
-      process: thread.process,
+      // A thread borrowed by a child that has not yet left it (vfork) answers as that child, in the memory they share.
+      process: thread.borrowed ?? thread.process,
       thread,
       memory: thread.process.memory,
       wait: async (sources, check, options) => await waitFor(thread, sources, check, options)
@@ -173,6 +174,8 @@ class FamilyKernel implements RunningKernel {
 
   #errnoOf (error: unknown): number | typeof NEVER {
     if (error instanceof Gone) return NEVER
+    // A pointer or length that leaves the program's memory.
+    if (error instanceof RangeError) return E.MEMVIOLATION
     try {
       return toErrno(error)
     } catch {
@@ -238,6 +241,8 @@ class FamilyKernel implements RunningKernel {
     own.changed()
     const parent = own.parent as KernelProcess | undefined
     parent?.changed()
+    // After the waits have heard: a parent in waitpid takes the child rather than the signal's EINTR.
+    if (parent !== undefined) this.sendSignal(parent, SIGCHLD)
     if (own === this.#first) void this.#finish(status)
   }
 
@@ -245,6 +250,8 @@ class FamilyKernel implements RunningKernel {
     if (process.status === undefined) return
     process.parent?.children.delete(process)
     this.processes.delete(process.pid)
+    // Another thread waiting for the same child learns that it is gone.
+    ;(process.parent as KernelProcess | undefined)?.changed()
   }
 
   #runCleanups (process: Process): void {

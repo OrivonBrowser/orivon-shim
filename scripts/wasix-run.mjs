@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Runs a WASIX program on this host in plain Node:
-//   node scripts/wasix-run.mjs [--dir <folder>] [--env K=V] [--cwd /p] [--serve <folder>] [--tty] [--argv0 name] <program.wasm> [args]
+//   node scripts/wasix-run.mjs [--dir <folder>] [--env K=V] [--cwd /p] [--serve <folder>] [--tty] [--argv0 <name>] <program.wasm> [args]
 // The folder is the program's `/` (a new empty one without --dir). ORIVON_WASIX_TRACE=1 prints each call with its
 // arguments and what it answered on stderr.
 
@@ -86,6 +86,8 @@ const write = (stream) => (data) => new Promise((resolve) => { stream.write(data
 process.stdout.on('error', () => process.exit(141))
 
 const { module, guestSource } = await bundledHarness()
+// In a terminal the program's own line editing and Ctrl-C are what run, so this one passes each key as it is typed.
+if (options.terminal !== undefined && process.stdin.isTTY) process.stdin.setRawMode(true)
 const result = await module.runProgram(new Uint8Array(readFileSync(file)), {
   ...options,
   guestSource,

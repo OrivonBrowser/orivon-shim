@@ -31,7 +31,7 @@ const DRESSED = `const { parentPort } = require('node:worker_threads')
 globalThis.self = { postMessage: (m) => parentPort.postMessage(m), set onmessage (f) { parentPort.on('message', (data) => f({ data })) } }
 `
 
-function guestFile (source: string): string {
+export function guestFile (source: string): string {
   const folder = join(tmpdir(), 'orivon-wasix-guest')
   mkdirSync(folder, { recursive: true })
   const file = join(folder, `${createHash('sha256').update(source).digest('hex').slice(0, 16)}.cjs`)
@@ -39,7 +39,7 @@ function guestFile (source: string): string {
   return file
 }
 
-class NodeGuestWorker implements GuestWorker {
+export class NodeGuestWorker implements GuestWorker {
   onmessage: ((event: { readonly data: FromGuest }) => void) | null = null
   onerror: ((event: { readonly message?: string }) => void) | null = null
   readonly #worker: Worker

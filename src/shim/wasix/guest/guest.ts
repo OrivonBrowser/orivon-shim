@@ -4,6 +4,7 @@ import { GuestMemory } from '../../wasi/memory.js'
 import type { AnyCallName } from '../abi.js'
 import { Flag, GuestChannel } from '../channel.js'
 import type { RunMessage } from '../messages.js'
+import { deliverSignals } from './reentry.js'
 import { trapFunction } from './trap.js'
 import type { Guest } from './types.js'
 
@@ -33,7 +34,7 @@ export function createGuest (run: RunMessage, ring: () => void, wasm: typeof Web
       if (flags === 0) return
       if ((flags & Flag.END) !== 0) guest.end()
       if ((flags & Flag.LINK) !== 0) guest.onLibraries()
-      if ((flags & Flag.SIGNAL) !== 0) guest.onSignals(channel.takeSignals())
+      if ((flags & Flag.SIGNAL) !== 0) deliverSignals(guest, channel.takeSignals())
     },
     end () {
       left = true

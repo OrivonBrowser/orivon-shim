@@ -10,6 +10,8 @@ export type SpawnProgram =
   | { readonly kind: 'core', readonly module: WebAssembly.Module }
   /** `glue` is the output's JavaScript, `base` the URL its core modules are named against. */
   | { readonly kind: 'component', readonly glue: string, readonly base: string }
+  /** A WASIX program, which imports a shared memory and runs on the kernel (../wasix/); `bytes` are the module's own. */
+  | { readonly kind: 'threaded', readonly module: WebAssembly.Module, readonly bytes: Uint8Array, readonly path: string }
 
 /** Runs a WASI program: a preview1 module compiled on the page, or a component's jco output the Worker imports. */
 export interface SpawnStart {
@@ -19,6 +21,10 @@ export interface SpawnStart {
   readonly env: Readonly<Record<string, string>>
   readonly preopens: Readonly<Record<string, string>>
   readonly orivon: MessagePort
+  /** The number the page knows the child by, which a WASIX program takes as its own. */
+  readonly pid?: number
+  /** Set when the page shows the program in a terminal. */
+  readonly terminal?: { readonly columns: number, readonly rows: number }
 }
 
 /** Imports an app module as a child with Node's `process` around it. */
@@ -87,6 +93,9 @@ export type ToWorker =
   | { readonly type: 'ack', readonly stream: StreamName }
   | { readonly type: 'ipc', readonly message: unknown }
   | { readonly type: 'disconnect' }
+  /** A signal for a WASIX program, and a new size of the terminal it is shown in. */
+  | { readonly type: 'signal', readonly signal: number }
+  | { readonly type: 'resize', readonly columns: number, readonly rows: number }
 
 export interface WireError {
   readonly name: string
@@ -107,7 +116,8 @@ export interface WireError {
 }
 
 export type FromWorker =
-  | { readonly type: 'started' }
+  /** `takesSignals` is set when the program can be sent a `signal` message: a WASIX one, which may also be `resize`d. */
+  | { readonly type: 'started', readonly takesSignals?: boolean }
   | { readonly type: 'output', readonly stream: StreamName, readonly data: Uint8Array }
   /** `signal` is set when the child did not end by returning or calling exit. */
   | { readonly type: 'exit', readonly code: number | null, readonly signal: string | null }

@@ -1,0 +1,48 @@
+// What `proc_spawn` makes of the child's descriptors 0, 1 and 2: the caller's own, nothing, or a pipe whose other end
+// the caller gets.
+
+import { resolve } from 'path/posix'
+import { pipesCalls } from '../calls/pipes.js'
+import type { Call, DescriptorTable } from '../types.js'
+import { answered, scratch } from './as-child.js'
+import { applyActions } from './spawn.js'
+
+const MODE = { PIPED: 0, INHERIT: 1 } as const
+const RIGHTS = 0xffffffffffffffffn
+
+export interface Stdio {
+  readonly fds: DescriptorTable
+  readonly cwd: string
+  /** The caller's ends of the pipes, by the child's descriptor. */
+  readonly parentEnds: ReadonlyArray<number | undefined>
+}
+
+export async function startStdio (call: Call, modes: readonly number[], folder: string): Promise<Stdio> {
+  const cwd = resolve(call.process.cwd, folder)
+  const fds = call.process.fds.copy()
+  const parentEnds: Array<number | undefined> = []
+  try {
+    for (const [target, mode] of modes.entries()) {
+      if (mode === MODE.INHERIT) continue
+      if (mode === MODE.PIPED) {
+        const inside = scratch(call, call.process.fds, cwd)
+        const readAt = inside.place()
+        const writeAt = inside.place()
+        await answered(pipesCalls.fd_pipe, inside.call, readAt, writeAt)
+        const childReads = target === 0
+        const childEnd = inside.read(childReads ? readAt : writeAt)
+        parentEnds[target] = inside.read(childReads ? writeAt : readAt)
+        await fds.set(target, call.process.fds.need(childEnd).file)
+        await call.process.fds.close(childEnd)
+      } else {
+        await applyActions(call, [{
+          op: 2, fd: target, source: 0, path: '/dev/null', lookup: 1, oflags: 0, rightsBase: RIGHTS, rightsInheriting: RIGHTS, fdflags: 0, fdflagsExt: 0
+        }], fds, cwd)
+      }
+    }
+    return { fds, cwd, parentEnds }
+  } catch (error) {
+    await fds.closeAll()
+    throw error
+  }
+}
