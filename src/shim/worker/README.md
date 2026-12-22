@@ -8,7 +8,8 @@ thread hub that numbers and registers the threads of one process (`thread-hub.ts
 page-side server and Worker-side client that carry the Worker's `orivon.*` calls to the page
 (`orivon-server.ts`, `orivon-client.ts`), the shared-memory channel for its synchronous calls
 (`sync-channel.ts`), `node-port.ts` (a web `MessagePort` in Node's shape: `worker_threads`'
-`parentPort`, `MessageChannel` and `MessagePort`), and `launch.ts`, which starts a Worker.
+`parentPort`, `MessageChannel` and `MessagePort`), `held-program.ts` (a classic script that runs only
+once the SQLite engine has loaded), and `launch.ts`, which starts a Worker.
 [`../child-process/`](../child-process/) is the one user today: `child.ts`'s `ChildProcess` and
 `spawn.ts`'s launch routing back `fork` and `thread.ts`'s `Worker` alike. A Worker reaches exactly
 what its page could, since it is the app's own code

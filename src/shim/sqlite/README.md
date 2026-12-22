@@ -32,9 +32,13 @@ confinement and synchronous channel `fs.openSync` uses), [`../virtual-root.ts`](
 
 ## What an app must do
 
-- **Nothing, for the engine, in a bundle the package's plugin builds as an ES module.** The engine starts
-  asynchronously and `new DatabaseSync()` cannot wait, so the plugin puts its load before an entry whose program
-  or packages name `DatabaseSync` or `better-sqlite3` ([`held.ts`](held.ts)). Another build imports
+- **Nothing, for the engine, in a bundle the package's plugin builds**, as an ES module or a classic script, for a
+  page, a thread or a child. The engine starts asynchronously and `new DatabaseSync()` cannot wait, so the plugin puts
+  its load before an entry whose program or packages name `DatabaseSync` or `better-sqlite3` ([`held.ts`](held.ts)).
+  A classic script then starts after `load` has settled: a Worker's runtime waits for it
+  ([`../worker/held-program.ts`](../worker/held-program.ts)) and says where the script is served, which the engine
+  reads to fetch `sqlite3.wasm` ([`tests/sqlite-worker.test.ts`](../bundler/tests/sqlite-worker.test.ts)).
+  Another build imports
   [`ready.ts`](ready.ts) before the code that requires `node:sqlite` (`@orivon/shim/node/sqlite/ready`, the compiled
   module, which shares the engine with `@orivon/shim/node/sqlite`): it is one top-level `await`, so the bundle is an
   ES module. `index.ts` never imports it, since a bundler refuses a `require()` of anything that contains a top-level
@@ -140,9 +144,8 @@ native library, so `loadExtension` then throws Node's `ERR_LOAD_SQLITE_EXTENSION
 **Different from Node:** the locks between threads are stricter than Node's (section Locks), and the write-ahead
 log's index is memory in the engine's heap: no `-shm` file is made, SQLite pads each commit in the log to a sector
 with a copy of its last frame, as it does where a file system does not promise powersafe overwrite, and a database in
-that mode is held by one thread for as long as it has it open. `location()` returns the path as given, not resolved against a
-**Different from Node:** no WAL (`pragma journal_mode = wal` stays `delete`); a killed thread's lock is
-cleared late (section Locks); `location()` returns the path as given, not resolved against a
+that mode is held by one thread for as long as it has it open; a killed thread's lock is cleared late (section Locks);
+`location()` returns the path as given, not resolved against a
 directory; a name is never a `file:` URI; the engine's defaults are its own (8 KiB pages, a 16 MiB page cache, and
 temporary tables and sorts in memory unless `pragma temp_store = file`); the three constructors are bound
 functions shaped as Node's are (own keys `length`, `name`, `arguments`, `caller`, `prototype`, `length` 0, Node's error
