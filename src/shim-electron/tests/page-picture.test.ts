@@ -133,7 +133,7 @@ describe('the members', () => {
       emit (): boolean { return true }
       listenerCount (): number { return this.heard }
     }
-    addContentsPictures(Contents.prototype as never, () => ({ realmOf: () => ({}), readerOf: () => async () => null, electron: () => ({}), report: () => {} }))
+    addContentsPictures(Contents.prototype as never, () => ({ realmOf: () => ({}), readerOf: () => async () => null, electron: () => ({}), global: {}, bytes: (data) => data, report: () => {} }))
     const made = new Contents()
     keepPictureOptions(made, options)
     return made

@@ -187,6 +187,8 @@ function watchOpens (state: State): void {
 const DOWNLOAD_FOR = Symbol.for('orivon.electron.sessionDownloadFor')
 /** A `webContents`'s member that hears of a listener that came or went (`contents-pictures.ts`). */
 const PAINT_HEARD = Symbol.for('orivon.electron.paintHeard')
+/** A `webContents`'s member that makes a PDF of its page, or of a frame of it (`contents-pictures.ts`). */
+const PRINT_PDF = Symbol.for('orivon.electron.printPdf')
 /** A session's member for the bundles of its preload scripts (`session.ts`). */
 const PRELOADS = Symbol.for('orivon.electron.sessionPreloads')
 
@@ -215,7 +217,8 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       ipc: () => this.ipc,
       execute: async (code) => await this.executeJavaScript(code),
       reload: () => { this.reload() },
-      videoFrame: (member, x, y) => { (this as unknown as Record<typeof member, (x: number, y: number) => void>)[member](x, y) }
+      videoFrame: (member, x, y) => { (this as unknown as Record<typeof member, (x: number, y: number) => void>)[member](x, y) },
+      print: async (options, frame) => await (this as unknown as { [PRINT_PDF]: (...args: unknown[]) => Promise<unknown> })[PRINT_PDF](options, frame)
     })
     // The page of a later window is in another realm, which the bus asks for each time a message crosses.
     const side = env.ipc.join(this, () => seat.foreign ? seat.realm() : env.global)

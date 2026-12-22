@@ -177,8 +177,15 @@ export const MEMBERS: readonly SupportRow[] = [
     '`webPreferences.offscreen` fires `paint` with its frames, drawn as `beginFrameSubscription` draws them, up to the frame rate set (60 at first). ' +
     '`event.texture` is never there: `useSharedTexture` is not read. A window that is shown is drawn in the tab too. For any other window they ' +
     'answer and do what Electron\'s do, which is nothing.', 'fewer frames, each drawn from the document'),
-  ...each('webContents')('rejects', 'printToPDF takeHeapSnapshot', 'Reject with an error that names the function: a page cannot make a PDF or a picture of itself, or a heap ' +
-    'snapshot.', 'rejects: the browser does not give a page this'),
+  ...each('webContents')('different', 'printToPDF', 'Answers a PDF of the page with every option of Electron\'s but `generateTaggedPDF`, which is read and does ' +
+    'nothing. The document is laid out for paper (`@media print`, `@page`, the breaks its styles ask for, a table\'s head on each page, what is fixed on every ' +
+    'page) and cut between lines and rows. Beside Chromium\'s own PDFs of 10 documents: as many pages in each, and the same words on every page, but for a ' +
+    'box that sticks to the bottom of the screen, which is on another page, and a `*` a style adds. Each page is a picture of 216 pixels an inch with its words over it, ' +
+    'invisible, so text is selected and searched but is not sharp at any size, and a file is larger (0.1 to 0.5 MB a page). Links lead where ' +
+    'they led. Not among the words: the markers of lists and what `::before` and `::after` add. What is not in a picture of the page ' +
+    '(`capturePage`) is not on paper. It rejects where the page\'s policy lets no frame load from `blob:` or no image from `data:`.',
+    'pages are pictures with invisible text over them'),
+  ...each('webContents')('rejects', 'takeHeapSnapshot', 'Rejects with an error that names it: a page cannot take a heap snapshot.', 'rejects: the browser does not give a page this'),
   ...each('webContents')('different', 'savePage', 'Writes the three kinds as Electron does: `HTMLOnly` the document as the site sent it, ' +
     '`HTMLComplete` the page with its pictures, scripts, style sheets and frames in `<name>_files`, `MHTML` one file with what the page draws. ' +
     'A resource of another site is saved where CORS or the site\'s network permission lets it be read, and is otherwise left as its address. The ' +

@@ -1,5 +1,5 @@
-// The members of a `webContents` that show what its page looks like: `capturePage`, the frame subscription, and the
-// painting of an offscreen window. All three take the picture `page-picture.ts` draws. As in Electron, the image has
+// The members of a `webContents` that show what its page looks like: `capturePage`, the frame subscription, the
+// painting of an offscreen window, and `printToPDF`. All take the picture `page-picture.ts` draws. As in Electron, the image has
 // one representation, whose size is the picture's in pixels of the display.
 
 import { pictureOptionsOf } from './contents-picture-options.js'
@@ -8,6 +8,7 @@ import type { Pixels } from './image-codecs.js'
 import type { PageView } from './page-picture-copy.js'
 import { picturePage, type Area } from './page-picture.js'
 import type { ReadAddress } from './page-read.js'
+import { printToPdf, readPdfOptions } from './print-pdf.js'
 
 type FrameCallback = (image: unknown, dirty: Area) => void
 
@@ -22,11 +23,16 @@ export interface PictureMemberDeps {
   readonly readerOf: (contents: any) => ReadAddress
   /** The realm's `electron` module. */
   readonly electron: () => object
+  /** The tab's realm, whose document lays a page out for paper. */
+  readonly global: { readonly document?: unknown }
+  readonly bytes: (data: Uint8Array) => unknown
   readonly report: (error: unknown) => void
 }
 
 /** Called on a `webContents` as a listener comes or goes (`web-contents.ts`). */
 export const PAINT_HEARD = Symbol.for('orivon.electron.paintHeard')
+/** Makes a PDF of the page, or of a frame of it (`web-frame-main.ts`). */
+export const PRINT_PDF = Symbol.for('orivon.electron.printPdf')
 
 /** The fastest a subscription goes, as Electron's. */
 const SUBSCRIPTION_RATE = 30
@@ -47,10 +53,10 @@ export function addContentsPictures (prototype: Record<PropertyKey, any>, curren
   const subscriptions = new WeakMap<object, FrameWatch>()
   const paintings = new WeakMap<object, Painting>()
 
-  const viewOf = (contents: Contents): PageView | undefined => {
-    const view = current().realmOf(contents) as PageView | undefined
-    return typeof view?.document?.createElement === 'function' && (view.document.documentElement ?? null) !== null ? view : undefined
-  }
+  const prints = new WeakMap<object, Promise<unknown>>()
+
+  const drawn = (view: PageView | undefined): PageView | undefined => typeof view?.document?.createElement === 'function' && (view.document.documentElement ?? null) !== null ? view : undefined
+  const viewOf = (contents: Contents): PageView | undefined => drawn(current().realmOf(contents) as PageView | undefined)
   const imageOf = (pixels: Pixels | null): unknown => {
     const { nativeImage } = current().electron() as { nativeImage: { createEmpty: () => unknown, createFromBitmap: (data: Uint8Array, options: { width: number, height: number }) => unknown } }
     return pixels === null ? nativeImage.createEmpty() : nativeImage.createFromBitmap(pixels.data, { width: pixels.width, height: pixels.height })
@@ -74,6 +80,21 @@ export function addContentsPictures (prototype: Record<PropertyKey, any>, curren
     if (current().realmOf(this) !== undefined && viewOf(this) === undefined) throw new Error('Current display surface not available for capture')
     return imageOf(await take(this, given))
   }
+
+  /** One at a time for a page and its frames, as Electron makes them. */
+  prototype[PRINT_PDF] = async function (this: Contents, options: Record<string, unknown>, frame?: () => unknown): Promise<unknown> {
+    if (this.isDestroyed()) throw new TypeError('Object has been destroyed')
+    const settings = readPdfOptions(options)
+    const made = (prints.get(this) ?? Promise.resolve()).catch(() => {}).then(async () => {
+      const view = frame === undefined ? viewOf(this) : drawn(frame() as PageView | undefined)
+      const host = current().global.document as Document | undefined
+      if (view === undefined || host === undefined) throw new Error('Failed to print to PDF: the page has no document this app can read.')
+      return current().bytes(await printToPdf({ view, host, read: current().readerOf(this) }, settings))
+    })
+    prints.set(this, made)
+    return await made
+  }
+  prototype['printToPDF'] = async function (this: Contents & { [PRINT_PDF]: (options: unknown) => Promise<unknown> }, options: unknown): Promise<unknown> { return await this[PRINT_PDF](options) }
 
   prototype['beginFrameSubscription'] = function (this: Contents, ...args: unknown[]): void {
     const [first, second] = args

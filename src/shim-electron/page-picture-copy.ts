@@ -88,7 +88,7 @@ function everything (style: CSSStyleDeclaration, source: StyleSource, base: stri
 export function forPaper (color: string): string | undefined {
   const [red = 0, green = 0, blue = 0, alpha = 1] = (/^rgba?\(([^)]*)\)/.exec(color)?.[1] ?? '').split(/[\s,/]+/).filter((part) => part !== '').map(Number)
   if (!color.startsWith('rgb') || (255 - red) ** 2 + (255 - green) ** 2 + (255 - blue) ** 2 > 65025) return undefined
-  if (red === 255 && green === 255 && blue === 255) return `rgba(84, 84, 84, ${String(alpha)})`
+  if (red === 255 && green === 255 && blue === 255) return `rgba(171, 171, 171, ${String(alpha)})`
   const most = Math.max(red, green, blue) / 255
   const factor = Math.max(0, (most - 0.33) / most)
   return `rgba(${[red, green, blue].map((part) => String(Math.round(part * factor))).join(', ')}, ${String(alpha)})`

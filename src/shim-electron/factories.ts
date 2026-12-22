@@ -530,7 +530,7 @@ const unlistedModule: ModuleFactory = ({ global, app, windows, electron, task, r
   defaultSession: () => defaultSession(electron),
   menu: () => electron().Menu as ReturnType<Parameters<typeof createUnlisted>[0]['menu']>,
   global: global as Parameters<typeof createUnlisted>[0]['global'],
-  contents: { tab: windows.tab, realmOf, fs: () => runtimeFs(global), electron, readFile: (path) => readAppFile(global, path), drop: (contents) => dropDocument(contents as never), task, report },
+  contents: { tab: windows.tab, realmOf, fs: () => runtimeFs(global), electron, readFile: (path) => readAppFile(global, path), drop: (contents) => dropDocument(contents as never), bytes: (data) => asBuffer(global, data), task, report },
   theme: () => electron().nativeTheme as ReturnType<Parameters<typeof createUnlisted>[0]['theme']>,
   window: { realmOf, bytes: (data) => asBuffer(global, data) }
 })

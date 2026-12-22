@@ -137,7 +137,9 @@ describe('REAL_FACTORIES', () => {
     expect(() => window.webContents.startDrag({ file: '/x', icon: '' })).toThrow("Failed to load image from path ''")
     // `capturePage` is implemented: a page with nothing to draw rejects with Electron's own `Error`.
     await expect(window.capturePage()).rejects.toThrow('Current display surface not available for capture')
-    await expect(window.webContents.printToPDF({})).rejects.toMatchObject({ reason: 'desktop-shell', api: 'webContents.printToPDF' })
+    await expect(window.webContents.printToPDF({})).rejects.toThrow('Failed to print to PDF')
+    await expect(window.webContents.printToPDF({ scale: 9 })).rejects.toThrow('scale value must be between 0.1 and 2.0')
+    await expect(window.webContents.takeHeapSnapshot('/x')).rejects.toMatchObject({ reason: 'desktop-shell', api: 'webContents.takeHeapSnapshot' })
     await expect(electron.session.defaultSession.loadExtension('/x')).rejects.toThrow('Extension directory not found: /x')
     expect([electron.app.showEmojiPanel, window.addTabbedWindow]).toEqual([undefined, undefined])
     expect([window.neverAMemberOfElectron, electron.app.neverAMemberOfElectron]).toEqual([undefined, undefined])

@@ -21,6 +21,8 @@ export interface FrameOwner {
   readonly reload: () => void
   /** `copyVideoFrameAt` or `saveVideoFrameAs` of the `webContents`. */
   readonly videoFrame: (member: 'copyVideoFrameAt' | 'saveVideoFrameAs', x: number, y: number) => void
+  /** A PDF of the page, or of `frame` of it (`contents-pictures.ts`). */
+  readonly print: (options: unknown, frame?: () => RealmGlobal | undefined) => Promise<unknown>
 }
 
 export interface WebFrameMain {
@@ -46,18 +48,17 @@ export interface WebFrameMain {
   postMessage: (channel: string, message: unknown, transfer?: readonly unknown[]) => void
   copyVideoFrameAt: (x: number, y: number) => void
   saveVideoFrameAs: (x: number, y: number) => void
-  printToPDF: (options?: unknown) => Promise<never>
+  printToPDF: (options?: unknown) => Promise<unknown>
   collectJavaScriptCallStack: () => Promise<never>
 }
 
-/** A browser renders no PDF for a page and stops no script of one to read its stack. */
+/** A browser stops no script of a page to read its stack. */
 const refused = {
-  printToPDF: async (): Promise<never> => { throw refuse('webFrameMain.printToPDF', 'desktop-shell', 'webFrameMain.printToPDF is not supported in an Orivon tab: a page cannot render itself to a PDF.') },
   collectJavaScriptCallStack: async (): Promise<never> => { throw refuse('webFrameMain.collectJavaScriptCallStack', 'desktop-shell', 'webFrameMain.collectJavaScriptCallStack is not supported in an Orivon tab: a page cannot read the stack of a running script.') }
 }
 
 /** The elements of a page's frames that are the app's own, not the shim's hidden windows and views. */
-export const OWN_FRAMES = 'iframe:not([data-orivon-electron-window]):not([data-orivon-electron-view]), frame'
+export const OWN_FRAMES = 'iframe:not([data-orivon-electron-window]):not([data-orivon-electron-view]):not([data-orivon-electron-print]), frame'
 
 interface FrameElement {
   readonly contentWindow?: (RealmGlobal & { readonly name?: string }) | null
@@ -137,6 +138,7 @@ export function createMainFrame (owner: FrameOwner): WebFrameMain {
       // A frame's video is not at the page's own point, so only the main frame's is taken.
       copyVideoFrameAt: () => {},
       saveVideoFrameAs: () => {},
+      printToPDF: async (options) => await owner.print(options, realm),
       ...refused
     }
     return frame
@@ -165,6 +167,7 @@ export function createMainFrame (owner: FrameOwner): WebFrameMain {
     postMessage: (channel, message, transfer) => { owner.postMessage(channel, message, transfer) },
     copyVideoFrameAt: (x, y) => { owner.videoFrame('copyVideoFrameAt', x, y) },
     saveVideoFrameAs: (x, y) => { owner.videoFrame('saveVideoFrameAs', x, y) },
+    printToPDF: async (options) => await owner.print(options),
     ...refused
   }
   return main

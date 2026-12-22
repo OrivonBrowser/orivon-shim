@@ -49,6 +49,8 @@ export interface ContentsMemberDeps {
   readonly readFile: (path: string) => Uint8Array | undefined
   readonly task: (run: () => void) => void
   readonly report: (error: unknown) => void
+  /** Bytes as the app's Node layer gives them: a `Buffer` where there is one. */
+  readonly bytes: (data: Uint8Array) => unknown
   /** Ends a page's document (`contents-life.ts`). */
   readonly drop: (contents: object) => boolean
 }

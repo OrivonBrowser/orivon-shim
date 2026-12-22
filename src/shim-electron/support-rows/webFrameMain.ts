@@ -18,6 +18,8 @@ export const MEMBERS: readonly SupportRow[] = [
     'Electron where no preload runs in subframes.', 'the main frame only'),
   ...each('webFrameMain')('different', 'copyVideoFrameAt saveVideoFrameAs', 'Those of the `webContents` for the main frame; on a child frame they do ' +
     'nothing.', 'the main frame only', { level: 'partial' }),
-  ...each('webFrameMain')('rejects', 'printToPDF collectJavaScriptCallStack', 'Reject with an error that names the function: a page cannot render a PDF ' +
-    'of itself or read the stack of a running script.', 'rejects: the browser does not give a page this')
+  ...each('webFrameMain')('different', 'printToPDF', 'Does what `webContents.printToPDF` does, of the frame\'s document. It rejects for a frame of another ' +
+    'origin.', 'pages are pictures with invisible text over them'),
+  ...each('webFrameMain')('rejects', 'collectJavaScriptCallStack', 'Rejects with an error that names it: a page cannot read the stack of a running script.',
+    'rejects: the browser does not give a page this')
 ]
