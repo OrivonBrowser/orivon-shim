@@ -500,3 +500,6 @@ a `SyncFileHandleWire` like a Worker's, with the helper holding the real handle.
   before any other call that could see it. It moves to the helper once one is up.
 - **The callback family** on the same descriptor keeps its own handle; `besidePageFile` waits for the posted writes before
   each of its calls and drops the cache after one that changes the file.
+  `writeSync` at the cursor goes after the `write` calls still unanswered. Before the helper is up, on a descriptor of
+  `fs.open`, a `write` still unanswered and a `writeSync` behind it reach the disk by two routes, and the whole-file
+  write of the second can replace the bytes of the first; a program that awaits its writes is not affected.
