@@ -662,7 +662,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     area: (window) => areaOf(window as BaseWindow),
     runtime: runtimeAddress,
     schemes: beside.schemes,
-    first: () => windows[0] as BrowserWindowLike | undefined,
+    first: () => windows[0] as unknown as BrowserWindowLike | undefined,
     sizeOf: (window) => {
       const [width = 0, height = 0] = (window as unknown as BaseWindow).getContentSize()
       return { width, height }
