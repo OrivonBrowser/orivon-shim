@@ -72,6 +72,14 @@ const LINES: readonly string[] = [
   'i=0; until [ $i -ge 2 ]; do echo $?; i=$((i+1)); done', 'set -e; for i in 1 2; do ! true; echo $?; done; echo end',
   'timeout 1 sh -c \'while :; do :; done\'; echo $?', 'while :; do :; done & sleep 0.2; kill $!; wait $!; echo $?',
   'timeout 1 sh -c \'i=0; while :; do i=$((i+1)); done\'; echo $?', 'for i in 1 2 3; do if [ $i = 2 ]; then continue; fi; echo $i; done',
+  // A shell by name takes its options as `sh` and `bash` do.
+  'bash -o pipefail -c \'false|true; echo $?\'', 'bash -eu -c \'echo $UNSETX; echo no\' 2>/dev/null; echo $?', 'printf \'false\\necho after\\n\' > x.sh; bash --noprofile --norc x.sh',
+  'printf \'false\\necho after\\n\' > x.sh; bash -e x.sh; echo $?', 'printf \'echo "$1 $2"\\n\' > x.sh; sh -e x.sh a b', 'printf \'echo "$0 $1"\\n\' > x.sh; bash -l x.sh -e',
+  'sh -c; echo $?', 'bash -c; echo $?', 'sh --bogus -c true; echo $?',
+  'sh -z -c true; echo $?', 'printf \'echo $2\\n\' | sh -s a b', 'printf \'echo in\\n\' | bash --norc',
+  'echo \'echo $-\' | sh -e | grep -c e', 'bash -o errexit -c \'false; echo no\'; echo $?', 'sh -c -e \'false; echo no\'; echo $?',
+  'sh -ec \'echo "$0 $1"\' name one', 'env A=1 sh -c \'echo $A\'; echo next', 'sh -x -c \'echo a\'',
+  'bash --norc -eu -o pipefail -c \'false|true; echo no\'; echo $?',
   'cd nowhere; echo $?', 'cd nowhere', 'set -e; cd nowhere; echo never', 'cat < nothing; echo $?', 'echo a |', 'echo a &&', 'echo a a | tr " " "\n" | uniq -c'
 ]
 
@@ -148,6 +156,21 @@ describe('exec beside /bin/sh', () => {
     clearInterval(clock)
     expect([timedOut.killed, timedOut.signal, killed.signal]).toEqual([true, 'SIGTERM', 'SIGTERM'])
     expect(turns).toBeGreaterThan(10)
+  })
+
+  it('runs `options.shell` only where it is a shell, and fails as Node does where it is another program', { timeout: 60_000 }, async () => {
+    const ran = async (shell: string): Promise<unknown> => await new Promise((done) => {
+      exec('echo hi', { shell }, (error, stdout) => { done(error === null ? String(stdout) : (error as { code?: unknown }).code) })
+    })
+    expect(await Promise.all(['/bin/bash', 'sh', '/usr/bin/python3', '/nonexistent/sh'].map(ran))).toEqual(['hi\n', 'hi\n', 'ENOENT', 'ENOENT'])
+  })
+
+  it('gives a shell the input its `-s` or bare form reads', { timeout: 60_000 }, async () => {
+    const written = await new Promise<string>((done) => {
+      const child = exec('sh -e', (_error, stdout) => { done(String(stdout)) })
+      child.stdin?.end('echo read\nfalse\necho no\n')
+    })
+    expect(written).toBe('read\n')
   })
 
   it.each(LINES)('%j', { timeout: 60_000 }, async (line) => {

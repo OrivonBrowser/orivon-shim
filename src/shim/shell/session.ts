@@ -16,7 +16,7 @@ import { BACKGROUND, CANNOT_OPEN, LAST_JOB, PIPELINE, SNAPSHOT, STATUS, endsOpen
 import { BREATHE, DIRECT, PROGRAM, hasSyntaxError, needsInput, prepareScript, rewritePaths, word } from './script.js'
 import { tar, uname } from './tools.js'
 import { xargs } from './xargs.js'
-import { shellStart, type ShellStart } from '../child-process/shell.js'
+import { invocationOf, shellStart, type ShellStart } from '../child-process/shell.js'
 import type { ProgramStarter, ShellRequest } from './run.js'
 
 export interface ShellHost extends Io {
@@ -42,6 +42,11 @@ function bytesOf (result: ShellResult): Uint8Array {
 /** The names the shell keeps for itself (`$0`, `$?`), never part of a child's environment. */
 function environment (context: CommandContext): Record<string, string> {
   return Object.fromEntries(Object.entries(context.exportedEnv ?? {}).filter(([name]) => name !== '0' && name !== '?'))
+}
+
+/** The `set` line that gives a shell `args` as `$1` and on. */
+function positional (args: readonly string[]): string {
+  return args.length === 0 ? '' : `set -- ${args.map((arg) => `'${arg.replace(/'/g, "'\\''")}'`).join(' ')}; `
 }
 
 /** One engine, one shell: its state (`cd`, variables, jobs, traps) is its own, as a new `sh` has. */
@@ -180,17 +185,20 @@ class Session {
   async nested (name: string, args: string[], context: CommandContext, to?: Direct): Promise<ShellResult> {
     let start = shellStart(name, args, undefined) as ShellStart
     const { io, result } = this.inner(context, to)
+    const asked = invocationOf(name, args)
     let script = start.script
-    if (args.length === 0) script = Buffer.from(await io.readInput()).toString()
-    else if (!args.some((arg) => /^-[a-z]*c/.test(arg))) {
-      // A script file is read and run as a line of its own, so its jobs and traps are this shell's kind too.
-      const at = args.findIndex((arg) => !arg.startsWith('-'))
-      const file = at === -1 ? undefined : await fsp.readFile(resolve(context.cwd, args[at] as string)).then((data) => String(data), () => undefined)
-      if (file === undefined) return result(await this.missing(name, args, context, io))
-      const flags = args.slice(0, at).join('').replace(/[^eux]/g, '')
-      const positional = args.slice(at + 1).map((arg) => `'${arg.replace(/'/g, "'\\''")}'`)
-      script = `${flags === '' ? '' : `set -${flags}; `}${positional.length === 0 ? '' : `set -- ${positional.join(' ')}; `}${file.replace(/^#!.*/, '')}`
-      start = { ...start, argv0: args[at] as string }
+    if (asked.error === undefined && !asked.command) {
+      const [file, ...others] = asked.rest
+      if (asked.input || file === undefined) {
+        const read = Buffer.from(await io.readInput()).toString()
+        script = `${asked.set}${positional(asked.input ? asked.rest : [])}${read}`
+      } else {
+        // A script file is read and run as a line of its own, so its jobs and traps are this shell's kind too.
+        const text = await fsp.readFile(resolve(context.cwd, file)).then((data) => String(data), () => undefined)
+        if (text === undefined) return result(await this.missing(name, args, context, io))
+        script = `${asked.set}${positional(others)}${text.replace(/^#!.*/, '')}`
+        start = { ...start, argv0: file }
+      }
     }
     const line = { ...this.line, request: { ...this.line.request, shell: start.shell, spelled: name } }
     return result(await interpret(line, io, { script, cwd: context.cwd, env: environment(context), argv0: start.argv0 }))
@@ -198,7 +206,7 @@ class Session {
 
   /** A script file that cannot be read: the engine's own shell says so. */
   async missing (name: string, args: string[], context: CommandContext, io: Io): Promise<number> {
-    const file = args.find((arg) => !arg.startsWith('-'))
+    const file = invocationOf(name, args).rest[0]
     if (name === 'sh' && file !== undefined) {
       io.write('stderr', Buffer.from(`${name}: 0: cannot open ${file}: No such file\n`))
       return 2
