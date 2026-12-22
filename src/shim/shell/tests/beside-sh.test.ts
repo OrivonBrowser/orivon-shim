@@ -85,6 +85,14 @@ function shim (line: string): Promise<{ stdout: string, stderr: string, code: nu
 }
 
 describe('exec beside /bin/sh', () => {
+  it('reads what the caller writes to the child', { timeout: 60_000 }, async () => {
+    const written = await new Promise<string>((done) => {
+      const child = exec('cat | tr a-z A-Z', (_error, stdout) => { done(String(stdout)) })
+      child.stdin?.end('abc\n')
+    })
+    expect(written).toBe('ABC\n')
+  })
+
   it.each(LINES)('%j', { timeout: 60_000 }, async (line) => {
     const node = spawnSync('/bin/sh', ['-c', line], { cwd: join(folder, 'w'), env: { PATH: '/usr/bin:/bin' }, encoding: 'utf8' })
     const ours = await shim(line)
