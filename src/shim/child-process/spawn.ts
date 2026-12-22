@@ -11,6 +11,7 @@ import { abortError, codedError } from '../node-errors.js'
 import { getOrivon } from '../orivon-global.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { createChildWorker } from '../worker/launch.js'
+import { childThreads } from '../worker/child-threads.js'
 import type { HostedWorker } from '../worker/hosted-workers.js'
 import { serveOrivon } from '../worker/orivon-server.js'
 import type { ToWorker } from '../worker/protocol.js'
@@ -182,17 +183,22 @@ export async function launchChild (
     child.fail(Object.assign(new Error(`the child cannot start: ${String((error as Error)?.message ?? error)}`), { code: 'ENOEXEC', errno: -8 }))
     return
   }
+  const threads = (base as { type?: string }).type === 'fork' ? childThreads() : undefined
   try {
-    worker.postMessage({ ...base, orivon: channel.port2 } as ToWorker, [channel.port2, ...extraTransfer])
+    worker.postMessage(
+      { ...base, orivon: channel.port2, ...(threads === undefined ? {} : { threadMaker: threads.port }) } as ToWorker,
+      [channel.port2, ...(threads === undefined ? [] : [threads.port]), ...extraTransfer]
+    )
   } catch (error) {
     // Neither leaked: nothing else will ever terminate this Worker or dispose this server once
     // `child.fail()` has already reported the start as never having happened.
     worker.terminate()
     void server.dispose()
+    threads?.end()
     child.fail(error as Error)
     return
   }
-  child.attach(worker, server)
+  child.attach(worker, threads === undefined ? server : { dispose: async () => { threads.end(); await server.dispose() } })
 }
 
 /**
