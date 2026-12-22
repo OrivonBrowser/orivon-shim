@@ -157,18 +157,18 @@ export function isAnyArrayBuffer (value: unknown): value is ArrayBuffer | Shared
 }
 
 /** Node's `validateFiniteNumber`: false for `undefined` and `NaN` (the caller's default applies), true for a finite number, a throw for the rest. */
-function validateFiniteNumber (value: unknown, name: string): value is number {
+function validateFiniteNumber (value: unknown, name: string, option = true): value is number {
   if (value === undefined) return false
   if (Number.isFinite(value)) return true
   if (Number.isNaN(value)) return false
-  if (typeof value !== 'number') throw invalidOption(name, 'of type number', value)
-  throw outOfRangeError(`options.${name}`, 'a finite number', value)
+  if (typeof value !== 'number') throw option ? invalidOption(name, 'of type number', value) : invalidArgType(name, 'of type number', value)
+  throw outOfRangeError(option ? `options.${name}` : name, 'a finite number', value)
 }
 
-/** Node's `checkRangesOrGetDefault`, for an `options.<name>` property. */
-export function checkRangesOrGetDefault (value: unknown, name: string, lower: number, upper: number, defaultValue: number): number {
-  if (!validateFiniteNumber(value, name)) return defaultValue
-  if (value < lower || value > upper) throw outOfRangeError(`options.${name}`, `>= ${lower} and <= ${upper}`, value)
+/** Node's `checkRangesOrGetDefault`, for an `options.<name>` property, or with `option` false for an argument called `<name>`. */
+export function checkRangesOrGetDefault (value: unknown, name: string, lower: number, upper: number, defaultValue: number, option = true): number {
+  if (!validateFiniteNumber(value, name, option)) return defaultValue
+  if (value < lower || value > upper) throw outOfRangeError(option ? `options.${name}` : name, `>= ${lower} and <= ${upper}`, value)
   return value
 }
 
