@@ -2,6 +2,7 @@
 // read at call time so the preload-installed setImmediate is found even when
 // this module loads first. `promises` is timers/promises.
 
+import { pinNames } from '../pin-names.js'
 import { nodeModule } from './module-proxy.js'
 import promises from './timers-promises.js'
 
@@ -29,4 +30,12 @@ for (const [timer, value] of [[setTimeout, promises.setTimeout], [setImmediate, 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/timers.js'
 
-export default nodeModule('timers', { setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, clearImmediate, promises })
+// A bundle renames bindings, so the forwarders carry Node's names as strings; `promises` pins its own in timers-promises.ts.
+export default pinNames(nodeModule('timers', { setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, clearImmediate, promises }), {
+  clearImmediate: 'clearImmediate',
+  clearInterval: 'clearInterval',
+  clearTimeout: 'clearTimeout',
+  setImmediate: 'setImmediate',
+  setInterval: 'setInterval',
+  setTimeout: 'setTimeout'
+})

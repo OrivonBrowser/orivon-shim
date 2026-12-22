@@ -14,6 +14,7 @@ import { getEventListeners, getMaxListeners, kMaxEventTargetListeners, kMaxEvent
 import { on } from './events-on.js'
 import { once } from './events-once.js'
 import { validateBoolean } from './events-validate.js'
+import { pinNames } from '../pin-names.js'
 
 interface Statics {
   once: typeof once
@@ -73,4 +74,28 @@ Events.setMaxListeners = setMaxListeners
 export { Events as EventEmitter, once, on, getEventListeners, getMaxListeners, setMaxListeners, addAbortListener }
 export const { init, listenerCount, defaultMaxListeners, usingDomains, captureRejectionSymbol, captureRejections, EventEmitterAsyncResource, errorMonitor } = Events
 
-export default Events
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames(Events, {
+  '(default)': 'EventEmitter',
+  EventEmitterAsyncResource: 'EventEmitterAsyncResource',
+  addAbortListener: 'addAbortListener',
+  getEventListeners: 'getEventListeners',
+  getMaxListeners: 'getMaxListeners',
+  on: 'on',
+  once: 'once',
+  'prototype.addListener': 'addListener',
+  'prototype.emit': 'emit',
+  'prototype.eventNames': 'eventNames',
+  'prototype.getMaxListeners': 'getMaxListeners',
+  'prototype.listenerCount': 'listenerCount',
+  'prototype.listeners': 'listeners',
+  'prototype.off': 'removeListener',
+  'prototype.on': 'addListener',
+  'prototype.once': 'once',
+  'prototype.prependListener': 'prependListener',
+  'prototype.prependOnceListener': 'prependOnceListener',
+  'prototype.rawListeners': 'rawListeners',
+  'prototype.removeAllListeners': 'removeAllListeners',
+  'prototype.removeListener': 'removeListener',
+  'prototype.setMaxListeners': 'setMaxListeners'
+})

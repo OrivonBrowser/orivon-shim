@@ -135,7 +135,9 @@ describe('orivonShimPlugin', () => {
     expect(inputs.some((input) => input.includes('node_modules/better-sqlite3'))).toBe(false)
     const { text } = await bundle("const Database = require('better-sqlite3')\nconsole.log(JSON.stringify([typeof Database, typeof Database.SqliteError, typeof Database.prototype.prepare]))")
     const file = join(dir, 'require-better-sqlite3.mjs')
-    writeFileSync(file, text)
+    // The engine is loaded before the program starts: its wasm is served beside the bundle, as an app serves it.
+    const wasm = JSON.stringify(shimAssets().find(({ name }) => name === 'sqlite3.wasm')?.path)
+    writeFileSync(file, `import { readFileSync as readWasm } from 'node:fs'\nglobalThis.fetch = async () => new Response(readWasm(${wasm}), { headers: { 'content-type': 'application/wasm' } })\n${text}`)
     const result = spawnNode(file)
     expect(result.stderr).toBe('')
     expect(JSON.parse(result.stdout)).toEqual(['function', 'function', 'function'])

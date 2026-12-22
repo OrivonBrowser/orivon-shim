@@ -13,7 +13,7 @@
 
 | Folder | Holds |
 |---|---|
-| (top level) | `globals.ts`, `virtual-root.ts`, `module-map.ts` (the alias table), `node-errors.ts`, `errors.ts`, `uncaught.ts`, `unimplemented.ts`, `orivon-global.ts`, `bind-scope.ts`, `port-releases.ts`, `stream-bytes.ts`, `encoding.ts`, `warn-once.ts`, `untransferable.ts` (what `markAsUntransferable` marks, and the `DataCloneError` a transfer list naming it gets), `transferable-signal.ts` (the signals `util.transferableAbortSignal` marks), `support.json` (the table of what works, member by member, served as `@orivon/shim/support.json`; `support-table.ts` is its type) |
+| (top level) | `globals.ts`, `virtual-root.ts`, `module-map.ts` (the alias table), `node-errors.ts`, `errors.ts`, `uncaught.ts`, `unimplemented.ts`, `pin-names.ts` (the names a bundle keeps), `orivon-global.ts`, `bind-scope.ts`, `port-releases.ts`, `stream-bytes.ts`, `encoding.ts`, `warn-once.ts`, `untransferable.ts` (what `markAsUntransferable` marks, and the `DataCloneError` a transfer list naming it gets), `transferable-signal.ts` (the signals `util.transferableAbortSignal` marks), `support.json` (the table of what works, member by member, served as `@orivon/shim/support.json`; `support-table.ts` is its type) |
 | [`node-globals/`](node-globals/) | What Node has on `globalThis` and a page lacks, loaded by a bundle that names it |
 | [`fs/`](fs/) | Node's `fs` over `orivon.fs` |
 | [`net/`](net/) | `net`, `tls`, `dgram` and `dns` over `orivon.net` |

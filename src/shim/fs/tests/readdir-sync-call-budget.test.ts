@@ -66,7 +66,7 @@ describe('readdirSync with withFileTypes', () => {
   it('waits the budget out on a thread that may not block, and gives up on a budget that never refills', async () => {
     // The page's main thread cannot block (Atomics.wait is refused there), so it spins until the budget admits the call.
     let refusals = 3
-    installTwin(['a.txt'], () => { if (refusals-- > 0) throw failure('limit'); return file })
+    installTwin(['a.txt'], () => { if (refusals-- > 0) throw Object.assign(failure('limit'), { message: 'this origin is calling too frequently; wait and retry' }); return file })
     const wait = vi.spyOn(Atomics, 'wait').mockImplementation(() => { throw new TypeError('Atomics.wait cannot be called in this context') })
     const fs = await import('../fs.js')
     const [entry] = fs.readdirSync('top', { withFileTypes: true }) as readonly Listed[]

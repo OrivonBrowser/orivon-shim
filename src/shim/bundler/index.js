@@ -2552,9 +2552,9 @@ var PACKAGE_REPLACEMENTS = {
 function shimAssets() {
   return [
     { name: "sqlite3.wasm", path: join9(shimPackageDir("@sqlite.org/sqlite-wasm"), "dist", "sqlite3.wasm") },
-    { name: "orivon-shim-sync-agent.js", path: join9(SHIM_DIR2, "fs", "sync-agent-worker.js") },
     // What `node -e` and a script of the site's folder run in (child-process/node-program.ts).
-    { name: "orivon-node.js", path: join9(SHIM_DIR2, "child-process", "node-runner.js") }
+    { name: "orivon-node.js", path: join9(SHIM_DIR2, "child-process", "node-runner.js") },
+    { name: "orivon-shim-sync-agent.js", path: join9(SHIM_DIR2, "fs", "sync-agent-worker.js") }
   ];
 }
 var OWN_TREE_ROWS = {
@@ -2739,6 +2739,13 @@ function orivonShimPlugin(options = {}) {
         // The module the helper loads to run a synchronous child is built with the same plugin.
         plugin: () => orivonShimPlugin()
       });
+      const format = build.initialOptions.format ?? (build.initialOptions.platform === "node" ? "cjs" : "iife");
+      if (build.initialOptions.bundle === true) {
+        build.onLoad({ filter: /[\\/]@sqlite\.org[\\/]sqlite-wasm[\\/]dist[\\/]index\.mjs$/, namespace: "file" }, (args) => {
+          const source = readFileSync10(args.path, "utf8");
+          return { contents: format === "esm" ? source : classicEngine(source), loader: "js", resolveDir: dirname11(args.path) };
+        });
+      }
       const forked = options.dirname === void 0 ? [registerChildModules(build, options, TABLE.virtualRoot, join9(SHIM_DIR2, "child-signals-install.ts"), (each) => [orivonShimPlugin(each)]).step] : [];
       const warned = options.builds === void 0 && !takesNodeBuilds(options.builds, options.role) ? [registerBrowserBuildsWarning(build, isShimTree)] : [];
       registerSourcePass(build, PACKAGE_SOURCES, [...warned, ...optional.steps, ...forked, ...options.dirname === void 0 && options.role !== "preload" ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : [], namedFeaturesStep(build, options.modules === "shared", isShimTree), globalBindingsStep(build, isShimTree), requireMembersStep(build, optional.placeOf, PACKAGE_SOURCES, isShimTree), ...context.step === void 0 ? [] : [context.step]]);
@@ -2755,14 +2762,6 @@ function orivonShimPlugin(options = {}) {
         const shimPath = SHIM_SUBPATHS[args.path];
         return { path: shimPath ?? sqliteEngine() };
       });
-      const format = build.initialOptions.format ?? (build.initialOptions.platform === "node" ? "cjs" : "iife");
-      if (format !== "esm" && build.initialOptions.bundle === true) {
-        build.onLoad({ filter: /[\\/]@sqlite\.org[\\/]sqlite-wasm[\\/]dist[\\/]index\.mjs$/, namespace: "file" }, (args) => ({
-          contents: classicEngine(readFileSync10(args.path, "utf8")),
-          loader: "js",
-          resolveDir: dirname11(args.path)
-        }));
-      }
       build.onResolve({ filter: /^vm$/ }, (args) => /[\\/]node_modules[\\/]asn1\.js[\\/]/.test(args.importer) ? { path: "vm", namespace: "orivon-unanswered" } : void 0);
       build.onLoad({ filter: /^vm$/, namespace: "orivon-unanswered" }, () => ({ contents: "", loader: "js" }));
       build.onResolve({ filter: /^better-sqlite3$/ }, (args) => {
