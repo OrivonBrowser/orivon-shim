@@ -12,7 +12,7 @@ export const ASK_PAGE = Symbol('orivon.electron.askPage')
 
 export const askedByShim = (event: unknown): boolean => (event as { [ASKED]?: boolean } | null)?.[ASKED] === true
 
-interface Asked extends Event { returnValue: unknown, initEvent: (type: string, bubbles: boolean, cancelable: boolean) => void }
+interface Asked extends Event { initEvent: (type: string, bubbles: boolean, cancelable: boolean) => void }
 
 function question (page: { document?: any, Event?: typeof Event }): Asked {
   let event: Asked
@@ -33,5 +33,7 @@ export function pageRefuses (realm: RealmGlobal | undefined): boolean {
   if (typeof page?.dispatchEvent !== 'function') return false
   const event = question(page)
   page.dispatchEvent(event)
-  return event.defaultPrevented || (typeof event.returnValue === 'string' && event.returnValue !== '')
+  // A string on a `BeforeUnloadEvent`, a boolean on a plain one.
+  const value: unknown = event.returnValue
+  return event.defaultPrevented || (typeof value === 'string' && value !== '')
 }

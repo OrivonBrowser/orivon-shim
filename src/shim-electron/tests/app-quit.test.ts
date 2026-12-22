@@ -209,7 +209,7 @@ describe('the word kept for the next boot', () => {
 /** A page's `beforeunload` that refuses, on the tab's own page as the window's listeners see it. */
 const refusing = (page: Tab): { asked: () => number } => {
   let asked = 0
-  page.global.addEventListener?.('beforeunload', (event: Event) => { asked += 1; event.preventDefault() })
+  ;(page.global as unknown as EventTarget).addEventListener('beforeunload', (event) => { asked += 1; event.preventDefault() })
   return { asked: () => asked }
 }
 
