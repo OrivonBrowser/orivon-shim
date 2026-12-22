@@ -3,6 +3,7 @@
 **What lives here.** [`esbuild-plugin.ts`](esbuild-plugin.ts), an esbuild plugin that points a
 bundle's Node builtins (`fs`, `net`, `http`, `child_process`, `events`, ...) at this shim;
 [`plugin-options.ts`](plugin-options.ts), what its options add for the bundles of a built Electron app;
+[`source-pass.ts`](source-pass.ts), the one `onLoad` over an app's sources that every change to them is a step of;
 [`alias-table.generated.json`](alias-table.generated.json), the table it reads;
 [`shared-names.generated.json`](shared-names.generated.json), the names it gives an `import` of a shared module; and
 [`shared-runtime.ts`](shared-runtime.ts), the entry of the script those bundles share their modules through. The
@@ -65,8 +66,8 @@ import { shimAssets } from '@orivon/shim'
 for (const { name, path } of shimAssets()) copyFileSync(path, join(outDir, name))
 ```
 The site's manifest lists each in `assets`. `orivon-shim-sync-agent.js` is the helper for synchronous file calls past the
-page's cap ([`../fs/README.md`](../fs/README.md), "Large files on the page"). A file of the program that names
-`loadEnvFile` is given `fs` and `util` (`load-env.ts`).
+page's cap ([`../fs/README.md`](../fs/README.md), "Large files on the page"). A file that names
+`loadEnvFile` is given `fs` and `util` (`named-features.ts`).
 
 
 A bundle split into chunks needs the file beside the chunk that holds the engine; a single-file
@@ -340,3 +341,21 @@ files here that are not build tooling: they run in the page. The first composes 
 [`runtime.ts`](../../shim-electron/runtime.ts) over the real parts ([`factories.ts`](../../shim-electron/factories.ts)),
 and reaches every builtin by a `require()` that the plugin resolves; no test imports it, it is only ever bundled. The
 second gives a hidden window's frame Node's globals with [`../globals.ts`](../globals.ts) and the `buffer` package.
+
+## Words that bring a module in
+
+A file of an app or of an installed package that names one of these words loads the module that serves it, before the
+rest of the file (`named-features.ts`), so a bundle holds the module exactly when its code asks. The file gets an `import`
+where esbuild reads it as an ES module and a `require` otherwise, on the line its code starts on. Under
+`modules: 'shared'` the runtime script holds them already, but for the recorder of listeners, which has to run as the
+app's code does.
+
+| Word | What the bundle holds |
+|---|---|
+| `getBuiltinModule` | every built-in, each evaluated when asked for (`polyfills/cjs-builtins-all.ts`); `node:sqlite` where the file names it too |
+| `dlopen` | the addon loader, which sets `process.dlopen` |
+| `loadEnvFile` | `fs` and `util` |
+| `process.binding` | the bindings that are data or plain calls (`polyfills/process-bindings.ts`) |
+| `getEventListeners` | a recorder of the listeners added to a platform `EventTarget` |
+
+A word built while the program runs is not seen.
