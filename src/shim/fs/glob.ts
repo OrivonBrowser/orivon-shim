@@ -39,7 +39,7 @@ import { ancestorStat } from './ancestors.js'
 import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
 import { pathText } from './errors.js'
 import { workingDirectory } from './paths.js'
-import { direntOf as direntFrom, type NodeDirent, type NodeStats } from './stats.js'
+import { direntOf as direntFrom, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
 
 export interface GlobOptions {
   /** Where a relative pattern starts, and what the results are relative to: a path, or a `file:` URL. The app's root when missing. */
@@ -293,7 +293,7 @@ class Glob {
   async #answerAsync (ask: Ask): Promise<unknown> {
     if (ask.ask === 'stat') {
       try {
-        return direntOf(ask.path, isPickList(ask.path) ? ancestorStat() : await doStat(ask.path, 'lstat'))
+        return direntOf(ask.path, isPickList(ask.path) ? toNodeStats(ancestorStat()) : await doStat(ask.path, 'lstat'))
       } catch {
         return null
       }
@@ -314,7 +314,7 @@ class Glob {
     if (cached !== undefined) return cached
     let entry: Entry | null
     try {
-      entry = isPickList(path) ? direntOf(path, ancestorStat()) : direntOf(path, doLstatSync(path))
+      entry = isPickList(path) ? direntOf(path, toNodeStats(ancestorStat())) : direntOf(path, doLstatSync(path))
     } catch (error) {
       if ((error as { code?: string }).code !== 'ENOENT') throw error
       entry = null

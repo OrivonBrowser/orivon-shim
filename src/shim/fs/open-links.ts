@@ -33,7 +33,7 @@ export async function isKeptLink (path: PathLike, syscall: string): Promise<bool
 }
 
 export function refuseLinkSync (path: PathLike, request: Pick<OpenRequest, 'flags' | 'noFollow'>): void {
-  if (!asks(request)) return
+  if (!asks(request) || pickedTarget(path, 'open') !== undefined) return
   if (isKeptLinkSync(path, 'open', 'fs.openSync')) throw refusal(request.flags, path)
 }
 

@@ -961,7 +961,7 @@ export class SyncNodeFileHandle {
       const target = openTarget(path, 'open', 'fs.openSync')
       return guardedSync(() => {
         const blocking = openFlaggedSync((at, mode) => target.fs.open(at, mode), target.at, flags)
-        const cursor = new LocalCursor(initialCursorSync(blocking, flags))
+        const cursor = openCursorSync(blocking, flags)
         return new SyncNodeFileHandle(NodeFileHandle.register({ blocking, cursor, path: target.at, flags }))
       }, { syscall: 'open', path })
     }
