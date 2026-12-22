@@ -1573,10 +1573,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["transferableAbortController", "transferableAbortSignal"],
-          "note": "The signal is marked and validated as Node does, but posting one through a `MessagePort` still throws the platform's `DataCloneError`: `postMessage` is the platform's, and its structured clone cannot carry an `AbortSignal`.",
-          "report": "posting the signal through a MessagePort still throws",
+          "note": "The signal is marked and validated as Node does, and this package's `MessagePort`, a `Worker`'s `transferList` with `workerData` and `postMessageToThread` carry it: it arrives as a signal that aborts with the source and its reason. The page's own `postMessage` and `structuredClone` refuse it with `DataCloneError`, where Node's `structuredClone` with it in the transfer list copies it.",
+          "report": "the page's own postMessage and structuredClone refuse it",
           "absent": false
         }
       ]
@@ -1594,7 +1594,7 @@
             "isDate", "isFloat32Array", "isFloat64Array", "isInt16Array", "isInt32Array", "isInt8Array",
             "isMap", "isNumberObject", "isRegExp", "isSet", "isSharedArrayBuffer", "isStringObject",
             "isSymbolObject", "isTypedArray", "isUint16Array", "isUint32Array", "isUint8Array",
-            "isUint8ClampedArray", "isWeakMap", "isWeakSet"
+            "isUint8ClampedArray", "isWeakMap", "isWeakSet", "isKeyObject"
           ],
           "note": "",
           "report": "",
@@ -1640,13 +1640,6 @@
           "members": ["isCryptoKey"],
           "note": "Asks the platform's `CryptoKey`, so a Proxy of a key is not one, where Node's check passes a Proxy through and answers `true`. `false` for every value in an engine that has no `CryptoKey`.",
           "report": "false for a Proxy of a key",
-          "absent": false
-        },
-        {
-          "level": "unsupported",
-          "members": ["isKeyObject"],
-          "note": "Refuses by name.",
-          "report": "not built: a call throws by name",
           "absent": false
         }
       ]

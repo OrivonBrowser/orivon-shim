@@ -35,6 +35,7 @@ import { refuseUntransferable } from '../untransferable.js'
 import { codedError } from '../node-errors.js'
 import { mapDeep } from './deep-map.js'
 import { Fifo } from './fifo.js'
+import { carrySignals, receivedSignal } from './signal-transfer.js'
 
 const INTERNAL = Symbol('orivon.node-message-port')
 
@@ -136,7 +137,7 @@ function portsIn (value: unknown, found: Set<MessagePort> = new Set(), seen: Set
 }
 
 function wrapReceived (item: unknown): unknown {
-  return item instanceof MessagePort ? wrapPort(item) : item
+  return item instanceof MessagePort ? wrapPort(item) : receivedSignal(item)
 }
 
 let linkPair: (first: NodeMessagePort, second: NodeMessagePort) => void
@@ -318,17 +319,20 @@ export class NodeMessagePort extends EventEmitter {
     refuseUntransferable(list)
     // Before the one-level unwrapping below, which copies a plain object and with it forgets its mark.
     refuseUncloneable(value)
-    const rawValue = mapDeep(value, toRaw)
-    const rawTransfer = list.map(toRaw) as Transferable[]
+    const signals = carrySignals(value, list)
+    const rawValue = mapDeep(signals.value, toRaw)
+    const rawTransfer = signals.list.map(toRaw) as Transferable[]
     const peer = this.#peer
     // Both ends still in this realm: the other end has the clone before this returns.
     if (peer !== undefined) {
       const clone = structuredClone(rawValue, rawTransfer.length > 0 ? { transfer: rawTransfer } : undefined)
+      signals.commit()
       transferredAway(list)
       if (!this.#closed) peer.#receive(clone)
       return
     }
     this.#channel().postMessage(rawValue, rawTransfer)
+    signals.commit()
     transferredAway(list)
   }
 

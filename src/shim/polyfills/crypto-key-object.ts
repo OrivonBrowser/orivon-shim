@@ -11,6 +11,7 @@ import { refuseShim } from '../errors.js'
 import { type AsymmetricKey, UnrecognisedKeyError, UnsupportedKeyError, decodeAsymmetricDer, decodeJwk, encodeJwk, encodePkcs8, encodeRsaPrivate, encodeRsaPublic, encodeSec1, encodeSpki, hasPrivatePart, keyDetails, publicPart, samePublicKey } from './crypto-key-encoding.js'
 import { BadDecryptError, UnknownCipherError, decryptPem, decryptPkcs8, encryptPem, encryptPkcs8 } from './crypto-key-encryption.js'
 import { readPemBlocks, toBase64Url, writePem } from './crypto-asn1.js'
+import { markKeyObject } from './key-object-check.js'
 
 type Material = { type: 'secret', bytes: Uint8Array } | { type: 'public' | 'private', key: AsymmetricKey }
 
@@ -174,8 +175,10 @@ class PrivateKeyObject extends AsymmetricKeyObject {
 
 function makeKeyObject (material: Material): KeyObject {
   const handle = new KeyObjectHandle(material)
-  if (material.type === 'secret') return new SecretKeyObject(handle)
-  return material.type === 'public' ? new PublicKeyObject(handle) : new PrivateKeyObject(handle)
+  const Made = material.type === 'secret' ? SecretKeyObject : material.type === 'public' ? PublicKeyObject : PrivateKeyObject
+  const object = new Made(handle)
+  markKeyObject(object)
+  return object
 }
 
 export const isKeyObject = (value: unknown): value is KeyObject => typeof value === 'object' && value !== null && MATERIAL.has(value)
