@@ -134,20 +134,9 @@ output ([`child-modules.ts`](child-modules.ts)); list each in the manifest's `as
 them). `forks` names the files a program forks by a path it makes as it runs, and `forks: false` leaves every child to
 a build tool that bundles them itself. A build with `dirname` (an Electron app's) makes none.
 
-## A Node program gets the Node build of a package
+## Which build of a package a bundle takes
 
-A package with a Node build and a browser build (`axios`, `node-fetch` 2, `agentkeepalive`, `ws`, `debug`, `uuid`)
-ignores the program's `agent`, or cannot serve, in its browser build, so under `platform: 'browser'` a proxy the
-program configured would be passed by without a word. A build made with `platform: 'node'` takes the Node builds, and
-is how a Node program is built. A `platform: 'browser'` build (esbuild's default) is moved to `'node'`, its format
-kept, when it is a Node program's ([`program-platform.ts`](program-platform.ts)): `program: 'node'` or `role: 'main'`
-or `'process'` says so, and with neither option the files the entry points reach by a path, outside `node_modules`,
-say so, by importing `child_process`, `cluster`, `dgram` or an agent package, by naming an agent or a server beside an
-import of `http`, `https`, `net`, `tls` or `ws`, or by a `node` hashbang. Any other build is a page's and keeps its
-browser builds, as `program: 'page'` and `role: 'page'` or `'preload'` do. A program that shows none of those signs,
-such as one that gives `axios` its own `proxy` option and no agent, is built with `platform: 'node'` or
-`program: 'node'`. In every build `unicorn-magic` gives its Node export, whose browser export lacks the `toPath` that
-`execa` imports.
+The plugin's `builds` option is `'browser'` by default, so a `platform: 'browser'` build takes a package's browser build, and `builds: 'node'` (what a page with Node integration, or a Node program built for the browser, needs, and what `role: 'main'` and `'process'` mean) takes its Node build, as `platform: 'node'` does. In a browser build `axios`, `node-fetch` 2 and `agentkeepalive` ignore the program's `agent`, `ws` cannot serve and `pino` has no `pino.destination`; `unicorn-magic` gives its Node export in every build, since its browser export lacks the `toPath` that `execa` imports.
 
 ## Options
 

@@ -44,7 +44,7 @@ import {
   assertRootOpenAllowed, isRootPath, rootDirectoryHandle, rootDirectoryHandleSync, rootReadError, rootTruncateError, rootWriteError
 } from './root.js'
 import { besidePageFile } from './page-files.js'
-import { guardedSync, syncFsForFiles, syncFsHasOpen, syncFsWithOpen, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
+import { guardedSync, syncFsForFiles, syncFsWithOpen, trySyncFs, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
 import { closeBlockingSide, handleOverBlocking, openBlockingSide, openFiles, readable, takeDescriptor, type OpenFile } from './open-files.js'
 import { toFsError } from './errors.js'
 import { standardSides } from './std-descriptors.js'
@@ -327,7 +327,7 @@ export class NodeFileHandle extends EventEmitter {
       const bytesWritten = await guarded(async () => await this.cursor.run(request.position, async (at) => await this.handle.write({ position: at, data }).then((written) => {
         if (at + written > PAGE_CAP) noteLarge()
         return written
-      })), { syscall: 'write' })
+      }), data.length), { syscall: 'write' })
       if (this.synchronous) await this.sync()
       if (!this.file.device) announce(this.identity, 'change')
       return { __proto__: null, bytesWritten, buffer: request.given }
@@ -552,11 +552,6 @@ function statsOfFile (file: OpenFile, stat: FileStat): NodeStats {
 
 // ---- fs.promises.open --------------------------------------------------
 
-/** O_DIRECT asks for aligned, unbuffered I/O: the open answers as a tmpfs without it does. */
-function refuseDirect (path: PathLike, request: OpenRequest): void {
-  if (request.direct === true) throw fsError('EINVAL', 'invalid argument', 'open', pathText(path))
-}
-
 /** What `writeFile` writes at a time when it looks at a signal between the pieces. */
 const WRITE_PIECE = 512 * 1024
 
@@ -588,7 +583,6 @@ export async function openHandle (path: PathLike, flags: string | number | null 
   pathText(path)
   const request = openRequest(flags)
   parseFileMode(mode, 'mode', 0o666)
-  refuseDirect(path, request)
   return await NodeFileHandle.open(path, request.flags, request)
 }
 
@@ -891,9 +885,9 @@ function initialCursorSync (handle: SyncFileHandleWire, flags: string): number {
   return handle.stat().size
 }
 
-/** The root's blocking side, where the channel can hold a file open. */
+/** The root's blocking side, where there is a blocking channel: the root is held by nothing, so a page's needs no helper. */
 function blockingSideOfRoot (): SyncFileHandleWire | undefined {
-  return syncFsHasOpen() ? rootDirectoryHandleSync() : undefined
+  return trySyncFs() === undefined ? undefined : rootDirectoryHandleSync()
 }
 
 /** A file of the table seen by the synchronous family. It keeps no state of its own. */
@@ -981,7 +975,6 @@ export function openHandleSync (path: PathLike, flags: string | number | null = 
   pathText(path)
   const request = openRequest(flags)
   parseFileMode(mode, 'mode', 0o666)
-  refuseDirect(path, request)
   return SyncNodeFileHandle.open(path, request.flags, request)
 }
 
@@ -1051,6 +1044,7 @@ export function fstatSync (fd: number, options: StatOptions & { bigint: true }):
 export function fstatSync (fd: number, options?: StatOptions): NodeStats
 export function fstatSync (fd: number, options?: StatOptions): NodeStats | NodeBigIntStats {
   const bigint = wantsBigInt(options)
+  assertFd(fd)
   const handle = syncHandleOf(fd, 'fstat')
   return statsFor(handle.stat(), bigint)
 }

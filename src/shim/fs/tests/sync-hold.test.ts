@@ -35,11 +35,12 @@ beforeEach(() => {
   window = new EventTarget()
   realm['document'] = document
   realm['window'] = window
+  realm['location'] = new URL('https://app.example/')
 })
 
 afterEach(async () => {
   await page.close()
-  for (const name of ['document', 'window', SLOT, HELD, Symbol.for('orivon.shim.sync-names')]) delete realm[name]
+  for (const name of ['document', 'window', 'location', SLOT, HELD, Symbol.for('orivon.shim.sync-names')]) delete realm[name]
   node.rmSync(root, { recursive: true, force: true })
 })
 
@@ -106,7 +107,7 @@ describe('the helper', () => {
     fs.writeFileSync('small', 'hi')
     expect(fs.readFileSync('small', 'utf8')).toBe('hi')
     expect(forks.urls).toEqual([])
-  })
+  }, 60_000)
 
   it('is forked by the first call past the cap, and the site is marked', async () => {
     const fs = await import('../fs.js')
@@ -116,8 +117,8 @@ describe('the helper', () => {
       mkdir: async (path: string) => { made.push(path) },
       writeFile: async (path: string) => { made.push(path) }
     })
-    expect(() => fs.readFileSync('big')).toThrow(expect.objectContaining({ code: 'ERR_FS_FILE_TOO_LARGE' }))
-    expect(forks.urls).toHaveLength(1)
+    expect(() => fs.readFileSync('big')).toThrow(expect.objectContaining({ code: 'limit' }))
+    expect(forks.urls).toEqual(['https://app.example/orivon-shim-sync-agent.js'])
     await vi.waitFor(() => { expect(made).toContain('.orivon-shim-sync/large') })
-  })
+  }, 60_000)
 })

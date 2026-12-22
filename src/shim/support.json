@@ -10,16 +10,9 @@
       "rows": [
         {
           "level": "full",
-          "members": ["close", "fsync", "ftruncate", "rename", "unlink"],
+          "members": ["close", "fsync", "ftruncate", "rename", "unlink", "read", "write"],
           "note": "",
           "report": "",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["readFile", "appendFile"],
-          "note": "`mode` is checked and not kept, as no file here has a mode.",
-          "report": "mode is checked and not kept",
           "absent": false
         },
         {
@@ -58,27 +51,6 @@
           "absent": false
         },
         {
-          "level": "different",
-          "members": ["open"],
-          "note": "`mode` is checked and not kept, as no file here has a mode. `O_DIRECT` fails `EINVAL`, as on a file system without direct I/O. A descriptor serves the callback, promise and `*Sync` calls with one position; descriptors 0, 1 and 2 are `process.stdin`, `process.stdout` and `process.stderr`. A child or thread of a site whose manifest sets `crossOriginIsolated` blocks in a synchronous read of descriptor 0 (or `/dev/stdin`) until input or its end arrives, as on a pipe; elsewhere a read with nothing arrived is `EAGAIN`. In a Worker of a site whose manifest sets `crossOriginIsolated`, `open` also opens the file for the `*Sync` calls, so it holds two handles of the browser.",
-          "report": "mode is checked and not kept, O_DIRECT fails EINVAL",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["writev"],
-          "note": "The buffers are joined into one write, so they are held in memory a second time.",
-          "report": "the buffers are joined into one write",
-          "absent": false
-        },
-        {
-          "level": "full",
-          "members": ["read", "write"],
-          "note": "",
-          "report": "",
-          "absent": false
-        },
-        {
           "level": "partial",
           "members": ["readdirSync"],
           "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. `recursive` is ignored, the root of the site's folder cannot be listed, and `withFileTypes` takes a `stat` per entry.",
@@ -105,38 +77,15 @@
         {
           "level": "different",
           "members": ["copyFileSync"],
-          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`. On the page a file over 2 MiB goes through a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`. The helper is forked at the first call that needs it and answers once the page has returned to its event loop. The plugin holds the entry of a program that names such a call until it answers, where the site is known to hold a file over 2 MiB (any realm's read or write of one records it); the first such read of a file the site has never read or written through this package fails as Node's `ERR_FS_FILE_TOO_LARGE`, and the next load has it. A page outside an app tab has no helper and is refused such a read. The limits of the callback form apply too.",
+          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`. On the page a file over 2 MiB goes through a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`. The helper is forked at the first call that needs it and answers once the page has returned to its event loop. The plugin holds the entry of a program that names such a call until it answers, where the site is known to hold a file over 2 MiB (any realm's read or write of one records it); the first such read of a file the site has never read or written through this package is refused for its size (`limit`), and the next load has it. A page outside an app tab has no helper and is refused such a read. The limits of the callback form apply too.",
           "report": "large files need the helper listed in assets",
           "absent": false
         },
         {
           "level": "different",
           "members": ["readFileSync"],
-          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`. On the page a file over 2 MiB goes through a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`. The helper is forked at the first call that needs it and answers once the page has returned to its event loop. The plugin holds the entry of a program that names such a call until it answers, where the site is known to hold a file over 2 MiB (any realm's read or write of one records it); the first such read of a file the site has never read or written through this package fails as Node's `ERR_FS_FILE_TOO_LARGE`, and the next load has it. A page outside an app tab has no helper and is refused such a read. The limits of the callback form apply too.",
+          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`. On the page a file over 2 MiB goes through a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`. The helper is forked at the first call that needs it and answers once the page has returned to its event loop. The plugin holds the entry of a program that names such a call until it answers, where the site is known to hold a file over 2 MiB (any realm's read or write of one records it); the first such read of a file the site has never read or written through this package is refused for its size (`limit`), and the next load has it. A page outside an app tab has no helper and is refused such a read. The limits of the callback form apply too.",
           "report": "large files need the helper listed in assets",
-          "absent": false
-        },
-        {
-          "level": "partial",
-          "members": ["writeFileSync"],
-          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. On the page a write over 2 MiB goes through the helper (`orivon-shim-sync-agent.js`, listed in `assets`), and before it is up is posted to a temporary name and renamed once whole. A `flag` other than `w` needs a Worker. The limits of the callback form apply too.",
-          "report": "a flag other than w needs a Worker",
-          "absent": false
-        },
-        {
-          "level": "partial",
-          "members": [
-            "appendFileSync", "openSync", "readSync", "writeSync", "writevSync", "fstatSync", "fchmodSync"
-          ],
-          "note": "A file opens only in a Worker of a site whose manifest sets `crossOriginIsolated`; descriptors 0, 1 and 2 work on the page too. A page's `fs.open` descriptor cannot be used by these calls. `writevSync` joins the buffers into one write.",
-          "report": "works only in a cross-origin isolated Worker",
-          "absent": false
-        },
-        {
-          "level": "partial",
-          "members": ["closeSync"],
-          "note": "Closes any descriptor on the page and in a Worker, at once: the descriptor is gone, and the file closes behind the calls already started on it. A failed close is raised later as an uncaught error, not thrown.",
-          "report": "a failed close is raised later, not thrown",
           "absent": false
         },
         {
@@ -165,13 +114,6 @@
           "members": ["access", "realpath"],
           "note": "`access` only checks that the path exists, whatever the mode. `realpath` follows the links the shim keeps and answers the confined path.",
           "report": "only checks that the path exists",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["writeFile"],
-          "note": "Writes what Node writes, a path, a descriptor or a `FileHandle`, with `flag`, `signal` and `flush`, and fails `ENOENT` for a folder that is not there. `mode` is checked and not kept, as no file here has a mode.",
-          "report": "mode is checked and not kept",
           "absent": false
         },
         {
@@ -232,23 +174,9 @@
         },
         {
           "level": "different",
-          "members": ["chown", "fchown", "lchown", "chownSync", "fchownSync", "lchownSync"],
-          "note": "Check their arguments and that the path or descriptor exists, then do nothing: no owner is stored, so a call that asks for another user succeeds where Node fails `EPERM`. `lchown` follows a link the shim keeps. `chownSync` and `lchownSync` work on the page, and `fchownSync` takes any open descriptor.",
-          "report": "the owner is checked, never set",
-          "absent": false
-        },
-        {
-          "level": "different",
           "members": ["link", "linkSync"],
           "note": "Fail with `EPERM`, naming both paths, once the arguments are checked, the source exists and the destination is free, as on a volume with no hard links: no second name is made, and a library that falls back on a copy works. `linkSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `existsSync` does.",
           "report": "hard links cannot be made",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["utimes", "futimes", "lutimes", "utimesSync", "lutimesSync"],
-          "note": "The times are kept in a table of this page or Worker, not on the disk. A `stat` of the file answers them, with the change time set to the call, until the file is written, removed or replaced: the table then finds another size or modification time and drops them. `rename` moves them. Another realm of the site, a WASI program, a child process and the disk never see them, and a reload loses them. The table holds 100000 files. `lutimes` sets the times of a link the shim keeps, `futimes` takes any open descriptor, and a time of `NaN` is left as it is. `utimesSync` and `lutimesSync` work on the page, and in a Worker they need `crossOriginIsolated`.",
-          "report": "times live in a table of this page or Worker",
           "absent": false
         },
         {
@@ -266,13 +194,6 @@
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["futimesSync"],
-          "note": "As `futimes`, on a descriptor whose file is open for the `*Sync` calls: one from a Worker of a site whose manifest sets `crossOriginIsolated`.",
-          "report": "works only in a cross-origin isolated Worker",
-          "absent": false
-        },
-        {
           "level": "full",
           "members": ["truncate", "fdatasync", "exists"],
           "note": "",
@@ -282,15 +203,8 @@
         {
           "level": "different",
           "members": ["truncateSync"],
-          "note": "On the page the file is read, cut or padded with zeros and written back, and a length of 0 writes an empty file. On the page a file over 2 MiB goes through a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`. The helper is forked at the first call that needs it and answers once the page has returned to its event loop. The plugin holds the entry of a program that names such a call until it answers, where the site is known to hold a file over 2 MiB (any realm's read or write of one records it); the first such read of a file the site has never read or written through this package fails as Node's `ERR_FS_FILE_TOO_LARGE`, and the next load has it. A page outside an app tab has no helper and is refused such a read. In a Worker, which needs `crossOriginIsolated`, it truncates the opened file in place. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page.",
+          "note": "On the page the file is read, cut or padded with zeros and written back, and a length of 0 writes an empty file. On the page a file over 2 MiB goes through a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`. The helper is forked at the first call that needs it and answers once the page has returned to its event loop. The plugin holds the entry of a program that names such a call until it answers, where the site is known to hold a file over 2 MiB (any realm's read or write of one records it); the first such read of a file the site has never read or written through this package is refused for its size (`limit`), and the next load has it. A page outside an app tab has no helper and is refused such a read. In a Worker, which needs `crossOriginIsolated`, it truncates the opened file in place. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page.",
           "report": "large files need the helper listed in assets",
-          "absent": false
-        },
-        {
-          "level": "partial",
-          "members": ["ftruncateSync", "fsyncSync", "fdatasyncSync"],
-          "note": "Work on a descriptor whose file is open for the `*Sync` calls, so in a Worker of a site whose manifest sets `crossOriginIsolated`: on the page they fail by name on a descriptor from `open`.",
-          "report": "works only in a cross-origin isolated Worker",
           "absent": false
         },
         {
@@ -316,20 +230,6 @@
         },
         {
           "level": "different",
-          "members": ["readv"],
-          "note": "The views are read as one `read` into a buffer as long as all of them, which is split across the views, so that buffer is held in memory a second time.",
-          "report": "the views are read as one read, then split",
-          "absent": false
-        },
-        {
-          "level": "partial",
-          "members": ["readvSync"],
-          "note": "Works only in a Worker of a site whose manifest sets `crossOriginIsolated`. The views are read as one `readSync`, then split.",
-          "report": "works only in a cross-origin isolated Worker",
-          "absent": false
-        },
-        {
-          "level": "different",
           "members": ["ReadStream", "WriteStream", "FileReadStream", "FileWriteStream"],
           "note": "`FileReadStream` and `FileWriteStream` are the same classes, as in Node. They are constructors that a library can call with `apply(this, arguments)` and subclass with its own `open()`, as graceful-fs and fs-extra do, and a `class` can extend them. The `fs`, `signal` and `FileHandle` options are Node's. Without the `fs` option the file is opened and read directly, so a replaced `fs.open` or `fs.read` is not called, `mode` is not kept, and calling `open()` warns of no deprecation.",
           "report": "a replaced fs.open is not used without the fs option",
@@ -338,7 +238,7 @@
         {
           "level": "different",
           "members": ["cpSync"],
-          "note": "`cp` over the synchronous calls. Works on the page, and in a Worker it needs `crossOriginIsolated`. On the page a file over 2 MiB goes through a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`. The helper is forked at the first call that needs it and answers once the page has returned to its event loop. The plugin holds the entry of a program that names such a call until it answers, where the site is known to hold a file over 2 MiB (any realm's read or write of one records it); the first such read of a file the site has never read or written through this package fails as Node's `ERR_FS_FILE_TOO_LARGE`, and the next load has it. A page outside an app tab has no helper and is refused such a read. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`: copy it with `cp`. With `dereference` it follows links as `cp` does, where Node 24.11.1's own `cpSync` refuses a link to a file, and a file kept under `force: false` keeps its own times. The limits of `cp` apply too.",
+          "note": "`cp` over the synchronous calls. Works on the page, and in a Worker it needs `crossOriginIsolated`. On the page a file over 2 MiB goes through a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`. The helper is forked at the first call that needs it and answers once the page has returned to its event loop. The plugin holds the entry of a program that names such a call until it answers, where the site is known to hold a file over 2 MiB (any realm's read or write of one records it); the first such read of a file the site has never read or written through this package is refused for its size (`limit`), and the next load has it. A page outside an app tab has no helper and is refused such a read. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`: copy it with `cp`. With `dereference` it follows links as `cp` does, where Node 24.11.1's own `cpSync` refuses a link to a file, and a file kept under `force: false` keeps its own times. The limits of `cp` apply too.",
           "report": "large files need the helper listed in assets",
           "absent": false
         },
@@ -357,10 +257,103 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
+          "members": ["readFile", "appendFile"],
+          "note": "`mode` is checked and not kept, as no file here has a mode.",
+          "report": "mode is checked and not kept",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["open"],
+          "note": "`mode` is checked and not kept, as no file here has a mode. `O_DIRECT` is accepted and dropped: writes go through the browser's own cache. A descriptor serves the callback, promise and `*Sync` calls with one position; descriptors 0, 1 and 2 are `process.stdin`, `process.stdout` and `process.stderr`. In a Worker of a site whose manifest sets `crossOriginIsolated`, `open` also opens the file for the `*Sync` calls, so it holds two handles of the browser; on the page that second one is opened only when a `*Sync` call uses the descriptor.",
+          "report": "mode is checked and not kept",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["writev"],
+          "note": "The buffers are joined into one write, so they are held in memory a second time.",
+          "report": "the buffers are joined into one write",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["writeFileSync"],
+          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. On the page a write over 2 MiB goes through the helper (`orivon-shim-sync-agent.js`, listed in `assets`), and before it is up is posted to a temporary name and renamed once whole. A `flag` other than `w` writes through a descriptor, as `openSync`'s row says. The limits of the callback form apply too.",
+          "report": "large files and flags go through a helper",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": [
+            "appendFileSync", "openSync", "readSync", "writeSync", "writevSync", "fstatSync", "fchmodSync"
+          ],
+          "note": "On the page a descriptor's bytes are cached and each write is posted to a helper, a child the shim forks (`orivon-shim-sync-agent.js`, listed in `assets`), without waiting: `fsyncSync`, `closeSync` and `ftruncateSync` wait for it, and a write that fails is thrown by the next of those or by the next write after it, not by the `writeSync` that made it. Bytes another realm writes are seen from the next task of the event loop. Before the helper is up, and in a page outside an app tab, a file of 2 MiB or less is held whole and written back at the end of each microtask, and a larger one is refused. A Worker needs `crossOriginIsolated`. Descriptors 0, 1 and 2 are `process.stdin`, `process.stdout` and `process.stderr`. A call the origin's call budget refuses is waited for. `writevSync` joins the buffers into one write. No mode is kept.",
+          "report": "a failed write is thrown at the next fsync or close",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["closeSync"],
+          "note": "The descriptor is gone at once. A descriptor from `openSync` waits for what was written to reach the disk, and throws what failed; one from `open` alone closes behind the calls already started on it, and a failed close there is raised later as an uncaught error. A Worker's `openSync` descriptor needs `crossOriginIsolated`.",
+          "report": "a failed close can be raised later, not thrown",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["writeFile"],
+          "note": "Writes what Node writes, a path, a descriptor or a `FileHandle`, with `flag`, `signal` and `flush`, and fails `ENOENT` for a folder that is not there. `mode` is checked and not kept, as no file here has a mode.",
+          "report": "mode is checked and not kept",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["chown", "fchown", "lchown", "chownSync", "fchownSync", "lchownSync"],
+          "note": "Check their arguments and that the path or descriptor exists, then do nothing: no owner is stored, so a call that asks for another user succeeds where Node fails `EPERM`. `lchown` follows a link the shim keeps. `chownSync` and `lchownSync` work on the page, and `fchownSync` takes any open descriptor.",
+          "report": "the owner is checked, never set",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["utimes", "futimes", "lutimes", "utimesSync", "lutimesSync"],
+          "note": "The times are kept in a table of this page or Worker, not on the disk. A `stat` of the file answers them, with the change time set to the call, until the file is written, removed or replaced: the table then finds another size or modification time and drops them. `rename` moves them. Another realm of the site, a WASI program, a child process and the disk never see them, and a reload loses them. The table holds 100000 files. `lutimes` sets the times of a link the shim keeps, `futimes` takes any open descriptor, and a time of `NaN` is left as it is. `utimesSync` and `lutimesSync` work on the page, and in a Worker they need `crossOriginIsolated`.",
+          "report": "times live in a table of this page or Worker",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["futimesSync"],
+          "note": "As `futimes`, over a descriptor from `openSync` or `open`, on the page and in a Worker, which needs `crossOriginIsolated`.",
+          "report": "times are kept by the shim, not on the disk",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["ftruncateSync", "fsyncSync", "fdatasyncSync"],
+          "note": "Work on a descriptor on the page and in a Worker, which needs `crossOriginIsolated`. On the page they wait for the helper's answer, after every write posted before them; before the helper is up, `fsyncSync` writes the file by path, which is as far as the page can push it.",
+          "report": "the page waits for its helper",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["readv"],
+          "note": "The views are read as one `read` into a buffer as long as all of them, which is split across the views, so that buffer is held in memory a second time.",
+          "report": "the views are read as one read, then split",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["readvSync"],
+          "note": "On a descriptor from `openSync` or `open`, on the page and in a Worker, which needs `crossOriginIsolated`; the page's limits are `openSync`'s. The views are read as one `readSync`, then split.",
+          "report": "the page limits of openSync apply",
+          "absent": false
+        },
+        {
+          "level": "different",
           "members": ["Utf8Stream"],
-          "note": "Node 24.11.1's class over this shim's `open`, `write`, `fsync`, `close` and `mkdir`, and over `options.fs` as in Node. Descriptors 1 and 2 are `process.stdout` and `process.stderr`. `sync: true` opens and writes with the `*Sync` calls, so it works only in a Worker of a cross-origin isolated site, and `fsync: true` and a synchronous flush call `fs.fsyncSync`, which works where that does. `contentMode: 'buffer'` fails as it does in Node 24.11.1.",
-          "report": "sync needs a Worker",
+          "note": "Node 24.11.1's class over this shim's `open`, `write`, `fsync`, `close` and `mkdir`, and over `options.fs` as in Node. Descriptors 1 and 2 are `process.stdout` and `process.stderr`. `sync: true` writes with the `*Sync` calls, with the limits of `openSync`'s row, and its pause between retries holds a page. `contentMode: 'buffer'` fails as it does in Node 24.11.1.",
+          "report": "sync writes on the page reach disk through a helper",
           "absent": false
         }
       ]
@@ -375,13 +368,6 @@
           "members": ["rename", "unlink"],
           "note": "",
           "report": "",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["readFile", "appendFile"],
-          "note": "`mode` is checked and not kept, as no file here has a mode, and reading a folder fails `EISDIR` naming `open` where Node names `read`.",
-          "report": "mode is checked and not kept",
           "absent": false
         },
         {
@@ -445,13 +431,6 @@
           "members": ["access", "realpath"],
           "note": "`access` only checks that the path exists, whatever the mode. `realpath` follows the links the shim keeps and answers the confined path.",
           "report": "only checks that the path exists",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["writeFile"],
-          "note": "Writes what Node writes, a path, a descriptor or a `FileHandle`, with `flag`, `signal` and `flush`, and fails `ENOENT` for a folder that is not there. `mode` is checked and not kept, as no file here has a mode. The data may be an iterable, as in Node.",
-          "report": "mode is checked and not kept",
           "absent": false
         },
         {
@@ -543,6 +522,20 @@
           "members": ["glob"],
           "note": "An async generator over the walk of `fs.glob`, with its options. A pattern that has to list the site's root folder rejects `EACCES`, where Node would list it.",
           "report": "a pattern that lists the site's root fails EACCES",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["readFile", "appendFile"],
+          "note": "`mode` is checked and not kept, as no file here has a mode.",
+          "report": "mode is checked and not kept",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["writeFile"],
+          "note": "Writes what Node writes, a path, a descriptor or a `FileHandle`, with `flag`, `signal` and `flush`, and fails `ENOENT` for a folder that is not there. `mode` is checked and not kept, as no file here has a mode. The data may be an iterable, as in Node.",
+          "report": "mode is checked and not kept",
           "absent": false
         }
       ]
@@ -3679,16 +3672,16 @@
         },
         {
           "level": "different",
-          "members": ["start", "REPLServer"],
-          "note": "Node's lib/repl.js over the page's readline.Interface, so the prompt, the multi-line buffer and what makes an input unfinished, _ and _error, the dot commands (.break, .clear, .exit, .help, .save, .load, .editor), the editor mode, tab completion of commands, globals, properties, require and import paths, the history file, defineCommand, a custom eval and writer and top-level await are measured equal in a scripted session beside Node. What differs: code runs in the page's own realm through vm, so a context is a scope in front of that realm and global inside it is not the globalThis of the code; with useGlobal a second let, const or class of a name is not refused and the first value stays; in strict mode a var declaration prints the value it was given; an error thrown by a timer and an unhandled rejection reach the page and are not printed by the REPL; a syntax error is printed without the line and caret Node puts above it; a stack frame reads Proxy.eval (REPL1:1:1) where Node's reads REPL1:1:1; the inspector is absent, so there is no preview of an input and no names of the global lexical scope in a completion; breakEvalOnSigint is accepted and cannot interrupt a script; util.types.isProxy cannot tell a proxy, so completion can run a getter behind one; a REPL takes the streams it is given and never process.stdin. The text a value prints as is the page's util.inspect's, so a Promise prints `<pending>` and a Proxy as the object it stands for.",
-          "report": "runs in the page's realm; a timer's error is not printed",
+          "members": ["writer"],
+          "note": "Prints with the page's `util.inspect`, with `showProxy` as Node's does, so it prints as Node's does except where `inspect` cannot read what the engine reads: a Promise prints `<pending>` where Node prints its value, and a Proxy prints as the object it stands for, since `util.types.isProxy` cannot tell one.",
+          "report": "a Promise or a Proxy prints differently",
           "absent": false
         },
         {
           "level": "different",
-          "members": ["writer"],
-          "note": "Prints with the page's `util.inspect`, with `showProxy` as Node's does, so it prints as Node's does except where `inspect` cannot read what the engine reads: a Promise prints `<pending>` where Node prints its value, and a Proxy prints as the object it stands for, since `util.types.isProxy` cannot tell one.",
-          "report": "a Promise or a Proxy prints differently",
+          "members": ["start", "REPLServer"],
+          "note": "Node's lib/repl.js over the page's readline.Interface, so the prompt, the multi-line buffer and what makes an input unfinished, _ and _error, the dot commands (.break, .clear, .exit, .help, .save, .load, .editor), the editor mode, tab completion of commands, globals, properties, require and import paths, the history file, defineCommand, a custom eval and writer and top-level await are measured equal in a scripted session beside Node. What differs: code runs in the page's own realm through vm, so a context is a scope in front of that realm and global inside it is not the globalThis of the code; with useGlobal a second let, const or class of a name is not refused and the first value stays; in strict mode a var declaration prints the value it was given; an error thrown by a timer and an unhandled rejection reach the page and are not printed by the REPL; a syntax error is printed without the line and caret Node puts above it; a stack frame reads Proxy.eval (REPL1:1:1) where Node's reads REPL1:1:1; the inspector is absent, so there is no preview of an input and no names of the global lexical scope in a completion; breakEvalOnSigint is accepted and cannot interrupt a script; util.types.isProxy cannot tell a proxy, so completion can run a getter behind one; a REPL takes the streams it is given and never process.stdin. The text a value prints as is the page's util.inspect's, so a Promise prints `<pending>` and a Proxy as the object it stands for.",
+          "report": "runs in the page's realm; a timer's error is not printed",
           "absent": false
         }
       ]
