@@ -180,6 +180,7 @@ import { Buffer } from 'buffer'
 import { encodingOf } from '../encoding.js'
 import { pathText, toLinkedConfinedPath, type PathLike } from './paths.js'
 import { isRootPath, rootIsDirectoryError } from './root.js'
+import { readdirRecursiveCallback, readdirRecursiveSync, wantsRecursive } from './readdir-recursive.js'
 import { guardedSync, readWholeSync, retriedSync } from './sync-orivon.js'
 import { refusingProxy } from '../unimplemented.js'
 import { otherFsMember } from './unsupported.js'
@@ -414,6 +415,7 @@ export function mkdirSync (path: PathLike, options?: MkdirOptions | number | str
 }
 
 export function readdirSync (path: PathLike, options?: ReaddirOptions | string | null): ReturnType<typeof doReaddirSync> {
+  if (wantsRecursive(options, true)) return readdirRecursiveSync(path, options) as ReturnType<typeof doReaddirSync>
   return doReaddirSync(path, options)
 }
 
@@ -514,7 +516,8 @@ export function readdir (path: PathLike, callback: NodeCallback<ReaddirEntries>)
 export function readdir (path: PathLike, options: ReaddirOptions | string | null, callback: NodeCallback<ReaddirEntries>): void
 export function readdir (path: PathLike, ...args: readonly unknown[]): void {
   const { options, callback } = splitTail<ReaddirOptions | string | null>(args)
-  doReaddir(path, options).then(
+  const listed = wantsRecursive(options, true) ? readdirRecursiveCallback(path, options) : doReaddir(path, options)
+  listed.then(
     (entries) => { fromEventLoop(() => { callback(null, entries) }) },
     (error) => { fromEventLoop(() => { callback(error as Error) }) }
   )

@@ -50,7 +50,8 @@ async function load (twin?: 'worker' | 'page'): Promise<Loaded> {
   const fs = Object.fromEntries(Object.entries(made.orivon.fs).map(([name, member]) => [
     name,
     typeof member === 'function'
-      ? (...args: unknown[]) => { calls.push(`${name} ${String(args[0])}`); return (member as (...a: unknown[]) => unknown)(...args) }
+      // The shim's index of the root's names (root-index.ts) is written beside the app's calls, and is not one of them.
+      ? (...args: unknown[]) => { if (!String(args[0]).startsWith('.orivon-shim-root')) calls.push(`${name} ${String(args[0])}`); return (member as (...a: unknown[]) => unknown)(...args) }
       : member
   ]))
   const { open: _open, ...pageTwin } = made.syncFs
@@ -196,10 +197,9 @@ describe("a program's way with links: the sequence a drive library makes", () =>
     await fs.promises.symlink('elsewhere', 'l')
     expect(await made.readRealFile('l')).toBe('')
     expect(await linksOnDisk(made)).toEqual({ l: 'elsewhere' })
-    // The app's root cannot be listed, so the folder that lives there is never in a listing.
-    expect(await failure(async () => await fs.promises.readdir('.'))).toMatchObject({ code: 'EACCES' })
-    expect(await failure(async () => await fs.promises.readdir(VIRTUAL_ROOT))).toMatchObject({ code: 'EACCES' })
-    expect(await failure(async () => await fs.promises.opendir('.'))).toMatchObject({ code: 'EACCES' })
+    // A listing of the root never shows the folder that lives there, nor the shim's index.
+    expect(await fs.promises.readdir('.')).toEqual(['l'])
+    expect(await fs.promises.readdir(VIRTUAL_ROOT)).toEqual(['l'])
   })
 
   it('listing with file types calls a link a link, and neither a file nor a folder', async () => {

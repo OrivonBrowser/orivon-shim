@@ -43,7 +43,8 @@ function installSyncTwin (fs: Record<string, (...args: never[]) => unknown>): Ar
   const calls: Array<{ member: string, args: unknown[] }> = []
   const recording: Record<string, (...args: unknown[]) => unknown> = {}
   for (const [member, run] of Object.entries(fs)) {
-    recording[member] = (...args: unknown[]) => { calls.push({ member, args }); return (run as (...a: unknown[]) => unknown)(...args) }
+    // The shim's index of the root's names (root-index.ts) is written beside the app's calls, and is not one of them.
+    recording[member] = (...args: unknown[]) => { if (!String(args[0]).startsWith('.orivon-shim-root')) calls.push({ member, args }); return (run as (...a: unknown[]) => unknown)(...args) }
   }
   ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({ [SYNCHRONOUS]: { fs: recording } } as unknown as Orivon)
   return calls
@@ -349,7 +350,7 @@ describe('the Worker-only *Sync calls, over the synchronous twin', () => {
 
   it('mkdtempSync appends six random characters and creates it through the twin', async () => {
     const created: string[] = []
-    installSyncTwin({ mkdir: (path: string) => { created.push(path) } })
+    installSyncTwin({ mkdir: (path: string) => { if (!path.startsWith('.orivon-shim-root')) created.push(path) }, writeFile: () => {} })
     const fs = await import('../fs.js')
     const path = fs.mkdtempSync('orivon-')
     expect(path.startsWith('orivon-')).toBe(true)

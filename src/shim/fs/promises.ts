@@ -22,6 +22,7 @@ import {
   doSymlink, doUnlink, doUtimes,
   type MkdirOptions, type ReaddirOptions, type ReadFileOptions, type RmdirOptions, type RmOptions, type WriteFileOptions
 } from './core.js'
+import { readdirRecursivePromise, wantsRecursive } from './readdir-recursive.js'
 import { statsFor, wantsBigInt, type NodeBigIntStats, type NodeDirent, type NodeStats, type StatOptions } from './stats.js'
 import { FS_CONSTANTS } from './constants.js'
 import { prepareWriteFile, writeFilePrepared } from './write-file.js'
@@ -74,6 +75,7 @@ async function readdir (path: PathLike, options: ReaddirOptions & { withFileType
 async function readdir (path: PathLike, options: ReaddirOptions & { encoding: 'buffer' }): Promise<readonly Uint8Array[]>
 async function readdir (path: PathLike, options?: ReaddirOptions | string | null): Promise<readonly string[]>
 async function readdir (path: PathLike, options?: ReaddirOptions | string | null): Promise<ReadonlyArray<string | Uint8Array | NodeDirent>> {
+  if (wantsRecursive(options, false)) return await readdirRecursivePromise(path, options)
   return await doReaddir(path, options)
 }
 
