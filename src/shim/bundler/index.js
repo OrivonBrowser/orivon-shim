@@ -2,8 +2,206 @@
 // esbuild-plugin.ts
 import { existsSync, readFileSync as readFileSync3, realpathSync as realpathSync3, statSync } from "node:fs";
 import { builtinModules, createRequire } from "node:module";
-import { dirname as dirname2, join, relative as relative2, resolve as resolve2, sep } from "node:path";
+import { dirname as dirname3, join, relative as relative2, resolve as resolve2, sep } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
+
+// plugin-options.ts
+import { readFileSync as readFileSync2, realpathSync as realpathSync2 } from "node:fs";
+import { basename, dirname as dirname2, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// runtime-imports.ts
+import { dirname } from "node:path";
+var BEFORE_EXPRESSION = /* @__PURE__ */ new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"]);
+var PUNCT = /\?\.|\.\.\.|=>|\+\+|--|\?\?|[{}()[\].,;:?+\-*/%=<>!&|^~@#]/y;
+var NAME = /[\p{ID_Start}$_\\][\p{ID_Continue}$\u200c\u200d\\]*/uy;
+var NUMBER = /\.?\d[\w.]*/y;
+function stringEnd(source, at) {
+  const quote = source[at];
+  for (let i = at + 1; i < source.length; i += 1) {
+    if (source[i] === "\\") i += 1;
+    else if (source[i] === quote) return i + 1;
+    else if (source[i] === "\n") return i;
+  }
+  return source.length;
+}
+function regexEnd(source, at) {
+  let inClass = false;
+  for (let i = at + 1; i < source.length && source[i] !== "\n"; i += 1) {
+    if (source[i] === "\\") i += 1;
+    else if (inClass) inClass = source[i] !== "]";
+    else if (source[i] === "[") inClass = true;
+    else if (source[i] === "/") return i + 1;
+  }
+  return void 0;
+}
+function tokenize(source) {
+  const tokens = [];
+  const braces = [];
+  let at = source.startsWith("#!") ? source.indexOf("\n") + 1 || source.length : 0;
+  const push = (type, end) => {
+    tokens.push({ type, text: source.slice(at, end), start: at, end });
+    at = end;
+  };
+  const template = (from, opening) => {
+    for (let i = from; i < source.length; i += 1) {
+      if (source[i] === "\\") {
+        i += 1;
+      } else if (source[i] === "`") {
+        push(opening ? "string" : "tail", i + 1);
+        return;
+      } else if (source[i] === "$" && source[i + 1] === "{") {
+        braces.push(true);
+        push(opening ? "head" : "middle", i + 2);
+        return;
+      }
+    }
+    push("other", source.length);
+  };
+  const match = (pattern) => {
+    pattern.lastIndex = at;
+    return pattern.test(source) ? pattern.lastIndex : void 0;
+  };
+  while (at < source.length) {
+    const char = source[at];
+    if (/\s/.test(char)) {
+      at += 1;
+    } else if (char === "/" && source[at + 1] === "/") {
+      const line = source.indexOf("\n", at);
+      at = line === -1 ? source.length : line;
+    } else if (char === "/" && source[at + 1] === "*") {
+      const close = source.indexOf("*/", at + 2);
+      at = close === -1 ? source.length : close + 2;
+    } else if (char === '"' || char === "'") {
+      push("string", stringEnd(source, at));
+    } else if (char === "`") {
+      template(at + 1, true);
+    } else if (char === "}" && braces.at(-1) === true) {
+      braces.pop();
+      template(at + 1, false);
+    } else if (char === "/") {
+      const last = tokens.at(-1);
+      const divides = last !== void 0 && (last.type === "string" || last.type === "tail" || last.type === "other" || last.type === "name" && !BEFORE_EXPRESSION.has(last.text) || last.text === ")" || last.text === "]" || last.text === "++" || last.text === "--");
+      const end = divides ? void 0 : regexEnd(source, at);
+      push(end === void 0 ? "punct" : "other", end ?? at + 1);
+    } else {
+      const number = match(NUMBER);
+      const name = number === void 0 ? match(NAME) : void 0;
+      if (number !== void 0) push("other", number);
+      else if (name !== void 0) push("name", name);
+      else {
+        const punct = match(PUNCT);
+        if (punct === void 0) {
+          push("other", at + 1);
+        } else {
+          if (source[at] === "{") braces.push(false);
+          else if (source[at] === "}") braces.pop();
+          push("punct", punct);
+        }
+      }
+    }
+  }
+  return tokens;
+}
+function call(tokens, open) {
+  let depth = 0;
+  let firstEnd;
+  let questions = 0;
+  let annotated = false;
+  for (let i = open; i < tokens.length; i += 1) {
+    const { type, text } = tokens[i];
+    if (type === "head") depth += 1;
+    else if (type === "tail") depth -= 1;
+    else if (type !== "punct") continue;
+    if (text === "(" || text === "[" || text === "{") depth += 1;
+    else if (text === ")" || text === "]" || text === "}") depth -= 1;
+    else if (depth === 1 && text === ",") firstEnd ??= i;
+    else if (depth === 1 && text === "?") questions += 1;
+    else if (depth === 1 && text === ":") {
+      if (questions === 0) annotated = true;
+      else questions -= 1;
+    }
+    if (depth === 0) return { close: i, first: tokens.slice(open + 1, firstEnd ?? i), annotated };
+  }
+  return void 0;
+}
+var RELATIVE = /^['"`]\.\.?\//;
+function esbuildBundles(first) {
+  const [head, second] = first;
+  if (head === void 0) return true;
+  if (first.length === 1 && head.type === "string") return true;
+  if (RELATIVE.test(head.text) && (head.type === "head" || head.type === "string" && second?.text === "+")) return true;
+  const question = first.findIndex((token) => token.text === "?");
+  return question !== -1 && first.length === question + 4 && first[question + 1]?.type === "string" && first[question + 2]?.text === ":" && first[question + 3]?.type === "string";
+}
+var LOADER = '(s,o)=>import("node:module").then((m)=>m.default[Symbol.for("orivon.module.import")]((a,b)=>{const t=b?.with?.type;return t==="json"?import(a,{with:{type:"json"}}):t==="css"?import(a,{with:{type:"css"}}):import(a)},s,o))';
+var OPEN = `Reflect.apply(${LOADER},void 0,[`;
+var CLOSE = "])";
+function importChanges(source, tokens) {
+  const changes = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (token.text !== "import" || tokens[i + 1]?.text !== "(") continue;
+    const before = tokens[i - 1]?.text;
+    if (before === "." || before === "?.") continue;
+    const found = call(tokens, i + 1);
+    if (found === void 0 || found.annotated || tokens[found.close + 1]?.text === "{") continue;
+    if (esbuildBundles(found.first)) continue;
+    const open = tokens[i + 1];
+    const close = tokens[found.close];
+    const gap = source.slice(token.start, open.end).replace(/[^\n]/g, "");
+    changes.push({ start: token.start, end: open.end, text: `${OPEN}${gap}` }, { start: close.start, end: close.end, text: CLOSE });
+  }
+  return changes;
+}
+async function registerChanges(build, tokens, file) {
+  if (!tokens.some((token) => token.type === "string" && /^['"](?:node:)?module['"]$/.test(token.text))) return [];
+  const changes = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (tokens[i]?.text !== "register" || tokens[i + 1]?.text !== "(") continue;
+    const literal = tokens[i + 2];
+    const after = tokens[i + 3]?.text;
+    if (literal?.type !== "string" || after !== "," && after !== ")" || literal.text.includes("\\")) continue;
+    const name = literal.text.slice(1, -1);
+    if (name.startsWith("data:")) continue;
+    const found = await build.resolve(name, { kind: "dynamic-import", resolveDir: dirname(file), importer: file });
+    if (found.errors.length > 0 || found.external) continue;
+    changes.push({ start: literal.start, end: literal.end, text: `((globalThis[Symbol.for("orivon.module.hookModules")]??=new Map()).set(${literal.text},()=>import(${literal.text})),${literal.text})` });
+  }
+  return changes;
+}
+function apply(source, changes) {
+  let out = "";
+  let at = 0;
+  for (const change of changes.sort((a, b) => a.start - b.start)) {
+    out += source.slice(at, change.start) + change.text;
+    at = change.end;
+  }
+  return out + source.slice(at);
+}
+var NON_LITERAL_IMPORT = /\bimport\s*(?:\/\*[\s\S]*?\*\/\s*)*\(/;
+var REGISTERS = /\bregister\s*\(\s*['"]/;
+function runtimeImportStep(build, skips) {
+  return {
+    wants: (source, file) => (NON_LITERAL_IMPORT.test(source) || REGISTERS.test(source)) && !skips(file),
+    apply: async (source, file, loader) => {
+      let text = source;
+      let compiled;
+      if (loader === "jsx" || loader === "tsx") {
+        if (!/\bimport\s*\(\s*(?!['"\s])/.test(source)) return void 0;
+        const { jsx, jsxFactory, jsxFragment, jsxImportSource, jsxDev } = build.initialOptions;
+        const settings = Object.fromEntries(Object.entries({ jsx, jsxFactory, jsxFragment, jsxImportSource, jsxDev }).filter(([, value]) => value !== void 0));
+        text = (await build.esbuild.transform(source, { ...settings, loader, sourcefile: file, sourcemap: "inline", ...jsx === "preserve" ? { jsx: "automatic" } : {} })).code;
+        compiled = "js";
+      }
+      const tokens = tokenize(text);
+      const changes = [...importChanges(text, tokens), ...await registerChanges(build, tokens, file)];
+      if (changes.length === 0) return void 0;
+      const contents = apply(text, changes);
+      return compiled === void 0 ? contents : { contents, loader: compiled };
+    }
+  };
+}
 
 // source-pass.ts
 import { readFileSync, realpathSync } from "node:fs";
@@ -36,49 +234,7 @@ function registerSourcePass(build, packageSources, steps) {
   });
 }
 
-// named-features.ts
-var FEATURE_MODULES = {
-  "orivon-node-shim/builtins-all": "polyfills/cjs-builtins-all.ts",
-  "orivon-node-shim/builtins-sqlite": "polyfills/cjs-builtins-sqlite.ts",
-  "orivon-node-shim/addon": "addon/index.ts",
-  "orivon-node-shim/fs": "fs/fs.ts",
-  "orivon-node-shim/util": "polyfills/util.ts",
-  "orivon-node-shim/process-bindings": "polyfills/process-bindings.ts",
-  "orivon-node-shim/event-target-listeners": "polyfills/event-target-listeners.ts"
-};
-var FEATURES = [
-  { words: [/\bgetBuiltinModule\b/], modules: ["orivon-node-shim/builtins-all"] },
-  { words: [/\bgetBuiltinModule\b/, /\bnode:sqlite\b/], modules: ["orivon-node-shim/builtins-sqlite"] },
-  { words: [/\bdlopen\b/], modules: ["orivon-node-shim/addon"] },
-  { words: [/\bloadEnvFile\b/], modules: ["orivon-node-shim/fs", "orivon-node-shim/util"] },
-  { words: [/\bprocess(?:(?:\?\.|\.)binding\b|(?:\?\.)?\[\s*(['"`])binding\1\s*\])/], modules: ["orivon-node-shim/process-bindings"] },
-  { words: [/\bgetEventListeners\b/], modules: ["orivon-node-shim/event-target-listeners"], inShared: true }
-];
-var wanted = (source, shared) => FEATURES.filter((feature) => (!shared || feature.inShared === true) && feature.words.every((word) => word.test(source))).flatMap((feature) => feature.modules);
-async function isModule(build, source, loader) {
-  try {
-    const built = await build.esbuild.build({ stdin: { contents: source, loader, sourcefile: "file" }, metafile: true, write: false, bundle: false, logLevel: "silent" });
-    return Object.values(built.metafile.inputs)[0]?.format === "esm";
-  } catch {
-    return void 0;
-  }
-}
-function namedFeaturesStep(build, shared, skip) {
-  return {
-    wants: (source, file) => wanted(source, shared).length > 0 && !skip(file),
-    apply: async (source, _file, loader) => {
-      const module = await isModule(build, source, loader);
-      if (module === void 0) return void 0;
-      const added = wanted(source, shared).map((name) => module ? `import ${JSON.stringify(name)};` : `require(${JSON.stringify(name)});`);
-      return afterPrologue(source, added.join(""));
-    }
-  };
-}
-
 // plugin-options.ts
-import { readFileSync as readFileSync2, realpathSync as realpathSync2 } from "node:fs";
-import { basename, dirname, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 var RUNTIME_GLOBAL = "globalThis.__orivonElectron";
 var SHARED_NAMESPACE = "orivon-shim-shared";
 var NAMES_NAMESPACE = "orivon-shim-shared-names";
@@ -86,9 +242,12 @@ var FREE_NAMESPACE = "orivon-shim-free";
 var FREE_PROCESS = "orivon-shim-free-process";
 var STAND_IN_NAMESPACE = "orivon-shim-stand-in";
 var NEVER_SHARED = /* @__PURE__ */ new Set(["node:sqlite"]);
-function registerOptions(build, options) {
+function registerOptions(build, options, packageSources, shimTree) {
+  const steps = [];
+  if (options.dirname !== void 0) steps.push(dirnameStep(build, options.dirname, options.appRoot));
+  steps.push(runtimeImportStep(build, shimTree));
+  registerSourcePass(build, packageSources, steps);
   return {
-    steps: options.dirname === void 0 ? [] : [dirnameStep(build, options.dirname, options.appRoot)],
     shared: options.modules === "shared" ? registerShared(build, options.role ?? "page") : void 0,
     standIn: options.standIns === void 0 ? void 0 : registerStandIns(build, options.standIns)
   };
@@ -196,7 +355,7 @@ function registerStandIns(build, list) {
   });
   build.onResolve({ filter: /\.node$/ }, (args) => {
     if (args.namespace !== "file" || !insidePackage(args.importer)) return void 0;
-    const file = /^\.{1,2}[\\/]/.test(args.path) ? resolve(dirname(args.importer), args.path) : args.path;
+    const file = /^\.{1,2}[\\/]/.test(args.path) ? resolve(dirname2(args.importer), args.path) : args.path;
     const parts = file.split(/[\\/]/);
     return standIn("addon", parts.slice(parts.lastIndexOf("node_modules") + 1).join("/"), args);
   });
@@ -280,7 +439,7 @@ function packageRequest(name) {
 }
 var packages = /* @__PURE__ */ new Map();
 function packageOf(file) {
-  let dir = dirname2(file);
+  let dir = dirname3(file);
   const visited = [];
   for (; ; ) {
     const known = packages.get(dir);
@@ -297,7 +456,7 @@ function packageOf(file) {
         return info;
       }
     }
-    const parent = dirname2(dir);
+    const parent = dirname3(dir);
     if (parent === dir) {
       for (const seen of visited) packages.set(seen, void 0);
       return void 0;
@@ -321,11 +480,11 @@ function isFileKey(info, key) {
   }
   return known;
 }
-function browserRule(info, wanted2) {
+function browserRule(info, wanted) {
   for (const [key, value] of info.browser) {
     if (isFileKey(info, key)) {
-      if (forms(resolve2(info.dir, key)).includes(wanted2)) return value === false ? false : resolve2(info.dir, value);
-    } else if (key === wanted2) {
+      if (forms(resolve2(info.dir, key)).includes(wanted)) return value === false ? false : resolve2(info.dir, value);
+    } else if (key === wanted) {
       return value === false ? false : value.startsWith(".") ? resolve2(info.dir, value) : value;
     }
   }
@@ -376,9 +535,9 @@ async function resolveBrowserField(build, args) {
   const isRelative = args.path.startsWith(".") || args.path.startsWith("/");
   let request = args.path;
   if (from !== void 0 && from.browser.length > 0) {
-    const rule2 = browserRule(from, isRelative ? resolve2(dirname2(args.importer), request) : request);
-    const wanted2 = isRelative ? resolveFile(resolve2(dirname2(args.importer), request)) : void 0;
-    const byFile = wanted2 === void 0 ? void 0 : browserRule(from, wanted2);
+    const rule2 = browserRule(from, isRelative ? resolve2(dirname3(args.importer), request) : request);
+    const wanted = isRelative ? resolveFile(resolve2(dirname3(args.importer), request)) : void 0;
+    const byFile = wanted === void 0 ? void 0 : browserRule(from, wanted);
     const found = rule2 ?? byFile;
     if (found === false) return { path: EMPTY_MODULE };
     if (found !== void 0) request = found;
@@ -391,10 +550,10 @@ async function resolveBrowserField(build, args) {
   if (request.startsWith("node:") || NODE_BUILTINS.has(request)) return void 0;
   let target;
   if (isRelative) {
-    const file = resolveFile(resolve2(dirname2(args.importer), request));
+    const file = resolveFile(resolve2(dirname3(args.importer), request));
     target = from === void 0 || file === void 0 ? void 0 : { info: from, file };
   } else {
-    target = locateInstalled(request, dirname2(args.importer));
+    target = locateInstalled(request, dirname3(args.importer));
     if (target !== void 0 && target.file === void 0 && target.info.browser.length > 0) return await viaEsbuild(build, args);
   }
   if (target?.file === void 0) return void 0;
@@ -429,9 +588,7 @@ function orivonShimPlugin(options = {}) {
     name: "orivon-shim",
     setup(build) {
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier));
-      const optional = registerOptions(build, options);
-      registerSourcePass(build, PACKAGE_SOURCES, [...optional.steps, namedFeaturesStep(build, options.modules === "shared", isShimTree)]);
-      build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join(SHIM_DIR, FEATURE_MODULES[args.path]) } : void 0);
+      const optional = registerOptions(build, options, PACKAGE_SOURCES, isShimTree);
       const packageRows = {};
       build.onResolve({ filter: /^(orivon-node-shim\/sqlite-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
         const shimPath = SHIM_SUBPATHS[args.path];

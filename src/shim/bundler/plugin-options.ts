@@ -1,5 +1,5 @@
-// What each option of the plugin adds to a build (esbuild-plugin.ts declares them, and README.md says what each is
-// for). Nothing here runs for a plugin made with no option. Like the plugin, this file is erasable TypeScript that
+// What the plugin's source pass and each of its options add to a build (esbuild-plugin.ts declares them, and README.md
+// says what each is for). Like the plugin, this file is erasable TypeScript that
 // imports only `node:` modules: index.js is the two files bundled into one.
 
 import { readFileSync, realpathSync } from 'node:fs'
@@ -7,6 +7,7 @@ import { basename, dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Loader, OnResolveArgs, OnResolveResult, PluginBuild } from 'esbuild'
 import type { BundleRole, ShimPluginOptions, StandIn } from './esbuild-plugin.ts'
+import { runtimeImportStep } from './runtime-imports.ts'
 import { afterPrologue } from './source-pass.ts'
 import type { SourceStep } from './source-pass.ts'
 
@@ -40,10 +41,16 @@ export interface OptionHooks {
   readonly standIn: ((args: OnResolveArgs) => OnResolveResult | undefined) | undefined
 }
 
-/** Registers what `options` asks for on `build`, and answers the steps they add to the source pass. */
-export function registerOptions (build: PluginBuild, options: ShimPluginOptions): OptionHooks {
+/**
+ * Registers what `options` asks for on `build`, and answers the steps the source pass runs for it; `shimTree` says which
+ * files are the shim's or a package it stands on.
+ */
+export function registerOptions (build: PluginBuild, options: ShimPluginOptions, shimTree: (file: string) => boolean): OptionHooks {
+  const steps: SourceStep[] = []
+  if (options.dirname !== undefined) steps.push(dirnameStep(build, options.dirname, options.appRoot))
+  steps.push(runtimeImportStep(build, shimTree))
   return {
-    steps: options.dirname === undefined ? [] : [dirnameStep(build, options.dirname, options.appRoot)],
+    steps,
     shared: options.modules === 'shared' ? registerShared(build, options.role ?? 'page') : undefined,
     standIn: options.standIns === undefined ? undefined : registerStandIns(build, options.standIns)
   }

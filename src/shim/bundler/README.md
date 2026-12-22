@@ -362,3 +362,13 @@ app's code does.
 | `getEventListeners` | a recorder of the listeners added to a platform `EventTarget` |
 
 A word built while the program runs is not seen.
+
+## `import()` of a name made at run time
+
+[`runtime-imports.ts`](runtime-imports.ts), a step of the source pass that every build runs. An `import()` whose
+argument is not a string literal, in the app's own files and in the packages it installed, calls the loader of
+[`polyfills/module-import.ts`](../polyfills/module-import.ts): a `file:` URL, a `data:` URL, a builtin, and a path or
+package the app holds as files load as in Node. A relative specifier and an `https:` URL stay the engine's own
+`import()`, and so do a path or a package that names none of the app's files. A `register('<literal>')` of `module` gets
+the hook module it names bundled. A literal `import()`, a choice between two literals and a `./` or `../` pattern are
+esbuild's, as without the plugin. A bundle that holds such a call holds the `module` module.

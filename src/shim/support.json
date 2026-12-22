@@ -3162,7 +3162,7 @@
         {
           "level": "different",
           "members": ["runMain"],
-          "note": "Loads the file, or `process.argv[1]`, as the main module (`require.main`, `process.mainModule`, id `.`), and a file that does not exist throws `MODULE_NOT_FOUND`. An ES module, a `.mjs` file or a `.js` file of a package whose `package.json` says `\"type\": \"module\"`, is refused by name: nothing here evaluates one.",
+          "note": "Loads the file, or `process.argv[1]`, as the main module (`require.main`, `process.mainModule`, id `.`), and a file that does not exist throws `MODULE_NOT_FOUND`. An ES module, a `.mjs` file or a `.js` file of a package whose `package.json` says `\"type\": \"module\"`, is refused by name: `runMain` does not load one, and `require` or `import()` does.",
           "report": "an ES module entry is refused",
           "absent": false
         },
@@ -3176,15 +3176,15 @@
         {
           "level": "different",
           "members": ["_extensions"],
-          "note": "Handlers for `.js`, `.json` and `.node`, called with the module and the file's name, and a handler added for another extension is called for a file of that name. `.js` reads the file as CommonJS and refuses an `.mjs` file; it does not read a `package.json` to find an ES module or a TypeScript file. `.node` loads the addon's WebAssembly build.",
-          "report": "no ES module or TypeScript handling",
+          "note": "Handlers for `.js`, `.json` and `.node`, called with the module and the file's name, and a handler added for another extension is called for a file of that name. `.js` reads the file as CommonJS, or evaluates it as an ES module when its name or its package says so; it does not strip types from a TypeScript file. `.node` loads the addon's WebAssembly build.",
+          "report": "no TypeScript handling",
           "absent": false
         },
         {
           "level": "different",
           "members": ["Module"],
-          "note": "Node's class: `new Module(id, parent)`, `load`, `require`, `_compile`, `parent`, `wrap` and `wrapper`, and `require('module') === Module`. It loads the site's own files only, evaluates them with `vm.compileFunction`, which needs the page's `'unsafe-eval'`, and cannot `require` an ES module.",
-          "report": "loads the site's own files, not ES modules",
+          "note": "Node's class: `new Module(id, parent)`, `load`, `require`, `_compile`, `parent`, `wrap` and `wrapper`, and `require('module') === Module`. It loads the site's own files only, and evaluates them with `vm.compileFunction`, which needs the page's `'unsafe-eval'`. `require` of an ES module answers its namespace, as in Node, over a rewrite of the module's text, so inspecting the namespace shows accessors.",
+          "report": "loads only the site's own files",
           "absent": false
         },
         {
@@ -3232,7 +3232,7 @@
         {
           "level": "different",
           "members": ["findSourceMap"],
-          "note": "Answers a `SourceMap` only for a file the shim's loader ran while source maps were on, and `undefined` for the page's own bundle and for every ES module.",
+          "note": "Answers a `SourceMap` only for a file the shim's loader ran while source maps were on, and `undefined` for the page's own bundle and for a module loaded by `import()`.",
           "report": "sees only files the shim's loader ran",
           "absent": false
         },
@@ -3265,17 +3265,17 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["register"],
-          "note": "Refuses by name when called: asynchronous hooks customise the engine's ES module loader, which a page cannot hook. The error names `registerHooks`.",
-          "report": "a call throws, and names registerHooks",
+          "note": "Runs Node's asynchronous hook chain (`initialize`, `resolve`, `load`) over the `import()` calls this package's loader serves, on the page itself and not on a thread of its own, so a hook shares the app's globals. A hook module that fails to load is reported by the next such `import()`. An import the bundler resolved and the engine's own imports meet no hook.",
+          "report": "hooks see only imports this package's loader serves",
           "absent": false
         },
         {
           "level": "different",
           "members": ["registerHooks"],
-          "note": "Node's own chain, with its context objects, checks and error codes: hooks run last registered first, and a request keeps the chain it began with. Only a `require` that this package's loader serves meets a hook; a native `import()` and an ES module graph never do. A load hook is not called for a builtin, and a hook's own `conditions` do not change which file is found.",
-          "report": "hooks see only requires this package's loader serves",
+          "note": "Node's own chain, with its context objects, checks and error codes: hooks run last registered first, and a request keeps the chain it began with. Only a `require` or an `import()` that this package's loader serves meets a hook; what the bundler resolved and the engine's own imports never do. A load hook is not called for a builtin, and a hook's own `conditions` do not change which file is found.",
+          "report": "hooks see only what this package's loader serves",
           "absent": false
         },
         {
