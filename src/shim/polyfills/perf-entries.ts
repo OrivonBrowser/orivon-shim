@@ -51,7 +51,7 @@ function withNodeTypes (Base: typeof globalThis.PerformanceObserver): typeof glo
       this.#callback = callback
     }
 
-    static get supportedEntryTypes (): readonly string[] {
+    static override get supportedEntryTypes (): readonly string[] {
       return [...new Set([...Base.supportedEntryTypes, ...NODE_TYPES])].sort()
     }
 
