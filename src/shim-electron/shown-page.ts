@@ -3,9 +3,13 @@
 
 import { refuse } from './errors.js'
 import type { PageHost, RealmGlobal } from './seams.js'
+import { hearShown, type ShownListener } from './shown-events.js'
+import { APP_ADDRESS } from './window-load.js'
+import { browserOpen } from './window-open.js'
 import type { Orivon } from '../contracts/capability-api.js'
 
 interface WebviewLike extends HTMLElement {
+  loadURL?: (url: string) => Promise<void>
   getURL?: () => string
   getTitle?: () => string
   executeJavaScript?: (code: string) => Promise<unknown>
@@ -18,8 +22,13 @@ export interface ShownPage {
   readonly element: HTMLElement
   readonly global: RealmGlobal
   readonly host: PageHost
-  reload (): void
-  style (css: string): () => void
+  /** Absent where the page is made anew to reload it. */
+  reload? (): void
+  style? (css: string): () => void
+  /** Calls `listener` with each event the element tells of (`shown-events.ts`). */
+  listen? (listener: ShownListener): void
+  /** Called as the page is taken away. */
+  gone? (): void
 }
 
 /** Whether `origin` is one the grant lists: exactly, `*`, or a `*.` pattern of a `localhost` name. */
@@ -41,7 +50,15 @@ export async function refuseUnlisted (orivon: Orivon, address: string): Promise<
 export function openShownPage (tab: RealmGlobal, address: string, lay: (element: HTMLElement) => void): ShownPage {
   const document = tab.document as Document
   const element = document.createElement('webview') as WebviewLike
+  // Where the browser gave the page no such element, one of that name loads nothing and says nothing.
+  if (typeof element.loadURL !== 'function') {
+    throw refuse('webContents.loadURL', 'desktop-shell',
+      `the window cannot load '${address}': it is a page of another site, shown in a <webview>, and this page has none that loads.`)
+  }
   lay(element)
+  // Until its first `dom-ready` a `<webview>` throws from every method.
+  let answers = false
+  element.addEventListener('dom-ready', () => { answers = true }, { once: true })
   const once = async (type: string): Promise<void> => await new Promise<void>((resolve, reject) => {
     element.addEventListener(type, () => { resolve() }, { once: true })
     element.addEventListener('did-fail-load', (event) => {
@@ -54,18 +71,20 @@ export function openShownPage (tab: RealmGlobal, address: string, lay: (element:
   const loaded = once('did-finish-load')
   ready.catch(() => {})
   loaded.catch(() => {})
-  const at = (): URL => new URL(element.getURL?.() || address)
-  const open = (tab as { open?: (...args: unknown[]) => unknown }).open
+  // The element answers only once it is ready.
+  const current = (): string => { try { return (answers ? element.getURL?.() : undefined) || address } catch { return address } }
+  const at = (): URL => new URL(current())
   const global = {
+    [APP_ADDRESS]: (href: string) => href,
     location: {
       get href () { return at().href },
       get pathname () { return at().pathname },
       get search () { return at().search },
       get hash () { return at().hash }
     },
-    document: { get title () { return element.getTitle?.() ?? '' } },
-    eval: async (code: string) => await element.executeJavaScript?.(code),
-    open: (...args: unknown[]) => open?.apply(tab, args),
+    document: { get title () { return answers ? element.getTitle?.() ?? '' : '' } },
+    eval: async (code: string) => { await ready; return await element.executeJavaScript?.(code) },
+    open: (...args: unknown[]) => browserOpen(tab, args),
     focus: () => { element.focus() }
   } as unknown as RealmGlobal
   element.addEventListener('orivon-popup', (event) => {
@@ -86,10 +105,12 @@ export function openShownPage (tab: RealmGlobal, address: string, lay: (element:
       paint: () => {},
       showError: (error) => { console.error(error) }
     },
-    reload: () => { element.reload?.() },
+    listen: (listener) => { hearShown(element, listener) },
+    reload: () => { if (answers) element.reload?.() },
     style: (css) => {
-      const key = element.insertCSS?.(css)
-      return () => { void key?.then(async (made) => { await element.removeInsertedCSS?.(made) }) }
+      const key = ready.then(async () => await element.insertCSS?.(css))
+      key.catch(() => {})
+      return () => { void key.then(async (made) => { if (made !== undefined) await element.removeInsertedCSS?.(made) }).catch(() => {}) }
     }
   }
 }

@@ -10,6 +10,7 @@ import { REAL_FACTORIES, createPageHost } from '../factories.js'
 import { startPageRuntime, type ElectronModule } from '../runtime.js'
 import { VIEW_MARK } from '../view-frame.js'
 import { openPage, type HeldPage } from './support/held-page.js'
+import { openIsolatedFrames, startFittedRuntime, type IsolatedFrames } from './support/isolated-frame.js'
 import { pageOrivon } from './support/real-page.js'
 
 const pages: HeldPage[] = []
@@ -32,6 +33,16 @@ async function tab (): Promise<Tab> {
   Object.assign(held.global, { orivon: pageOrivon(), reportError: (error: unknown) => { reported.push(error) } })
   const runtime = startPageRuntime(REAL_FACTORIES, createPageHost, held.global)
   return { held, electron: runtime.require('electron') as ElectronModule, reported }
+}
+
+/** A page a build fitted, whose runtime knows the script an isolated page starts with. */
+async function fitted (): Promise<Tab & { readonly frames: IsolatedFrames }> {
+  const held = await openPage({ html: '<!doctype html><html><head><title>Tab</title></head><body></body></html>', url: 'http://site.test/index.html' })
+  pages.push(held)
+  const reported: unknown[] = []
+  Object.assign(held.global, { orivon: pageOrivon(), reportError: (error: unknown) => { reported.push(error) } })
+  const frames = openIsolatedFrames(held, pages)
+  return { held, frames, reported, electron: startFittedRuntime(held).require('electron') as ElectronModule }
 }
 
 /** The frame of the view whose `webContents` has `id`, or `null`. */
@@ -97,18 +108,41 @@ describe('WebContentsView', () => {
     await expect(webContents.executeJavaScript('Promise.reject(new Error("no"))')).rejects.toThrow('no')
   })
 
-  it('writes a data: address of HTML into its frame, with the baseURLForDataURL it was loaded with as the document\'s base', async () => {
-    const { held, electron } = await tab()
+  it('shows a data: address of HTML in a frame that shares no origin with the app, with the baseURLForDataURL it was loaded with as the document\'s base', async () => {
+    const { held, electron, frames } = await fitted()
     const view = new electron.WebContentsView()
     await view.webContents.loadURL(BLANK_PAGE, { baseURLForDataURL: 'https://www.example.com/' })
     expect(view.webContents.getURL()).toBe(BLANK_PAGE)
     await expect(view.webContents.executeJavaScript('[document.documentElement.lang, document.baseURI, new URL("api/x", document.baseURI).href]'))
       .resolves.toEqual(['en', 'https://www.example.com/', 'https://www.example.com/api/x'])
-    expect(frameOf(held, view.webContents.id)).not.toBeNull()
+    const frame = frameOf(held, view.webContents.id)
+    expect(frame?.getAttribute('sandbox')).toMatch(/allow-scripts/)
+    expect(frame?.getAttribute('sandbox')).not.toMatch(/allow-same-origin|allow-popups|allow-top-navigation/)
+    expect([frame?.getAttribute('aria-hidden'), placeOf(frame)?.slice(4)]).toEqual(['true', ['hidden', 'none']])
+    await expect(view.webContents.executeJavaScript('Promise.reject(new TypeError("no"))')).rejects.toThrow('no')
 
     const encoded = new electron.WebContentsView()
     await encoded.webContents.loadURL(`data:text/html;base64,${Buffer.from('<p id="said">héllo</p>').toString('base64')}`)
     await expect(encoded.webContents.executeJavaScript('document.getElementById("said").textContent')).resolves.toBe('héllo')
+    view.webContents.close()
+    expect([frameOf(held, view.webContents.id), frames.revoked]).toEqual([null, ['blob:http://site.test/1']])
+  })
+
+  it('runs the scripts of a data: page in their order, tells its title, and refuses by name to run code in one no build fitted', async () => {
+    const { electron, frames } = await fitted()
+    const view = new electron.WebContentsView()
+    const titles: string[] = []
+    view.webContents.on('page-title-updated', (_event: unknown, title: string) => { titles.push(title) })
+    await view.webContents.loadURL(`data:text/html,${encodeURIComponent('<title>one</title><script>window.said = ["first"]; var kept = 1</script><body><script>said.push("second " + kept); document.title = "two"</script></body>')}`)
+    expect(frames.errors).toEqual([])
+    await expect(view.webContents.executeJavaScript('window.said')).resolves.toEqual(['first', 'second 1'])
+    expect([view.webContents.getTitle(), titles.at(-1)]).toEqual(['two', 'two'])
+
+    const bare = await tab()
+    openIsolatedFrames(bare.held, pages)
+    const apart = new bare.electron.WebContentsView()
+    await apart.webContents.loadURL(BLANK_PAGE)
+    await expect(apart.webContents.executeJavaScript('1')).rejects.toThrow('only a page a build gave the Electron runtime')
   })
 
   it('refuses by name a page of another site, a data: address that is not HTML, and an address that is none of the pages the app lists', async () => {

@@ -4,7 +4,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { BootConfig } from '../boot-contract.js'
 import { RUNTIME_GLOBAL } from '../seams.js'
-import { readFeatures } from '../window-open.js'
+import { EventEmitter } from '../emitter.js'
+import { browserOpen, createPageOpens, keepBrowserOpen, readFeatures } from '../window-open.js'
 import { until, type HeldPage } from './support/held-page.js'
 import { electronOf, frameOf, loadFrame, openTab, type Site } from './support/hidden-page.js'
 
@@ -147,5 +148,27 @@ describe('a second window of the page the first one shows', () => {
 describe('the features of window.open', () => {
   it('are options of the window, as Electron reads them', () => {
     expect(readFeatures('width=300, height=200,left=10,top=20,frame=no,resizable,popup,noopener,title=A b')).toEqual({ width: 300, height: 200, x: 10, y: 20, frame: false, resizable: true, title: 'A b' })
+  })
+})
+
+describe('a page that is only shown in the tab: another site\'s, or one with an origin of its own', () => {
+  it('opens no window of the app, and asks the browser past the app\'s own page', () => {
+    const made: unknown[] = []
+    const opens = createPageOpens({
+      pageOf: (url) => url,
+      create: (options) => { made.push(options); throw new Error('made') },
+      ownerOf: () => undefined,
+      viewOf: () => undefined,
+      report: () => {}
+    })
+    const asked = { url: 'http://site.test/index.html', frameName: '', features: '', disposition: 'foreground-tab', referrer: { url: '', policy: '' }, answer: undefined }
+    expect(opens.open(new EventEmitter(), { document: { title: '' } } as never, asked)).toBeUndefined()
+    expect(made).toEqual([])
+
+    const heard: string[] = []
+    const tab = { open: (url: string) => { heard.push(`the app ${url}`) } }
+    keepBrowserOpen(tab, (url) => { heard.push(`the browser ${String(url)}`) })
+    browserOpen(tab, ['https://other.example/'])
+    expect(heard).toEqual(['the browser https://other.example/'])
   })
 })

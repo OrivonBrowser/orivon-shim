@@ -7,6 +7,7 @@ import { expireNative, installDocumentCookie, nativeCookie } from './document-co
 import { download, type DownloadDeps } from './download-item.js'
 import { isHandOff } from './downloads-out.js'
 import type { EventEmitter } from './emitter.js'
+import { inEveryFrame } from './page-frames.js'
 import { installPermissionHandlers } from './permission-handlers.js'
 import { sessionHandlers, sessionPartition } from './session.js'
 import { clearStorage, createPartitionRun, filterStorageEvents, hidePartitions, holdsPartitionKeys, holdsPartitions, installStorage, nativeStorages, type NativeStorages, type StorageKind, type StorageRealm } from './session-storage.js'
@@ -69,6 +70,7 @@ function fromData (url: string): Response {
 export function createSessionPages (deps: SessionPagesDeps): SessionPages {
   const pages: Page[] = []
   const known = new WeakSet<object>()
+  const framed = new Set<Page>()
   let permissions = false
   let tabStorage: NativeStorages | undefined
   const native = (): NativeStorages => (tabStorage ??= nativeStorages(deps.tab().realm))
@@ -169,19 +171,46 @@ export function createSessionPages (deps: SessionPagesDeps): SessionPages {
     installPermissionHandlers(page.realm, { handlers: () => sessionHandlers(sessionOf(page.contents)), contents: page.contents, report: deps.report })
   }
 
+  /** The page of `realm`, given what its session gives a page. */
+  const give = (realm: StorageRealm, contents: SessionContents): Page => {
+    const page: Page = { realm, contents, fetch: realm.fetch as typeof fetch | undefined }
+    native()
+    const scope = scopeOf(sessionOf(contents)) ?? ''
+    if (scope === '') keepBare(realm)
+    else installStorage(realm, scope)
+    installDocumentCookie(realm, { cookies: () => (sessionOf(contents) as { cookies?: unknown } | undefined)?.cookies, isolated: scope !== '' })
+    hearLinks(page)
+    if (permissions) asks(page)
+    return page
+  }
+
+  /**
+   * Each frame of `realm` of the same origin is a page of its window's session too, from its `load`: a script of it
+   * that runs as it is parsed has read the browser's own storage already. Its document is what is given to, the frame's
+   * `window` object being one for every document it shows.
+   */
+  const watchFrames = (realm: StorageRealm, contents: SessionContents): void => {
+    if (typeof realm.document?.querySelectorAll !== 'function') return
+    inEveryFrame(realm, (window: StorageRealm, place) => {
+      const frame = place.frames[place.frames.length - 1]
+      const document = window.document as object | undefined
+      // The empty document a frame holds before its own arrives is left alone: the browser may keep its `window`.
+      const coming = frame?.getAttribute?.('src') ?? (frame?.hasAttribute?.('srcdoc') === true ? 'srcdoc' : null)
+      if (frame === undefined || document === undefined || known.has(document) ||
+        (String(window.location?.href) === 'about:blank' && coming !== null && coming !== '' && !/^about:blank/i.test(coming))) return () => {}
+      known.add(document)
+      const page = give(window, contents)
+      framed.add(page)
+      return () => { framed.delete(page) }
+    })
+  }
+
   return {
     add (realm, contents) {
       if (known.has(realm)) return
       known.add(realm)
-      const page: Page = { realm, contents, fetch: realm.fetch as typeof fetch | undefined }
-      pages.push(page)
-      native()
-      const scope = scopeOf(sessionOf(contents)) ?? ''
-      if (scope === '') keepBare(realm)
-      else installStorage(realm, scope)
-      installDocumentCookie(realm, { cookies: () => (sessionOf(contents) as { cookies?: unknown } | undefined)?.cookies, isolated: scope !== '' })
-      hearLinks(page)
-      if (permissions) asks(page)
+      pages.push(give(realm, contents))
+      watchFrames(realm, contents)
     },
     download (session, url, contents, options) {
       const page = pages.find((entry) => entry.contents === contents) ?? pages.find((entry) => entry.realm === deps.tab().realm) ??
@@ -205,7 +234,7 @@ export function createSessionPages (deps: SessionPagesDeps): SessionPages {
     armPermissions () {
       if (permissions) return
       permissions = true
-      for (const page of pages) asks(page)
+      for (const page of [...pages, ...framed]) asks(page)
     }
   }
 }

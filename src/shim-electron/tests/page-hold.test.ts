@@ -212,6 +212,22 @@ describe('a held page, released', () => {
     ])
   })
 
+  it.each([['before its document is parsed', false], ['once its document has loaded', true]])('discarded %s, the browser\'s own listener hears the document at the state it has', async (_when, late) => {
+    const held = await page({ html: '<html><head></head><body></body></html>' })
+    const { document, view } = held
+    const heard: string[] = []
+    // Electron defines `<webview>` from such a listener.
+    view.addEventListener('readystatechange', () => { heard.push(document.readyState) }, true)
+    const host = createPageHost(envOf(held, { ...CONFIG, preload: null }))
+    const load = (): void => { held.parsed(); held.loaded() }
+    if (late) load()
+    expect(heard).toEqual(late ? ['loading', 'loading'] : [])
+    heard.length = 0
+    host.discard?.()
+    if (!late) load()
+    expect(heard).toEqual(late ? ['complete'] : ['interactive', 'complete'])
+  })
+
   it('leaves the document as the page wrote it, and lets the browser answer again', async () => {
     const held = await page({ html: PAGE, files: FILES })
     const { document } = held

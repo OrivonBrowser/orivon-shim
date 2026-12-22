@@ -4,20 +4,23 @@
 // app as its runtime script is evaluated (`browser-window.ts`, `adopt`), so a page that leaves by itself, through a
 // link, `location.href`, `reload` or the history, arrives the same way.
 //
-// An address is one of: a listed page, by the path it ends with; `about:blank` or a `data:` address of HTML, written
-// into an empty frame; one no listed page has, of a scheme `protocol` serves, whose handler's answer is written the same way (with no Node);
-// another site's, shown in a `<webview>` (`shown-page.ts`).
+// An address is one of: a listed page, by the path it ends with; `about:blank`, an empty frame; one no listed page has, of
+// a scheme `protocol` serves, whose handler's document is written into a frame (`served-page.ts`); another site's, shown in
+// a `<webview>` (`shown-page.ts`); a `data:` address of HTML, and a document a handler of `http` or `https` makes, in a frame
+// with an origin of its own (`isolated-page.ts`). `answer-source.ts` has the rule that parts the app's own from the rest.
 
 import { writtenPage, type WrittenPage } from './document-starting.js'
 import { refuse } from './errors.js'
 import { FRAME_SIZE_ATTRIBUTE, layFrame, paintFrame, zoomFrame } from './frame-box.js'
 import { FRAME_MARK, FRAME_SIZE, openHiddenFrame } from './hidden-frame.js'
 import type { Emitter, FrameJoin, PageHost, RealmGlobal } from './seams.js'
+import type { ShownListener } from './shown-events.js'
 import { openShownPage, refuseUnlisted, type ShownPage } from './shown-page.js'
+import { openIsolatedPage, type IsolatedDocument } from './isolated-page.js'
 import { mirrorPage } from './tab-mirror.js'
 import type { SchemeTable } from './protocol.js'
-import { frameHost, readDataAddress, writePage } from './view-frame.js'
-import type { ServedDocument, ServedPages } from './served-page.js'
+import { frameHost, readDataPage } from './view-frame.js'
+import type { PostedForm, ServedDocument, ServedPages } from './served-page.js'
 import { matchPage, type PageSeat, type PageWindow } from './window-load.js'
 import type { Orivon } from '../contracts/capability-api.js'
 
@@ -52,16 +55,25 @@ export interface FramedSeatOptions {
   readonly schemes?: (() => SchemeTable | undefined) | undefined
   /** Puts a document `protocol`'s handler serves in a frame. */
   readonly served?: ServedPages | undefined
+  /** The address of the runtime script, which an isolated page starts with. */
+  readonly runtime?: string | undefined
+  /** Gives a page of `origin` the way its requests take to other sites. */
+  readonly network?: ((page: RealmGlobal, origin: string) => void) | undefined
   readonly report: (error: unknown) => void
 }
 
 type Target =
   | { readonly kind: 'listed', readonly path: string, readonly url: string }
-  | { readonly kind: 'written', readonly html: string, readonly base: string | undefined }
+  | { readonly kind: 'blank' }
+  | { readonly kind: 'isolated', readonly page: IsolatedDocument }
   | { readonly kind: 'shown', readonly url: string }
-  | { readonly kind: 'served', readonly url: string }
+  | { readonly kind: 'served', readonly url: string, readonly posted?: PostedForm | undefined }
   | { readonly kind: 'extension', readonly page: WrittenPage }
 
+/** Resolves once the document of `realm` is parsed. */
+const parsedDocument = async ({ document }: RealmGlobal): Promise<void> => {
+  while (document?.readyState === 'loading') await new Promise<void>((resolve) => { document.addEventListener('readystatechange', () => { resolve() }, { once: true }) })
+}
 const parsed = (address: string): URL | undefined => { try { return new URL(address) } catch { return undefined } }
 const bare = (address: string): string => address.replace(/#.*$/s, '')
 const LOOPBACK = /^(localhost|127(\.\d+){3}|\[::1\])$/
@@ -81,7 +93,7 @@ export function listedPage<P extends { readonly path: string }> (address: string
   return path === '' || path.endsWith('/') ? matchPage(`${path.replace(/\/$/, '')}/index.html`, pages) : undefined
 }
 
-/** Whether `address` names a document to write rather than a page to load. */
+/** Whether `address` names a document rather than a page to load. */
 export const written = (address: string): boolean => /^(about:blank([?#]|$)|data:)/i.test(address)
 
 export function createFramedSeat (options: FramedSeatOptions): PageSeat {
@@ -99,6 +111,8 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   let told = false
   let zoom = 1
   let served: ServedDocument | undefined
+  /** What the handler answered the document shown with, where one did. */
+  let status: [number, string] | undefined
   /** `true` from a crash until a load makes a document again. */
   let dead = false
   let color: string | undefined
@@ -107,6 +121,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   let joined: Promise<PageHost>
   const moves: Array<() => void> = []
   const leaving: Array<() => void> = []
+  const heard: ShownListener[] = []
 
   const expectDocument = (): void => {
     current = undefined
@@ -139,11 +154,11 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     if (served !== undefined && element !== undefined) served.watch(element as HTMLIFrameElement, leave)
   }
 
-  /** The served page goes to `url`: a navigation of its own, or a reload. */
-  const leave = (url: string): void => {
+  /** The served page goes to `url`: a navigation of its own, a form it posts, or a reload. */
+  const leave = (url: string, posted?: PostedForm): void => {
     if (closed) return
     left()
-    try { open(url, read(url)) } catch (error) { settle.reject(error) }
+    try { open(url, posted === undefined ? read(url) : { kind: 'served', url, posted }) } catch (error) { settle.reject(error) }
   }
 
   const contentWindow = (): (PageWindow & { location: Location }) | undefined =>
@@ -184,6 +199,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   const discard = (): void => {
     stopMirror()
     forget()
+    shown?.gone?.()
     element?.remove()
     element = undefined
     shown = undefined
@@ -226,13 +242,12 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
 
   const read = (url: string, given?: unknown): Target => {
     if (written(url)) {
-      if (/^about:/i.test(url)) return { kind: 'written', html: '', base: undefined }
-      const data = readDataAddress(url)
-      if (data === undefined || (data.type !== 'text/html' && data.type !== 'application/xhtml+xml')) {
+      if (/^about:/i.test(url)) return { kind: 'blank' }
+      const page = readDataPage(url, given as { baseURLForDataURL?: unknown } | undefined)
+      if (page === undefined) {
         throw refuse('webContents.loadURL', 'desktop-shell', `a window cannot load '${url.slice(0, 80)}': of data: addresses it shows HTML.`)
       }
-      const base = (given as { baseURLForDataURL?: unknown } | undefined)?.baseURLForDataURL
-      return { kind: 'written', html: data.text, base: typeof base === 'string' ? parsed(base)?.href : undefined }
+      return { kind: 'isolated', page }
     }
     const extension = writtenPage(tab, url)
     if (extension !== undefined) return { kind: 'extension', page: extension }
@@ -247,12 +262,54 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
       `window ${String(options.id)} cannot load '${url}': ${paths === '' ? 'this app lists no pages' : `that is none of the pages this app lists (${paths})`}. A page is shown when the build lists it, in orivon.json.`)
   }
 
-  /** The handler's document, in a frame that first loads an empty document of its own (`served-page.ts`). */
+  /** A page that is not the app's own, in `page`'s element: nothing of the app's realm is in it. */
+  const seatShown = (page: ShownPage): void => {
+    shown = page
+    element = page.element
+    ;(page.global as { close?: () => void }).close = () => { (options.window() as { close?: () => void } | undefined)?.close?.() }
+    seated(page.global, page.host)
+  }
+
+  /** The page of another site, under the `web.embed` grant. */
+  const showSite = async (next: Target, url: string): Promise<void> => {
+    await refuseUnlisted(options.orivon, url)
+    // The browser gives the tab its `<webview>` once the document is parsed.
+    await parsedDocument(tab)
+    if (closed || target !== next) return
+    const page = openShownPage(tab, url, (made) => { dress(made); layFrame(made) })
+    page.listen?.((name, args) => { if (shown === page) for (const listener of heard) listener(name, args) })
+    seatShown(page)
+  }
+
+  /** A document with an origin of its own. */
+  const showIsolated = (page: IsolatedDocument): void => {
+    seatShown(openIsolatedPage({
+      tab,
+      runtime: options.runtime,
+      lay: (made) => {
+        dress(made)
+        layFrame(made)
+        if (!full) for (const [name, value] of [['aria-hidden', 'true'], ['tabindex', '-1']] as const) made.setAttribute(name, value)
+      },
+      network: options.network,
+      schemes: options.schemes,
+      go: (url) => { leave(url) },
+      report
+    }, page))
+  }
+
+  /** The handler's document, in a frame that first loads an empty document of its own (`served-page.ts`); one that is not the app's own, apart from it. */
   const writeServed = async (next: Target & { kind: 'served' }): Promise<void> => {
     const schemes = options.schemes?.()
     if (schemes === undefined || options.served === undefined) throw refuse('webContents.loadURL', 'desktop-shell', `no handler serves '${next.url}'.`)
-    const document = await options.served.load(next.url, schemes)
+    const document = await options.served.load(next.url, schemes, next.posted)
     if (closed || target !== next) return
+    if (document.apart !== undefined) {
+      if ('site' in document.apart) return await showSite(next, document.apart.site)
+      status = [document.status, document.statusText]
+      showIsolated(document.apart)
+      return
+    }
     const Blobs = tab as unknown as { Blob?: typeof Blob, URL?: typeof URL }
     const Url = Blobs.URL ?? URL
     const empty = Url.createObjectURL(new (Blobs.Blob ?? Blob)(['<!doctype html>'], { type: 'text/html' }))
@@ -262,6 +319,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     Url.revokeObjectURL(empty)
     if (closed || target !== next) return
     served = document
+    status = [document.status, document.statusText]
     await document.write(made)
   }
 
@@ -272,6 +330,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     // A served document's frame hears its own navigations: the app's next page gets a frame of its own.
     const wasServed = served !== undefined
     served = undefined
+    status = undefined
     stopMirror()
     expectDocument()
     expected = true
@@ -285,13 +344,16 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
       return
     }
     discard()
-    if (next.kind === 'written') {
+    if (next.kind === 'blank') {
       const made = addFrame(undefined)
       keep(made)
       const frame = made.contentWindow as unknown as PageWindow | null
-      if (frame === null) throw refuse('webContents.loadURL', 'desktop-shell', 'the frame of this window has no page to write.')
-      if (next.html !== '') writePage(frame, next.html, next.base)
+      if (frame === null) throw refuse('webContents.loadURL', 'desktop-shell', 'the frame of this window has no page.')
       seated(frame as unknown as RealmGlobal, frameHost(frame, report))
+      return
+    }
+    if (next.kind === 'isolated') {
+      showIsolated(next.page)
       return
     }
     if (next.kind === 'extension') {
@@ -307,13 +369,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
       void writeServed(next).catch((error: unknown) => { settle.reject(error) })
       return
     }
-    void refuseUnlisted(options.orivon, next.url).then(() => {
-      if (closed || target !== next) return
-      const page = openShownPage(tab, next.url, (made) => { dress(made); layFrame(made) })
-      shown = page
-      element = page.element
-      seated(page.global, page.host)
-    }).catch((error: unknown) => { settle.reject(error) })
+    void showSite(next, next.url).catch((error: unknown) => { settle.reject(error) })
   }
 
   return {
@@ -334,15 +390,18 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
       // An address a handler answers is a document of its own, whatever its name.
       if (to !== undefined && options.schemes?.()?.handles(to) === true && listedPage(url, options.pages, true) === undefined) return 'document'
       // A route of a single page app: the same site, no file the build lists, and no file name at all.
-      if (to !== undefined && was !== undefined && !written(url) && matchPage(url, options.pages) === undefined &&
+      if (shown === undefined && to !== undefined && was !== undefined && !written(url) && matchPage(url, options.pages) === undefined &&
         options.same?.(url) === undefined && to.protocol === was.protocol && to.host === was.host && !to.pathname.slice(to.pathname.lastIndexOf('/') + 1).includes('.')) return 'history'
       read(url)
       return 'document'
     },
     reload: () => {
-      if (shown !== undefined) shown.reload()
+      if (shown?.reload !== undefined) shown.reload()
       else if (target?.kind === 'served') leave(address)
-      else if (target?.kind === 'written' || target?.kind === 'extension') open(address, { ...target })
+      else if (target?.kind === 'isolated') {
+        left()
+        open(address, { ...target })
+      } else if (target?.kind === 'blank' || target?.kind === 'extension') open(address, { ...target })
       else contentWindow()?.location.reload()
     },
     crash: () => {
@@ -360,8 +419,9 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
       if (element !== undefined) paintFrame(element, backgroundColor)
       current?.host.paint(backgroundColor)
     },
-    style: (css) => shown?.style(css),
-    answered: () => served === undefined ? undefined : [served.status, served.statusText],
+    style: (css) => shown?.style?.(css),
+    answered: () => status,
+    onShown: (listener) => { heard.push(listener) },
     onMove: (listener) => { moves.push(listener) },
     onLeave: (listener) => { leaving.push(listener) },
     close: () => {

@@ -35,7 +35,7 @@ const BUILT = [
   'webFrame', 'net', 'screen', 'powerMonitor', 'crashReporter', 'globalShortcut', 'autoUpdater', 'nativeImage', 'View', 'WebContentsView', 'BaseWindow',
   'BrowserView', 'webUtils', 'Notification', 'systemPreferences', 'inAppPurchase', 'pushNotifications', 'netLog', 'contentTracing',
   'sharedTexture', 'ShareMenu', 'TouchBar', 'ImageView', 'WebSocket', 'parentPort', 'IpcMainServiceWorker',
-  'utilityProcess'
+  'utilityProcess', 'webFrameMain'
 ]
 
 function thrown (run: () => unknown): { name?: string, reason?: string, api?: string } {
@@ -256,6 +256,7 @@ describe('the modules a tab backs, over the real parts', () => {
         fs: { promises: {
           readFile: async (path: string) => { const text = files.get(path); if (text === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); return text },
           writeFile: async (path: string, text: string) => { files.set(path, text) },
+          rename: async (from: string, to: string) => { files.set(to, files.get(from)!); files.delete(from) },
           mkdir: async () => undefined
         } }
       }

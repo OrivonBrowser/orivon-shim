@@ -158,3 +158,38 @@ describe('session.fetch', () => {
     await expect((await electron.session.defaultSession.fetch(`${other.origin}/default`)).text()).resolves.toBe('answer of /default')
   })
 })
+
+describe('a redirect to another origin', () => {
+  /** A server that sends `/to` on to `target`, and `/on` within itself. */
+  async function redirecting (target: () => string): Promise<Served> {
+    const made = await serve((request, response) => {
+      if (request.url === '/to') { response.writeHead(302, { location: target() }); response.end(); return }
+      if (request.url === '/on') { response.writeHead(302, { location: '/landed' }); response.end(); return }
+      response.writeHead(200, { 'content-type': 'text/plain' })
+      response.end('landed')
+    })
+    servers.push(made)
+    return made
+  }
+
+  it('does not carry the Cookie and Authorization the app wrote, only the session\'s own cookies; one within the origin does', async () => {
+    const second = await server()
+    const first = await redirecting(() => `${second.origin}/there`)
+    const { electron } = page([first, second])
+    const headers = { cookie: 'mine=1', authorization: 'Bearer secret', 'x-kept': 'yes' }
+    await electron.net.fetch(`${first.origin}/on`, { headers })
+    expect(first.seen.map((entry) => [entry.url, entry.headers.cookie, entry.headers.authorization])).toEqual([['/on', 'mine=1', 'Bearer secret'], ['/landed', 'mine=1', 'Bearer secret']])
+    await electron.session.defaultSession.cookies.set({ url: second.origin, name: 'session', value: 'own' })
+    await electron.net.fetch(`${first.origin}/to`, { headers })
+    expect(second.seen.map((entry) => [entry.url, entry.headers.cookie, entry.headers.authorization, entry.headers['x-kept']])).toEqual([['/there', 'session=own', undefined, 'yes']])
+  })
+
+  it('nor does one a webRequest listener makes with redirectURL', async () => {
+    const second = await server()
+    const first = await server()
+    const { electron } = page([first, second])
+    electron.session.defaultSession.webRequest.onBeforeRequest({ urls: [`${first.origin}/*`] }, (_details: unknown, callback: (answer: unknown) => void) => { callback({ redirectURL: `${second.origin}/instead` }) })
+    await electron.net.fetch(`${first.origin}/x`, { headers: { cookie: 'mine=1', authorization: 'Bearer secret' } })
+    expect([first.seen, second.seen.map((entry) => [entry.url, entry.headers.cookie, entry.headers.authorization])]).toEqual([[], [['/instead', undefined, undefined]]])
+  })
+})

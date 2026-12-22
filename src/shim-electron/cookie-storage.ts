@@ -8,6 +8,7 @@ import type { CookieStorage } from './session-cookies.js'
 export interface CookieFs {
   readFile: (path: string, encoding: 'utf8') => Promise<string>
   writeFile: (path: string, text: string) => Promise<void>
+  rename: (from: string, to: string) => Promise<void>
   mkdir: (path: string, options: { recursive: true }) => Promise<unknown>
 }
 
@@ -33,7 +34,9 @@ export function createCookieStorage (deps: CookieStorageDeps): CookieStorage {
       if (fs === undefined) throw new Error('this page has no file system to write to')
       const file = path()
       await fs.mkdir(file.slice(0, file.lastIndexOf('/')), { recursive: true })
-      await fs.writeFile(file, text)
+      // Written whole beside it and moved over it, so a write cut short leaves the cookies of the one before.
+      await fs.writeFile(`${file}.tmp`, text)
+      await fs.rename(`${file}.tmp`, file)
     }
   }
 }

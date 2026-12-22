@@ -52,6 +52,8 @@ export interface CookieAccess {
    * a line it writes. A line is written to the app's files where `keep` says so, or once the app has used the store.
    */
   read: (url: string) => string
+  /** The reading of the kept cookies, while it is under way or yet to start; `undefined` once `read` answers them. */
+  loading: () => Promise<void> | undefined
   write: (url: string, line: string, keep: boolean) => void
   /** `removed` is told of each cookie the app takes out of the store, not of one a new value replaces. */
   watch: (removed: (cookie: Cookie) => void) => void
@@ -149,6 +151,7 @@ export function createSessionCookies (deps: CookiesDeps = {}): SessionCookies {
     keep: async (url, lines) => run(() => ({ result: undefined, changes: jar.setFromResponse(url, lines) })),
     clear: async (host) => run(() => ({ result: undefined, changes: jar.clear(host) })),
     clearWhere: async (matches) => run(() => ({ result: undefined, changes: jar.clearWhere(matches) })),
+    loading: () => loaded || storage === undefined ? undefined : ready(),
     read: (url) => {
       void ready()
       return jar.header(url, { scripts: true })

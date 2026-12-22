@@ -54,6 +54,8 @@ export function mirrorPage (tab: RealmGlobal, element: HTMLElement, global: Real
   page.addEventListener?.('hashchange', hash)
   page.addEventListener?.('popstate', hash)
   page.addEventListener?.('load', settle)
+  // A page with no document here says so itself (`isolated-page.ts`).
+  page.addEventListener?.('orivon-title', show)
   own.addEventListener?.('focus', focus)
   settle()
   return () => {

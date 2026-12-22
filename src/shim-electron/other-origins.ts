@@ -113,7 +113,7 @@ function isOther (realm: PageRealm, url: URL): boolean {
 }
 
 /** Whether an answer whose headers are `headers` lets a page of `origin` read it, as the browser's CORS check says. */
-function allows (headers: Headers, origin: string, credentials: boolean): boolean {
+export function allowsOrigin (headers: Headers, origin: string, credentials: boolean): boolean {
   const allowed = headers.get('access-control-allow-origin')?.trim()
   if (allowed === '*') return !credentials
   if (allowed !== origin) return false
@@ -163,7 +163,7 @@ export function openToOtherOrigins (realm: PageRealm, given: OtherOriginsDeps): 
     const connections = deps.connections?.()
     const answer = await clientFetch({ node, access, userAgent: deps.userAgent(), classes, own, page: true, schemes: deps.schemes?.(), hooks: hooks === undefined ? undefined : { hooks, asker }, connections }, url, request)
     if (origin === undefined || deps.cors !== true || new URL(answer.url || url.href).origin === origin) return answer
-    if (request.mode !== 'no-cors' && allows(answer.headers, origin, request.credentials === 'include')) return answer
+    if (request.mode !== 'no-cors' && allowsOrigin(answer.headers, origin, request.credentials === 'include')) return answer
     await answer.body?.cancel().catch(() => {})
     if (request.mode === 'no-cors') return opaqueAnswer(classes)
     throw new TypeError('Failed to fetch')

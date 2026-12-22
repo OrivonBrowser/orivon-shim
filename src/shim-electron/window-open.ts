@@ -62,6 +62,18 @@ export interface PageOpenDeps {
   readonly report: (error: unknown) => void
 }
 
+type Open = (...args: unknown[]) => unknown
+
+/** The browser's own `open` of each realm whose `open` is watched. */
+const natives = new WeakMap<object, Open>()
+
+export function keepBrowserOpen (page: object, open: Open): void { natives.set(page, open) }
+
+/** `window.open` of the browser itself, from the tab: a page only shown there is not the app's, and what it asks for is put to no other page's handler. */
+export function browserOpen (tab: object, args: readonly unknown[]): unknown {
+  return (natives.get(tab) ?? (tab as { open?: Open }).open)?.apply(tab, args as unknown[])
+}
+
 export interface PageOpens {
   /** Opens a window for a page of `opener`, a `webContents`, and answers its `window`; `undefined` leaves the address to the browser. */
   open: (opener: Emitter, page: RealmGlobal, asked: PageOpen) => { readonly view: object | null } | undefined
@@ -76,6 +88,8 @@ export function createPageOpens (deps: PageOpenDeps): PageOpens {
   return {
     openerOf: (window) => openers.get(window),
     open (opener, page, asked) {
+      // Another site's page, or one with an origin of its own, stands here with no document: only the app's own pages open its windows.
+      if (page.document?.documentElement == null) return undefined
       const address = deps.pageOf(asked.url, opener, page)
       if (address === undefined) return undefined
       const alone = asks(asked.features, 'noopener') || asks(asked.features, 'noreferrer')

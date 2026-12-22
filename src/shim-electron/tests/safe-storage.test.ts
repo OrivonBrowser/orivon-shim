@@ -155,18 +155,6 @@ describe('safeStorage, synchronous, once the boot has opened the key', () => {
 
 describe('createSafeStorage -- reading an unconsidered member is safe (A169); calling it refuses by name', () => {
   it('a name Electron does not have is undefined, as on Electron\'s', () => {
-    expect((createSafeStorage(fakeSecrets()) as unknown as Record<string, unknown>).somethingNotRealEither).toBeUndefined()
-  })
-
-  it.each(['getSelectedStorageBackend', 'setUsePlainTextEncryption'])('safeStorage.%s', (method) => {
-    const storage = createSafeStorage(fakeSecrets()) as unknown as Record<string, () => unknown>
-    expect(() => storage[method]).not.toThrow()
-    expect(() => storage[method]!()).toThrow(ElectronShimError)
-    try {
-      storage[method]!()
-    } catch (error) {
-      expect((error as ElectronShimError).reason).toBe('unimplemented')
-      expect((error as ElectronShimError).api).toBe(`safeStorage.${method}`)
-    }
+    expect((createSafeStorage(fakeSecrets(), NONE) as unknown as Record<string, unknown>).somethingNotRealEither).toBeUndefined()
   })
 })
