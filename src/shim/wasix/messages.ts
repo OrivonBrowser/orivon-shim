@@ -46,6 +46,8 @@ export interface RunMessage {
   readonly clockOffsets: SharedArrayBuffer
   /** When the program started, in milliseconds since the epoch: what its processor-time clock counts from. */
   readonly startedAt: number
+  /** Set where the kernel has no `Atomics.waitAsync`: each call is then told with a message too. */
+  readonly ringByMessage?: boolean
 }
 
 export type ToGuest = RunMessage

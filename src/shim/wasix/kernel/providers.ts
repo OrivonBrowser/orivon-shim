@@ -16,6 +16,6 @@ export interface StandardFiles {
 }
 
 export const providers: {
-  preopens?: (kernel: Kernel) => readonly Preopen[]
-  standardFiles?: (kernel: Kernel) => StandardFiles
+  preopens?: (kernel: Kernel, cwd: string) => readonly Preopen[]
+  standardFiles?: (kernel: Kernel) => StandardFiles | undefined
 } = {}

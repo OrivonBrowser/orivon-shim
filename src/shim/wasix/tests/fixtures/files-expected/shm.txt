@@ -1,0 +1,29 @@
+open("/dev/shm/a", O_CREAT | O_EXCL, 0600) -> EINVAL
+link("/dev/shm/a", "/dev/shm/b") -> ok
+/dev/shm/b nlink 2 size 5 file
+link("/dev/shm/a", "/dev/shm/b") -> EEXIST
+same inode 1
+unlink("/dev/shm/a") -> ok
+unlink("/dev/shm/b") -> ok
+/dev/shm/b ENOENT
+pwrite(fd, "J", 1, 0) -> ok
+pread(fd, buf, sizeof buf - 1, 0) -> ok
+unlinked holds Jello
+ftruncate(fd, 2) -> ok
+close(fd) -> ok
+mkdir("/dev/shm/d", 0700) -> ok
+rename("/dev/shm/c", "/dev/shm/d/c") -> ok
+/dev/shm/d/c nlink 1 size 3 file
+rmdir("/dev/shm/d") -> ENOTEMPTY
+unlink("/dev/shm/d/c") -> ok
+rmdir("/dev/shm/d") -> ok
+sem ok
+sem again 1
+sem exclusive EEXIST
+sem_wait(first) -> ok
+sem_getvalue(first, &value) -> ok
+value 1
+sem_close(first) -> ok
+sem_close(again) -> ok
+sem_unlink("/named") -> ok
+sem_unlink("/named") -> ENOENT

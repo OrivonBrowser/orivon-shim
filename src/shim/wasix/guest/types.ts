@@ -6,10 +6,19 @@ import type { GuestMemory } from '../../wasi/memory.js'
 import type { AnyCallName } from '../abi.js'
 import type { GuestChannel } from '../channel.js'
 import type { Entry, RunMessage } from '../messages.js'
+import type { ScalarKind } from './wasm-writer.js'
 
 export type ImportFunction = (...args: never[]) => unknown
 /** The functions one part answers without the kernel, by the name a program imports them under. */
 export type LocalFamily = (guest: Guest) => Readonly<Partial<Record<AnyCallName, ImportFunction | object>>>
+
+/** A function made at run time: what it calls, with what, and its type. */
+export interface ClosureDescription {
+  readonly backing: number
+  readonly environment: number
+  readonly parameters: readonly ScalarKind[]
+  readonly results: readonly ScalarKind[]
+}
 
 export interface Guest {
   readonly run: RunMessage
@@ -34,6 +43,16 @@ export interface Guest {
   /** Set by the part that answers it; called by `attend`. */
   onSignals: (signals: readonly number[]) => void
   onLibraries: () => void
+  /**
+   * The function table and the stack pointer of a program that imports them rather than exporting them (a dynamically
+   * linked main program), set by whoever links it. Undefined where the instance exports its own.
+   */
+  table?: WebAssembly.Table
+  stackPointer?: WebAssembly.Global
+  /** Puts a closure another thread prepared into this one's table. */
+  onClosure?: (slot: number, closure: ClosureDescription) => void
+  /** Records a closure this thread prepared, for every other thread; the types are read from the program's memory. */
+  publishClosure?: (slot: number, backing: number, environment: number, argumentsAt: number, argumentCount: number, resultsAt: number, resultCount: number) => void
   /**
    * Set by a function that unwound the program's stack (`fork`, `setjmp`, `longjmp`): what to do once the entry function has
    * returned with its frames saved. It answers how to go on: `again` calls the entry once more to rewind, `left` ends here.

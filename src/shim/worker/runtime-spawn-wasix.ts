@@ -2,12 +2,15 @@
 // the files the site serves its programs, and its input and output the page's ChildProcess streams.
 
 import type { WasiFs } from '../wasi/context.js'
+import type { PathError } from '../wasi/fds.js'
 import type { SocketNet } from '../wasi-p2/addresses.js'
+import { E } from '../wasix/errno.js'
 import { InputQueue } from '../wasix/kernel/input.js'
 import { createKernel, type RunningKernel } from '../wasix/kernel/kernel.js'
 import { createGuestWorker } from '../wasix/kernel/launch.js'
 import { programOf } from '../wasix/kernel/programs/index.js'
 import { signalName } from '../wasix/signal-names.js'
+import { terminalOf } from '../wasix/kernel/terminal.js'
 import { createOrivonClient } from './orivon-client.js'
 import { OutputAcks, type ParentChannel } from './parent.js'
 import type { SpawnProgram, SpawnStart, StreamName } from './protocol.js'
@@ -26,7 +29,7 @@ function siteFiles (origin: string): (path: string) => Promise<Uint8Array | unde
 }
 
 export async function runThreaded (start: SpawnStart, program: Extract<SpawnProgram, { kind: 'threaded' }>, parent: ParentChannel, wasm: typeof WebAssembly): Promise<void> {
-  const fail = (message: string): void => { parent.post({ type: 'failed', error: { name: 'Error', message, code: 'ENOEXEC' } }) }
+  const fail = (message: string, code: string = 'ENOEXEC'): void => { parent.post({ type: 'failed', error: { name: 'Error', message, code } }) }
   if (typeof SharedArrayBuffer === 'undefined' || (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated === false) {
     fail(NOT_ISOLATED)
     return
@@ -41,6 +44,8 @@ export async function runThreaded (start: SpawnStart, program: Extract<SpawnProg
     else if (message.type === 'signal') {
       const first = kernel?.processes.values().next().value
       if (first !== undefined) kernel?.sendSignal(first, message.signal)
+    } else if (message.type === 'resize' && kernel !== undefined) {
+      terminalOf(kernel)?.resize({ columns: message.columns, rows: message.rows })
     }
   })
   // A copy crosses, never `data` itself: the guest's memory is shared and cannot be transferred.
@@ -68,10 +73,11 @@ export async function runThreaded (start: SpawnStart, program: Extract<SpawnProg
     kernel.run(loaded, start.args, Object.entries(start.env).map(([key, value]) => `${key}=${value}`), start.preopens['.'] ?? '/')
   } catch (error) {
     kernel?.close()
-    fail(`the program cannot be started: ${String((error as Error)?.message ?? error)}`)
+    if ((error as Partial<PathError>)?.errno === E.NOMEM) fail('the program cannot be started: there is no memory left for another one', 'ENOMEM')
+    else fail(`the program cannot be started: ${String((error as Error)?.message ?? error)}`)
     return
   }
-  parent.post({ type: 'started' })
+  parent.post({ type: 'started', takesSignals: true })
   const status = await kernel.ended
   if ('code' in status) parent.post({ type: 'exit', code: status.code, signal: null })
   else parent.post({ type: 'exit', code: null, signal: signalName(status.signal) })

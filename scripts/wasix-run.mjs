@@ -4,7 +4,7 @@
 // The folder is the program's `/` (a new empty one without --dir). ORIVON_WASIX_TRACE=1 prints each call with its
 // arguments and what it answered on stderr.
 
-import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -40,32 +40,34 @@ const file = argv[at]
 if (file === undefined) usage()
 options.args = [options.argv0 ?? file, ...argv.slice(at + 1)]
 
-/** The newest change under `folder`, so the bundle is built again only when a source changed. */
-function newest (folder) {
-  let latest = 0
-  for (const entry of readdirSync(folder, { withFileTypes: true })) {
-    if (entry.name === 'node_modules') continue
+/** A line for each source file under `folder` and when it last changed: what a built bundle is named after. */
+function sources (folder) {
+  return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.name === 'node_modules') return []
     const path = join(folder, entry.name)
-    latest = Math.max(latest, entry.isDirectory() ? newest(path) : statSync(path).mtimeMs)
-  }
-  return latest
+    return entry.isDirectory() ? sources(path) : [`${path} ${statSync(path).mtimeMs}`]
+  })
 }
 
+/**
+ * The kernel and the guest's script, built once for each state of the sources. Several runs may build at once: each
+ * builds in a folder of its own and renames it into place, so none ever reads a half-written file.
+ */
 async function bundledHarness () {
-  const folder = join(tmpdir(), `orivon-wasix-run-${createHash('sha256').update(root).digest('hex').slice(0, 12)}`)
-  mkdirSync(folder, { recursive: true })
-  const harnessFile = join(folder, 'harness.mjs')
-  const guestFile = join(folder, 'guest.js')
-  const stamp = Math.ceil(newest(join(root, 'src')))
-  const stampFile = join(folder, 'stamp')
-  let built
-  try { built = Number(readFileSync(stampFile, 'utf8')) } catch {}
-  if (built !== stamp) {
-    await esbuild.build({ entryPoints: [harness], bundle: true, platform: 'node', format: 'esm', target: 'es2022', outfile: harnessFile, logLevel: 'error', absWorkingDir: root })
-    writeFileSync(guestFile, await buildGuest(esbuild))
-    writeFileSync(stampFile, String(stamp))
+  const key = createHash('sha256').update([root, ...sources(join(root, 'src'))].join('\n')).digest('hex').slice(0, 16)
+  const folder = join(tmpdir(), `orivon-wasix-run-${key}`)
+  if (!existsSync(folder)) {
+    const building = mkdtempSync(`${folder}-`)
+    await esbuild.build({ entryPoints: [harness], bundle: true, platform: 'node', format: 'esm', target: 'es2022', outfile: join(building, 'harness.mjs'), logLevel: 'error', absWorkingDir: root })
+    writeFileSync(join(building, 'guest.js'), await buildGuest(esbuild))
+    try {
+      renameSync(building, folder)
+    } catch {
+      // Another run renamed its own, built from the same sources, first.
+      rmSync(building, { recursive: true, force: true })
+    }
   }
-  return { module: await import(pathToFileURL(harnessFile).href), guestSource: readFileSync(guestFile, 'utf8') }
+  return { module: await import(pathToFileURL(join(folder, 'harness.mjs')).href), guestSource: readFileSync(join(folder, 'guest.js'), 'utf8') }
 }
 
 /** stdin, passed through, read only as fast as the program takes it. */
@@ -86,6 +88,8 @@ const write = (stream) => (data) => new Promise((resolve) => { stream.write(data
 process.stdout.on('error', () => process.exit(141))
 
 const { module, guestSource } = await bundledHarness()
+// In a terminal the program's own line editing and Ctrl-C are what run, so this one passes each key as it is typed.
+if (options.terminal !== undefined && process.stdin.isTTY) process.stdin.setRawMode(true)
 const result = await module.runProgram(new Uint8Array(readFileSync(file)), {
   ...options,
   guestSource,

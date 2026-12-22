@@ -1,0 +1,20 @@
+dir ok
+openat ok
+fstatat(dir, "f", &s, 0) -> ok
+mkdirat(dir, "sub", 0755) -> ok
+renameat(dir, "f", dir, "sub/g") -> ok
+unlinkat(dir, "sub/g", 0) -> ok
+unlinkat(dir, "sub", AT_REMOVEDIR) -> ok
+read(dir, &c, 1) -> EISDIR
+write(dir, "x", 1) -> EACCES
+lseek(dir, 0, SEEK_CUR) -> ok
+ftruncate(dir, 0) -> EACCES
+fsync(dir) -> ok
+fstat(dir, &s) -> ok
+dirfd is dir 1
+openat(1, "f", O_RDONLY) -> ENOTDIR
+openat(99, "f", O_RDONLY) -> EBADF
+fstat(99, &s) -> EBADF
+lseek(1, 0, SEEK_CUR) -> ESPIPE
+ftruncate(1, 0) -> EINVAL
+ftruncate(99, 0) -> EBADF
