@@ -18,6 +18,8 @@ export class WorkerPool {
   #make (): GuestWorker {
     const worker = this.#create()
     this.#all.add(worker)
+    // A Worker that fails while it waits would take the next thread's `run` and say nothing: it is dropped instead.
+    worker.onerror = (event) => { event.preventDefault?.(); this.drop(worker) }
     return worker
   }
 
@@ -36,7 +38,7 @@ export class WorkerPool {
   /** A Worker whose thread has left it. */
   give (worker: GuestWorker): void {
     worker.onmessage = null
-    worker.onerror = null
+    worker.onerror = (event) => { event.preventDefault?.(); this.drop(worker) }
     if (this.#closed || this.#idle.length >= LIMITS.idleWorkers) { this.drop(worker); return }
     this.#idle.push(worker)
   }

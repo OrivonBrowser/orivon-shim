@@ -1,0 +1,16 @@
+cat /climbed: [in] 2
+open(long_name, O_RDONLY) -> ENAMETOOLONG
+path pointer outside memory: 78
+iovecs 28
+readdir buffer outside memory: 78
+pwrite(fd, "x", 1, (off_t)1 << 62) -> EFBIG
+open("/proc/1/mem", O_RDONLY) -> ENOENT
+open("/dev/mem", O_RDONLY) -> ENOENT
+exe ok
+magic 0 asm
+write(exe, "x", 1) -> EACCES
+exe is /program.wasm
+unlink("/dev/null") -> EACCES
+rmdir("/") -> EBUSY
+rmdir("/dev") -> EACCES
+rename("/dev/null", "stolen") -> EACCES

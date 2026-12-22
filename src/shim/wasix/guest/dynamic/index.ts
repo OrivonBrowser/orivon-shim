@@ -4,9 +4,8 @@
 import type { Link } from '../link.js'
 import type { Guest } from '../types.js'
 import { Session } from './session.js'
-import { sessions } from './shared.js'
 
-export { sharedClosureStore, watchLibraries } from './shared.js'
+const sessions = new WeakMap<Guest, Session>()
 
 /** The session of a guest whose program loads libraries; undefined for every other. */
 export function sessionOf (guest: Guest): Session | undefined {
@@ -17,6 +16,10 @@ export async function instantiateDynamic (guest: Guest, link: Link): Promise<Web
   const session = new Session(guest, link)
   sessions.set(guest, session)
   guest.onLibraries = () => { session.attend() }
+  // Set before the session starts, which may replay closures of other threads.
+  guest.table = session.linker.table
+  guest.stackPointer = session.linker.stackPointer
+  guest.publishClosure = (...closure) => { session.publishClosure(...closure) }
   session.start()
   return session.linker.mainInstance
 }

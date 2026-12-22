@@ -15,11 +15,12 @@ export type LinkEntry =
   | { readonly op: 'load', readonly libraries: readonly Placed[] }
   /** A function's address was taken by name (`dlsym`): it has a table slot. */
   | { readonly op: 'symbol', readonly handle: number, readonly name: string }
-  /** Table slots were taken for something other than a library (closures). */
-  | { readonly op: 'slots', readonly count: number, readonly closures: boolean }
-  /** A function was made in a slot: every thread makes its own. `null` once a later entry for the slot replaced it. */
-  | { readonly op: 'closure', readonly slot: number, readonly description: unknown }
-  | null
+  /** Table slots were taken for something other than a library (a closure). */
+  | { readonly op: 'slots', readonly count: number }
+  /** A closure was prepared in a slot; the types are wasm_value_type_t numbers. */
+  | { readonly op: 'closure', readonly slot: number, readonly backing: number, readonly environment: number, readonly parameters: readonly number[], readonly results: readonly number[] }
+  /** An entry that a later one replaced. */
+  | { readonly op: 'nothing' }
 
 /** A library to place: found and read by the kernel, not yet in any thread's instance. */
 export interface Planned {

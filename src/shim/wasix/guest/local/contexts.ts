@@ -3,6 +3,7 @@
 // has its own part of the program's memory for its stack, so one may not write over what another left.
 
 import type { Guest, LocalFamily } from '../types.js'
+import { stackState } from '../reentry.js'
 import { makeTrap } from '../trampoline.js'
 import { Errno } from './errnos.js'
 import { signaturesOf, stackPointerOf } from './functions.js'
@@ -57,6 +58,8 @@ class Contexts {
   }
 
   get supported (): boolean {
+    // A vfork's child borrows this thread and has no contexts of its own, as in Wasmer.
+    if (stackState(this.guest).borrowed !== undefined) return false
     const wasm = this.guest.wasm as unknown as { Suspending?: unknown, promising?: unknown }
     return typeof wasm.Suspending === 'function' && typeof wasm.promising === 'function'
   }
@@ -114,6 +117,7 @@ class Contexts {
         // A stack that asyncify unwound (setjmp, longjmp) returns here to be called again.
         const unwound = this.guest.onUnwound
         if (unwound === undefined) break
+        this.guest.onUnwound = undefined
         if (unwound() === 'left') return
       }
     } catch (error) {
@@ -180,7 +184,7 @@ function contextsOf (guest: Guest): Contexts {
   return contexts
 }
 
-/** A program may `fork` only from its first context. */
+/** A program may `fork` or `vfork` only from its first context. */
 export function inFirstContext (guest: Guest): boolean {
   return (all.get(guest)?.current ?? MAIN) === MAIN
 }

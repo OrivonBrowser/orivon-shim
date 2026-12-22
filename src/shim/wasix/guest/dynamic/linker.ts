@@ -109,13 +109,15 @@ export class Linker {
     this.#tags = { __cpp_exception: new Tag({ parameters: ['i32'] }), __c_longjmp: new Tag({ parameters: ['i32'] }) }
   }
 
+  get stackPointer (): WebAssembly.Global { return this.#stackPointer }
+
   get mainInstance (): WebAssembly.Instance {
     return this.#need(MAIN_HANDLE).instance
   }
 
-  /** The stack pointer every module of this thread imports. */
-  get stackPointer (): WebAssembly.Global {
-    return this.#stackPointer
+  /** An unused part of the memory to leave a message in: the bottom of the stack, which grows down from the top. */
+  get scratch (): number {
+    return this.#stackLow
   }
 
   /** The handles of the libraries in this thread, in the order they were loaded. */
