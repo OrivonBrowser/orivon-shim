@@ -15,6 +15,7 @@ import { createWindowModel, placesOf, viewsOf, windowOptions } from './browser-w
 import { createServedPages } from './served-page.js'
 import { ClipboardItem } from './clipboard-item.js'
 import { createClipboard, ASYNC_FROM } from './clipboard.js'
+import { MIRRORS } from './clipboard-mirror.js'
 import { createImportCertificate } from './client-certificates.js'
 import { createContentTracing } from './content-tracing.js'
 import { createCookieStorage, type CookieFs } from './cookie-storage.js'
@@ -140,7 +141,7 @@ const clipboardModule: ModuleFactory = ({ global, config }) => ({
     images: imagesOf(global),
     electron: electronVersion(global, config?.identity.electron),
     warn
-  }),
+  }, (mirror) => { MIRRORS.set(global, mirror) }),
   ClipboardItem
 })
 
@@ -381,7 +382,7 @@ const windowModel: CreateWindowModel = (env) => {
   sessionPages.set(env.global, of)
   const model = createWindowModel(env, {
     served: createServedPages(env, identityStep),
-    pageRealm: (realm, contents) => { emulatePage(realm, () => contents.session); pages.add(realm, contents); of.add(realm, contents) },
+    pageRealm: (realm, contents) => { emulatePage(realm, () => contents.session); pages.add(realm, contents); of.add(realm, contents); MIRRORS.get(env.global)?.follow(realm) },
     schemes: () => schemesOf(env.electron),
     ...(env.config === null ? {} : { preload: (path: string) => preloadBundle(env.global, env.config!, '<webview preload>', path),
       // A window's own preload is the bundle the build made, unless it names a file that is not one of the app's install.
@@ -394,7 +395,10 @@ const windowModel: CreateWindowModel = (env) => {
     }),
     openToOtherOrigins: (realm, contents, page) => {
       // A view's empty page joins here and nowhere else.
-      if (page !== undefined && page.apart !== true) of.add(realm, contents)
+      if (page !== undefined && page.apart !== true) {
+        of.add(realm, contents)
+        MIRRORS.get(env.global)?.follow(realm)
+      }
       const sent = network(contents)
       openToOtherOrigins(realm, {
         node: sent.node,

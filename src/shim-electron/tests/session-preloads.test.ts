@@ -201,6 +201,15 @@ describe('an app whose main registers preload scripts', () => {
     expect(view.__order).toEqual(['function', 'page'])
   })
 
+  it('binds the names a build gave Node\'s globals in a function main wrote out by toString()', () => {
+    const view: { seen?: unknown[] } = {}
+    const process = { contextIsolated: true }
+    const global = { process, Buffer: 'the class', eval: (code: string): unknown => new Function('window', `return ${code}`)(view) } as unknown as RealmGlobal
+    runPreloadFile(global, preloadFile('/home/data/written.js', () => 'window.seen = [process2.contextIsolated, Buffer3]', ''), false)
+    runPreloadFile(global, preloadFile('/home/data/own.js', () => 'const process2 = 1\nwindow.seen.push(process2)', ''), false)
+    expect(view.seen).toEqual([true, 'the class', 1])
+  })
+
   it('says so where the page\'s policy refuses to evaluate the file, and the page goes on', async () => {
     const errors: string[] = []
     const global = { console: { error: (...parts: unknown[]) => { errors.push(parts.map(String).join(' ')) } }, eval: () => { throw new EvalError('refused') } } as unknown as RealmGlobal

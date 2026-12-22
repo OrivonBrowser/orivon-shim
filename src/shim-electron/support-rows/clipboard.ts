@@ -9,8 +9,8 @@ export const ABOUT = 'Writing to the clipboard, and reading what the app wrote, 
 const AT_NEXT_CLICK = 'With no click behind it, it is made at the next click, unless something is copied or the page loses the focus first. From ' +
   'Electron 44 it answers a promise, before that nothing.'
 /** What a read can know. */
-const MIRROR = 'Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the ' +
-  'clipboard on its own, so what another program copied is not there until it is pasted.'
+const MIRROR = 'Answers what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last ' +
+  'pasted into one: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted.'
 
 /** The row of the export `ClipboardItem`, which the clipboard's calls take and answer. */
 export const OWN: readonly SupportRow[] = of('', 'both')('works', 'ClipboardItem', 'As in Electron.', 'as in Electron')

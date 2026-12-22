@@ -72,7 +72,7 @@ function selectionMirror (document: ClipboardDeps['document']): Mirror {
     const text = document.getSelection?.()?.toString() ?? ''
     if (text !== '') contents = textContents(text)
   })
-  return { read: () => contents, write: (next) => { contents = next }, settled: async () => {}, onReplaced: () => {} }
+  return { read: () => contents, write: (next) => { contents = next }, settled: async () => {}, onReplaced: () => {}, follow: () => {}, copied: () => {} }
 }
 
 /** `clipboard` over `mirror`; `system` puts a write where other programs see it. */
@@ -159,12 +159,13 @@ function takeType (known: ElectronClipboard, selection: ElectronClipboard): void
   }
 }
 
-export function createClipboard (deps: ClipboardDeps): ElectronClipboard {
+export function createClipboard (deps: ClipboardDeps, made?: (mirror: Mirror) => void): ElectronClipboard {
   let writing = (): boolean => false
-  const mirror = createMirror({ document: deps.document, writing: () => writing() })
+  const mirror = createMirror({ document: deps.document, navigator: deps.navigator, writing: () => writing() })
   const system = createSystemClipboard(deps)
   writing = system.writing
   mirror.onReplaced(() => { system.drop() })
+  made?.(mirror)
 
   const known = named(facade(deps, mirror, system.write))
   const other = named(facade(deps, selectionMirror(deps.document), async () => {}))

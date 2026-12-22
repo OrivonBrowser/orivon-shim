@@ -11542,7 +11542,7 @@
         {
           "level": "partial",
           "members": ["readText"],
-          "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted. From Electron 44 they answer promises.",
+          "note": "Answers what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted. From Electron 44 they answer promises.",
           "report": "does not see what another program copied",
           "absent": false,
           "behaviour": "different",
@@ -11552,7 +11552,7 @@
         {
           "level": "partial",
           "members": ["read"],
-          "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted. From Electron 44 they answer promises.",
+          "note": "Answers what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted. From Electron 44 they answer promises.",
           "report": "does not see what another program copied",
           "absent": false,
           "behaviour": "different",
@@ -11562,7 +11562,7 @@
         {
           "level": "partial",
           "members": ["has"],
-          "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted. From Electron 44 they answer promises.",
+          "note": "Answers what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted. From Electron 44 they answer promises.",
           "report": "does not see what another program copied",
           "absent": false,
           "behaviour": "different",
@@ -11572,7 +11572,7 @@
         {
           "level": "partial",
           "members": ["readHTML"],
-          "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted.",
+          "note": "Answers what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted.",
           "report": "does not see what another program copied",
           "absent": false,
           "behaviour": "different",
@@ -11582,7 +11582,7 @@
         {
           "level": "partial",
           "members": ["readRTF"],
-          "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted.",
+          "note": "Answers what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted.",
           "report": "does not see what another program copied",
           "absent": false,
           "behaviour": "different",
@@ -11592,7 +11592,7 @@
         {
           "level": "partial",
           "members": ["readBuffer"],
-          "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted.",
+          "note": "Answers what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted.",
           "report": "does not see what another program copied",
           "absent": false,
           "behaviour": "different",
@@ -11602,7 +11602,7 @@
         {
           "level": "partial",
           "members": ["availableFormats"],
-          "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted.",
+          "note": "Answers what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted.",
           "report": "does not see what another program copied",
           "absent": false,
           "behaviour": "different",
@@ -11612,7 +11612,7 @@
         {
           "level": "partial",
           "members": ["readImage"],
-          "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted. A pasted image is there a moment after the `paste` event, not inside it.",
+          "note": "Answers what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted. A pasted image is there a moment after the `paste` event, not inside it.",
           "report": "does not see what another program copied",
           "absent": false,
           "behaviour": "different",

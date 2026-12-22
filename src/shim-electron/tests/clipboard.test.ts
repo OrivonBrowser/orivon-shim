@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { Buffer } from 'node:buffer'
 import { ClipboardItem } from '../clipboard-item.js'
 import { createClipboard, type ClipboardDeps } from '../clipboard.js'
+import { textContents, type Mirror } from '../clipboard-mirror.js'
 import { createNativeImage } from '../native-image.js'
 
 const images = createNativeImage({ readFile: () => undefined })
@@ -186,5 +187,56 @@ describe('the clipboard before Electron 44', () => {
 
   it('has no `writeBookmark`, as Electron 44 has none', () => {
     expect(page().of(43).writeBookmark).toBeUndefined()
+  })
+})
+
+describe('what the app\'s pages copy', () => {
+  it('reads the text a page\'s navigator.clipboard wrote, once the browser took it, and not one it refused', async () => {
+    let refuse = false
+    const { of, document } = page()
+    const clipboard = { writeText: async (_text: string) => { if (refuse) throw new Error('no') } }
+    const made = of(44)
+    const other = page()
+    let mirror: Mirror | undefined
+    const own = createClipboard({ document: other.document, navigator: {}, images, electron: 44, warn: vi.fn() }, (each) => { mirror = each })
+    mirror!.follow({ document, navigator: { clipboard } })
+    await clipboard.writeText('from the page')
+    await expect(own.readText()).resolves.toBe('from the page')
+    refuse = true
+    await expect(clipboard.writeText('refused')).rejects.toThrow('no')
+    await expect(own.readText()).resolves.toBe('from the page')
+    expect(made).toBeDefined()
+  })
+
+  it('hears a copy and a cut of a followed page, after listeners the page added to its window', async () => {
+    const first = page()
+    const later = page()
+    let mirror: Mirror | undefined
+    const clipboard = createClipboard({ document: first.document, navigator: {}, images, electron: 44, warn: vi.fn() }, (each) => { mirror = each })
+    mirror!.follow({ document: later.document })
+    mirror!.follow({ document: later.document })
+    later.state.selection = 'marked'
+    fire(later.document, 'copy', transfer({}))
+    await expect(clipboard.readText()).resolves.toBe('marked')
+    const data = transfer({ 'text/plain': 'the page\'s own', 'text/html': '<i>own</i>' })
+    later.view.addEventListener('cut', (event) => { event.preventDefault() })
+    // The browser carries the event on to the window.
+    later.document.addEventListener('cut', () => { queueMicrotask(() => {}) })
+    const event = Object.assign(new Event('cut', { cancelable: true }), { clipboardData: data })
+    later.document.dispatchEvent(event)
+    later.view.dispatchEvent(event)
+    await expect(clipboard.readText()).resolves.toBe('the page\'s own')
+    expect(clipboard.readHTML()).toBe('<i>own</i>')
+    mirror!.copied(textContents('from a page apart'))
+    await expect(clipboard.readText()).resolves.toBe('from a page apart')
+  })
+
+  it('does not hear the shim\'s own write through navigator.clipboard', async () => {
+    const { of, writeText, warn } = page({ gesture: false, writeText: async () => {} })
+    const clipboard = of(44)
+    await clipboard.writeText('mine')
+    expect(writeText).toHaveBeenCalledWith('mine')
+    await expect(clipboard.readText()).resolves.toBe('mine')
+    expect(warn).not.toHaveBeenCalled()
   })
 })
