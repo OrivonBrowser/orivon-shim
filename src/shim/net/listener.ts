@@ -10,8 +10,9 @@
 
 import type { TcpServer, TcpSocket } from '../../contracts/handles.js'
 import { releasingPort } from '../port-releases.js'
-import { fromEventLoop } from '../uncaught.js'
+import { callIn } from './frames.js'
 import { toNodeError } from '../node-errors.js'
+import { holdHandle } from './handle-ref.js'
 
 /** What accepts on a listener: a `net.Server`. */
 export interface ListenerOwner {
@@ -86,6 +87,8 @@ export class Listener {
     const released = this.release()
     if (released !== undefined) return released
     kept.set(this.key, this)
+    // A closed server holds nothing: its sockets hold what they need.
+    holdHandle(this.handle, false)
     releasingPort('tcp', this.handle.localPort, new Promise<void>((resolve) => { this.handOver = resolve }), HELD_WHY)
     return Promise.resolve()
   }
@@ -124,17 +127,17 @@ export class Listener {
         const { owner } = this
         this.owner = null
         this.drop()
-        if (owner !== null) queueMicrotask(() => { fromEventLoop(() => { owner.ended() }, owner.listenedIn) })
+        if (owner !== null) queueMicrotask(() => { callIn(owner.listenedIn, () => { owner.ended() }) })
         return
       }
       const { owner } = this
       if (owner === null) value.close().catch(() => {})
-      else fromEventLoop(() => { owner.accept(value) }, owner.listenedIn)
+      else callIn(owner.listenedIn, () => { owner.accept(value) })
       this.pump(reader)
     }, (error: unknown) => {
       const { owner } = this
       if (owner === null) this.drop()
-      else fromEventLoop(() => { owner.failed(toNodeError(error, { syscall: 'accept' })) }, owner.listenedIn)
+      else callIn(owner.listenedIn, () => { owner.failed(toNodeError(error, { syscall: 'accept' })) })
     })
   }
 }

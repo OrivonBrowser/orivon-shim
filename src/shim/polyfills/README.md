@@ -192,6 +192,9 @@ terminal. They extend `Duplex`, not Node's `net.Socket`: importing `tty` alone t
 and `util.ts` its `format` under `Symbol.for('orivon.process.util')`. A page that never loads `stream` keeps small stand-in objects, and
 one that loads it later gets the same objects turned into streams in place.
 
+**`perf_hooks`' `PerformanceObserver` also delivers Node's `http2` entries** ([`perf-entries.ts`](perf-entries.ts)): it
+is the platform's class extended, installed on the global too, since in Node the two are one.
+
 **`http2`'s SETTINGS functions are Node's own** ([`http2-settings.ts`](http2-settings.ts)):
 `getDefaultSettings`, `getPackedSettings` and `getUnpackedSettings` only read and write the payload of a
 SETTINGS frame, so they need no session. Node keeps the settings in one `Uint32Array` that its HTTP/2 library
@@ -245,6 +248,8 @@ class names itself in its body, because a bundler renames such a class (`_AsyncR
 for what `setTimeout`, `setInterval`, `setImmediate`, `process.nextTick` and `queueMicrotask` schedule (a `Timeout`, an
 `Immediate`, a `TickObject`, a `Microtask`). The same wrappers carry a store into those callbacks and answer
 `executionAsyncId`, `triggerAsyncId` and `executionAsyncResource` inside them.
+A socket, a server, a datagram socket, a lookup and an HTTP request are resources too, under Node's provider names
+([`../net/frames.ts`](../net/frames.ts), [`../net/README.md`](../net/README.md) section Which context a callback runs in).
 
 The wrappers are plain assignments on the global object and on `process`, made only while a hook holds a callback or
 an `AsyncLocalStorage` holds a store, never at import. The last disable puts each function back, and only where the

@@ -7,9 +7,9 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { builtinModules, createRequire } from 'node:module'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { Loader, Plugin, PluginBuild } from 'esbuild'
-import { insert, mayCarry, ownMappings, shiftMappings, transform } from './context-transform.ts'
-import type { Insertion } from './context-transform.ts'
+import type { Loader, PartialMessage, Plugin, PluginBuild } from 'esbuild'
+import { AWAIT_USING, mayCarry, ownMappings, shiftMappings, transform } from './context-transform.ts'
+import type { Insertion, Left, Notes } from './context-transform.ts'
 import { loadAcorn } from './source-pass.ts'
 import type { SourceStep, StepResult } from './source-pass.ts'
 
@@ -46,25 +46,35 @@ function mapOf (text: string, file: string): SourceMap | undefined {
   }
 }
 
-/** `made`, which is `read` with the insertions, with an inline map that leads back to where `read`'s own map led, or else to `read`. */
-function withMap (read: string, made: string, insertions: readonly Insertion[], file: string): string {
+/** `made`, which is `read` with the insertions, with an inline map that leads back to where `read`'s own map led, or else to `source`, whose positions `read` keeps. */
+function withMap (read: string, made: string, insertions: readonly Insertion[], file: string, source: string): string {
   const own = mapOf(read, file)
   const map: SourceMap = own === undefined
-    ? { version: 3, sources: [file.split(sep).join('/')], sourcesContent: [read], names: [], mappings: ownMappings(read, insertions) }
+    ? { version: 3, sources: [file.split(sep).join('/')], sourcesContent: [source], names: [], mappings: ownMappings(read, insertions) }
     : { ...own, mappings: shiftMappings(own.mappings, read, insertions) }
   const comment = `//# sourceMappingURL=data:application/json;base64,${Buffer.from(JSON.stringify(map)).toString('base64')}`
   return MAP_COMMENT.test(made) ? made.replace(MAP_COMMENT, () => comment) : `${made}\n${comment}\n`
 }
 
-/** The calls made into JavaScript; undefined where the file needs none. */
-function carried (code: string, file: string, maps: boolean): string | undefined {
-  const done = transform(code, loadAcorn().parse)
+/** `code` with the calls made into it, and a map where the build makes them; undefined where the file needs none. */
+function carried (code: string, file: string, maps: boolean, notes?: Notes, source: string = code): string | undefined {
+  const done = transform(code, loadAcorn().parse, notes)
   if (done === undefined) return undefined
-  return maps ? withMap(code, done.code, done.insertions, file) : done.code
+  return maps ? withMap(code, done.code, done.insertions, file, source) : done.code
 }
 
-/** The files another plugin handed to `carryContext`: the warning at the end of a build leaves them out. */
-const handedOver = new Set<string>()
+/**
+ * TypeScript with its types turned into blanks, so that every position stays. It goes on as TypeScript, whose unused
+ * imports a build leaves out; the types cannot stay, since a call may end where `as T` begins. Throws on what blanks
+ * cannot take away: an enum, a parameter property, a namespace.
+ */
+const blanked = (source: string): string => loadAmaro().transformSync(source, { mode: 'strip-only' }).code
+
+/** `left`, for a person: where each function is, in the text they wrote. */
+const places = (source: string, left: readonly Left[]): string[] => left.map(({ position, why }) => `line ${source.slice(0, position).split('\n').length} ${why}`)
+
+/** The files another plugin handed to `carryContext`, which the warning at the end of a build leaves out, with the functions left as written in them. */
+const handedOver = new Map<string, readonly string[]>()
 
 const realPath = (file: string): string => {
   try { return realpathSync(file) } catch { return file }
@@ -72,16 +82,23 @@ const realPath = (file: string): string => {
 
 /**
  * The same step for a file another esbuild plugin loaded, which this plugin's pass never sees: hand it what that
- * plugin is about to return, as JavaScript or as TypeScript with no `enum`, JSX or parameter property. It answers the
- * text to return in its place, under the same loader, or `source` itself where there is nothing to carry.
+ * plugin is about to return, as JavaScript or as TypeScript with no `enum`, JSX, decorator or parameter property. It
+ * answers the text to return in its place, under the same loader. That is `source` itself where there is nothing to
+ * carry, and where the text cannot be read, which the build then names in a warning.
  */
 export function carryContext (source: string, file: string): string {
-  handedOver.add(realPath(file))
+  const real = realPath(file)
+  handedOver.set(real, [])
   if (!mayCarry(source)) return source
-  let read = source
-  if (/\.[cm]?ts$/.test(file)) read = loadAmaro().transformSync(source, { mode: 'strip-only' }).code
-  const done = transform(read, loadAcorn().parse)
-  return done === undefined ? source : insert(source, done.insertions)
+  const notes: Notes = { left: [] }
+  try {
+    const made = carried(/\.[cm]?ts$/.test(file) ? blanked(source) : source, file, false, notes)
+    handedOver.set(real, places(source, notes.left))
+    return made ?? source
+  } catch {
+    handedOver.delete(real)
+    return source
+  }
 }
 
 export interface Context {
@@ -92,33 +109,43 @@ export interface Context {
 }
 
 export function registerContext (build: PluginBuild, asked: boolean | 'auto', packageSources: string, shimNames: ReadonlySet<string>, isShimPlugin: (plugin: Plugin) => boolean): Context {
-  if (asked === false) return { step: undefined, shimFile: async (code) => code }
+  // Without a bundle there is nowhere to put the carrier, and a call of it would end the program.
+  if (asked === false || build.initialOptions.bundle !== true) {
+    if (asked !== false) {
+      build.onStart(async () => {
+        if (asked === true || await scan(build, shimNames, isShimPlugin)) await tell(build, [{ text: 'AsyncLocalStorage does not follow an await in what this build writes: only a bundle (`bundle: true`) can hold what carries it.' }])
+      })
+    }
+    return { step: undefined, shimFile: async (code) => code }
+  }
   const maps = (): boolean => build.initialOptions.sourcemap !== undefined && build.initialOptions.sourcemap !== false
   let needed: Promise<boolean> | undefined
   const isNeeded = async (): Promise<boolean> => await (needed ??= asked === true ? Promise.resolve(true) : scan(build, shimNames, isShimPlugin))
   /** The files the step was given, and the ones it could not read. */
   const seen = new Set<string>()
   const unread = new Set<string>()
+  /** The functions left as they were written, by file. */
+  const left = new Map<string, readonly string[]>()
 
   build.onStart(() => {
     needed = undefined
     seen.clear()
     unread.clear()
+    left.clear()
   })
   // The carrier is evaluated before any module of the bundle. Where nothing needs it, the injected module is empty.
-  if (build.initialOptions.bundle === true) {
-    build.initialOptions.inject = [...build.initialOptions.inject ?? [], INJECTED]
-    build.onResolve({ filter: new RegExp(`^${INJECTED}$`) }, async () => await isNeeded()
-      ? { path: CARRIER }
-      : { path: INJECTED, namespace: EMPTY_NAMESPACE, sideEffects: false })
-    build.onLoad({ filter: /.*/, namespace: EMPTY_NAMESPACE }, () => ({ contents: '', loader: 'js' }))
-    // To name the files that hold an `await` and reached the bundle by another plugin's `onLoad`.
-    build.initialOptions.metafile = true
-  }
+  build.initialOptions.inject = [...build.initialOptions.inject ?? [], INJECTED]
+  build.onResolve({ filter: new RegExp(`^${INJECTED}$`) }, async () => await isNeeded()
+    ? { path: CARRIER }
+    : { path: INJECTED, namespace: EMPTY_NAMESPACE, sideEffects: false })
+  build.onLoad({ filter: /.*/, namespace: EMPTY_NAMESPACE }, () => ({ contents: '', loader: 'js' }))
+  // To name the files that hold an `await` and reached the bundle by another plugin's `onLoad`.
+  build.initialOptions.metafile = true
   build.onEnd(async (result) => {
     if (result.metafile === undefined || needed === undefined || !await needed) return undefined
     const root = build.initialOptions.absWorkingDir ?? process.cwd()
     const missed: string[] = []
+    const functions: string[] = []
     for (const input of Object.keys(result.metafile.inputs)) {
       if (!/\.(?:[cm]?[jt]s|[jt]sx)$/.test(input)) continue
       const file = join(root, input)
@@ -132,36 +159,49 @@ export function registerContext (build: PluginBuild, asked: boolean | 'auto', pa
       }
       if (real.startsWith(packageSources) || !/\bawait\b/.test(source) || source.includes('$os$')) continue
       if ((!seen.has(real) && !handedOver.has(real)) || unread.has(real)) missed.push(input)
+      const places = left.get(real) ?? handedOver.get(real) ?? []
+      if (places.length > 0) functions.push(`${input} (${places.join('; ')})`)
     }
-    if (missed.length === 0) return undefined
-    return { warnings: [{ text: `AsyncLocalStorage does not follow an await in these files, which another plugin loaded or the shim could not parse (hand them to carryContext from @orivon/shim/plugin): ${missed.sort().join(', ')}` }] }
+    const warnings: PartialMessage[] = []
+    if (missed.length > 0) warnings.push({ text: `AsyncLocalStorage does not follow an await in these files, which another plugin loaded or the shim could not parse (hand them to carryContext from @orivon/shim/plugin): ${missed.sort().join(', ')}` })
+    if (functions.length > 0) warnings.push({ text: `AsyncLocalStorage does not follow an await in these functions, which are left as they were written since carrying it would change what they do: ${functions.sort().join(', ')}` })
+    if (warnings.length === 0) return undefined
+    await tell(build, warnings)
+    return { warnings }
   })
 
   const step: SourceStep = {
     wants: mayCarry,
     async apply (source, file, loader): Promise<string | StepResult | undefined> {
-      seen.add(file)
+      const real = realPath(file)
+      seen.add(real)
       if (!await isNeeded()) return undefined
-      try {
-        if (loader === 'js') return carried(source, file, maps())
-        if (loader === 'ts') {
-          // Blanking the types keeps every position, so the calls go into the original and its loader stays.
-          let blanked: string | undefined
-          try { blanked = loadAmaro().transformSync(source, { mode: 'strip-only' }).code } catch { blanked = undefined }
-          if (blanked !== undefined) {
-            const done = transform(blanked, loadAcorn().parse)
-            if (done === undefined) return undefined
-            const made = insert(source, done.insertions)
-            return maps() ? withMap(source, made, done.insertions, file) : made
-          }
+      const notes: Notes = { left: [] }
+      let made: string | undefined
+      let read = false
+      if (loader === 'js' || loader === 'ts') {
+        try {
+          made = carried(loader === 'ts' ? blanked(source) : source, file, maps(), notes, source)
+          read = true
+        } catch { /* Syntax only a compiler takes away. */ }
+        if (read && !notes.left.some(({ why }) => why === AWAIT_USING)) {
+          left.set(real, places(source, notes.left))
+          return made
         }
-        // JSX, an enum, a parameter property: compiled as the build would, under the file's own tsconfig.json.
+      }
+      // JSX, an enum, a parameter property, a decorator, an `await using`: compiled as the build would, under the
+      // file's own tsconfig.json, with the last two rewritten into what every engine runs.
+      const compiled: Notes = { left: [] }
+      try {
         const code = await compile(build, source, file, loader, maps())
-        const made = carried(code, file, maps())
-        return made === undefined ? undefined : { contents: made, loader: 'js' }
+        const done = carried(code, file, maps(), compiled)
+        left.set(real, compiled.left.map(({ why }) => `a function ${why}`))
+        // Still TypeScript where it was: a build forgives a name it imports that was only a type there.
+        return done === undefined ? undefined : { contents: done, loader: loader === 'ts' || loader === 'tsx' ? 'ts' : 'js' }
       } catch {
-        unread.add(file) // The build reports what is wrong with it, or it is syntax only esbuild reads.
-        return undefined
+        if (read) left.set(real, places(source, notes.left))
+        else unread.add(real) // The build reports what is wrong with it, or it is syntax only esbuild reads.
+        return made
       }
     }
   }
@@ -175,12 +215,24 @@ export function registerContext (build: PluginBuild, asked: boolean | 'auto', pa
   }
 }
 
-/** One file as the build would compile it: the build's JSX settings, and the `tsconfig.json` of the file's folder. */
+/** Shows `warnings` where esbuild shows its own: it prints none of those a plugin returns at the end of a build. */
+async function tell (build: PluginBuild, warnings: PartialMessage[]): Promise<void> {
+  if (['silent', 'error'].includes(build.initialOptions.logLevel ?? 'warning')) return
+  for (const text of await build.esbuild.formatMessages(warnings, { kind: 'warning', color: process.stderr.isTTY })) console.warn(text.trimEnd())
+}
+
+/**
+ * One file as the build would compile it: the build's JSX settings, its names, and the `tsconfig.json` of the file's
+ * folder. A decorator and a `using` are always compiled: acorn reads no decorator, and the engine awaits the disposers
+ * of an `await using` where no call can be put.
+ */
 async function compile (build: PluginBuild, source: string, file: string, loader: Loader, maps: boolean): Promise<string> {
-  const { jsx, jsxFactory, jsxFragment, jsxImportSource, jsxDev, jsxSideEffects, tsconfig, tsconfigRaw, target, absWorkingDir } = build.initialOptions
-  const given = Object.fromEntries(Object.entries({ jsx, jsxFactory, jsxFragment, jsxImportSource, jsxDev, jsxSideEffects, tsconfig, tsconfigRaw, target, absWorkingDir }).filter(([, value]) => value !== undefined))
+  const { jsx, jsxFactory, jsxFragment, jsxImportSource, jsxDev, jsxSideEffects, tsconfig, tsconfigRaw, target, keepNames, absWorkingDir } = build.initialOptions
+  const given = Object.fromEntries(Object.entries({ jsx, jsxFactory, jsxFragment, jsxImportSource, jsxDev, jsxSideEffects, tsconfig, tsconfigRaw, target, keepNames, absWorkingDir }).filter(([, value]) => value !== undefined))
   const one = await build.esbuild.build({
     ...given,
+    supported: { ...build.initialOptions.supported, decorators: false, using: false },
+    charset: 'utf8',
     entryPoints: [file],
     bundle: false,
     write: false,

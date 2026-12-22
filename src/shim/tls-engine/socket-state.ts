@@ -3,6 +3,7 @@
 import { Buffer } from 'buffer'
 import { codedError } from '../node-errors.js'
 import { localCertificate, peerCertificate } from './certificate.js'
+import { engineContext } from './context.js'
 import type { TlsConnection } from './connection.js'
 import { verifyName } from './verify.js'
 
@@ -14,7 +15,7 @@ export class EngineSocket {
   /** The session the handshake made, as `getSession()` answers it. */
   sessionData: Buffer | undefined
   /** Applied to the connection when it is made. */
-  readonly pending: { maxSendFragment?: number, trace?: boolean, session?: Buffer, renegotiationOff?: boolean } = {}
+  readonly pending: { maxSendFragment?: number, trace?: boolean, session?: Buffer, renegotiationOff?: boolean, keyCert?: unknown } = {}
   /** `'session'` events wait for the peer to be verified, as Node's do. */
   private verified = false
   private held: Buffer[] = []
@@ -58,6 +59,19 @@ export class EngineSocket {
 
   session (): Buffer | undefined {
     return this.conn?.bytes('session') ?? this.sessionData
+  }
+
+  setServername (name: string): void {
+    if (this.conn !== undefined && !this.conn.isHandshaken) this.conn.engine.withString(name, (pointer) => this.conn!.call('conn_set_name', pointer))
+  }
+
+  setKeyCert (secureContext: unknown): void {
+    const conn = this.conn
+    if (conn === undefined || conn.isHandshaken) this.pending.keyCert = secureContext
+    else {
+      conn.hold(secureContext)
+      conn.call('conn_set_context', engineContext(conn.engine, secureContext))
+    }
   }
 
   setSession (session: unknown): void {

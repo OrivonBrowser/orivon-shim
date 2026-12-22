@@ -11,7 +11,7 @@
 //
 // Entry points for the rest of the module: `contextRecordOf`, `evaluateIn`, `functionIn` and `scopeOf`.
 
-import { carried } from '../async-context/run-time.js'
+import { carried, carriedOnce } from '../async-context/run-time.js'
 import { invalidArgType } from '../arg-errors.js'
 import { refuseShim } from '../errors.js'
 import { codedError } from '../node-errors.js'
@@ -198,10 +198,10 @@ export function evaluateIn (record: ContextRecord, code: string, options: Evalua
   for (const name of analysis.vars) record.declared.add(name)
   for (const name of analysis.assigned) record.assigned.add(name)
   const hasUrl = analysis.sourceURL !== undefined
-  const main = frameText(carried(analysis.code), options, hasUrl)
+  const main = frameText(carriedOnce(analysis, analysis.code), options, hasUrl)
   const declarations = analysis.functions.length === 0
     ? ''
-    : frameText(`${carried(analysis.declarations)}\n;${RESERVED_PREFIX}Put(${analysis.functions.map((name) => `${JSON.stringify(name)},${name}`).join(',')})`, options, hasUrl)
+    : frameText(`${carriedOnce(analysis, analysis.declarations)}\n;${RESERVED_PREFIX}Put(${analysis.functions.map((name) => `${JSON.stringify(name)},${name}`).join(',')})`, options, hasUrl)
   return run(record, main, declarations, analysis.functions, options)
 }
 

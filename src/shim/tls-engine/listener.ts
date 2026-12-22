@@ -1,44 +1,50 @@
-// The server side of `tls.createServer` and `https.createServer`: which route a listener takes, and, on the
-// engine, what one server holds: its SecureContext, the contexts `addContext` adds and its ticket keys. The route
-// is settled when the server listens, so `addContext`, `setSecureContext` and `setTicketKeys` move a server that
-// has not listened yet onto the engine.
+// The server side of `tls.createServer` and `https.createServer`: what one server holds. Its SecureContext, the
+// contexts `addContext` adds, its ticket keys and the options each connection reads. Every server runs on the engine
+// over `orivon.net.listen`, so all of it can change at any time, listening or not, as in Node.
 
 import { Buffer } from 'buffer'
 import { codedError } from '../node-errors.js'
 import { invalidArgType } from '../arg-errors.js'
-import { createSecureContext, type SecureContextInstance } from '../net/tls-context.js'
-import { listenNeedsEngine } from './route.js'
-import { planSecureListen, refuseServerMethod, type BrokerListenTlsOptions } from '../net/tls-server-options.js'
+import type { SecureContextInstance } from '../net/tls-context.js'
+import { createSecureContext } from './secure-context.js'
 
 export const DEFAULT_HANDSHAKE_TIMEOUT = 120_000
 
+/** What `setSecureContext` replaces as a whole, as Node's does: an absent one is cleared. */
+const CONTEXT_OPTIONS = [
+  'pfx', 'key', 'passphrase', 'cert', 'ca', 'minVersion', 'maxVersion', 'secureProtocol', 'crl', 'sigalgs', 'ciphers',
+  'ecdhCurve', 'dhparam', 'honorCipherOrder', 'secureOptions'
+] as const
+
+/** Node's checks of the options a server takes besides those of its context. */
+function checkServerOptions (options: Record<string, unknown>): void {
+  const { ALPNCallback, ALPNProtocols, SNICallback, pskCallback, pskIdentityHint, handshakeTimeout } = options
+  if (ALPNCallback) {
+    if (ALPNProtocols) throw codedError(TypeError, 'ERR_TLS_ALPN_CALLBACK_WITH_PROTOCOLS', 'The ALPNCallback and ALPNProtocols TLS options are mutually exclusive')
+    if (typeof ALPNCallback !== 'function') throw invalidArgType('options.ALPNCallback', 'of type function', ALPNCallback)
+  }
+  if (handshakeTimeout && typeof handshakeTimeout !== 'number') throw invalidArgType('options.handshakeTimeout', 'of type number', handshakeTimeout)
+  if (SNICallback && typeof SNICallback !== 'function') throw invalidArgType('options.SNICallback', 'of type function', SNICallback)
+  if (pskCallback && typeof pskCallback !== 'function') throw invalidArgType('options.pskCallback', 'of type function', pskCallback)
+  if (pskIdentityHint && typeof pskIdentityHint !== 'string') throw invalidArgType('options.pskIdentityHint', 'of type string', pskIdentityHint)
+}
+
 export class SecureListenerState {
-  /** What the browser's listener is given, or undefined on the engine. */
-  broker: BrokerListenTlsOptions | undefined
-  /** Set once the server has asked for its port: the route is settled. */
-  listening = false
-  /** The options a connection on the engine reads. */
+  /** The options a connection reads. */
   options: Record<string, unknown>
-  private context: SecureContextInstance | undefined
+  private context: SecureContextInstance
   private keys: Buffer | undefined
   private readonly names: Array<{ pattern: RegExp, context: SecureContextInstance }> = []
 
-  constructor (options: Record<string, unknown>, private readonly api: string) {
+  constructor (options: Record<string, unknown>) {
+    checkServerOptions(options)
     this.options = options
-    if (listenNeedsEngine(options)) this.useEngine()
-    else this.broker = planSecureListen(options, api)
-  }
-
-  get onEngine (): boolean { return this.broker === undefined }
-
-  private useEngine (): void {
-    this.broker = undefined
-    this.context = this.build(this.options)
+    this.context = this.build(options)
   }
 
   /** A server builds its context from `cert`, `key` and the rest: Node's ignores a `secureContext` option. */
   private build (options: Record<string, unknown>): SecureContextInstance {
-    return createSecureContext({ honorCipherOrder: true, ...options, ticketKeys: options.ticketKeys ?? this.ticketKeys() })
+    return createSecureContext({ ...options, honorCipherOrder: options.honorCipherOrder === undefined ? true : Boolean(options.honorCipherOrder), ticketKeys: options.ticketKeys ?? this.ticketKeys() })
   }
 
   private ticketKeys (): Buffer {
@@ -46,14 +52,8 @@ export class SecureListenerState {
     return this.keys
   }
 
-  private move (method: 'addContext' | 'setSecureContext' | 'setTicketKeys' | 'getTicketKeys'): void {
-    if (this.onEngine) return
-    if (this.listening) throw refuseServerMethod(this.api === 'tls.createServer' ? 'tls.Server' : 'https.Server', method)
-    this.useEngine()
-  }
-
   secureContext (): SecureContextInstance {
-    return this.context!
+    return this.context
   }
 
   /** The context of a name a client asked for: the last `addContext` pattern that matches. */
@@ -65,17 +65,13 @@ export class SecureListenerState {
   }
 
   get handshakeTimeout (): number {
-    const { handshakeTimeout } = this.options
-    if (handshakeTimeout === undefined) return DEFAULT_HANDSHAKE_TIMEOUT
-    if (typeof handshakeTimeout !== 'number') throw invalidArgType('options.handshakeTimeout', 'of type number', handshakeTimeout)
-    return handshakeTimeout
+    return (this.options.handshakeTimeout as number | undefined) || DEFAULT_HANDSHAKE_TIMEOUT
   }
 
   addContext (servername: unknown, context: unknown): void {
     if (typeof servername !== 'string' || servername === '') {
       throw codedError(Error, 'ERR_TLS_REQUIRED_SERVER_NAME', '"servername" is required for Server.addContext')
     }
-    this.move('addContext')
     const holder = typeof context === 'object' && context !== null && 'context' in context ? context as SecureContextInstance : createSecureContext(context)
     // Node's pattern: everything but `*` is literal, and `*` stands for one label or part of one.
     const source = servername.replace(/[.^$+?\-\\[\]{}()|]/g, '\\$&').replaceAll('*', '[^.]*')
@@ -84,24 +80,25 @@ export class SecureListenerState {
 
   setSecureContext (options: unknown): void {
     if (typeof options !== 'object' || options === null) throw invalidArgType('options', 'of type object', options)
-    this.move('setSecureContext')
-    this.options = { ...this.options, ...options as Record<string, unknown> }
-    for (const name of ['cert', 'key', 'ca', 'pfx', 'passphrase'] as const) {
-      this.options[name] = (options as Record<string, unknown>)[name]
+    const given = options as Record<string, unknown>
+    const next: Record<string, unknown> = { ...this.options }
+    for (const name of CONTEXT_OPTIONS) next[name] = given[name]
+    // Node keeps these when the new options name none.
+    for (const name of ['sessionIdContext', 'sessionTimeout', 'ticketKeys'] as const) {
+      if (given[name]) next[name] = given[name]
     }
-    this.context = this.build(this.options)
+    this.context = this.build(next)
+    this.options = next
   }
 
   setTicketKeys (keys: unknown): void {
     if (!ArrayBuffer.isView(keys)) throw invalidArgType('buffer', 'an instance of Buffer, TypedArray, or DataView', keys)
     if (keys.byteLength !== 48) throw codedError(RangeError, 'ERR_OUT_OF_RANGE', 'Session ticket keys must be a 48-byte buffer')
-    this.move('setTicketKeys')
     this.keys = Buffer.from(keys.buffer.slice(keys.byteOffset, keys.byteOffset + keys.byteLength))
-    this.context!.context.setTicketKeys(this.keys)
+    this.context.context.setTicketKeys(this.keys)
   }
 
   getTicketKeys (): Buffer {
-    this.move('getTicketKeys')
     return Buffer.from(this.ticketKeys())
   }
 }

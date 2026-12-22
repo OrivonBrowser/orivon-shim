@@ -22,6 +22,7 @@ import { inFrame, inThisFrame } from '../net/frames.js'
 import { invalidArgType, invalidOption, invalidProperty, outOfRangeError } from '../arg-errors.js'
 import { attachSocket, dumpResponse, nextTick, type ClientSocketState } from './client-socket.js'
 import type { Duplex } from 'stream'
+import { callable } from '../callable-class.js'
 
 export type ConnectFn = NetDialFn
 export type RequestSocket = Duplex & {
@@ -84,7 +85,7 @@ function rewriteForProxiedHttp (request: ClientRequest, options: RequestOptions)
   request.path = url.href
 }
 
-export class ClientRequest extends OutgoingMessage {
+class HttpClientRequest extends OutgoingMessage {
   declare agent: Agent | null | undefined
   declare method: string
   declare path: string
@@ -98,6 +99,7 @@ export class ClientRequest extends OutgoingMessage {
   declare maxHeadersCount: number | null
   declare maxHeaderSize: number | undefined
   declare insecureHTTPParser: boolean | undefined
+  declare joinDuplicateHeaders: boolean
   declare upgradeOrConnect: boolean
   declare _ended: boolean
   /** Node's: the listener that forwards a socket's 'timeout', while one is set. */
@@ -167,6 +169,7 @@ export class ClientRequest extends OutgoingMessage {
     if (joinDuplicateHeaders !== undefined && typeof joinDuplicateHeaders !== 'boolean') throw invalidOption('joinDuplicateHeaders', 'of type boolean', joinDuplicateHeaders)
     this.maxHeaderSize = maxHeaderSize as number | undefined
     this.insecureHTTPParser = insecureHTTPParser
+    this.joinDuplicateHeaders = joinDuplicateHeaders === true
     this[kUniqueHeaders] = parseUniqueHeadersOption(merged.uniqueHeaders)
 
     this.path = (merged.path as string | undefined) || '/'
@@ -263,6 +266,14 @@ export class ClientRequest extends OutgoingMessage {
     this.once('close', () => { signal.removeEventListener('abort', onAbort) })
   }
 
+  /** The request is a resource of its own (`HTTPCLIENTREQUEST`), gone once it has closed, whoever destroyed it. */
+  override emit (event: string | symbol, ...args: unknown[]): boolean {
+    if (event !== 'close') return super.emit(event, ...args)
+    const told = inFrame(this.made, () => super.emit(event, ...args))
+    this._state.context.emitDestroy()
+    return told
+  }
+
   override _implicitHeader (): void {
     if (this._header !== null) throw headersSentError('write')
     this._storeHeader(`${this.method} ${this.path} HTTP/1.1\r\n`)
@@ -275,10 +286,6 @@ export class ClientRequest extends OutgoingMessage {
 
   override end (chunk?: unknown, encoding?: unknown, callback?: unknown): this {
     return Reflect.apply(OutgoingMessage.prototype.end, this, [inThisFrame(chunk), inThisFrame(encoding), inThisFrame(callback)]) as this
-  }
-
-  override emit (event: string | symbol, ...args: unknown[]): boolean {
-    return event === 'close' ? inFrame(this.made, () => super.emit(event, ...args)) : super.emit(event, ...args)
   }
 
   /** The request stays on its socket once written: the answer comes back over it. */
@@ -383,8 +390,9 @@ export class ClientRequest extends OutgoingMessage {
   setSocketKeepAlive (enable?: boolean, initialDelay?: number): void { this.deferToConnect('setKeepAlive', [enable, initialDelay]) }
   clearTimeout (callback?: () => void): void { this.setTimeout(0, callback) }
 }
+export const ClientRequest = callable(HttpClientRequest, 'ClientRequest', 3)
+export type ClientRequest = HttpClientRequest
 
-Object.defineProperty(ClientRequest, 'name', { value: 'ClientRequest' })
 
 export interface HttpModuleOptions {
   readonly defaultPort: number

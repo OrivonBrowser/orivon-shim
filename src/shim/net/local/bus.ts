@@ -7,6 +7,7 @@
 
 import type { TcpSocket } from '../../../contracts/handles.js'
 import { codedError } from '../../node-errors.js'
+import { kHandleRef, ownLiveness, trackHandle } from '../handle-ref.js'
 
 const REGISTRY = 'orivon.net.local'
 /** What a writer may have sent and not yet read before its write waits, as a pipe's kernel buffer does. */
@@ -93,6 +94,8 @@ function endpoint (id: string, wire: BroadcastChannel, side: 'a' | 'b', release:
   let resolveClosed!: () => void
   const closedPromise = new Promise<void>((resolve) => { resolveClosed = resolve })
   const watch = new AbortController()
+  // An open connection keeps a thread or a forked child running, as Node's handle does, until it is closed or unref'd.
+  const reference = trackHandle(ownLiveness())
 
   const send = (message: Message): void => { if (!closed) wire.postMessage(message) }
 
@@ -152,6 +155,7 @@ function endpoint (id: string, wire: BroadcastChannel, side: 'a' | 'b', release:
     watch.abort()
     release()
     wire.close()
+    reference.release()
     for (const waiting of drain) waiting.reject(brokenPipe())
     drain = []
     if (!readDone) { readDone = true; readController.close() }
@@ -169,7 +173,8 @@ function endpoint (id: string, wire: BroadcastChannel, side: 'a' | 'b', release:
       if (closed || peerGone) throw brokenPipe()
       // In pieces, so a reader that stops holds the writer at the window whatever size it wrote.
       for (let at = 0; at < chunk.byteLength; at += PIECE) {
-        const piece = chunk.slice(at, at + PIECE)
+        // A copy, as a `Buffer`'s slice is a view: posting one clones the whole buffer behind it, for every piece.
+        const piece = Uint8Array.prototype.slice.call(chunk, at, at + PIECE)
         outstanding += piece.byteLength
         send({ t: 'data', b: piece })
         if (outstanding > WINDOW) await new Promise<void>((resolve, reject) => { drain.push({ resolve, reject }) })
@@ -180,6 +185,7 @@ function endpoint (id: string, wire: BroadcastChannel, side: 'a' | 'b', release:
   })
 
   return {
+    [kHandleRef]: reference.set,
     id,
     closed: closedPromise,
     close: async () => { finish() },
@@ -191,7 +197,7 @@ function endpoint (id: string, wire: BroadcastChannel, side: 'a' | 'b', release:
     localPort: undefined as unknown as number,
     setNoDelay: async () => {},
     setKeepAlive: async () => {}
-  }
+  } as TcpSocket
 }
 
 export interface LocalRegistration {

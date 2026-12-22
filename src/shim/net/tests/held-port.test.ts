@@ -14,6 +14,7 @@ import { createServer as httpsCreateServer } from '../../http/https.js'
 import { createFakePortBroker, type FakePortBroker } from '../../tests/support/fake-port-broker.js'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import type { EventEmitter } from 'events'
+import * as certs from '../../tls-engine/tests/fixtures/certs.js'
 
 type Coded = Error & { code?: string, errno?: number, syscall?: string, address?: string, port?: number }
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
@@ -58,7 +59,7 @@ const listenRefused = (address: string) => (port: number): Partial<Coded> => ({
 const bindRefused = (address: string) => (port: number): Partial<Coded> => ({
   code: 'EADDRINUSE', errno: -98, syscall: 'bind', address, port, message: `bind EADDRINUSE ${address}:${port}`
 })
-const TLS_OPTIONS = { cert: 'C', key: 'K' }
+const TLS_OPTIONS = { cert: certs.SERVER_CERT, key: certs.SERVER_KEY }
 
 const WAYS: Record<string, Way> = {
   "net.createServer().listen(port, '127.0.0.1')": {

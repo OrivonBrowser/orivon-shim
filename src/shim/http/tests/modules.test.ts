@@ -15,12 +15,11 @@ type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 function installFakeOrivon (): { connectCalls: Array<{ host: string, port: number }>, connectSecureCalls: Array<{ host: string, port: number }> } {
   const connectCalls: Array<{ host: string, port: number }> = []
   const connectSecureCalls: Array<{ host: string, port: number }> = []
-  const fake = createFakeTcpSocket()
 
   ;(globalThis as GlobalWithOrivon).orivon = {
     net: {
-      connect: async (opts: { host: string, port: number }) => { connectCalls.push(opts); return fake.socket },
-      connectSecure: async (opts: { host: string, port: number }) => { connectSecureCalls.push(opts); return fake.socket },
+      connect: async (opts: { host: string, port: number }) => { connectCalls.push(opts); return createFakeTcpSocket().socket },
+      connectSecure: async (opts: { host: string, port: number }) => { connectSecureCalls.push(opts); return createFakeTcpSocket().socket },
       listen: async () => { throw new Error('not used in this test') },
       udpBind: async () => { throw new Error('not used in this test') }
     }
@@ -181,10 +180,10 @@ describe('http/https.ts', () => {
     expect(connectCalls).toHaveLength(0)
   })
 
-  it('createServer builds an https server over orivon.net.listenSecure instead of refusing', async () => {
+  it('createServer builds an https server instead of refusing', async () => {
     installFakeOrivon()
     const https = await import('../https.js')
-    const server = https.createServer({ cert: 'CERT', key: 'KEY' })
+    const server = https.createServer()
     expect(server).toBeInstanceOf(https.Server)
     expect(https.default.createServer).toBe(https.createServer)
     expect(https.default.Server).toBe(https.Server)

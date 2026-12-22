@@ -48,7 +48,7 @@ import {
   announceLink, dropLink, dropLinksUnder, entryAt, flushTable, forgetMissing, hasEntry, keyOf, linkTargetOf, makeLink, meetsNewLink, moveLinks,
   sameFile, touchesLinks
 } from './links.js'
-import { isSocketEntry } from './socket-entries.js'
+import { isMark, isSocketEntry } from './socket-entries.js'
 import { decode, encode, encodingOf } from '../encoding.js'
 import { toBytesJoined } from '../stream-bytes.js'
 import { outOfRangeError } from '../arg-errors.js'
@@ -113,6 +113,10 @@ export function openedHandle (target: number | NodeFileHandle, syscall: string):
   throw handle
 }
 
+export function assertNoSocket (bytes: Uint8Array, path: PathLike): void {
+  if (isMark(bytes)) throw fsError('ENXIO', 'no such device or address', 'open', pathText(path))
+}
+
 /**
  * `readFile`: one `readFile` call of the broker for the plain flag `r`. Any other flag opens the file with it, as
  * Node does (a write-only flag has made or emptied the file by the time the read fails `EBADF`), and a descriptor or a
@@ -151,6 +155,7 @@ export async function doReadFile (path: PathLike | number | NodeFileHandle, enco
     async (at) => await guarded(async () => await getOrivon().fs.readFile(at), { syscall: 'open', path }), (read) => read.length === 0)
   if (bytes.length > PAGE_CAP) noteLarge()
   throwIfAborted(signal)
+  assertNoSocket(bytes, path)
   return decodeFile(bytes, encoding)
 }
 
