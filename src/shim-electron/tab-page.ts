@@ -5,7 +5,7 @@
 // link, `location.href`, `reload` or the history, arrives the same way.
 //
 // An address is one of: a listed page, by the path it ends with; `about:blank` or a `data:` address of HTML, written
-// into an empty frame, and booted as a served document where it has scripts or its window a preload; one no listed page has, of a scheme `protocol` serves, whose handler's answer is written the same way (with no Node);
+// into an empty frame; one no listed page has, of a scheme `protocol` serves, whose handler's answer is written the same way (with no Node);
 // another site's, shown in a `<webview>` (`shown-page.ts`).
 
 import { writtenPage, type WrittenPage } from './document-starting.js'
@@ -17,7 +17,7 @@ import { openShownPage, refuseUnlisted, type ShownPage } from './shown-page.js'
 import { mirrorPage } from './tab-mirror.js'
 import type { SchemeTable } from './protocol.js'
 import { frameHost, readDataAddress, writePage } from './view-frame.js'
-import { NO_SCHEMES, type ServedDocument, type ServedPages, type TextDocument } from './served-page.js'
+import type { ServedDocument, ServedPages } from './served-page.js'
 import { matchPage, type PageSeat, type PageWindow } from './window-load.js'
 import type { Orivon } from '../contracts/capability-api.js'
 
@@ -52,8 +52,6 @@ export interface FramedSeatOptions {
   readonly schemes?: (() => SchemeTable | undefined) | undefined
   /** Puts a document `protocol`'s handler serves in a frame. */
   readonly served?: ServedPages | undefined
-  /** What the window's `webPreferences` give a page the app writes: `require` for its scripts, and whether a preload runs before them. */
-  readonly preferences?: (() => { readonly node: boolean, readonly preload: boolean }) | undefined
   readonly report: (error: unknown) => void
 }
 
@@ -61,7 +59,7 @@ type Target =
   | { readonly kind: 'listed', readonly path: string, readonly url: string }
   | { readonly kind: 'written', readonly html: string, readonly base: string | undefined }
   | { readonly kind: 'shown', readonly url: string }
-  | { readonly kind: 'served', readonly url: string, readonly text?: TextDocument }
+  | { readonly kind: 'served', readonly url: string }
   | { readonly kind: 'extension', readonly page: WrittenPage }
 
 const parsed = (address: string): URL | undefined => { try { return new URL(address) } catch { return undefined } }
@@ -234,11 +232,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
         throw refuse('webContents.loadURL', 'desktop-shell', `a window cannot load '${url.slice(0, 80)}': of data: addresses it shows HTML.`)
       }
       const base = (given as { baseURLForDataURL?: unknown } | undefined)?.baseURLForDataURL
-      const text = { html: data.text, base: typeof base === 'string' ? parsed(base)?.href : undefined }
-      const { node = false, preload = false } = options.preferences?.() ?? {}
-      // The site's policy runs no script written into a page: such a document boots, and its scripts are evaluated.
-      if (options.served !== undefined && (preload || /<script/i.test(data.text))) return { kind: 'served', url, text: { ...text, node, preload } }
-      return { kind: 'written', ...text }
+      return { kind: 'written', html: data.text, base: typeof base === 'string' ? parsed(base)?.href : undefined }
     }
     const extension = writtenPage(tab, url)
     if (extension !== undefined) return { kind: 'extension', page: extension }
@@ -255,9 +249,9 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
 
   /** The handler's document, in a frame that first loads an empty document of its own (`served-page.ts`). */
   const writeServed = async (next: Target & { kind: 'served' }): Promise<void> => {
-    const schemes = next.text === undefined ? options.schemes?.() : NO_SCHEMES
+    const schemes = options.schemes?.()
     if (schemes === undefined || options.served === undefined) throw refuse('webContents.loadURL', 'desktop-shell', `no handler serves '${next.url}'.`)
-    const document = await options.served.load(next.url, schemes, next.text)
+    const document = await options.served.load(next.url, schemes)
     if (closed || target !== next) return
     const Blobs = tab as unknown as { Blob?: typeof Blob, URL?: typeof URL }
     const Url = Blobs.URL ?? URL
@@ -347,8 +341,8 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     },
     reload: () => {
       if (shown !== undefined) shown.reload()
-      else if (target?.kind === 'served' && target.text === undefined) leave(address)
-      else if (target?.kind === 'served' || target?.kind === 'written' || target?.kind === 'extension') open(address, { ...target })
+      else if (target?.kind === 'served') leave(address)
+      else if (target?.kind === 'written' || target?.kind === 'extension') open(address, { ...target })
       else contentWindow()?.location.reload()
     },
     crash: () => {

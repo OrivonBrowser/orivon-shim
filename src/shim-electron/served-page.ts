@@ -15,9 +15,6 @@
 // - any other resource the handler makes at run time is given to its element as `data:`, a stylesheet as a `<style>`.
 //
 // The page's `fetch` and `XMLHttpRequest` of its own paths ask the handler, under the address the app knows.
-//
-// The document of a `data:` address is given here as its text (`TextDocument`), and booted the same way: with no handler
-// to ask, only its inline scripts are evaluated, and its address is the one main gave.
 
 import { loadBundle, createPageHost, freshScript } from './page-hold.js'
 import { createLinker, moduleToolkit, type Linker, type Toolkit } from './esm-link.js'
@@ -40,21 +37,10 @@ export interface ServedDocument {
   readonly watch: (frame: HTMLIFrameElement, go: (address: string) => void) => void
 }
 
-/** The document of a `data:` address: its HTML, what its relative addresses resolve against, whether its scripts have `require`, and whether the app's preload runs before them. */
-export interface TextDocument {
-  readonly html: string
-  readonly base: string | undefined
-  readonly node: boolean
-  readonly preload: boolean
-}
-
 export interface ServedPages {
-  /** Rejects as Electron's `loadURL` does when the handler answers no document. With `text`, no handler is asked. */
-  load: (url: string, schemes: SchemeTable, text?: TextDocument) => Promise<ServedDocument>
+  /** Rejects as Electron's `loadURL` does when the handler answers no document. */
+  load: (url: string, schemes: SchemeTable) => Promise<ServedDocument>
 }
-
-/** The schemes of a page no handler serves. */
-export const NO_SCHEMES: SchemeTable = { handles: () => false, serve: async () => Response.error(), onFirst: () => {} }
 
 const STATUS_TEXT: Readonly<Record<number, string>> = {
   200: 'OK', 201: 'Created', 204: 'No Content', 403: 'Forbidden', 404: 'Not Found', 500: 'Internal Server Error', 503: 'Service Unavailable'
@@ -82,25 +68,21 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
   const tab = env.global
   const config = env.config
 
-  const load = async (address: string, schemes: SchemeTable, written?: TextDocument): Promise<ServedDocument> => {
-    let answer: { readonly url: string, readonly status: number, readonly statusText: string } = { url: '', status: 200, statusText: 'OK' }
-    let html = written?.html ?? ''
-    if (written === undefined) {
-      try {
-        const given = await schemes.serve(new Request(address))
-        html = await given.text()
-        answer = given
-      } catch (error) { throw loadError(address, error) }
-    }
-    const at = new URL(written === undefined ? (answer.url === '' ? address : answer.url) : written.base ?? '/', tab.location?.href)
+  const load = async (address: string, schemes: SchemeTable): Promise<ServedDocument> => {
+    const url = new URL(address)
+    let answer: Response
+    let html: string
+    try {
+      answer = await schemes.serve(new Request(address))
+      html = await answer.text()
+    } catch (error) { throw loadError(address, error) }
+    const at = new URL(answer.url === '' ? address : answer.url)
     const site = new URL(tab.location?.href ?? '').origin
     const appOrigin = `${at.protocol}//${at.host}`
     // An address of a host alone (`app://-`) has no path: it is the root.
     const toSite = (given: URL): string => (given.pathname || '/') + given.search + given.hash
     const toApp = (href: string): string => {
       const given = new URL(href)
-      // The frame of a `data:` document shows the tab's address: what names it is the document itself, reloaded.
-      if (written !== undefined) return given.href.replace(/#.*$/s, '') === tab.location?.href.replace(/#.*$/s, '') ? address : given.href
       return given.origin === site ? appOrigin + toSite(given) : given.href
     }
     const first = config?.pages[0]?.path.replace(/^(\.?\/)+/, '') ?? ''
@@ -140,12 +122,7 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
 
     const Parser = (tab as unknown as { DOMParser: typeof DOMParser }).DOMParser
     const parsed = new Parser().parseFromString(html, 'text/html')
-    let declared = parsed.querySelector('base[href]')?.getAttribute('href')
-    if (written?.base !== undefined && (declared === null || declared === undefined)) {
-      const element = parsed.createElement('base')
-      element.setAttribute('href', declared = written.base)
-      parsed.head.prepend(element)
-    }
+    const declared = parsed.querySelector('base[href]')?.getAttribute('href')
     const base = declared === null || declared === undefined ? at : new URL(declared, at)
     for (const script of Array.from(parsed.querySelectorAll('script'))) {
       const type = (script.getAttribute('type') ?? '').trim()
@@ -248,7 +225,7 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
       }
       try {
         if (src === null) {
-          await evaluate(held.textContent ?? '', written === undefined ? `${toApp(view.location.href)}#inline` : 'data:text/html', base.href)
+          await evaluate(held.textContent ?? '', `${toApp(view.location.href)}#inline`, base.href)
           return
         }
         const to = new URL(src, base)
@@ -287,15 +264,13 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
       const frame = element.contentWindow as unknown as PageWindow & Record<PropertyKey, unknown>
       const document = frame.document as Document
       document.open()
-      if (written === undefined) {
-        frame.history?.replaceState(null, '', toSite(at))
-        openToSchemes(frame as unknown as SchemeRealm, mapped)
-      }
+      frame.history?.replaceState(null, '', toSite(at))
+      openToSchemes(frame as unknown as SchemeRealm, mapped)
       frame[APP_ADDRESS] = toApp
       document.write(text)
       document.close()
       if (config === null) return
-      const base = { orivon: env.orivon, config: written === undefined || written.preload ? config : { ...config, preload: null }, global: frame as unknown as RealmGlobal, task: env.task, report: env.report }
+      const base = { orivon: env.orivon, config, global: frame as unknown as RealmGlobal, task: env.task, report: env.report }
       const page = createPageHost(base, { runScript: runScript(frame) })
       const booted: BootEnv = { ...base, page }
       ;(frame as unknown as RealmGlobal)[RUNTIME_GLOBAL] = { env: booted, runtime: null }
@@ -303,7 +278,7 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
       const runtime = (frame as unknown as RealmGlobal)[RUNTIME_GLOBAL]?.runtime
       if (runtime === undefined || runtime === null) throw new Error(`${config.runtime} was evaluated in a served page and left no runtime.`)
       await identity(booted)
-      if (written === undefined ? config.pages[0]?.require === true : written.node) installPageRequire(frame as unknown as RealmGlobal, runtime)
+      if (config.pages[0]?.require === true) installPageRequire(frame as unknown as RealmGlobal, runtime)
     }
 
     const watch = (element: HTMLIFrameElement, go: (address: string) => void): void => {
@@ -318,7 +293,7 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
       })
     }
 
-    return { url: written === undefined ? at.href : address, status: answer.status, statusText: answer.statusText === '' ? STATUS_TEXT[answer.status] ?? '' : answer.statusText, write, watch }
+    return { url: at.href, status: answer.status, statusText: answer.statusText === '' ? STATUS_TEXT[answer.status] ?? '' : answer.statusText, write, watch }
   }
 
   return { load }
