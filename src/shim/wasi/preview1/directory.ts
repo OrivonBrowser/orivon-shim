@@ -16,15 +16,17 @@ function childPath (dir: DirectoryEntry, name: string): string {
   return dir.path === '.' ? name : `${dir.path}/${name}`
 }
 
-/** `.` and `..` first, as POSIX readdir returns them, then each name with its type from a stat. */
-function * snapshot (ctx: HostContext, dir: DirectoryEntry): Op<readonly ListingEntry[]> {
+/** `.` and `..` first when `listsItself`, then each name with its type from a stat. */
+function * snapshot (ctx: HostContext, dir: DirectoryEntry, listsItself: boolean): Op<readonly ListingEntry[]> {
   yield * loadLinks()
   // The shim keeps its links in a folder at the root, which no listing shows.
   const names = (yield * fsCall<readonly string[]>('readdir', dir.path)).filter((name) => dir.path !== '.' || name !== LINK_DIR)
-  const entries: ListingEntry[] = [
-    { name: '.', filetype: Filetype.DIRECTORY, ino: inodeFor(dir.path) },
-    { name: '..', filetype: Filetype.DIRECTORY, ino: 0n }
-  ]
+  const entries: ListingEntry[] = listsItself
+    ? [
+        { name: '.', filetype: Filetype.DIRECTORY, ino: inodeFor(dir.path) },
+        { name: '..', filetype: Filetype.DIRECTORY, ino: 0n }
+      ]
+    : []
   const children = yield * all(names.map(function * (name): Op<ListingEntry> {
     const path = childPath(dir, name)
     const stat = yield * ctx.statIfExists(path)
@@ -35,7 +37,7 @@ function * snapshot (ctx: HostContext, dir: DirectoryEntry): Op<readonly Listing
   return [...entries, ...children]
 }
 
-export function directoryFunctions (ctx: HostContext): ImportFamily {
+export function directoryFunctions (ctx: HostContext, listsItself: boolean): ImportFamily {
   return {
     sync: {},
     ops: {
@@ -46,7 +48,7 @@ export function directoryFunctions (ctx: HostContext): ImportFamily {
         if (dir === undefined) return Errno.BADF
         if (dir.kind !== 'directory') return Errno.NOTDIR
         if (denies(dir, Rights.FD_READDIR)) return Errno.NOTCAPABLE
-        if (cookie === 0n || dir.listing === undefined) dir.listing = yield * snapshot(ctx, dir)
+        if (cookie === 0n || dir.listing === undefined) dir.listing = yield * snapshot(ctx, dir, listsItself)
         const listing = dir.listing
         // A record cut off by the end of the buffer is still written: filling
         // the buffer exactly is how wasi-libc knows to call again with a larger one.

@@ -6,6 +6,7 @@ import { rootStat } from '../../../fs/root.js'
 import type { WasiFs } from '../../../wasi/context.js'
 import { inodeFor } from '../../../wasi/fds.js'
 import { msToNs } from '../../../wasi/time.js'
+import { programFolders, type Served } from '../programs/served.js'
 import type { Call } from '../types.js'
 import { deviceStat } from './devices.js'
 import { DirectoryFile, type ListingEntry } from './directory.js'
@@ -69,7 +70,10 @@ export class Vfs {
   readonly directories = new Set<DirectoryFile>()
   readonly #memory = new Map(MEMORY_MOUNTS.map((mount) => [mount, new MemoryFs()]))
 
-  constructor (fs: WasiFs) {
+  readonly served: Served | undefined
+
+  constructor (fs: WasiFs, served?: Served) {
+    this.served = served
     this.fs = fs
     this.rootNames = new RootNames(fs)
     linksOver(fs)
@@ -91,6 +95,15 @@ export class Vfs {
   /** The folder at `path` is gone: what had it open has no folder to resolve a path in. */
   removedDirectory (path: string): void {
     for (const directory of this.directories) if (directory.path === path) directory.path = undefined
+  }
+
+  /** A program the site serves in a folder programs are looked for in, where the site's files hold nothing. */
+  async servedAt (path: string, key: string, call: Call | undefined): Promise<Uint8Array | undefined> {
+    if (call === undefined || this.served === undefined) return undefined
+    if (!programFolders(call.process).has(parentOf(path))) return undefined
+    const found = await this.served.find(path)
+    if (found === undefined || await statIfPresent(this.fs, key) !== undefined) return undefined
+    return found.bytes
   }
 
   #linkTarget (place: Place): string | undefined {
@@ -136,17 +149,17 @@ export class Vfs {
   }
 
   /** `stat`, or with `follow` false `lstat`. `call` answers for the descriptors and the program behind `/dev` and `/proc`. */
-  async stat (base: string, path: string, follow: boolean, call?: Call): Promise<FullFilestat> {
+  async stat (base: string, path: string, follow: boolean, call?: Call, storedOnly = false): Promise<FullFilestat> {
     return await this.at(base, path, follow, async (found) => {
-      const stat = await this.#statFound(found, follow, call)
-      if (stat === undefined) return await this.stat(base, path, follow, call)
+      const stat = await this.#statFound(found, follow, call, storedOnly)
+      if (stat === undefined) return await this.stat(base, path, follow, call, storedOnly)
       if (found.trailingSlash && stat.filetype !== Filetypes.DIRECTORY) fail('ENOTDIR')
       return stat
     })
   }
 
   /** Undefined when what is there turned out to be a link to follow. */
-  async #statFound ({ place, path, trailingSlash }: Found, follow: boolean, call: Call | undefined): Promise<FullFilestat | undefined> {
+  async #statFound ({ place, path, trailingSlash }: Found, follow: boolean, call: Call | undefined, storedOnly: boolean): Promise<FullFilestat | undefined> {
     switch (place.kind) {
       case 'virtual': return virtualStat(path)
       case 'device': return deviceStat(path)
@@ -167,7 +180,11 @@ export class Vfs {
     const { key } = place
     if (key === '.') return this.#directoryStat(key, rootStat())
     const stat = await statIfPresent(this.fs, key)
-    if (stat === undefined) return place.expected === true ? virtualStat(path) : fail('ENOENT')
+    if (stat === undefined) {
+      const served = storedOnly ? undefined : await this.servedAt(path, key, call)
+      if (served !== undefined) return { dev: FILES_DEVICE, ino: inodeFor(path), filetype: Filetypes.REGULAR_FILE, size: BigInt(served.length), mtimNs: 0n }
+      return place.expected === true ? virtualStat(path) : fail('ENOENT')
+    }
     this.rootNames.meet(key)
     if (stat.isDirectory) return this.#directoryStat(key, stat)
     const target = await targetOf(key, stat)
@@ -230,7 +247,7 @@ export class Vfs {
 
   /** The names in the folder at `path`, `.` and `..` first. */
   async list (path: string, call: Call): Promise<ListingEntry[]> {
-    const entry = (name: string, filetype?: number): ListingEntry => ({ name, path: join(path, name), filetype })
+    const entry = (name: string): ListingEntry => ({ name, path: join(path, name) })
     const dots: ListingEntry[] = [
       { name: '.', path, filetype: Filetypes.DIRECTORY },
       { name: '..', path: parentOf(path), filetype: Filetypes.DIRECTORY }
@@ -244,7 +261,8 @@ export class Vfs {
         if (place.expected === true && isErrno(error, 'ENOENT')) return [] as readonly string[]
         throw error
       })
-      return [...dots, ...names.map((name) => entry(name))]
+      const served = programFolders(call.process).has(path) ? this.served?.names(path) ?? [] : []
+      return [...dots, ...[...new Set([...names, ...served])].map((name) => entry(name))]
     }
     const names = new Set(await this.rootNames.list())
     if (path === '/') for (const name of ['dev', ...EXPECTED_FOLDERS, ABOVE_ROOT.slice(1)]) names.add(name)

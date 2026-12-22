@@ -6,7 +6,7 @@ import type { Call, OpenFile, Readiness } from '../types.js'
 import { fail } from './errno.js'
 import type { FullFilestat } from './filestat.js'
 
-export const Right = { FD_READ: 2n, FD_WRITE: 64n } as const
+export const Right = { FD_READ: 2n, FD_SEEK: 4n, FD_TELL: 32n, FD_WRITE: 64n } as const
 
 /** The most one read takes: a program's buffer may be larger than what one orivon.fs answer should carry. */
 export const MAX_READ = 1 << 23

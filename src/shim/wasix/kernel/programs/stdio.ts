@@ -31,9 +31,15 @@ export async function startStdio (call: Call, modes: readonly number[], folder: 
         await answered(pipesCalls.fd_pipe, inside.call, readAt, writeAt)
         const childReads = target === 0
         const childEnd = inside.read(childReads ? readAt : writeAt)
-        parentEnds[target] = inside.read(childReads ? writeAt : readAt)
+        let parentEnd = inside.read(childReads ? writeAt : readAt)
         await fds.set(target, call.process.fds.need(childEnd).file)
         await call.process.fds.close(childEnd)
+        // The caller's end takes the lowest number, as under Wasmer.
+        if (parentEnd > childEnd) {
+          await call.process.fds.move(parentEnd, childEnd)
+          parentEnd = childEnd
+        }
+        parentEnds[target] = parentEnd
       } else {
         await applyActions(call, [{
           op: 2, fd: target, source: 0, path: '/dev/null', lookup: 1, oflags: 0, rightsBase: RIGHTS, rightsInheriting: RIGHTS, fdflags: 0, fdflagsExt: 0

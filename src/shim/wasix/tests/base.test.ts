@@ -51,8 +51,8 @@ describe('a program on the WASIX host', () => {
   })
 
   it('copies descriptors, with close-on-exec of the copy alone', async () => {
-    // The lowest free number follows the folders the program starts with.
-    expect((await run(['dup'])).stdout).toMatch(/^copy [3-9] high 20 flags 0 1\nthrough high\nclosed 1\nthrough seven\n$/)
+    // As under Wasmer: the folders a program starts with are 3, 4 and 5, so the lowest free number is 6.
+    expect((await run(['dup'])).stdout).toBe('copy 6 high 20 flags 0 1\nthrough high\nclosed 1\nthrough seven\n')
   })
 
   it('ends every thread with the program, whatever each is doing', async () => {

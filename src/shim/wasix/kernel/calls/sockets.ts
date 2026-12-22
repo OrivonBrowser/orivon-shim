@@ -82,7 +82,9 @@ async function accept (call: Call, fd: number, flags: number, fdPtr: number, add
   const socket = socketOf(call, fd)
   call.memory.bytes(fdPtr, 4)
   if (addressPtr !== undefined) call.memory.bytes(addressPtr, 20)
-  const { file, peer } = await socket.accept(call)
+  // As Wasmer does: NONBLOCK asked of the new socket also makes this accept answer at once. mio's WASIX listener is
+  // left blocking and counts on it.
+  const { file, peer } = await socket.accept(call, (flags & NONBLOCK) !== 0)
   file.flags = (flags & NONBLOCK) !== 0 || (socket.flags & NONBLOCK) !== 0 ? NONBLOCK : 0
   let accepted
   try {

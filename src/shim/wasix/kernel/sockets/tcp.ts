@@ -181,7 +181,7 @@ export class TcpSocket extends Socket {
     this.notify()
   }
 
-  override async accept (call: Call): Promise<{ readonly file: Socket, readonly peer: Endpoint }> {
+  override async accept (call: Call, dontWait?: boolean): Promise<{ readonly file: Socket, readonly peer: Endpoint }> {
     this.errorIfReleased()
     if (this.#state !== 'listening') fail('INVAL')
     const queue = this.#queue as AcceptQueue
@@ -191,7 +191,7 @@ export class TcpSocket extends Socket {
       if (next !== undefined) return next
       if (queue.failure !== 0) fail('CONNABORTED')
       return undefined
-    }, { timeoutMs: this.options.milliseconds(Option.ACCEPT_TIMEOUT) ?? this.options.milliseconds(Option.RECV_TIMEOUT) })
+    }, { dontWait, timeoutMs: this.options.milliseconds(Option.ACCEPT_TIMEOUT) ?? this.options.milliseconds(Option.RECV_TIMEOUT) })
     const family = this.#ip()
     const local = this.#local as Endpoint
     const remote: Endpoint = { address: parseAddress(handle.remoteAddress) ?? anyAddress(family), port: handle.remotePort }

@@ -7,7 +7,8 @@
 //   returns, raises it again and exits with 127; a program's own handler that raises SIGABRT once has done nothing of
 //   the kind and goes on.
 // - The kernel ends a waiting call with INTR for any signal. A read or a write goes on after the handler, as for one
-//   installed with `signal`, and so does a sleep that only a signal nobody has to handle woke.
+//   installed with `signal`. So does a wait for time alone (`thread_sleep`, a `poll_oneoff` of clocks), as under
+//   Wasmer: the C library turns any error of it into ENOTSUP. A wait that also watches a file answers INTR.
 
 import { unsigned } from '../../../wasi/memory.js'
 import type { CallName } from '../../abi.js'
@@ -26,9 +27,6 @@ const FIRST_THREAD = 0x3fffffff
 
 /** Signals whose default action ends the program. */
 const FATAL: ReadonlySet<number> = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 24, 25, 26, 27, 29, 30, 31])
-/** Signals whose default action is nothing: CHLD, CONT, URG, WINCH. */
-const HARMLESS: ReadonlySet<number> = new Set([17, 18, 23, 28])
-
 /** Calls that go on after a handler rather than answer INTR. */
 const RESTARTED: readonly CallName[] = [
   'fd_read', 'fd_write', 'sock_recv', 'sock_recv_from', 'sock_send', 'sock_send_to', 'sock_accept', 'sock_accept_v2', 'proc_join'
@@ -38,14 +36,14 @@ const RESTARTED: readonly CallName[] = [
 const SUBSCRIPTION = { TAG: 8, TIMEOUT: 24, FLAGS: 40, SIZE: 48 } as const
 const EVENT_CLOCK = 0
 const CLOCK_ABSOLUTE = 1
+/** A sleep has one clock; past this many the kernel's own answer stands. */
+const MOST_CLOCKS = 64
 
 export const signalsFunctions: LocalFamily = (guest: Guest) => {
   /** The signals being delivered, the innermost last. */
   const delivering: Array<{ readonly signal: number, aborts: number }> = []
-  // Counted, never reset: a handler makes calls of its own while the call it interrupted is still being decided.
-  /** How many signals this thread has taken, and how many of them the program has something to do with. */
+  /** How many signals this thread has taken: counted, never reset, as a handler makes calls of its own. */
   let taken = 0
-  let handled = 0
   let handlerName = '__wasm_signal'
   let settingUp = false
 
@@ -58,7 +56,6 @@ export const signalsFunctions: LocalFamily = (guest: Guest) => {
     const handle = exported(handlerName)
     for (const signal of signals) {
       taken++
-      if (!HARMLESS.has(signal)) handled++
       delivering.push({ signal, aborts: 0 })
       try {
         handle?.(signal)
@@ -87,18 +84,27 @@ export const signalsFunctions: LocalFamily = (guest: Guest) => {
     name, (...args: number[]) => insist(name, args, () => true)
   ]))
 
-  /** Sleeps out what is left after a signal the program has nothing to do with. */
-  const sleep = (nanoseconds: bigint, call: (left: bigint) => number): number => {
+  /** Sleeps on after every handler, telling `call` how long the sleep has lasted: a sleep cannot say INTR. */
+  const sleep = (call: (slept: bigint) => number): number => {
     const started = performance.now()
-    let left = nanoseconds
+    let slept = 0n
     for (;;) {
       const before = taken
-      const heard = handled
-      const result = call(left)
-      if (result !== INTR || taken === before || handled !== heard || unwinding(guest)) return result
-      const slept = BigInt(Math.round((performance.now() - started) * 1e6))
-      left = slept >= nanoseconds ? 0n : nanoseconds - slept
+      const result = call(slept)
+      if (result !== INTR || taken === before || unwinding(guest)) return result
+      slept = BigInt(Math.round((performance.now() - started) * 1e6))
     }
+  }
+
+  /** The subscriptions of a `poll_oneoff` that waits for nothing but time, or undefined. */
+  const clocksAlone = (at: number, count: number): DataView[] | undefined => {
+    if (count < 1 || count > MOST_CLOCKS) return undefined
+    let views: DataView[]
+    try {
+      const { buffer, byteOffset } = guest.memory.bytes(at, count * SUBSCRIPTION.SIZE)
+      views = Array.from({ length: count }, (_, index) => new DataView(buffer, byteOffset + index * SUBSCRIPTION.SIZE, SUBSCRIPTION.SIZE))
+    } catch { return undefined }
+    return views.every((view) => view.getUint8(SUBSCRIPTION.TAG) === EVENT_CLOCK) ? views : undefined
   }
 
   return {
@@ -119,21 +125,22 @@ export const signalsFunctions: LocalFamily = (guest: Guest) => {
       if (signal === SIGABRT && self && running !== undefined) running.aborts++
       return guest.call('thread_signal', tid, signal)
     },
-    thread_sleep: (nanoseconds: bigint) => sleep(nanoseconds, (left) => guest.call('thread_sleep', left)),
+    thread_sleep: (nanoseconds: bigint) => sleep((slept) => guest.call('thread_sleep', slept < nanoseconds ? nanoseconds - slept : 0n)),
     poll_oneoff: (subscriptionsPtr: number, eventsPtr: number, count: number, countPtr: number) => {
       const call = (): number => guest.call('poll_oneoff', subscriptionsPtr, eventsPtr, count, countPtr)
-      if (count !== 1) return call()
-      // One relative clock alone is a sleep; its timeout is shortened in place while it sleeps out the rest, then put back.
-      let view: DataView
-      try { view = new DataView(guest.run.memory.buffer, unsigned(subscriptionsPtr), SUBSCRIPTION.SIZE) } catch { return call() }
-      if (view.getUint8(SUBSCRIPTION.TAG) !== EVENT_CLOCK || (view.getUint16(SUBSCRIPTION.FLAGS, true) & CLOCK_ABSOLUTE) !== 0) return call()
-      const timeout = view.getBigUint64(SUBSCRIPTION.TIMEOUT, true)
-      const result = sleep(timeout, (left) => {
-        view.setBigUint64(SUBSCRIPTION.TIMEOUT, left, true)
-        return call()
-      })
-      view.setBigUint64(SUBSCRIPTION.TIMEOUT, timeout, true)
-      return result
+      const clocks = clocksAlone(unsigned(subscriptionsPtr), unsigned(count))
+      if (clocks === undefined) return call()
+      // A relative timeout is shortened in place while it sleeps out the rest, then put back.
+      const relative = clocks.filter((view) => (view.getUint16(SUBSCRIPTION.FLAGS, true) & CLOCK_ABSOLUTE) === 0)
+        .map((view) => ({ view, timeout: view.getBigUint64(SUBSCRIPTION.TIMEOUT, true) }))
+      try {
+        return sleep((slept) => {
+          for (const { view, timeout } of relative) view.setBigUint64(SUBSCRIPTION.TIMEOUT, slept < timeout ? timeout - slept : 0n, true)
+          return call()
+        })
+      } finally {
+        for (const { view, timeout } of relative) view.setBigUint64(SUBSCRIPTION.TIMEOUT, timeout, true)
+      }
     }
   }
 }
