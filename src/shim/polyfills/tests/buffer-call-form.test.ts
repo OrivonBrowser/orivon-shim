@@ -1,62 +1,108 @@
-// `Buffer(...)` and `new Buffer(...)` are the package's own function, so they keep the package's checks where `Buffer.from`
-// and `Buffer.alloc` are Node's. The support table says where they differ; each case below is made on both and held to what
-// the table says, so a row that claims more than the code does fails here.
+// `Buffer(...)` and `new Buffer(...)`, and a string too long to make, held to Node 24.11.1's own: each case is made on
+// both and the answers compared.
 
-import { Buffer as NodeBuffer } from 'node:buffer'
-import { describe, expect, it } from 'vitest'
-import { Buffer } from '../buffer.js'
+import { Buffer as NodeBuffer, constants as nodeConstants } from 'node:buffer'
+import { describe, expect, it, vi } from 'vitest'
+import { Buffer, kStringMaxLength } from '../buffer.js'
 
-type Caller = (size: unknown, encoding?: unknown) => Uint8Array
-
-/** The error a call throws: its class, `code` and message. */
-function caught (call: () => unknown): { name: string, code: string | undefined, message: string } {
-  try {
-    call()
-  } catch (error) {
-    const { name, code, message } = error as { name: string, code?: string, message: string }
-    return { name, code, message }
-  }
-  throw new Error('did not throw')
-}
+type Caller = (value?: unknown, encodingOrOffset?: unknown, length?: unknown) => Uint8Array
 
 const shim = Buffer as unknown as Caller
 const node = NodeBuffer as unknown as Caller
 
+/** What a call gives: the bytes and whether they were cut from the pool, or the error it throws. */
+function answer (call: () => Uint8Array): unknown {
+  try {
+    const made = call()
+    return { bytes: [...made.subarray(0, 16)], length: made.length, pooled: made.buffer.byteLength === 8192 }
+  } catch (error) {
+    const { name, code, message } = error as { name: string, code?: string, message: string }
+    return { name, code, message }
+  }
+}
+
+const CASES: Record<string, unknown[]> = {
+  string: ['abc'],
+  stringWithEncoding: ['ff00', 'hex'],
+  unknownEncoding: ['abc', 'bogus'],
+  array: [[1, 2, 3]],
+  arrayLike: [{ length: 2, 0: 7, 1: 8 }],
+  size: [4],
+  zero: [0],
+  fraction: [1.5],
+  negative: [-1],
+  nan: [Number.NaN],
+  pastMaxLength: [2 ** 53],
+  sizeWithStringEncoding: [3, 'utf8'],
+  sizeWithNumber: [3, 5],
+  nothing: [],
+  null: [null],
+  object: [{}],
+  boolean: [true],
+  arrayBuffer: [new ArrayBuffer(8), 2, 3],
+  outOfBounds: [new ArrayBuffer(8), 20],
+  view: [new Uint16Array([1, 2, 3])]
+}
+
 describe('the call form of Buffer', () => {
-  it('works with and without new, and prints no deprecation warning', () => {
-    expect(shim('abc').toString()).toBe('abc')
-    expect(new (Buffer as unknown as new (value: unknown) => Uint8Array)([1, 2, 3])).toHaveLength(3)
-    expect(shim(4)).toHaveLength(4)
-    expect([...shim(4)]).toEqual([0, 0, 0, 0])
+  it.each(Object.entries(CASES))('answers %s as Node does', (_name, args) => {
+    expect(answer(() => shim(...args))).toEqual(answer(() => node(...args)))
   })
 
-  it('throws errors with no code and the package\'s text where Node\'s have a code', () => {
-    const unknownEncoding = caught(() => shim('abc', 'bogus'))
-    expect(unknownEncoding).toMatchObject({ name: 'TypeError', code: undefined })
-    expect(caught(() => node('abc', 'bogus')).code).toBe('ERR_UNKNOWN_ENCODING')
-
-    const negative = caught(() => shim(-1))
-    expect(negative).toMatchObject({ name: 'RangeError', code: undefined })
-    expect(caught(() => node(-1))).toMatchObject({ name: 'RangeError', code: 'ERR_OUT_OF_RANGE' })
+  it('answers the same with new', () => {
+    const Made = Buffer as unknown as new (value: unknown) => Uint8Array
+    expect(answer(() => new Made('ab'))).toEqual(answer(() => new (NodeBuffer as unknown as new (value: unknown) => Uint8Array)('ab')))
+    expect(new Made([1, 2])).toBeInstanceOf(Buffer)
   })
 
-  it('answers an empty buffer for NaN where Node throws ERR_OUT_OF_RANGE', () => {
-    expect(shim(Number.NaN)).toHaveLength(0)
-    expect(caught(() => node(Number.NaN)).code).toBe('ERR_OUT_OF_RANGE')
+  it('keeps Node\'s name, length and links between the class and its prototype', () => {
+    const shape = (B: unknown): unknown[] => {
+      const made = B as { name: string, length: number, prototype: { constructor: unknown } }
+      return [made.name, made.length, made.prototype.constructor === made, Object.getPrototypeOf(made) === Uint8Array, Object.getPrototypeOf(made.prototype) === Uint8Array.prototype]
+    }
+    expect(shape(Buffer)).toEqual(shape(NodeBuffer))
+    expect(Buffer.from([1, 2, 3]).map((byte) => byte)).toBeInstanceOf(Buffer)
   })
 
-  it('refuses a size past 0x7fffffff with the package\'s RangeError, where Node\'s limit is kMaxLength', () => {
-    // Past any address space, so Node's allocation fails on every host (macOS hands out 2 ** 40 bytes lazily).
-    const refused = caught(() => shim(2 ** 50))
-    expect(refused.message).toContain('0x7fffffff')
-    expect(refused.code).toBeUndefined()
-    expect(caught(() => node(2 ** 50)).message).not.toContain('0x7fffffff')
+  it('cuts what it makes from the class\'s own pool, whose size a program can set', () => {
+    const before = Buffer.poolSize
+    Buffer.poolSize = 128 * 1024
+    try {
+      Buffer.from(new Array(60000).fill(1))
+      expect(shim('pooled').buffer.byteLength).toBe(128 * 1024)
+    } finally {
+      Buffer.poolSize = before
+    }
   })
 
-  it('makes a buffer of a string or an array in memory of its own, where Node cuts it from the pool', () => {
-    expect(shim('ab').buffer.byteLength).toBe(2)
-    expect(shim([1, 2]).buffer.byteLength).toBe(2)
-    expect(node('ab').buffer.byteLength).toBe(8192)
-    expect(Buffer.from('ab').buffer.byteLength).toBe(8192)
+  it('warns DEP0005 once, with Node\'s message', async () => {
+    vi.resetModules()
+    const emitted: unknown[][] = []
+    const spy = vi.spyOn(process, 'emitWarning').mockImplementation((...args: unknown[]) => { emitted.push(args) })
+    try {
+      const { nodeBufferClass } = await import('../buffer-call.js')
+      const made = nodeBufferClass(class Made { static from (): string { return 'made' } } as never) as unknown as (value: string) => unknown
+      made('a')
+      made('b')
+    } finally {
+      spy.mockRestore()
+    }
+    expect(emitted).toEqual([['Buffer() is deprecated due to security and usability issues. Please use the Buffer.alloc(), Buffer.allocUnsafe(), or Buffer.from() methods instead.', 'DeprecationWarning', 'DEP0005']])
   })
+})
+
+describe('a string longer than the longest one', () => {
+  it('is Node\'s ERR_STRING_TOO_LONG under each encoding', () => {
+    expect(kStringMaxLength).toBe(nodeConstants.MAX_STRING_LENGTH)
+    const bytes = Buffer.allocUnsafe(kStringMaxLength + 1)
+    const nodeBytes = NodeBuffer.from(bytes.buffer, bytes.byteOffset, bytes.length)
+    const half = Math.ceil(kStringMaxLength / 2) + 1
+    const threeQuarters = Math.ceil(kStringMaxLength * 3 / 4) + 3
+    const read = (from: { length: number, toString: (encoding: string) => string, subarray: (start: number, end: number) => unknown }): unknown[] => [
+      ['latin1', from.length], ['ascii', from.length], ['utf8', from.length], ['hex', half], ['base64', threeQuarters], ['base64url', threeQuarters]
+    ].map(([encoding, size]) => answer(() => { (from.subarray(0, size as number) as typeof from).toString(encoding as string); return new Uint8Array(0) }))
+    const nodeAnswers = read(nodeBytes as never)
+    expect(read(bytes as never)).toEqual(nodeAnswers)
+    expect(nodeAnswers[0]).toMatchObject({ code: 'ERR_STRING_TOO_LONG' })
+  }, 120_000)
 })

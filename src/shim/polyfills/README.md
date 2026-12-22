@@ -485,9 +485,12 @@ unit boundary below an odd length where it should answer -1. The seven encodings
 from the steps of Node's `lib/internal/buffer.js` so an out-of-range value, a non-integer offset and a missing `byteLength`
 fail with the same error; the argument errors and validators are [`buffer-errors.ts`](buffer-errors.ts). It runs once per
 class, so the page's own `Buffer` global (a separate evaluation of the package) and the frame's get it as the shim's
-`require('buffer').Buffer` does, and a buffer made before keeps working. What the class keeps of the package is what an
+`require('buffer').Buffer` does, and a buffer made before keeps working. The class an app is handed is a function of
+[`buffer-call.ts`](buffer-call.ts) over the package's prototype, because the package writes its call form inside its own
+function: it takes the page global's place when the `buffer` module loads, and a reference to the global taken before
+has the same methods and prototype but keeps the package's call form. What the class keeps of the package is what an
 app already reaches: `_isBuffer`, `TYPED_ARRAY_SUPPORT`, an `isBuffer` that reads `_isBuffer` (so it holds across the page's
-realms), `parent` and `offset`, and the call form `Buffer(...)`. `util.inspect` of a buffer with extra properties shows them in
+realms), `parent` and `offset`. `util.inspect` of a buffer with extra properties shows them in
 full only when the inspector passes itself as the third argument, as Node's does. `buffer.constants`, `kMaxLength` and
 `kStringMaxLength` are Node's numbers (2^53 - 1, and V8's 536870888); an allocation larger than the engine can
 make fails with the engine's own error. A lone surrogate inside a string searched for makes Node 24.11.1 abort, so the tests never
