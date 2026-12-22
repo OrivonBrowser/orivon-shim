@@ -118,6 +118,7 @@ export interface ShimPluginOptions {
             readonly path: string;
             readonly file: string;
             guessed: boolean;
+            held?: boolean;
         }>;
         readonly from: string;
     };

@@ -1722,7 +1722,8 @@ var AS_ARGUMENT = [
   { pattern: `(?:fileURLToPath\\s*\\(\\s*)?new\\s+URL\\s*\\(\\s*(${LITERAL})\\s*,\\s*${META_URL2}\\s*\\)\\s*\\)?`, at: ([name], { folder }) => resolve4(folder, name), replaced: "path" }
 ];
 var THREADED = /worker|thread|child_process|piscina|tinypool|synckit/i;
-var TARGET = /\btarget\s*:\s*(['"])((?:@[\w.-]+\/)?[\w.-]+(?:\/[\w./-]+)?)\1/g;
+var PINO = /['"]pino['"]/;
+var TARGET = /\btarget\s*:\s*('[^'\n]*'|"[^"\n]*"|[A-Za-z_$][\w$]*(?=\s*[,})]))/g;
 function argument(source, mask, from) {
   let depth = 0;
   for (let at = from; at < mask.length; at++) {
@@ -1775,7 +1776,26 @@ function forkTargets(source, file, root) {
       break;
     }
   }
-  if (!THREADED.test(source)) return found;
+  const logs = PINO.test(source) || /[\\/]node_modules[\\/]pino[\\/]/.test(file);
+  if (logs) {
+    for (const match of source.matchAll(TARGET)) {
+      if (!isCode(match.index)) continue;
+      const written = match[1];
+      const quoted = /^['"]/.test(written);
+      const text = quoted ? written : constant(source, mask, written);
+      const name = text === void 0 ? void 0 : /^(['"])((?:@[\w.-]+\/)?[\w.-]+(?:\/[\w./-]+)?)\1$/.exec(text)?.[2];
+      if (name === void 0) continue;
+      let path;
+      try {
+        path = createRequire3(file).resolve(name);
+      } catch {
+        continue;
+      }
+      const at = match.index + match[0].lastIndexOf(written);
+      found.push(name.startsWith("pino/") ? { path, guessed: true, held: true } : { path, span: [at, at + written.length], as: "path", guessed: true, held: true });
+    }
+  }
+  if (!logs && !THREADED.test(source)) return found;
   for (const form of ANYWHERE) {
     for (const match of source.matchAll(new RegExp(form.pattern, "g"))) {
       const start = match.index;
@@ -1785,21 +1805,8 @@ function forkTargets(source, file, root) {
       const path = read2(form, match, place);
       if (path === void 0) continue;
       taken.push([start, end]);
-      found.push(form.replaced === void 0 ? { path, guessed: true } : { path, span: [start, end], as: form.replaced, guessed: true });
-    }
-  }
-  if (/['"]pino['"]/.test(source)) {
-    for (const match of source.matchAll(TARGET)) {
-      const name = match[2];
-      if (name.startsWith("pino/") || !isCode(match.index)) continue;
-      let path;
-      try {
-        path = createRequire3(file).resolve(name);
-      } catch {
-        continue;
-      }
-      const at = match.index + match[0].indexOf(match[1]);
-      found.push({ path, span: [at, at + name.length + 2], as: "path", guessed: true });
+      const held = logs ? { held: true } : {};
+      found.push(form.replaced === void 0 ? { path, guessed: true, ...held } : { path, span: [start, end], as: form.replaced, guessed: true, ...held });
     }
   }
   return found;
@@ -1820,12 +1827,13 @@ function registerChildModules(build, options, virtualRoot2, signals, plugin) {
   const children = shared?.found ?? /* @__PURE__ */ new Map();
   const from = shared?.from ?? "";
   const listed2 = (options.forks || []).map((name) => resolve4(root, name));
-  const add = (path, guessed = false) => {
+  const add = (path, guessed = false, held = false) => {
     const file = fileAt(path);
     if (file === void 0 || !/\.[cm]?[jt]sx?$/.test(file)) return void 0;
     const known = children.get(path);
     const child = known ?? { path, file, guessed };
     if (!guessed) child.guessed = false;
+    if (held) child.held = true;
     children.set(path, child);
     return child;
   };
@@ -1843,7 +1851,7 @@ function registerChildModules(build, options, virtualRoot2, signals, plugin) {
     setup(child) {
       child.onResolve({ filter: new RegExp(`^${DATA}$`) }, () => ({ path: DATA, namespace: DATA }));
       child.onLoad({ filter: /.*/, namespace: DATA }, () => {
-        const others = [...children.values()].filter((one) => one.path !== own && !one.guessed).concat([...children.values()].filter((one) => one.path !== own && one.guessed && !/[\\/]node_modules[\\/]/.test(one.path)));
+        const others = [...children.values()].filter((one) => one.path !== own && (!one.guessed || one.held === true || !/[\\/]node_modules[\\/]/.test(one.path)));
         const lines = others.map((one) => `hold(${served(one.path)}, () => require(${JSON.stringify(one.file)}))`);
         const contents = lines.length === 0 ? "" : [
           // `require()` of the path answers it (polyfills/bundle-require.ts), and `import()` of it reads the map.
@@ -1890,9 +1898,9 @@ function registerChildModules(build, options, virtualRoot2, signals, plugin) {
   const skips = options.forks === false;
   return {
     step: {
-      wants: (source) => !skips && (THREADED.test(source) || /['"]pino['"]/.test(source) || /\b(?:spawn|execFile)(?:Sync)?\s*\(|\bfork\s*\(/.test(source)),
+      wants: (source) => !skips && (THREADED.test(source) || PINO.test(source) || /\b(?:spawn|execFile)(?:Sync)?\s*\(|\bfork\s*\(/.test(source)),
       apply: async (source, file) => {
-        const found = forkTargets(source, file, root).filter(({ path, guessed }) => add(path, guessed) !== void 0);
+        const found = forkTargets(source, file, root).filter(({ path, guessed, held }) => add(path, guessed, held) !== void 0);
         const all = [.../* @__PURE__ */ new Set([...found.map(({ path }) => path), ...listed2])];
         if (all.length === 0) return void 0;
         let text = source;
@@ -1915,6 +1923,11 @@ var HELPER = "__orivonRequireOf";
 var RUNTIME = "orivon-node-shim/bundle-require";
 var BUILTINS2 = new Set(builtinModules3);
 var WANTS2 = /(?<![\w$.])require\s*(?:\(\s*(?!(?:'[^'\n]*'|"[^"\n]*")\s*\))|\.\s*(?:resolve|cache|extensions)(?![\w$])|\[\s*['"](?:resolve|cache|extensions)['"])/;
+var EVAL_REQUIRE = /(?<![\w$.])eval\s*\(\s*(['"`])(?:(?!\1)[^\n])*?(?<![\w$.])require(?![\w$])/;
+var EVAL_MAIN = /(?<![\w$.])eval\s*\(\s*(['"`])(?:(?!\1)[^\n])*?(?<![\w$.])require\s*\.\s*main(?![\w$])/;
+var EVAL_FILE = /(?<![\w$.])eval\s*\(\s*(['"`])(?:(?!\1)[^\n])*?(?<![\w$.])__(?:dirname|filename)(?![\w$])/;
+var NAMES_FILE = /(?<![\w$.])__(?:dirname|filename)(?![\w$])/;
+var MODULE_FIELDS = /(?<![\w$.])module\s*\.\s*(?:paths|filename|id|path|loaded|children|require)(?![\w$])|\{[^{}]*\}\s*=\s*module(?![\w$.])/g;
 var META_RESOLVE = /(?:import\s*\.\s*meta|__orivonImportMeta)\s*\.\s*resolve\s*\(/;
 var READS_CACHE = /(?<![\w$.])require\s*(?:\.\s*cache(?![\w$])|\[\s*['"]cache['"]\s*\])/g;
 var REQUESTS = /(?:(?<![\w$.])(?:require(?:\s*\.\s*resolve)?|import)\s*\(\s*|(?<![\w$.])(?:from|import)\s+)(['"])([^'"\\\n]+)\1/g;
@@ -1962,6 +1975,8 @@ function programReadsCache(entries, shimTree) {
   return false;
 }
 var stringOf = (node) => node?.type === "Literal" && typeof node.value === "string" ? node.value : node?.type === "TemplateLiteral" && node.expressions.length === 0 ? node.quasis[0].value.cooked : void 0;
+var namesModuleFields = (source, mask) => [...source.matchAll(MODULE_FIELDS)].some((match) => mask[match.index] !== " ");
+var evalOfRequire = (node) => node.callee.type === "Identifier" && node.callee.name === "eval" && node.arguments.length === 1 && stringOf(node.arguments[0]) === "require";
 function declaresRequire2(nodes) {
   const names = (node) => node !== null && node !== void 0 && (node.type === "Identifier" && node.name === "require" || node.type === "AssignmentPattern" && names(node.left) || node.type === "RestElement" && names(node.argument));
   return nodes.some((node) => (node.type === "VariableDeclarator" || node.type === "FunctionDeclaration" || node.type === "ClassDeclaration") && names(node.id) || /Function/.test(node.type) && node.params.some(names) || node.type === "CatchClause" && names(node.param) || (node.type === "ImportSpecifier" || node.type === "ImportDefaultSpecifier") && names(node.local));
@@ -2018,7 +2033,7 @@ function requireMembersStep(build, placeOf, packageSources, shimTree) {
     }
     return changes;
   };
-  const requireChanges = async (source, file, wrap) => {
+  const requireChanges = async (source, file, wrap, ownModule) => {
     const program = parseJavaScript(source);
     if (program === void 0) return void 0;
     const nodes = [...nodesOf(program)];
@@ -2030,19 +2045,43 @@ function requireMembersStep(build, placeOf, packageSources, shimTree) {
     const replace = (node, text) => {
       changes.push({ start: node.start, end: node.end, text });
     };
+    const insert2 = (at, text) => {
+      changes.push({ start: at, end: at, text });
+    };
+    const child = async (call, request) => {
+      if (!wrap) return;
+      const target = await bundledFile(request, file, "require-call");
+      if (target === void 0 || extname3(target) === ".json" || shimTree(target)) return;
+      insert2(call.start, `${HELPER}.use(`);
+      insert2(call.end, `, ${placeOf(target).filename}, module)`);
+    };
     for (const node of nodes.sort((a, b) => a.start - b.start || b.end - a.end)) {
       if (node.type === "CallExpression") {
         const callee = node.callee;
         const argument2 = node.arguments[0];
         const request = stringOf(argument2);
-        if (isRequire(callee) && argument2 !== void 0) {
+        if (callee.type === "CallExpression" && request !== void 0 && evalOfRequire(callee)) {
+          replace(callee, "require");
+          handled.add(callee);
+          await child(node, request);
+          continue;
+        }
+        if (handled.has(node)) continue;
+        const ofModule = !ownModule && callee.type === "MemberExpression" && callee.computed !== true && callee.object.name === "module" && callee.property.name === "require";
+        if ((isRequire(callee) || ofModule) && argument2 !== void 0) {
           if (request === void 0) {
-            if (!esbuildBundles(argument2)) replace(callee, `${HELPER}.require`);
-          } else if (wrap) {
-            const target = await bundledFile(request, file, "require-call");
-            if (target === void 0 || extname3(target) === ".json" || shimTree(target)) continue;
-            changes.push({ start: node.start, end: node.start, text: `${HELPER}.use(` }, { start: node.end, end: node.end, text: `, ${placeOf(target).filename}, module)` });
+            if (ofModule || !esbuildBundles(argument2)) replace(callee, `${HELPER}.require`);
+          } else {
+            if (ofModule) replace(callee, "require");
+            await child(node, request);
           }
+        } else if (callee.type === "Identifier" && callee.name === "eval" && node.arguments.length === 1 && request !== void 0 && /(?<![\w$.])require(?![\w$])/.test(request) && !/(?<![\w$.])var\s/.test(request)) {
+          insert2(node.start, `${HELPER}.seen((require) => `);
+          insert2(node.end, ")");
+        } else if (callee.type === "Identifier" && callee.name === "eval" && node.arguments.length === 1 && request !== void 0 && NAMES_FILE.test(request) && !/(?<![\w$.])var\s/.test(request)) {
+          const own = placeOf(file);
+          insert2(node.start, "((__dirname, __filename) => ");
+          insert2(node.end, `)(${own.dirname}, ${own.filename})`);
         } else if (member(callee) === "resolve" && request !== void 0 && node.arguments.length <= 2) {
           const found = await resolvedChanges(node, request, source, file);
           if (found.length === 0) continue;
@@ -2056,24 +2095,25 @@ function requireMembersStep(build, placeOf, packageSources, shimTree) {
     return changes;
   };
   return {
-    wants: (source) => build.initialOptions.bundle === true && (cached || WANTS2.test(source) || META_RESOLVE.test(source) || CREATED_RESOLVE.test(source)),
+    wants: (source) => build.initialOptions.bundle === true && (cached || WANTS2.test(source) || EVAL_REQUIRE.test(source) || EVAL_FILE.test(source) || source.search(MODULE_FIELDS) !== -1 || META_RESOLVE.test(source) || CREATED_RESOLVE.test(source)),
     apply: async (source, file, loader) => {
       if (shimTree(file) || extname3(file) === ".json") return void 0;
       const compiled = loader === "js" ? source : await toJavaScript(build, source, file, loader);
       const mask = maskSource(compiled);
       const esm = isEsm(mask, file);
-      const wrap = cached && !esm && !OWN_MODULE.test(mask) && !/\b(?:const|let|class)\s+exports(?![\w$])/.test(mask);
+      const ownModule = OWN_MODULE.test(mask);
+      const wrap = !esm && (cached || namesModuleFields(compiled, mask) || EVAL_MAIN.test(compiled)) && !ownModule && !/\b(?:const|let|class)\s+exports(?![\w$])/.test(mask);
       const changes = await metaChanges(compiled, mask, file);
-      if (!esm && (wrap || WANTS2.test(compiled))) changes.push(...await requireChanges(compiled, file, wrap) ?? []);
+      if (!esm && (wrap || WANTS2.test(compiled) || EVAL_REQUIRE.test(compiled) || EVAL_FILE.test(compiled))) changes.push(...await requireChanges(compiled, file, wrap, ownModule) ?? []);
       if (CREATED_RESOLVE.test(compiled)) changes.push(...await createdChanges(compiled, file));
-      const usesHelper = changes.some((change) => change.text.startsWith(HELPER));
+      const usesHelper = changes.some((change) => change.text.includes(HELPER));
       const wraps = wrap && parseJavaScript(compiled) !== void 0;
       if (changes.length === 0 && !wraps) return void 0;
       let contents = compiled;
       for (const change of changes.sort((a, b) => b.start - a.start || b.end - a.end)) contents = contents.slice(0, change.start) + change.text + contents.slice(change.end);
       const own = placeOf(file).filename;
       const head = `var ${HELPER} = require(${JSON.stringify(RUNTIME)}).bundleRequire(${own});`;
-      if (wraps) contents = `${head}module.exports = ${HELPER}.define(${own}, function (exports, module) {${contents.replace(/^#!/, "//")}
+      if (wraps) contents = `${head}module.exports = ${HELPER}.define(${own}, module, function (exports, module) {${contents.replace(/^#!/, "//")}
 })`;
       else if (usesHelper) contents = afterPrologue(contents, head);
       return { contents, loader: "js" };

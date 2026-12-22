@@ -107,9 +107,9 @@ function heldAt (request: string, directory: string): string | undefined {
 function servedAt (request: string): string | undefined {
   const served = (globalThis as unknown as Record<symbol, Map<string, string> | undefined>)[Symbol.for('orivon.shim.served')]
   if (served === undefined) return undefined
-  // A package that joins the served path onto its caller's folder, which on a page is an address (`threads`), asks
-  // for `https:/host/orivon/app/x.js`.
-  const path = /^https?:\/\/?[^/]+(\/.*)$/.exec(request)?.[1] ?? request
+  // A package that joins the served path onto its caller's folder, which on a page is an address, and that onto its
+  // own folder (`threads`), asks for `/orivon/app/node_modules/x/https:/host/orivon/app/y.js`.
+  const path = /(?:^|\/)https?:\/\/?[^/]+(\/.*)$/.exec(request)?.[1] ?? request
   return served.has(path) ? path : undefined
 }
 

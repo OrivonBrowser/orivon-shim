@@ -130,8 +130,10 @@ describe('the target of a logging transport', () => {
     file('node_modules/pino/index.js', [
       "const { Worker } = require('worker_threads')",
       "const { join } = require('path')",
-      "exports.transport = (options) => new Worker(join(__dirname, 'worker.js'), { workerData: options })"
+      "exports.transport = (options) => new Worker(join(__dirname, 'worker.js'), { workerData: options })",
+      "exports.many = () => join(__dirname, 'multi.js')"
     ].join('\n'))
+    file('node_modules/pino/multi.js', 'module.exports = "many"\n')
     file('node_modules/pino/worker.js', 'module.exports = (name) => require(name)\n')
     file('node_modules/pretty/index.js', 'module.exports = "pretty"\n')
     file('src/own.js', 'module.exports = "own"\n')
@@ -152,7 +154,7 @@ describe('the target of a logging transport', () => {
   it('is held by the thread that loads it, though it is in a package', async () => {
     const result = await esbuild.build({ entryPoints: ['src/logs.js'], absWorkingDir: root, outdir: 'out', bundle: true, format: 'esm', write: false, logLevel: 'silent', plugins: [orivonShimPlugin()] })
     const worker = result.outputFiles.find((output) => output.path.endsWith('pino/worker.mjs'))?.text ?? ''
-    for (const path of ['node_modules/pino/file.js', 'node_modules/pretty/index.js', 'src/own.js']) expect(worker).toContain(`("/orivon/app/${path}"`)
+    for (const path of ['node_modules/pino/file.js', 'node_modules/pino/multi.js', 'node_modules/pretty/index.js', 'src/own.js']) expect(worker).toContain(`("/orivon/app/${path}"`)
   })
 })
 
@@ -162,7 +164,7 @@ describe('a served script asked for under the address of its caller', () => {
     scope[Symbol.for('orivon.shim.served')] = new Map([['/orivon/app/w.js', 'https://app.test/w.mjs']])
     try {
       const { require } = bundleRequire('/orivon/app/node_modules/threads/index.js')
-      expect(require.resolve('https:/app.test/orivon/app/w.js')).toBe('/orivon/app/w.js')
+      expect(require.resolve('/orivon/app/node_modules/threads/dist/https:/app.test/orivon/app/w.js')).toBe('/orivon/app/w.js')
       expect(require.resolve('/orivon/app/w.js')).toBe('/orivon/app/w.js')
     } finally { delete scope[Symbol.for('orivon.shim.served')] }
   })

@@ -141,7 +141,7 @@ export function forkTargets (source: string, file: string, root: string): ForkTa
       break
     }
   }
-  const logs = PINO.test(source)
+  const logs = PINO.test(source) || /[\\/]node_modules[\\/]pino[\\/]/.test(file)
   if (logs) {
     for (const match of source.matchAll(TARGET)) {
       if (!isCode(match.index)) continue
