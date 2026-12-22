@@ -155,8 +155,8 @@ gives it back.
 on two channels that nothing orders, so the runtime posts an end mark on the public port behind
 what the thread posted (at `parentPort.close()` too) and says so on its `'exit'`; the `Worker`
 delivers up to the mark, then the uncaught error if there was one, then `'exit'`. A runtime that
-announces no mark gets no wait, and an announced mark that never arrives is given up after a
-quiet second. A terminated thread's `Worker` delivers what had arrived and does not wait.
+announces no mark waits only for what was already sent, and an announced mark that never arrives is given up after a
+quiet second. A terminated thread announces none: its `Worker` delivers what was sent before it ended.
 
 **A `KeyObject` crosses as its bytes** (`key-transfer.ts`): a structured clone of one is `{}`, so a
 port and `workerData` carry the type and the DER or secret bytes, and `crypto` in the receiving
