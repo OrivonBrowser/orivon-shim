@@ -6,7 +6,7 @@
 import { Buffer } from 'buffer'
 import cryptoBrowserify from 'crypto-browserify'
 import type { RsaKey } from './crypto-key-encoding.js'
-import { asymmetricKeyOf, createPublicKey, isBinary, isKeyObject, pemOf, wrongType } from './crypto-key-object.js'
+import { asymmetricKeyOf, createPrivateKey, createPublicKey, isBinary, isKeyObject, pemOf, wrongType } from './crypto-key-object.js'
 import { publicKeyFault } from './crypto-rsa-signature.js'
 import { type JobFailure, openssl } from './crypto-sign-failure.js'
 
@@ -21,6 +21,22 @@ export function asymmetricKeyArgument (key: unknown, need: Half): unknown {
     return { ...key, key: pemOf((key as { key: Parameters<typeof pemOf>[0] }).key, need) }
   }
   return key
+}
+
+/**
+ * `key` as the unprotected PEM of the private key it holds under a passphrase, so `crypto-browserify` never decrypts one:
+ * its AES reads a global `Buffer`, which a page's bundle need not have. Any other argument comes back as it is. A wrong or
+ * missing passphrase fails here, with this module's errors.
+ */
+export function openedKeyArgument (key: unknown, need: Half): unknown {
+  const options = typeof key === 'object' && key !== null && !ArrayBuffer.isView(key) && !isKeyObject(key) ? key as { key?: unknown, passphrase?: unknown } : undefined
+  const data = options === undefined ? key : options.key
+  if (data === undefined || isKeyObject(data)) return key
+  const text = typeof data === 'string' ? data : isBinary(data) ? Buffer.from(data as Uint8Array).toString('latin1') : ''
+  if (/-----BEGIN [A-Z0-9 ]*(PUBLIC KEY|CERTIFICATE)-----/.test(text)) return key
+  if (options?.passphrase === undefined && !text.includes('ENCRYPTED')) return key
+  const pem = pemOf(createPrivateKey(key as Parameters<typeof createPrivateKey>[0]), need)
+  return options === undefined ? pem : { ...options, key: pem, passphrase: undefined, format: 'pem', type: undefined, encoding: undefined }
 }
 
 /**
@@ -65,7 +81,8 @@ function withKey (name: 'publicEncrypt' | 'publicDecrypt' | 'privateEncrypt' | '
       requireData(buffer, 'buffer')
       throw failure.toSync()
     }
-    return Reflect.apply(cryptoBrowserify[name], undefined, [argument, buffer]) as Buffer
+    const opened = openedKeyArgument(argument, need)
+    return Reflect.apply(cryptoBrowserify[name], undefined, [opened, buffer]) as Buffer
   }
 }
 
