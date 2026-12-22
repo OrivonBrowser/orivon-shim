@@ -12,6 +12,7 @@ import { OrivonShimError, refuseShim } from '../errors.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { type SyncWasiFs, createWasiHost, type WasiFs } from '../wasi/host.js'
 import { synchronousWasi } from '../wasi/instantiate.js'
+import { namedSyncFs, type NamedSyncFs } from '../fs/named-fs.js'
 import { SYNCHRONOUS } from '../worker/sync-channel.js'
 import { importedMemory } from './imported-memory.js'
 import { addonPath, addonUrls, isWasm } from './resolve.js'
@@ -27,7 +28,7 @@ const NO_FS = new Proxy({}, { get: () => { throw new Error('a native addon has n
 function synchronousFs (): SyncWasiFs | undefined {
   const orivon = (globalThis as { orivon?: Record<PropertyKey, unknown> }).orivon
   const fs = (orivon?.[SYNCHRONOUS] as { fs?: SyncWasiFs & { open?: unknown } } | undefined)?.fs
-  return typeof fs?.open === 'function' ? fs : undefined
+  return typeof fs?.open === 'function' ? namedSyncFs(fs as unknown as NamedSyncFs) as SyncWasiFs : undefined
 }
 
 interface WritableStdio { write?: (chunk: Uint8Array) => unknown }

@@ -107,7 +107,7 @@
           "members": [
             "appendFileSync", "openSync", "readSync", "writeSync", "writevSync", "fstatSync", "fchmodSync"
           ],
-          "note": "On the page a descriptor's bytes are cached and each write is posted to a helper, a child the shim forks (`orivon-shim-sync-agent.js`, listed in `assets`), without waiting: `fsyncSync`, `closeSync` and `ftruncateSync` wait for it, and a write that fails is thrown by the next of those or by the next write after it, not by the `writeSync` that made it. Bytes another realm writes are seen from the next task of the event loop. Before the helper is up, and in a page outside an app tab, a file of 2 MiB or less is held whole and written back at the end of each microtask, and a larger one is refused. A Worker needs `crossOriginIsolated`. Descriptors 0, 1 and 2 are `process.stdin`, `process.stdout` and `process.stderr`. A call the origin's call budget refuses is waited for. `writevSync` joins the buffers into one write. No mode is kept.",
+          "note": "On the page a descriptor's bytes are cached and each write is posted to a helper, a child the shim forks (`orivon-shim-sync-agent.js`, listed in `assets`), without waiting: `fsyncSync`, `closeSync` and `ftruncateSync` wait for it, and a write that fails is thrown by the next of those or by the next write after it, not by the `writeSync` that made it. Bytes another realm writes are seen from the next task of the event loop. Before the helper is up, and in a page outside an app tab, a file of 2 MiB or less is held whole and written back at the end of each microtask, and a larger one is refused. A Worker needs `crossOriginIsolated`. Descriptors 0, 1 and 2 are `process.stdin`, `process.stdout` and `process.stderr`. A call the origin's call budget refuses is waited for. `writevSync` joins the buffers into one write. The `mode` of a file `openSync` makes and that of `fchmodSync` are kept and not enforced.",
           "report": "a failed write is thrown at the next fsync or close",
           "absent": false
         },
@@ -170,7 +170,7 @@
         {
           "level": "different",
           "members": ["watch"],
-          "note": "Sees only the writes your own site made. In a folder or file the person picked, where other programs write too, it looks every two seconds instead, at most 200 entries a look, and tells what changed.",
+          "note": "Sees only the writes your own site made. In a folder or file the person picked, where other programs write too, it looks every two seconds instead, at most 200 calls a look, so a large tree is covered over several looks and a change in it is told later, and tells what changed. A folder listed like one it is in, as a link back to it is, is not walked.",
           "report": "writes made outside this site are missed",
           "absent": false
         },
@@ -178,7 +178,7 @@
           "level": "different",
           "members": ["chmod", "fchmod", "lchmod", "chmodSync", "lchmodSync"],
           "note": "The mode is kept and `stat` answers it from then on; nothing enforces it, so a file without read bits is still read. The shim keeps it in `.orivon-shim-links/` at the site's root, so it outlives a reload and every page, Worker and tab of the site sees it, and the disk, a child process and other programs do not. `lchmod` exists here, though Node on Linux has none.",
-          "report": "the mode is checked, never set",
+          "report": "the mode is kept and not enforced",
           "absent": false
         },
         {
@@ -198,7 +198,7 @@
         {
           "level": "different",
           "members": ["createReadStream", "createWriteStream"],
-          "note": "Answer an `fs.ReadStream` or `fs.WriteStream`, with Node's `fs`, `signal` and `FileHandle` options. Without the `fs` option the file is opened and read directly, so a replaced `fs.open` or `fs.read` is not called, and `mode` is not kept, as no file here has a mode.",
+          "note": "Answer an `fs.ReadStream` or `fs.WriteStream`, with Node's `fs`, `signal` and `FileHandle` options. Without the `fs` option the file is opened and read directly, so a replaced `fs.open` or `fs.read` is not called. The `mode` of a file the stream makes is kept and not enforced.",
           "report": "a replaced fs.open is not used without the fs option",
           "absent": false
         },
@@ -226,14 +226,14 @@
         {
           "level": "different",
           "members": ["link", "linkSync"],
-          "note": "Two names for one file, kept by the shim: the bytes move to a hidden file and each name leads to it, so a write through one is seen through the other and `nlink` and `ino` agree. While a file has two or more names, a reader that does not go through these links (a program under `node:wasi`, a child routed to an older browser, the browser's file list, a backup) sees each name as an empty file; when one name is left it is an ordinary file again. A folder is `EPERM`, a taken name `EEXIST`, and a picked file or folder `EXDEV`. `linkSync` works on the page, and in a Worker it needs `crossOriginIsolated`.",
-          "report": "hard links cannot be made",
+          "note": "Two names for one file, kept by the shim: the bytes move to a hidden file and each name leads to it, so a write through one is seen through the other and `nlink` and `ino` agree. Of several claims to one new name, across threads, children and tabs, one is made. While a file has two or more names, a reader that does not go through the shim (a child routed to an older browser, the browser's file list, a backup) sees each name as an empty file, and so can a page that stays in synchronous code while another tab makes the site's first hard link; when one name is left it is an ordinary file again. A change waits up to 30 s for one another tab is making, then fails `EBUSY`. A folder is `EPERM`, a taken name `EEXIST`, and a picked file or folder `EXDEV`. `linkSync` works on the page, and in a Worker it needs `crossOriginIsolated`.",
+          "report": "other programs see a file with several names as empty",
           "absent": false
         },
         {
           "level": "different",
           "members": ["utimes", "futimes", "lutimes", "utimesSync", "lutimesSync"],
-          "note": "The times are kept by the shim, and `stat` answers them until the file is written, removed or replaced; `rename` moves them. The shim keeps it in `.orivon-shim-links/` at the site's root, so it outlives a reload and every page, Worker and tab of the site sees it, and the disk, a child process and other programs do not. A time within 2 s of now also writes the file's first byte again (in a folder, makes and removes a file), so the disk's own time moves. `futimes` takes a descriptor from `open`, `lutimes` sets the times of a link the shim keeps, and a time of `NaN` is left as it is. `utimesSync` and `lutimesSync` work on the page, where they move the disk's time of a folder or an empty file only, and in a Worker they need `crossOriginIsolated`.",
+          "note": "The times are kept by the shim, and `stat` answers them until the file is written, removed or replaced; `rename` moves them. The shim keeps it in `.orivon-shim-links/` at the site's root, so it outlives a reload and every page, Worker and tab of the site sees it, and the disk, a child process and other programs do not. A time within 2 s of now also makes and removes a file in a folder, so a folder's time moves on the disk; a file's stays, as moving it would write the file's bytes. `futimes` takes a descriptor from `open`, `lutimes` sets the times of a link the shim keeps, and a time of `NaN` is left as it is. `utimesSync` and `lutimesSync` work on the page, and in a Worker they need `crossOriginIsolated`.",
           "report": "times are kept by the shim, not on the disk",
           "absent": false
         },
@@ -408,7 +408,7 @@
         {
           "level": "different",
           "members": ["open"],
-          "note": "The `FileHandle` has every member Node's has. `read`, `write`, `writeFile`, `appendFile` and `readFile` take the forms, options and checks Node's take, `writeFile` writing an iterable too, and only the size of the pieces between two looks at a `signal` differs, so an abort lands at another byte. Its `writev` joins the buffers into one write. `chmod` and `chown` check their arguments and set nothing, `utimes` keeps the times in the shim and not in the file, `datasync` is `sync`, and `getAsyncId` counts handles, with no async hooks behind it. `createReadStream` and `createWriteStream` ignore an `fs` option, which Node refuses with `ERR_METHOD_NOT_IMPLEMENTED`. The descriptor leaves the table when `close()` is called, so `fs.fstat(fh.fd)` made while a call is still running is `EBADF`, where Node answers.",
+          "note": "The `FileHandle` has every member Node's has. `read`, `write`, `writeFile`, `appendFile` and `readFile` take the forms, options and checks Node's take, `writeFile` writing an iterable too, and only the size of the pieces between two looks at a `signal` differs, so an abort lands at another byte. Its `writev` joins the buffers into one write. `chmod` keeps the mode in the shim and `chown` checks its arguments and sets nothing, `utimes` keeps the times in the shim and not in the file, both for the file the handle opened, followed through a rename made by the same realm, `datasync` is `sync`, and `getAsyncId` counts handles, with no async hooks behind it. `createReadStream` and `createWriteStream` ignore an `fs` option, which Node refuses with `ERR_METHOD_NOT_IMPLEMENTED`. The descriptor leaves the table when `close()` is called, so `fs.fstat(fh.fd)` made while a call is still running is `EBADF`, where Node answers.",
           "report": "writev joins the buffers",
           "absent": false
         },
@@ -450,7 +450,7 @@
         {
           "level": "different",
           "members": ["watch"],
-          "note": "Sees only the writes your own site made. In a folder or file the person picked, where other programs write too, it looks every two seconds instead, at most 200 entries a look, and tells what changed.",
+          "note": "Sees only the writes your own site made. In a folder or file the person picked, where other programs write too, it looks every two seconds instead, at most 200 calls a look, so a large tree is covered over several looks and a change in it is told later, and tells what changed. A folder listed like one it is in, as a link back to it is, is not walked.",
           "report": "writes made outside this site are missed",
           "absent": false
         },
@@ -458,7 +458,7 @@
           "level": "different",
           "members": ["chmod", "lchmod"],
           "note": "The mode is kept and `stat` answers it from then on; nothing enforces it, so a file without read bits is still read. The shim keeps it in `.orivon-shim-links/` at the site's root, so it outlives a reload and every page, Worker and tab of the site sees it, and the disk, a child process and other programs do not.",
-          "report": "the mode is checked, never set",
+          "report": "the mode is kept and not enforced",
           "absent": false
         },
         {
@@ -499,8 +499,8 @@
         {
           "level": "different",
           "members": ["link"],
-          "note": "Two names for one file, kept by the shim: the bytes move to a hidden file and each name leads to it, so a write through one is seen through the other and `nlink` and `ino` agree. While a file has two or more names, a reader that does not go through these links (a program under `node:wasi`, a child routed to an older browser, the browser's file list, a backup) sees each name as an empty file; when one name is left it is an ordinary file again. A folder is `EPERM`, a taken name `EEXIST`, and a picked file or folder `EXDEV`.",
-          "report": "hard links cannot be made",
+          "note": "Two names for one file, kept by the shim: the bytes move to a hidden file and each name leads to it, so a write through one is seen through the other and `nlink` and `ino` agree. Of several claims to one new name, across threads, children and tabs, one is made. While a file has two or more names, a reader that does not go through the shim (a child routed to an older browser, the browser's file list, a backup) sees each name as an empty file, and so can a page that stays in synchronous code while another tab makes the site's first hard link; when one name is left it is an ordinary file again. A change waits up to 30 s for one another tab is making, then fails `EBUSY`. A folder is `EPERM`, a taken name `EEXIST`, and a picked file or folder `EXDEV`.",
+          "report": "other programs see a file with several names as empty",
           "absent": false
         },
         {
@@ -3353,7 +3353,7 @@
         {
           "level": "different",
           "members": ["WASI"],
-          "note": "Runs preview1 and unstable programs: on a page, and in a Worker of a cross-origin isolated site, `start()` returns the exit number and `initialize()` has run `_initialize` when it returns. In any other Worker both return promises, so declare `crossOriginIsolated`. `preopens` name paths in the site's own files, and a program cannot list their root. It cannot make or read links, set file times or use sockets. The default `stdin` of a forked child of a cross-origin isolated site waits for input, as Node's does; without shared memory it reads what has already arrived, then fails with `EAGAIN` until the parent ends it. No `ExperimentalWarning` is printed.",
+          "note": "Runs preview1 and unstable programs: on a page, and in a Worker of a cross-origin isolated site, `start()` returns the exit number and `initialize()` has run `_initialize` when it returns. In any other Worker both return promises, so declare `crossOriginIsolated`. `preopens` name paths in the site's own files, and a program cannot list their root. It cannot make links, set file times or use sockets: a hard link's name made with `fs` leads it to the file, and a symbolic link is an empty file to it. The default `stdin` of a forked child of a cross-origin isolated site waits for input, as Node's does; without shared memory it reads what has already arrived, then fails with `EAGAIN` until the parent ends it. No `ExperimentalWarning` is printed.",
           "report": "no links, file times or sockets in a WASI program",
           "absent": false
         }
@@ -8890,32 +8890,32 @@
       "about": "The file pickers and message boxes",
       "rows": [
         {
-          "level": "partial",
+          "level": "different",
           "members": ["showOpenDialog"],
-          "note": "Opens Orivon's picker, and needs a click or a key press just before. The paths it answers are stand-ins (`/orivon/picked/...`) that the asynchronous `fs` calls read and write. The synchronous ones throw `ENOSYS`, apart from `existsSync`, which says `true` for the picked path and `false` for any other, and `readlinkSync` of the picked path, which answers `EINVAL`, as Node does for a file, or `ENOENT` once the pick is gone, and `symlinkSync` on a picked path, which is `EPERM`, since a pick holds no links. A file whose extension is outside `filters` is said to be so, and the picker opens again. `defaultPath`, `title`, `buttonLabel` and `message` are not applied.",
+          "note": "Opens Orivon's picker, and needs a click or a key press just before. The paths it answers are stand-ins (`/orivon/picked/...`) that `fs` reads and writes, synchronously too. Where the program names a synchronous file call, the names of what was picked are listed (20,000 entries of a folder) and files up to 64 MiB are read before the promise resolves; else only a folder's own names and each file's size. At most 256 MiB of every pick is kept, the file used longest ago let go first, and a pick waits 20 s for the site's call budget. A synchronous call on what is not held throws `EAGAIN` and has it read, so a later task finds it, and `ENOSYS` for a file or folder past those limits. Synchronous calls do not see what another program changes after the pick; a synchronous write is carried out behind, and one that fails is an uncaught exception. `chmodSync`, `chownSync`, `linkSync` and `statfsSync` refuse the path. A file whose extension is outside `filters` is said to be so, and the picker opens again. `defaultPath`, `title`, `buttonLabel` and `message` are not applied.",
           "report": "opens Orivon's picker; needs a click just before",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "static",
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["showSaveDialog"],
-          "note": "Opens the browser's save dialog, with the last part of `defaultPath` as the name and `filters` as file types, and answers a stand-in path that the asynchronous `fs` calls write. The file exists, empty, as soon as the person chooses it.",
+          "note": "Opens the browser's save dialog, with the last part of `defaultPath` as the name and `filters` as file types, and answers a stand-in path that `fs` writes, synchronously too: `writeFileSync` returns at once, the file is written behind, and a failure is an uncaught exception. The file exists, empty, as soon as the person chooses it.",
           "report": "opens the browser's save dialog; needs a click",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "static",
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["showSaveDialogSync"],
-          "note": "Asks for a name with the browser's own box, which stops the page, and answers a stand-in path. What is written to it is kept in memory and saved to Downloads, once for each content; the person is not asked where. The synchronous `fs` calls throw `ENOSYS` on the path. `buttonLabel`, `filters` and the macOS options are not applied.",
+          "note": "Asks for a name with the browser's own box, which stops the page, and answers a stand-in path. What is written to it, synchronously or not, is kept in memory and saved to Downloads, once for each content; the person is not asked where. `buttonLabel`, `filters` and the macOS options are not applied.",
           "report": "asks for a name; what is written is saved to Downloads",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "static",
           "side": "main"
         },

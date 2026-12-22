@@ -15,7 +15,7 @@ It is the second of the matrix's adapter families, a sibling of [`src/shim/`](..
 must not happen:
 
 - `unimplemented.ts` (`refusingProxy`, A135, A160), and `picked-paths.ts`, the table of stand-in paths `dialog` fills
-  and `src/shim/fs/` reads.
+  and `src/shim/fs/` reads. `picked-sync.ts`, what `src/shim/fs/sync-target.ts` serves a synchronous call on a picked path from.
 - `bundler/shared-runtime.ts`, the one script a built Electron app's pages share, imports `runtime.ts`, `factories.ts`
   and `seams.ts` to compose the runtime and hand it the Node built-ins, and gives `utility-process.ts` the launch that
   starts a utility process. Its first module, `bundler/frame-globals.ts`, reads `hidden-frame.ts` (`tabOf`) and
@@ -459,13 +459,20 @@ carries none; a saved-to file keeps the browser's name. `showOpenDialogSync` ref
 chosen without a promise. `showCertificateTrustDialog` throws a `TypeError`, as Electron on Linux does. Any other member of `dialog` refuses
 as `unimplemented`.
 
-**Picks are held for synchronous calls (`picked-sync.ts`).** Before a dialog's promise resolves, the names and sizes of what was picked are
-listed (up to 20,000 entries of a folder) and the bytes of each file up to 64 MiB are read (up to 256 MiB of one folder). `readPickedSync`,
-`statPickedSync`, `readdirPickedSync` and `writePickedSync` answer from that at once, and what is past a limit throws `ENOSYS` naming the
-asynchronous call. A write changes memory at once and is carried out behind, in order, through the pick's handle; one that fails is written to the
-console and thrown by the next write of that file. The handle the table holds wraps the pick's own, so an asynchronous call waits for the writes
-in flight, and what it changes is seen by the synchronous ones. What another program changes after the pick is not seen by them. The `fs` of the
-Node shim does not call these four yet: its synchronous calls on a picked path still throw `ENOSYS`.
+**Picks are held for synchronous calls (`picked-sync.ts`).** No wire serves a synchronous call on a pick, so what such a call may ask
+for is read before the dialog's promise resolves: where the program names a synchronous file call (the flag the plugin's scan sets,
+`src/shim/bundler/sync-agent.ts`), the names and sizes of what was picked (up to 20,000 entries of a folder) and the bytes of each file
+up to 64 MiB; else a picked folder's own names and a picked file's size. `readPickedSync`, `statPickedSync`, `readdirPickedSync` and
+`writePickedSync` answer from that at once. What is there and not held throws `EAGAIN` and is read behind; past a size limit it is
+`ENOSYS` naming the asynchronous call; `ENOENT` is only ever said of what the pick says is not there. `picked-budget.ts` keeps at most
+256 MiB for all picks together, letting the file used longest ago go first (never one with a write waiting), and waits at most 20 s of
+one pick's reading for the site's call budget, after which nothing more is asked. A parent window that closes lets its picks' bytes go.
+A write changes memory at once and is carried out behind, in order, through the pick's handle; one that fails is written to the console
+and thrown by the next write of that file. The handle the table holds wraps the pick's own, so an asynchronous call waits for the writes
+in flight, and what it changes is seen by the synchronous ones. What another program changes after the pick is not seen by them. The
+`fs` of the Node shim answers its synchronous calls on a picked path from these and from the descriptor, `mkdir`, `rm` and `rename`
+forms beside them (`src/shim/fs/sync-target.ts`). A write that fails behind is also the process's uncaught exception, since the call
+that made it has returned.
 
 **Message boxes (`message-box.ts`).** `showMessageBox` is a modal of the page layer: the text is set as text, Enter presses the focused button
 (`defaultId` first), Escape and an aborted `signal` answer `cancelId`, which is chosen as Electron chooses it (`tests/facts/message-box.cjs`),

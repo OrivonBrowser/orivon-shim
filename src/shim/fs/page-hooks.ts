@@ -1,5 +1,8 @@
 // What the page's open files (page-files.ts) need to hear of the calls made by path. A leaf, so the path calls import it
-// without importing the descriptors. Every hook does nothing until page-files.ts installs its own.
+// without importing the descriptors, and `write`, the other way round: a page's open file is written by path, which names.ts
+// answers where names share bytes. Every other hook does nothing until page-files.ts installs its own.
+
+import type { SyncOrivonFs } from './sync-orivon.js'
 
 export interface PageHooks {
   /** Written bytes not yet on the disk under `path` (everywhere when it is absent) get there before a call reads or replaces them. */
@@ -10,6 +13,8 @@ export interface PageHooks {
   moved: (from: string, to: string) => void
   /** `path` was written by path: what an open file holds of it is stale. */
   written: (path: string) => void
+  /** Writes the whole of an open file by path. */
+  write: (channel: SyncOrivonFs, path: string, bytes: Uint8Array) => void
 }
 
 export const pageHooks: PageHooks = {
@@ -17,5 +22,6 @@ export const pageHooks: PageHooks = {
   removing: () => {},
   removed: () => {},
   moved: () => {},
-  written: () => {}
+  written: () => {},
+  write: (channel, path, bytes) => { channel.writeFile(path, bytes) }
 }

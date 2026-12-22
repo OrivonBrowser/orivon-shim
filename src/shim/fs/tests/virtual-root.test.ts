@@ -25,7 +25,7 @@ function installFakeOrivon (): Call[] {
       rm: record('rm'),
       rename: record('rename'),
       readdir: async (...args: unknown[]) => { calls.push({ op: 'readdir', args }); return [] },
-      stat: async (...args: unknown[]) => { calls.push({ op: 'stat', args }); return { size: 1, isFile: true, isDirectory: false, mtimeMs: 0 } },
+      stat: async (...args: unknown[]) => { calls.push({ op: 'stat', args }); const folder = args[0] === 'a' || args[0] === 'tmp'; return { size: 1, isFile: !folder, isDirectory: folder, mtimeMs: 0 } },
       open: async (...args: unknown[]) => { calls.push({ op: 'open', args }); return createFakeFileHandle().handle }
     }
   } as unknown as Orivon)
@@ -52,6 +52,7 @@ describe('a path under the virtual root', () => {
     await promises.rename(`${VIRTUAL_ROOT}/a`, `${VIRTUAL_ROOT}/b`)
     expect(own(calls).map(({ op, args }) => [op, args[0], op === 'rename' ? args[1] : undefined])).toEqual([
       ['readFile', 'settings.db', undefined],
+      ['stat', 'a', undefined],
       ['writeFile', 'a/b.txt', undefined],
       ['readFile', 'y', undefined],
       ['rename', 'a', 'b']
@@ -154,7 +155,9 @@ describe('the virtual tmpdir', () => {
     await promises.writeFile(`${VIRTUAL_TMPDIR}/b`, 'y')
     expect(own(calls).map(({ op, args }) => [op, args[0], args[1]])).toEqual([
       ['mkdir', 'tmp', { recursive: true }],
+      ['stat', 'tmp', undefined],
       ['writeFile', 'tmp/a', expect.anything()],
+      ['stat', 'tmp', undefined],
       ['writeFile', 'tmp/b', expect.anything()]
     ])
   })

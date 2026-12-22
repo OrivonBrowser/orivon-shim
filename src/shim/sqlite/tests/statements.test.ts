@@ -186,9 +186,12 @@ it('constants are Node\'s, value for value', () => {
   expect({ ...constants }).toEqual({ ...nodeConstants })
 })
 
-describe('what is not built refuses by name', () => {
-  it('allowExtension', () => {
-    expect(() => new DatabaseSync(':memory:', { allowExtension: true })).toThrow(expect.objectContaining({ name: 'OrivonShimError' }))
+// Beside Node in constructors.test.ts.
+describe('extensions', () => {
+  it('are accepted, and a library cannot be opened', () => {
+    const db = new DatabaseSync(':memory:', { allowExtension: true })
+    expect(() => db.loadExtension('/nope')).toThrow(expect.objectContaining({ code: 'ERR_LOAD_SQLITE_EXTENSION' }))
+    expect(() => new DatabaseSync(':memory:').loadExtension('/nope')).toThrow(expect.objectContaining({ code: 'ERR_INVALID_STATE' }))
   })
 })
 

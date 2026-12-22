@@ -190,7 +190,7 @@ Object.defineProperty(deprecated, 'name', { value: 'deprecated', configurable: t
 export const FsStats = deprecated as unknown as StatsConstructor
 
 /** FNV-1a over the confined path, kept below 2^53 so it stays a safe integer. */
-function inodeOf (identity: string): number {
+export function inodeOf (identity: string): number {
   let high = 0x811c9dc5
   let low = 0x01000193
   for (let i = 0; i < identity.length; i++) {

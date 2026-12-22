@@ -180,6 +180,7 @@ import { pathText, toLinkedConfinedPath, type PathLike, throughNewLinksSync } fr
 import { isRootPath, rootIsDirectoryError } from './root.js'
 import { readdirRecursiveCallback, readdirRecursiveSync, wantsRecursive } from './readdir-recursive.js'
 import { guardedSync, readWholeSync, retriedSync } from './sync-orivon.js'
+import { isPicked, syncTarget } from './sync-target.js'
 import { REFUSED_NAMES } from '../refused-names.generated.js'
 import { refusingProxy } from '../unimplemented.js'
 import { otherFsMember } from './unsupported.js'
@@ -318,6 +319,10 @@ export function readFileSync (path: PathLike | number, options?: ReadFileOptions
   // synchronous orivon.fs entry point, so there is no async do*() version
   // of this call for fs/core.ts to hold -- decode() is shared, the
   // orivon.fs call underneath it is not.
+  if (isPicked(path)) {
+    const target = syncTarget(path, 'open', 'fs.readFileSync')
+    return decodeFile(guardedSync(() => target.fs.readFile(target.at), { syscall: 'open', path }), encodingOf(options))
+  }
   const confined = toLinkedConfinedPath(path, 'open')
   if (isRootPath(confined)) rootIsDirectoryError('read')
   const { value: bytes } = throughNewLinksSync(path, 'open', 'fs.readFileSync', confined,

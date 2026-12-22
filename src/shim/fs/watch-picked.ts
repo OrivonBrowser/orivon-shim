@@ -1,7 +1,9 @@
 // fs.watch in a folder or file the person picked. Other programs write there and nothing announces it, so an open watcher
-// asks: every two seconds it lists what it watches and reads each entry's size and time, and what changed since the last
-// look is told as `rename` (made or gone) or `change`. One look reads at most `STATS_PER_LOOK` entries, the rest at the
-// next looks, so a large folder does not spend the site's call budget.
+// asks: every two seconds it lists what it watches and reads each entry's size and time, and what changed is told as
+// `rename` (made or gone) or `change`. One look makes at most `CALLS_PER_LOOK` calls of the pick (a listing and a stat
+// count one each), so a large folder is covered over several looks and does not spend the site's call budget. The watched
+// folder itself is listed at every look. A folder whose listing and time equal those of a folder above it is a link back
+// to it and is not walked. A look that is refused changes nothing: only "not found" means gone.
 
 import { join } from 'path/posix'
 import { pickedReaddir, pickedStat, type PickedTarget } from './picked.js'
@@ -9,54 +11,147 @@ import type { FileStat } from '../../contracts/handles.js'
 import type { WatchKind } from './notices.js'
 
 export const POLL_MS = 2000
-export const STATS_PER_LOOK = 200
-
-type Seen = Map<string, string | null>
+export const CALLS_PER_LOOK = 200
+/** The system follows no more links than this along a path. */
+const MAX_DEPTH = 40
 
 const stampOf = (stat: FileStat): string => `${String(stat.isDirectory)}:${String(stat.size)}:${String(stat.mtimeMs)}`
 
-/** The entries under `target`, by name from it (`''` for a watched file), folders walked when `recursive`. */
-async function names (target: PickedTarget, recursive: boolean, at = ''): Promise<string[]> {
-  const found: string[] = []
-  for (const name of await pickedReaddir({ ...target, rel: at === '' ? target.rel : join(target.rel, at) }, 'watch')) {
-    const rel = at === '' ? name : `${at}/${name}`
-    found.push(rel)
-    if (recursive && (await target.ops.entryStat(join(target.rel, rel)).catch(() => undefined))?.isDirectory === true) found.push(...await names(target, true, rel))
-  }
-  return found
+const gone = (error: unknown): boolean => {
+  const { code, platformCode } = (error ?? {}) as { code?: unknown, platformCode?: unknown }
+  return [code, platformCode].some((value) => value === 'ENOENT' || value === 'ENOTDIR' || value === 'notFound')
 }
+
+interface Folder { names: readonly string[], sign: string }
+
+type Work = { readonly list: string } | { readonly stat: string }
 
 /**
  * Looks at `target` until the returned function is called, telling `emit` of each change with the name `fs.watch` gives it.
- * The first look only records. `file` is the name a watched file is told by.
+ * The first walk only records. `file` is the name a watched file is told by.
  */
 export function pollPicked (target: PickedTarget, recursive: boolean, file: string, emit: (kind: WatchKind, filename: string) => void): () => void {
-  let seen: Seen | undefined
-  let cursor = 0
+  /** By name from the watched folder (`''` for a watched file): the last stamp read, `null` before the first. */
+  const seen = new Map<string, string | null>()
+  const folders = new Map<string, Folder>()
+  /** What this walk has still to do, in order, each once. */
+  const queue: Work[] = []
+  const queued = new Set<string>()
+  let first = true
+  let top: FileStat | undefined
   let stopped = false
   let timer: ReturnType<typeof setTimeout> | undefined
 
-  const look = async (): Promise<void> => {
-    const top = await pickedStat(target).catch(() => undefined)
-    const found = top === undefined ? [] : top.isDirectory ? await names(target, recursive) : ['']
-    const next: Seen = new Map(found.map((name) => [name, seen?.get(name) ?? null]))
-    for (let index = 0; index < Math.min(found.length, STATS_PER_LOOK); index += 1) {
-      const name = found[(cursor + index) % found.length] as string
-      const stat = name === '' ? top : await target.ops.entryStat(join(target.rel, name)).catch(() => undefined)
-      if (stat !== undefined) next.set(name, stampOf(stat))
+  const enqueue = (work: Work): void => {
+    const key = 'stat' in work ? `s${work.stat}` : `l${work.list}`
+    if (queued.has(key)) return
+    queued.add(key)
+    queue.push(work)
+  }
+
+  const at = (rel: string): PickedTarget => ({ ...target, rel: rel === '' ? target.rel : join(target.rel, rel) })
+
+  const tell = (kind: WatchKind, name: string): void => {
+    if (!first && !stopped) emit(kind, name === '' ? file : name)
+  }
+
+  const forget = (name: string): void => {
+    for (const known of [...seen.keys()]) {
+      if (name !== '' && known !== name && !known.startsWith(`${name}/`)) continue
+      seen.delete(known)
+      folders.delete(known)
+      tell('rename', known)
     }
-    cursor = found.length === 0 ? 0 : (cursor + STATS_PER_LOOK) % found.length
-    if (stopped) return
-    if (seen !== undefined) {
-      const told = (name: string): string => name === '' ? file : name
-      for (const [name, stamp] of next) {
-        const before = seen.get(name)
-        if (!seen.has(name)) emit('rename', told(name))
-        else if (before !== null && before !== undefined && stamp !== null && before !== stamp) emit('change', told(name))
+  }
+
+  /** Whether `folder` is listed the same as one it lies in, as a link back to it is. */
+  const cycles = (folder: string, sign: string): boolean => {
+    for (let above = folder; above !== '';) {
+      above = above.slice(0, Math.max(above.lastIndexOf('/'), 0))
+      if (folders.get(above)?.sign === sign) return true
+    }
+    return false
+  }
+
+  /** `all` stats every entry; without it only the new ones. */
+  const list = async (folder: string, mtimeMs: number, all: boolean): Promise<void> => {
+    let names: readonly string[]
+    try {
+      names = await pickedReaddir(at(folder), 'watch')
+    } catch (error) {
+      if (gone(error) && folder !== '') forget(folder)
+      return
+    }
+    const sign = `${String(mtimeMs)}:${[...names].sort().join('/')}`
+    const depth = folder === '' ? 0 : folder.split('/').length
+    const walked = depth < MAX_DEPTH && !cycles(folder, sign) ? names : []
+    const child = (name: string): string => folder === '' ? name : `${folder}/${name}`
+    const before = folders.get(folder)?.names ?? []
+    folders.set(folder, { names: walked, sign })
+    const now = new Set(walked)
+    for (const name of before) if (!now.has(name)) forget(child(name))
+    for (const name of walked) {
+      const rel = child(name)
+      if (!seen.has(rel)) {
+        seen.set(rel, null)
+        tell('rename', rel)
+        enqueue({ stat: rel })
+      } else if (all) {
+        enqueue({ stat: rel })
       }
-      for (const name of seen.keys()) if (!next.has(name)) emit('rename', told(name))
     }
-    seen = next
+  }
+
+  const stat = async (name: string): Promise<void> => {
+    if (!seen.has(name)) return
+    let found: FileStat
+    try {
+      found = await target.ops.entryStat(join(target.rel, name))
+    } catch (error) {
+      if (gone(error)) forget(name)
+      return
+    }
+    const before = seen.get(name)
+    const stamp = stampOf(found)
+    seen.set(name, stamp)
+    if (before !== null && before !== undefined && before !== stamp) tell('change', name)
+    if (recursive && found.isDirectory) enqueue({ list: name })
+  }
+
+  /** The watched path itself: listed, or for a watched file compared. */
+  const lookAtTop = async (): Promise<boolean> => {
+    try {
+      top = await pickedStat(target)
+    } catch (error) {
+      if (gone(error)) { forget(''); folders.clear(); queue.length = 0; queued.clear(); return true }
+      return false
+    }
+    if (!top.isDirectory) {
+      const before = seen.get('')
+      if (before === undefined) tell('rename', '')
+      else if (before !== stampOf(top)) tell('change', '')
+      seen.set('', stampOf(top))
+    }
+    return true
+  }
+
+  const look = async (): Promise<void> => {
+    let calls = 1
+    if (!await lookAtTop() || stopped) return
+    if (top?.isDirectory === true) {
+      calls += 1
+      // With nothing left of the last walk, a new one begins: every entry is looked at again.
+      await list('', top.mtimeMs, queue.length === 0)
+    }
+    while (queue.length > 0 && calls < CALLS_PER_LOOK && !stopped) {
+      const work = queue.shift() as Work
+      queued.delete('stat' in work ? `s${work.stat}` : `l${work.list}`)
+      calls += 1
+      if ('stat' in work) await stat(work.stat)
+      else await list(work.list, Number(seen.get(work.list)?.split(':')[2] ?? 0), true)
+    }
+    // Every entry has been met once when nothing waits: from then on what differs is told.
+    if (queue.length === 0) first = false
   }
 
   const run = (): void => {

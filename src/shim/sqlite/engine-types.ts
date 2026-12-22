@@ -124,10 +124,9 @@ export interface SqliteExports {
   sqlite3_result_zeroblob (context: Pointer, length: number): void
   sqlite3_result_error (context: Pointer, message: Pointer, length: number): void
   sqlite3_result_error_code (context: Pointer, code: number): void
-  sqlite3_create_function_v2 (db: Pointer, name: Pointer, argc: number, flags: number, userData: Pointer, xFunc: Pointer, xStep: Pointer, xFinal: Pointer, xDestroy: Pointer): number
-  sqlite3_create_window_function (db: Pointer, name: Pointer, argc: number, flags: number, userData: Pointer, xStep: Pointer, xFinal: Pointer, xValue: Pointer, xInverse: Pointer, xDestroy: Pointer): number
-  /** The memory SQLite keeps for one aggregate group, allocated and zeroed on the first call with `bytes` above 0 and freed after `xFinal`: its address names the group. */
   sqlite3_aggregate_context (context: Pointer, bytes: number): Pointer
+  sqlite3_create_window_function (db: Pointer, name: Pointer, argc: number, flags: number, userData: Pointer, xStep: Pointer, xFinal: Pointer, xValue: Pointer, xInverse: Pointer, xDestroy: Pointer): number
+  sqlite3_create_function_v2 (db: Pointer, name: Pointer, argc: number, flags: number, userData: Pointer, xFunc: Pointer, xStep: Pointer, xFinal: Pointer, xDestroy: Pointer): number
   sqlite3_set_authorizer (db: Pointer, xAuth: Pointer, userData: Pointer): number
 }
 
