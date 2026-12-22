@@ -189,6 +189,18 @@ timer decides it; the one timer is the warning of a wait that lasts: after three
 on the console, which port it waits for and what holds it, and goes on waiting. Two servers that really share a
 port still get Node's `EADDRINUSE`.
 
+**`server.close()` keeps the browser's listener** ([`listener.ts`](listener.ts)). The browser closes every accepted
+socket with the listener, where Node only stops accepting, so the listener stays open until the last accepted socket
+has ended, closes what connects meanwhile, and is taken over by the next `listen` on the same port, scope and TLS
+options in this realm. A listen on that port that asks for anything else waits for the release, as below.
+
+**A path or pipe name is a socket between the app's own parts** ([`local/`](local/)). A server registers its path,
+with a Web Lock that says it is alive; a connect asks on a `BroadcastChannel` all parts hear and the connection has a
+channel of its own, with credit that holds a fast writer back. A path in the app's files has an entry there
+([`../fs/socket-entries.ts`](../fs/socket-entries.ts)), a file holding a mark that `fs` reads as a socket. A Worker
+that is ended without closing is noticed through its locks. That is what the platform specifies and Node's own locks
+do not do for a waiting request, so no test here covers it: *provisional* until a run in the browser shows it.
+
 **[`dgram-socket.ts`](dgram-socket.ts) validates a send before the broker sees it**, as Node does:
 the broker's write path drops a malformed datagram silently.
 

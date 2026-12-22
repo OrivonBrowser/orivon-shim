@@ -22,6 +22,7 @@ import {
   dropLink, dropLinksUnder, flushTableSync, forgetMissing, keyOf, linkAt, linkTargetOfSync, makeLinkSync, meetsNewLinkSync, moveLinks,
   touchesLinks
 } from './links.js'
+import { isSocketEntrySync } from './socket-entries.js'
 import { ancestorOf, ancestorStat, assertAncestorMkdirAllowed } from './ancestors.js'
 import { entryStatSync } from './entry-kinds.js'
 import { pickedExistsSync, pickedPresenceSync } from './picked.js'
@@ -54,7 +55,7 @@ export function findStatSync (path: PathLike, syscall: string, api: string, foll
       forgetMissing(keyOf(confined))
       throw error
     }
-    return { stat, identity: confined, linkTarget: linkTargetOfSync(keyOf(confined), stat) }
+    return { stat, identity: confined, linkTarget: linkTargetOfSync(keyOf(confined), stat), socket: isSocketEntrySync(confined, stat) }
   }
   const statAt = (at: string): FileStat => guardedSync(() => syncFs(api).stat(at), { syscall, path })
   let stat = statAt(confined)
@@ -64,18 +65,18 @@ export function findStatSync (path: PathLike, syscall: string, api: string, foll
     if (isRootPath(confined)) return { stat: rootStat(), identity: confined }
     stat = statAt(confined)
   }
-  return { stat, identity: confined }
+  return { stat, identity: confined, socket: isSocketEntrySync(confined, stat) }
 }
 
 export function doStatSync (path: PathLike): NodeStats {
-  const { stat, identity } = findStatSync(path, 'stat', 'fs.statSync', true)
-  return toNodeStats(stat, identity)
+  const { stat, identity, socket } = findStatSync(path, 'stat', 'fs.statSync', true)
+  return toNodeStats(stat, identity, undefined, socket)
 }
 
 /** doStat's `lstat`, blocking: the last component is not followed, so a link answers as one. */
 export function doLstatSync (path: PathLike): NodeStats {
-  const { stat, identity, linkTarget } = findStatSync(path, 'lstat', 'fs.lstatSync', false)
-  return toNodeStats(stat, identity, linkTarget)
+  const { stat, identity, linkTarget, socket } = findStatSync(path, 'lstat', 'fs.lstatSync', false)
+  return toNodeStats(stat, identity, linkTarget, socket)
 }
 
 /** doUtimes, blocking: the same checks and the same table of times (times.ts). */
@@ -168,7 +169,8 @@ export function doReaddirSync (path: PathLike, options: ReaddirOptions | string 
     const parentPath = typeof path === 'string' ? path : confined
     return names.map((name) => {
       const stat = entryStatSync(() => fs.stat(join(confined, name)), { syscall: 'lstat', path: join(parentPath, name) })
-      return direntOf(name, parentPath, stat, stat !== undefined && linkTargetOfSync(keyOf(join(confined, name)), stat) !== undefined)
+      return direntOf(name, parentPath, stat, stat !== undefined && linkTargetOfSync(keyOf(join(confined, name)), stat) !== undefined,
+        stat !== undefined && isSocketEntrySync(join(confined, name), stat))
     })
   }
   return encodingOf(options) === 'buffer' ? names.map((name) => Buffer.from(name)) : names

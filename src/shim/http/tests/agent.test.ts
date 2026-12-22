@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import http from '../http.js'
 import https from '../https.js'
 import { connectViaRealSocket } from '../../tests/support/real-tcp-connect.js'
+import { AsyncLocalStorage as NodeStorage } from 'node:async_hooks'
+import { AsyncLocalStorage as ShimStorage } from '../../polyfills/async-hooks.js'
 
 type Http = typeof nodeHttp
 const shimHttp = http as unknown as Http
@@ -230,5 +232,44 @@ describe('what a response carries', () => {
       await closed(req)
       return [events, req.aborted, req.destroyed]
     })
+  })
+})
+
+describe('a pooled socket runs each response in its request\'s context, not in the one that opened it', () => {
+  it('gives the store of each request to its socket, response, data, end and close events, as Node does', async () => {
+    const port = await serve((_req, res) => { res.end('ok') })
+    await same(async (module) => {
+      const storage = (module === nodeHttp ? new NodeStorage<string>() : new ShimStorage()) as NodeStorage<string>
+      const agent = new module.Agent({ keepAlive: true, maxSockets: 1 })
+      const seen: string[] = []
+      const ask = async (name: string): Promise<void> => {
+        await new Promise<void>((resolve) => {
+          storage.run(name, () => {
+            const note = (event: string): void => { seen.push(`${name} ${event} ${String(storage.getStore())}`) }
+            const request = module.get({ host: '127.0.0.1', port, agent }, (res) => {
+              note('response')
+              res.on('data', () => note('data'))
+              res.on('end', () => note('end'))
+            })
+            request.on('socket', () => note('socket'))
+            request.on('close', () => { note('close'); resolve() })
+          })
+        })
+      }
+      await ask('first')
+      await ask('second')
+      agent.destroy()
+      return seen
+    })
+  })
+})
+
+describe('https over a socketPath', () => {
+  it('is refused by the TLS socket, and never sent to the host instead', async () => {
+    const dialed: unknown[] = []
+    ;(globalThis as { orivon?: unknown }).orivon = { net: { connect: async (opts: unknown) => { dialed.push(opts); throw new Error('dialed') }, connectSecure: async (opts: unknown) => { dialed.push(opts); throw new Error('dialed') } } }
+    const error = await new Promise<Error>((resolve) => { shimHttps.get({ host: 'example.com', socketPath: '/s', path: '/' }).on('error', resolve) })
+    expect(error.message).toContain("TLS over the local socket '/s'")
+    expect(dialed).toEqual([])
   })
 })

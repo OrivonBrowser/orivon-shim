@@ -1,9 +1,7 @@
 {
   "read": {
     "child_process": ["_forkChild"],
-    "dgram": ["_createSocketHandle"],
     "http2": ["Http2ServerRequest","Http2ServerResponse","connect","createSecureServer","createServer","performServerHandshake"],
-    "net": ["_createServerHandle"],
     "util/types": ["isKeyObject"]
   },
   "none": {

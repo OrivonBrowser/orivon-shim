@@ -678,10 +678,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["connect", "createConnection", "Socket", "Stream"],
-          "note": "A name with no `lookup` and no `family` is resolved and dialled by the browser, which picks the address and tries the others itself. `lookup` and `family` work as in Node, and the address they pick is dialled: a permission that names the host and not that address refuses it, and a `family`, or a `lookup` that answers one of the host's own addresses, then goes on by the name, so the browser picks either family: the family is kept only under a permission that covers the address (`*`, or the address itself), and an address the name does not resolve to stays refused. `localAddress` and `localPort` are checked and ignored, as the browser binds no local end. `blockList` works as in Node for every address the shim can see: an IP address, the one `lookup` or `family` picked, and each address of a name, which the shim looks up itself first; a listed one ends the connect with `ERR_IP_BLOCKED` before it is dialled. The address the browser picks for a name is checked once connected, and a listed one is closed before the app sees `connect`: its TCP handshake did happen. `localhost` is refused when the list holds either loopback address. When a name has an address on the list the others are dialled by address, so a permission that names only the host refuses them, and neither a `family` nor a refused address goes on by the name. `tls.connect` ignores the option, as Node does. There are no Unix sockets, and `bufferSize`, `destroySoon` and `server` read `undefined`; the stream members Node 24 added, such as `map`, `toArray`, `closed` and `writableEnded`, are on a `Socket`.",
-          "report": "no Unix sockets; a local address or port is ignored",
+          "note": "A name with no `lookup` and no `family` is resolved and dialled by the browser, which picks the address and tries the others itself. `lookup` and `family` work as in Node, and the address they pick is dialled: a permission that names the host and not that address refuses it, and a `family`, or a `lookup` that answers one of the host's own addresses, then goes on by the name, so the browser picks either family: the family is kept only under a permission that covers the address (`*`, or the address itself), and an address the name does not resolve to stays refused. `localAddress` and `localPort` are checked and not applied, as the browser binds no local end: `socket.localPort` reads the port the connection has. `blockList` works as in Node for every address the shim can see; the address the browser picks for a name is checked once connected, and a listed one is closed before the app sees `connect`: its TCP handshake did happen. When a name has an address on the list the others are dialled by address, so a permission that names only the host refuses them. `tls.connect` ignores the option, as Node does. A path or a Windows pipe name reaches a server of the app's own (its page, Workers and forked children); no program of the computer is reachable that way, so its path is `ENOENT`, and TLS over a path is refused. `bufferSize`, `destroySoon` and `server` read `undefined`.",
+          "report": "localAddress and localPort are not applied; a path reaches only the app's own servers",
           "absent": false
         },
         {
@@ -695,10 +695,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["createServer", "Server"],
-          "note": "The port must be 1024 or higher and declared in the manifest. Binds only loopback or every interface, and IPv4 only. `close()` frees the port at once and closes every accepted socket, where Node only stops accepting. `blockList` works as in Node: a connection from an address the list holds is closed with no `connection` and no `drop`.",
-          "report": "binds IPv4 only; the port must be declared",
+          "note": "The port must be 1024 or higher (a lower one is `EACCES`, as on Linux without root) and declared in the manifest. Binds loopback or every interface, IPv4 only: with no host, `::` or `0.0.0.0` it listens on every interface and `address()` answers `0.0.0.0`, and `::1` or `localhost` binds `127.0.0.1`. Any other host is `EADDRNOTAVAIL`, as an address of no interface here, and `{ fd }` is `EINVAL`. `close()` stops accepting and leaves open connections alone, as in Node; while one is open the browser still holds the port, so a connection made meanwhile is accepted and closed at once where Node refuses it, and a listen on that port with another host or other TLS options waits for the last one to end. A listen on a path or a Windows pipe name serves the app's own parts (its page, Workers and forked children): a path in the app's files has a socket entry there, and one outside them, such as under `/tmp`, has none, so `fs.existsSync` answers false for it. `blockList` works as in Node.",
+          "report": "IPv4 only, loopback or every interface; the port must be declared",
           "absent": false
         },
         {
@@ -723,10 +723,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["_createServerHandle"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "note": "Answers a handle that `server.listen` takes, or Node's error number for a port under 1024, an address of no interface or a descriptor. The handle binds at `listen`, so a port in use is the server's `error` event, where Node answers its number here.",
+          "report": "a taken port is reported at listen",
           "absent": false
         }
       ]
@@ -744,10 +744,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["_createSocketHandle"],
-          "note": "A Node internal.",
-          "report": "not built: a call throws by name",
+          "note": "Answers a handle that `socket.bind` takes, with `send` and `recvStart`, or Node's error number for a port under 1024, an address of no interface or a descriptor. The handle binds at first use, so a port in use is reported then.",
+          "report": "a taken port is reported at bind",
           "absent": false
         }
       ]
@@ -912,7 +912,7 @@
         {
           "level": "different",
           "members": ["createServer", "Server"],
-          "note": "Pipelined requests wait. `close()` waits for requests in flight and closes idle connections at once; the port is freed when the last one ends, and until then it keeps accepting connections and then drops them.",
+          "note": "Pipelined requests wait. `close()` is `net.Server`'s, and closes idle connections at once; while a request is in flight the browser still holds the port, so a connection made meanwhile is accepted and dropped where Node refuses it.",
           "report": "close() frees the port only after requests end",
           "absent": false
         },

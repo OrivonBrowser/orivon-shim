@@ -75,8 +75,10 @@ proto.createConnection = function createConnection (this: HttpsAgent, ...args: u
     return undefined
   }
 
-  const { path: _path, socketPath: _socketPath, [kDial]: dial, ...rest } = options
+  const { path: _path, socketPath, [kDial]: dial, ...rest } = options
   const tls: Record<string, unknown> = { ...rest, ...(dial === undefined ? {} : { [kDial]: dial as NetDialFn }) }
+  // A `socketPath` is where Node would connect: the TLS socket refuses it, and the request never goes to the host instead.
+  if (socketPath) tls.path = socketPath
   // The browser sends the dialled name as SNI by itself, and none for an address.
   const { host, servername } = tls as { host?: string, servername?: string }
   const address = isIP(host ?? '') !== 0

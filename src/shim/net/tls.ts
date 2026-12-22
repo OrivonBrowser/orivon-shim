@@ -15,7 +15,7 @@
 // translates the options and refuses by name what the listener cannot honour.
 
 import { Socket, kDial, socketOptionsFrom, type NetDialFn, type SocketOptions } from './socket.js'
-import { Server as NetServer, kSecureAccept, type NetListenFn, type SecureAcceptFn, type ServerOptions } from './server.js'
+import { Server as NetServer, kSecureAccept, kListenKind, type NetListenFn, type SecureAcceptFn, type ServerOptions } from './server.js'
 import { normalizeConnectArgs, type ConnectTarget } from './args.js'
 import { getOrivon } from '../orivon-global.js'
 import { isIP } from './isip.js'
@@ -114,6 +114,18 @@ export class TLSSocket extends Socket {
   /** The named refusal for options nothing could apply, or undefined. */
   planRefusal (): OrivonShimError | undefined {
     return this.plan instanceof Error ? this.plan : undefined
+  }
+
+  /** TLS over a local socket is not offered: the browser makes TLS connections over TCP only. */
+  protected override connectPath (path: string, callback: (() => void) | undefined): this {
+    if (callback !== undefined) this.once('connect', callback)
+    this.connecting = true
+    queueMicrotask(() => {
+      this.connecting = false
+      this.destroy(refuseShim('tls.connect(path)', 'not-applicable',
+        `TLS over the local socket '${path}' is not available: orivon.net makes TLS connections to TCP peers only.`))
+    })
+    return this
   }
 
   /** The browser verifies the certificate for the name it is dialled by, so this socket never dials an address of its own choosing. */
@@ -236,8 +248,10 @@ export interface SecureListener {
  */
 export function secureListener (options: Record<string, unknown>, api: string): SecureListener {
   const broker = planSecureListen(options, api)
+  // Listeners of the same certificate and options may take over each other's kept handle (listener.ts).
+  const kind = `tls:${JSON.stringify(broker, (_key, value: unknown) => value instanceof Uint8Array ? Array.from(value).join(',') : value)}`
   return {
-    listen: async ({ port, scope }) => await getOrivon().net.listenSecure({ ...broker, port, scope }),
+    listen: Object.assign(async ({ port, scope }: Parameters<NetListenFn>[0]) => await getOrivon().net.listenSecure({ ...broker, port, scope }), { [kListenKind]: kind }),
     accept: (handle, socketOptions) => TLSSocket.fromAcceptedSecure(handle as AcceptedSecureSocket, socketOptions)
   }
 }

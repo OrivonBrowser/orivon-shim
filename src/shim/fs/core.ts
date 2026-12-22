@@ -35,6 +35,7 @@ import { createListing } from './entry-kinds.js'
 import {
   dropLink, dropLinksUnder, flushTable, forgetMissing, keyOf, linkAt, linkTargetOf, makeLink, meetsNewLink, moveLinks, touchesLinks
 } from './links.js'
+import { isSocketEntry } from './socket-entries.js'
 import { decode, encode, encodingOf } from '../encoding.js'
 import { toBytesJoined } from '../stream-bytes.js'
 import { outOfRangeError } from '../arg-errors.js'
@@ -349,7 +350,7 @@ export async function doReaddir (path: PathLike, options: ReaddirOptions | strin
     // A bounded number of entries at a time (entry-kinds.ts): a large folder never meets the origin's call budget in one burst.
     return await listing.each(names, async (name) => {
       const stat = await statOf(name)
-      return direntOf(name, parentPath, stat, await isLink(name, stat))
+      return direntOf(name, parentPath, stat, await isLink(name, stat), stat !== undefined && picked === undefined && ancestor === undefined && await isSocketEntry(join(confined, name), stat))
     })
   }
   return encodingOf(options) === 'buffer' ? names.map((name) => Buffer.from(name)) : [...names]
@@ -360,6 +361,8 @@ export interface Found {
   readonly stat: FileStat
   readonly identity: string
   readonly linkTarget?: string | undefined
+  /** A local server's socket entry (socket-entries.ts). */
+  readonly socket?: boolean
 }
 
 /** The stat that `stat`, `lstat` and `utimes` and its family are made of; `syscall` is the call Node names in the errors of the one that asked. */
@@ -373,14 +376,14 @@ export async function findStat (path: PathLike, syscall: string, follows: boolea
   const statAt = async (at: string): Promise<FileStat> => await guarded(async () => await getOrivon().fs.stat(at), { syscall, path })
     .catch((error: unknown) => { if (!follows) forgetMissing(keyOf(at)); throw error })
   let stat = await statAt(confined)
-  if (!follows) return { stat, identity: confined, linkTarget: await linkTargetOf(keyOf(confined), stat) }
+  if (!follows) return { stat, identity: confined, linkTarget: await linkTargetOf(keyOf(confined), stat), socket: await isSocketEntry(confined, stat) }
   if (await meetsNewLink(keyOf(confined), stat)) {
     // The empty file is a link another realm made: follow it now that the table names it.
     confined = await confine(path, syscall)
     if (isRootPath(confined)) return { stat: rootStat(), identity: confined }
     stat = await statAt(confined)
   }
-  return { stat, identity: confined }
+  return { stat, identity: confined, socket: await isSocketEntry(confined, stat) }
 }
 
 /**
@@ -388,8 +391,8 @@ export async function findStat (path: PathLike, syscall: string, follows: boolea
  * component alone: a link answers as one (`isSymbolicLink()`, its target's length as the size), any other entry as `stat` does.
  */
 export async function doStat (path: PathLike, syscall: 'stat' | 'lstat' = 'stat'): Promise<NodeStats> {
-  const { stat, identity, linkTarget } = await findStat(path, syscall, syscall === 'stat')
-  return toNodeStats(stat, identity, linkTarget)
+  const { stat, identity, linkTarget, socket } = await findStat(path, syscall, syscall === 'stat')
+  return toNodeStats(stat, identity, linkTarget, socket)
 }
 
 /**

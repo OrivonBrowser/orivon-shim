@@ -256,7 +256,7 @@ describe('https.createServer takes the blockList option as net.createServer does
     expect(events).toEqual(['connection', 'secureConnection', 'request'])
     expect(allowed.closed()).toBe(false)
     server.closeAllConnections()
-    server.close()
+    await new Promise((resolve) => server.close(resolve))
   })
 
   it('serves every client when no list was given', async () => {

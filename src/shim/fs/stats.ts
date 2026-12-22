@@ -206,13 +206,14 @@ function inodeOf (identity: string): number {
  * escape confinement are denied before any access, and one that does not escape resolves transparently to whatever it
  * points at); only a link the shim keeps itself (links.ts) is one.
  */
-export function toNodeStats (stat: FileStat, identity = '', linkTarget?: string): NodeStats {
+export function toNodeStats (stat: FileStat, identity = '', linkTarget?: string, socket = false): NodeStats {
   const link = linkTarget !== undefined
-  const size = link ? new TextEncoder().encode(linkTarget).length : stat.size
+  // A socket entry (socket-entries.ts) is a file that holds a mark: it reads as the empty socket file Node's is.
+  const size = socket ? 0 : link ? new TextEncoder().encode(linkTarget).length : stat.size
   const times = keptTimes(identity, stat)
   return new NewStats(
     1,
-    link ? S_IFLNK | 0o777 : stat.isDirectory ? S_IFDIR | 0o700 : S_IFREG | 0o600,
+    socket ? S_IFSOCK | 0o755 : link ? S_IFLNK | 0o777 : stat.isDirectory ? S_IFDIR | 0o700 : S_IFREG | 0o600,
     1,
     0,
     0,
@@ -321,8 +322,10 @@ export function direntNamed (entry: Dirent, name: string | Uint8Array, parentPat
  * stat per entry; an entry that vanished between the two calls reads as neither file nor directory. `link` says the entry
  * is a symbolic link the shim keeps (links.ts): it is neither a file nor a folder, whatever its own file is.
  */
-export function direntOf (name: string, parentPath: string, stat: FileStat | undefined, link = false): Dirent {
-  const type = link
+export function direntOf (name: string, parentPath: string, stat: FileStat | undefined, link = false, socket = false): Dirent {
+  const type = socket
+    ? UV_DIRENT_SOCKET
+    : link
     ? UV_DIRENT_LINK
     : stat?.isDirectory === true ? UV_DIRENT_DIR : stat?.isFile === true ? UV_DIRENT_FILE : UV_DIRENT_UNKNOWN
   return new Dirent(name, type, parentPath)

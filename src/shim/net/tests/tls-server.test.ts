@@ -151,8 +151,10 @@ describe('tls.createServer asks listenSecure for the app\'s own certificate', ()
     const tls = await tlsModule()
     const OrivonShimError = await shimErrorClass()
     const server = tls.createServer({ cert: 'C', key: 'K' })
-    expect(() => server.listen(8443, '192.168.1.20')).toThrow(OrivonShimError)
-    expect(() => server.listen('/tmp/app.sock')).toThrow(/local IPC endpoint/)
+    const unavailable = new Promise<Error & { code?: string }>((resolve) => server.once('error', resolve))
+    server.listen(8443, '192.168.1.20')
+    expect((await unavailable).code).toBe('EADDRNOTAVAIL')
+    expect(() => server.listen('/tmp/app.sock')).toThrow(OrivonShimError)
   })
 
   it('is a net.Server, and the secure listener is never the plain one', async () => {
@@ -349,18 +351,23 @@ describe('an accepted connection', () => {
     server.close()
   })
 
-  it('closes with the server, and counts as a connection until it does', async () => {
+  it('stays open through the server\'s close(), which completes once it ends, and counts as a connection until it does', async () => {
     const fake = installFakeSecureOrivon()
     const tls = await tlsModule()
     const server = tls.createServer({ cert: 'C', key: 'K' })
     const accepted = new Promise((resolve) => server.once('secureConnection', resolve))
     await listening(server, 8443, '127.0.0.1')
     await vi.waitFor(() => expect(fake.server.pullCount()).toBe(1))
-    fake.deliver()
+    const peer = fake.deliver()
     await accepted
 
     expect(await new Promise((resolve) => server.getConnections((_error, count) => resolve(count)))).toBe(1)
-    await new Promise<void>((resolve) => server.close(() => resolve()))
+    let done = false
+    const closed = new Promise<void>((resolve) => server.close(() => { done = true; resolve() }))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect([done, fake.server.closed(), peer.closed()]).toEqual([false, false, false])
+    peer.end()
+    await closed
     expect(fake.server.closed()).toBe(true)
   })
 })
